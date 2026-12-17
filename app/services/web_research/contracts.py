@@ -17,7 +17,7 @@ from app.services.web_research_bounds import (
     MAX_TIMEOUT_SECONDS,
 )
 
-SearchProviderKind = Literal["yandex_search_api", "chromium_headless", "stub"]
+SearchProviderKind = Literal["yandex_search_api", "exa", "chromium_headless", "stub"]
 YandexState = Literal["disabled", "unconfigured", "ready"]
 FetchModeKind = Literal["http_plain", "chromium_read_only"]
 ResearchPresetKind = Literal["general_search", "site_brief", "fact_check", "task_delegation"]

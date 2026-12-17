@@ -89,18 +89,25 @@
 <section data-task-step="web" class="task-editor-step">
     {{ step_header("Что исследовать в интернете?", "Поиск по открытым страницам интернета, не по публикациям в соцсетях.") }}
     {% set search = automation.get('public_search') or {} %}
-    {% set mode = values.get('web_mode') or ('global' if search.get('available') else 'urls') %}
-    {% set choices = [('global', 'Global Web Search', 'Поисковый запрос'), ('urls', 'Ссылки на страницы', 'Без поискового сервиса'), ('global_and_urls', 'Global Web Search и ссылки', 'До пяти страниц суммарно')] %}
+    {% set free = search.get('parameters', {}).get('source') == 'exa' %}
+    {% set mode = values.get('web_mode') or (('exa' if free else 'global') if search.get('available') else 'urls') %}
+    {% set choices = [('exa', 'Exa', 'Бесплатный поиск'), ('exa_and_urls', 'Exa и ссылки', 'До пяти страниц суммарно'), ('urls', 'Ссылки на страницы', 'Без поискового сервиса')] %}
+    {% if not free or mode in ['global', 'global_and_urls'] %}
+        {% set choices = [('global', 'Яндекс', 'Платный поиск'), ('global_and_urls', 'Яндекс и ссылки', 'Платный поиск')] + choices %}
+    {% endif %}
     {% if mode in ['query', 'both'] %}
         {% set choices = choices + [(mode, 'Тестовый поиск' if mode == 'query' else 'Тестовый поиск и ссылки', 'Прежняя версия, без поиска в интернете')] %}
     {% endif %}
-    <div class="task-editor-label">Источник
+    <div class="task-editor-label">Где искать
         {{ popover_select('web_mode', 'task-web-mode', choices, mode, allow_empty=false, label='Источник исследования') }}
     </div>
-    {% if not search.get('available') %}
+    {% if free and mode in ['global', 'global_and_urls'] %}
+    <p class="task-editor-meta" role="status">Яндекс недоступен. Выберите Exa для бесплатного поиска.</p>
+    {% elif not search.get('available') %}
     <p class="task-editor-meta" role="status">Поиск {% if search.get('state') == 'unconfigured' %}не настроен{% else %}отключён{% endif %}. Чтобы исследовать страницы без поиска, выберите «Ссылки на страницы».</p>
     {% endif %}
     <div data-web-query>
+        <p class="task-editor-meta">Текст запроса получит выбранный сервис. Не включайте конфиденциальные данные.</p>
         <label class="task-editor-label">Поисковый запрос
             <input class="ui-control task-editor-input" name="web_query" maxlength="400" value="{{ values.get('web_query', '') }}">
         </label>

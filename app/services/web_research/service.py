@@ -202,8 +202,40 @@ class WebResearchService:
         self._tenant_snapshots: dict[int, list[dict[str, Any]]] = {}
         self._next_local_id: int = 1
 
+    deployment: YandexSettings | None = None
+
+    async def preferred_search(self, session, tenant_id, actor_id):
+        if self.deployment is None or (
+            self.yandex_runner is not None and not isinstance(self.yandex_runner, YandexRunner)
+        ):
+            return self.task_search_provider()
+        from .policy import allowed_limit
+
+        if await allowed_limit(session, tenant_id, actor_id, self.deployment):
+            return "yandex_search_api"
+        return "exa"
+
+    async def check_plan_access(self, session, identity, plan):
+        if any(step.operation == "web.search" and step.parameters.get("source") == "global_web" for step in plan.steps):
+            from app.services.execution_plan_contracts import ExecutionPlanError
+
+            try:
+                if await self.preferred_search(session, *identity[:2]) != "yandex_search_api":
+                    raise ExecutionPlanError("provider_disabled")
+            except WebResearchRefusal as exc:
+                raise ExecutionPlanError(exc.code) from None
+
     def _resolved_capability(self, yandex_runner: YandexSearchRunner | None = None):
         runner = yandex_runner if yandex_runner is not None else self.yandex_runner
+        if self.deployment is not None and isinstance(runner, YandexRunner) and yandex_runner is not None:
+            return resolve_search_capability(
+                ProviderCapabilityConfig(
+                    yandex_api_key=runner.settings.api_key.get_secret_value(),
+                    yandex_folder_id=runner.settings.folder_id,
+                    yandex_live_enabled=True,
+                ),
+                has_yandex_runner=True,
+            )
         if isinstance(runner, YandexRunner) and runner.settings.tenant_id != current_tenant_id():
             return resolve_search_capability(ProviderCapabilityConfig(allow_stub_fallback=False))
         return resolve_search_capability(
@@ -234,7 +266,14 @@ class WebResearchService:
 
             async with async_session_maker() as session:
                 async with session.begin():
-                    await _authorize_actor_in_db(session, tenant_id, require_create=require_create)
+                    _, actor_id, *_ = await _authorize_actor_in_db(session, tenant_id, require_create=require_create)
+                    if account_key == "yandex-search-v2" and self.deployment is not None:
+                        from .policy import allowed_limit
+
+                        limit = await allowed_limit(session, tenant_id, actor_id, self.deployment)
+                        if not limit:
+                            raise WebResearchRefusal("permission_denied")
+                        budget = WebResearchBudget(daily_quota=limit)
                     return await self.budget_tracker.consume_durable(
                         session, tenant_id, account_key, cost=cost, budget=budget
                     )
@@ -296,7 +335,25 @@ class WebResearchService:
                 raise WebResearchRefusal("quota_state_unavailable") from None
 
         if session is not None:
-            await _authorize_actor_in_db(session, tid, require_create=False)
+            _, actor_id, *_ = await _authorize_actor_in_db(session, tid, require_create=False)
+            if self.deployment is not None and (
+                self.yandex_runner is None or isinstance(self.yandex_runner, YandexRunner)
+            ):
+                from dataclasses import replace
+
+                provider = await self.preferred_search(session, tid, actor_id)
+                paid = provider == "yandex_search_api"
+                cap = replace(
+                    cap,
+                    preferred_provider=provider,
+                    default_under_hood=provider,
+                    is_live_capable=True,
+                    yandex_live_enabled=paid,
+                    yandex_state="ready" if paid else "disabled",
+                    yandex_configured=paid,
+                    label="Yandex Search API" if paid else "Exa",
+                    note="Запрос передаётся поисковому сервису.",
+                )
             budget_snap = await self.budget_tracker.snapshot_durable(session, tid, account_key, budget=budget)
         else:
             budget_snap = self.budget_tracker.snapshot(tid, account_key, budget=budget)
@@ -554,34 +611,44 @@ class WebResearchService:
         durable_tenant: int | None = None,
     ) -> tuple[SearchProviderKind, list[SearchHitOut], int]:
         """Return provider, discovery candidates and the number discarded, never page evidence."""
-        cap = self._resolved_capability(yandex_runner)
-        if req.provider == "stub" or (
-            req.provider == "auto" and not cap.is_live_capable and self.capability_config.allow_stub_fallback
-        ):
-            return "stub", build_stub_search_hits(req.query, max_results=req.max_results), 0
-        if req.provider == "chromium_headless":
-            raise WebResearchRefusal("provider_disabled")
-        if not cap.yandex_live_enabled or yandex_runner is None:
-            raise WebResearchRefusal(f"provider_{cap.yandex_state}")
-
-        if isinstance(yandex_runner, YandexRunner):
-            settings = yandex_runner.settings
-            if not durable_tenant or settings.tenant_id != durable_tenant or current_tenant_id() != durable_tenant:
+        provider = "yandex_search_api"
+        if req.provider == "exa":
+            if not durable_tenant:
                 raise WebResearchRefusal("permission_denied")
-            # Fixed workspace bucket shared by chat, API and workers. A failed attempt still counts.
-            await self._authorize_and_consume_durable(
-                durable_tenant,
-                "yandex-search-v2",
-                cost=1,
-                budget=WebResearchBudget(daily_quota=settings.daily_limit),
-                require_create=False,
-            )
+            from .exa import search
 
+            provider = "exa"
+            runner = search
+        else:
+            cap = self._resolved_capability(yandex_runner)
+            if req.provider == "stub" or (
+                req.provider == "auto" and not cap.is_live_capable and self.capability_config.allow_stub_fallback
+            ):
+                return "stub", build_stub_search_hits(req.query, max_results=req.max_results), 0
+            if req.provider == "chromium_headless":
+                raise WebResearchRefusal("provider_disabled")
+            if not cap.yandex_live_enabled or yandex_runner is None:
+                raise WebResearchRefusal(f"provider_{cap.yandex_state}")
+
+            if isinstance(yandex_runner, YandexRunner):
+                settings = yandex_runner.settings
+                if not durable_tenant or settings.tenant_id != durable_tenant or current_tenant_id() != durable_tenant:
+                    raise WebResearchRefusal("permission_denied")
+                # Fixed workspace bucket shared by chat, API and workers. A failed attempt still counts.
+                await self._authorize_and_consume_durable(
+                    durable_tenant,
+                    "yandex-search-v2",
+                    cost=1,
+                    budget=WebResearchBudget(daily_quota=settings.daily_limit),
+                    require_create=False,
+                )
+
+            runner = yandex_runner
         # The runner takes only query + bound. Credentials, provider errors and
         # payloads must not cross this boundary into tool or API diagnostics.
         try:
             async with asyncio.timeout(DEFAULT_TIMEOUT_SECONDS):
-                rows = await yandex_runner(req.query, req.max_results)
+                rows = await runner(req.query, req.max_results)
         except WebResearchRefusal as exc:
             code = (
                 exc.code
@@ -602,7 +669,7 @@ class WebResearchService:
                 not isinstance(row, dict)
                 or row.get("is_stub")
                 or row.get("stub_badge")
-                or row.get("provider", "yandex_search_api") != "yandex_search_api"
+                or row.get("provider", provider) != provider
                 or any(
                     not isinstance(row.get(k, ""), str) or STUB_SEARCH_MARKER in row.get(k, "")
                     for k in ("title", "snippet", "url")
@@ -629,10 +696,10 @@ class WebResearchService:
                     title=(title or url)[:240],
                     url=url,
                     snippet=f"{UNTRUSTED_PAGE_MARKER} {snippet}"[:400],
-                    provider="yandex_search_api",
+                    provider=provider,
                 )
             )
-        return "yandex_search_api", hits, discarded
+        return provider, hits, discarded
 
     async def research(
         self,
@@ -672,6 +739,23 @@ class WebResearchService:
             budget_state = await self._consume_budget(tid, account_key, cost=1, budget=cfg_budget, session=session)
         else:
             budget_state = await self._consume_budget(tid, account_key, cost=1, budget=cfg_budget)
+        if (
+            self.deployment is not None
+            and req.provider in {"auto", "yandex_search_api"}
+            and (self.yandex_runner is None or isinstance(self.yandex_runner, YandexRunner))
+        ):
+            if not require_durable:
+                raise WebResearchRefusal("permission_denied")
+            from app.core.database import async_session_maker
+            from app.core.permissions import get_current_user
+
+            async with async_session_maker() as policy_session:
+                selected = await self.preferred_search(policy_session, tid, get_current_user().id)
+            if req.provider == "yandex_search_api" and selected != "yandex_search_api":
+                raise WebResearchRefusal("permission_denied")
+            req = req.model_copy(update={"provider": selected})
+            if selected == "yandex_search_api":
+                yandex_runner = YandexRunner(self.deployment.model_copy(update={"enabled": True, "tenant_id": tid}))
         engine = chromium_engine or self.chromium_engine
         provider_used, hits, discarded = await self._execute_search(
             req,
@@ -806,7 +890,7 @@ class WebResearchService:
             preset=req.preset,
             preset_title=preset_meta["title"],
             provider_used=provider_used,
-            default_under_hood="chromium_headless",
+            default_under_hood=provider_used if not search_is_stub else "chromium_headless",
             chromium_used_under_hood=False,
             discovery_state=(
                 "stub" if search_is_stub else "partial" if refusals or discarded else "complete" if hits else "empty"
@@ -899,4 +983,6 @@ def configured_service(settings: YandexSettings) -> WebResearchService:
     return WebResearchService(capability_config=config, yandex_runner=runner)
 
 
-web_research_service = configured_service(YandexSettings())
+deployment_settings = YandexSettings()
+web_research_service = configured_service(deployment_settings)
+web_research_service.deployment = deployment_settings

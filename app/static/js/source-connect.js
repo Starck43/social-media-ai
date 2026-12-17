@@ -62,6 +62,28 @@
             const step = fragment.body.firstElementChild;
             if (step?.dataset.connectorPlatform !== platform) throw new Error();
             syncIndicator(step);
+            const card = dialog.shellLauncher.closest('.settings-connector-card');
+            if (card) {
+                // Settings also has advanced forms. Keep each label bound to its own dialog input.
+                for (const field of step.querySelectorAll('[id]')) {
+                    if (!document.getElementById(field.id)) continue;
+                    const old = field.id;
+                    field.id = 'dialog-' + old;
+                    for (const label of step.querySelectorAll('[for], [aria-describedby], [aria-controls]')) {
+                        for (const attr of ['for', 'aria-describedby', 'aria-controls']) {
+                            if (label.getAttribute(attr) === old) label.setAttribute(attr, field.id);
+                        }
+                    }
+                }
+                if (step.dataset.serviceState === 'connected') {
+                    const status = document.createElement('span');
+                    status.className = 'settings-connector-pill settings-connector-pill--ok';
+                    status.textContent = platform === 'telegram' ? 'Доступ разрешён' : 'Подключено';
+                    card.querySelector('.settings-connector-badge-wrap').replaceChildren(status);
+                    card.dataset.connectionAction = 'Проверить';
+                    if (platform !== 'telegram') dialog.shellLauncher.textContent = 'Проверить подключение';
+                }
+            }
             if (platform === 'vk' && step.dataset.serviceState === 'connected') {
                 document.dispatchEvent(new CustomEvent('source:connected', {detail: {sourceId: null}}));
             }
@@ -93,7 +115,8 @@
         pending = null;
         platform = dialog.shellLauncher.dataset.sourceConnect;
         const service = services.find(button => button.dataset.sourceConnect === platform);
-        dialog.querySelector('h2').textContent = service?.querySelector('[data-service-title]')?.textContent || 'Подключение сервиса';
+        dialog.querySelector('h2').textContent = service?.querySelector('[data-service-title]')?.textContent ||
+            dialog.shellLauncher.closest('.settings-connector-card')?.querySelector('h2')?.textContent || 'Подключение сервиса';
         if (!restoring && platform === 'vk' && dialog.shellLauncher.querySelector('[data-service-state="renew"]')) {
             authorizeVK();
         } else load();

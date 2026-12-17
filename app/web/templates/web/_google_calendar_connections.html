@@ -8,6 +8,9 @@
           class="mt-3 space-y-3"
           autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <p class="text-xs ui-muted">По умолчанию — только чтение основного календаря.</p>
+        <details class="settings-connector-drawer">
+            <summary class="settings-connector-summary">Другой календарь или запись событий</summary>
         <div>
             <label class="block text-xs font-medium" for="gcal-calendar-id-{{ 'dialog' if source_connect|default(false) else 'settings' }}">ID календаря</label>
             <input class="ui-control mt-1 w-full"
@@ -34,6 +37,7 @@
             <input type="checkbox" name="write_consent" value="on" class="mt-0.5">
             <span>Подтверждаю согласие на изменение событий в выбранном календаре (обязательно для режима «Чтение и запись»).</span>
         </label>
+        </details>
         <button class="settings-connector-btn settings-connector-btn--primary">Подключить через Google</button>
     </form>
     {% else %}

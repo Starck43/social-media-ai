@@ -26,6 +26,7 @@ class NotificationAdmin(BaseAdmin, model=Notification):
     can_delete = False
     name = "Уведомление"
     name_plural = "Уведомления"
+    list_hint = "Общий флаг относится к уведомлению в целом. По нему нельзя судить, кто прочитал сообщение."
     icon = "fa fa-bell"
     category = "Задачи и операции"
     category_icon = "fa fa-cogs"

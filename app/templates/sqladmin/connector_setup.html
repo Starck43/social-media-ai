@@ -1,52 +1,136 @@
 {% extends "sqladmin/layout.html" %}
 
-{% block content %}
-<div class="col-12">
-    <p class="text-secondary">Только статусы: значения ключей и токенов не показываются. Изменение секретов — в .env и в подключениях приложения.</p>
-    {% for service in services %}
-    <div class="card mb-3">
-        <div class="card-header"><h2 class="card-title">{{ service.label }}</h2></div>
-        <div class="card-body">
-            <p><b>Установка:</b>
-                {% for item in service.deployment %}{{ item.key }}: {{ 'задан' if item.status == 'configured' else 'не задан' }}{% if not loop.last %}; {% endif %}{% else %}ключи развёртывания не требуются{% endfor %}
-                {% if service.platform %} · платформа: {{ {'active': 'активна', 'inactive': 'выключена', 'missing': 'нет записи'}[service.platform] }}{% endif %}
-            </p>
-            {% if service.missing %}<p class="text-danger">Не хватает: {{ service.missing | join(', ') }}</p>{% endif %}
-            <p><b>Активация:</b> {{ service.activation }}</p>
-            <table class="table table-vcenter card-table">
-                <thead><tr><th>Поле</th><th>Владелец</th><th>Секрет</th><th>Ротация</th></tr></thead>
+{% macro connector(service) %}
+<details class="connector-row">
+    <summary>
+        <strong>{{ service.label }}</strong>
+        {% if service.deployment or service.platform %}
+        {% set missing_keys = service.deployment | selectattr('status', 'equalto', 'missing') | list %}
+        <span class="small {{ 'text-danger' if service.missing else 'text-success' }}">
+            {% if not service.missing %}Сервер настроен{% endif %}
+            {% if missing_keys %}Ключи не заданы ({{ missing_keys | length }}){% endif %}
+            {% if service.platform in ['missing', 'inactive'] %}
+                {% if missing_keys %} · {% endif %}
+                {{ 'Нет записи платформы' if service.platform == 'missing' else 'Платформа выключена' }}
+            {% endif %}
+        </span>
+        {% endif %}
+        <span class="text-secondary small">Операций · {{ service.methods | length }}</span>
+        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+    </summary>
+    <div class="connector-body">
+        <p class="mb-2">{{ service.activation }}</p>
+        {% if service.platform %}
+        <p class="mb-2">Платформа · {{ {'active': 'активна', 'inactive': 'выключена', 'missing': 'нет записи'}[service.platform] }}</p>
+        {% endif %}
+        <h4 class="mb-1">Параметры подключения</h4>
+        <div class="table-responsive">
+            <table class="table table-sm table-vcenter mb-0">
+                <thead><tr><th>Поле</th><th>Владелец</th><th>Секрет</th><th>Как изменить</th></tr></thead>
                 <tbody>
                 {% for f in service.fields %}
-                <tr><td>{{ f.field }}</td><td>{{ f.owner }}</td><td>{{ 'да' if f.secret else 'нет' }}</td><td>{{ f.rotation }}</td></tr>
+                {% if loop.changed(f.owner) or f.owner != 'deployment' %}
+                <tr>
+                    <td>
+                        {% if f.owner == 'deployment' %}
+                        {% for item in service.deployment %}
+                        <div>{{ item.key }}
+                            <span class="small {{ 'text-success' if item.status == 'configured' else 'text-danger' }}">
+                                {{ 'Задан' if item.status == 'configured' else 'Не задан' }}
+                            </span>
+                        </div>
+                        {% endfor %}
+                        {% else %}
+                        {{ f.field }}
+                        {% endif %}
+                    </td>
+                    <td>{{ {'deployment': 'Сервер', 'platform': 'Платформа', 'personal': 'Пользователь', 'workspace': 'Рабочее пространство'}.get(f.owner, f.owner) }}</td>
+                    <td>{{ 'Да' if f.secret else 'Нет' }}</td>
+                    <td>{{ f.rotation }}</td>
+                </tr>
+                {% endif %}
                 {% endfor %}
                 </tbody>
             </table>
-            <table class="table table-vcenter card-table">
+        </div>
+        <h4 class="mt-3 mb-1">Операции</h4>
+        <div class="table-responsive">
+            <table class="table table-sm table-vcenter mb-0">
                 <thead><tr><th>Операция</th><th>Способ</th><th>Направление</th><th>Ресурс</th></tr></thead>
                 <tbody>
                 {% for m in service.methods %}
-                <tr><td>{{ m.capability }}</td><td>{{ m.method }}</td><td>{{ m.direction }}</td><td>{{ m.kind }}</td></tr>
+                <tr><td>{{ m.capability }}</td><td>{{ m.method }}</td>
+                    <td>{{ {'read': 'Чтение', 'write': 'Запись'}.get(m.direction, m.direction) }}</td><td>{{ m.kind }}</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
     </div>
+</details>
+{% endmacro %}
+
+{% block content %}
+<div class="col-12 flex-column gap-3" data-connector-setup>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+        <p class="text-secondary m-0">Раскройте сервис, чтобы увидеть параметры и операции. Значения ключей и токенов скрыты.</p>
+        <a class="ms-sm-auto" href="#account-diagnostics">Мои аккаунты · {{ diagnostics | length }} ↓</a>
+    </div>
+
+    {% if quick_login|default([]) %}
+    <details class="card p-3">
+        <summary>Вход через провайдера · параметры заданы у {{ quick_login|selectattr('2')|list|length }} из {{ quick_login|length }}</summary>
+        <p class="mt-2 mb-1 text-secondary small">Зарегистрируйте приложение один раз. Укажите PUBLIC_BASE_URL и ключи в .env, перезапустите веб-сервис. Для Google нужен HTTPS. Пользователь сам подтверждает доступ. Проверяется только наличие настроек.</p>
+        {% for label, platform, ready, callback in quick_login %}
+        <div class="border-top pt-2 mt-2 text-break">
+            <a href="/web/settings?tab=connections#conn-ws-{{ platform }}">{{ label }} ↗</a>
+            <span class="small text-secondary">{{ 'Параметры заданы' if ready else 'Нужна настройка' }}</span>
+            <div class="small"><code>{{ platform|upper }}_CLIENT_ID</code> · <code>{{ platform|upper }}_CLIENT_SECRET</code></div>
+            <div class="small">Адрес возврата · <code>PUBLIC_BASE_URL{{ callback }}</code></div>
+        </div>
+        {% endfor %}
+    </details>
+    {% endif %}
+    {% set server = [] %}
+    {% set other = [] %}
+    {% for service in services %}
+        {% set _ = (server if service.deployment or service.platform else other).append(service) %}
     {% endfor %}
-    <div class="card">
-        <div class="card-header"><h2 class="card-title">Диагностика ваших аккаунтов</h2></div>
-        <div class="table-responsive">
-            <table class="table table-vcenter card-table">
-                <thead><tr><th>Тип</th><th>ID</th><th>Название</th><th>Слой</th><th>Что делать</th><th>Кто меняет</th></tr></thead>
-                <tbody>
-                {% for row in diagnostics %}
-                <tr><td>{{ row.kind }}</td><td>{{ row.id }}</td><td>{{ row.label }}</td><td>{{ row.layer_label }}</td><td>{{ row.remedy }}</td><td>{{ row.mutable_by }}</td></tr>
-                {% else %}
-                <tr><td colspan="6">Аккаунтов нет.</td></tr>
-                {% endfor %}
-                </tbody>
-            </table>
+    {% for heading, group in [('Настройка на сервере', server), ('Подключения пространства', other)] if group %}
+    <section class="card">
+        <div class="card-header py-2">
+            <h3 class="card-title">{{ heading }} · {{ group | length }}</h3>
         </div>
-        {% if not workspace_available %}<div class="card-body">Рабочее пространство не выбрано: привязки не проверялись.</div>{% endif %}
-    </div>
+        {% for service in group %}{{ connector(service) }}{% endfor %}
+    </section>
+    {% endfor %}
+
+    <section class="card" id="account-diagnostics" tabindex="-1">
+        <div class="card-header py-2"><h3 class="card-title">Диагностика ваших аккаунтов · {{ diagnostics | length }}</h3></div>
+        {% if not workspace_available %}
+        <p class="m-0 px-3 py-2 text-secondary">Рабочее пространство недоступно или не выбрано. Привязки не проверялись.</p>
+        {% endif %}
+        {% for row in diagnostics %}
+        <details class="connector-row">
+            <summary>
+                <strong>{{ row.label }}</strong>
+                <span class="small{% if row.layer != 'ok' %} text-danger{% endif %}">
+                    {{ 'Нет замечаний' if row.layer == 'ok' else row.layer_label }}
+                </span>
+                <span class="text-secondary small">{{ 'Личный' if row.kind == 'personal' else 'Пространство' }} · #{{ row.id }}</span>
+                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+            </summary>
+            <div class="connector-body">
+                {% if row.layer == 'ok' %}
+                По сохранённым данным проблем не обнаружено. Подключение к сервису не проверялось.
+                {% else %}
+                <p class="mb-1"><strong>Что делать</strong> · {{ row.remedy }}</p>
+                <p class="mb-0"><strong>Кто меняет</strong> · {{ row.mutable_by }}</p>
+                {% endif %}
+            </div>
+        </details>
+        {% else %}
+        <p class="m-0 px-3 py-2 text-secondary">Аккаунтов нет.</p>
+        {% endfor %}
+    </section>
 </div>
 {% endblock %}

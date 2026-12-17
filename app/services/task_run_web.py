@@ -33,9 +33,11 @@ async def search_pages(session, context, step, inputs, resources):
     _actor(context)
     parameters = parse_step_parameters(step.operation, step.parameters)
     # A previous test-only plan is not consent for sending its query to a provider.
-    public = parameters.source == "global_web"
+    public = parameters.source in {"global_web", "exa"}
     try:
-        provider = web_research_service.task_search_provider() if public else "stub"
+        provider = "exa" if parameters.source == "exa" else "yandex_search_api" if public else "stub"
+        if parameters.source == "global_web" and web_research_service.deployment is None:
+            provider = web_research_service.task_search_provider()
         result = await web_research_service.research(
             {
                 "query": parameters.query,

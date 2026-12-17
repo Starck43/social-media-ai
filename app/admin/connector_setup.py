@@ -28,6 +28,7 @@ DEPLOYMENT_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 SERVICE_LABELS = {
+    "bitrix24": "Битрикс24",
     "vk": "ВКонтакте",
     "telegram": "Телеграм",
     "yandex_mail": "Яндекс Почта",
@@ -41,7 +42,7 @@ SERVICE_LABELS = {
 
 ACTIVATION = {
     "vk": "Задайте VK_APP_ID и VK_SERVICE_KEY в .env, перезапустите сервис, затем включите платформу VK.",
-    "telegram": "Задайте TELEGRAM_BOT_TOKEN в .env и перезапустите сервис; личный вход выполняется в подключениях.",
+    "telegram": "Для бота задайте TELEGRAM_BOT_TOKEN. Для личного входа зарегистрируйте приложение на my.telegram.org/apps и задайте TELEGRAM_API_ID и TELEGRAM_API_HASH в .env. Перезапустите сервис.",
 }
 ACTIVATION_DEFAULT = "Подключение создаётся в рабочем пространстве оператором с правом на источники."
 
@@ -265,6 +266,9 @@ class ConnectorSetupAdmin(BaseView):
                         grants = await connector_authorizations.list_grants(tenant_id=tenant_id, actor_id=actor.id)
                 except ConnectionDenied:
                     grants = []
+        from app.services.file_workspace.yandex_oauth import CALLBACK_PATH, oauth_configured
+        from app.web.source_connect import google_calendar_oauth_configured
+
         platforms = await _platforms()
         response = await self.templates.TemplateResponse(
             request,
@@ -272,6 +276,15 @@ class ConnectorSetupAdmin(BaseView):
             {
                 "title": self.name,
                 "model_view": self,
+                "quick_login": [
+                    ("Яндекс Диск", "yandex_disk", oauth_configured(), CALLBACK_PATH),
+                    (
+                        "Google Календарь",
+                        "google_calendar",
+                        google_calendar_oauth_configured(),
+                        "/settings/oauth/google_calendar/callback",
+                    ),
+                ],
                 "services": installed_services(settings, platforms),
                 "diagnostics": account_diagnostics(
                     accounts, connections, grants, platforms=platforms, workspace=workspace_available

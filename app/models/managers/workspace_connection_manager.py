@@ -133,6 +133,7 @@ async def _connection(session, tenant_id, actor_id, connection_id):
             select(WorkspaceConnection)
             .where(
                 WorkspaceConnection.id == connection_id,
+                WorkspaceConnection.provider_id != "search_yandex_policy",
                 WorkspaceConnection.tenant_id == tenant_id,
                 WorkspaceConnection.owner_user_id == actor_id,
             )
@@ -154,7 +155,9 @@ class WorkspaceConnectionManager:
                     await session.execute(
                         select(WorkspaceConnection)
                         .where(
-                            WorkspaceConnection.tenant_id == tenant_id, WorkspaceConnection.owner_user_id == actor_id
+                            WorkspaceConnection.provider_id != "search_yandex_policy",
+                            WorkspaceConnection.tenant_id == tenant_id,
+                            WorkspaceConnection.owner_user_id == actor_id,
                         )
                         .order_by(WorkspaceConnection.id)
                     )

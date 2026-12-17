@@ -150,14 +150,43 @@
     });
   }
 
-  const openConnector = () => {
-    const card = cards.find((item) => item.id && "#" + item.id === window.location.hash);
+  const revealConnector = (card) => {
     if (!card) return;
     if (card.hidden) resetBtn?.click();
     const toggle = card.querySelector("[data-connector-toggle]");
     if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+    toggle?.focus({ preventScroll: true });
     card.scrollIntoView({ block: "start" });
   };
+  const openConnector = () => revealConnector(cards.find((item) => item.id && "#" + item.id === window.location.hash));
+
+  // Use only the permitted actions rendered on this page. No form values go to chat.
+  const help = document.querySelector("[data-connection-help]");
+  if (help) {
+    const options = help.querySelector("[data-connection-options]");
+    const dock = help.closest("[data-chat-dock]");
+    const actions = cards.filter((card) => card.dataset.connectionAction);
+    const suggest = () => {
+      const expanded = actions.find((card) => !card.hidden && card.querySelector('[data-connector-toggle][aria-expanded="true"]'));
+      const ordered = expanded ? [expanded, ...actions.filter((item) => item !== expanded)] : actions;
+      options.replaceChildren();
+      for (const card of ordered) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "ui-button ui-button-soft";
+        button.textContent = card.dataset.connectionAction + " " + card.querySelector(".settings-connector-title").textContent.trim();
+        button.addEventListener("click", () => {
+          dock.querySelector("[data-chat-dock-close]").click();
+          revealConnector(card);
+          card.querySelector("[data-source-connect]")?.click();
+        });
+        options.append(button);
+      }
+      help.hidden = !ordered.length;
+    };
+    document.querySelector("[data-chat-dock-toggle]")?.addEventListener("click", suggest);
+    suggest();
+  }
   applyFilter();
   openConnector();
   window.addEventListener("hashchange", openConnector);

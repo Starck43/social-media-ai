@@ -224,10 +224,11 @@ async def editor_options():
             scenario_descriptions = {str(row.id): (row.description or "").strip() for row in rows}
             scenario_task_types = {str(row.id): (getattr(row, "task_type", None) or "social") for row in rows}
             scenario_defaults = {str(row.id): _scenario_collection_defaults(row.content_types) for row in rows}
-    from app.services.task_source_eligibility import public_search_choice
+    from app.services.task_source_eligibility import search_choice
     from app.services.work_sources.inventory import inventory_work_and_calendar_providers
 
     async with async_session_maker() as inv_session:
+        public_search = await search_choice(inv_session, identity)
         work_inventory = [
             entry.to_dict()
             for entry in await inventory_work_and_calendar_providers(
@@ -251,7 +252,7 @@ async def editor_options():
         "scenarios": scenarios,
         "scenario_descriptions": scenario_descriptions,
         "scenario_task_types": scenario_task_types,
-        "public_search": public_search_choice(identity),
+        "public_search": public_search,
         "scenario_defaults": scenario_defaults,
         "can_create_scenario": can_analyze and _allowed("agentscenario", ActionType.CREATE),
         "can_digest": _allowed("digestrun", ActionType.CREATE),
@@ -782,9 +783,9 @@ async def social_plan(session, identity, form, *, global_search=False):
 async def web_plan(session, identity, form):
     """Bind public discovery explicitly; old test revisions never opt into live search."""
     mode = str(form.get("web_mode", "query"))
-    if mode not in {"query", "urls", "both", "global", "global_and_urls"}:
+    if mode not in {"query", "urls", "both", "global", "global_and_urls", "exa", "exa_and_urls"}:
         raise ValueError("invalid_step_parameters")
-    explicit_urls = mode in {"urls", "both", "global_and_urls"}
+    explicit_urls = mode in {"urls", "both", "global_and_urls", "exa_and_urls"}
     scenario_id = str(form.get("web_scenario_id", "") or "").strip()
     if scenario_id:
         if not scenario_id.isdigit() or int(scenario_id) <= 0:
@@ -807,8 +808,8 @@ async def web_plan(session, identity, form):
             "max_results": int(form.get("web_max_results", "3")),
             "fetch_top_n": int(form.get("web_fetch_top_n", "2")),
         }
-        if mode in {"global", "global_and_urls"}:
-            parameters["source"] = "global_web"
+        if mode in {"global", "global_and_urls", "exa", "exa_and_urls"}:
+            parameters["source"] = "exa" if mode.startswith("exa") else "global_web"
         parse_step_parameters("web.search", parameters)
         steps.append({"name": "search", "operation": "web.search", "parameters": parameters})
     fetch_parameters = {
@@ -994,7 +995,9 @@ def _decode_editor_plan(stored) -> dict:
         search_parameters = parse_step_parameters("web.search", search.parameters) if search else None
         mode = "urls"
         if search_parameters:
-            if search_parameters.source == "global_web":
+            if search_parameters.source == "exa":
+                mode = "exa_and_urls" if fetch_parameters.urls else "exa"
+            elif search_parameters.source == "global_web":
                 mode = "global_and_urls" if fetch_parameters.urls else "global"
             else:
                 mode = "both" if fetch_parameters.urls else "query"

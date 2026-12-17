@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 class CollectedItemAdmin(BaseAdmin, model=CollectedItem):
     name = "Собранный контент"
     name_plural = "Собранный контент"
+    list_hint = "Проверьте, какие публикации собраны из источников и какие прошли отбор."
     icon = "fa fa-database"
     category = "Источники и сбор"
     category_icon = "fa fa-rss"

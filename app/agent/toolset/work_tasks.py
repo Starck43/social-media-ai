@@ -412,7 +412,7 @@ def register_work_task_tools() -> None:
             "steps ([{name, operation (для источника см. work_task_sources), bindings, inputs, scenario_id, parameters}]), "
             "trigger ({type: 'once'|'schedule', cron, timezone}), dry_run, pay_with_own_account. "
             "Для интернета проверьте work_task_sources('web').public_search, не создавайте социальную привязку. "
-            "web.search (parameters: source=global_web, query, max_results, fetch_top_n) → web.fetch → web.analyze; "
+            "web.search (parameters: source=exa (бесплатно) или global_web (Яндекс при доступе), query, max_results, fetch_top_n) → web.fetch → web.analyze; "
             "свяжите шаги inputs.pages по имени. Для анализа либо parameters.method=brief_v1, либо scenario_id."
         ),
         "properties": {

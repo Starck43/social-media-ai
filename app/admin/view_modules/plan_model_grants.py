@@ -17,6 +17,7 @@ from app.services.llm_catalog.catalog_admin import platform_model_choices, save_
 class PlanModelGrantAdmin(BaseAdmin, model=PlanModelGrant):
     name = "Модель тарифа"
     name_plural = "Модели тарифов (не активированы)"
+    list_hint = "Здесь задаются модели для каждого тарифа и назначения. Эти правила пока не применяются."
     category = "ИИ и аналитика"
     category_icon = "fa fa-robot"
     icon = "fa fa-list-check"
@@ -24,6 +25,14 @@ class PlanModelGrantAdmin(BaseAdmin, model=PlanModelGrant):
     can_export = False
     inline_exclude = True
     column_list = ["id", "plan", "capability", "llm_model_id", "priority", "is_active", "is_default"]
+    column_labels = {
+        **BaseAdmin.column_labels,
+        "plan": "Тариф",
+        "capability": "Назначение",
+        "llm_model_id": "ID модели",
+        "priority": "Приоритет",
+        "is_default": "По умолчанию",
+    }
     column_details_list = column_list
     column_sortable_list = ["plan", "capability", "priority", "llm_model_id"]
     column_default_sort = [("plan", False), ("capability", False), ("priority", False), ("llm_model_id", False)]

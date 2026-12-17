@@ -194,6 +194,19 @@ async def _connection_choices(session, identity, ports):
     return items, len(rows) > MAX_CHOICES
 
 
+async def search_choice(session, identity):
+    from app.services.web_research import web_research_service
+
+    choice = public_search_choice(identity)
+    if choice is not None and web_research_service.deployment is not None:
+        preferred = await web_research_service.preferred_search(session, *identity[:2])
+        if preferred == "exa":
+            choice.update(label="Exa", parameters={"source": "exa"}, available=True, state="ready")
+        else:
+            choice.update(available=True, state="ready")
+    return choice
+
+
 def public_search_choice(identity):
     """Non-account discovery input, never a credential or execution authority."""
     from app.services.task_execution_plans import _permits
@@ -228,7 +241,7 @@ async def eligible_sources(task_kind: str):
             raise PermissionError("task_view_denied")
         result = {"task_kind": kind.value, "capabilities": [], "sources": [], "truncated": False}
         if kind == TaskKind.WEB:
-            choice = public_search_choice(identity)
+            choice = await search_choice(session, identity)
             if choice is None:
                 raise PermissionError("source_view_denied")
             return {**result, "public_search": choice}

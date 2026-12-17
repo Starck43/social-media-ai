@@ -49,6 +49,9 @@ class BotActionAdmin(BaseAdmin, model=BotAction):
 
     name = "Действие бота"
     name_plural = "Действия ботов"
+    list_hint = (
+        "Сверьте действие с источником и сценарием. Перед повтором проверьте статус и признак тестового запуска."
+    )
     icon = "fa fa-bolt"
     category = "Задачи и операции"
     category_icon = "fa fa-cogs"
@@ -156,6 +159,7 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
 
     name = "Задача"
     name_plural = "Задачи"
+    list_hint = "Проверьте расписание, режим запуска и последнее состояние автоматизации."
     icon = "fa fa-clock"
     category = "Задачи и операции"
     category_icon = "fa fa-cogs"
@@ -610,6 +614,7 @@ class JobAdmin(BaseAdmin, model=Job):
 
     name = "Выполнение"
     name_plural = "Очередь выполнения"
+    list_hint = "Здесь видны отдельные задания и попытки выполнения. Одна задача может породить несколько заданий."
     icon = "fa fa-list"
     category = "Задачи и операции"
     category_icon = "fa fa-cogs"

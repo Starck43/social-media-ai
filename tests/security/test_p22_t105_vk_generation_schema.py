@@ -47,7 +47,7 @@ def test_dormant_alembic_edge_emits_only_the_bounded_column_add():
     # Render the actual revision through Alembic and the PostgreSQL dialect.
     # No mock invocation/DDL forgery and no database execution on this lane.
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    revision = script.get_revision("p22t105_vk_generation_schema")
+    revision = script.get_revision("0186")
     assert script.get_heads() == [revision.revision]
     assert revision.down_revision == "0185"
     output = StringIO()

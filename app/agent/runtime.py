@@ -1557,6 +1557,7 @@ async def build_system_prompt(*, actor_user_id: int | None = None, is_owner: boo
     from app.agent.prompts import (
         ANALYTICS_SECTION,
         ATTACHMENT_SECTION,
+        CONNECTION_HANDOFF_PROMPT_SECTION,
         QUICK_REPLIES_SECTION,
         SCENARIO_SECTION,
         TASK_SECTION,
@@ -1576,6 +1577,7 @@ async def build_system_prompt(*, actor_user_id: int | None = None, is_owner: boo
         ANALYTICS_SECTION,
         ATTACHMENT_SECTION,
         QUICK_REPLIES_SECTION,
+        CONNECTION_HANDOFF_PROMPT_SECTION,
     ]
 
     tenant = None

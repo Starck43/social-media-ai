@@ -313,6 +313,10 @@ async def _change_workspace_grant(request: Request, selection_id: str, *, attach
         logger.warning("workspace_connector_change_unconfirmed")
         return _workspace_page(request, status=503, error="Результат не подтверждён. Обновите список перед повтором.")
     add_flash(request, "success", "Локальное разрешение этого пространства изменено. Сессия Telegram не завершалась.")
+    if attach and request.headers.get("X-Source-Connect") == "telegram":
+        from .telegram_login import telegram_login_begin
+
+        return await telegram_login_begin(request)
     return _private(RedirectResponse(WORKSPACE_BACK, status_code=303))
 
 

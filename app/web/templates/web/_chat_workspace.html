@@ -23,6 +23,11 @@
 
     <!-- Tab 1: Контекст -->
     <div id="chat-workspace-tabpanel-context" x-show="workspaceTab === 'context'" role="tabpanel" aria-labelledby="chat-workspace-tab-context" data-workspace-tabpanel="context">
+        <div class="chat-panel-actions" x-show="isGeneralChat()" x-cloak>
+            <a class="ui-button ui-button-soft" href="/web/settings?tab=connections" target="_blank" rel="noopener">
+                {{ icon('source') }} Подключить или проверить сервис ↗
+            </a>
+        </div>
         <section x-show="evidenceContext" x-cloak data-workspace-selected-object aria-labelledby="chat-selected-object-title">
             <h3 id="chat-selected-object-title">Выбранный объект</h3>
             <p class="chat-task-name" x-text="evidenceContext?.title"></p>

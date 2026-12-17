@@ -996,3 +996,41 @@ ul#model_type li label {
     min-width: 0;
 }
 .admin-console .admin-list-search #search-input { width: 100%; }
+
+/* Connector installation and personal diagnostics share the same disclosure rows. */
+[data-connector-setup] .connector-row + .connector-row {
+    border-top: 1px solid var(--tblr-border-color);
+}
+[data-connector-setup] summary {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    padding: .625rem 1rem;
+    cursor: pointer;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+[data-connector-setup] summary::-webkit-details-marker { display: none; }
+[data-connector-setup] summary strong { flex: 0 1 14rem; font-weight: 500; }
+[data-connector-setup] summary .text-secondary { margin-left: auto; flex-shrink: 0; }
+[data-connector-setup] summary i { color: var(--tblr-secondary); font-size: .75rem; }
+[data-connector-setup] details[open] summary i { transform: rotate(180deg); }
+[data-connector-setup] summary:hover,
+[data-connector-setup] details[open] summary { background-color: var(--tblr-bg-surface-secondary); }
+[data-connector-setup] summary:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }
+[data-connector-setup] .connector-body { padding: 1rem; overflow-wrap: anywhere; }
+[data-connector-setup] .table { min-width: 42rem; }
+.admin-console [data-connector-setup] .table thead th,
+[data-connector-setup] .table td:first-child,
+[data-connector-setup] .table td:nth-child(2) { white-space: nowrap; }
+@media (max-width: 991.98px) {
+    [data-connector-setup] summary {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        gap: .25rem .5rem;
+        padding: .75rem;
+    }
+    [data-connector-setup] summary .text-secondary { grid-area: 1 / 2; }
+    [data-connector-setup] summary i { grid-area: 1 / 3; }
+    [data-connector-setup] summary span:not(.text-secondary) { grid-column: 1 / -1; }
+}

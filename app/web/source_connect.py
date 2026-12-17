@@ -89,14 +89,18 @@ def slack_state(rows, can_write, *, transport_enabled=False, oauth_configured=Fa
     return "add" if (can_write and oauth_configured) else "unavailable"
 
 
+async def telegram_choices(accounts, **scope):
+    """Exclude only active grants for this exact personal session revision."""
+    if not accounts:
+        return []
+    grants = await connector_authorizations.list_grants(**scope)
+    active = {(row["authorization_id"], row["authorization_revision"]) for row in grants if row["is_active"]}
+    return [row for row in accounts if (row["authorization_id"], row["revision"]) not in active]
+
+
 async def telegram_state(accounts, can_attach, **scope):
-    revisions = {(row["authorization_id"], row["revision"]) for row in accounts}
-    if revisions:
-        grants = await connector_authorizations.list_grants(**scope)
-        if any(
-            row["is_active"] and (row["authorization_id"], row["authorization_revision"]) in revisions for row in grants
-        ):
-            return "connected"
+    if len(await telegram_choices(accounts, **scope)) < len(accounts):
+        return "connected"
     return "add" if can_attach else "unavailable"
 
 

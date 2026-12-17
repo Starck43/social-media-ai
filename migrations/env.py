@@ -139,7 +139,7 @@ def on_version_apply(
         # Notification payload compatibility has no access catalog effects.
         "0183",
         # Dormant VK storage does not own access catalog rows.
-        "p22t105_vk_generation_schema",
+        "0186",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

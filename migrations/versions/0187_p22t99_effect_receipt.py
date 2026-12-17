@@ -5,8 +5,8 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t99_effect_receipt"
-down_revision = "0185"
+revision = "0187"
+down_revision = "0186"
 branch_labels = None
 depends_on = None
 

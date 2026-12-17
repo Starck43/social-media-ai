@@ -136,10 +136,12 @@ def on_version_apply(
         "0180",
         "0181",
         "0185",
-        # Private synthetic effect receipts are not generic CRUD resources.
-        "p22t99_effect_receipt",
         # Notification payload compatibility has no access catalog effects.
         "0183",
+        # Dormant VK storage does not own access catalog rows.
+        "0186",
+        # Private synthetic effect receipts are not generic CRUD resources.
+        "0187",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

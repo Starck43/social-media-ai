@@ -125,10 +125,8 @@ async def test_real_claim_invokes_one_nonbillable_simulation_and_replays_receipt
         # rolls back on an unexpected success as well as on any other failure.
         with pytest.raises(RuntimeError, match="Cannot remove a recorded native rehearsal receipt"):
             with connection.begin_nested():
-                command.downgrade(config, "0185")
-        assert connection.scalar(text('SELECT version_num FROM "t99_effect_drill".alembic_version')) == (
-            "p22t99_effect_receipt"
-        )
+                command.downgrade(config, "0186")
+        assert connection.scalar(text('SELECT version_num FROM "t99_effect_drill".alembic_version')) == "0187"
     [retained] = await _effects(workspace)
     assert retained.effect_key == row.effect_key and retained.state == "settled"
 

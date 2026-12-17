@@ -2,20 +2,20 @@
 
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.engine import make_url
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import UserCredential
+from app.models import PlatformRole, User, UserCredential
 from app.models.managers.user_credential_manager import user_credentials
 from app.services.social.vk_oauth import _store_vault_token
 from tests.support.schema_guard import require_isolated_schema
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
@@ -41,6 +41,25 @@ async def dormant_target(monkeypatch):
     return url.database != "t105_dormant_control"
 
 
+@pytest.fixture
+async def dormant_user_id(dormant_target):
+    # The physical target is checked before any seed writes. The personal
+    # vault needs only an active user, not a workspace or tenant membership.
+    tag = f"t105-dormant-{uuid4().hex}"
+    async with async_session_maker() as db, db.begin():
+        role_id = (await db.scalars(select(PlatformRole.id).where(PlatformRole.codename == "user"))).one()
+        owner = User(username=tag, email=f"{tag}@example.invalid", hashed_password="synthetic", role_id=role_id)
+        db.add(owner)
+        await db.flush()
+        user_id = owner.id
+    try:
+        yield user_id
+    finally:
+        async with async_session_maker() as db, db.begin():
+            # The credential is owned by this synthetic user and cascades.
+            await db.execute(delete(User).where(User.id == user_id))
+
+
 async def _read_vault(user_id, *, prepared):
     # A fresh ordinary ORM read and a narrow direct DDL witness on the same row.
     async with async_session_maker() as db:
@@ -56,8 +75,8 @@ async def _read_vault(user_id, *, prepared):
         return row.id, row.reveal(), row.label, generation
 
 
-async def test_canonical_vault_writes_change_only_the_requested_fields(dormant_target, workspace):
-    user_id = workspace.user.id
+async def test_canonical_vault_writes_change_only_the_requested_fields(dormant_target, dormant_user_id):
+    user_id = dormant_user_id
     # Same issuer-independent local storage entry point used by ordinary OAuth,
     # with inert fixture strings; there is no authorization or network exchange.
     await _store_vault_token(user_id=user_id, access_token="fixture-first", refresh_token=None, expires_in=300, meta={})

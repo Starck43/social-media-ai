@@ -119,11 +119,24 @@ async def world(monkeypatch):
     key, now = f"t99-c1-{uuid4().hex}", datetime.now(timezone.utc)
     async with async_session_maker() as session, session.begin():
         role_id = await session.scalar(select(PlatformRole.id).where(PlatformRole.codename == "user"))
+        reviewer_role_id = (
+            await session.scalars(select(PlatformRole.id).where(PlatformRole.codename == "admin"))
+        ).one()
         owner_id = await session.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "owner"))
         user = User(
             username=key, email=f"{key}@example.invalid", hashed_password="synthetic", role_id=role_id, is_active=True
         )
-        session.add(user)
+        # Mirror the reviewed guard fixtures: the payer remains an ordinary
+        # member. This separate synthetic reviewer has no workspace membership,
+        # account, catalog or execution context, and signs only setup records.
+        reviewer = User(
+            username=f"{key}-reviewer",
+            email=f"{key}-reviewer@example.invalid",
+            hashed_password="synthetic-not-a-login",
+            role_id=reviewer_role_id,
+            is_active=True,
+        )
+        session.add_all([user, reviewer])
         await session.flush()
         tenant = Tenant(name=key, slug=key, plan="pro", plan_holder_user_id=user.id)
         account = PersonalBillingAccount(
@@ -160,7 +173,7 @@ async def world(monkeypatch):
                 PersonalBillingCutover(
                     account_id=account.id,
                     effective_at=datetime.combine(now.date(), time.min, timezone.utc),
-                    reviewed_by_user_id=user.id,
+                    reviewed_by_user_id=reviewer.id,
                     review_version="synthetic-t99-only",
                 ),
             ]
@@ -218,7 +231,7 @@ async def world(monkeypatch):
                     max_input_tokens=1024,
                     max_output_tokens=16,
                     request_mode="text_only",
-                    reviewed_by_user_id=user.id,
+                    reviewed_by_user_id=reviewer.id,
                 ),
                 CollectedItem(
                     tenant_id=tenant.id,

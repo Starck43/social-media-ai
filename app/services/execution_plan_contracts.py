@@ -133,6 +133,13 @@ class NativeEffectPreview(Contract):
         return self
 
 
+class NativeEffectRehearsal(NativeEffectPreview):
+    """One non-billable cached action witness; no production capability is selected."""
+
+    rate_limit_per_hour: int = Field(default=1, ge=0, le=1)
+    cooldown_seconds: int = Field(default=0, ge=0, le=86400)
+
+
 @dataclass(frozen=True)
 class Operation:
     output: Port | None
@@ -200,6 +207,7 @@ class ExecutionPlan(Contract):
     social_plan: dict[str, JsonValue] | None = None
     legacy_effects: LegacyEffects | None = None
     effect_preview: NativeEffectPreview | None = Field(default=None, exclude_if=lambda value: value is None)
+    effect_rehearsal: NativeEffectRehearsal | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("version", mode="before")
     @classmethod
@@ -213,11 +221,12 @@ class ExecutionPlan(Contract):
         bindings = {binding.name: binding for binding in self.bindings}
         if len(bindings) != len(self.bindings):
             raise ExecutionPlanError("duplicate_binding")
-        if self.effect_preview is not None:
+        if self.effect_preview is not None and (not self.dry_run or self.effect_rehearsal is not None):
+            raise ExecutionPlanError("invalid_effect_preview")
+        if self.effect_preview is not None or self.effect_rehearsal is not None:
             step = self.steps[0]
             if (
-                not self.dry_run
-                or self.pay_with_own_account
+                self.pay_with_own_account
                 or self.trigger.type != "once"
                 or self.social_plan is not None
                 or self.legacy_effects is not None

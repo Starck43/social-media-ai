@@ -140,6 +140,8 @@ def on_version_apply(
         "0183",
         # Dormant VK storage does not own access catalog rows.
         "0186",
+        # Private synthetic effect receipts are not generic CRUD resources.
+        "0187",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

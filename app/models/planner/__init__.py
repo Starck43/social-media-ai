@@ -7,6 +7,7 @@ from .legacy import LegacyTaskId, TaskBackfillRecord, TaskBackfillRun, TaskLink,
 from .reminder import PlannerReminder
 from .task import PlannerTask
 from .task_decision import TaskDecision, TaskDecisionLink
+from .task_effect_receipt import TaskEffectReceipt
 from .task_run import TaskRun, TaskTrigger
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "TaskBackfillRecord",
     "TaskDecision",
     "TaskDecisionLink",
+    "TaskEffectReceipt",
     "TaskRun",
     "TaskTrigger",
     "PlannerEventRun",

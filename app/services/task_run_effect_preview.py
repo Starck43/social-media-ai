@@ -20,10 +20,14 @@ MAX_EFFECT_PREVIEW_TEXT = 16384
 @contextmanager
 def effect_preview_resources(plan):
     """Fence all resource resolution for preview; ordinary plans are untouched."""
-    if plan.effect_preview is None:
+    if plan.effect_rehearsal is not None:
+        from app.services.task_run_effect_claim import require_synthetic_effect
+
+        require_synthetic_effect()
+    elif plan.effect_preview is None:
         yield
         return
-    if not settings.NATIVE_EFFECT_PREVIEW_ENABLED:
+    elif not settings.NATIVE_EFFECT_PREVIEW_ENABLED:
         raise ExecutionPlanError("unsupported_execution_effects")
     with without_vk_renewal():
         yield
@@ -59,9 +63,7 @@ async def preview_keywords(config: NativeEffectPreview, texts: Iterable[str | No
         raise ValueError("invalid_effect_preview")
     # Use the exact legacy literal matcher without the dispatcher for trigger
     # kinds (which logs counts). Private preview counts stay in the receipt only.
-    matching = await TriggerEvaluator()._filter_by_keywords(
-        items, {"keywords": config.keywords, "mode": config.mode, "case_sensitive": config.case_sensitive}
-    )
+    matching = await cached_keyword_matches(config, items)
     return {
         "scanned": len(items),
         "matched": len(matching),
@@ -69,6 +71,12 @@ async def preview_keywords(config: NativeEffectPreview, texts: Iterable[str | No
         "cooldown_seconds": config.cooldown_seconds,
         "guard_state": "not_reserved",
     }
+
+
+async def cached_keyword_matches(config: NativeEffectPreview, items: list[dict]) -> list[dict]:
+    return await TriggerEvaluator()._filter_by_keywords(
+        items, {"keywords": config.keywords, "mode": config.mode, "case_sensitive": config.case_sensitive}
+    )
 
 
 def safe_effect_preview(raw) -> dict | None:

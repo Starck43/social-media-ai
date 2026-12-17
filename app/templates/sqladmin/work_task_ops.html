@@ -20,17 +20,17 @@
     </div>
     <div class="card mb-3">
         <div class="card-header"><h3 class="card-title">Запуски</h3></div>
-        <table class="table card-table"><thead><tr><th>ID</th><th>Версия плана</th><th>Статус</th><th>Повтор</th></tr></thead><tbody>
+        <div class="table-responsive"><table class="table card-table"><thead><tr><th>ID</th><th>Версия плана</th><th>Статус</th><th>Повтор</th></tr></thead><tbody>
         {% for r in detail.runs %}<tr><td>{{ r.run_id }}</td><td>{{ r.revision }}</td><td>{{ r.status }}</td><td>{{ 'да' if r.replayed else 'нет' }}</td></tr>
         {% else %}<tr><td colspan="4">Запусков нет.</td></tr>{% endfor %}
-        </tbody></table>
+        </tbody></table></div>
     </div>
     <div class="card">
         <div class="card-header"><h3 class="card-title">Ожидающие решения</h3></div>
-        <table class="table card-table"><thead><tr><th>Ссылка</th><th>Источник</th><th>Название</th></tr></thead><tbody>
+        <div class="table-responsive"><table class="table card-table"><thead><tr><th>Ссылка</th><th>Источник</th><th>Название</th></tr></thead><tbody>
         {% for p in detail.pending %}<tr><td>{{ p.reference }}</td><td>{{ p.source }}</td><td>{{ p.label }}</td></tr>
         {% else %}<tr><td colspan="3">Нет.</td></tr>{% endfor %}
-        </tbody></table>
+        </tbody></table></div>
     </div>
     {% endif %}
 </div>

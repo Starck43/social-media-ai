@@ -13,22 +13,22 @@
             </p>
             {% if service.missing %}<p class="text-danger">Не хватает: {{ service.missing | join(', ') }}</p>{% endif %}
             <p><b>Активация:</b> {{ service.activation }}</p>
-            <table class="table table-vcenter card-table">
+            <div class="table-responsive"><table class="table table-vcenter card-table">
                 <thead><tr><th>Поле</th><th>Владелец</th><th>Секрет</th><th>Ротация</th></tr></thead>
                 <tbody>
                 {% for f in service.fields %}
                 <tr><td>{{ f.field }}</td><td>{{ f.owner }}</td><td>{{ 'да' if f.secret else 'нет' }}</td><td>{{ f.rotation }}</td></tr>
                 {% endfor %}
                 </tbody>
-            </table>
-            <table class="table table-vcenter card-table">
+            </table></div>
+            <div class="table-responsive"><table class="table table-vcenter card-table">
                 <thead><tr><th>Операция</th><th>Способ</th><th>Направление</th><th>Ресурс</th></tr></thead>
                 <tbody>
                 {% for m in service.methods %}
                 <tr><td>{{ m.capability }}</td><td>{{ m.method }}</td><td>{{ m.direction }}</td><td>{{ m.kind }}</td></tr>
                 {% endfor %}
                 </tbody>
-            </table>
+            </table></div>
         </div>
     </div>
     {% endfor %}

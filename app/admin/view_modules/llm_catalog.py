@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 class LLMProviderAdmin(BaseAdmin, model=LLMProvider):
     name = "Провайдер ИИ"
     name_plural = "Провайдеры ИИ"
+    list_hint = "Проверьте адрес сервиса и формат API. Тарифы отдельных моделей указаны в разделе «Модели ИИ»."
     icon = "fa fa-server"
     category = "ИИ и аналитика"
     category_icon = "fa fa-robot"
@@ -403,6 +404,7 @@ def _catalog_rate(value, token_unit: int) -> str:
 class LLMModelAdmin(BaseAdmin, model=LLMModel):
     name = "Модель ИИ"
     name_plural = "Модели ИИ"
+    list_hint = "Сверяйте цены с единицей тарификации. Стоимость работы с кэшем указана отдельно."
     icon = "fa fa-microchip"
     category = "ИИ и аналитика"
     category_icon = "fa fa-robot"

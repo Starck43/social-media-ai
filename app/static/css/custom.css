@@ -912,3 +912,82 @@ ul#model_type li label {
 .admin-related-inline > summary:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }
 .admin-related-inline .inline-toggle-icon { width: 1rem; height: 1rem; flex-shrink: 0; }
 .admin-related-inline[open] .inline-toggle-icon { transform: rotate(90deg); }
+
+/* Keep wide console tables scrollable inside the card, including long external IDs. */
+.admin-console .table-responsive {
+    max-width: 100%;
+    min-width: 0;
+}
+.admin-console .table-responsive .table thead th {
+    white-space: normal;
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: .8125rem;
+    line-height: 1.35;
+    vertical-align: middle;
+}
+.admin-console .table-responsive .table td {
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+.admin-console .admin-list-main,
+.admin-console .admin-list-layout {
+    min-width: 0;
+}
+.admin-console .admin-list-layout > .admin-list-main { flex: 1 1 0; }
+.admin-console .admin-list-layout > .filter-sidebar-col { flex: 0 0 25%; }
+.admin-console .admin-list-tools > .dropdown { flex: 0 0 auto; }
+.admin-console .admin-list-tools > .admin-list-search {
+    flex: 1 1 20rem;
+    max-width: 38rem;
+    margin-left: auto;
+}
+.admin-list-scroll { max-height: 65vh; }
+.admin-list-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--tblr-bg-surface-secondary);
+}
+.admin-list-scroll .table th:not(.w-1) { min-width: 7rem; }
+.admin-list-scroll .table th:nth-child(3) { min-width: 4rem; }
+.admin-list-scroll .table td {
+    max-width: 26rem;
+    white-space: normal;
+}
+.admin-list-scroll .table td.text-nowrap a {
+    display: inline-grid;
+    place-content: center;
+    min-width: 1.75rem;
+    min-height: 2rem;
+}
+.admin-console .admin-detail-table td {
+    white-space: normal;
+    vertical-align: top;
+}
+.admin-console .admin-detail-table td:first-child {
+    width: 28%;
+    white-space: normal;
+    color: var(--tblr-secondary);
+}
+.admin-console .admin-list .card-footer > * { flex: 0 1 auto; }
+@media (max-width: 767px) {
+    .admin-list-layout { flex-direction: column; }
+    .admin-console .admin-list-layout > .admin-list-main,
+    .admin-console .admin-list-layout > .filter-sidebar-col { flex: auto; width: 100%; }
+    .admin-list .card-header, .admin-list .card-body, .admin-list .card-footer { padding: .75rem; }
+}
+.admin-console .row-deck > .col-12:has(.table-responsive) {
+    flex-direction: column;
+    min-width: 0;
+}
+.admin-console .admin-list-search,
+.admin-console .admin-list-search #search-input { min-width: 0; }
+.admin-list-scroll .table th.admin-list-description { min-width: 15rem; }
+.admin-console .admin-list-search .input-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    width: 100%;
+    min-width: 0;
+}
+.admin-console .admin-list-search #search-input { width: 100%; }

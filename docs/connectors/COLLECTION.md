@@ -125,7 +125,7 @@ Adding a platform is one `ConnectionSpec` row plus, for OAuth, a branch in
 
 ### Admin
 
-`UserCredentialAdmin` (sqladmin → «Личные креды»): the form takes the secret in
+`UserCredentialAdmin` (sqladmin → «Личные ключи доступа»): the form takes the secret in
 plaintext and encrypts it before saving (`gAAAAA...` values are left alone, so
 re-saving without editing does not double-encrypt). Application secrets
 (app_id, bot tokens) are **not** in the DB — set them in `.env`.

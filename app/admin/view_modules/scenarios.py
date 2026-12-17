@@ -45,6 +45,7 @@ def _crm_only_if_existing(form, field):
 class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
     name = "Сценарий"
     name_plural = "Сценарии"
+    list_hint = "Сценарий задаёт инструкции для обработки данных. Сверьте тип задачи и настройки модели."
     icon = "fa fa-robot"
     category = "ИИ и аналитика"
     category_icon = "fa fa-robot"
@@ -480,6 +481,7 @@ class ScenarioTemplateAdmin(BaseAdmin, model=ScenarioTemplate):
 
     name = "Шаблон сценария"
     name_plural = "Шаблоны сценариев"
+    list_hint = "Шаблоны задают начальные настройки при создании сценария."
     icon = "fa fa-layer-group"
     category = "ИИ и аналитика"
     category_icon = "fa fa-robot"

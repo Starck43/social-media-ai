@@ -37,6 +37,8 @@ def test_connection_actions(engine, width, theme):
         reusable=[dict(subject_key="737", authorization_id=4, revision=3)],
     )
     fragment = env.get_template("web/telegram_login.html").render(**ctx)
+    ctx.update(service_state="connected", can_attach=False, reusable=[])
+    success = env.get_template("web/telegram_login.html").render(**ctx)
     posts = []
 
     def respond(route):
@@ -46,7 +48,7 @@ def test_connection_actions(engine, width, theme):
         if route.request.method == "POST":
             posts.append((path, parse_qs(route.request.post_data)))
         if route.request.headers.get("x-source-connect") == "telegram":
-            return route.fulfill(content_type="text/html", body=fragment)
+            return route.fulfill(content_type="text/html", body=success if posts else fragment)
         if path == "/web/settings":
             return route.fulfill(content_type="text/html", body=html)
         route.abort()
@@ -80,4 +82,6 @@ def test_connection_actions(engine, width, theme):
                 dict(_csrf=["csrf"], expected_revision=["3"], confirm=["attach-workspace"]),
             )
         ]
+        expect(page.locator(".source-connect-success svg")).to_be_visible()
+        expect(page.locator("#conn-ws-telegram .settings-connector-badge-wrap")).to_contain_text("Доступ разрешён")
         browser.close()

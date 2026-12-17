@@ -4,7 +4,7 @@ import asyncio
 import json
 from datetime import timedelta
 from hashlib import sha256
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 from sqlalchemy import func, select
@@ -18,6 +18,7 @@ from app.models import BotAction, CollectedItem, LLMAttempt, LLMOutcomeEvent, So
 from app.models.llm.llm_dispatch_receipt import LLMDispatchReceipt
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskEffectReceipt, TaskRun
+from app.services import task_run_effect_claim
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.monitoring.collector import ContentCollector
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -149,6 +150,63 @@ async def test_two_exact_reservations_contend_at_one_rolling_slot(workspace, vk_
     refusals = [x for x in outcomes if isinstance(x, ExecutionPlanError)]
     assert len(refusals) == 1 and str(refusals[0]) == "effect_rehearsal_rate"
     simulator.assert_not_called()
+
+
+async def test_rolling_hour_follows_effective_start_after_late_reservation(
+    workspace, vk_sources, simulator, monkeypatch
+):
+    async with async_session_maker() as session:
+        reserved_at = await session.scalar(select(func.clock_timestamp()))
+    now = reserved_at
+
+    async def effect_now(_session):
+        return now
+
+    # Freeze only the rate decision clock; Job ownership/claims and the
+    # actual committed worker/receipt path continue using normal clocks.
+    monkeypatch.setattr(task_run_effect_claim, "_effect_now", effect_now)
+    with synthetic_effect_sink(simulator):
+        task, ref, first = await _admit(workspace, vk_sources[0], cooldown=0)
+        job = await JobManager.claim_job(first.job_id)
+        assert job is not None
+        claim = JobClaim.capture(job)
+        with tenant_scope(claim.tenant_id):
+            first_key = await reserve_effect(claim)
+        [reserved] = await _effects(workspace)
+        assert reserved.state == "reserved" and reserved.reserved_at == reserved_at and reserved.started_at is None
+        simulator.assert_not_called()
+
+        first_start = now = reserved_at + timedelta(minutes=59)
+        assert (await _execute_claimed(job))["status"] == "done"
+        [settled] = await _effects(workspace)
+        assert settled.state == "settled" and settled.reserved_at == reserved_at and settled.started_at == first_start
+        simulator.assert_awaited_once_with(first_key)
+
+        # The reservation has aged out, but the first start was just over a
+        # minute ago. No cooldown masks the rolling start guard here.
+        now = reserved_at + timedelta(hours=1, seconds=1)
+        with workspace.scope():
+            second = await task_run_service.admit_manual(
+                task.id, expected_revision=ref.revision, request_key="effect-2"
+            )
+        assert (await _execute(second))["status"] == "failed"
+        async with async_session_maker() as session:
+            run = await session.get(TaskRun, second.run_id)
+            assert run.result["code"] == "effect_rehearsal_rate"
+        assert len(await _effects(workspace)) == 1
+        simulator.assert_awaited_once_with(first_key)
+
+        now = first_start + timedelta(hours=1, seconds=1)
+        with workspace.scope():
+            successor = await task_run_service.admit_manual(
+                task.id, expected_revision=ref.revision, request_key="effect-3"
+            )
+        assert (await _execute(successor))["status"] == "done"
+    first_row, successor_row = await _effects(workspace)
+    assert first_row.run_id == first.run_id and successor_row.run_id == successor.run_id
+    assert successor_row.started_at == now and successor_row.state == "settled"
+    assert simulator.await_count == 2
+    simulator.assert_has_awaits([call(first_row.effect_key), call(successor_row.effect_key)])
 
 
 @pytest.mark.parametrize("block", ["cancel", "disable"])

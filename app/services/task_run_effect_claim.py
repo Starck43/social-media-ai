@@ -7,7 +7,7 @@ from contextvars import ContextVar
 from datetime import timedelta
 from hashlib import sha256
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -20,6 +20,7 @@ from app.services.execution_plan_contracts import ExecutionPlanError
 from app.types import ActionType
 
 DRILL_SCHEMA = "t99_effect_drill"
+EFFECT_HOUR = timedelta(hours=1)
 Sink = Callable[[str], Awaitable[str | None]]
 _sink: ContextVar[Sink | None] = ContextVar("t99_synthetic_effect_sink", default=None)
 
@@ -161,6 +162,31 @@ async def _receipt(session, tenant, key):
     )
 
 
+async def _effect_now(session):
+    return await session.scalar(select(func.clock_timestamp()))
+
+
+async def _require_capacity(session, run, config, now, *, own_id=None):
+    # Caller already holds the shared task fence. A start and its later
+    # settlement count once, from the effective start, not the reservation.
+    ledger = TaskEffectReceipt
+    scope = (ledger.tenant_id == run.tenant_id, ledger.task_id == run.task_id)
+    if own_id is not None:
+        scope += (ledger.id != own_id,)
+    held = (await session.scalar(select(ledger.id).where(*scope, ledger.state == "started").limit(1))) is not None
+    cutoff = now - EFFECT_HOUR
+    recent = await session.scalar(
+        select(func.count(ledger.id)).where(
+            *scope,
+            or_(and_(ledger.state == "reserved", ledger.reserved_at >= cutoff), ledger.started_at >= cutoff),
+        )
+    )
+    latest = await session.scalar(select(func.max(ledger.settled_at)).where(*scope))
+    error = guard_reason(config, now, recent=recent, latest_settled=latest, held=held)
+    if error:
+        raise ExecutionPlanError(error)
+
+
 async def reserve_effect(claim, *, position=0):
     """Commit a one-hour/cooldown reservation without starting the effect."""
     async with async_session_maker() as session, session.begin():
@@ -176,15 +202,8 @@ async def reserve_effect(claim, *, position=0):
             return key
         ledger = TaskEffectReceipt
         scope = (ledger.tenant_id == run.tenant_id, ledger.task_id == run.task_id)
-        now = await session.scalar(select(func.clock_timestamp()))
-        held = (await session.scalar(select(ledger.id).where(*scope, ledger.state == "started").limit(1))) is not None
-        recent = await session.scalar(
-            select(func.count(ledger.id)).where(*scope, ledger.reserved_at >= now - timedelta(hours=1))
-        )
-        latest = await session.scalar(select(func.max(ledger.settled_at)).where(*scope))
-        error = guard_reason(config, now, recent=recent, latest_settled=latest, held=held)
-        if error:
-            raise ExecutionPlanError(error)
+        now = await _effect_now(session)
+        await _require_capacity(session, run, config, now)
         # Do not re-key an existing run if its captured target has drifted,
         # even after its budget window has elapsed.
         if await session.scalar(select(ledger.id).where(*scope, ledger.run_id == run.id).limit(1)) is not None:
@@ -216,11 +235,13 @@ async def _advance(claim, key, *, position, settle=False):
         required = "started" if settle else "reserved"
         if key != expected or row is None or not _same_claim(row, run, step, intent, claim) or row.state != required:
             raise ExecutionPlanError("task_step_outcome_requires_review")
-        now = await session.scalar(select(func.clock_timestamp()))
+        now = await _effect_now(session)
         if not settle:
             # A reservation never authorizes starting after its budget window.
-            if row.reserved_at < now - timedelta(hours=1):
+            if row.reserved_at < now - EFFECT_HOUR:
                 raise ExecutionPlanError("effect_rehearsal_rate")
+            await _require_capacity(session, run, config, now, own_id=row.id)
+            # Cancellation fences the attempt only until this decision commits.
             row.state, row.started_at = "started", now
         else:
             row.state, row.settled_at = "settled", now

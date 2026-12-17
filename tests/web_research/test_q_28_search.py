@@ -1,23 +1,27 @@
 """Real workspace access and durable quota; external providers replaced in tests."""
 
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import select, update
 
 from app.admin import search_policy as admin
-from app.admin.csrf import CSRFTokenManager, issue_token
 from app.core.database import async_session_maker
-from app.core.tenant_context import tenant_scope
+from app.core.hashing import get_password_hash
 from app.models import PlatformRole, User
 from app.services.web_research import WebResearchRefusal
 from app.services.web_research.exa import parse_results
 from app.services.web_research.service import configured_service
 from app.services.web_research.yandex import YandexRunner, YandexSettings
 from app.web.task_editor import web_plan
+from tests.admin.test_p11_t28_live_workspace_console import (  # noqa: F401
+    PASSWORD,
+    admin_client,
+    live_admin_app,
+    login,
+    token_from,
+)
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.web_research.test_p20_t12_db import _scoped, research_world  # noqa: F401
 
@@ -41,8 +45,27 @@ async def test_exa_contract():
         assert not bindings and p["steps"][0]["parameters"]["source"] == "exa"
 
 
-async def test_owner_settings_and_durable_dispatch(research_world, monkeypatch):
-    world = research_world
+@pytest.fixture
+async def operators(research_world):
+    users = research_world.users[:2]
+    async with async_session_maker() as session, session.begin():
+        for actor, kind in zip(users, ["superuser", "admin"]):
+            role = await session.scalar(select(PlatformRole.id).where(PlatformRole.codename == kind))
+            await session.execute(
+                update(User)
+                .where(User.id == actor.id)
+                .values(role_id=role, hashed_password=get_password_hash(PASSWORD))
+            )
+    try:
+        yield research_world
+    finally:
+        async with async_session_maker() as session, session.begin():
+            for actor in users:
+                await session.execute(update(User).where(User.id == actor.id).values(role_id=actor.role_id))
+
+
+async def test_owner_settings_and_durable_dispatch(operators, live_admin_app, monkeypatch):
+    world = operators
     tid = world.tenants[0].id
     settings = YandexSettings(
         _env_file=None, enabled=False, tenant_id=0, daily_limit=0, folder_id="test", api_key="fixture"
@@ -54,29 +77,19 @@ async def test_owner_settings_and_durable_dispatch(research_world, monkeypatch):
     monkeypatch.setattr("app.services.web_research.exa.search", free)
     service = configured_service(settings)
     service.deployment = settings
-    view = admin.SearchPolicyAdmin()
-    actor = SimpleNamespace(id=world.users[0].id, is_superuser=False)
-    req = SimpleNamespace(
-        state=SimpleNamespace(admin_user=actor),
-        app=SimpleNamespace(state=SimpleNamespace(csrf_manager=CSRFTokenManager("fixture"))),
-        session={},
-        method="POST",
-    )
+    route = "/admin/search-policy"
     fields = {"tenant_id": str(tid), "access": "superuser", "daily_limit": "1"}
-    req.form = AsyncMock(return_value=fields)
-    with pytest.raises(HTTPException):
-        await view.search_policy(req)
-    actor.is_superuser = True
-    with pytest.raises(HTTPException):
-        await view.search_policy(req)
-    fields["csrf_token"] = issue_token(req)
-    with pytest.raises(HTTPException):
-        await view.search_policy(req)
-    async with async_session_maker() as session, session.begin():
-        role = await session.scalar(select(PlatformRole.id).where(PlatformRole.codename == "superuser"))
-        await session.execute(update(User).where(User.id == actor.id).values(role_id=role))
-    with tenant_scope(bypass=True):
-        assert (await view.search_policy(req)).status_code == 303
+    async with admin_client(live_admin_app) as client:
+        await login(client, world.users[1])
+        assert (await client.get(route)).status_code == 403
+    async with admin_client(live_admin_app) as client:
+        await login(client, world.users[0])
+        page = await client.get(route, params={"tenant_id": tid})
+        assert page.status_code == 200, page.text[:300]
+        assert "Кто может пользоваться Яндексом" in page.text
+        assert (await client.post(route, data=fields)).status_code == 403
+        fields["csrf_token"] = token_from(page.text)
+        assert (await client.post(route, data=fields)).status_code == 303
     data = dict(query="public", fetch_top_n=0)
     with _scoped(world, role="manager"):
         assert (await service.research(data, require_durable=True)).provider_used == "exa"
@@ -84,8 +97,11 @@ async def test_owner_settings_and_durable_dispatch(research_world, monkeypatch):
             await service.research(dict(data, provider="yandex_search_api"), require_durable=True)
     paid.assert_not_awaited()
     fields["access"] = "workspace"
-    with tenant_scope(bypass=True):
-        assert (await view.search_policy(req)).status_code == 303
+    async with admin_client(live_admin_app) as client:
+        await login(client, world.users[0])
+        page = await client.get(route, params={"tenant_id": tid})
+        fields["csrf_token"] = token_from(page.text)
+        assert (await client.post(route, data=fields)).status_code == 303
     with _scoped(world, role="manager"):
         assert (await service.research(data, require_durable=True)).provider_used == "yandex_search_api"
         with pytest.raises(WebResearchRefusal) as err:

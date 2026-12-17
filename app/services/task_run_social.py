@@ -26,7 +26,10 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
     from app.services.task_run_worker import TaskStepUnavailable
 
     preview = context.plan.effect_preview if step.operation == "social.cached" else None
-    if preview is not None and (not context.plan.dry_run or len(resources) != 1):
+    rehearsal = context.plan.effect_rehearsal if step.operation == "social.cached" else None
+    if (preview is not None and not context.plan.dry_run) or (
+        (preview is not None or rehearsal is not None) and len(resources) != 1
+    ):
         raise TaskStepUnavailable("unsupported_execution_effects")
     parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else None
     window = parameters.window if parameters is not None else step.window
@@ -158,6 +161,20 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
         query = query.order_by(CollectedItem.id)
         if step.operation == "social.cached":
             query = query.limit(parameters.collection.limit if parameters is not None else step.max_items or 100)
+        if rehearsal is not None:
+            from hashlib import sha256
+
+            from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT, cached_keyword_matches
+            from app.services.task_run_worker import TaskRunStopped
+
+            bounded = func.left(CollectedItem.text, MAX_EFFECT_PREVIEW_TEXT + 1)
+            rows = (await session.execute(query.with_only_columns(CollectedItem.id, bounded))).all()
+            items = [{"id": item_id, "text": body or ""} for item_id, body in rows]
+            if any(len(item["text"]) > MAX_EFFECT_PREVIEW_TEXT for item in items):
+                raise TaskRunStopped("task_step_unavailable")
+            matching = await cached_keyword_matches(rehearsal, items)
+            targets = [(source.id, item["id"], sha256(item["text"].encode()).hexdigest()) for item in matching[:2]]
+            return StepOutput(targets, len(targets))
         if preview is not None:
             from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT, preview_keywords
 

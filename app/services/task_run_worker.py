@@ -95,6 +95,10 @@ def validate_runtime_plan(plan: ExecutionPlan, *, check_discovery: bool = True) 
         plan.effect_preview is not None and not settings.NATIVE_EFFECT_PREVIEW_ENABLED
     ):
         raise ExecutionPlanError("unsupported_execution_effects")
+    if plan.effect_rehearsal is not None:
+        from app.services.task_run_effect_claim import require_synthetic_effect
+
+        require_synthetic_effect()
     for step in plan.steps:
         parameters = step.parameters or {}
         if check_discovery and step.operation == "web.search" and parameters.get("source") == "global_web":
@@ -260,14 +264,14 @@ async def _authorize_step(session, run, plan, step, outputs):
         from app.services.task_run_effect_preview import effect_preview_resources, lock_effect_preview_source
 
         with effect_preview_resources(plan):
-            if plan.effect_preview is not None:
-                # Existing actor/workspace/membership share locks precede the
+            if plan.effect_preview is not None or plan.effect_rehearsal is not None:
+                # Existing actor/workspace/membership locks precede the
                 # lifecycle lock. This dry-run uses the same transaction through
                 # authorization, the local cache read and claimed checkpoint.
                 await lock_effect_preview_source(session, run.tenant_id, plan.bindings[0].resource_id)
             resources = await _resolve_bindings(session, run, plan, step, outputs)
         required = None
-        if step.operation.startswith("social.") and not plan.dry_run:
+        if step.operation.startswith("social.") and not plan.dry_run and plan.effect_rehearsal is None:
             from sqlalchemy.orm import selectinload
 
             from app.models import Source
@@ -346,6 +350,11 @@ def _snapshot(run):
 
 
 async def _execute_step(claim, plan, methodology, step):
+    if plan.effect_rehearsal is not None and not plan.dry_run:
+        from app.services.task_run_effect_claim import run_synthetic_effect
+
+        await run_synthetic_effect(claim)
+        return
     # Persist paid-attempt intent before releasing the queue locks for provider I/O.
     # An ambiguous attempt must be reviewed instead of dispatched a second time.
     async with async_session_maker() as session, session.begin():

@@ -48,7 +48,7 @@ class TaskSourceChoice(BusinessSchema):
 class PublicSearchChoice(BusinessSchema):
     label: str
     operation: Literal["web.search"]
-    parameters: dict[str, Literal["global_web"]]
+    parameters: dict[str, Literal["global_web", "exa"]]
     available: bool
     state: Literal["ready", "disabled", "unconfigured"]
 

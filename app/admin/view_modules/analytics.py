@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 class AIAnalyticsAdmin(BaseAdmin, model=AIAnalytics):
     name = "ИИ-аналитика"
     name_plural = "ИИ-аналитика"
+    list_hint = "Сравните периоды анализа, использованные модели и стоимость обработки."
     icon = "fa fa-chart-bar"
     category = "ИИ и аналитика"
     category_icon = "fa fa-robot"
@@ -44,6 +45,7 @@ class AIAnalyticsAdmin(BaseAdmin, model=AIAnalytics):
         {
             "id": "ID",
             "source": "Источник",
+            "source.name": "Название источника",
             "source_id": "ID источника",
             "analysis_date": "Дата анализа",
             "summary_data": "Данные анализа",

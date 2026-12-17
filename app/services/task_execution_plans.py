@@ -867,6 +867,9 @@ class ExecutionPlanService:
         if not unavailable:
             try:
                 validate_runtime_plan(plan)
+                from app.services.web_research import web_research_service
+
+                await web_research_service.check_plan_access(session, identity, plan)
             except ExecutionPlanError as error:
                 reasons.append(str(error))
         try:
@@ -915,6 +918,9 @@ class ExecutionPlanService:
 
             validate_authored_parameters(plan)
             validate_runtime_plan(plan)
+            from app.services.web_research import web_research_service
+
+            await web_research_service.check_plan_access(session, identity, plan)
         rows = await _active_scenarios(session, identity, plan, validate_types=True)
         await _validate_resources(session, identity, plan)
         previous = await self._revision(session, task)
@@ -1066,6 +1072,9 @@ class ExecutionPlanService:
                 raise PermissionError("scheduled_principal_unavailable")
         definition = json.loads(decrypt_pii(stored.definition_encrypted))
         plan = parse_execution_plan(_encode(definition["plan"]))
+        from app.services.web_research import web_research_service
+
+        await web_research_service.check_plan_access(session, identity, plan)
         payer = None
         if "payer_user_id" in definition:
             payer = await validate_plan_payer(session, plan, identity[1])

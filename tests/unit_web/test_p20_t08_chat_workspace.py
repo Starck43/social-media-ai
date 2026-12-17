@@ -373,6 +373,10 @@ def test_chat_template_renders_boundary_badge_chips_quick_actions_and_four_tabs(
         request=NS(query_params={}),
     )
 
+    assert (
+        'href="/web/settings?tab=connections"'
+        in rendered.split('id="chat-workspace-panel"', 1)[1].split("</aside>", 1)[0]
+    )
     assert "data-chat-model" in rendered
     assert "Модель: ZRO/deepseek-v4.1-flash (автовыбор)" in rendered
     # No routing jargon in the heading: only a restricted route is labelled, in plain words.
@@ -630,7 +634,7 @@ async def test_inline_cards_refresh_from_owning_services_and_strip_credentials()
     card_types = [c["card_type"] for c in data["cards"]]
     assert card_types == ["plan_preview", "progress", "result"]
     for card in data["cards"]:
-        assert card["authoritative_url"] == "/tasks/55"
+        assert card["authoritative_url"] == "/web/tasks/legacy/agent/55"
         assert card["authoritative_ref"] == "agent_task:55"
         for action in card.get("actions", []):
             assert action["kind"] in {"link", "draft"}
@@ -725,7 +729,7 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
     resolved_task = await kw_ws.resolve_context("task", "20", "cloud")
     assert resolved_task["type"] == "task"
     assert resolved_task["title"] == "Анализ рынка"
-    assert resolved_task["href"] == "/tasks/20"
+    assert resolved_task["href"] == "/web/tasks/legacy/agent/20"
     assert resolved_task["excerpt"] == "Собрать тренды за неделю"
 
 

@@ -20,9 +20,11 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P22-T99](docs/tasks/p22-t99.md) Native effects and history after T98 closes — **IN_PROGRESS** · Astra / Dot · `Sentinel_a767eb2902a48191878d91b65a1031c6` · `P0` · `C5`
 - [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity, inventory only — **IN_PROGRESS** · Astra · `Sentinel_8012d9d0aba88191815c5c1bd9a400ac` · `P0` · `C5`
 - [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **TODO** · unassigned · — · `P0` · `C5`
-- [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Astra · [Dot](https://github.com/Starck43/social-media-ai/pull/684#issuecomment-7766416973) · `P0` · `C5`
+- [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Astra · `Sentinel_9385f3090ec081919a038cc2bbfd8f51` · `P0` · `C5`
 
 ### Priority P1
+
+
 
 
 
@@ -38,7 +40,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 ### Priority P2
 
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`
-- [P22-T94-F2](docs/tasks/p22-t94-f2.md) Persist immutable Cases comparisons across quote revisions — **IN_PROGRESS** · Astra · `Sentinel_fb63af40aae0819186bc4b35d22b6ffc` · `P2` · `C4`
+- [P22-T94-F7](docs/tasks/p22-t94-f7.md) Cases comparison workspace and version-bound approvals — **TODO** · unassigned · `Sentinel_6999dc58f5848191b0f31a4577335ad5` · `P2` · `C4`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
@@ -70,7 +72,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 * [P22-T109](docs/audit/p22/p22-t109.md) — verify live OAuth and usage only on authorized accounts before rollout.
 * [P22-T86](docs/audit/p22/p22-t86.md) — reconcile two operation manifest failures at next T07 parity change.
 * [P22-T108](docs/audit/p22/p22-t108.md) — check collector write support, Telegram redirect and VK callback on connector changes. Live consent and cloud reads unverified.
-* [P22-T94](docs/archive/tasks/p22-t94.md#registered-follow-ups) — F2 persisted Cases comparison and approvals, F5 digest chat context coordinated with T98.
+* [P22-T94](docs/archive/tasks/p22-t94.md#registered-follow-ups) — [F2 foundation accepted](docs/audit/p22/p22-t94-f2.md); F7 comparison UI and approvals; F5 digest chat context coordinated with T98.
 * [P22-T15](docs/audit/p22/p22-t15.md#non-blocking-follow-ups) — revisit tenant guard, same-window reminder re-arm and inbox timing on commitment changes.
 * [P16-T06](docs/audit/p16/p16-t06.md#limitations-and-follow-ups) — verify active owner selection, PostgreSQL schedule and live learn/reflect fallback before rollout.
 * [P16-T07](docs/audit/p16/p16-t07.md#limitations-and-follow-ups) — cover source reads through projection on next coverage change.

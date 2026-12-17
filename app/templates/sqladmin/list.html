@@ -1,4 +1,9 @@
 {% extends "sqladmin/layout.html" %}
+{% block content_header %}
+<div class="page-pretitle">{{ model_view.category }}</div>
+<h2 class="page-title">{{ model_view.name_plural }}</h2>
+{% if model_view.list_hint %}<p class="text-secondary mt-1 mb-0">{{ model_view.list_hint }}</p>{% endif %}
+{% endblock %}
 {% block content %}
 {% if model_view.catalog_edit_notice is defined %}
 <div class="col-12"><div class="alert alert-info" role="note">{{ model_view.catalog_edit_notice }}</div></div>
@@ -6,15 +11,17 @@
 {% set show_rows = can_list is not defined or can_list %}
 {% set can_delete_any = show_rows and model_view._can_delete_any(request) %}
 {% set list_actions = model_view._visible_custom_actions(request) if show_rows else {} %}
-<div class="container-fluid">
+<div class="col-12 admin-list">
   <div class="row">
     <div class="col-12">
-      <div class="d-flex min-w-0">
-        <div class="flex-grow-1 me-2 min-w-0">
+      <div class="d-flex gap-2 admin-list-layout">
+        <div class="flex-grow-1 admin-list-main">
           <div class="card">
-            <div class="card-header">
-              <h3 class="card-title">{{ model_view.name_plural }}</h3>
-              <div class="ms-auto">
+            <div class="card-header flex-wrap gap-2">
+              {% if show_rows %}
+              <h3 class="card-title">{{ 'Найдено' if request.query_params.get('search') else 'Записей' }} · {{ pagination.count }}</h3>
+              {% endif %}
+              <div class="ms-auto d-flex flex-wrap gap-2">
                 {% block model_menu_bar %}
                 {% if model_view.can_export and model_view.check_can_export(request) %}
                 {% if model_view.export_types | length > 1 %}
@@ -42,7 +49,7 @@
                 {% endif %}
                 {% if can_import %}
                 <div class="ms-3 d-inline-block">
-                  <a class="btn btn-primary" id="action-import" href="#" data-name="{{ model_view.name }}"
+                  <a class="btn btn-outline-primary" id="action-import" href="#" data-name="{{ model_view.name }}"
                     data-url="{{ url_for('admin:import', identity=model_view.identity) }}" data-bs-toggle="modal"
                     data-bs-target="#modal-import">Импорт CSV</a>
                 </div>
@@ -50,7 +57,7 @@
                 {% if model_view.can_create and model_view.check_can_create(request) %}
                 <div class="ms-3 d-inline-block">
                   <a href="{{ url_for('admin:create', identity=model_view.identity) }}" class="btn btn-primary">
-                    + Новый {{ model_view.name }}
+                    + Создать
                   </a>
                 </div>
                 {% endif %}
@@ -58,7 +65,7 @@
               </div>
 
             </div>
-            <div class="card-body border-bottom py-3">
+            <div class="card-body border-bottom py-3"{% if show_rows and not error and not can_delete_any and not list_actions and not model_view.column_searchable_list %} hidden{% endif %}>
               <div class="row">
                 {% if error %}
                 <div class="alert alert-danger" role="alert">{{ error }}</div>
@@ -71,8 +78,8 @@
               </div>
               {% endblock %}
               {% else %}
-              <div class="d-flex justify-content-between">
-                <div class="dropdown col-4">
+              <div class="d-flex flex-wrap gap-2 admin-list-tools">
+                <div class="dropdown"{% if not can_delete_any and not list_actions %} hidden{% endif %}>
                   <button {% if not can_delete_any and not list_actions %} disabled {%
                     endif %} class="btn btn-light dropdown-toggle" type="button" id="dropdownMenuButton"
                     data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
@@ -102,14 +109,14 @@
                   {% endif %}
                 </div>
                 {% if model_view.column_searchable_list %}
-                <div class="col-md-4 text-muted">
+                <div class="admin-list-search">
                   <div class="input-group">
-                    <input id="search-input" type="text" class="form-control"
+                    <input id="search-input" aria-label="Поиск: {{ model_view.search_placeholder() }}" type="text" class="form-control"
                       data-search-auto-submit="{{ 'true' if model_view.search_auto_submit else 'false' }}"
                       placeholder="Поиск: {{ model_view.search_placeholder() }}"
                       value="{{ request.query_params.get('search', '') }}">
                     <button id="search-button" class="btn" type="button">Поиск</button>
-                    <button id="search-reset" class="btn" type="button" {% if not request.query_params.get('search')
+                    <button id="search-reset" aria-label="Очистить поиск" class="btn" type="button" {% if not request.query_params.get('search')
                       %}disabled{% endif %}><i class="fa-solid fa-times"></i></button>
                   </div>
                 </div>
@@ -119,16 +126,19 @@
             </div>
             {% if show_rows %}
             {% block model_list_table %}
-            <div class="table-responsive">
-              <table class="table card-table table-vcenter text-nowrap">
+            <div class="table-responsive admin-list-scroll" tabindex="0" role="region" aria-label="{{ model_view.name_plural }}">
+              <table class="table card-table table-vcenter table-hover">
                 <thead>
                   <tr>
-                    <th class="w-1"><input class="form-check-input m-0 align-middle" type="checkbox"
-                        aria-label="Выбрать все" id="select-all"></th>
+                    <th class="w-1"{% if not can_delete_any and not list_actions %} hidden{% endif %}><input class="form-check-input m-0 align-middle" type="checkbox"
+                        {% if not pagination.rows %}disabled{% endif %} aria-label="Выбрать все" id="select-all"></th>
                     <th class="w-1"></th>
                     {% for name in model_view._list_prop_names %}
                     {% set label = model_view._column_labels.get(name, name) %}
-                    <th>
+                    <th scope="col"
+                       {% if name in ["name", "title", "description", "text", "username", "email"] %} class="admin-list-description"{% endif %}
+                        {% if name in model_view._sort_fields and request.query_params.get('sortBy') == name %}
+                        aria-sort="{{ 'descending' if request.query_params.get('sort') == 'desc' else 'ascending' }}"{% endif %}>
                       {% if name in model_view._sort_fields %}
                       {% if request.query_params.get("sortBy") == name and request.query_params.get("sort") == "asc" %}
                       <a href="{{ request.url.include_query_params(sort='desc') }}"><i class="fa-solid fa-arrow-up"></i>
@@ -152,12 +162,12 @@
                 <tbody>
                   {% for row in pagination.rows %}
                   <tr>
-                    <td>
+                    <td{% if not can_delete_any and not list_actions %} hidden{% endif %}>
                       <input type="hidden" value="{{ get_object_identifier(row) }}">
                       <input class="form-check-input m-0 align-middle select-box" type="checkbox"
                         aria-label="Выбрать запись">
                     </td>
-                    <td class="text-end">
+                    <td class="text-end text-nowrap">
                       {% if model_view.check_can_view_details(request, row) %}
                       <a href="{{ model_view._build_url_for('admin:details', request, row) }}" data-bs-toggle="tooltip"
                         data-bs-placement="top" title="Просмотр">
@@ -213,19 +223,27 @@
                     {% endif %}
                     {% endfor %}
                   </tr>
+                  {% else %}
+                  <tr><td class="text-center text-secondary py-4" colspan="{{ model_view._list_prop_names|length + (2 if can_delete_any or list_actions else 1) }}">
+                    {% if request.query_params.get('search') %}
+                    По запросу ничего не найдено.
+                    <a href="{{ request.url.remove_query_params(['search', 'page']) }}">Сбросить поиск</a>
+                    {% elif request.query_params %}
+                    Нет записей на этой странице. <a href="{{ request.url.replace(query='') }}">Открыть весь список</a>
+                    {% else %}Записей пока нет.{% endif %}
+                  </td></tr>
                   {% endfor %}
                 </tbody>
               </table>
             </div>
             {% endblock %}
-            <div class="card-footer d-flex justify-content-between align-items-center gap-2">
+            {% if pagination.rows %}
+            <div class="card-footer flex-wrap d-flex justify-content-between align-items-center gap-2">
               <p class="m-0 text-muted">
-                {{ _("Showing %(start)s to %(end)s of %(count)s items",
-                start=((pagination.page - 1) * pagination.page_size) + 1,
-                end=min(pagination.page * pagination.page_size, pagination.count),
-                count=pagination.count) }}
+                {{ (pagination.page - 1) * pagination.page_size + 1 }}–{{ (pagination.page - 1) * pagination.page_size + pagination.rows|length }} из {{ pagination.count }}
               </p>
-              <ul class="pagination m-0 ms-auto">
+              {% if pagination.has_previous or pagination.has_next %}
+              <ul class="pagination flex-wrap m-0 ms-auto">
                 <li class="page-item {% if not pagination.has_previous %}disabled{% endif %}">
                   {% if pagination.has_previous %}
                   <a class="page-link" href="{{ pagination.previous_page.url }}">
@@ -233,7 +251,7 @@
                     <a class="page-link" href="#">
                       {% endif %}
                       <i class="fa-solid fa-chevron-left"></i>
-                      {{ _("prev") }}
+                      Назад
                     </a>
                 </li>
                 {% for page_control in pagination.page_controls %}
@@ -246,27 +264,29 @@
                     {% else %}
                     <a class="page-link" href="#">
                       {% endif %}
-                      {{ _("next") }}
+                      Далее
                       <i class="fa-solid fa-chevron-right"></i>
                     </a>
                 </li>
               </ul>
+              {% endif %}
               <div class="dropdown text-muted">
-                {{ _("Show") }}
+                На странице
                 <a href="#" class="btn btn-sm btn-light dropdown-toggle" data-bs-toggle="dropdown" aria-haspopup="true"
                   aria-expanded="false">
-                  {{ _("%(size)s / Page", size=request.query_params.get("pageSize") or model_view.page_size) }}
+                  {{ pagination.page_size }}
                 </a>
                 <div class="dropdown-menu">
                   {% for page_size_option in model_view.page_size_options %}
                   <a class="dropdown-item"
                     href="{{ request.url.include_query_params(pageSize=page_size_option, page=pagination.resize(page_size_option).page) }}">
-                    {{ _("%(size)s / Page", size=page_size_option) }}
+                    {{ page_size_option }}
                   </a>
                   {% endfor %}
                 </div>
               </div>
             </div>
+            {% endif %}
             {% endif %}
           </div>
         </div>
@@ -274,7 +294,7 @@
         <div class="col-md-3 filter-sidebar-col">
           <div id="filter-sidebar" class="card">
             <div class="card-header">
-              <h3 class="card-title">{{ _("Filters") }}</h3>
+              <h3 class="card-title">Фильтры</h3>
             </div>
             <div class="card-body">
               {% for filter in model_view.get_filters() %}

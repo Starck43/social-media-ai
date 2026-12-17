@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 class UserAdmin(BaseAdmin, model=User):
     name = "Пользователь"
     name_plural = "Пользователи"
+    list_hint = (
+        "Проверьте доступ к аккаунту и платформенную роль пользователя. Роли в пространствах назначаются отдельно."
+    )
     icon = "fa fa-user"
     category = "Пользователи и доступ"
     category_icon = "fa fa-users"
@@ -223,6 +226,7 @@ class UserAdmin(BaseAdmin, model=User):
 class RoleAdmin(PlatformRoleGrantAdmin, model=PlatformRole):
     name = "Платформенная роль"
     name_plural = "Роли"
+    list_hint = "Платформенные роли объединяют разрешения на операции с данными."
     icon = "fa fa-shield"
     category = "Пользователи и доступ"
     category_icon = "fa fa-users"
@@ -249,6 +253,7 @@ class RoleAdmin(PlatformRoleGrantAdmin, model=PlatformRole):
 class PermissionAdmin(PermissionLabelAdmin, model=Permission):
     name = "Разрешение"
     name_plural = "Разрешения"
+    list_hint = "Код определяет ресурс и доступную операцию. Разрешения назначаются через роли."
     icon = "fa fa-key"
     category = "Пользователи и доступ"
     category_icon = "fa fa-users"
@@ -279,6 +284,7 @@ class PermissionAdmin(PermissionLabelAdmin, model=Permission):
 class TenantAdmin(BaseAdmin, model=Tenant):
     name = "Рабочее пространство"
     name_plural = "Рабочие пространства"
+    list_hint = "Здесь можно сверить тариф, часовой пояс и доступность каждого пространства."
     icon = "fa fa-building"
     category = "Пользователи и доступ"
     category_icon = "fa fa-users"
@@ -509,8 +515,9 @@ class UserCredentialAdmin(BaseAdmin, model=UserCredential):
     resolved by `app.services.social.credentials` and never displayed here.
     """
 
-    name = "Личные креды"
-    name_plural = "Личные креды"
+    name = "Личный ключ доступа"
+    name_plural = "Личные ключи доступа"
+    list_hint = "Проверьте владельца, платформу и срок действия личного ключа."
     icon = "fa fa-user-lock"
     category = "Пользователи и доступ"
     category_icon = "fa fa-users"

@@ -419,7 +419,7 @@ class CatalogConnectorSettingsTests(unittest.IsolatedAsyncioTestCase):
             },
         ):
             fn = scope["settings_page"]
-            perms = NS(can_manage_workspace=lambda tid: tid == 7)
+            perms = NS(can_manage_workspace=lambda tid: tid == 7, can=lambda model, action: False)
             for plan_name, expected_vk in [("starter", False), ("pro", True)]:
                 req = NS(
                     query_params={"tab": "connections"},
@@ -611,8 +611,8 @@ class CatalogConnectorSettingsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Подключить в 1 клик", template)
 
         for cls in (
-            ".settings-connectors-hero",
-            ".settings-connectors-summary",
+            ".settings-connector-card",
+            ".settings-connector-toggle",
             ".settings-connectors-controls",
             ".settings-connector-filters",
             ".settings-connector-search-icon",
@@ -626,8 +626,8 @@ class CatalogConnectorSettingsTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertIn(cls, css)
         for marker in (
-            "settings-connectors-hero",
-            "settings-connectors-summary",
+            "settings-connector-card",
+            "settings-connector-toggle",
             "settings-connector-search-icon",
             "settings-connector-pill",
             "settings-connector-drawer--dashed",

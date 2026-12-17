@@ -13,7 +13,7 @@ from app.admin.csrf import SESSION_ID_KEY, ensure_session_id, get_csrf_manager
 from app.schemas.connector_account import TelegramLoginMetadata
 from app.services.social.telegram_login import LoginRejected, telegram_logins
 
-from .connector_accounts import WORKSPACE_BACK, _positive_form_integer, _private, _workspace_scope
+from .connector_accounts import WORKSPACE_BACK, _positive_form_integer, _private, _workspace_identity, _workspace_scope
 from .deps import render
 
 router = APIRouter(prefix="/settings/telegram-accounts/workspace/login")
@@ -40,6 +40,7 @@ def _page(
     lookup_key=None,
     service_state=None,
     can_attach=False,
+    reusable=(),
 ):
     tokens = {}
     key = str(uuid4())
@@ -55,6 +56,10 @@ def _page(
             op: get_csrf_manager(request).generate_token(session_id=_identity(session_id, tenant_id, actor_id, action))
             for op, action in actions.items()
         }
+        if reusable:
+            tokens["attach"] = get_csrf_manager(request).generate_token(
+                session_id=_workspace_identity(session_id, actor_id, tenant_id)
+            )
     return _private(
         render(
             request,
@@ -66,6 +71,7 @@ def _page(
             recovery_revision=revision,
             login_error=error,
             login_tokens=tokens,
+            reusable=reusable,
             request_key=key,
             lookup_key=lookup_key,
             service_state=service_state,
@@ -112,11 +118,16 @@ async def telegram_login_begin(request: Request):
 
         accounts, can_attach = await connector_authorizations.list_reusable(tenant_id=tenant_id, actor_id=actor_id)
         if getattr(request, "headers", {}).get("X-Source-Connect") == "telegram" and accounts:
-            from .source_connect import telegram_state
+            from .source_connect import telegram_choices
 
-            state = await telegram_state(accounts, can_attach, tenant_id=tenant_id, actor_id=actor_id)
-            if state == "connected":
-                return _page(request, service_state=state, can_attach=can_attach)
+            choices = await telegram_choices(accounts, tenant_id=tenant_id, actor_id=actor_id)
+            if can_attach or len(choices) < len(accounts):
+                return _page(
+                    request,
+                    service_state="connected" if len(choices) < len(accounts) else "add",
+                    can_attach=can_attach,
+                    reusable=choices if can_attach else (),
+                )
         if not can_attach:
             raise PermissionError
         target = request.query_params.get("authorization_id")

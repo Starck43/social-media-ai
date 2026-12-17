@@ -39,6 +39,13 @@
         >{{ icon('close') }}</button>
     </div>
 
+    {% if tab|default('') == 'connections' and connections|default([]) %}
+    <section data-connection-help hidden class="mb-3 text-xs" aria-label="Помощь с подключением">
+        <p class="font-semibold">Какой сервис настроить?</p>
+        <div class="mt-2 flex flex-wrap gap-2" data-connection-options></div>
+        <p class="mt-2 ui-muted">Открою карточку со статусом и доступными действиями. Пароли и коды вводите только в форме входа.</p>
+    </section>
+    {% endif %}
     <div class="space-y-3 text-xs">
         <div
             class="flex items-center justify-between gap-2 rounded-lg border border-cyan-200 bg-cyan-50/70 dark:border-cyan-900/60 dark:bg-cyan-950/30 px-2.5 py-2"

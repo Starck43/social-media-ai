@@ -76,12 +76,26 @@
         <a class="ms-sm-auto" href="#account-diagnostics">Мои аккаунты · {{ diagnostics | length }} ↓</a>
     </div>
 
+    {% if quick_login|default([]) %}
+    <details class="card p-3">
+        <summary>Вход через провайдера · параметры заданы у {{ quick_login|selectattr('2')|list|length }} из {{ quick_login|length }}</summary>
+        <p class="mt-2 mb-1 text-secondary small">Зарегистрируйте приложение один раз. Укажите PUBLIC_BASE_URL и ключи в .env, перезапустите веб-сервис. Для Google нужен HTTPS. Пользователь сам подтверждает доступ. Проверяется только наличие настроек.</p>
+        {% for label, platform, ready, callback in quick_login %}
+        <div class="border-top pt-2 mt-2 text-break">
+            <a href="/web/settings?tab=connections#conn-ws-{{ platform }}">{{ label }} ↗</a>
+            <span class="small text-secondary">{{ 'Параметры заданы' if ready else 'Нужна настройка' }}</span>
+            <div class="small"><code>{{ platform|upper }}_CLIENT_ID</code> · <code>{{ platform|upper }}_CLIENT_SECRET</code></div>
+            <div class="small">Адрес возврата · <code>PUBLIC_BASE_URL{{ callback }}</code></div>
+        </div>
+        {% endfor %}
+    </details>
+    {% endif %}
     {% set server = [] %}
     {% set other = [] %}
     {% for service in services %}
         {% set _ = (server if service.deployment or service.platform else other).append(service) %}
     {% endfor %}
-    {% for heading, group in [('Настройка на сервере', server), ('Без серверных ключей', other)] if group %}
+    {% for heading, group in [('Настройка на сервере', server), ('Подключения пространства', other)] if group %}
     <section class="card">
         <div class="card-header py-2">
             <h3 class="card-title">{{ heading }} · {{ group | length }}</h3>

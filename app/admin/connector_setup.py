@@ -266,6 +266,9 @@ class ConnectorSetupAdmin(BaseView):
                         grants = await connector_authorizations.list_grants(tenant_id=tenant_id, actor_id=actor.id)
                 except ConnectionDenied:
                     grants = []
+        from app.services.file_workspace.yandex_oauth import CALLBACK_PATH, oauth_configured
+        from app.web.source_connect import google_calendar_oauth_configured
+
         platforms = await _platforms()
         response = await self.templates.TemplateResponse(
             request,
@@ -273,6 +276,15 @@ class ConnectorSetupAdmin(BaseView):
             {
                 "title": self.name,
                 "model_view": self,
+                "quick_login": [
+                    ("Яндекс Диск", "yandex_disk", oauth_configured(), CALLBACK_PATH),
+                    (
+                        "Google Календарь",
+                        "google_calendar",
+                        google_calendar_oauth_configured(),
+                        "/settings/oauth/google_calendar/callback",
+                    ),
+                ],
                 "services": installed_services(settings, platforms),
                 "diagnostics": account_diagnostics(
                     accounts, connections, grants, platforms=platforms, workspace=workspace_available

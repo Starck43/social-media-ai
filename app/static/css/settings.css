@@ -776,3 +776,57 @@ html.dark .settings-connector-plan-gate {
     letter-spacing: normal;
     color: var(--color-text);
 }
+
+/* Keep setup forms readable inside a single catalog column. */
+.settings-connectors-grid .settings-connector-card {
+  scroll-margin-top: 5rem;
+  overflow-wrap: anywhere;
+}
+.settings-connectors-grid .settings-connector-top {
+  padding: 14px;
+  gap: 10px;
+}
+.settings-connectors-grid .settings-connector-body {
+  margin-inline: 14px;
+  padding: 12px 0 14px;
+  border-top: 1px solid var(--color-border);
+}
+.settings-connector-body > :first-child {
+  margin-top: 0;
+}
+.settings-connector-body .settings-connector-quickbar {
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
+.settings-connector-body .settings-connector-drawer:not(.settings-connector-tech) {
+  border: 0;
+  background: var(--color-surface-secondary);
+  padding: 4px 10px;
+}
+.settings-connector-body .settings-connector-drawer[open] {
+  padding-bottom: 12px;
+}
+.settings-connector-body .settings-connector-summary {
+  color: var(--color-text);
+  min-height: 36px;
+}
+.settings-connector-body :is(form, fieldset, .settings-connector-actions, .ui-control, .settings-connector-btn) {
+  min-width: 0;
+  max-width: 100%;
+}
+.settings-connector-body .settings-connector-btn {
+  white-space: normal;
+  text-align: center;
+}
+.settings-connector-body .settings-connector-btn--primary {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+html.dark .settings-page .settings-connector-body .settings-connector-btn--primary {
+  color: var(--ui-accent);
+}
+[data-connection-options] {
+  max-height: 25vh;
+  overflow-y: auto;
+}

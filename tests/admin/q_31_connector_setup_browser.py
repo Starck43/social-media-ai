@@ -40,6 +40,7 @@ def render(workspace):
         url_for=lambda route, **kw: "/" + route + "/" + kw.get("path", ""),
         csrf_token=lambda: "",
         services=services,
+        quick_login=[("Google Календарь", "google_calendar", True, "/settings/oauth/google_calendar/callback")],
         diagnostics=rows,
         title=ConnectorSetupAdmin.name,
         workspace_available=workspace,
@@ -68,6 +69,11 @@ def check(page, workspace):
     html, count = render(workspace)
     page.route("**/*", lambda route: serve(route, html))
     page.goto("http://local/check")
+    oauth = page.locator("details.card").first
+    oauth.locator("summary").press("Enter")
+    assert "GOOGLE_CALENDAR_CLIENT_SECRET" in oauth.inner_text()
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    oauth.locator("summary").press("Enter")
     summaries = page.locator(".connector-row summary")
     opened = page.locator("details.connector-row[open]")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")

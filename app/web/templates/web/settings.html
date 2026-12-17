@@ -11,11 +11,13 @@
 {% if tab == 'models' %}<link rel="stylesheet" href="{{ static_v('css/settings-llm.css') }}"><script defer src="{{ static_v('js/settings-llm.js') }}"></script>{% endif %}
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
 <script defer src="{{ static_v('js/settings.js') }}"></script>
+{% if tab == 'connections' %}<link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endif %}
 {% endblock %}
 {% block content %}
 <div class="settings-page">
     {% set section_labels = {'account': 'Мой аккаунт', 'notifications': 'Уведомления', 'connections': 'Мои подключения', 'workspace': 'Пространство', 'team': 'Команда', 'channels': 'Доставка дайджестов', 'models': 'Модели'} %}
-    {% set section_hints = {'account': 'Профиль, безопасность и личные лимиты.', 'notifications': 'Настройки действуют во всех ваших пространствах.', 'connections': 'Ваши аккаунты и ключи для сбора данных. Они не принадлежат команде.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'channels': 'Выберите чаты, в которые бот будет отправлять дайджесты этого пространства.'} %}
+    {% set section_hints = {'account': 'Профиль, безопасность и личные лимиты.', 'notifications': 'Настройки действуют во всех ваших пространствах.', 'connections': 'Выберите сервис для входа или проверки доступа. Разрешения для пространства настраиваются отдельно.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'channels': 'Выберите чаты, в которые бот будет отправлять дайджесты этого пространства.'} %}
     <div class="settings-layout">
         <aside class="settings-sidebar">
             <details class="settings-menu" open>
@@ -246,10 +248,10 @@
             {% elif tab == 'connections' %}
                 {% set ws_rows = workspace_connection_rows|default([]) %}
                 {% set ns_ws = namespace(
-                    mail_active=0,
+                    mail_active=0, mail_verified=0,
                     yandex_active=0,
                     yandex_verified=0,
-                    mailru_active=0,
+                    mailru_active=0, mailru_verified=0,
                     gcal_active=0,
                     gcal_verified=0,
                     gcal_reauth=0,
@@ -266,6 +268,7 @@
                         {% set ws_st = ws_row.state|default('') %}
                         {% if ws_pid in ('yandex_mail', 'mailru_mail', 'gmail', 'custom_mail') %}
                             {% set ns_ws.mail_active = ns_ws.mail_active + 1 %}
+                            {% if ws_st == 'verified' %}{% set ns_ws.mail_verified = ns_ws.mail_verified + 1 %}{% endif %}
                         {% elif ws_pid == 'yandex_disk' %}
                             {% set ns_ws.yandex_active = ns_ws.yandex_active + 1 %}
                             {% if ws_st == 'verified' %}
@@ -273,6 +276,7 @@
                             {% endif %}
                         {% elif ws_pid == 'mailru_cloud' %}
                             {% set ns_ws.mailru_active = ns_ws.mailru_active + 1 %}
+                            {% if ws_st == 'verified' %}{% set ns_ws.mailru_verified = ns_ws.mailru_verified + 1 %}{% endif %}
                         {% elif ws_pid == 'google_calendar' %}
                             {% set ns_ws.gcal_active = ns_ws.gcal_active + 1 %}
                             {% if ws_st == 'verified' %}{% set ns_ws.gcal_verified = ns_ws.gcal_verified + 1 %}{% endif %}
@@ -345,10 +349,15 @@
                         {% set disk_active_count = ns_ws.yandex_verified if card.platform == 'yandex_disk' else (ns_ws.mailru_active if card.platform == 'mailru_cloud' else 0) %}
                         {% set cal_verified_count = ns_ws.gcal_verified if card.platform == 'google_calendar' else (ns_ws.ycal_verified if card.platform == 'yandex_calendar' else 0) %}
                         {% set slack_verified_count = ns_ws.slack_connected if card.platform == 'slack' else 0 %}
-                        {% set card_is_active = (card_plan_allowed and ((card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or mail_active_count > 0 or disk_active_count > 0 or cal_verified_count > 0 or slack_verified_count > 0)) %}
+                        {% set card_is_active = (card_plan_allowed and ((card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or (mail_active_count and ns_ws.mail_verified == mail_active_count) or (disk_active_count and (card.platform != 'mailru_cloud' or ns_ws.mailru_verified == disk_active_count)) or cal_verified_count > 0 or slack_verified_count > 0)) %}
                         <section class="settings-connector-card ui-card flex flex-col {% if not card_plan_allowed %}settings-connector-card--gated{% elif card_is_active %}settings-connector-card--active{% endif %}"
                                  id="conn-ws-{{ card.platform }}"
                                  data-connector-platform="{{ card.platform }}"
+                                 {% set saved = card_is_active or mail_active_count or disk_active_count or (card.platform == 'yandex_disk' and ns_ws.yandex_active) or (card.platform == 'google_calendar' and ns_ws.gcal_active) or (card.platform == 'yandex_calendar' and ns_ws.ycal_active) or (card.platform == 'slack' and (ns_ws.slack_saved or ns_ws.slack_reauth)) or (card.platform in ('telegram', 'vk') and card.status and card.status.state == 'reauth') %}
+                                 {% set can_add = (card.platform == 'vk' and card.status and card.status.can_connect|default(false)) or (card.platform == 'telegram' and (not perms or perms.can('source', 'view'))) or (workspace_connection_write|default(false) and card.platform in ('email', 'yandex_disk', 'mailru_cloud', 'onec')) or (calendar_can_create|default(false) and (card.platform == 'yandex_calendar' or (card.platform == 'google_calendar' and google_calendar_oauth_configured|default(false)))) %}
+                                 {% if card_plan_allowed and (saved or can_add) %}
+                                 data-connection-action="{{ 'Проверить' if saved else ('Вход и доступ ·' if card.platform == 'telegram' else 'Подключить') }}"
+                                 {% endif %}
                                  data-connector-category="{{ card_category }}"
                                  data-connector-search="{{ card_search }}"
                                  data-plan-allowed="{{ 'true' if card_plan_allowed else 'false' }}"
@@ -389,7 +398,9 @@
                                             {% elif card.status is defined and card.status and card.platform in ('vk', 'telegram') %}
                                                 {{ connection_badge(card.status) }}
                                             {% elif card.platform == 'email' %}
-                                                {% if mail_active_count > 0 %}
+                                                {% if mail_active_count > ns_ws.mail_verified %}
+                                                    <span class="settings-connector-pill settings-connector-pill--warn">Проверьте доступ</span>
+                                                {% elif mail_active_count > 0 %}
                                                     <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ mail_active_count }})</span>
                                                 {% else %}
                                                     <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
@@ -403,7 +414,9 @@
                                                     <span class="settings-connector-pill settings-connector-pill--warn">Пилот</span>
                                                 {% endif %}
                                             {% elif card.platform == 'mailru_cloud' %}
-                                                {% if disk_active_count > 0 %}
+                                                {% if disk_active_count > ns_ws.mailru_verified %}
+                                                    <span class="settings-connector-pill settings-connector-pill--warn">Доступ не проверен</span>
+                                                {% elif disk_active_count > 0 %}
                                                     <span class="settings-connector-pill settings-connector-pill--ok">Подключено</span>
                                                 {% elif workspace_connection_write|default(false) %}
                                                     <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
@@ -447,12 +460,6 @@
                                             {% endif %}
                                         </div>
                                     </div>
-                                    {% if card.platform != 'telegram' and card.details is defined and card.details %}
-                                        {% set boundary_ru = {'cloud': 'Облако', 'company': 'Контур компании', 'local_only': 'Локально'}.get(card.details.data_boundary|default('cloud'), card.details.data_boundary|default('')) %}
-                                        <div class="settings-connector-proto">
-                                            {{ card.details.auth_protocol|default('') }}{% if boundary_ru %} · {{ boundary_ru }}{% endif %}
-                                        </div>
-                                    {% endif %}
                                     <p class="settings-connector-desc">{{ 'Чтение истории доступных каналов и групп через ваш аккаунт. Для получения сообщений через бота вход не нужен.' if card.platform == 'telegram' else card.purpose }}</p>
                                 </div>
                                 <span class="settings-connector-chevron" aria-hidden="true"></span>
@@ -493,6 +500,9 @@
                                         </div>
                                     </div>
                                 {% else %}
+                                    {% if saved and card.platform != 'telegram' %}
+                                    <button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog" data-source-connect="{{ card.platform }}">Обновить статус</button>
+                                    {% endif %}
                                     {% if card.status is defined and card.status and card.status.detail|default('') and card.platform in ('vk', 'telegram') %}
                                         <p class="settings-connector-hint mt-3">{% if card.platform == 'telegram' and card.status.state == 'runtime_disabled' %}Можно подготовить подключение. Пока личный сбор выключен, история не загружается.{% elif card.platform == 'telegram' %}Подключите аккаунт, разрешите доступ в пространстве и подтвердите чтение истории для нужного источника.{% else %}{{ card.status.detail }}{% endif %}</p>
                                     {% endif %}
@@ -506,12 +516,18 @@
                                             <span class="text-xs ui-muted">OData и разрешённые хосты</span>
                                         </div>
                                     {% elif card.platform == 'telegram' %}
-                                        <div class="settings-connector-quickbar mt-4">
-                                            <div class="settings-connector-actions">
-                                                <a href="/web/settings/telegram-accounts" class="settings-connector-btn settings-connector-btn--primary">Мои аккаунты Telegram</a>
-                                                <a href="/web/settings/telegram-accounts/workspace" class="ui-control settings-connector-btn">Доступ в пространстве</a>
-                                            </div>
+                                        {# Q-32: inline login + workspace attach. Attach reuses the scoped
+                                           /workspace/accounts/{id}/attach action (CSRF + explicit confirm). #}
+                                        <div class="settings-connector-actions mt-3">
+                                            <button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog" data-source-connect="telegram">Войти или выбрать аккаунт</button>
                                         </div>
+                                        <details class="settings-connector-drawer mt-3">
+                                            <summary class="settings-connector-summary">Управление доступом</summary>
+                                            <div class="settings-connector-actions">
+                                                <a href="/web/settings/telegram-accounts" class="ui-button">Мои аккаунты Telegram</a>
+                                                <a href="/web/settings/telegram-accounts/workspace" class="ui-button">Доступ в пространстве</a>
+                                            </div>
+                                        </details>
                                     {% elif card.is_oauth and card.status and card.status.state in ('missing', 'reauth') and card.status.can_connect %}
                                         <div class="settings-connector-quickbar mt-4">
                                             <div class="settings-connector-actions">
@@ -520,7 +536,7 @@
                                                     {% if card.status.state == 'reauth' %}Войти заново{% else %}Подключить в 1 клик{% endif %}
                                                 </a>
                                             </div>
-                                            <span class="text-xs ui-muted">Быстрая авторизация</span>
+
                                         </div>
                                     {% elif card.is_oauth and card.status and card.status.state in ('connected', 'renewable', 'renewal_unverified') %}
                                         <div class="settings-connector-quickbar mt-4">
@@ -643,6 +659,12 @@
                                             Технические детали
                                         </summary>
                                         {% if card.platform == 'yandex_disk' %}<p class="mt-2 ui-muted">Старые данные источника не являются проверенным подключением Диска.</p>{% endif %}
+                                    {% if card.platform != 'telegram' and card.details is defined and card.details %}
+                                        {% set boundary_ru = {'cloud': 'Облако', 'company': 'Контур компании', 'local_only': 'Локально'}.get(card.details.data_boundary|default('cloud'), card.details.data_boundary|default('')) %}
+                                        <div class="settings-connector-proto">
+                                            {{ card.details.auth_protocol|default('') }}{% if boundary_ru %} · {{ boundary_ru }}{% endif %}
+                                        </div>
+                                    {% endif %}
                                         <dl class="settings-connector-dl mt-2 text-slate-600 dark:text-slate-400">
                                             <div class="settings-connector-dl-row"><dt>Категория:</dt><dd>{{ card.details.category_label }}</dd></div>
                                             {% if card.details.api_base_url|default('') %}

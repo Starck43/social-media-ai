@@ -7,6 +7,17 @@
 {% block content %}
 <div class="telegram-accounts">
     {% if not source_connect %}<a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">← Разрешения пространства</a>{% endif %}
+    {% for account in reusable|default([]) %}
+    <form class="ui-card telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/accounts/{{ account.authorization_id }}/attach">
+        <input type="hidden" name="_csrf" value="{{ login_tokens.attach }}">
+        <input type="hidden" name="expected_revision" value="{{ account.revision }}">
+        <label class="telegram-account-confirm">
+            <input type="checkbox" name="confirm" value="attach-workspace" required>
+            <span>Разрешаю использовать Telegram · ID {{ account.subject_key }} в этом пространстве</span>
+        </label>
+        <button class="ui-button ui-button-soft">Подключить без повторного входа</button>
+    </form>
+    {% endfor %}
     <section class="ui-card telegram-accounts-intro">
         <h2>{% if recovery_target %}Восстановление записи № {{ recovery_target }}{% else %}Безопасный вход{% endif %}</h2>
         <p>Код и пароль не сохраняются. Временная сессия зашифрована и истекает через 10 минут. Наличие сохранённой авторизации не гарантирует доступность Telegram.</p>

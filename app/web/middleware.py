@@ -22,7 +22,7 @@ from urllib.parse import quote
 import jwt
 from jwt import PyJWTError as JWTError
 from starlette.requests import Request
-from starlette.responses import RedirectResponse
+from starlette.responses import RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.config import settings
@@ -54,6 +54,10 @@ NO_WORKSPACE_PATHS = frozenset(
 ACCOUNT_SUMMARY_PATHS = frozenset({"/web/settings/account/limits", "/settings/account/limits"})
 PERSONAL_ACCOUNT_PATHS = frozenset(
     {
+        "/settings/account/password",
+        "/settings/account/delete",
+        "/web/settings/account/password",
+        "/web/settings/account/delete",
         "/settings/models/save",
         "/settings/models/default",
         "/notifications/preferences",
@@ -112,6 +116,21 @@ class TenantUIMiddleware:
         request.state.web_perms = WebPerms(user, memberships)
 
         if user is None and path not in PUBLIC_PATHS:
+            # A fetch follows 302 automatically and could mount the login page as a fragment.
+            if request.headers.get("sec-fetch-dest") == "empty" or any(
+                name in request.headers
+                for name in (
+                    "hx-request",
+                    "x-requested-with",
+                    "x-sources-dialog",
+                    "x-source-connect",
+                    "x-source-reconnect",
+                )
+            ):
+                await Response(status_code=401, headers={"X-Web-Session": "expired", "Cache-Control": "no-store"})(
+                    scope, receive, send
+                )
+                return
             # Keep the query so an invite link (`/invite?code=…`) survives sign-in.
             query = scope.get("query_string", b"").decode("latin-1")
             target = f"{path}?{query}" if query else path
@@ -126,7 +145,10 @@ class TenantUIMiddleware:
             and path not in PERSONAL_ACCOUNT_PATHS
             and not personal_connector
             and not path.startswith("/notifications")
-            and not (request.method in ("GET", "HEAD") and path in ("/settings", "/settings/"))
+            and not (
+                request.method in ("GET", "HEAD")
+                and path in ("/settings", "/settings/", "/web/settings", "/web/settings/")
+            )
         ):
             await self._redirect(scope, receive, send, "/invite")
             return

@@ -3,17 +3,8 @@
 List + add + edit + delete + a per-source detail page. Sources are
 scoped to the current workspace.
 
-Two `Source.params` keys are part of *collecting*, not cosmetics, so they get
-first-class form fields instead of being invisible defaults:
-
-- `mode` — which layer collects this source (`pull` = the platform API,
-  `push` = Telegram Bot API updates, `user` = the owner's L2 session). It was
-  settable only in the DB, which made "why is nothing collected?" unanswerable
-  from the UI.
-- `token_owner` — the `users.id` whose personal L2 token this source may use.
-  The value is validated against workspace membership here as well as at
-  collection time (`app/services/social/owner.py`), so the UI cannot save a
-  selection that would later be silently ignored.
+The detail view describes saved transport and personal access. A routine edit
+preserves both. Task authorization is evaluated separately for the acting user.
 """
 
 from __future__ import annotations
@@ -168,7 +159,7 @@ def _clean_params(base: dict | None = None) -> dict:
 
 
 async def _workspace_members(tenant_id: int) -> list:
-    """Web members of a workspace — the only valid `token_owner` choices."""
+    """Resolve labels for existing personal connections."""
     from app.models.identity.user import User
     from app.models.managers.tenant_manager import tenant_users
 
@@ -474,7 +465,12 @@ async def source_add(
         add_flash(request, "error", f"Неизвестный режим сбора: {mode}")
         return RedirectResponse(back, status_code=302)
 
-    owner_id, owner_error = _validate_token_owner(token_owner, {u.id for u in await _workspace_members(tenant_id)})
+    if token_owner and token_owner.strip() != str(user_id or ""):
+        add_flash(request, "error", "Можно использовать только своё подключение.")
+        return RedirectResponse(back, status_code=302)
+    owner_id, owner_error = _validate_token_owner(
+        token_owner, {u.id for u in await _workspace_members(tenant_id)} if token_owner else set()
+    )
     if owner_error:
         add_flash(request, "error", owner_error)
         return RedirectResponse(back, status_code=302)
@@ -487,6 +483,10 @@ async def source_add(
     st = SourceType.get_by_value(source_type)
     if st is None:
         add_flash(request, "error", f"Тип источника '{source_type}' не найден")
+        return RedirectResponse(back, status_code=302)
+
+    if st.db_value == "search":
+        add_flash(request, "error", "Настройте поиск по фразам в задаче.")
         return RedirectResponse(back, status_code=302)
 
     compat_error = _validate_platform_compatibility(platform_row, st, mode)
@@ -523,7 +523,7 @@ async def source_add(
         clean_name = name.strip()[:100] or f"{platform}:{external_id}"
 
         params: dict = _clean_params()
-        params["mode"] = mode
+        params["mode"] = "auto" if platform == "vk" and mode == "pull" else mode
         if owner_id is not None:
             params["token_owner"] = owner_id
 
@@ -625,6 +625,17 @@ async def source_edit(
         platform_changed = platform_row.id != source.platform_id
         source_type_changed = st != source.source_type
         mode_changed = bool(mode) and mode != existing_mode
+        if "search" in (st.db_value, source.source_type.db_value) and (
+            platform_changed or source_type_changed or new_external_id != source.external_id
+        ):
+            add_flash(request, "error", "Поисковую запись нельзя преобразовать в обычный источник.")
+            return RedirectResponse(back, status_code=302)
+        if platform_changed and (params.get("token_owner") is not None or existing_mode in ("api", "user")):
+            add_flash(request, "error", "Для другой платформы добавьте отдельный источник с её подключением.")
+            return RedirectResponse(back, status_code=302)
+        if platform_changed and not mode and existing_mode == "auto":
+            effective_mode = "pull"
+            params["mode"] = effective_mode
 
         compat_error = _validate_platform_compatibility(
             platform_row,
@@ -641,19 +652,10 @@ async def source_edit(
         if mode:
             params["mode"] = mode
 
-        # An empty box means "fall back to the workspace owner", so the key is
-        # removed rather than written as None.
-        if token_owner_was_posted:
-            members = await _workspace_members(tenant_id)
-            member_ids = {u.id for u in members}
-            owner_id, owner_error = _validate_token_owner(token_owner, member_ids)
-            if owner_error:
-                add_flash(request, "error", owner_error)
-                return RedirectResponse(back, status_code=302)
-            if owner_id is None:
-                params.pop("token_owner", None)
-            else:
-                params["token_owner"] = owner_id
+        # The source form cannot delegate personal access, even via a crafted POST.
+        if token_owner_was_posted and token_owner.strip() != str(params.get("token_owner") or ""):
+            add_flash(request, "error", "Нельзя менять владельца личного подключения в карточке источника.")
+            return RedirectResponse(back, status_code=302)
 
         try:
             await Source.objects.update_by_id(
@@ -701,12 +703,15 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
 
     from app.models.managers.agent_task_manager import AgentTaskManager
 
-    can_view_tasks = perms_can(request, "agenttask", "view")
+    can_view_legacy_tasks = perms_can(request, "agenttask", "view")
+    can_view_canonical_tasks = perms_can(request, "plannertask", "view")
+    can_view_tasks = can_view_legacy_tasks or can_view_canonical_tasks
     schedules = []
+    canonical_tasks = []
     task_models = []
     readiness_tasks = []
     effective_schedules = {}
-    if can_view_tasks:
+    if can_view_legacy_tasks:
         task_manager = AgentTaskManager()
         with tenant_scope(source.tenant_id):
             # «Связанные с источником задачи» names explicitly linked tasks.
@@ -728,6 +733,10 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
             workspace_active_source_ids = await task_manager.get_workspace_active_source_ids()
             effective_schedules = await task_manager.effective_active_map(readiness_tasks, workspace_active_source_ids)
         schedules = [_schedule_view(task, effective_schedules.get(task.id, False)) for task in task_models]
+    if can_view_canonical_tasks:
+        with tenant_scope(source.tenant_id):
+            canonical_tasks, unmapped = await _source_canonical_tasks(source.id)
+            schedules = [item for item in schedules if item["id"] in unmapped]
     # Keep detail and list deletion hints on the same batched dependency query.
     lane_tasks = {}
     if source.owner_task_id is not None:
@@ -740,8 +749,9 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         delete_blocker = "Удаление недоступно: источник связан с задачей или изолирован."
     is_ready, readiness_hint = await _readiness(
         source,
-        readiness_tasks if can_view_tasks else None,
-        effective_schedules if can_view_tasks else None,
+        readiness_tasks if can_view_legacy_tasks else None,
+        effective_schedules if can_view_legacy_tasks else None,
+        canonical_tasks=canonical_tasks,
     )
 
     mode_key = (source.params or {}).get("mode", "pull")
@@ -749,8 +759,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
 
     if getattr(source.platform.platform_type, "db_value", None) == "telegram" and is_bot_push(source.params):
         mode_key = "push"
-    if mode_key not in dict(COLLECTION_MODES):
-        mode_key = "pull"
+
     recent = [_analysis_row(analysis) for analysis in analytics]
     scores = [row["sentiment"] for row in recent if row["sentiment"] is not None]
     sentiment_label = f"{sum(scores) / len(scores):.2f}" if scores else "—"
@@ -767,11 +776,11 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     source_owner_id = await resolve_source_owner(source)
     source_owner = member_map.get(source_owner_id) if source_owner_id is not None else None
     if source_owner:
-        owner_label = f"{source_owner.username} (личный токен)"
+        owner_label = source_owner.username
     elif source_owner_id is not None:
         owner_label = f"Сохранённый участник #{source_owner_id}"
     else:
-        owner_label = "Владелец workspace"
+        owner_label = "Не назначено"
     owner_connection = await source_connection_status(source)
 
     with tenant_scope(source.tenant_id):
@@ -805,7 +814,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     return {
         "source": source,
         "filter_tenant_id": filter_tenant_id,
-        "mode": _mode_view(mode_key),
+        "mode": _mode_view(mode_key, source.platform.platform_type.db_value),
         "modes": COLLECTION_MODES,
         "mode_labels": _MODE_LABELS,
         "members": members,
@@ -816,6 +825,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         "owner_label": owner_label,
         "owner_connection": owner_connection,
         "schedules": schedules,
+        "canonical_tasks": canonical_tasks,
         "can_view_tasks": can_view_tasks,
         "delete_blocker": delete_blocker,
         "can_update": perms_can(request, "source", "update"),
@@ -877,15 +887,17 @@ async def _source_has_running_job(source_id: int) -> dict:
     return await JobManager().source_activity(source_id)
 
 
-def _mode_view(mode_key: str) -> dict:
-    """The mode as the template needs it: a label, an explanation, and the
-    `push` flag — a pushed source has neither a token owner nor a window."""
-    return {
-        "key": mode_key,
-        "label": _MODE_LABELS[mode_key],
-        "hint": dict(COLLECTION_MODES)[mode_key],
-        "is_push": mode_key == "push",
-    }
+def _mode_view(mode_key: str, platform: str = "") -> dict:
+    """Describe saved transport without rewriting legacy aliases on a normal edit."""
+    if platform == "telegram" and mode_key == "push":
+        label, hint = "Через бота", "Бот получает новые сообщения после подключения к чату."
+    elif platform == "vk" and mode_key == "api":
+        label, hint = "Через сервис", "Для источника сохранён доступ через сервис VK."
+    elif mode_key == "user" or platform == "telegram":
+        label, hint = "Личный аккаунт", "Для чтения нужен доступ к источнику через подключённый аккаунт."
+    else:
+        label, hint = "Автоматически", "Способ чтения зависит от платформы, действий задачи и доступных подключений."
+    return {"key": mode_key, "label": label, "hint": hint, "is_push": platform == "telegram" and mode_key == "push"}
 
 
 def _analysis_row(a) -> dict:
@@ -918,6 +930,79 @@ def _schedule_view(task, effective_active: bool | None = None) -> dict:
         "cron_label": cron_to_human(task.cron_expr),
         "next_run_label": human_datetime(task.next_run_at) if effective else "не запланирован",
     }
+
+
+def _canonical_schedule_view(task, trigger) -> dict[str, Any]:
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.workspace.task_hub import STATUS_LABELS
+    from app.tasks.cron import cron_to_human
+
+    paused = getattr(task, "paused_at", None) is not None
+    is_active = task.status in {"todo", "in_progress"} and not paused
+    status_label = "На паузе" if paused else STATUS_LABELS.get(task.status, task.status)
+    cron_expr = (trigger.cron_expression or "").strip() if trigger is not None else ""
+    cron_label = cron_to_human(cron_expr) if cron_expr and cron_expr != "@once" else ""
+    if trigger is None:
+        schedule = "Без расписания"
+    elif trigger.enabled:
+        next_run = human_datetime(trigger.next_due_at, empty="не запланирован")
+        schedule = f"{cron_label or 'По расписанию'} · Следующий запуск {next_run}"
+    else:
+        schedule = f"{cron_label or 'По расписанию'} (пауза)"
+    return {
+        "id": task.id,
+        "name": task_service.project(task).title,
+        "href": f"/web/tasks/{task.id}",
+        "effective_active": bool(is_active and trigger is not None and trigger.enabled),
+        "caption": f"{status_label} · {schedule}",
+    }
+
+
+def _visible_source_tasks(keys, identity):
+    from sqlalchemy import select
+
+    from app.models.planner import Task
+    from app.services.planner.canonical_tasks import task_service
+
+    tenant_id, actor_id, role = identity
+    return (
+        select(Task)
+        .join(keys, keys.c.reader_id == Task.id)
+        .where(Task.tenant_id == tenant_id, task_service.visibility(actor_id, role))
+        .order_by(Task.id.desc())
+    )
+
+
+async def _source_canonical_tasks(source_id: int):
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models.planner import TaskTrigger
+    from app.services.collection.source_deletion import source_reader_keys
+    from app.services.planner.canonical_tasks import task_service
+    from app.types import ActionType
+
+    async with async_session_maker() as session:
+        try:
+            identity = await task_service.action_actor(session, ActionType.VIEW)
+        except PermissionError:
+            return [], set()
+        tenant_id = identity[0]
+        keys = source_reader_keys(tenant_id, [source_id])
+        unmapped = set(await session.scalars(select(-keys.c.reader_id).where(keys.c.reader_id < 0)))
+        rows = list(await session.scalars(_visible_source_tasks(keys, identity)))
+        if not rows:
+            return [], unmapped
+        triggers = {
+            trigger.task_id: trigger
+            for trigger in await session.scalars(
+                select(TaskTrigger).where(
+                    TaskTrigger.tenant_id == tenant_id,
+                    TaskTrigger.task_id.in_([row.id for row in rows]),
+                )
+            )
+        }
+        return [_canonical_schedule_view(row, triggers.get(row.id)) for row in rows], unmapped
 
 
 def _last_checked_label(last_checked) -> str:
@@ -978,7 +1063,7 @@ async def _stale_sources_summary(request: Request, sources: list) -> dict | None
 # next to each line is the way to read the rest.
 
 
-async def _readiness(source, schedules, effective_schedules=None) -> tuple[bool, str]:
+async def _readiness(source, schedules, effective_schedules=None, *, canonical_tasks=()) -> tuple[bool, str]:
     """Why nothing is coming out of this source — or True when nothing is wrong.
 
     The reasons are ordered as an operator would hit them, so the hint names
@@ -989,18 +1074,19 @@ async def _readiness(source, schedules, effective_schedules=None) -> tuple[bool,
     """
     if not source.is_active:
         return False, "Источник выключен — сбор по нему не идёт."
-    if schedules is None:
-        pass  # Task visibility is denied; still check the source and its access below.
-    elif not schedules:
-        return False, "Ни одна задача не ссылается на этот источник — сбор не запускается."
-    elif not any(s.is_active for s in schedules):
-        return False, "Все задачи по этому источнику на паузе."
-    if (
-        schedules is not None
-        and effective_schedules is not None
-        and not any(effective_schedules.get(task.id, False) for task in schedules)
-    ):
-        return False, "Задачи не выполняются: проверьте, что назначенный сценарий активен."
+    if not any(task["effective_active"] for task in canonical_tasks):
+        legacy_active = any(
+            task.is_active and (effective_schedules is None or effective_schedules.get(task.id, False))
+            for task in schedules or ()
+        )
+        if canonical_tasks and not legacy_active:
+            return False, "Есть связанные задачи, но нет активного расписания сбора."
+        if schedules is not None and not legacy_active:
+            if not schedules:
+                return False, "Ни одна задача не ссылается на этот источник — сбор не запускается."
+            if not any(task.is_active for task in schedules):
+                return False, "Все задачи по этому источнику на паузе."
+            return False, "Задачи не выполняются: проверьте, что назначенный сценарий активен."
     from app.services.social.connections import _platform_key
     from app.services.social.telegram_modes import is_bot_push
 

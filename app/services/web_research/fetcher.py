@@ -467,7 +467,7 @@ def _build_pinned_request(client: Any, url: str, target: OutboundTarget) -> Any:
         },
     )
     if parts.scheme == "https":
-        request.extensions["sni_hostname"] = tls_host.encode("ascii")
+        request.extensions["sni_hostname"] = tls_host
     return request
 
 

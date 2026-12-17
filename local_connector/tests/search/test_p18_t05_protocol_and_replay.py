@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import stat
@@ -11,7 +12,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import local_connector.search.protocol as search_protocol
-from local_connector.index import IndexEngine, IndexStore
+from local_connector.index import IndexEngine, IndexStore, root_hash
 from local_connector.paths import SelectedRoot
 from local_connector.search import (
     MAX_CONTROL_BYTES,
@@ -21,9 +22,11 @@ from local_connector.search import (
     ReplayLedger,
     RootRegistration,
     SearchProtocolError,
+    SearchQuery,
     SignedCommandReceiver,
     canonical_json,
     decode_control_payload,
+    extract_snippet,
     sign_control_payload,
     verify_command_envelope,
 )
@@ -96,6 +99,86 @@ def _setup_receiver(tmp_path: Path, *, with_files: int = 2, boundary: str = "com
         device_id=13,
     )
     return store, engine, root, service, ledger, signing_key, receiver
+
+
+@pytest.mark.parametrize(
+    ("text", "query", "expect_preview"),
+    [
+        ("я", "я", False),
+        ("singleword", "singleword", False),
+        ("alpha beta", "alpha", False),
+        ("  Привет\t\nмир\u00a0   скрытое продолжение  ", "Привет", True),
+        ("alpha project metric value confidential", "confidential", False),
+        ("alpha " + "tail " * 45 + "sensitive", "alpha", True),  # 240 characters
+        ("alpha " + "tail " * 100 + "secret", "alpha", True),  # 512 characters
+    ],
+)
+def test_q19_short_search_frames(tmp_path: Path, text: str, query: str, expect_preview: bool) -> None:
+    store, engine, root, service, _ledger, key, receiver = _setup_receiver(tmp_path, with_files=0)
+    try:
+        (root / "note.txt").write_text(text, encoding="utf-8")
+        engine.scan([SelectedRoot(root)])
+        normalized = " ".join(text.split())
+        session = DeviceCommandSession(receiver, enabled=True)
+        payload, _ = sign_control_payload(_make_envelope(args={"query": query, "roots": ["corp"]}), key)
+        sent: list[bytes] = []
+        for now in (1_700_000_005, 1_700_000_006):
+            session.receive_and_reply(payload, now=now, send=sent.append)
+        assert len(sent) == 2 and sent[0] == sent[1]
+        reply = decode_control_payload(sent[0])
+        assert reply["outcome"] == "succeeded"
+        (hit,) = reply["hits"]
+        assert hit["reference"]["path"] == "note.txt"
+        preview = hit["snippet"]
+        if expect_preview:
+            assert preview and query in preview and preview.endswith("...")
+            assert len(preview) <= len(normalized) // 2
+            assert normalized.startswith(preview[:-3] + " ")
+        else:
+            assert preview is None
+        if len(normalized) <= 240:
+            assert service.search(SearchQuery(query=query)).hits[0].snippet == normalized
+    finally:
+        store.close()
+
+
+def test_q19_short_search_fixed_prefix_and_small_budgets() -> None:
+    text = "alpha beta gamma delta epsilon zeta eta theta"
+    preview = extract_snippet(text, "alpha")
+    assert preview and preview == extract_snippet(text, "beta")
+    assert extract_snippet(text, "theta") is None
+    assert extract_snippet(text, "alpha", max_chars=8) == "alpha..."
+    for limit in range(8):
+        assert extract_snippet(text, "alpha", max_chars=limit) is None
+    long_text = "before " * 100 + "unique_match " + "after " * 100
+    centered = extract_snippet(long_text, "unique_match", max_chars=120)
+    assert centered and "unique_match" in centered and len(centered) <= 120
+
+
+def test_q19_pre_policy_search_replay_is_stale(tmp_path: Path) -> None:
+    store, _engine, root, service, ledger, key, receiver = _setup_receiver(tmp_path, with_files=1)
+    try:
+        env = _make_envelope()
+        payload, _ = sign_control_payload(env, key)
+        reply = decode_control_payload(receiver.handle_payload(payload, now=1_700_000_005))
+        assert reply["outcome"] == "succeeded"
+        # Reproduce the exact pre-F2 binding and cached complete text in SQLite.
+        binding = [7, 11, store.generation, {"corp": root_hash(service.root_registrations()[0].selected)}]
+        old_scope = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+        reply["hits"][0]["snippet"] = (root / "report_00.txt").read_text(encoding="utf-8").strip()
+        with ledger.connection:
+            ledger.connection.execute(
+                "UPDATE command_replay_ledger SET release_scope = ?, response_json = ? WHERE request_id = ?",
+                (old_scope, canonical_json(reply).decode(), env["request_id"]),
+            )
+        sent: list[bytes] = []
+        DeviceCommandSession(receiver, enabled=True).receive_and_reply(payload, now=1_700_000_006, send=sent.append)
+        (frame,) = sent
+        replayed = decode_control_payload(frame)
+        assert replayed["outcome"] == "stale"
+        assert replayed["hits"] == []
+    finally:
+        store.close()
 
 
 def test_canonical_json_and_decode_strict_validation() -> None:

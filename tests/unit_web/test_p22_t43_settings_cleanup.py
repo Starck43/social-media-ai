@@ -71,7 +71,8 @@ def test_account_has_no_start_page_picker(env):
     assert "Стартовая страница" not in html
     assert "data-settings-start-page" not in html
     assert "/web/settings/start-page" not in html
-    assert "Показ уведомлений" in html
+    assert "Показ уведомлений" not in html
+    assert "Показ уведомлений" in _render(env, "notifications")
 
 
 def test_connections_drop_catalog_hero_but_keep_cards(env):

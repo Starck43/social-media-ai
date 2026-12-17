@@ -116,7 +116,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 82. [P22-T82 — Operator job queue in SQLAdmin](../audit/p22/p22-t82.md) — **DONE 2026-12-14**. Accepted `f665f61d`, merged `b61ea79b`. Retired the user Jobs queue and moved redacted diagnostics and protected per-job controls into SQLAdmin.
 83. [P22-T83 — Embedded task chat layout and message deletion](../audit/p22/p22-t83.md) — **DONE 2026-12-14**. Accepted `179259bc`, merged `f4ca180d`. Aligned the embedded chat and verified confirmed message deletion stays within the selected conversation.
 84. [P22-T84 — Personal VK history and cross-account verification](../tasks/p22-t84.md). Owner deferred live checks until method access and explicit consent.
-85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96 synthetic evidence](../audit/p22/p22-t96.md) · [T97](../audit/p22/p22-t97.md) · [T98](../tasks/p22-t98.md) · [T99](../tasks/p22-t99.md) · [T100](../tasks/p22-t100.md) · [T101](../tasks/p22-t101.md). Operational private VK custody stays gated on [T105](../tasks/p22-t105.md).
+85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96 synthetic evidence](../audit/p22/p22-t96.md) · [T97](../audit/p22/p22-t97.md) · [T98](../audit/p22/p22-t98.md) · [T99](../tasks/p22-t99.md) · [T100](../tasks/p22-t100.md) · [T101](../tasks/p22-t101.md). Operational private VK custody stays gated on [T105](../tasks/p22-t105.md).
 
 ## Non-social task kinds
 
@@ -132,18 +132,32 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 93. [P22-T93 — Authorized work and calendar sources for task types](../audit/p22/p22-t93.md). **DONE** (2026-12-15, `428231fb`). Depends on T86.
 94. [P22-T94 — Remaining menu journeys: explicit ready and unavailable states](../audit/p22/p22-t94.md). **DONE** (2026-12-15).
     - [P22-T94-F1 — Task navigation and mobile parity](../audit/p22/p22-t94-f1.md). **DONE** (2026-12-15, `7f5895e4`). Pinned Tasks follows canonical list access. Sources placement was superseded by T102.
+    - [P22-T94-F2 — Persist immutable Cases comparisons](../tasks/p22-t94-f2.md). Internal calculation and evidence only; approval is a separately gated slice.
     - [P22-T94-F3 — Today first-task prompt from visible canonical tasks](../audit/p22/p22-t94-f3.md). **DONE** (2026-12-16 MSK, `aca9122a`).
     - [P22-T94-F4 — Create tasks and discuss saved analyses](../audit/p22/p22-t94-f4.md). **DONE** (2026-12-16, `f358349a`).
     - [P22-T94-F6 — Discuss saved scenarios from their cards](../audit/p22/p22-t94-f6.md). **DONE** (2026-12-15, `72da6839`).
 95. [P22-T95 — Image generation as a typed draft artifact operation](../audit/p22/p22-t95.md). **DONE** (2026-12-15, `28d86eb0`). Depends on T86.
 96. [P22-T96 — Source isolation and independent lifetime](../audit/p22/p22-t96.md). **DONE** (2026-12-16 MSK; Variant A only, effective on verified #669 landing). Accepted C9 rehearsal `241118f4`; archived exact C6/C8/C9 evidence, no private activation or migration integration.
 97. [P22-T97 — Independent maintenance identity and bounded dispatch](../audit/p22/p22-t97.md). **DONE** (2026-12-16 MSK, accepted `cfefb2dc`, merged `b260b945`). Numbered 0177–0178, bounded maintenance checks and claim-bound payer consent; no production rollout.
+98. [P22-T98](../audit/p22/p22-t98.md) — Subscription schedules and signed morning briefs. **DONE** (2026-12-17 MSK, accepted `f726a19f`, merged `923474ce`). Scheduled code only; rollout remains OFF and T98-F7 is separate.
+    - [P22-T98-F7](../tasks/p22-t98-f7.md) — Native manual digest delivery and retained receipt boundaries after T98.
+99. [P22-T99](../tasks/p22-t99.md) — Native effects after T98.
+100. [P22-T100](../tasks/p22-t100.md) — Canonical commands and Web parity.
+101. [P22-T101](../tasks/p22-t101.md) — Remove superseded storage after comparison and cutover.
 102. [P22-T102 — Source catalog, checks and agent entry points](../audit/p22/p22-t102.md). **DONE** (2026-12-15, `01e86bd1`). Sources lives under Agent. Settings owns credentials.
 103. [P22-T103 — Source detail overview and shared editor controls](../audit/p22/p22-t103.md). **DONE** (2026-12-15, `99fe33a3`). The page and dialog show collection readiness, access and task links and share the editor controls.
 104. [P22-T104 — Source catalog and detail UI polish, actions menu, dependent settings, and desktop sidebar](../audit/p22/p22-t104.md). **DONE** (2026-12-15, `3be041df`). Catalog filter pills, transparent tables/settings, «Действия» menu, consistent modal open, fail-closed/legacy-safe dependent field validation, inline «Активен» switch, and full-height desktop right sidebar.
-105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Unassigned; separate authorization and T85 operational gates required.
+105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Isolated development only. Operational transfer requires separate approval and T85 evidence.
 106. [P22-T106 — VK deployment callback and password defaults](../audit/p22/p22-t106.md). **DONE** (2026-12-16, `07e62acd`). Derive callbacks from the public URL and resolve the documented password minimum per environment.
 107. [P22-T107 — Deployment settings cleanup](../audit/p22/p22-t107.md). **DONE** (2026-12-16, `b0320e05`). Removed nine inactive settings and honored shorter production access token lifetimes.
 108. [P22-T108 — In-place source connections and usage](../audit/p22/p22-t108.md). **DONE** (2026-12-16, `b2aa6825`, merge `8bc0be91`). Six service dialogs, separate VK sandbox, task usage badges and bounded diagnostics.
 109. [P22-T109 — Source detail and account menu](../audit/p22/p22-t109.md). **DONE** (2026-12-16, `8295eb78`). Shared source metrics, in-place VK reconnect and compact personal limits.
 110. [P22-T110 — Source catalog and connections](../audit/p22/p22-t110.md). **DONE** (2026-12-16, `2d6adbc4`). Verified service states, compact access and task counts, contextual editor returns.
+
+111. [P22-T111](../audit/p22/p22-t111.md) — DONE 2026-12-16. Offline shell and workspace checks restored at `c0ddef5f`, integrated `c1095fca`.
+112. [P22-T112](../audit/p22/p22-t112.md) — DONE 2026-12-16. Calendar and Slack connections in Settings and Sources, accepted `349643bd`, merged `d4413081`.
+113. [P22-T113](../audit/p22/p22-t113.md) — DONE 2026-12-16. Admin confirmation pins the reviewed plan and reuses its run key at `415d667f`, integrated `ab690506`.
+115. [P22-T115](../audit/p22/p22-t115.md) — DONE 2026-12-16. Source sidebar task links and readiness at `24c91a49`, integrated `5e533b02`.
+116. [P22-T116](../audit/p22/p22-t116.md) — DONE 2026-12-16. Chat status and uniform icon actions at `fb5f5150`.
+117. [P22-T117](../audit/p22/p22-t117.md) — DONE 2026-12-16. Personal notifications, category preferences and scoped acknowledgement at `e6c8b6b6`, integrated `fe4c5adb`.
+118. [P22-T118](../audit/p22/p22-t118.md) — DONE 2026-12-16. Preference constraint compatibility at `9b84731f`, merged `b8a90517`. Local public and test_schema verified at 0183.

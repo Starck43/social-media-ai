@@ -11,11 +11,9 @@ from tests.shared.settings_layout_fixtures import context, environment
 __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
-# Calendar OAuth is registered in the catalog for its token endpoints only
-# (`app/web/settings_oauth.py` refuses it as a connector with
-# `calendar_selection_required`), so it deliberately carries no connector
-# presentation and no icon. Every other entry must be presentable.
-OAUTH_MECHANICS_ONLY = {"google_calendar"}
+# Jira Cloud remains a passive descriptor with no generic web connector card or icon.
+# Every other entry — including Google Calendar, Yandex Calendar, and Slack — must be presentable.
+PASSIVE_DESCRIPTORS = {"jira_cloud"}
 
 
 def test_registry_covers_all_providers_and_keeps_mail_version():
@@ -32,6 +30,9 @@ def test_registry_covers_all_providers_and_keeps_mail_version():
         "bitrix24",
         "onec",
         "google_calendar",
+        "yandex_calendar",
+        "slack",
+        "jira_cloud",
         "local_gateway",
     }
     assert {p.id for p in WORKSPACE_PROVIDERS} == {"mailru_mail", "yandex_mail", "gmail", "custom_mail"}
@@ -39,16 +40,23 @@ def test_registry_covers_all_providers_and_keeps_mail_version():
         "yandex_disk",
         "mailru_cloud",
         "bitrix24",
-        "google_calendar",
+        "jira_cloud",
         "local_gateway",
     }
     assert PROVIDERS["onec"].availability == "workspace_health"
     assert PROVIDERS["onec"].capabilities == ("health_check",)
-    assert all(not p.capabilities for p in PROVIDERS.values() if p.availability == "unavailable")
+    assert PROVIDERS["google_calendar"].availability == "workspace_calendar"
+    assert PROVIDERS["yandex_calendar"].availability == "workspace_calendar"
+    assert PROVIDERS["slack"].availability == "workspace_work"
+    assert all(
+        not p.capabilities
+        for p in PROVIDERS.values()
+        if p.availability == "unavailable" and p.id not in PASSIVE_DESCRIPTORS
+    )
     for provider in PROVIDERS.values():
-        if provider.id in OAUTH_MECHANICS_ONLY:
+        if provider.id in PASSIVE_DESCRIPTORS:
             assert provider.availability == "unavailable"
-            assert not provider.description and not provider.icon_asset and not provider.capabilities
+            assert not provider.description and not provider.icon_asset
             continue
         assert provider.description and provider.category and provider.setup_hint and provider.auth_protocol
         assert provider.methods and provider.icon_asset.startswith("icons/providers/")

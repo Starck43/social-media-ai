@@ -14,57 +14,12 @@
 <button type="button" class="ui-button ui-button-primary" data-task-go="{{ target }}" data-task-next>Далее</button>
 {% endmacro %}
 
-{% set default_source_types = {
-    'vk': [
-        {'value': 'user', 'label': 'Пользователь'},
-        {'value': 'group', 'label': 'Группа'},
-        {'value': 'public', 'label': 'Публичная страница'},
-        {'value': 'page', 'label': 'Страница'},
-        {'value': 'event', 'label': 'Мероприятие'},
-        {'value': 'search', 'label': 'Глобальный поиск'}
-    ],
-    'telegram': [
-        {'value': 'channel', 'label': 'Канал'},
-        {'value': 'group', 'label': 'Группа'},
-        {'value': 'supergroup', 'label': 'Супергруппа'},
-        {'value': 'chat', 'label': 'Чат'},
-        {'value': 'user', 'label': 'Пользователь'}
-    ],
-    'max': [
-        {'value': 'channel', 'label': 'Канал'},
-        {'value': 'group', 'label': 'Группа'},
-        {'value': 'chat', 'label': 'Чат'},
-        {'value': 'user', 'label': 'Пользователь'}
-    ]
-} %}
-{% set platform_source_types = automation.get('source_types') or default_source_types %}
+{% import "web/_social_fields.html" as social %}
 {% set raw_platforms = values.getlist('platforms') if values.getlist is defined else (values.get('platforms') or []) %}
 {% if raw_platforms is string %}{% set raw_platforms = [raw_platforms] if raw_platforms else [] %}{% endif %}
 {% if not raw_platforms and values.get('platform') %}{% set raw_platforms = [values.get('platform')] %}{% endif %}
 {% if not raw_platforms and automation.platforms|length == 1 %}{% set raw_platforms = automation.platforms.keys() | list %}{% endif %}
 {% set selected_platforms = raw_platforms %}
-{% set current_platform = selected_platforms[0] if selected_platforms else (automation.platforms.keys() | list | first if automation.platforms else '') %}
-{% set raw_selected_types = values.getlist('source_types') if values.getlist is defined else (values.get('source_types') or []) %}
-{% if raw_selected_types is string %}{% set raw_selected_types = [raw_selected_types] if raw_selected_types else [] %}{% endif %}
-{% set derived_types_ns = namespace(items=[]) %}
-{% if not raw_selected_types and selected_sources %}
-    {% for src in automation.get('sources', []) %}
-        {% if src.id|string in selected_sources and src.get('source_type') and src.source_type not in derived_types_ns.items %}
-            {% set derived_types_ns.items = derived_types_ns.items + [src.source_type] %}
-        {% endif %}
-    {% endfor %}
-    {% if values.get('search_everywhere') == 'yes' and 'search' not in derived_types_ns.items %}
-        {% set derived_types_ns.items = derived_types_ns.items + ['search'] %}
-    {% endif %}
-{% endif %}
-{% set selected_source_types = raw_selected_types if raw_selected_types else (derived_types_ns.items if derived_types_ns.items else (['user', 'group', 'public', 'page', 'search', 'channel', 'supergroup', 'chat'] if values.get('search_everywhere') == 'yes' else ['user', 'group', 'public', 'page', 'channel', 'supergroup', 'chat'])) %}
-
-{% set platform_descriptions = {
-    'vk': 'Сообщества, профили, поиск по фразам и уточнение города через VK API.',
-    'telegram': 'Каналы, группы и фильтрация публикаций по поисковым фразам.',
-    'max': 'Каналы, группы и чаты MAX (можно выбрать вместе с VK или Telegram).'
-} %}
-
 {% set raw_window_type = values.get('window_type', '') %}
 {% set active_window_type = 'fixed' if raw_window_type == 'fixed' else 'since' %}
 
@@ -232,7 +187,7 @@
         </ul>
     </fieldset>
     <div class="task-editor-inline-actions">
-        <a class="task-editor-back-link" href="/settings?tab=connections" target="_blank" rel="noopener">Подключить почту или мессенджер ↗</a>
+        <a class="task-editor-back-link" href="/web/settings?tab=connections" target="_blank" rel="noopener">Подключить почту или мессенджер ↗</a>
     </div>
     {% set current_mail_scenario_id = ('' if values.get('mail_scenario_id') is none else values.get('mail_scenario_id', '')|string) or (current_scenario_id if task_type == 'mail' else '') %}
     {% set scenario_task_types = automation.get('scenario_task_types') or {} %}
@@ -406,26 +361,9 @@
 
 <section data-task-step="platform" class="task-editor-step">
     {{ step_header("Где искать публикации?", "Выберите одну или несколько платформ, из которых задача будет собирать данные.") }}
-    <fieldset class="task-editor-clean-fieldset">
-        <legend class="sr-only">Платформы</legend>
-        <div class="task-editor-choices" role="group" aria-label="Платформы">
-            {% for provider, label in automation.platforms.items() %}
-            <label class="task-editor-choice task-editor-choice-card">
-                <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider in selected_platforms %}checked{% endif %}>
-                <span class="task-editor-choice-body">
-                    <span class="task-editor-choice-title">{{ label }}</span>
-                    {% if platform_descriptions.get(provider) %}
-                    <span class="task-editor-choice-desc">{{ platform_descriptions.get(provider) }}</span>
-                    {% endif %}
-                </span>
-            </label>
-            {% else %}
-            <p role="status">Доступных источников нет. <a class="task-editor-back-link" href="/web/settings?tab=connections">Проверить подключения</a></p>
-            {% endfor %}
-        </div>
-    </fieldset>
+    {{ social.platforms(automation.platforms, selected_platforms) }}
     <div class="task-editor-inline-actions">
-        <a class="task-editor-back-link" href="/settings?tab=connections" target="_blank" rel="noopener">Подключить или проверить аккаунт ↗</a>
+        <a class="task-editor-back-link" href="/web/settings?tab=connections" target="_blank" rel="noopener">Подключить или проверить аккаунт ↗</a>
     </div>
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("type") }}
@@ -436,92 +374,26 @@
 <section data-task-step="sources" class="task-editor-step">
     <header class="task-editor-step-head">
         <h2 tabindex="-1" data-sources-heading>Источники и параметры сбора</h2>
-        <p class="task-editor-step-subtitle">Выберите готовые источники или укажите username/ссылки; фразы и город заполняются при необходимости.</p>
+        <p class="task-editor-step-subtitle">Выберите источники или задайте фразы для поиска по ВКонтакте.</p>
     </header>
-
-    <fieldset class="task-editor-sources-card" data-sources-fieldset>
-        <legend class="task-editor-legend">Источники отслеживания</legend>
-        <div class="task-editor-source-list">
-            {% for source in automation.sources %}
-            <label class="task-editor-choice task-editor-source-item" data-source-platform="{{ source.platform }}" data-query-anchor="{{ 'yes' if source.query_anchor else 'no' }}">
-                <input type="checkbox" name="source_ids" value="{{ source.id }}" {% if source.id|string in selected_sources %}checked{% endif %}>
-                <span class="task-editor-source-name">{{ source.name }}</span>
-                <span class="task-editor-source-badge">{{ automation.platforms.get(source.platform, source.platform) }}</span>
-                {% if source.get('source_type_label') %}
-                <span class="task-editor-source-badge">{{ source.source_type_label }}</span>
-                {% endif %}
-                <button type="button" class="task-editor-source-edit"
-                        data-source-dialog-url="/web/sources/{{ source.id }}/dialog"
-                        title="Изменить источник" aria-label="Изменить источник {{ source.name|e }}">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                         stroke-width="1.5" stroke="currentColor" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round"
-                              d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"/>
-                    </svg>
-                </button>
-            </label>
-            {% endfor %}
-            <p class="task-editor-meta" data-sources-empty hidden>Для выбранных платформ пока нет сохранённых источников — укажите username ниже или добавьте их в разделе «Источники».</p>
-        </div>
-
-        <div class="task-editor-usernames-box">
-            <label class="task-editor-label" for="task-usernames">Добавить пользователей, сообщества или каналы (username / ссылка)</label>
-            <textarea id="task-usernames" class="ui-control task-editor-input" name="usernames" rows="2" maxlength="2000" placeholder="Например: durov, https://vk.com/club123 или @channel — через пробел или с новой строки">{{ values.get('usernames', '') }}</textarea>
-            <div class="task-editor-sources-foot">
-                <span class="task-editor-meta">Должен быть выбран хотя бы один источник, указан username или заданы поисковые фразы (для VK).</span>
-                <button type="button" class="task-editor-back-link"
-                        data-sources-dialog-open
-                        data-sources-dialog-url="/web/sources/dialog?platform={{ current_platform|urlencode }}">Управление источниками</button>
-            </div>
-        </div>
-    </fieldset>
-
-    <fieldset class="task-editor-block task-editor-source-types-box" data-source-types-box>
-        <legend class="task-editor-legend">Типы источников</legend>
-        <div class="task-editor-type-chips" role="group" aria-label="Типы источников">
-            {% for provider, items in platform_source_types.items() %}
-                {% for st in items %}
-                <label class="task-editor-type-chip" data-source-type-platform="{{ provider }}" data-source-type-value="{{ st.value }}">
-                    <input type="checkbox" name="source_types" value="{{ st.value }}" {% if st.value in selected_source_types %}checked{% endif %}>
-                    <span>{{ st.label }}</span>
-                </label>
-                {% endfor %}
-            {% endfor %}
-        </div>
-        <p class="task-editor-meta">Выберите один или несколько типов источников, с которыми работает задача.</p>
-    </fieldset>
-
-    <div class="task-editor-block">
-        <label class="task-editor-label" for="task-queries">Поисковые фразы (необязательно)</label>
-        <textarea id="task-queries" class="ui-control task-editor-input" name="queries" rows="3" maxlength="10050" placeholder="Одна фраза на строку">{{ values.get('queries', '') }}</textarea>
-        <div class="task-editor-inline-row">
-            <label class="task-editor-label">Совпадение
-                <select class="ui-control task-editor-input" name="queries_match">
-                    <option value="any">Любая из фраз</option>
-                    <option value="all" {% if values.get('queries_match') == 'all' %}selected{% endif %}>Все фразы</option>
-                </select>
-            </label>
-        </div>
-        <p class="task-editor-meta" data-vk-queries-hint>Оставьте пустым, чтобы собрать все публикации выбранных источников. Если источники не выбраны, поиск идёт по всему VK по указанным фразам.</p>
-        <p class="task-editor-meta" data-tg-queries-hint hidden>Оставьте пустым, чтобы собрать все сообщения выбранных каналов; фразы фильтруют собранные публикации.</p>
-    </div>
+    {{ social.sources(automation.sources, automation.platforms, selected_platforms, selected_sources, values, wizard=true) }}
 
     {% if 'vk' in automation.platforms %}
     <fieldset data-vk-city-box class="task-editor-city-box">
         <legend class="task-editor-legend">Город для поиска в VK (необязательно)</legend>
         <div class="task-editor-city-row">
             <input class="ui-control task-editor-input" name="city" maxlength="120" value="{{ values.get('city', '') }}" placeholder="Начните вводить город, например: Киров" autocomplete="off">
-            <button type="button" class="ui-control" data-vk-city-lookup>Найти город</button>
+            <button type="button" class="ui-button" data-vk-city-lookup>Найти город</button>
         </div>
         <input type="hidden" name="city_id" value="{{ values.get('city_id', '') }}">
         <div class="task-editor-city-status" data-vk-city-result data-vk-cities-endpoint="/web/tasks/vk-cities" aria-live="polite">
             {% if values.get('city') and values.get('city_id') %}
-            <span class="task-editor-city-pill">Выбран город: {{ values.get('city') }} (VK ID {{ values.get('city_id') }})</span>
+            <span class="task-editor-city-pill">Выбран город — {{ values.get('city') }}</span>
             {% endif %}
         </div>
-        <p class="task-editor-meta">ID города определяется через VK API (<code>database.getCities</code>) и сохраняется в параметрах задачи. Применяется при поиске по фразам.</p>
+        <p class="task-editor-meta">Город уточняет поиск людей и сообществ ВКонтакте.</p>
         <div class="task-editor-discovery-inline" data-vk-discovery>
-            <button type="button" class="ui-control" data-discovery-check>Проверить совпадения в VK</button>
+            <button type="button" class="ui-button ui-button-soft" data-discovery-check>Проверить совпадения в VK</button>
             <a class="task-editor-back-link" href="/connections/vk/authorize" target="_blank" rel="noopener" data-vk-connect>Подключить или обновить доступ к VK ↗</a>
             <div data-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
             <p class="task-editor-meta">Поиск людей и сообществ идёт от имени личного аккаунта VK. Подключение откроется в новой вкладке — черновик задачи останется на месте.</p>
@@ -537,12 +409,7 @@
 
 <section data-task-step="period" class="task-editor-step">
     {{ step_header("За какой период собирать?", "Укажите дату начала или диапазон дат. Повторные запуски подхватывают только новые публикации без повторной загрузки.") }}
-    <label class="task-editor-label">Период сбора
-        <select class="ui-control task-editor-input" name="window_type">
-            <option value="since" {% if active_window_type == 'since' %}selected{% endif %}>Начиная с</option>
-            <option value="fixed" {% if active_window_type == 'fixed' %}selected{% endif %}>Между датами</option>
-        </select>
-    </label>
+    {{ social.period(active_window_type) }}
     <div class="task-editor-fields" data-window-fields>
         <label class="task-editor-label" data-window-start-field>Дата начала
             <input class="ui-control task-editor-input" type="date" name="start_date" value="{{ values.get('start_date', '') }}">
@@ -564,35 +431,9 @@
     {{ step_header("Сценарий анализа", "Выберите сценарий для анализа публикаций или оставьте «Только собрать публикации» — расписание задаётся на следующем шаге.") }}
     <div class="task-editor-label">
         <span>Сценарий</span>
-        {{ popover_select('scenario_id', 'wizard-scenario', scenario_ns.options, current_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа') }}
+        {{ popover_select('scenario_id', 'wizard-scenario', scenario_ns.options, current_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа', searchable=true) }}
     </div>
-    {% set _sc_defaults = (automation.get('scenario_defaults') or {}).get(current_scenario_id, {}) %}
-    {% set _has_explicit_details = values.get('collection_details_present') == '1' or ('collection_content_types' in values) or ('collection_engagement_types' in values) %}
-    {% set _raw_ct = (values.getlist('collection_content_types') if values.getlist is defined else values.get('collection_content_types')) if _has_explicit_details else (['comments'] if _sc_defaults.get('comments') else []) %}
-    {% if _raw_ct is string %}{% set _raw_ct = [_raw_ct] %}{% endif %}
-    {% set _selected_ct = _raw_ct or [] %}
-    {% set _raw_et = (values.getlist('collection_engagement_types') if values.getlist is defined else values.get('collection_engagement_types')) if _has_explicit_details else ((['likes'] if _sc_defaults.get('likes') else []) + (['reposts'] if _sc_defaults.get('reposts') else [])) %}
-    {% if _raw_et is string %}{% set _raw_et = [_raw_et] %}{% endif %}
-    {% set _selected_et = _raw_et or [] %}
-    <fieldset class="task-editor-block" data-collection-details-box data-scenario-defaults='{{ (automation.get("scenario_defaults") or {}) | tojson }}'>
-        <legend class="task-editor-legend">Данные вовлечённости при сборе</legend>
-        <input type="hidden" name="collection_details_present" value="1">
-        <div class="task-editor-type-chips" role="group" aria-label="Данные вовлечённости при сборе">
-            <label class="task-editor-type-chip">
-                <input type="checkbox" name="collection_content_types" value="comments" {% if 'comments' in _selected_ct %}checked{% endif %}>
-                <span>Комментарии</span>
-            </label>
-            <label class="task-editor-type-chip">
-                <input type="checkbox" name="collection_engagement_types" value="likes" {% if 'likes' in _selected_et %}checked{% endif %}>
-                <span>Лайки (участники)</span>
-            </label>
-            <label class="task-editor-type-chip">
-                <input type="checkbox" name="collection_engagement_types" value="reposts" {% if 'reposts' in _selected_et %}checked{% endif %}>
-                <span>Репосты (участники)</span>
-            </label>
-        </div>
-        <p class="task-editor-meta">Подставляется автоматически из выбранного сценария. Если отключено, реакции и комментарии подгрузятся по клику на странице результатов.</p>
-    </fieldset>
+    {{ social.engagement(automation, current_scenario_id, values) }}
     {% if automation.can_create_scenario %}
     <details class="task-editor-description-field" {% if values.get('scenario_name') or values.get('scenario_prompt') %}open{% endif %}>
         <summary>Создать сценарий</summary>

@@ -23,6 +23,10 @@ def data_directory() -> Path:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--document-worker"] and getattr(sys, "frozen", False):
+        from local_connector.extract.worker import worker_main
+
+        return worker_main()
     parser = argparse.ArgumentParser(description="Local-only connector development build (not activated)")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("--no-browser", action="store_true")

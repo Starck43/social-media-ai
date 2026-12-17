@@ -136,8 +136,8 @@ def _plan_dependencies(tenant_id: int, source_ids: list[int]):
     return query.union(owned)
 
 
-def source_usage_statement(tenant_id: int, source_ids: list[int]):
-    """Count direct readers once across plans, legacy task aliases and owned lanes."""
+def source_reader_keys(tenant_id: int, source_ids: list[int]):
+    """Internal reader keys, before task visibility checks. Deduplicate across plans, legacy task aliases and owned lanes."""
     from sqlalchemy import and_, union
 
     from app.models import Source
@@ -153,7 +153,7 @@ def source_usage_statement(tenant_id: int, source_ids: list[int]):
     legacy = explicit.union(owners).subquery()
     # Unmapped positive legacy IDs live in a separate (negative) key space.
     readers = (
-        select(legacy.c.source_id, func.coalesce(LegacyTaskId.task_id, -legacy.c.agent_task_id))
+        select(legacy.c.source_id, func.coalesce(LegacyTaskId.task_id, -legacy.c.agent_task_id).label("reader_id"))
         .join(AgentTask, AgentTask.id == legacy.c.agent_task_id)
         .outerjoin(
             LegacyTaskId,
@@ -167,7 +167,11 @@ def source_usage_statement(tenant_id: int, source_ids: list[int]):
         .where(AgentTask.tenant_id == tenant_id)
     )
     plans = _plan_dependencies(tenant_id, source_ids).subquery()
-    combined = union(readers, select(plans.c.source_id, plans.c.task_id)).subquery()
+    return union(readers, select(plans.c.source_id, plans.c.task_id)).subquery()
+
+
+def source_usage_statement(tenant_id: int, source_ids: list[int]):
+    combined = source_reader_keys(tenant_id, source_ids)
     return select(combined.c.source_id, func.count()).group_by(combined.c.source_id)
 
 

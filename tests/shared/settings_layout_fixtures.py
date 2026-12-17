@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import runpy
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -205,9 +206,9 @@ def context(mode):
                 NS(
                     id=12,
                     title="Команда маркетинга",
-                    channel_type="Telegram",
-                    platform="telegram",
-                    channel_id="fixture",
+                    channel="telegram",
+                    kind="group",
+                    chat_id="fixture",
                     is_active=True,
                     is_digest_target=True,
                 )
@@ -265,17 +266,53 @@ def invite_context(state="open"):
     return c
 
 
+def offline(html):
+    for source, target in [
+        ("https://cdn.tailwindcss.com", "tailwind.js"),
+        ("https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js", "alpine.js"),
+        ("https://unpkg.com/htmx.org@1.9.12", "htmx.js"),
+    ]:
+        html = html.replace(source, "http://fixture.test/static/vendor/" + target)
+    return html
+
+
+def render_access(env, out):
+    """Owner and restricted workspace contexts for web_workspace_access.cjs."""
+    navigation = runpy.run_path(str(ROOT / "app/web/nav.py"))
+    for name in ("owner", "guest", "owner-team", "guest-team", "guest-chat-denied"):
+        guest = name.startswith("guest")
+        mode = ("member" if guest else "owner") + ("-team" if name.endswith("team") else "-workspace")
+        data = context(mode)
+        data["tenant"].id = 8 if guest else 7
+        data["perms"].can_open_chat = not guest
+        data["perms"].can = lambda *args: not guest
+        for key, items in (("nav", "NAV_ITEMS"), ("mobile_nav", "MOBILE_NAV_ITEMS")):
+            data[key] = [
+                item for item in navigation[items] if not guest or (not item.required_permission and item.key != "chat")
+            ]
+        data["workspaces"] = [
+            NS(tenant=NS(id=7, name="Моё пространство"), active=not guest, is_owner=True, role="owner"),
+            NS(tenant=NS(id=8, name="Команда"), active=guest, is_owner=False, role="viewer"),
+        ]
+        data["memberships"] = [
+            NS(id=21, user_id=101, ai_chat_enabled=True),
+            NS(id=33, user_id=102, ai_chat_enabled=True),
+        ]
+        data["member_role_keys"] = {21: "owner", 33: "editor"}
+        denied = name.endswith("denied")
+        if denied:
+            data.update(section="chat", denied_section="Чат")
+        template = "web/section_denied.html" if denied else "web/settings.html"
+        (out / f"access-{name}.html").write_text(offline(env.get_template(template).render(**data)))
+
+
 def render(out):
     out.mkdir(parents=True, exist_ok=True)
     env = environment()
+    render_access(env, out)
     for mode in MODES:
         html = env.get_template("web/settings.html").render(**context(mode))
-        for source, target in [
-            ("https://cdn.tailwindcss.com", "tailwind.js"),
-            ("https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js", "alpine.js"),
-            ("https://unpkg.com/htmx.org@1.9.12", "htmx.js"),
-        ]:
-            html = html.replace(source, "http://fixture.test/static/vendor/" + target)
+        html = offline(html)
         (out / f"settings-{mode}.html").write_text(html)
     for state in ["open", "empty", "issued"]:
         (out / f"invites-{state}.html").write_text(
@@ -287,4 +324,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
     render(parser.parse_args().out)
-    print(f"Rendered {len(MODES)} settings states and 3 invitation states; synthetic only.")
+    print(f"Rendered {len(MODES)} settings states, 5 access states and 3 invitation states; synthetic only.")

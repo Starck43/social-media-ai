@@ -1,6 +1,10 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon, brand_icon %}
-{% set panel_title = "Подключить сервис" %}
+{% set has_source_launcher = true %}
+{% set panel_title = "Сервисы источников" %}
+{# A Telegram bot source still belongs to Telegram even without a personal credential. #}
+{% set active_services = sources|default([])|selectattr('is_active')|map(attribute='platform.platform_type.db_value')|unique|list %}
+{% set used_services = connectors|default([])|rejectattr('platform', 'in', ('bitrix24', 'local_gateway'))|selectattr('platform', 'in', active_services)|list %}
 {% set hide_context_panel_trigger = true %}
 {% set hide_panel_handoff = true %}
 {% block title %}Источники{% endblock %}
@@ -43,7 +47,7 @@
                 <button type="submit" class="source-search-submit" aria-label="Искать источники" title="Искать">{{ icon('search') }}</button>
                 <input type="search" class="ui-control source-search-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или папка">
             </form>
-            <button type="button" class="ui-button ui-button-soft source-connect-trigger" data-dialog-open="context-panel">{{ icon('settings') }} Подключить сервис</button>
+            <button type="button" class="ui-button ui-button-soft source-connect-trigger" data-dialog-open="context-panel">{{ icon('settings') }} {{ panel_title }}</button>
         </div>
         {% if stale_sources and stale_sources.count %}
         <p class="text-sm ui-muted">Ожидают проверки: {{ stale_sources.count }} из {{ stale_sources.active_total }}.
@@ -94,23 +98,6 @@
         </div>
     </aside>
 </div>
-<dialog id="source-connect-dialog" class="shell-dialog sources-dialog source-connect-dialog" aria-labelledby="source-connect-title">
-    <div class="shell-dialog-heading">
-        <h2 id="source-connect-title">Подключить сервис</h2>
-        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть подключение">{{ icon('close') }}</button>
-    </div>
-    <div class="sources-dialog-body">
-        <div role="status" class="source-connect-progress" data-connect-progress hidden>
-            <span aria-hidden="true">{{ icon('layers') }}<i></i>{{ icon('chain') }}</span>
-            <span data-connect-message></span>
-        </div>
-        <div data-connect-content tabindex="-1"></div>
-        <div data-connect-return hidden>
-            <p class="ui-muted">Завершите подключение в отдельном окне и обновите статус здесь.</p>
-            <button class="ui-button ui-button-soft" type="button" data-connect-refresh>{{ icon('refresh') }} Обновить статус</button>
-        </div>
-    </div>
-</dialog>
 {% include "web/_sources_dialog.html" %}
 {% include "web/_task_editor_dialog.html" %}
 {% endblock %}

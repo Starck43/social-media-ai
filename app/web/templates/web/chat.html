@@ -54,7 +54,7 @@
 {% block page_heading %}Чат с агентом{% endblock %}
 {% block page_context %}
 {% set cm = chat_model if chat_model is defined and chat_model else none %}
-<span class="chat-model-line" data-chat-model>{% if cm and cm.label %}Модель: {{ cm.label }}{% if cm.is_auto %} (автовыбор){% endif %}{% else %}Модель не выбрана{% endif %}</span>
+<span id="chat-main-status"></span><span class="chat-model-line" data-chat-model>{% if cm and cm.label %}Модель: {{ cm.label }}{% if cm.is_auto %} (автовыбор){% endif %}{% else %}Модель не выбрана{% endif %}</span>
 {% endblock %}
 {% block content %}
 {% set is_embedded = request.query_params.get('embedded') == '1' %}
@@ -62,18 +62,22 @@
     {# The shell page heading owns the title; only the workspace controls move into
        its action row, so there is one heading text and one line of controls. #}
     {% if not is_embedded %}
+    <template x-teleport="#chat-main-status">
+        <span class="ui-badge mr-2" x-show="isGeneralChat()" x-cloak>Основной чат</span>
+    </template>
     <template x-teleport="#page-actions">
         <div class="chat-header-actions" data-chat-header-actions>
             {% if can_select_chat_model | default(false) %}
             <button type="button" class="ui-button ui-button-quiet ui-button-icon" @click="$refs.chatParameters.showModal()"
                     aria-label="Параметры чата" title="Параметры чата">{{ icon('sliders') }}</button>
             {% endif %}
-            <button type="button" class="ui-button chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')">Очистить историю</button>
+            <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')"
+                    aria-label="Очистить чат" title="Очистить чат">{{ icon('broom') }}</button>
             <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel()"
                     aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
                     :aria-label="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'"
                     :title="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'">
-                {{ icon('panel-right', 'chat-panel-toggle-icon') }}
+                {{ icon('panel-right') }}
             </button>
         </div>
     </template>
@@ -101,9 +105,9 @@
     <div class="chat-workspace-grid">
     <section class="chat-window" aria-label="Диалог с агентом">
         <div class="chat-conversation-line min-w-0" data-chat-conversation-line
-             {% if is_embedded %}x-show="conversation?.available === false" x-cloak{% endif %}>
+             x-show="conversation?.available === false{% if not is_embedded %} || !isGeneralChat(){% endif %}" x-cloak>
             {% if not is_embedded %}
-            <span class="chat-conversation-title truncate block max-w-full" data-chat-conversation-title :title="conversation?.title || ''" x-text="conversation?.title || 'Основной чат'"></span>
+            <span class="chat-conversation-title truncate block max-w-full" data-chat-conversation-title x-show="!isGeneralChat()" :title="conversation?.title || ''" x-text="conversation?.title || ''"></span>
             <span class="chat-conversation-meta" x-show="conversation?.kind === 'task'" x-cloak
                   x-text="[conversation?.scenario, conversation?.step].filter(Boolean).join(' · ')"></span>
             {% endif %}

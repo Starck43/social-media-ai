@@ -17,6 +17,20 @@
     const cancelled = 'Вход отменён. Можно попробовать ещё раз.';
     const failed = 'Не удалось подтвердить подключение VK. Попробуйте ещё раз.';
 
+    const messages = new Map([
+        ['cancel', cancelled],
+        ['expired', 'Ссылка для входа в VK устарела или уже использована. Начните вход заново.'],
+        ['incomplete', 'VK не завершил вход. Откройте окно входа заново.'],
+        ['configuration', 'Проверьте настройки приложения VK у администратора.'],
+        ['missing_token', 'VK не вернул ключ доступа. Начните вход заново.'],
+        ['authorization_error', 'VK отклонил запрос ключа. Проверьте доступ приложения.'],
+        ['provider_error', 'VK отклонил запрос ключа. Повторите вход.'],
+        ['rate_limited', 'Слишком много запросов к VK. Повторите вход позже.'],
+        ['provider_unavailable', 'VK временно недоступен. Повторите вход позже.'],
+        ['connection_error', 'Нет связи с VK. Повторите вход позже.'],
+        ['timeout', 'VK не ответил вовремя. Повторите вход позже.'],
+    ]);
+
     function waitForReturn(popup, name, block, url) {
         const channel = new BroadcastChannel(name);
         return new Promise(resolve => {
@@ -88,7 +102,7 @@
             }
             const outcome = await waitForReturn(popup, launch.channel, block, launch.authorize_url);
             if (outcome !== 'check') {
-                result.textContent = outcome === 'cancel' ? cancelled : failed;
+                result.textContent = messages.get(outcome) || failed;
                 return;
             }
             result.textContent = 'Проверяем подключение VK…';
@@ -109,7 +123,13 @@
         result.hidden = false;
         link.setAttribute('aria-disabled', 'true');
         try {
-            if (await window.authorizeSourceVK(link.href, block, result)) await verify(block);
+            if (await window.authorizeSourceVK(link.href, block, result)) {
+                try {
+                    await verify(block);
+                } catch {
+                    result.textContent = 'Не удалось проверить статус источника после входа в VK. Обновите страницу.';
+                }
+            }
         } catch {
             result.textContent = failed;
         } finally {

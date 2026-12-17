@@ -162,6 +162,7 @@ class LocalFetcher:
         max_bytes: int,
     ) -> FetchResult:
         digest = hashlib.sha256()
+        pending: list[bytes] = []
         total = 0
         deadline = self._clock() + self._timeout
         try:
@@ -182,7 +183,7 @@ class LocalFetcher:
                         return self._result(consent, "limit_exceeded", version=indexed, bytes_read=max_bytes)
                     digest.update(block)
                     if sink is not None:
-                        sink(block)
+                        pending.append(block)
                 post_stat = os.fstat(stream.fileno())
                 observed = FileVersion(digest.hexdigest(), total, post_stat.st_mtime_ns)
         except (OSError, PathSafetyError):
@@ -190,6 +191,9 @@ class LocalFetcher:
 
         if compare_versions(indexed, observed).state != "current":
             return self._result(consent, "stale", version=indexed, bytes_read=total)
+        if sink is not None:
+            for block in pending:
+                sink(block)
         return FetchResult(
             request_id=consent.request_id,
             object_id=record.path_hash,

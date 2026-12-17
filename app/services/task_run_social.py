@@ -4,7 +4,7 @@ import json
 import logging
 from contextlib import nullcontext
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.models import CollectedItem, Source
@@ -25,6 +25,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
     from app.services.task_plans import materialize_task_plan_window
     from app.services.task_run_worker import TaskStepUnavailable
 
+    preview = context.plan.effect_preview if step.operation == "social.cached" else None
+    if preview is not None and (not context.plan.dry_run or len(resources) != 1):
+        raise TaskStepUnavailable("unsupported_execution_effects")
     parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else None
     window = parameters.window if parameters is not None else step.window
     payload = (
@@ -155,6 +158,19 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
         query = query.order_by(CollectedItem.id)
         if step.operation == "social.cached":
             query = query.limit(parameters.collection.limit if parameters is not None else step.max_items or 100)
+        if preview is not None:
+            from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT, preview_keywords
+
+            # Fetch only bounded text from the already resolved cache. A too-long row
+            # invalidates the preview; a prefix must not be mistaken for the whole post.
+            bounded_text = func.left(CollectedItem.text, MAX_EFFECT_PREVIEW_TEXT + 1)
+            texts = list(await session.scalars(query.with_only_columns(bounded_text)))
+            if any(len(value or "") > MAX_EFFECT_PREVIEW_TEXT for value in texts):
+                from app.services.task_run_worker import TaskRunStopped
+
+                raise TaskRunStopped("task_step_unavailable")
+            result = await preview_keywords(preview, texts)
+            return StepOutput([], result["matched"], effect_preview=result)
         rows = list(await session.scalars(query))
         if selection_scope is not None:
             # A shared source can already contain a row selected by another run.
@@ -410,6 +426,9 @@ async def build_digest(session, context, step, inputs, resources):
 
 async def read_posts(session, context, step, inputs, resources):
     from app.services.task_run_worker import TaskStepUnavailable
+
+    if step.operation == "social.cached" and context.plan.effect_preview is not None:
+        return await _read_sources(session, context, step, inputs, resources)
 
     output, references, coverage = [], [], []
     for resource in resources:

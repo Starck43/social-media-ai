@@ -54,7 +54,7 @@ async def onboarding(request: Request):
         has_source=bool(sources_count),
         has_task=bool(tasks_count),
         platforms=await Platform.objects.order_by(Platform.id),
-        source_types=list(SourceType),
+        source_types=[kind for kind in SourceType if kind != SourceType.SEARCH],
         job_types=_web_job_type_choices(),
         presets=SCHEDULE_PRESETS,
         cron_to_human=cron_to_human,

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 
 from app.core.access_catalog import workspace_grants
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.pii import decrypt_pii, encrypt_pii
@@ -90,7 +91,9 @@ def validate_runtime_plan(plan: ExecutionPlan, *, check_discovery: bool = True) 
 
     if any(step.operation not in OPERATIONS for step in plan.steps):
         raise ExecutionPlanError("unsupported_execution_operation")
-    if plan.legacy_effects is not None:
+    if plan.legacy_effects is not None or (
+        plan.effect_preview is not None and not settings.NATIVE_EFFECT_PREVIEW_ENABLED
+    ):
         raise ExecutionPlanError("unsupported_execution_effects")
     for step in plan.steps:
         parameters = step.parameters or {}
@@ -254,7 +257,15 @@ async def _authorize_step(session, run, plan, step, outputs):
         payer = await validate_plan_payer(session, plan, run.principal_id)
         if payer != run.payer_user_id:
             raise TaskRunStopped("payer_unavailable")
-        resources = await _resolve_bindings(session, run, plan, step, outputs)
+        from app.services.task_run_effect_preview import effect_preview_resources, lock_effect_preview_source
+
+        with effect_preview_resources(plan):
+            if plan.effect_preview is not None:
+                # Existing actor/workspace/membership share locks precede the
+                # lifecycle lock. This dry-run uses the same transaction through
+                # authorization, the local cache read and claimed checkpoint.
+                await lock_effect_preview_source(session, run.tenant_id, plan.bindings[0].resource_id)
+            resources = await _resolve_bindings(session, run, plan, step, outputs)
         required = None
         if step.operation.startswith("social.") and not plan.dry_run:
             from sqlalchemy.orm import selectinload
@@ -294,7 +305,7 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
                 )
         else:
             user, identity, payer, resources, required = await _authorize_step(session, run, plan, step, outputs)
-        if plan.dry_run:
+        if plan.dry_run and plan.effect_preview is None:
             return None
         with permission_scope(user, member_grants=workspace_grants(identity[2])):
             if required is not None:
@@ -359,7 +370,7 @@ async def _execute_step(claim, plan, methodology, step):
         try:
             async with session.begin_nested():
                 output = await _perform_step(session, run, plan, methodology, step, outputs)
-                if output is not None:
+                if output is not None and plan.effect_preview is None:
                     outputs[step.name] = output.output
                     encoded = json.dumps(outputs, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                     if len(encoded.encode()) > MAX_CHECKPOINT_BYTES:
@@ -388,7 +399,17 @@ async def _execute_step(claim, plan, methodology, step):
                 raise TaskRunStopped("task_step_unavailable") from None
             outcome = failed_outcome
         else:
-            outcome = {"status": "previewed"} if output is None else {"status": "done", "count": output.count}
+            if plan.effect_preview is not None:
+                from app.services.task_run_effect_preview import safe_effect_preview
+
+                preview = safe_effect_preview(output.effect_preview) if output is not None else None
+                if not settings.NATIVE_EFFECT_PREVIEW_ENABLED or preview is None:
+                    raise TaskRunStopped("unsupported_execution_effects")
+                # The progress card and bell feed can see this step's status,
+                # but not source-derived counts without a dedicated authorized reader.
+                outcome = {"status": "previewed", "effect_preview": preview}
+            else:
+                outcome = {"status": "previewed"} if output is None else {"status": "done", "count": output.count}
         # Fence the checkpoint and local writes with the same acquired generation.
         current = await _locked_run(session, claim)
         steps = dict((current.result or {}).get("steps", {}))
@@ -396,9 +417,9 @@ async def _execute_step(claim, plan, methodology, step):
         if output is not None and outcome["status"] == "done":
             current.checkpoint_encrypted = encrypt_pii(encoded)
         result = {**(current.result or {}), "steps": steps}
-        if output is not None and output.references:
+        if output is not None and plan.effect_preview is None and output.references:
             result["artifacts"] = {**result.get("artifacts", {}), step.name: list(output.references)}
-        if output is not None and output.coverage:
+        if output is not None and plan.effect_preview is None and output.coverage:
             outcome["sources"] = list(output.coverage)
         current.result = result
 

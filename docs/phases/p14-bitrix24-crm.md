@@ -44,6 +44,10 @@ TZ criteria with adaptations: OAuth connection (T01); automatic 15-min sync (T02
 5. [P14-T05 accepted](../audit/p14/p14-t05.md) — DONE 2026-11-08: consented operator-approved greetings through the existing outbox. Accepted SHA `c125cbc23e4f70d124f46e438c28f715ce59680d` (commit date 2026-11-08).
 6. [P14-T06 accepted](../audit/p14/p14-t06.md) — DONE 2026-11-08: personalized consented campaigns, durable replay and public one-click unsubscribe. Accepted SHA `c125cbc23e4f70d124f46e438c28f715ce59680d` (commit date 2026-11-08).
 
+7. [P14-T07](../archive/tasks/p14-t07.md) — Operator application credentials.
+8. [P14-T08](../tasks/p14-t08.md) — Customer-dependent portal authorization form.
+9. [P14-T09](../audit/p14/p14-t09.md) — Shared trusted outbound controls accepted 2026-11-05.
+
 ## Dependencies and gates
 
 T01–T04 can complete before P15 (read-only + drafts). T05/T06 are `P3` until the hub outbox and senders exist. Testing: Bitrix24 sandbox portal (owner-provided, optional) and recorded mocks; no live writes in tests.

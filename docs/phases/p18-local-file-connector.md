@@ -46,6 +46,12 @@ TZ criteria: install (T07); index selected folders (T03); OCR (T04); full-text s
 6. [P18-T06](../audit/p18/p18-t06.md) — **DONE 2026-11-15**; consented single-file fetch under exact-version issuer, `mtime_ns`/fstat version tracking, post-fetch cloud drift (`local_changed_after_fetch`), fenced paused `index.delete`, and `Remove all data` / device snippet & replay purge (accepted `a2c77673`, merged `e657bcdb`; PR #492; `app/services/local_connector` coverage 93.45%, 84 integration + 62 device T03/T05/T06 tests pass). Production issuer, `app/web/` confirmation UI, and byte-transfer frame stay gated by Q-19 / owner decision.
 7. [P18-T07 accepted](../audit/p18/p18-t07.md) — Packaging, signing and auto-update for Windows, macOS and Linux · `P3` · `C4` · **DONE 2026-11-15**, accepted source `9ca9e47d`, merge `ad7ae24d` — the packaging, authenticated update/rollback, OS key store, mTLS diagnostic and native Windows adapter are delivered; the three-OS native evidence and the Windows runtime enablement stay open in [Q-22](../tasks/q-22.md)
 
+[Q-19-F1](../audit/q/q-19-f1.md) · 2026-12-16 · `cd0b5da6` · Desktop release authorization, scoped index deletion and verified fetch. Q-19 and Q-22 remain open.
+
+[Q-19-F2](../audit/q/q-19-f2.md) · 2026-12-16 · `0e1c6659` · Bounded short-file search previews and invalidated pre-policy search replies. Q-19 and Q-22 remain open.
+
+[Q-19-F3](../audit/q/q-19-f3.md) · 2026-12-16 · `834bd34e` · Pinned mount identity and supervised binary document parsers. Native and real-device checks remain under Q-19 and Q-22.
+
 ## Dependencies and gates
 
 [P18-T01](../audit/p18/p18-t01.md) protocol is accepted; an independent security review ([Q-19](../tasks/q-19.md)) remains required before real-user activation. P12-T12's delivered increment is integrated (merge `48caea61`). Platforms: Windows, macOS, Linux.

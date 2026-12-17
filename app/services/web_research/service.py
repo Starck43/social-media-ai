@@ -35,6 +35,7 @@ from app.services.web_research.fetcher import (
     sanitize_and_extract_page,
     validate_public_url,
 )
+from app.services.web_research.yandex import YandexRunner, YandexSettings
 from app.services.web_research_bounds import DEFAULT_TIMEOUT_SECONDS
 
 YandexSearchRunner = Callable[[str, int], Awaitable[list[dict[str, str]]]]
@@ -202,10 +203,12 @@ class WebResearchService:
         self._next_local_id: int = 1
 
     def _resolved_capability(self, yandex_runner: YandexSearchRunner | None = None):
-        # O-5: no browser pilot, even if a test runner was injected.
+        runner = yandex_runner if yandex_runner is not None else self.yandex_runner
+        if isinstance(runner, YandexRunner) and runner.settings.tenant_id != current_tenant_id():
+            return resolve_search_capability(ProviderCapabilityConfig(allow_stub_fallback=False))
         return resolve_search_capability(
             self.capability_config,
-            has_yandex_runner=callable(yandex_runner if yandex_runner is not None else self.yandex_runner),
+            has_yandex_runner=callable(runner),
             has_chromium_runner=False,
         )
 
@@ -548,6 +551,7 @@ class WebResearchService:
         policy: StaticPolicy,
         resolver: Resolver,
         yandex_runner: YandexSearchRunner | None,
+        durable_tenant: int | None = None,
     ) -> tuple[SearchProviderKind, list[SearchHitOut], int]:
         """Return provider, discovery candidates and the number discarded, never page evidence."""
         cap = self._resolved_capability(yandex_runner)
@@ -559,6 +563,19 @@ class WebResearchService:
             raise WebResearchRefusal("provider_disabled")
         if not cap.yandex_live_enabled or yandex_runner is None:
             raise WebResearchRefusal(f"provider_{cap.yandex_state}")
+
+        if isinstance(yandex_runner, YandexRunner):
+            settings = yandex_runner.settings
+            if not durable_tenant or settings.tenant_id != durable_tenant or current_tenant_id() != durable_tenant:
+                raise WebResearchRefusal("permission_denied")
+            # Fixed workspace bucket shared by chat, API and workers. A failed attempt still counts.
+            await self._authorize_and_consume_durable(
+                durable_tenant,
+                "yandex-search-v2",
+                cost=1,
+                budget=WebResearchBudget(daily_quota=settings.daily_limit),
+                require_create=False,
+            )
 
         # The runner takes only query + bound. Credentials, provider errors and
         # payloads must not cross this boundary into tool or API diagnostics.
@@ -661,6 +678,7 @@ class WebResearchService:
             policy=policy,
             resolver=resolver,
             yandex_runner=yandex_runner if yandex_runner is not None else self.yandex_runner,
+            durable_tenant=tid if require_durable else None,
         )
         search_is_stub = provider_used == "stub"
 
@@ -868,4 +886,17 @@ class WebResearchService:
         }
 
 
-web_research_service = WebResearchService()
+def configured_service(settings: YandexSettings) -> WebResearchService:
+    if not settings.enabled:
+        return WebResearchService()
+    config = ProviderCapabilityConfig(
+        yandex_live_enabled=True,
+        yandex_folder_id=settings.folder_id,
+        yandex_api_key=settings.api_key.get_secret_value(),
+        allow_stub_fallback=False,
+    )
+    runner = YandexRunner(settings) if settings.tenant_id and settings.daily_limit else None
+    return WebResearchService(capability_config=config, yandex_runner=runner)
+
+
+web_research_service = configured_service(YandexSettings())

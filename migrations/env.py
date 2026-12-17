@@ -79,6 +79,10 @@ def on_version_apply(
     """Handle model type registration after migrations."""
     if step.is_stamp and config.attributes.get("skip_model_type_registration_on_stamp"):
         return
+    # Internal comparison storage is not a catalog reconciliation. up_revision_id
+    # identifies the F2 edge in either direction.
+    if step.is_migration and step.up_revision_id == "0184":
+        return
     # 0119 owns its catalog rows; the configuration/secret-only revisions
     # below deliberately add no generic resources or secret CRUD grants.
     # Do not run the generic
@@ -131,6 +135,9 @@ def on_version_apply(
         "0179",
         "0180",
         "0181",
+        "0185",
+        # Notification payload compatibility has no access catalog effects.
+        "0183",
         # Internal VK mutation fence; no catalog or permission changes.
         "p22t105_vk_generation",
     }:

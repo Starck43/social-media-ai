@@ -15,13 +15,15 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import HTTPException
+from itsdangerous import BadData
 from sqladmin import BaseView, expose
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app.admin.csrf import ensure_session_id, get_csrf_manager
 from app.admin.scope import AdminScopeMiddleware
 from app.core.permissions import permission_scope
-from app.core.tenant_context import is_bypass, tenant_scope
+from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -77,6 +79,22 @@ def console_url(view: Any, path: str, **params: Any) -> str:
     prefix = (getattr(admin, "base_url", "") or "").rstrip("/")
     query = urlencode({key: value for key, value in params.items() if value is not None})
     return f"{prefix}{path}" + (f"?{query}" if query else "")
+
+
+def _run_task_id(value, status_code: int) -> int:
+    if not isinstance(value, str) or not value.isascii() or not value.isdecimal() or len(value) > 10:
+        raise HTTPException(status_code)
+    task_id = int(value)
+    if not 0 < task_id < 2**31:
+        raise HTTPException(status_code)
+    return task_id
+
+
+def _run_salt(request: Request, actor_id: int, task_id: int) -> str:
+    tenant_id = current_tenant_id()
+    if not tenant_id:
+        raise HTTPException(403, "Выберите доступное рабочее пространство")
+    return f"admin-task-run:{tenant_id}:{actor_id}:{task_id}:{ensure_session_id(request)}"
 
 
 class WorkTaskOpsAdmin(BaseView):
@@ -171,7 +189,6 @@ class WorkTaskOpsAdmin(BaseView):
                 # One answer for absent and invisible: no existence oracle.
                 raise HTTPException(404) from None
             detail = project_task(task, reference, receipts, actions)
-            detail["request_key"] = uuid.uuid4().hex
             detail["web_href"] = f"/web/tasks/{task_id}"
         response = await self.templates.TemplateResponse(
             request,
@@ -192,19 +209,28 @@ class WorkTaskOpsAdmin(BaseView):
     async def run_confirm(self, request: Request):
         from app.admin.actions import render_action_confirmation
 
-        self._actor(request, ActionType.UPDATE)
-        pks = request.query_params.get("pks", "")
-        if not pks.isdigit() or int(pks) <= 0:
-            raise HTTPException(404)
-        return await render_action_confirmation(
+        actor = self._actor(request, ActionType.UPDATE)
+        task_id = _run_task_id(request.query_params.get("pks"), 404)
+        try:
+            async with self._scope(request, actor):
+                salt = _run_salt(request, actor.id, task_id)
+                reference = await execution_plan_service.get_reference(task_id)
+                if reference is None:
+                    raise HTTPException(409, "У задачи нет опубликованного плана")
+        except (PlannerUnavailable, PermissionError):
+            raise HTTPException(404) from None
+        receipt = get_csrf_manager(request).serializer.dumps([reference.revision, uuid.uuid4().hex], salt=salt)
+        response = await render_action_confirmation(
             self,
             request,
-            title="Запустить задачу",
-            message="Будет принят запуск текущей опубликованной версии плана. Повтор с тем же ключом не создаст второй запуск.",
-            fields=[{"name": "request_key", "label": "Ключ запуска", "value": uuid.uuid4().hex, "required": True}],
+            title=f"Запустить задачу №{task_id}?",
+            message=f"К запуску готова версия плана {reference.revision}. Если план изменится, потребуется новое подтверждение.",
+            fields=[{"name": "receipt", "type": "hidden", "label": "", "value": receipt}],
             submit_label="Запустить",
-            cancel_url=console_url(self, "/work-tasks", task_id=int(pks)),
+            cancel_url=console_url(self, "/work-tasks", task_id=task_id),
         )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @expose("/work-tasks/run", methods=["POST"])
     async def run_submit(self, request: Request):
@@ -212,17 +238,21 @@ class WorkTaskOpsAdmin(BaseView):
 
         actor = self._actor(request, ActionType.UPDATE)
         form = await verified_action_form(request)
-        pks, key = str(form.get("pks", "")), str(form.get("request_key", ""))
-        if not pks.isdigit() or int(pks) <= 0 or not (1 <= len(key) <= 128):
+        if set(form) != {"pks", "csrf_token", "receipt"} or any(len(form.getlist(name)) != 1 for name in form):
             raise HTTPException(422)
-        task_id = int(pks)
+        task_id = _run_task_id(form["pks"], 422)
+        receipt = form["receipt"]
+        if not isinstance(receipt, str) or not 1 <= len(receipt) <= 1024:
+            raise HTTPException(422)
         outcome = {"type": "success", "message": "Запуск принят"}
         try:
             async with self._scope(request, actor):
-                reference = await execution_plan_service.get_reference(task_id)
-                if reference is None:
-                    raise PlannerConflict()
-                await task_run_service.admit_manual(task_id, expected_revision=reference.revision, request_key=key)
+                salt = _run_salt(request, actor.id, task_id)
+                revision, key = get_csrf_manager(request).serializer.loads(receipt, salt=salt, max_age=300)
+                # Admission checks the key before the current plan so an exact retry can replay its receipt.
+                await task_run_service.admit_manual(task_id, expected_revision=revision, request_key=key)
+        except BadData:
+            raise HTTPException(403, "Подтвердите запуск заново") from None
         except (PlannerUnavailable, PermissionError):
             raise HTTPException(404) from None
         except TaskRunAdmissionError as error:
@@ -230,7 +260,12 @@ class WorkTaskOpsAdmin(BaseView):
         except ExecutionPlanError as error:
             # Stale pin, closed task or an unusable plan: a bounded refusal with
             # the service's own code, never an unhandled 500.
-            outcome = {"type": "error", "message": f"Запуск отклонён: {error}"}
+            message = (
+                "План изменился или недоступен. Проверьте задачу и подтвердите запуск заново."
+                if str(error) == "plan_revision_unavailable"
+                else f"Запуск отклонён: {error}"
+            )
+            outcome = {"type": "error", "message": message}
         except PlannerConflict:
             outcome = {"type": "error", "message": "Запуск отклонён: нет опубликованного плана или версия устарела"}
         request.session["admin_message"] = outcome

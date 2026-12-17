@@ -185,6 +185,9 @@ def test_workspace_connectors_tenant_scoping_and_secret_redaction():
         "yandex_disk",
         "mailru_cloud",
         "local_gateway",
+        "google_calendar",
+        "yandex_calendar",
+        "slack",
     }
 
     yd = by_platform["yandex_disk"]
@@ -398,7 +401,7 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     }
     assert email_card["manual_kinds"] == ()
     assert "workspace_connectors" not in resp.context
-    assert len(resp.context["connections"]) == 8
+    assert len(resp.context["connections"]) == 11
     yd_card = next(c for c in resp.context["connections"] if c["platform"] == "yandex_disk")
     assert yd_card["details"]["health_status"] == "connected"
     assert yd_card["details"]["mounted_folders"] == ["disk:/Договоры 2026"]

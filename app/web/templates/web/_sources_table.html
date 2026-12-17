@@ -47,7 +47,7 @@
                     </span>
                     {% endif %}
                 </div>
-                <span class="sources-table-meta">{{ source.external_id }}</span>
+                {% if source.source_type.db_value != 'search' %}<span class="sources-table-meta">{{ source.external_id }}</span>{% endif %}
                 {% if shared %}<span class="sources-table-meta">Общий доступ · часть данных может быть недоступна</span>
                 {% elif conn and conn.needs_action %}
                 <span class="sources-table-meta" data-access-warning>{{ conn.label }}{% if not conn.can_connect %} · {{ conn.detail }}{% endif %}</span>
@@ -68,7 +68,7 @@
                 {% endif %}
             </td>
             <td>{{ source.platform.name }}</td>
-            <td>{{ source.source_type.display_name }}</td>
+            <td>{{ 'Сохранённый поиск' if source.source_type.db_value == 'search' else source.source_type.display_name }}</td>
             <td>
                 {% if catalog %}
                     <span>{{ 'Включён' if source.is_active else 'Выключен' }}</span>
@@ -116,7 +116,7 @@
                                 aria-label="Карточка источника {{ source.name|e }}">
                             {{ icon('info') }}<span>Карточка источника</span>
                         </button>
-                        {% if perms and perms.can('plannertask', 'view') and perms.can('plannertask', 'update') and source.is_active and not source.owner_task_id and not source.lane_private|default(false) %}
+                        {% if perms and perms.can('plannertask', 'view') and perms.can('plannertask', 'update') and source.is_active and not source.owner_task_id and not source.lane_private|default(false) and source.source_type.db_value != 'search' %}
                         <form method="post" action="/web/sources/{{ source.id }}/check" data-source-check class="source-popover-form">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             <button type="submit" role="menuitem" class="source-actions-item"

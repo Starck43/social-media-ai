@@ -1,183 +1,645 @@
-/* Personal, account-only surface; reuse the shell's light/dark semantic tokens. */
-/* This page remains usable when optional CDN styling is unavailable. */
+/* Personal & workspace Telegram authorization surfaces.
+ * Aligned with the shared shell/settings design tokens and usable without CDN styles. */
 body.ui-shell {
   margin: 0;
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
+  font-family: var(--cn-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
 }
+
 .ui-shell *,
 .ui-shell *::before,
 .ui-shell *::after {
   box-sizing: border-box;
 }
+
 .telegram-accounts {
-  max-width: 960px;
+  max-width: 920px;
   display: grid;
-  gap: 24px;
-  font-size: 16px;
+  gap: 20px;
+  font-size: 0.875rem;
   line-height: 1.5;
+  color: var(--color-text, #1e293b);
 }
+
 .telegram-accounts :is(h2, h3, p) {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.telegram-accounts h2 {
-  font-size: 1.25rem;
-  line-height: 1.4;
-  font-weight: 600;
+
+.tg-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
-.telegram-accounts :is(section, article) {
-  display: grid;
-  gap: 12px;
-}
-.telegram-accounts a {
-  color: var(--ui-accent);
-  text-underline-offset: 3px;
-}
-.telegram-accounts-back {
-  display: inline-flex;
+
+/* ── Top navigation & tabs ─────────────────────────────────────────────── */
+.tg-topbar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  min-height: 44px;
-  justify-self: start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-border, #e2e8f0);
 }
-.telegram-accounts-intro p {
-  max-width: 75ch;
-}
-.telegram-accounts-list {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-}
-.telegram-account-heading {
+
+.tg-topbar-left {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  justify-content: space-between;
   min-width: 0;
 }
-.telegram-account-heading h2 {
-  flex: 1 1 300px;
-  min-width: 0;
+
+.tg-back-link,
+.telegram-accounts-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: var(--cn-radius-sm, 8px);
+  color: var(--color-text-secondary, #475569);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  justify-self: start;
+  transition: background-color 140ms ease, color 140ms ease;
 }
-.telegram-account-heading .ui-badge {
-  white-space: normal;
-  font-size: 14px;
+
+.tg-back-link:hover,
+.telegram-accounts-back:hover {
+  background: var(--color-surface-secondary, #f1f5f9);
+  color: var(--color-text, #0f172a);
 }
-.telegram-account-revoke {
-  display: grid;
-  gap: 16px;
-  border-top: 1px solid var(--color-border);
-  padding-top: 16px;
+
+.tg-tabs {
+  width: fit-content;
 }
-.telegram-account-confirm {
+
+/* ── Buttons ───────────────────────────────────────────────────────────── */
+.tg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: var(--cn-radius-sm, 8px);
+  border: 1px solid var(--color-border-strong, #cbd5e1);
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text, #0f172a);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.tg-btn:hover {
+  border-color: var(--ui-accent, #0e7490);
+  background: var(--color-surface-secondary, #f1f5f9);
+}
+
+.tg-btn--primary {
+  border-color: var(--ui-accent, #0e7490);
+  background: var(--ui-accent, #0e7490);
+  color: var(--color-surface, #ffffff);
+  font-weight: 600;
+}
+
+.tg-btn--primary:hover {
+  border-color: var(--color-cyan-700, #0e7490);
+  background: var(--color-cyan-700, #0e7490);
+  color: var(--color-surface, #ffffff);
+}
+
+html.dark .tg-btn--primary,
+html.dark .tg-btn--primary:hover {
+  color: var(--color-slate-950, #020617);
+}
+
+.tg-btn--secondary {
+  border-color: var(--color-border, #e2e8f0);
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text, #1e293b);
+}
+
+.tg-btn--secondary:hover {
+  border-color: var(--ui-accent, #0e7490);
+  color: var(--ui-accent, #0e7490);
+  background: var(--ui-accent-soft, #ecfeff);
+}
+
+/* ── Compact Scope Notice & Error Alert ────────────────────────────────── */
+.tg-notice {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  cursor: pointer;
-  min-height: 44px;
-  max-width: 75ch;
+  padding: 12px 14px;
+  border-radius: var(--cn-radius, 12px);
+  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface-secondary, #f1f5f9);
 }
-.telegram-account-confirm input {
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
-  margin: 3px 0 0;
-  accent-color: var(--ui-accent);
-}
-.telegram-account-revoke-button {
-  justify-self: start;
-  min-height: 44px;
-  padding: 10px 16px;
+
+.tg-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
   border-radius: 8px;
-  border: 1px solid #9f1239;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  color: var(--ui-accent, #0e7490);
+}
+
+.tg-notice-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 76ch;
+}
+
+.tg-notice-muted {
+  color: var(--color-text-secondary, #475569);
+  font-size: 0.8125rem;
+}
+
+.tg-alert,
+.telegram-accounts-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--cn-radius, 12px);
+  border: 1px solid #fda4af;
   background: #fff1f2;
   color: #9f1239;
+}
+
+.tg-alert-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.tg-alert h2 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+html.dark .tg-alert,
+html.dark .telegram-accounts-error {
+  border-color: rgba(251, 113, 133, 0.4);
+  background: rgba(76, 5, 25, 0.55);
+  color: #fecdd3;
+}
+
+/* ── Sections & Empty States ───────────────────────────────────────────── */
+.tg-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tg-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tg-section-header h2,
+.telegram-accounts h2 {
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+}
+
+.tg-section-hint {
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary, #475569);
+}
+
+.tg-stack,
+.telegram-accounts-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tg-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 36px 20px;
+  border: 1px dashed var(--color-border-strong, #cbd5e1);
+  border-radius: var(--cn-radius, 12px);
+  background: var(--color-surface, #ffffff);
+}
+
+.tg-empty--compact {
+  justify-items: start;
+  text-align: left;
+  padding: 14px 16px;
+  border-style: solid;
+  border-color: var(--color-border, #e2e8f0);
+  background: transparent;
+  color: var(--color-text-secondary, #475569);
+}
+
+.tg-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--ui-accent-soft, #ecfeff);
+  color: var(--ui-accent, #0e7490);
+}
+
+.tg-empty h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.tg-empty p {
+  max-width: 52ch;
+  color: var(--color-text-secondary, #475569);
+}
+
+.tg-empty-actions {
+  margin-top: 8px;
+}
+
+/* ── Account / Grant Cards ─────────────────────────────────────────────── */
+.tg-card {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: var(--cn-radius, 12px);
+  background: var(--color-surface, #ffffff);
+  overflow: hidden;
+  transition: border-color 140ms ease;
+}
+
+.tg-card:hover {
+  border-color: var(--color-border-strong, #cbd5e1);
+}
+
+.tg-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.tg-card-header-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tg-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.tg-identity-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--color-surface-secondary, #f1f5f9);
+  color: var(--ui-accent, #0e7490);
+}
+
+.tg-identity-icon--active {
+  background: var(--color-success-bg, #dcfce7);
+  color: var(--color-success, #059669);
+}
+
+.tg-identity-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tg-identity-text :is(h2, h3) {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.tg-meta {
+  font-family: var(--cn-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.75rem;
+  color: var(--color-text-secondary, #64748b);
+  font-variant-numeric: tabular-nums;
+}
+
+.tg-card-footer {
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-border, #e2e8f0);
+  font-size: 0.8125rem;
+}
+
+.tg-card-footer--muted {
+  background: var(--color-surface-secondary, #f8fafc);
+  color: var(--color-text-secondary, #64748b);
+}
+
+/* ── Inline Action Bars (Revoke / Detach / Attach) & Legacy Form Support ─ */
+.telegram-account-revoke {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid var(--color-border, #e2e8f0);
+  padding-top: 14px;
+}
+
+.tg-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-border, #e2e8f0);
+  background: color-mix(in srgb, var(--color-surface-secondary, #f1f5f9) 55%, var(--color-surface, #ffffff));
+}
+
+.tg-action-bar--danger {
+  background: color-mix(in srgb, #fff1f2 45%, var(--color-surface, #ffffff));
+}
+
+html.dark .tg-action-bar--danger {
+  background: color-mix(in srgb, #4c0519 28%, var(--color-surface, #0f172a));
+}
+
+.tg-action-bar--accent {
+  background: color-mix(in srgb, var(--ui-accent-soft, #ecfeff) 40%, var(--color-surface, #ffffff));
+}
+
+.telegram-account-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  min-height: 36px;
+  flex: 1 1 260px;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary, #475569);
+  user-select: none;
+}
+
+.telegram-account-confirm input {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ui-accent, #0e7490);
+  cursor: pointer;
+}
+
+.telegram-account-revoke-button,
+.telegram-account-allow-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: var(--cn-radius-sm, 8px);
   font: inherit;
+  font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
-  text-align: left;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
+
+.telegram-account-revoke-button {
+  border: 1px solid rgba(190, 18, 60, 0.35);
+  background: var(--color-surface, #ffffff);
+  color: #be123c;
+}
+
 .telegram-account-revoke-button:hover {
-  background: #ffe4e6;
+  border-color: #be123c;
+  background: #fff1f2;
+  color: #9f1239;
 }
-.telegram-accounts-error {
-  border-color: #9f1239;
-}
+
 html.dark .telegram-account-revoke-button {
-  border-color: #fecdd3;
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(76, 5, 25, 0.45);
   color: #fecdd3;
-  background: #4c0519;
 }
+
 html.dark .telegram-account-revoke-button:hover {
-  background: #660c26;
-}
-html.dark .telegram-accounts-error {
-  border-color: #fecdd3;
-}
-@media (max-width: 600px) {
-  .telegram-accounts {
-    gap: 16px;
-  }
-  .telegram-account-revoke-button {
-    width: 100%;
-  }
+  border-color: #fb7185;
+  background: rgba(136, 19, 55, 0.65);
 }
 
 .telegram-account-allow-button {
-  justify-self: start;
-  min-height: 44px;
-  padding: 10px 16px;
-  border-radius: 8px;
-  border: 1px solid #07569e;
-  background: #e5f2fc;
-  color: #07569e;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
+  border: 1px solid var(--ui-accent, #0e7490);
+  background: var(--ui-accent, #0e7490);
+  color: var(--color-surface, #ffffff);
 }
+
 .telegram-account-allow-button:hover {
-  background: #d1e9fc;
+  border-color: var(--color-cyan-700, #0e7490);
+  background: var(--color-cyan-700, #0e7490);
 }
+
+html.dark .telegram-account-allow-button,
+html.dark .telegram-account-allow-button:hover {
+  color: var(--color-slate-950, #020617);
+}
+
+/* ── Source Binding Rows ───────────────────────────────────────────────── */
+.tg-source-list {
+  display: grid;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: var(--cn-radius, 12px);
+  background: var(--color-surface, #ffffff);
+  overflow: hidden;
+}
+
+.tg-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 52px;
+  padding: 12px 16px;
+  color: var(--color-text, #0f172a);
+  text-decoration: none;
+  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  transition: background-color 140ms ease;
+}
+
+.tg-source-row:last-child {
+  border-bottom: 0;
+}
+
+.tg-source-row:hover {
+  background: var(--color-surface-secondary, #f8fafc);
+}
+
+.tg-source-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.tg-source-name {
+  font-weight: 500;
+  color: var(--color-text, #0f172a);
+}
+
+.tg-source-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ui-accent, #0e7490);
+  flex-shrink: 0;
+}
+
+.tg-pagination {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ── Login & Source Picker Shared Controls ─────────────────────────────── */
+.telegram-accounts > .ui-card {
+  display: grid;
+  gap: 12px;
+  background: var(--color-surface, #ffffff);
+}
+
 .telegram-account-select {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  min-height: 44px;
-  padding: 10px 12px;
+  min-height: 42px;
+  padding: 8px 12px;
   font: inherit;
-  color: inherit;
-  background: var(--color-surface, #fff);
-  /* Keep the control boundary visible even when the shared shell token is pale. */
-  border: 1px solid #767676;
-  border-radius: 8px;
+  color: var(--color-text, #0f172a);
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border-strong, #cbd5e1);
+  border-radius: var(--cn-radius-sm, 8px);
 }
-.telegram-accounts :is(a, button, select, input):focus-visible {
-  outline: 3px solid #07569e;
-  outline-offset: 3px;
-}
+
 html.dark .telegram-account-select {
-  background: #202020;
-  border-color: #8b8b8b;
-  color: #fff;
+  background: var(--color-slate-900, #0f172a);
+  border-color: var(--color-border-strong, #475569);
+  color: var(--color-text, #e2e8f0);
 }
-html.dark .telegram-accounts :is(a, button, select, input):focus-visible {
-  outline-color: #b2dcff;
+
+.telegram-accounts :is(a, button, select, input):focus-visible {
+  outline: 2px solid var(--ui-accent, #0e7490);
+  outline-offset: 2px;
 }
-html.dark .telegram-account-allow-button {
-  border-color: #b2dcff;
-  color: #b2dcff;
-  background: #123958;
-}
-html.dark .telegram-account-allow-button:hover {
-  background: #194a70;
-}
-@media (max-width: 600px) {
+
+/* ── Mobile Responsive Reflow ──────────────────────────────────────────── */
+@media (max-width: 640px) {
+  .telegram-accounts {
+    gap: 16px;
+  }
+
+  .tg-topbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tg-topbar-left {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tg-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tg-tabs .ui-segment {
+    white-space: normal;
+    text-align: center;
+  }
+
+  .tg-btn--primary,
+  .telegram-account-revoke-button,
   .telegram-account-allow-button {
     width: 100%;
+    min-height: 44px;
   }
+
+  .tg-card-header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .tg-action-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .telegram-account-confirm {
+    flex: 0 0 auto;
+    width: 100%;
+    align-items: flex-start;
+    min-height: 0;
+    padding-block: 4px;
+  }
+
+  .telegram-account-confirm input {
+    margin-top: 2px;
+  }
+}
+
+.tg-badge-muted {
+  background: var(--color-surface-secondary, #f1f5f9);
+  color: var(--color-text-secondary, #475569);
+}
+
+html.dark .tg-badge-muted {
+  background: var(--color-slate-800, #1e293b);
+  color: var(--color-slate-300, #cbd5e1);
+}
+
+html.dark .telegram-accounts input[type="checkbox"] {
+  color-scheme: dark;
 }

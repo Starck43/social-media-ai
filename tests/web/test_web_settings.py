@@ -59,6 +59,7 @@ def test_unknown_tab_falls_back_to_account() -> None:
     assert _tab_of(_R("../../admin")) == "account"
     assert set(TABS) == {
         "account",
+        "notifications",
         "workspace",
         "team",
         "connections",

@@ -6,13 +6,22 @@ comes from the signed `state` (workspace + PKCE verifier), verified inside
 `app.services.social.vk_oauth` before any token is exchanged.
 """
 
+import logging
+
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import HTMLResponse, JSONResponse
 
+from app.services.social.credential_diagnostics import credential_exception_status
 from app.services.social.platform_config import PlatformConfigurationError
-from app.services.social.vk_oauth import build_authorize_url, complete_authorization
+from app.services.social.vk_oauth import (
+    OAuthPreflightError,
+    OAuthStateExpired,
+    build_authorize_url,
+    complete_authorization,
+)
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["social"])
 
 _SUCCESS_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>VK авторизация</title></head>
@@ -72,7 +81,8 @@ def _reconnect_return(channel: str, result: str) -> HTMLResponse:
     return HTMLResponse(
         f"""<!doctype html><html lang="ru"><meta charset="utf-8"><title>Вход в VK</title>
         <p>Вернитесь к источнику, чтобы проверить подключение VK. Это окно можно закрыть.</p>
-        <script src="/static/js/source-reconnect.js" data-channel="{channel}" data-result="{result}"></script></html>""",
+        <script src="/static/js/source-reconnect.js" data-channel="{channel}" data-result="{result}"></script>
+        </html>""",
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
 
@@ -93,13 +103,27 @@ async def vk_callback(
         channel = consume_vk_reconnect(request, state)
     if error or not code or not state:
         if channel:
-            return _reconnect_return(channel, "cancel" if error == "access_denied" else "error")
+            if error == "access_denied":
+                return _reconnect_return(channel, "cancel")
+            logger.warning("VK reconnect incomplete callback")
+            return _reconnect_return(channel, "incomplete")
         return HTMLResponse(_ERROR_HTML.replace("{error}", "Авторизация отклонена или ответ неполон."), status_code=400)
     try:
         await complete_authorization(code, state, device_id=device_id)
     except (ValueError, RuntimeError, httpx.HTTPError, KeyError, TypeError) as exc:
         if channel:
-            return _reconnect_return(channel, "error")
+            if isinstance(exc, OAuthStateExpired):
+                reason = "expired"
+            elif isinstance(exc, (OAuthPreflightError, PlatformConfigurationError)):
+                reason = "configuration"
+            elif isinstance(exc, httpx.HTTPError):
+                reason = credential_exception_status(exc).removeprefix("error: ")
+            elif isinstance(exc, KeyError):
+                reason = "missing_token"
+            else:
+                reason = "error"
+            logger.warning("VK reconnect failed category=%s", reason)
+            return _reconnect_return(channel, reason)
         if isinstance(exc, RuntimeError):
             raise HTTPException(status_code=500, detail="Credential authorization is unavailable") from None
         if not isinstance(exc, ValueError):

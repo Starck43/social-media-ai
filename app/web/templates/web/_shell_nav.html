@@ -2,6 +2,7 @@
 <div class="shell-brand">
     <span class="shell-brand-mark" aria-hidden="true">{{ icon('zap') }}</span>
     <span class="shell-brand-name">AI Assistant</span>
+    {% if menu_id == 'desktop' %}<button type="button" class="shell-collapse" data-sidebar-collapse aria-label="Свернуть навигацию" aria-expanded="true" aria-controls="nav-desktop" title="Свернуть / развернуть навигацию">{{ icon('sidebar-collapse') }}</button>{% endif %}
 </div>
 <div class="shell-account-row">
     <div class="shell-popover shell-account" data-shell-popover>
@@ -13,9 +14,7 @@
         <div id="account-{{ menu_id }}" class="shell-popover-panel shell-account-panel" hidden>
             {% set account_url = '/web/settings?tab=account' if tenant else '/settings?tab=account' %}
             <section class="shell-menu-group" aria-label="Аккаунт">
-                <a href="{{ account_url }}">{{ icon('user') }}<span>Мой аккаунт</span>
-                    {% if user.role is defined and user.role %}<span class="shell-menu-hint shell-account-role" title="Роль аккаунта">{{ user.role.label }}</span>{% endif %}
-                </a>
+                <a href="{{ account_url }}" class="shell-account-entry">{{ icon('settings') }}<span class="shell-account-entry-text"><span>Настройки аккаунта</span>{% if user.role is defined and user.role %}<span class="shell-menu-hint shell-account-role" title="Роль аккаунта">{{ user.role.label }}</span>{% endif %}</span></a>
                 <a href="{{ account_url }}#account-tariff" class="shell-account-tariff">
                     {{ icon('chart') }}
                     <span>Тариф и лимиты
@@ -26,49 +25,49 @@
                     </span>
                     {{ icon('arrow-right') }}
                 </a>
-                <a href="/web/settings/telegram-accounts">{{ icon('send') }}<span>Telegram-авторизации</span></a>
             </section>
-            {% if tenant %}
-            <section class="shell-menu-group" aria-labelledby="workspace-tools-{{ menu_id }}">
-                <h2 id="workspace-tools-{{ menu_id }}" class="shell-menu-heading">{{ tenant.name }}</h2>
-                <div class="shell-workspace-actions">
-                    <a href="/web/settings">{{ icon('settings') }}<span>Настройки</span></a>
-                    {% if perms and perms.can_manage_workspace(tenant.id) %}<button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog" aria-label="Пригласить участника">{{ icon('mentions') }}<span>Пригласить</span></button>{% endif %}
-                </div>
-                <a href="/web/settings/telegram-accounts/workspace">{{ icon('users') }}<span>Telegram в пространстве</span></a>
-            </section>
-            {% endif %}
-            <details class="shell-workspace-switcher" aria-labelledby="workspaces-{{ menu_id }}">
-                <summary id="workspaces-{{ menu_id }}">{{ icon('layers') }}<span>Пространства</span>{{ icon('chevron-down') }}</summary>
-                <ul class="shell-workspaces">
-                    {% for w in workspaces %}
-                    <li>
-                        {% if w.active %}
-                        <div class="shell-workspace-current" aria-current="true">
-                            <span class="shell-menu-label">{{ w.tenant.name }}</span>
-                            <span class="shell-menu-hint">Активное · {{ 'Своё пространство' if perms and perms.is_owner else 'Доступ предоставлен' }} · {{ 'Владелец' if perms and perms.is_owner else (member_level.label if member_level else (w.role_label|default(w.role or 'Роль не назначена'))) }}</span>
-                        </div>
+            <div class="shell-menu-group">
+                <details class="shell-workspace-switcher" aria-labelledby="workspaces-{{ menu_id }}">
+                    <summary id="workspaces-{{ menu_id }}">
+                        {{ icon('layers') }}
+                        <span class="shell-workspace-summary">
+                            <span>Пространства</span>
+                            {% if tenant %}<span class="shell-menu-hint">{{ tenant.name }}</span>{% endif %}
+                        </span>
+                        {{ icon('chevron-down') }}
+                    </summary>
+                    <ul class="shell-workspaces">
+                        {% for w in workspaces %}
+                        <li>
+                            {% if w.active %}
+                            <div class="shell-workspace-current" aria-current="true">
+                                <span class="shell-menu-label">{{ w.tenant.name }}</span>
+                                <span class="shell-menu-hint">Активное · {{ 'Своё пространство' if perms and perms.is_owner else 'Доступ предоставлен' }} · {{ 'Владелец' if perms and perms.is_owner else (member_level.label if member_level else (w.role_label|default(w.role or 'Роль не назначена'))) }}</span>
+                            </div>
+                            {% else %}
+                            <form method="post" action="/workspaces/select">
+                                <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="tenant_id" value="{{ w.tenant.id }}">
+                                <button aria-label="Переключиться в пространство «{{ w.tenant.name }}»"><span class="shell-menu-label">{{ w.tenant.name }}</span><span class="shell-menu-hint">{{ 'Своё пространство' if w.is_owner|default(false) else 'Доступ предоставлен' }} · {{ w.role_label|default(w.role or 'Роль не назначена') }}</span></button>
+                            </form>
+                            {% endif %}
+                        </li>
                         {% else %}
-                        <form method="post" action="/workspaces/select">
-                            <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="tenant_id" value="{{ w.tenant.id }}">
-                            <button aria-label="Переключиться в пространство «{{ w.tenant.name }}»"><span class="shell-menu-label">{{ w.tenant.name }}</span><span class="shell-menu-hint">{{ 'Своё пространство' if w.is_owner|default(false) else 'Доступ предоставлен' }} · {{ w.role_label|default(w.role or 'Роль не назначена') }}</span></button>
-                        </form>
-                        {% endif %}
-                    </li>
-                    {% else %}
-                    <li class="shell-workspace-current"><span class="shell-menu-label">{{ tenant.name if tenant else 'Нет пространства' }}</span>{% if tenant and perms %}<span class="shell-menu-hint">Активное · {{ 'Своё пространство' if perms and perms.is_owner else 'Доступ предоставлен' }} · {{ 'Владелец' if perms.is_owner else (member_level.label if member_level else (perms.workspace_role or 'Роль не назначена')) }}</span>{% endif %}</li>
-                    {% endfor %}
-                </ul>
-                <form method="post" action="/workspaces/new"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('plus') }} Создать пространство</button></form>
-                {% if not tenant %}<a href="/web/invite">{{ icon('chain') }}Присоединиться по коду</a>{% endif %}
-            </details>
+                        <li class="shell-workspace-current"><span class="shell-menu-label">{{ tenant.name if tenant else 'Нет пространства' }}</span>{% if tenant and perms %}<span class="shell-menu-hint">Активное · {{ 'Своё пространство' if perms and perms.is_owner else 'Доступ предоставлен' }} · {{ 'Владелец' if perms.is_owner else (member_level.label if member_level else (perms.workspace_role or 'Роль не назначена')) }}</span>{% endif %}</li>
+                        {% endfor %}
+                    </ul>
+                    <div class="shell-workspace-switcher-actions">
+                        {% if tenant and perms and perms.can_manage_workspace(tenant.id) %}<button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog" aria-label="Пригласить в пространство">{{ icon('mentions') }}<span>Пригласить в пространство</span></button>{% endif %}
+                        <form method="post" action="/workspaces/new"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('plus') }}<span>Создать пространство</span></button></form>
+                        {% if not tenant %}<a href="/web/invite">{{ icon('chain') }}<span>Присоединиться по коду</span></a>{% endif %}
+                    </div>
+                </details>
+            </div>
             <div class="shell-menu-group">
                 {% if user and user.has_admin_access() %}<a href="/admin/" target="_blank" rel="noopener">{{ icon('monitor') }}<span>Администрирование ↗</span></a>{% endif %}
-                <form method="post" action="/web/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('arrow-left') }}Выйти из аккаунта</button></form>
+                <form method="post" action="/web/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('arrow-left') }}<span>Выйти из аккаунта</span></button></form>
             </div>
         </div>
     </div>
-    {% if menu_id == 'desktop' %}<button type="button" class="shell-icon-button shell-collapse" data-sidebar-collapse aria-label="Свернуть навигацию" aria-expanded="true" aria-controls="nav-desktop" title="Свернуть / развернуть навигацию">{{ icon('panel-left') }}</button>{% endif %}
 </div>
 <nav id="nav-{{ menu_id }}" class="shell-daily-nav" aria-label="Основные разделы">
 {% if tenant %}{% set ns = namespace(group='') %}{% for item in nav if item.key != 'settings' %}

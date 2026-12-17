@@ -249,37 +249,93 @@
         });
     }
 
+    // Keep the same controls and listeners when the edit pane docks outside its form.
+    for (const section of document.querySelectorAll("[data-social-search]")) {
+        const fields = section.closest("[data-inline-social-fields], [data-task-editor]");
+        const rows = [...fields.querySelectorAll("[data-source-platform]")];
+        const search = fields.querySelector("[data-source-search]");
+        const more = fields.querySelector("[data-source-more]");
+        const scope = section.querySelector("[data-vk-expand]");
+        const expand = scope?.querySelector("input");
+        const city = fields.querySelector("[data-vk-city-box], [data-inline-vk-city]");
+        const pageSize = 6;
+        let limit = pageSize;
+        function syncSources() {
+            const active = new Set([...fields.querySelectorAll('input[name="platforms"]:checked')].map(el => el.value));
+            const query = search?.value.trim().toLocaleLowerCase() || "";
+            let visible = 0, matches = 0, selected = 0, anchor = false;
+            for (const row of rows) {
+                const input = row.querySelector("input");
+                row.hidden = !active.has(row.dataset.sourcePlatform);
+                input.disabled = row.hidden;
+                if (row.hidden) {
+                    input.checked = false;
+                    continue;
+                }
+                visible++;
+                const match = (row.textContent + " " + row.dataset.sourcePlatform + " " +
+                    (row.querySelector("[aria-label]")?.getAttribute("aria-label") || "")).toLocaleLowerCase().includes(query);
+                if (match) matches++;
+                row.classList.toggle("is-filtered", !match || matches > limit);
+                if (input.checked) {
+                    selected++;
+                    if (row.dataset.queryAnchor === "yes") anchor = true;
+                }
+            }
+            fields.querySelector("[data-sources-empty]").hidden = visible > 0 || !active.size;
+            if (search) {
+                fields.querySelector("[data-source-count]").textContent =
+                    "Показано " + Math.min(matches, limit) + " из " + matches + " · Выбрано " + selected;
+                more.hidden = matches <= limit;
+            }
+            const vk = active.has("vk");
+            const implicit = !selected && !fields.querySelector('input[type="hidden"][name="source_ids"]') &&
+                !fields.querySelector('[name="usernames"]').value.trim();
+            if (expand) {
+                scope.hidden = !vk || implicit || anchor;
+                expand.disabled = scope.hidden;
+                if (!vk || anchor) expand.checked = false;
+            }
+            const broad = vk && (anchor || implicit || expand?.checked);
+            if (city) {
+                city.hidden = !broad;
+                for (const el of city.querySelectorAll("input")) el.disabled = !broad;
+            }
+            const kinds = [...section.querySelectorAll('[name="source_types"]')];
+            for (const el of kinds) el.disabled = !broad;
+            let hint = "Фразы отбирают публикации выбранных источников. Без фраз собираются все доступные публикации.";
+            if (broad) {
+                hint = "Введите фразы для поиска по доступным публикациям ВКонтакте. Нужен личный доступ VK.";
+                if ((selected && !anchor) || selected > 1) hint += " В выбранных источниках те же фразы служат фильтром.";
+                if (kinds.length && kinds.every(el => el.value === "user")) hint += " Поиск профилей ограничен людьми.";
+                if (kinds.length && kinds.every(el => el.value !== "user")) hint += " Поиск профилей ограничен сообществами.";
+            }
+            section.querySelector("[data-scope-hint]").textContent = hint;
+        }
+        more?.addEventListener("click", () => {
+            const previous = rows.filter(row => !row.hidden && !row.classList.contains("is-filtered"));
+            limit += pageSize;
+            syncSources();
+            rows.find(row => !row.hidden && !row.classList.contains("is-filtered") && !previous.includes(row))
+                ?.querySelector("input").focus();
+        });
+        search?.addEventListener("keydown", event => {
+            if (event.key === "Enter") event.preventDefault();
+        });
+        fields.addEventListener("input", event => {
+            if (event.target === search) limit = pageSize;
+            if (event.target === search || event.target.name === "usernames") syncSources();
+            if (event.target.name === "city") fields.querySelector('[name="city_id"]').value = "";
+        });
+        fields.addEventListener("change", event => {
+            if (event.target.name === "platforms") limit = pageSize;
+            syncSources();
+        });
+        syncSources();
+    }
+
     function syncInlinePlanEditor(container) {
         if (!container) return;
-        const platformInputs = Array.from(container.querySelectorAll('input[name="platforms"]'));
-        if (platformInputs.length) {
-            const activePlatforms = new Set(platformInputs.filter((el) => el.checked).map((el) => el.value));
-            container.querySelectorAll("[data-inline-source-platform]").forEach((row) => {
-                const allowed = activePlatforms.has(row.dataset.inlineSourcePlatform);
-                row.hidden = !allowed;
-                const box = row.querySelector('input[name="source_ids"]');
-                if (box) {
-                    box.disabled = !allowed;
-                    if (!allowed) box.checked = false;
-                }
-            });
-            const seenTypes = new Set();
-            container.querySelectorAll("[data-inline-type-platform]").forEach((chip) => {
-                const typeVal = chip.dataset.inlineTypeValue || "";
-                const allowed = activePlatforms.has(chip.dataset.inlineTypePlatform) && !seenTypes.has(typeVal);
-                if (allowed) seenTypes.add(typeVal);
-                chip.hidden = !allowed;
-                const box = chip.querySelector('input[name="source_types"]');
-                if (box) box.disabled = !allowed;
-            });
-            const vkCity = container.querySelector("[data-inline-vk-city]");
-            if (vkCity) {
-                const hasVk = activePlatforms.has("vk");
-                vkCity.hidden = !hasVk;
-                const cityInput = vkCity.querySelector('input[name="city"]');
-                if (cityInput) cityInput.disabled = !hasVk;
-            }
-        }
         const windowSelect = container.querySelector("[data-inline-window-type]");
         const endWrap = container.querySelector("[data-inline-window-end]");
         if (windowSelect && endWrap) {

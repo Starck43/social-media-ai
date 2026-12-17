@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.models import User
-from app.services.notifications.preferences import validate
+from app.services.notifications.preferences import from_row, validate
 
 from .base_manager import BaseManager
 
@@ -29,7 +29,7 @@ class NotificationPreferenceManager(BaseManager):
             if active_user is None:
                 raise NotificationPreferenceUserInactive
             row = await session.get(self.model, user_id)
-            return self._payload(row) if row else None
+            return from_row(row) if row else None
 
     async def save_for_user(self, user_id: int, value: dict) -> dict:
         if type(user_id) is not int or user_id <= 0:
@@ -43,6 +43,14 @@ class NotificationPreferenceManager(BaseManager):
             )
             if active_user is None:
                 raise NotificationPreferenceUserInactive
+            if value["version"] == 1:
+                # A stale v1 browser must never erase a newer device's category choices.
+                existing = await session.get(self.model, user_id)
+                if existing and existing.version > 1:
+                    raise ValueError("Reload notification preferences")
+            else:
+                choices = value["categories"]
+                value = {**value, "connections": choices["connections"] != "off"}
             statement = (
                 pg_insert(self.model)
                 .values(user_id=user_id, **value)
@@ -50,16 +58,4 @@ class NotificationPreferenceManager(BaseManager):
                 .returning(self.model)
             )
             row = (await session.execute(statement)).scalar_one()
-            return self._payload(row)
-
-    @staticmethod
-    def _payload(row) -> dict:
-        return {
-            "version": row.version,
-            "connections": row.connections,
-            "tasks": row.tasks,
-            "popup": row.popup,
-            "quiet": row.quiet,
-            "start": row.start,
-            "end": row.end,
-        }
+            return from_row(row)

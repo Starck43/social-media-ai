@@ -133,7 +133,6 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
         if parts.path == "/web/tasks/discovery/sandbox":
             await asyncio.wait_for(sandbox_release.wait(), 5)
         headers = {}
-        response_headers = {}
         if connect_header := route.request.headers.get("x-source-connect"):
             headers["X-Source-Connect"] = connect_header
             await asyncio.wait_for(connect_release.wait(), 5)
@@ -153,8 +152,10 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 body += b" " + check_diagnostic.encode()
             if save_mail:
                 mail_redirects.append(response.status_code)
-                if location := response.headers.get("location"):
-                    response_headers["location"] = location
+                # Playwright only routes the first request of a navigation redirect.
+                # Follow the actual authenticated Location in the ASGI transport.
+                response = await client.get(response.headers["location"], headers={"X-Source-Connect": connect_header})
+                body = response.content
         elif route.request.method == "GET":
             response = await client.get(route.request.url, headers=headers)
             body = response.content
@@ -163,7 +164,6 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             return
         await route.fulfill(
             status=response.status_code,
-            headers=response_headers,
             content_type=response.headers.get("content-type", "text/plain"),
             body=body,
         )
@@ -211,10 +211,16 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await open_vk(sidebar, check_loading=True)
             await page.emulate_media(reduced_motion="no-preference")
 
-            email_launcher = sidebar.locator('[data-source-connect="email"]')
-            await email_launcher.click()
-            email = content.locator('[data-connector-platform="email"]')
-            await expect(dialog.get_by_role("heading", name="Почта IMAP/SMTP", exact=True)).to_be_visible()
+            # Q-25: this workspace has only VK. Exercise the other authenticated
+            # connector forms directly, without adding launchers to the catalog.
+            await expect(sidebar.locator("[data-source-connect]")).to_have_count(1)
+            await expect(sidebar.locator('[data-source-connect="email"]')).to_have_count(0)
+            cards = await browser.new_page()
+            await cards.route("**/*", serve)
+            settings_url = "http://testserver/web/settings?tab=connections"
+            await cards.set_extra_http_headers({"X-Source-Connect": "email"})
+            await cards.goto(settings_url)
+            email = cards.locator('[data-connector-platform="email"]')
             mailru = email.locator('[data-provider="mailru_mail"]')
             await mailru.locator("summary").click()
             mail_form = mailru.locator('form[action="/web/settings/workspace-connections"]')
@@ -234,11 +240,10 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await expect(email.locator("[data-workspace-connection]")).to_contain_text("valid@example.invalid")
             await expect(email.locator(".sources-dialog-flash--success")).to_contain_text("Доступ ещё не проверен")
             assert mail_redirects == [303, 303]
-            assert "synthetic-test-only" not in await content.inner_html()
+            assert "synthetic-test-only" not in await email.inner_html()
             await expect(page).to_have_url(catalog_url)
-            await page.keyboard.press("Escape")
             await expect(dialog).to_be_hidden()
-            await expect(email_launcher).to_be_focused()
+            await expect(sidebar.locator('[data-source-connect="vk"]')).to_be_focused()
 
             service_forms = (
                 ("telegram", "/web/settings/telegram-accounts/workspace/login", "phone"),
@@ -247,14 +252,16 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 ("mailru_cloud", "/web/settings/mailru-cloud-connections/start?from_sources=1", "account"),
             )
             for platform, action, field in service_forms:
-                await sidebar.locator(f'[data-source-connect="{platform}"]').click()
-                step = content.locator(f'[data-connector-platform="{platform}"]')
+                await expect(sidebar.locator(f'[data-source-connect="{platform}"]')).to_have_count(0)
+                await cards.set_extra_http_headers({"X-Source-Connect": platform})
+                await cards.goto(settings_url)
+                step = cards.locator(f'[data-connector-platform="{platform}"]')
                 form = step.locator(f'form[action="{action}"]')
                 await expect(form.locator(f'input[name="{field}"]')).to_be_visible()
                 await expect(form.locator('input[name="_csrf"]')).not_to_have_value("")
                 await expect(page).to_have_url(catalog_url)
-                await page.keyboard.press("Escape")
                 await expect(dialog).to_be_hidden()
+            await cards.close()
 
             sandbox = sidebar.locator("[data-source-sandbox]")
             await expect(sandbox.locator("[data-source-connect]")).to_have_count(0)

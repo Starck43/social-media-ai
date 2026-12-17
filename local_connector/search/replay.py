@@ -29,6 +29,7 @@ class ReplayDecision:
     device_epoch: int = 0
     consent_epoch: int = 0
     policy_epoch: int = 0
+    release_scope: str | None = None
 
 
 class ReplayLedger:
@@ -122,8 +123,7 @@ class ReplayLedger:
             raise
 
     def _create_schema(self) -> None:
-        self.connection.executescript(
-            """
+        self.connection.executescript("""
             CREATE TABLE IF NOT EXISTS command_replay_ledger (
                 device_id INTEGER NOT NULL,
                 request_id TEXT NOT NULL,
@@ -145,8 +145,12 @@ class ReplayLedger:
                 device_id INTEGER PRIMARY KEY,
                 last_wall_time INTEGER NOT NULL
             );
-            """
-        )
+            """)
+
+        # Older cached responses lack a scope binding and must fail closed.
+        columns = self.connection.execute("PRAGMA table_info(command_replay_ledger)")
+        if "release_scope" not in {row[1] for row in columns}:
+            self.connection.execute("ALTER TABLE command_replay_ledger ADD COLUMN release_scope TEXT")
 
     def close(self) -> None:
         with self.lock:
@@ -208,7 +212,8 @@ class ReplayLedger:
 
                 existing = self.connection.execute(
                     """
-                    SELECT request_digest, state, response_json, device_epoch, consent_epoch, policy_epoch
+                    SELECT request_digest, state, response_json, device_epoch,
+                           consent_epoch, policy_epoch, release_scope
                     FROM command_replay_ledger
                     WHERE device_id = ? AND request_id = ?
                     """,
@@ -224,6 +229,7 @@ class ReplayLedger:
                         device_epoch=int(existing["device_epoch"]),
                         consent_epoch=int(existing["consent_epoch"]),
                         policy_epoch=int(existing["policy_epoch"]),
+                        release_scope=existing["release_scope"],
                     )
 
                 count_row = self.connection.execute(
@@ -262,7 +268,9 @@ class ReplayLedger:
             policy_epoch=policy_epoch,
         )
 
-    def complete(self, *, device_id: int, request_id: str, digest: str, response_json: str) -> None:
+    def complete(
+        self, *, device_id: int, request_id: str, digest: str, response_json: str, release_scope: str | None = None
+    ) -> None:
         with self.lock:
             if self._closed:
                 return
@@ -270,10 +278,10 @@ class ReplayLedger:
                 self.connection.execute(
                     """
                     UPDATE command_replay_ledger
-                    SET state = 'completed', response_json = ?
+                    SET state = 'completed', response_json = ?, release_scope = ?
                     WHERE device_id = ? AND request_id = ? AND request_digest = ? AND state = 'in_flight'
                     """,
-                    (response_json, device_id, request_id, digest),
+                    (response_json, release_scope, device_id, request_id, digest),
                 )
 
     def mark_unknown(self, *, device_id: int, request_id: str, digest: str) -> None:

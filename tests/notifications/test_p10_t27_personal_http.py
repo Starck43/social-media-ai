@@ -100,7 +100,7 @@ async def test_web_open_switches_only_after_csrf_and_fresh_ownership_check(perso
             f"/notifications/open/{event.id}",
             data={"_csrf": csrf, "tenant_id": w.tenants[0].id, "next": "https://evil.invalid"},
         )
-        assert response.status_code == 303 and response.headers["location"] == f"/tasks/{task.id}"
+        assert response.status_code == 303 and response.headers["location"] == f"/web/tasks/legacy/agent/{task.id}"
         session = json.loads(
             base64.b64decode(TimestampSigner(settings.SECRET_KEY).unsign(client.cookies.get("session")))
         )

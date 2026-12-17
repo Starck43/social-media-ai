@@ -1,6 +1,8 @@
 /* Shared text-only confirmation for ordinary forms and submitter overrides. */
 (() => {
     const dialog = document.getElementById('ui-confirm');
+    const emailField = dialog?.querySelector('[data-confirm-email-field]');
+    const email = emailField?.querySelector('input');
     const approved = new WeakSet();
     let pending = null;
 
@@ -8,6 +10,7 @@
         if (!pending) return;
         const { focus, overflow, resolve } = pending;
         pending = null;
+        if (email) email.value = '';
         if (dialog.open) dialog.close();
         document.body.style.overflow = overflow;
         resolve?.(result);
@@ -17,13 +20,21 @@
     function openDialog({ title, message, label, blocked = false }) {
         const accept = dialog.querySelector('[data-confirm-accept]');
         accept.hidden = blocked;
-        accept.disabled = blocked;
+        const expected = pending?.form?.dataset.confirmEmail;
+        if (emailField) emailField.hidden = !expected;
+        accept.disabled = blocked || Boolean(expected);
+        if (expected) {
+            if (!email) return dismiss();
+            email.value = '';
+            email.oninput = () => { accept.disabled = blocked || email.value !== expected; };
+        }
         document.getElementById('ui-confirm-title').textContent = title || 'Подтвердить действие?';
         document.getElementById('ui-confirm-message').textContent = message || '';
         dialog.querySelector('[data-confirm-accept]').textContent = label || 'Подтвердить';
         dialog.showModal();
         document.body.style.overflow = 'hidden';
-        dialog.querySelector('[data-confirm-cancel]').focus();
+        if (expected) email.focus();
+        else dialog.querySelector('[data-confirm-cancel]').focus();
     }
 
     // Capture before Alpine/HTMX submit handlers set busy state or issue requests.
@@ -133,6 +144,10 @@
     });
     dialog.querySelector('[data-confirm-accept]').addEventListener('click', () => {
         if (!pending || !dialog.open || dialog.querySelector('[data-confirm-accept]').disabled) return;
+        if (pending.form?.dataset.confirmEmail) {
+            if (!email || email.value !== pending.form.dataset.confirmEmail) return;
+            pending.confirmation = email.value;
+        }
         const { form, submitter, resolve, confirmation } = pending;
         dismiss(true);
         if (resolve) return;

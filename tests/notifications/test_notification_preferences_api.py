@@ -86,7 +86,9 @@ async def test_save_uses_authenticated_user_and_rejects_invalid_values(monkeypat
     for invalid in (
         {**value, "tasks": 1},
         {**value, "quiet": True, "start": "08:00", "end": "08:00"},
-        {**value, "version": 2},
+        {**value, "version": 1},
+        {**value, "categories": {}},
+        {**value, "categories": {**value["categories"], "errors": "unexpected"}},
         {**value, "extra": True},
     ):
         response = await notification_preferences_save(request("POST", body={"_csrf": "valid", "preferences": invalid}))

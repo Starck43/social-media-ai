@@ -1,6 +1,6 @@
 # P22-T58 — Task result deletion and configurable retention
 
-Registry: [ROADMAP](../../ROADMAP.md). Parent: [P22](../phases/p22-universal-tasks.md).
+Registry: [ROADMAP](../../../ROADMAP.md). Parent: [P22](../../phases/p22-universal-tasks.md).
 
 ## Scope and acceptance
 
@@ -90,7 +90,7 @@ FOCUSED_TAIL=40 DB_TEST_SCHEMA=p22_t58_results scripts/ci/focused_tests.sh tests
 
 ## Ownership correction required before acceptance
 
-- Independent reviewer route native free-pi exceeded the scoped turn cap without a verdict. The coordinator stopped the parent (exit 130), preserved [diagnostic](../audit/p22/p22-t58.md) and verified parent/child removal. This is not ACCEPTED or a completed independent source verdict.
+- Independent reviewer route native free-pi exceeded the scoped turn cap without a verdict. The coordinator stopped the parent (exit 130), preserved [diagnostic](../../audit/p22/p22-t58.md) and verified parent/child removal. This is not ACCEPTED or a completed independent source verdict.
 - Mechanical review found a substantive issue in `task_result_deletion.py`: absent references in surviving TaskRun JSON do not prove exclusive ownership of an AIAnalytics/CollectedItem row. Data can predate the task, come from source-only or legacy collection, or have lost a reference through history compaction. The first synthetic raw deletion test seeded a provenance-free row, so it did not prove safe attribution.
 - Return local registry to IN_PROGRESS. No solution publication, merge, runtime or public schema change occurred. Required feature gate remains recorded as 31 passed on unchanged source; it is insufficient to establish the missing ownership invariant.
 - Next implementation slice: establish explicit first-producer provenance through the canonical worker/persistence path; preserve unattributed historical/cache rows and rows needed by other task/source consumers; physically reclaim only attributable unshared data. CollectedItem.run_id is a Job identity and can supply proof only when it matches the task's producing Job, never merely a JSON ref. AIAnalytics needs equally trustworthy first-producer provenance (never overwritten when a cached/shared row is reused). Do not use timestamps or absence of JSON references as an ownership heuristic.

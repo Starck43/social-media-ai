@@ -33,6 +33,12 @@
     {% include "web/_yandex_disk_connections.html" %}
 {% elif card.platform == 'mailru_cloud' %}
     {% include "web/_mailru_cloud_connections.html" %}
+{% elif card.platform == 'google_calendar' %}
+    {% include "web/_google_calendar_connections.html" %}
+{% elif card.platform == 'yandex_calendar' %}
+    {% include "web/_yandex_calendar_connections.html" %}
+{% elif card.platform == 'slack' %}
+    {% include "web/_slack_connections.html" %}
 {% else %}
     <p role="status">{{ card.title }} пока нельзя подключить в браузере.</p>
 {% endif %}

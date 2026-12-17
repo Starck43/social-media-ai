@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ..index import IndexEngine, IndexStore
-from ..paths import DEFAULT_EXCLUDED_NAMES, SelectedRoot
+from ..paths import DEFAULT_EXCLUDED_NAMES
 from .acl import normalize_folder_prefixes, verify_root_and_file_access
 from .models import (
     MAX_HITS,
@@ -113,13 +113,15 @@ class LocalSearchService:
                 raise SearchError("duplicate root directory registration")
             by_id[item.root_id] = item
             by_hash[root_hash] = item
-        self._roots_by_id = by_id
-        self._roots_by_hash = by_hash
+        with self.store.release_lock:
+            self._roots_by_id = by_id
+            self._roots_by_hash = by_hash
 
     def register_root(self, registration: RootRegistration) -> None:
-        current = [item for item in self._roots_by_id.values() if item.root_id != registration.root_id]
-        current.append(registration)
-        self.set_roots(current)
+        with self.store.release_lock:
+            current = [item for item in self._roots_by_id.values() if item.root_id != registration.root_id]
+            current.append(registration)
+            self.set_roots(current)
 
     def root_registrations(self) -> tuple[RootRegistration, ...]:
         return tuple(self._roots_by_id.values())
@@ -314,6 +316,7 @@ class LocalSearchService:
                         str(row["text"]),
                         query.query,
                         max_chars=query.max_snippet_chars,
+                        cloud_egress=cloud_egress,
                     )
                     if include_snippet
                     else None

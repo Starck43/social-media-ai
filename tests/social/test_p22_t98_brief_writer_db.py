@@ -11,8 +11,9 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.claim_outcomes import JobClaim
 from app.jobs.dispatcher import _execute_claimed
+from app.jobs.handlers import HANDLERS
 from app.jobs.progress import ProgressSession, bind, unbind
-from app.models import AgentTask, Job, MorningBriefOccurrence, MorningBriefSettings, Notification
+from app.models import AgentTask, Job, MorningBriefOccurrence, MorningBriefSettings, Notification, NotificationReceipt
 from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_writer
@@ -202,6 +203,156 @@ async def test_contended_native_slot_then_confirmed_reverse_preserves_both_recei
             )
         )
         assert set(events) == {old_id, native_id, successor_id}
+
+
+async def test_two_confirmed_native_windows_restore_only_the_next_slot_and_keep_all_links(pilot):
+    world, tenant, user = pilot
+    day = timedelta(days=1)
+    third = NEXT + day
+    with owner_scope(world):
+        alias = await _configure(tenant, user, BEFORE - day)
+        old = await _legacy_tick(alias.id, DUE - day, LATE - day)
+        old_id = await _execute(old["job"].id, now=LATE - day)
+        v1 = ("social_morning_brief", alias.id)
+        saved = [(old_id, v1, DUE - day, await _opened(tenant, user, old_id, expected_origin=v1, due=DUE - day))]
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        first = await admit_due(sid, DUE, now=LATE)
+        first_id = await _execute(first, now=LATE)
+        a, b = await asyncio.gather(admit_due(sid, NEXT, now=NEXT), admit_due(sid, NEXT, now=NEXT))
+        assert (a is None) != (b is None)
+        second = a or b
+        assert first != second
+        with pytest.raises(PermissionError, match="receipt_unsettled"):
+            await brief_writer.move_writer(user, expected_due=third, now=NEXT, reverse=True)
+        second_id = await _execute(second, now=NEXT)
+        for event_id, due in ((first_id, DUE), (second_id, NEXT)):
+            event = await _receipt(tenant, event_id, user)
+            origin = (NATIVE_EVENT, event.related_entity_id)
+            saved.append(
+                (event_id, origin, due, await _opened(tenant, user, event_id, expected_origin=origin, due=due))
+            )
+        selected = await _state(tenant, user)
+        assert (selected.writer, selected.claim_job_id, selected.next_due_at) == ("native", second, third)
+        await brief_writer.move_writer(user, expected_due=third, now=NEXT, reverse=True)
+        restored = await _state(tenant, user)
+        assert (restored.writer, restored.generation, restored.next_due_at) == ("legacy", 2, third)
+        assert await admit_due(sid, third, now=third) is None
+        assert await _legacy_tick(alias.id, NEXT, third) is None
+        successor = await _legacy_tick(alias.id, third, third)
+        assert successor is not None and successor["job"].agent_task_id == alias.id
+        successor_id = await _execute(successor["job"].id, now=third)
+        assert await _legacy_tick(alias.id, third, third) is None
+        await _opened(tenant, user, successor_id, expected_origin=v1, due=third)
+        for event_id, origin, due, original in saved:
+            assert await _opened(tenant, user, event_id, expected_origin=origin, due=due) == original
+        async with async_session_maker() as db:
+            events = list(
+                await db.scalars(
+                    select(Notification.id).where(
+                        Notification.tenant_id == tenant,
+                        Notification.related_entity_type.in_((v1[0], NATIVE_EVENT)),
+                    )
+                )
+            )
+            assert len(events) == 4 and set(events) == {old_id, first_id, second_id, successor_id}
+
+
+async def test_native_tenure_holds_at_missed_cadence_or_unsettled_predecessor_and_is_bounded(pilot):
+    world, tenant, user = pilot
+    with owner_scope(world):
+        await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        first = await admit_due(sid, DUE, now=LATE)
+        with pytest.raises(PermissionError, match="receipt_unsettled"):
+            await admit_due(sid, NEXT, now=NEXT)
+        await _execute(first, now=NEXT)
+        second = await admit_due(sid, NEXT, now=NEXT)
+        await _execute(second, now=NEXT)
+        third = NEXT + timedelta(days=1)
+        with pytest.raises(PermissionError, match="native_claim_held"):
+            await admit_due(sid, third, now=third)
+        kept = await _state(tenant, user)
+        assert (kept.writer, kept.claim_job_id, kept.next_due_at) == ("native", second, third)
+
+
+async def test_native_admission_refuses_to_skip_a_missed_window(pilot):
+    world, tenant, user = pilot
+    with owner_scope(world):
+        await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        with pytest.raises(PermissionError, match="cadence_disagreement"):
+            await admit_due(sid, DUE, now=NEXT)
+        kept = await _state(tenant, user)
+        assert (kept.claim_job_id, kept.next_due_at) == (None, DUE)
+
+
+async def _refused_callback(job, reason):
+    # Exercise the registered handler directly so the dispatcher's error projection
+    # cannot mask which guard rejected the actual, still-running queue claim.
+    capture = bind(ProgressSession(JobClaim.capture(job)))
+    try:
+        with pytest.raises(PermissionError, match=reason):
+            await HANDLERS[job.job_type](job.payload)
+    finally:
+        unbind(capture)
+
+
+@pytest.mark.parametrize("boundary", ["admit", "publish", "reverse"])
+async def test_second_window_requires_the_first_personal_receipt_at_every_boundary(pilot, boundary):
+    world, tenant, user = pilot
+    with owner_scope(world):
+        alias = await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        first = await admit_due(sid, DUE, now=LATE)
+        first_id = await _execute(first, now=LATE)
+        second = None if boundary == "admit" else await admit_due(sid, NEXT, now=NEXT)
+        if boundary == "reverse":
+            await _execute(second, now=NEXT)
+        async with async_session_maker() as db, db.begin():
+            receipt = await db.scalar(select(NotificationReceipt).filter_by(notification_id=first_id, user_id=user))
+            receipt.dismissed_at = NEXT
+        if boundary == "admit":
+            with pytest.raises(PermissionError, match="receipt_unproven"):
+                await admit_due(sid, NEXT, now=NEXT)
+        elif boundary == "publish":
+            await _refused_callback(await JobManager.claim_job(second, now=NEXT), "receipt_unproven")
+        else:
+            with pytest.raises(PermissionError, match="receipt_unproven"):
+                await brief_writer.move_writer(user, expected_due=NEXT + timedelta(days=1), now=NEXT, reverse=True)
+        kept = await _state(tenant, user)
+        assert (kept.writer, kept.claim_job_id) == ("native", second or first)
+        async with async_session_maker() as db:
+            assert not (await db.get(AgentTask, alias.id)).is_active
+            slots = list(await db.scalars(select(MorningBriefOccurrence).filter_by(tenant_id=tenant)))
+            assert len(slots) == (1 if boundary == "admit" else 2)
+            assert sum(s.notification_id is not None for s in slots) == (2 if boundary == "reverse" else 1)
+
+
+async def test_native_final_callback_rejects_a_stale_generation_with_unchanged_consent(pilot):
+    world, tenant, user = pilot
+    with owner_scope(world):
+        await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        job_id = await admit_due(sid, DUE, now=LATE)
+        job = await JobManager.claim_job(job_id, now=LATE)
+        assert job is not None and job.agent_task_id is None
+        # Synthetic selector drift, not a supported transition: a later tenure
+        # reuses the same Job. Keep the revision, consent and actual claim intact.
+        async with async_session_maker() as db, db.begin():
+            selected = await db.get(MorningBriefWriter, (tenant, user))
+            for writer in ("legacy", "native"):
+                selected.writer = writer
+                selected.generation += 1
+                selected.claim_generation = selected.generation
+                await db.flush()
+        await _refused_callback(job, "brief_writer_stale_generation")
+        async with async_session_maker() as db:
+            slot = await db.scalar(select(MorningBriefOccurrence).filter_by(tenant_id=tenant, job_id=job_id))
+            assert (slot.settings_id, slot.settings_revision, slot.notification_id) == (sid, 1, None)
+            assert (
+                await db.scalar(select(Notification.id).filter_by(tenant_id=tenant, related_entity_type=NATIVE_EVENT))
+                is None
+            )
 
 
 async def test_explicit_revoke_leaves_permanent_hold_not_legacy_fallback(pilot):

@@ -2,17 +2,19 @@
 {% from "web/_icons.html" import icon, brand_icon %}
 {% from "web/_pickers.html" import popover_select %}
 {% set dialog_view = dialog_view | default(false) %}
+{% set canonical_tasks = canonical_tasks | default([]) %}
 {% if not source %}
     <div id="source-detail-body">
         {{ empty_state("В этом пространстве источник недоступен. Проверьте, какое пространство выбрано в меню профиля.", height="h-64") }}
     </div>
 {% else %}
 {% set platform_key = source.platform.platform_type.db_value %}
-{% set has_active_schedule = schedules | selectattr('effective_active') | list | length > 0 %}
+{% set has_active_schedule = (schedules + canonical_tasks) | selectattr('effective_active') | list | length > 0 %}
 {% set active_rules = source_field_rules|default({}) %}
 {% set external_label = active_rules.get('id_labels', {}).get(source.source_type.db_value, 'Внешний ID') %}
 <div id="source-detail-body"
      class="sources-detail{{ ' sources-detail--dialog' if dialog_view else ' sources-detail--page' }}"
+     data-catalog-service="{{ platform_key if source.is_active else '' }}"
      data-source-title="{{ source.name|e }}">
     <div class="source-workspace-grid">
         <div class="source-detail-main">
@@ -31,8 +33,8 @@
                             {{ brand_icon(platform_key, source.platform.name, decorative=true) }}
                         {% endif %}
                         <div>
-                            <div>{{ source.platform.name }} · {{ source.source_type.display_name }}</div>
-                            <div class="ui-muted">Внешний ID <code>{{ source.external_id }}</code></div>
+                            <div>{{ source.platform.name }} · {{ 'Сохранённый поиск' if source.source_type.db_value == 'search' else source.source_type.display_name }}</div>
+                            {% if source.source_type.db_value != 'search' %}<div class="ui-muted">Внешний ID <code>{{ source.external_id }}</code></div>{% endif %}
                         </div>
                     </div>
                     <span class="ui-badge {{ 'ui-positive' if source.is_active else 'ui-muted' }}">
@@ -101,27 +103,17 @@
 
             <section class="source-settings-panel" id="source-settings" tabindex="-1">
                 {% if can_update %}
-                    {% set options = namespace(platforms=[], types=[], modes=[], owners=[]) %}
+                    {% set options = namespace(platforms=[], types=[]) %}
                     {% for platform in platforms %}
                         {% set _ = options.platforms.append((platform.platform_type.db_value, platform.name, '')) %}
                     {% endfor %}
                     {% for kind in source_types %}
                         {% set _ = options.types.append((kind.db_value, kind.display_name, '')) %}
                     {% endfor %}
-                    {% for key, hint in modes %}
-                        {% set _ = options.modes.append((key, mode_labels[key], hint)) %}
-                    {% endfor %}
-                    {% if orphaned_owner_id %}
-                        {% set options.owners = [(orphaned_owner_id, 'Участник #' ~ orphaned_owner_id ~ ' вне списка', '')] %}
-                    {% endif %}
-                    {% for member in members %}
-                        {% set _ = options.owners.append((member.id, member.username, '')) %}
-                    {% endfor %}
                     <form method="post" action="/web/sources/{{ source.id }}" class="source-settings-form"
                           data-source-settings-form
                           data-initial-platform="{{ platform_key }}"
                           data-initial-source-type="{{ source.source_type.db_value }}"
-                          data-initial-mode="{{ mode.key }}"
                           data-source-field-rules='{{ active_rules|tojson }}'
                           {% if dialog_view %}
                           hx-post="/web/sources/{{ source.id }}"
@@ -139,6 +131,9 @@
                             <label for="source-name">Название</label>
                             <input id="source-name" name="name" maxlength="100" value="{{ source.name|e }}" class="ui-control">
                         </div>
+                        {% if source.source_type.db_value == 'search' %}
+                        <p class="source-caption ui-muted">Сохранённый поиск ВКонтакте. Фразы и область поиска настраиваются в задаче.</p>
+                        {% else %}
                         <div>
                             <label for="source-external-id">{{ external_label }}</label>
                             <input id="source-external-id" name="external_id" required maxlength="200" value="{{ source.external_id|e }}" class="ui-control font-mono">
@@ -154,20 +149,10 @@
                                               placeholder=source.source_type.display_name, allow_empty=false, label='Что отслеживать', work=true,
                                               searchable=options.types|length > 8) }}
                         </div>
-                        <div data-source-field="mode">
-                            <label for="source-mode-trigger">Режим сбора</label>
-                            {{ popover_select('mode', 'source-mode', options.modes, mode.key, allow_empty=false, label='Режим сбора', work=true) }}
-                        </div>
-                        <div data-source-field="token_owner"{% if mode.is_push %} hidden{% endif %}>
-                            <label for="source-token-owner-trigger">Владелец личного токена</label>
-                            {{ popover_select('token_owner', 'source-token-owner', options.owners,
-                                              orphaned_owner_id or (token_owner.id if token_owner else ''),
-                                              placeholder='Автоматически', label='Владелец личного токена', work=true, searchable=true) }}
-                            {% if orphaned_owner_id %}
-                                <p class="source-caption">Сохранённый владелец токена отсутствует среди участников. Выберите другого участника или «Автоматически».</p>
-                            {% endif %}
-                        </div>
-                        <p class="source-caption ui-muted" data-source-field="token_owner_hint"{% if mode.is_push %} hidden{% endif %}>При выборе «Автоматически» используется токен участника, добавившего источник. Если он не указан или больше не состоит в пространстве, остаётся только общий доступ.</p>
+                        {% endif %}
+                        {% if orphaned_owner_id %}
+                        <p class="source-caption">Участник, чьё подключение было указано, больше недоступен. Сохранение не изменит привязку.</p>
+                        {% endif %}
                         <div class="source-line source-divider source-settings-actions">
                             <button type="submit" class="ui-button ui-button-primary">{{ icon('check') }} Сохранить настройки</button>
                         </div>
@@ -235,8 +220,8 @@
                 <p class="source-caption ui-muted">{{ mode.hint }}</p>
                 {% if not mode.is_push %}
                     <div class="source-line source-divider">
-                        <span class="ui-muted">Владелец токена</span>
-                        <strong>{{ 'Без личного токена' if source_owner_id is none else owner_label }}</strong>
+                        <span class="ui-muted">Личное подключение</span>
+                        <strong>{{ 'Не назначено' if source_owner_id is none else owner_label }}</strong>
                     </div>
                     {% if owner_connection %}
                         {% set key_owner_id = source_owner_id | default(none) %}
@@ -259,25 +244,25 @@
                                 {% elif key_owner_id is not none %}
                                     <p class="source-caption">Ключ принадлежит {{ source_owner.username if (source_owner | default(none)) else 'участнику #' ~ key_owner_id }} — попросите владельца войти в VK заново.</p>
                                 {% else %}
-                                    <p class="source-caption">Для личного доступа укажите владельца токена в настройках источника.</p>
+                                    <p class="source-caption">Для личного доступа проверьте подключение в разделе «Мои подключения».</p>
                                 {% endif %}
                             {% endif %}
                             <p class="source-caption" role="status" data-vk-result tabindex="-1" hidden></p>
                         </div>
                     {% endif %}
                 {% endif %}
-                {% if platform_key == 'telegram' %}
-                    <a class="ui-button ui-button-soft" href="/web/settings/telegram-accounts/workspace/sources/{{ source.id }}"{% if dialog_view %} target="_blank" rel="noopener"{% endif %}>Выбрать мой аккаунт Telegram для источника</a>
+                {% if platform_key == 'telegram' and not mode.is_push %}
+                    <a class="ui-button ui-button-soft" href="/web/settings/telegram-accounts/workspace/sources/{{ source.id }}"{% if dialog_view %} target="_blank" rel="noopener"{% endif %}>Настроить доступ Telegram</a>
                 {% endif %}
             </section>
 
             <section class="source-sidebar-section">
                 <h2>{{ icon('tasks') }} Связанные с источником задачи
-                    {% if can_view_tasks %}<span class="ui-count">{{ schedules|length }}</span>{% endif %}
+                    {% if can_view_tasks %}<span class="ui-count">{{ schedules|length + canonical_tasks|length }}</span>{% endif %}
                 </h2>
                 {% if not can_view_tasks %}
                     <p class="ui-muted">Нет доступа к просмотру задач. Обратитесь к администратору рабочего пространства.</p>
-                {% elif not schedules %}
+                {% elif not schedules and not canonical_tasks %}
                     <p class="ui-muted">Задач, в которых указан этот источник, пока нет.</p>
                 {% else %}
                     <ul class="source-schedules">
@@ -289,6 +274,15 @@
                                 <span>{{ task.name }}</span>{{ icon('arrow-right') }}
                             </a>
                             <p id="source-task-{{ task.id }}" class="source-caption ui-muted">{{ status }} · {{ task.cron_label }} · Следующий запуск {{ task.next_run_label }}</p>
+                        </li>
+                    {% endfor %}
+                    {% for task in canonical_tasks %}
+                        <li>
+                            <a href="{{ task.href }}" data-unified-task-editor data-unified-task-title="{{ task.name }}" aria-describedby="source-task-canonical-{{ task.id }}">
+                                <span class="ui-dot {{ 'ui-positive' if task.effective_active else 'ui-muted' }}" aria-hidden="true"></span>
+                                <span>{{ task.name }}</span>{{ icon('arrow-right') }}
+                            </a>
+                            <p id="source-task-canonical-{{ task.id }}" class="source-caption ui-muted">{{ task.caption }}</p>
                         </li>
                     {% endfor %}
                     </ul>

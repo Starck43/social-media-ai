@@ -93,6 +93,15 @@
             button.disabled = false;
         }
     });
+    // The dialog is replaced by the server on save. Ignore unsaved switch changes.
+    const detail = document.getElementById('source-detail-dialog');
+    const savedService = () => detail.querySelector('[data-catalog-service]')?.dataset.catalogService;
+    let originalService;
+    detail?.addEventListener('app:shell-dialog-open', () => { originalService = savedService(); });
+    detail?.addEventListener('close', () => {
+        if (!detail.open && originalService !== savedService()) location.reload();
+    });
+
     const panel = document.querySelector('[data-sources-connect-panel]');
     const panelToggle = document.querySelector('[data-sources-panel-toggle]');
     const layout = document.querySelector('[data-sources-layout]');

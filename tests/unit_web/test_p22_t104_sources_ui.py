@@ -321,6 +321,7 @@ def test_req6_req8_req9_shared_detail_template_paused_tasks_link_header_toggle_a
     assert 'class="source-settings-panel"' in html
     assert "data-source-settings-form" in html
     assert "data-source-field-rules=" in html
+    assert 'name="token_owner"' not in html and 'name="mode"' not in html
 
     # Req 8: toggle renamed "Активен" and placed inside header row alongside "Настройки источника"
     assert "Источник активен" not in html
@@ -342,9 +343,9 @@ def test_req6_standalone_page_reuses_shared_partial_without_duplication() -> Non
     assert "Настройки</a>" not in source_detail_tpl
     shell_js = (ROOT / "app/static/js/shell.js").read_text(encoding="utf-8")
     assert "initSourceSettingsForms" in shell_js
-    assert "initialMode = form.dataset.initialMode" in shell_js
-    assert "syncAll(true)" in shell_js
-    assert "syncAll(false)" in shell_js
+    assert "syncPopoverAllowed(typeField, rule.source_types, preserveType)" in shell_js
+    assert "syncAll();" in shell_js
+    assert "initialMode = form.dataset.initialMode" not in shell_js
 
 
 def test_req7_dependent_field_rules_exclude_telegram_bot_api_for_vk() -> None:
@@ -718,7 +719,7 @@ async def test_req7_source_add_allows_compatible_platform_type_and_mode(
     kwargs = manager.create.await_args.kwargs
     assert kwargs["platform_id"] == platforms[platform].id
     assert kwargs["source_type"].db_value == source_type
-    assert kwargs["params"]["mode"] == mode
+    assert kwargs["params"]["mode"] == ("auto" if platform == "vk" and mode == "pull" else mode)
     assert flashes and flashes[-1][0] == "success"
 
 
@@ -730,3 +731,37 @@ def test_req7_and_req9_source_detail_css_rules() -> None:
     assert "border-inline-start: 1px solid var(--color-border);" in css
     assert "@media (min-width: 64rem)" in css
     assert ".sources-detail [data-popover-option][disabled]" in css
+
+
+@pytest.mark.asyncio
+async def test_source_edit_blocks_owner_reassignment_and_preserves_alias(monkeypatch):
+    module = _load_web_sources_module()
+    source = NS(
+        id=12,
+        tenant_id=7,
+        name="Channel",
+        platform=_platform_row(2, "telegram", "Telegram"),
+        platform_id=2,
+        external_id="ch",
+        source_type=module.SourceType.get_by_value("channel"),
+        is_active=True,
+        params={"mode": "api", "token_owner": 4},
+    )
+    web, _, manager, flashes = _setup_sources_handlers(monkeypatch, existing_source=source)
+    kwargs = dict(
+        name="Channel",
+        platform="telegram",
+        external_id="ch",
+        source_type="channel",
+        is_active="on",
+        mode="",
+        token="csrf",
+        tenant_id=7,
+        dialog_view="",
+        return_to="",
+    )
+    await web.source_edit(NS(form=AsyncMock(return_value={"token_owner": "5"})), 12, token_owner="5", **kwargs)
+    manager.update_by_id.assert_not_awaited()
+    assert flashes[-1][0] == "error"
+    await web.source_edit(NS(form=AsyncMock(return_value={})), 12, token_owner="", **kwargs)
+    assert manager.update_by_id.await_args.kwargs["params"] == source.params

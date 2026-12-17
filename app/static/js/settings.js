@@ -1,5 +1,14 @@
 /* Adapt the settings menu and filter connector cards. */
 (() => {
+  if (location.hash === "#account-notifications" && new URLSearchParams(location.search).get("tab") === "account") {
+    location.replace("?tab=notifications#account-notifications");
+    return;
+  }
+  if (location.hash === "#account-telegram-auth") {
+    location.replace(document.querySelector('[href*="tab=connections"]') ?
+      "?tab=connections#conn-ws-telegram" : "/web/settings/telegram-accounts");
+    return;
+  }
   const menu = document.querySelector(".settings-menu");
   if (menu) {
     const desktop = window.matchMedia("(min-width: 1024px)");

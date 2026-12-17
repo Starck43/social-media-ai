@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import literal_column, select
 
 from app.core.access_catalog import workspace_grants
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass
@@ -58,6 +59,9 @@ async def configure(session, task_id, period, *, timezone_name):
     )
     if period == "no":
         if subscription is not None:
+            from app.services.digest import protected_handoff
+
+            protected_handoff.pause(subscription)
             subscription.is_active = False
             schedule = await session.scalar(
                 select(AgentTask)
@@ -72,7 +76,11 @@ async def configure(session, task_id, period, *, timezone_name):
         return subscription
     if not _permits(identity, "digestrun", ActionType.CREATE):
         raise PermissionError("digest_create_denied")
-    if subscription is not None and subscription.native_epoch is not None:
+    from app.services.digest import protected_handoff
+
+    if subscription is not None and (
+        subscription.native_epoch is not None or protected_handoff.expects_legacy_restore(subscription)
+    ):
         # Pause remains safe; legacy settings must not rearm a staged alias.
         raise PermissionError("subscription_native_edit_unavailable")
     if subscription is None:
@@ -192,7 +200,7 @@ async def _analyses(session, subscription, identity, cutoff):
 _SUBSCRIPTION_VERSION = literal_column("digest_subscriptions.xmin::text")
 
 
-async def _claim(session, *, lock=False):
+async def _claim(session, *, lock=False, _protected_fenced=False):
     from app.services.digest.native_subscriptions import native_job
 
     claim = current_claim()
@@ -205,6 +213,12 @@ async def _claim(session, *, lock=False):
         raise PermissionError("subscription_claim_required")
     from app.models.managers.job_manager import JobManager
 
+    if lock and claim.agent_task_id is None and not _protected_fenced:
+        from app.services.digest import protected_handoff
+
+        # A protected claim must take User/workspace before Job. Others retain
+        # their established lease-first claim order.
+        lock = not await protected_handoff.is_native_job(session, claim.tenant_id, claim.job_id)
     query = select(Job).where(Job.status == "running", *JobManager._claim_predicates(Job, claim))
     job = await session.scalar(query.with_for_update() if lock else query)
     if job is None:
@@ -226,6 +240,11 @@ async def _binding(session, job, *, lock):
         from app.services.digest.native_subscriptions import claimed_binding
 
         return await claimed_binding(session, job, lock=lock)
+    from app.services.digest import restored_subscriptions
+
+    sub = await restored_subscriptions.candidate(session, job, fixture=settings.DB_SCHEMA == "t12_drill")
+    if sub is not None:
+        return await restored_subscriptions.claimed_binding(session, job, sub, lock=lock)
     query = _subscription_query(job).add_columns(_SUBSCRIPTION_VERSION)
     selected = (await session.execute(query.with_for_update() if lock else query)).one_or_none()
     return (*selected, None, None) if selected is not None else None
@@ -239,7 +258,8 @@ async def _still_owned(session, binding, *, lock):
     if current_claim() != claim:
         return None
     try:
-        job = await _claim(session, lock=lock)
+        restored = claim.agent_task_id is not None and pinned_receipt is not None
+        job = await _claim(session, lock=lock and not restored)
         current = await _binding(session, job, lock=lock)
     except PermissionError:
         return None
@@ -422,6 +442,7 @@ async def handle_subscription(_payload):
             "subscription_occurrence_access_changed",
             "subscription_occurrence_requires_review",
             "subscription_occurrence_unbound_history",
+            "digest_restored_occurrence_requires_review",
         }
         reason = str(error) if str(error) in known_errors else "subscription_delivery_unavailable"
         if binding is not None:

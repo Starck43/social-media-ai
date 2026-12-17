@@ -40,7 +40,13 @@ const report = { cases: [], interactions: [], failures: [] };
             ? path.join(vendor, path.basename(u.pathname))
             : path.join(root, "app", u.pathname),
         });
-      if (u.pathname === "/app/notifications")
+      if (request.method() === "GET" && u.pathname === "/web/notifications/preferences")
+        return route.fulfill({json: {user_id: 101, preferences: {
+          version: 1, connections: true, tasks: true, popup: false, quiet: false, start: "22:00", end: "08:00"
+        }}});
+      if (request.method() === "GET" && u.pathname === "/web/chat/workspace/tasks" && name.startsWith("chat"))
+        return route.fulfill({json: {tasks: [], has_more: false}});
+      if (u.pathname === "/web/notifications")
         return route.fulfill({
           contentType: "application/json",
           body: JSON.stringify({
@@ -57,7 +63,7 @@ const report = { cases: [], interactions: [], failures: [] };
             ],
           }),
         });
-      if (u.pathname === "/app/workspaces/select") {
+      if (u.pathname === "/workspaces/select") {
         const fields = new URLSearchParams(request.postData());
         calls.push({
           url: u.pathname,
@@ -70,7 +76,7 @@ const report = { cases: [], interactions: [], failures: [] };
           body: "<p>Mock workspace selection only</p>",
         });
       }
-      if (u.pathname === "/app/settings/invites") {
+      if (u.pathname === "/web/settings/invites") {
         calls.push({ url: u.pathname, method: request.method() });
         return route.fulfill({
           status: inviteStatus,
@@ -114,8 +120,8 @@ const report = { cases: [], interactions: [], failures: [] };
     const names = contractsOnly
       ? allNames.filter((name) => name.endsWith("-viewer") || name === "panel")
       : allNames;
-    for (const name of names)
-      for (const width of [375, 390, 768, 1440])
+    for (const name of names) {
+      await Promise.all([375, 390, 768, 1440].map(async width => {
         for (const theme of ["light", "dark", "system"]) {
           const f = await setup(name, width, theme);
           try {
@@ -128,13 +134,17 @@ const report = { cases: [], interactions: [], failures: [] };
               await f.page
                 .locator('[data-dialog-open="context-panel"]')
                 .count(),
-              name === "panel" ? 1 : 0,
+              ["cases","communications","documents","followups","knowledge","panel","sources","web_research"].includes(name) ? 1 : 0,
               "no phantom context toggle",
             );
             if (name.endsWith("-viewer")) {
+              if (name === "chat-viewer") {
+                assert.equal(await f.page.locator("#page-actions .chat-panel-tab").count(), 1);
+                assert.equal(await f.page.locator("#page-actions .chat-header-button:visible").count(), 0);
+              }
               assert.equal(
                 await f.page
-                  .locator("#page-actions button, #page-actions form")
+                  .locator(name === "chat-viewer" ? "#page-actions button:not(.chat-panel-tab):not(.chat-header-button), #page-actions form" : "#page-actions button, #page-actions form")
                   .count(),
                 0,
                 "read-only actions gated",
@@ -170,17 +180,28 @@ const report = { cases: [], interactions: [], failures: [] };
               dock = await f.page
                 .locator(".shell-notification-dock")
                 .boundingBox();
-            assert.ok(
-              !dock || main.y + main.height <= dock.y + 1,
-              "content viewport separated from bell",
-            );
+            // The bell floats over the scrollport. At the end of the page
+            // it must not cover any actionable control (including split layouts).
+            if (dock && main.y + main.height > dock.y) {
+              const covered = await f.page.locator("main").evaluate((el, bell) => {
+                el.scrollTop = el.scrollHeight;
+                return [...el.querySelectorAll("a[href], button, input, textarea, select, summary")]
+                  .filter(node => {
+                    const r = node.getBoundingClientRect();
+                    return r.width && r.height && r.left < bell.x + bell.width && r.right > bell.x &&
+                      r.top < bell.y + bell.height && r.bottom > bell.y &&
+                      getComputedStyle(node).visibility !== "hidden";
+                  }).map(node => node.id || node.className);
+              }, dock);
+              assert.deepEqual(covered, [], "last controls clear the floating bell");
+            }
             if (name.startsWith("chat")) {
-              await f.page.locator(".chat-composer").scrollIntoViewIfNeeded();
+              await f.page.locator("main").evaluate(el => el.scrollTop = el.scrollHeight);
               const composer = await f.page
                 .locator(".chat-composer")
                 .boundingBox();
               assert.ok(
-                composer && composer.y + composer.height <= dock.y + 1,
+                composer && (!dock || composer.y + composer.height <= dock.y + 1),
                 "composer below fold must remain outside bell band",
               );
             }
@@ -212,58 +233,66 @@ const report = { cases: [], interactions: [], failures: [] };
             console.log("FAIL", name, width, theme, e.message);
           }
           await f.context.close();
-          if (width === 1440 && theme === "system")
-            console.log("Checked", name);
         }
-    // Workspace utilities are a paired top row, not buried below the switcher.
+      }));
+      console.log("Checked", name);
+    }
+    // Account utilities precede the expandable workspace controls.
     for (const width of [375, 390, 768, 1440])
       for (const theme of ["light", "dark", "system"])
         for (const manager of [true, false]) {
           const f = await setup(manager ? "settings" : "settings-viewer", width, theme);
           try {
             if (width < 768)
-              await f.page.locator('[data-dialog-open="navigation-drawer"]').click();
+              await f.page.locator('.shell-mobile-toggle').click();
             const scope = f.page.locator(width < 768 ? "#navigation-drawer" : ".shell-sidebar");
             await scope.locator(".shell-account-trigger").click();
-            const actions = scope.locator(".shell-workspace-actions");
-            const settings = actions.locator('a[href="/app/settings"]');
-            const invite = actions.locator("[data-invite-open]");
+            const settings = scope.locator('a[href="/web/settings?tab=account"]');
+            const tariff = scope.locator(".shell-account-tariff");
+            const invite = scope.locator("[data-invite-open]");
+            const summary = scope.locator(".shell-workspace-switcher > summary");
             assert.equal(await settings.count(), 1);
             assert.equal(await invite.count(), manager ? 1 : 0);
-            const row = await actions.boundingBox();
             assert.equal(await scope.locator(".shell-workspaces").isVisible(), false);
-            await scope.locator(".shell-workspace-switcher > summary").click();
-            const switcher = await scope.locator(".shell-workspaces").boundingBox();
-            assert.ok(row.y + row.height <= switcher.y, "utilities precede workspace switcher");
-            for (const button of await actions.locator("a,button").all()) {
-              const box = await button.boundingBox();
-              assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width,
-                "44px targets contained in viewport");
-              assert.ok(await button.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+            assert.equal(await invite.isVisible(), false);
+            await settings.focus();
+            for (const target of [tariff, summary]) {
+              await f.page.keyboard.press("Tab");
+              assert.ok(await target.evaluate(el => document.activeElement === el));
+            }
+            await summary.press("Enter");
+            assert.ok(await scope.locator(".shell-workspaces").isVisible());
+            const targets = [settings, tariff, summary];
+            if (manager) targets.push(invite);
+            let bottom = 0;
+            for (const target of targets) {
+              const box = await target.boundingBox();
+              assert.ok(await target.evaluate(el => [...el.querySelectorAll("span")].every(span => {
+                if (!span.clientWidth || span.children.length) return true;
+                const ctx = document.createElement("canvas").getContext("2d");
+                ctx.font = getComputedStyle(span).font;
+                return span.textContent.trim().split(/\s+/).every(word =>
+                  ctx.measureText(word).width <= span.clientWidth + 1);
+              })), "action words fit their labels");
+              assert.ok(box.y >= bottom - 1, "account actions follow visual order");
+              bottom = box.y + box.height;
+              assert.ok(box.height >= (width < 768 ? 44 : 36) && box.x >= 0 && box.x + box.width <= width,
+                "mobile 44px and desktop 36px targets contained in viewport");
+              assert.ok(await target.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
                 "label has no horizontal overflow");
-              assert.ok(await button.locator("span").evaluate(el => {
-                const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
-                ctx.font = getComputedStyle(el).font;
-                return el.textContent.trim().split(/\s+/).every(word =>
-                  ctx.measureText(word).width <= el.clientWidth + 1);
-              }), "action labels wrap at word boundaries, not inside words");
             }
             if (manager) {
-              const left = await settings.boundingBox(), right = await invite.boundingBox();
-              assert.ok(Math.abs(left.y - right.y) < 1 && left.x + left.width <= right.x,
-                "settings then invite side by side");
-              await settings.focus();
+              await scope.locator(".shell-workspaces button").last().focus();
               await f.page.keyboard.press("Tab");
-              assert.ok(await invite.evaluate(el => document.activeElement === el),
-                "keyboard follows visual action order");
+              assert.ok(await invite.evaluate(el => document.activeElement === el));
             }
             assert.deepEqual(f.calls, [], "opening menu never preloads invites");
             assert.deepEqual(f.errors, []);
             if (manager && theme === "dark" && [375, 1440].includes(width))
               await f.page.screenshot({ path: path.join(fixtures, `workspace-actions-${width}-dark.png`) });
-            report.interactions.push({ name: "workspace-action-pair", width, theme, manager });
+            report.interactions.push({ name: "account-and-workspace", width, theme, manager });
           } catch (e) {
-            report.failures.push({ name: "workspace-action-pair", width, theme, manager, error: e.message });
+            report.failures.push({ name: "account-and-workspace", width, theme, manager, error: e.message });
           } finally {
             await f.context.close();
           }
@@ -273,7 +302,7 @@ const report = { cases: [], interactions: [], failures: [] };
       try {
         if (width < 768)
           await f.page
-            .locator('[data-dialog-open="navigation-drawer"]')
+            .locator('.shell-mobile-toggle')
             .click();
         const scope = f.page.locator(
           width < 768 ? "#navigation-drawer" : ".shell-sidebar",
@@ -285,12 +314,12 @@ const report = { cases: [], interactions: [], failures: [] };
           "one active workspace, no duplicate context row",
         );
         assert.equal(
-          await scope.locator('form[action="/app/workspaces/select"]').count(),
+          await scope.locator('form[action="/workspaces/select"]').count(),
           2,
           "all alternate workspace switches",
         );
         assert.equal(
-          await scope.locator('a[href="/app/invite"]').count(),
+          await scope.locator('a[href="/web/invite"]').count(),
           0,
           "join is not a daily workspace action",
         );
@@ -304,10 +333,10 @@ const report = { cases: [], interactions: [], failures: [] };
             exact: true,
           })
           .click();
-        await f.page.waitForURL("**/app/workspaces/select");
+        await f.page.waitForURL("**/workspaces/select");
         assert.deepEqual(f.calls, [
           {
-            url: "/app/workspaces/select",
+            url: "/workspaces/select",
             method: "POST",
             csrf: "local-fixture-only",
             tenant: "8",
@@ -334,7 +363,7 @@ const report = { cases: [], interactions: [], failures: [] };
       try {
         const mobile = width < 768;
         const navOpen = f.page.locator(
-          '[data-dialog-open="navigation-drawer"]',
+          '.shell-mobile-toggle',
         );
         if (mobile) await navOpen.click();
         const account = f.page.locator(
@@ -343,6 +372,8 @@ const report = { cases: [], interactions: [], failures: [] };
             : ".shell-sidebar .shell-account-trigger",
         );
         await account.click();
+        const switcher = f.page.locator(".shell-workspace-switcher:visible");
+        if (!(await switcher.evaluate(el => el.open))) await switcher.locator("summary").click();
         await f.page
           .locator(
             mobile
@@ -374,7 +405,7 @@ const report = { cases: [], interactions: [], failures: [] };
         );
         assert.equal(
           await f.page
-            .locator('#invite-body select[name="days"] option')
+            .locator('#invite-days-popover [role="option"]')
             .count(),
           3,
         );
@@ -405,6 +436,7 @@ const report = { cases: [], interactions: [], failures: [] };
         f.deny();
         if (mobile) await navOpen.click();
         await account.click();
+        if (!(await switcher.evaluate(el => el.open))) await switcher.locator("summary").click();
         await f.page
           .locator(
             mobile
@@ -496,7 +528,7 @@ const report = { cases: [], interactions: [], failures: [] };
         path: path.join(fixtures, "compact-sidebar.png"),
       });
       await rail.page
-        .locator(".shell-sidebar .shell-sidebar-footer [data-popover-trigger]")
+        .locator(".shell-sidebar .shell-sidebar-footer [aria-controls=theme-popover-desktop]")
         .click();
       const panel = rail.page.locator("#theme-popover-desktop");
       const box = await panel.boundingBox();
@@ -513,7 +545,7 @@ const report = { cases: [], interactions: [], failures: [] };
       );
       assert.ok(
         await rail.page
-          .locator(".shell-sidebar .shell-sidebar-footer [data-popover-trigger]")
+          .locator(".shell-sidebar .shell-sidebar-footer [aria-controls=theme-popover-desktop]")
           .evaluate((e) => document.activeElement === e),
       );
       await rail.page.reload();
@@ -537,7 +569,7 @@ const report = { cases: [], interactions: [], failures: [] };
       const f = await setup(name, 390);
       try {
         const form = await f.page
-          .locator('#page-actions button[form="scenario-form"]')
+          .locator('#scenario-form .scenario-form-footer button[type="submit"]')
           .evaluate((b) => ({
             id: b.form?.id,
             csrf: b.form?.querySelector('[name="_csrf"]')?.value,

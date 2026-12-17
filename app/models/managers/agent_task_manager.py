@@ -963,6 +963,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         retry_exhausted: bool = False,
         supersede_unfinished: bool = False,
         launch_request_key: Optional[str] = None,
+        _scheduled_digest: bool = False,
     ) -> Optional[dict[str, Any]]:
         """Internal trigger boundary: insert and schedule advancement commit together.
 
@@ -1010,6 +1011,16 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         }
         async with async_session_maker() as session:
             async with _RetryAdmissionTransaction(session, audit_context=audit_context) as retry_transaction:
+                protected_digest_guard = None
+                if scheduled and _scheduled_digest:
+                    from app.services.digest import protected_handoff
+
+                    try:
+                        protected_digest_guard = await protected_handoff.lock_legacy_candidate(
+                            session, tenant_id, task_id
+                        )
+                    except PermissionError:
+                        return None
                 # One lock order with direct source admission and staging:
                 # workspace admission gate, then task/staged rows.
                 await JobManager.lock_source_admission(session, tenant_id)
@@ -1120,6 +1131,22 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         )
                     if not self._task_effectively_active(row, active_source_ids):
                         return None
+                restored_digest = None
+                if row.job_type == "digest.subscription":
+                    from app.services.digest import restored_subscriptions
+
+                    try:
+                        restored_digest = await restored_subscriptions.for_admission(
+                            session,
+                            row,
+                            scheduled=scheduled,
+                            expected_due=expected_next_run_at,
+                            now=now,
+                            fixture=settings.DB_SCHEMA == "t12_drill",
+                            protected_guard=protected_digest_guard,
+                        )
+                    except PermissionError:
+                        return None
                 once = row.cron_expr == "@once"
                 schedule_error = None
                 if scheduled and not once:
@@ -1141,6 +1168,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         next_fire = now
                 else:
                     next_fire = None if once else row.next_run_at
+                if restored_digest is not None and (
+                    schedule_error or next_fire != restored_digest[1].occurrence.next_due
+                ):
+                    return None
                 if schedule_error is not None:
                     receipt = {"status": "invalid_schedule", "task_id": row.id}
                     row.last_status = "failed"
@@ -1204,9 +1235,16 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         payload["occurrence_token"] = occurrence_token(
                             tenant_id, row.id, row.payload["signed_config"], occurrence
                         )
-                        brief_writer_lease = await brief_writer.legacy_admission(
-                            session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
-                        )
+                        from app.services.social.protected_brief_handoff import ProtectedBriefHeld
+
+                        try:
+                            brief_writer_lease = await brief_writer.legacy_admission(
+                                session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
+                            )
+                        except ProtectedBriefHeld:
+                            return None
+                    if restored_digest is not None and payload != row.payload:
+                        return None
                     retry_reset_count = 0
                     if retry_exhausted:
                         if row.job_type != "analyze":
@@ -1479,6 +1517,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         return _busy_admission_receipt(row.id, busy.job)
                     if brief_writer_lease is not None:
                         brief_writer.record_admission(brief_writer_lease, job, next_fire)
+                    if restored_digest is not None:
+                        restored_subscriptions.record_admission(session, restored_digest, job)
                     if launch_request_key is not None:
                         row.launch_job_id = job.id
                     row.last_status = "queued"

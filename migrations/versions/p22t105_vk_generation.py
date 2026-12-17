@@ -6,7 +6,7 @@ from alembic import op
 from app.core.config import settings
 
 revision = "p22t105_vk_generation"
-down_revision = "0181"
+down_revision = "0185"
 branch_labels = None
 depends_on = None
 

@@ -24,7 +24,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [Q-32](docs/tasks/q-32.md) Guided connector setup from settings and chat — **IN_PROGRESS** · Codex · codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a · `P1` · `C3`
+- [Q-32](docs/tasks/q-32.md) Guided connector setup from settings and chat — **READY** · Codex · codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a · `P1` · `C3`
 
 
 

@@ -18,6 +18,7 @@ class SearchPolicyAdmin(BaseView):
     name = name_plural = "Поиск в интернете"
     icon = "fa fa-search"
     category = "Пользователи и доступ"
+    category_icon = "fa fa-users"
 
     def is_accessible(self, request):
         actor = getattr(request.state, "admin_user", None)

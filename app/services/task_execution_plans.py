@@ -706,6 +706,14 @@ def _binding_vk_required_methods(plan) -> dict[str, frozenset[str]]:
 
 
 async def _validate_resources(session, identity, plan):
+    from app.services.task_run_effect_preview import effect_preview_resources
+
+    # Shared by draft preview, publication, admission and revision restore.
+    with effect_preview_resources(plan):
+        return await _validate_plan_resources(session, identity, plan)
+
+
+async def _validate_plan_resources(session, identity, plan):
     if any(step.operation == "messages.store_groups" for step in plan.steps) and not _permits(
         identity, "unifiedmessage", ActionType.CREATE
     ):
@@ -902,7 +910,7 @@ class ExecutionPlanService:
             raise PermissionError("task_update_denied")
         task_service._editable(task, expected_version)
         plan = parse_execution_plan(raw_json)
-        if require_runnable:
+        if require_runnable or plan.effect_preview is not None:
             from app.services.task_run_worker import validate_runtime_plan
 
             validate_authored_parameters(plan)

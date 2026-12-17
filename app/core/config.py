@@ -244,6 +244,8 @@ class Settings(BaseSettings):
     BRIEF_WRITER_SELECTOR_ENABLED: bool = False
     # Unrouted owner-confirmed signed Inbox custody; separate from the disposable selector.
     BRIEF_PROTECTED_HANDOFF_ENABLED: bool = False
+    # Local cached-data preview only; never a provider dispatch or payer grant.
+    NATIVE_EFFECT_PREVIEW_ENABLED: bool = False
     SCHEDULER_ENABLED: bool = True
     SCHEDULER_POLL_SECONDS: int = 30
     # Opt-in same-host runtime presence. API/runtime must share this trusted

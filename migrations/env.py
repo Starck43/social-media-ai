@@ -136,6 +136,8 @@ def on_version_apply(
         "0180",
         "0181",
         "0185",
+        # Private synthetic effect receipts are not generic CRUD resources.
+        "p22t99_effect_receipt",
         # Notification payload compatibility has no access catalog effects.
         "0183",
     }:

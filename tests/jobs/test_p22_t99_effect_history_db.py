@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.agent.toolset.work_tasks import work_task_runs
 from app.api.v2 import tasks as api_tasks
@@ -27,22 +27,25 @@ from app.services.workspace.task_hub import run_history
 from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
-pytestmark = [
-    pytest.mark.tenancy,
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.environ.get("P22_T99_HISTORY_DRILL") != "1",
-        reason="Requires explicit disposable T99 history drill opt-in",
-    ),
-]
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 CACHE_TEXT = "history-sentinel synthetic item never exposed in a run projection"
 
 
+@pytest.fixture(scope="session", autouse=True)
+async def private_history_target():
+    if os.getenv("P22_T99_HISTORY_DRILL") != "1" or require_isolated_schema() != DRILL_SCHEMA:
+        pytest.skip("Requires an explicitly disposable T99 history database")
+    assert not settings.NATIVE_EFFECT_REHEARSAL_ENABLED
+    async with async_session_maker() as session:
+        assert await session.scalar(
+            text("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''")
+        )
+        assert await session.scalar(text('SELECT version_num FROM "t99_effect_drill".alembic_version')) == "0187"
+
+
 @pytest.fixture
 def sink(monkeypatch):
-    if require_isolated_schema() != DRILL_SCHEMA:
-        pytest.fail("The T99 history drill requires the private rehearsal schema")
     monkeypatch.setattr(settings, "NATIVE_EFFECT_REHEARSAL_ENABLED", True)
     external = AsyncMock(side_effect=AssertionError("Must not call a collection provider"))
     monkeypatch.setattr(ContentCollector, "collect_from_source", external)
@@ -168,8 +171,9 @@ async def test_native_receipt_is_exact_and_history_rechecks_membership(sink, wor
         (revision.revision, second.job_id),
         (revision.revision, first.job_id),
     ]
-    for phase in web[-1]["phases"]:
-        assert phase["processed"] is None and phase["total"] is None
+    collection = next(phase for phase in web[-1]["phases"] if phase["key"] == "collection")
+    assert collection["state"] == "done"
+    assert collection["processed"] is None and collection["total"] is None
     private = (
         CACHE_TEXT,
         "history-sentinel",

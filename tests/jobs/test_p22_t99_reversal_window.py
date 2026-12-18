@@ -1,7 +1,7 @@
 """Offline synthetic reversal inventory: exact windows, no authorization or IO."""
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 
 import pytest
 
@@ -20,7 +20,7 @@ __source_only__ = True
 BASE = datetime(2026, 12, 18, 10, 55, tzinfo=timezone.utc)
 START = BASE + timedelta(minutes=59)
 SETTLED = START + timedelta(minutes=4)
-POLICY = GuardPolicy(2, 3600)  # A single accounted effect leaves spare capacity.
+POLICY = GuardPolicy(1, 3600)
 COHORT = Cohort(7, 20, 20, 3, "a" * 64, POLICY)
 FENCE = "b" * 64
 LEGACY = LegacyEffect(7, 20, 99, "EXECUTED", BASE, START)
@@ -38,7 +38,7 @@ def _check(at, **changes):
     return check_windows(COHORT, current_fence=FENCE, as_of=at, observed=_observe(at, **changes))
 
 
-def test_late_start_and_settlement_wait_out_both_windows_despite_spare_capacity():
+def test_late_start_and_settlement_wait_out_both_windows():
     rate_boundary = START + timedelta(hours=1)
     cooldown_boundary = SETTLED + timedelta(hours=1)
     waiting = WindowCheck("wait", None, rate_boundary, cooldown_boundary)
@@ -118,3 +118,46 @@ def test_stale_definition_or_guard_drift_cannot_use_empty_windows(changes):
     assert _check(BASE + timedelta(hours=5), legacy=(), native=(), **changes) == WindowCheck(
         "hold", "scope_or_policy_unverified"
     )
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        GuardPolicy(0, 0),
+        GuardPolicy(2, 0),
+        GuardPolicy(1, -1),
+        GuardPolicy(1, 86401),
+        GuardPolicy(1, 10**100),
+        GuardPolicy(1, False),
+        GuardPolicy(True, 0),
+    ],
+)
+def test_empty_inventory_refuses_malformed_or_unsupported_policy(policy):
+    scope = replace(COHORT, policy=policy)
+    snapshot = _observe(BASE, cohort=scope, legacy_policy=policy, native_policy=policy, legacy=(), native=())
+    assert check_windows(scope, current_fence=FENCE, as_of=BASE, observed=snapshot) == WindowCheck(
+        "hold", "scope_or_policy_unverified"
+    )
+
+
+@pytest.mark.parametrize("seconds", [0, 86400])
+def test_both_supported_cooldown_endpoints_allow_a_complete_cold_observation(seconds):
+    policy = GuardPolicy(1, seconds)
+    scope = replace(COHORT, policy=policy)
+    snapshot = _observe(BASE, cohort=scope, legacy_policy=policy, native_policy=policy, legacy=(), native=())
+    assert check_windows(scope, current_fence=FENCE, as_of=BASE, observed=snapshot) == WindowCheck("windows_elapsed")
+
+
+def test_invalid_timezone_offset_is_not_a_verifiable_clock():
+    class UnusableTZ(tzinfo):
+        def utcoffset(self, _value):
+            return timedelta(days=1)
+
+    invalid = BASE.replace(tzinfo=UnusableTZ())
+    assert _check(invalid, legacy=(), native=()) == WindowCheck("hold", "current_complete_drain_required")
+
+
+def test_representable_policy_near_datetime_max_holds_without_a_finite_bound():
+    at = datetime.max.replace(tzinfo=timezone.utc)
+    legacy = (replace(LEGACY, created_at=at - timedelta(minutes=1), executed_at=at),)
+    assert _check(at, legacy=legacy, native=()) == WindowCheck("hold", "window_unrepresentable")

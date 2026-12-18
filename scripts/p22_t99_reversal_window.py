@@ -69,7 +69,10 @@ class WindowCheck:
 
 
 def _utc(value):
-    return isinstance(value, datetime) and value.utcoffset() == timedelta(0)
+    try:
+        return isinstance(value, datetime) and value.utcoffset() == timedelta(0)
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def _positive(value):
@@ -77,11 +80,14 @@ def _positive(value):
 
 
 def _valid_policy(policy):
+    # NativeEffectRehearsal admits rates 0..1 and cooldowns 0..86400.
+    # Zero is an indefinite rate denial, not an expiring window.
     return (
         isinstance(policy, GuardPolicy)
-        and _positive(policy.rate_per_hour)
+        and type(policy.rate_per_hour) is int
+        and policy.rate_per_hour == 1
         and type(policy.cooldown_seconds) is int
-        and policy.cooldown_seconds >= 0
+        and 0 <= policy.cooldown_seconds <= 86400
     )
 
 
@@ -169,7 +175,7 @@ def check_windows(expected: Cohort, *, current_fence: str, as_of: datetime, obse
         rate_anchor = max(rate_anchor or row.started_at, row.started_at)
         cooldown_anchor = max(cooldown_anchor or row.settled_at, row.settled_at)
 
-    # Wait for every counted timestamp to expire, even with spare capacity.
+    # Wait for every counted timestamp to expire; this does not restore capacity.
     # We do not know which ledgers contain the same effect and never sum them.
     try:
         rate = rate_anchor + _HOUR if rate_anchor is not None else None

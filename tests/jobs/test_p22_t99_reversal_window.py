@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -161,3 +162,53 @@ def test_representable_policy_near_datetime_max_holds_without_a_finite_bound():
     at = datetime.max.replace(tzinfo=timezone.utc)
     legacy = (replace(LEGACY, created_at=at - timedelta(minutes=1), executed_at=at),)
     assert _check(at, legacy=legacy, native=()) == WindowCheck("hold", "window_unrepresentable")
+
+
+def test_london_spring_forward_cannot_shorten_native_cooldown():
+    start = datetime(2026, 3, 29, 0, 30, tzinfo=timezone.utc)
+    local_settlement = start.astimezone(ZoneInfo("Europe/London"))
+    assert local_settlement.utcoffset() == timedelta(0)
+    checked = start + timedelta(minutes=75)
+    policy = GuardPolicy(1, 7200)
+    scope = replace(COHORT, policy=policy)
+    row = replace(NATIVE, reserved_at=start, started_at=start, settled_at=local_settlement)
+    window = _observe(checked, cohort=scope, legacy_policy=policy, native_policy=policy, legacy=(), native=(row,))
+    assert check_windows(scope, current_fence=FENCE, as_of=checked, observed=window) == WindowCheck(
+        "hold", "native_outcome_unverified"
+    )
+
+    normalized = replace(window, native=(replace(row, settled_at=start),))
+    cooldown_end = start + timedelta(hours=2)
+    assert check_windows(scope, current_fence=FENCE, as_of=checked, observed=normalized) == WindowCheck(
+        "wait", None, start + timedelta(hours=1), cooldown_end
+    )
+    assert check_windows(
+        scope, current_fence=FENCE, as_of=cooldown_end, observed=replace(normalized, as_of=cooldown_end)
+    ) == WindowCheck("windows_elapsed", None, start + timedelta(hours=1), cooldown_end)
+
+
+@pytest.mark.parametrize(
+    ("side", "field", "reason"),
+    [
+        ("legacy", "created_at", "legacy_outcome_unverified"),
+        ("legacy", "executed_at", "legacy_outcome_unverified"),
+        ("native", "reserved_at", "native_outcome_unverified"),
+        ("native", "started_at", "native_outcome_unverified"),
+        ("native", "settled_at", "native_outcome_unverified"),
+    ],
+)
+def test_all_ledger_timestamps_require_canonical_utc(side, field, reason):
+    row = LEGACY if side == "legacy" else NATIVE
+    alternate_utc = getattr(row, field).astimezone(ZoneInfo("Etc/UTC"))
+    assert _check(SETTLED, **{side: (replace(row, **{field: alternate_utc}),)}) == WindowCheck("hold", reason)
+
+
+def test_both_as_of_clocks_refuse_noncanonical_zero_offset():
+    alternate_utc = SETTLED.astimezone(ZoneInfo("Etc/UTC"))
+    noncanonical_observation = replace(_observe(SETTLED), as_of=alternate_utc)
+    assert check_windows(COHORT, current_fence=FENCE, as_of=SETTLED, observed=noncanonical_observation) == WindowCheck(
+        "hold", "current_complete_drain_required"
+    )
+    assert check_windows(COHORT, current_fence=FENCE, as_of=alternate_utc, observed=_observe(SETTLED)) == WindowCheck(
+        "hold", "current_complete_drain_required"
+    )

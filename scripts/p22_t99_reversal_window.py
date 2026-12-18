@@ -1,7 +1,7 @@
 """Detached T99 reversal-window rehearsal. No IO, live adapter, or handback authority."""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 _HOUR = timedelta(hours=1)
@@ -69,10 +69,9 @@ class WindowCheck:
 
 
 def _utc(value):
-    try:
-        return isinstance(value, datetime) and value.utcoffset() == timedelta(0)
-    except (OverflowError, TypeError, ValueError):
-        return False
+    # A zone at zero offset now can change offset before the deadline.
+    # Normalize in the trusted evidence producer, never here.
+    return type(value) is datetime and value.tzinfo is timezone.utc
 
 
 def _positive(value):
@@ -108,7 +107,8 @@ def check_windows(expected: Cohort, *, current_fence: str, as_of: datetime, obse
     """Report window expiry at one current, already verified synthetic observation.
 
     The caller supplies independent pinned scope/policy and a verified fence and
-    inventory. This is not an attestation producer, parser, authorization check,
+    inventory. Supply only canonical datetime.timezone.utc timestamps. This is
+    not an attestation producer, parser, authorization check,
     or counter importer. No persisted caller may consume a cached result.
     """
     if (

@@ -1,0 +1,120 @@
+"""Offline synthetic reversal inventory: exact windows, no authorization or IO."""
+
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from scripts.p22_t99_reversal_window import (
+    Cohort,
+    DrainObservation,
+    GuardPolicy,
+    LegacyEffect,
+    NativeEffect,
+    WindowCheck,
+    check_windows,
+)
+
+__source_only__ = True
+
+BASE = datetime(2026, 12, 18, 10, 55, tzinfo=timezone.utc)
+START = BASE + timedelta(minutes=59)
+SETTLED = START + timedelta(minutes=4)
+POLICY = GuardPolicy(2, 3600)  # A single accounted effect leaves spare capacity.
+COHORT = Cohort(7, 20, 20, 3, "a" * 64, POLICY)
+FENCE = "b" * 64
+LEGACY = LegacyEffect(7, 20, 99, "EXECUTED", BASE, START)
+NATIVE = NativeEffect(7, 20, 3, 99, "settled", BASE, START, SETTLED, True)
+
+
+def _observe(at, **changes):
+    return replace(
+        DrainObservation(COHORT, FENCE, at, True, True, True, POLICY, POLICY, (LEGACY,), (NATIVE,)),
+        **changes,
+    )
+
+
+def _check(at, **changes):
+    return check_windows(COHORT, current_fence=FENCE, as_of=at, observed=_observe(at, **changes))
+
+
+def test_late_start_and_settlement_wait_out_both_windows_despite_spare_capacity():
+    rate_boundary = START + timedelta(hours=1)
+    cooldown_boundary = SETTLED + timedelta(hours=1)
+    waiting = WindowCheck("wait", None, rate_boundary, cooldown_boundary)
+    assert _check(BASE + timedelta(minutes=65)) == waiting
+    assert _check(rate_boundary + timedelta(seconds=1)) == waiting
+    assert _check(cooldown_boundary) == replace(waiting, outcome="windows_elapsed")
+
+
+def test_rate_cutoff_is_inclusive_and_cooldown_cutoff_is_exclusive():
+    scope = replace(COHORT, policy=GuardPolicy(1, 0))
+    end = START + timedelta(hours=1)
+    snapshot = _observe(end, cohort=scope, legacy_policy=scope.policy, native_policy=scope.policy)
+    assert check_windows(scope, current_fence=FENCE, as_of=end, observed=snapshot) == WindowCheck(
+        "wait", None, end, None
+    )
+    after = end + timedelta(microseconds=1)
+    assert check_windows(
+        scope, current_fence=FENCE, as_of=after, observed=replace(snapshot, as_of=after)
+    ) == WindowCheck("windows_elapsed", None, end, None)
+
+
+def test_cold_complete_drain_and_legacy_only_control():
+    assert _check(BASE, legacy=(), native=()) == WindowCheck("windows_elapsed")
+    end = START + timedelta(hours=1)
+    assert _check(end, native=()) == WindowCheck("windows_elapsed", None, BASE + timedelta(hours=1), end)
+
+
+@pytest.mark.parametrize(
+    ("side", "values", "reason"),
+    [
+        ("native", (replace(NATIVE, state="started", settled_at=None),), "native_outcome_unverified"),
+        ("native", (replace(NATIVE, state="reserved", started_at=None, settled_at=None),), "native_outcome_unverified"),
+        ("native", (replace(NATIVE, exact_receipt_verified=False),), "native_outcome_unverified"),
+        ("native", (replace(NATIVE, revision=2),), "native_scope_unverified"),
+        ("native", (replace(NATIVE, tenant_id=8),), "native_scope_unverified"),
+        ("native", (NATIVE, NATIVE), "native_scope_unverified"),
+        ("native", (replace(NATIVE, settled_at=BASE),), "native_clock_unverified"),
+        ("legacy", (replace(LEGACY, status="UNKNOWN", executed_at=None),), "legacy_outcome_unverified"),
+        ("legacy", (replace(LEGACY, status="APPROVED", executed_at=None),), "legacy_outcome_unverified"),
+        ("legacy", (replace(LEGACY, task_id=21),), "legacy_scope_unverified"),
+        ("legacy", (replace(LEGACY, executed_at=START.replace(tzinfo=None)),), "legacy_outcome_unverified"),
+        ("legacy", (replace(LEGACY, executed_at=BASE - timedelta(seconds=1)),), "legacy_clock_unverified"),
+    ],
+)
+def test_aged_unknown_or_out_of_scope_evidence_has_no_expiry(side, values, reason):
+    far_later = BASE + timedelta(days=30)
+    assert _check(far_later, **{side: values}) == WindowCheck("hold", reason)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"writers_drained": False},
+        {"writers_drained": 1},
+        {"checkpoint_settled": False},
+        {"inventory_complete": False},
+        {"as_of": BASE},
+        {"fence": "c" * 64},
+    ],
+)
+def test_empty_inventory_does_not_hide_incomplete_or_stale_drain(changes):
+    assert _check(BASE + timedelta(hours=5), legacy=(), native=(), **changes) == WindowCheck(
+        "hold", "current_complete_drain_required"
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"cohort": replace(COHORT, revision=4)},
+        {"cohort": replace(COHORT, legacy_definition_digest="c" * 64)},
+        {"legacy_policy": replace(POLICY, rate_per_hour=3)},
+        {"native_policy": replace(POLICY, cooldown_seconds=30)},
+    ],
+)
+def test_stale_definition_or_guard_drift_cannot_use_empty_windows(changes):
+    assert _check(BASE + timedelta(hours=5), legacy=(), native=(), **changes) == WindowCheck(
+        "hold", "scope_or_policy_unverified"
+    )

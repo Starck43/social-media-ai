@@ -354,6 +354,7 @@
             });
             if (!dialog.shellHandingOff) restoreFocus(dialog, dialog.shellReturnFocus || dialog.shellLauncher);
             dialog.shellHandingOff = false;
+            dialog.shellReturnFocus = null;
         };
         // The open attribute is authoritative even if a reused native dialog's
         // queued close event has not arrived. Both paths perform cleanup once.
@@ -386,7 +387,7 @@
             if (!dialog || dialog.open) return;
             const previous = launcher?.closest('dialog[open][data-dialog-handoff]');
             dialog.shellLauncher = launcher || document.activeElement;
-            dialog.shellReturnFocus = previous?.shellLauncher || dialog.shellLauncher;
+            dialog.shellReturnFocus = previous?.shellReturnFocus || previous?.shellLauncher;
             if (previous && previous !== dialog) {
                 previous.shellHandingOff = true;
                 previous.close();

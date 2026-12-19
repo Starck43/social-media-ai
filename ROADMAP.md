@@ -64,6 +64,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
+* [P22-T120](docs/audit/p22/p22-t120.md) — Check worker failure after single admission of run #33 (job #53300, `unexpected_error`). Reconcile the unknown outcome and any effects before considering a retry.
+
 * [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors after P22-T105, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 
 * [P22-T117](docs/audit/p22/p22-t117.md) — Wire quota alerts when a producer is available.

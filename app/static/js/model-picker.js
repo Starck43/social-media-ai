@@ -1,6 +1,7 @@
 (() => {
     const selector = '[data-chat-model-picker]';
-    const NARROW_BREAKPOINT = 460;
+    // Leave room for both columns and the popover's horizontal padding and borders.
+    const NARROW_BREAKPOINT = 478;
     const AIM_DELAY_MS = 220;
     const AIM_HISTORY_MS = 350;
     const AIM_MARGIN_PX = 24;
@@ -30,10 +31,12 @@
         state.pendingId = null;
     }
 
+    function layoutHost(picker) {
+        return picker.closest('.chat-composer-bar, .chat-composer, .chat-page') || picker.parentElement;
+    }
+
     function isNarrow(picker) {
-        const host = picker.closest('.chat-composer-bar, .chat-composer, .chat-page') || picker.parentElement;
-        const width = host?.getBoundingClientRect().width || window.innerWidth;
-        return width <= NARROW_BREAKPOINT;
+        return (layoutHost(picker)?.clientWidth || window.innerWidth) <= NARROW_BREAKPOINT;
     }
 
     function shouldUseStepped(picker) {
@@ -46,12 +49,22 @@
         if (shouldUseStepped(picker)) {
             picker.dataset.pickerLayout = 'stepped';
             if (resetStep || !picker.dataset.step) {
-                picker.dataset.step = 'list';
+                const detail = picker.querySelector('[data-chat-model-detail]');
+                picker.dataset.step = !resetStep && detail.contains(document.activeElement) ? 'detail' : 'list';
             }
         } else {
+            const backFocused = document.activeElement === picker.querySelector('[data-chat-model-back]');
             picker.dataset.pickerLayout = 'split';
             delete picker.dataset.step;
+            if (backFocused) focusList(picker);
         }
+    }
+
+    function focusList(picker) {
+        const activeId = picker.dataset.activePreview ?? picker.dataset.preview ?? '';
+        const target = rows(picker).find(el => el.dataset.id === activeId && !el.parentElement.hidden)
+            || picker.querySelector('input[type=search]');
+        target?.focus();
     }
 
     function setStep(picker, step, { focus = true } = {}) {
@@ -64,10 +77,7 @@
                 || picker.querySelector('[data-chat-model-back]');
             target?.focus();
         } else {
-            const activeId = picker.dataset.activePreview ?? picker.dataset.preview ?? '';
-            const row = rows(picker).find(el => el.dataset.id === activeId && !el.parentElement.hidden)
-                || picker.querySelector('input[type=search]');
-            row?.focus();
+            focusList(picker);
         }
     }
 
@@ -185,11 +195,14 @@
         if (!picker.matches(selector)) return;
         clearAimTimer(picker);
         stateOf(picker).history.length = 0;
+        const host = hasDetail(picker) ? layoutHost(picker) : null;
         if (!picker.open) {
             if (picker.dataset.pickerLayout === 'stepped') picker.dataset.step = 'list';
+            if (host && !openPickers(host).length) layoutObserver?.unobserve(host);
             return;
         }
         syncLayout(picker, { resetStep: true });
+        if (host) layoutObserver?.observe(host);
         const search = picker.querySelector('input[type=search]');
         if (search) search.value = '';
         filter(picker, '');
@@ -331,11 +344,19 @@
         picker.querySelector('summary').focus();
     });
 
-    window.addEventListener('resize', () => {
-        for (const open of document.querySelectorAll(selector + '[open]')) {
-            syncLayout(open);
+    const openPickers = (host = document) => [...host.querySelectorAll(selector + '[open]')].filter(hasDetail);
+    const syncOpenLayouts = () => openPickers().forEach(picker => syncLayout(picker));
+
+    // Observe the containing block, not the popover whose width changes with its layout.
+    const layoutObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(entries => {
+        for (const { target } of entries) {
+            const open = target.isConnected ? openPickers(target) : [];
+            if (!open.length) layoutObserver.unobserve(target);
+            for (const picker of open) syncLayout(picker);
         }
-    }, { passive: true });
+    }) : null;
+    if (!layoutObserver) window.addEventListener('resize', syncOpenLayouts, { passive: true });
+    coarseMedia.addEventListener?.('change', syncOpenLayouts);
 
     const initPickers = () => {
         for (const picker of document.querySelectorAll(selector)) {

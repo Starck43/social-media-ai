@@ -52,7 +52,6 @@
     cursor: default;
 }
 .chat-model-popover {
-    container-type: inline-size;
     position: absolute;
     z-index: 40;
     bottom: calc(100% + 8px);
@@ -324,9 +323,11 @@
 .chat-model-picker[data-picker-layout="stepped"] .chat-model-option-chevron {
     display: inline-flex;
 }
-.chat-model-picker[data-picker-layout="stepped"] .chat-model-option,
-.chat-model-picker[data-picker-layout="stepped"] .chat-effort button {
-    min-height: 44px;
+.chat-model-picker[data-picker-layout="stepped"] {
+    --model-picker-row-min-height: 44px;
+}
+.chat-model-picker :is(.chat-model-option, .chat-effort button) {
+    min-height: var(--model-picker-row-min-height, auto);
 }
 .chat-model-picker[data-picker-layout="stepped"]:not([data-step="detail"]) .chat-model-detail {
     display: none;
@@ -345,44 +346,5 @@
     align-items: center;
 }
 @media (hover: none), (pointer: coarse) {
-    .chat-model-picker:not([data-picker-layout="split"]) .chat-model-popover {
-        width: min(380px, 100%);
-    }
-    .chat-model-picker:not([data-picker-layout="split"]) .chat-model-picker-body:has(.chat-model-detail) {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: minmax(0, 1fr);
-        height: auto;
-    }
-    .chat-model-picker:not([data-picker-layout="split"]) .chat-model-option-chevron {
-        display: inline-flex;
-    }
-    .chat-model-picker:not([data-picker-layout="split"]) .chat-model-option,
-    .chat-model-picker:not([data-picker-layout="split"]) .chat-effort button {
-        min-height: 44px;
-    }
-    .chat-model-picker:not([data-picker-layout="split"]):not([data-step="detail"]) .chat-model-detail {
-        display: none;
-    }
-}
-@container (max-width: 460px) {
-    .chat-model-picker-body:has(.chat-model-detail) {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: minmax(0, 1fr);
-        height: auto;
-    }
-    .chat-model-option-chevron {
-        display: inline-flex;
-    }
-    .chat-model-option,
-    .chat-effort button {
-        min-height: 44px;
-    }
-    .chat-model-picker:not([data-step="detail"]) .chat-model-detail {
-        display: none;
-    }
-    .chat-model-detail {
-        border-left: none;
-        border-top: none;
-        padding: 4px 6px 6px;
-    }
+    .chat-model-picker { --model-picker-row-min-height: 44px; }
 }

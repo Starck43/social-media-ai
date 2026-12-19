@@ -214,3 +214,75 @@ async def test_native_receipt_is_exact_and_history_rechecks_membership(sink, wor
             "code": "work_task_denied",
         }
     assert await _stored_effects(tenant_id) == records
+
+
+async def test_mapped_legacy_job_and_action_keep_opaque_identity_on_replay(workspace):
+    from datetime import datetime, timezone
+
+    from app.models import AgentTask, BotAction
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE, compatibility_writer, resolve_legacy_task
+
+    tenant = workspace.tenants[0].id
+    now = datetime.now(timezone.utc)
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Explicit synthetic owner"))
+    async with async_session_maker() as session, session.begin():
+        old = AgentTask(
+            tenant_id=tenant,
+            name="Legacy history",
+            cron_expr="0 9 * * *",
+            job_type="analyze",
+            is_active=False,
+            dry_run=True,
+        )
+        session.add(old)
+        await session.flush()
+        job = Job(
+            tenant_id=tenant,
+            agent_task_id=old.id,
+            job_type=old.job_type,
+            status="done",
+            run_at=now,
+            finished_at=now,
+            initiated_by_user_id=workspace.user.id,
+        )
+        session.add(job)
+        await session.flush()
+
+    proposal = dict(
+        idempotency_key="one-history-intent",
+        capability="synthetic.history",
+        target_ref="opaque",
+        payload={},
+        origin="task",
+        agent_task_id=old.id,
+    )
+    with workspace.scope():
+        action, created = await BotAction.objects.propose(**proposal)
+        assert created and action.dry_run
+
+    ref = dict(tenant_id=tenant, namespace=AGENT_NAMESPACE, legacy_id=old.id)
+    async with async_session_maker() as session, session.begin():
+        assert await resolve_legacy_task(session, **ref) is None
+        # An initiator in a historical Job does not prove ownership.
+        schedule = await session.get(AgentTask, old.id)
+        assert await compatibility_writer.agent(session, schedule, owner_user_id=None) is None
+        assert await resolve_legacy_task(session, **ref) is None
+        # This fixture separately establishes the owner and an explicit target.
+        mapped = await compatibility_writer.agent(
+            session, schedule, owner_user_id=workspace.user.id, attach_to_task_id=task.id
+        )
+        assert mapped.id == task.id
+    with workspace.scope():
+        replay, created = await BotAction.objects.propose(**proposal)
+        assert not created and replay.id == action.id and replay.payload_hash == action.payload_hash
+    with workspace.scope(1), pytest.raises(PermissionError, match="outside origin workspace"):
+        await BotAction.objects.propose(**proposal)
+    async with async_session_maker() as session:
+        assert (await resolve_legacy_task(session, **ref)).id == task.id
+        assert await resolve_legacy_task(session, **{**ref, "tenant_id": workspace.tenants[1].id}) is None
+        retained = await session.get(Job, job.id)
+        assert retained.agent_task_id == replay.agent_task_id == replay.origin_snapshot["agent_task_id"] == old.id
+        assert retained.task_run_id is None and retained.initiated_by_user_id == workspace.user.id
+        assert not await session.scalar(select(TaskRun.id).filter_by(tenant_id=tenant, task_id=task.id))
+        assert not await session.scalar(select(TaskEffectReceipt.id).filter_by(tenant_id=tenant, task_id=task.id))

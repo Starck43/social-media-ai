@@ -399,3 +399,34 @@ async def test_unverified_postfilter_cannot_act(workspace, vk_sources, simulator
     simulator.assert_not_called()
     with workspace.scope():
         assert "effect_decision" not in (await run_history(task.id))[0]
+
+
+async def test_same_target_with_changed_sentiment_cannot_advance_reservation(workspace, vk_sources, simulator):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    condition = {"kind": "SENTIMENT_THRESHOLD", "threshold": 0.5, "direction": "below"}
+    with synthetic_effect_sink(simulator):
+        _, _, run = await _admit(workspace, source, filter_config={"condition": condition})
+    job = await JobManager.claim_job(run.job_id)
+    claim = JobClaim.capture(job)
+    async with async_session_maker() as s:
+        items = [
+            dict(id=i, text=body)
+            for i, body in (
+                await s.execute(
+                    select(CollectedItem.id, CollectedItem.text)
+                    .filter_by(tenant_id=tenant, source_id=source)
+                    .order_by(CollectedItem.id)
+                )
+            ).all()
+        ]
+    batch = effect_identity(tenant, run.run_id, source, items)
+    with tenant_scope(tenant):
+        with synthetic_effect_sink(simulator, analysis=SyntheticAnalysis(batch, scores=(0.1, 0.9))):
+            key = await reserve_effect(claim)
+        for changed in ((0.2, 0.9), (0.6, 0.9)):
+            with synthetic_effect_sink(simulator, analysis=SyntheticAnalysis(batch, scores=changed)):
+                with pytest.raises(ExecutionPlanError, match="task_step_outcome_requires_review"):
+                    await _advance(claim, key, position=0)
+    (effect,) = await _effects(workspace)
+    assert effect.effect_key == key and effect.state == "reserved"
+    simulator.assert_not_called()

@@ -110,9 +110,11 @@ def browser():
         yield browser
 
 
-def test_desktop_diagonal_hover_submits_effort(browser):
+@pytest.mark.parametrize("composer_width", [500, 620])
+def test_desktop_diagonal_hover_submits_effort(browser, composer_width):
     page = browser.new_page(viewport={"width": 1280, "height": 900})
     page.set_content(_render_picker_page())
+    page.locator(".chat-composer-bar").evaluate("(bar, width) => bar.style.width = width + 'px'", composer_width)
     page.locator(".chat-model-trigger").click()
     page.locator('[data-chat-model-option][data-id="10"]').hover()
     high = page.locator('[data-detail="10"] button[value="10:high"]')
@@ -167,7 +169,9 @@ def test_chat_picker_follows_composer_width_without_window_resize(browser):
     row.focus()
     row.press("ArrowRight")
     expect(detail).to_be_visible()
-    detail.locator('button[value="10:none"]').press("Escape")
+    detail.locator('button[value="10:max"]').press("Enter")
+    assert page.evaluate("window.__submitted.at(-1).model_id") == "10:max"
+    detail.locator('button[value="10:max"]').press("Escape")
     expect(row).to_be_focused()
     expect(detail).to_be_hidden()
     row.press("Escape")

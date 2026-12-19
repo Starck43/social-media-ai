@@ -311,6 +311,11 @@
     transform: rotate(90deg);
     color: var(--color-text-secondary);
 }
+/* Keep option rows in place when a hover preview changes the detail height. */
+.chat-model-picker[data-picker-layout="split"] .chat-model-picker-body {
+    height: min(55vh, 360px);
+}
+
 /* Sequential two-step picker on touch screens and narrow containers */
 .chat-model-picker[data-picker-layout="stepped"] .chat-model-popover {
     width: min(380px, 100%);

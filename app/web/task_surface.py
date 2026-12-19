@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import PositiveInt
 
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -1298,7 +1299,7 @@ async def task_hub_discovery(
 async def task_discovery_sandbox(
     request: Request,
     platform: Literal["vk", "telegram"] = Query("vk"),
-    source_id: int | None = Query(None, gt=0),
+    source_id: PositiveInt | Literal[""] | None = Query(None),
     queries: str = Query("", max_length=10050),
     queries_match: Literal["any", "all"] = Query("any"),
     city: str = Query("", max_length=120),
@@ -1312,6 +1313,9 @@ async def task_discovery_sandbox(
 
     if not _can(request, "plannertask") or not has_permission(get_current_user(), "source", ActionType.VIEW):
         raise HTTPException(403, "forbidden")
+    # Native GET forms submit the enabled “Auto” option as source_id=.
+    # Only this exact blank means no selection; explicit IDs stay positive integers.
+    source_id = None if source_id == "" else source_id
     active_platform = platform if isinstance(platform, str) and platform in {"vk", "telegram"} else "vk"
     clean_city = "" if active_platform == "telegram" else city.strip()
     effective_city_id = None if active_platform == "telegram" else city_id

@@ -4,7 +4,7 @@ import base64
 import json
 import os
 import shutil
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -21,6 +21,7 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
 async def test_seeded_browser_telegram_catalog_and_search(connector_data, monkeypatch):
+    from playwright.async_api import TimeoutError as BrowserTimeout
     from playwright.async_api import async_playwright
 
     with connector_actor(connector_data) as actor:
@@ -46,6 +47,7 @@ async def test_seeded_browser_telegram_catalog_and_search(connector_data, monkey
 
     monkeypatch.setattr(population, "population_client", client_for)
     root = "https://testserver"
+    sandbox_path = "/web/tasks/discovery/sandbox"
     app = create_application()
     async with async_playwright() as driver, AsyncClient(transport=ASGITransport(app=app), base_url=root) as web:
         chromium = await driver.chromium.launch(
@@ -82,20 +84,48 @@ async def test_seeded_browser_telegram_catalog_and_search(connector_data, monkey
                         )
 
                     await page.route("**/*", route_local)
-                    response = await page.goto(root + "/web/tasks/discovery/sandbox?platform=telegram&embedded=1")
+                    response = await page.goto(root + sandbox_path + "?platform=telegram&embedded=1")
                     assert response.status == 200
                     form = page.locator("[data-sandbox-form]")
                     assert await form.count() == 1 and await form.locator('[name="city"]').is_disabled()
                     await form.locator('[name="queries"]').fill("synthetic")
                     await form.locator('[name="kinds"][value="community"]').check()
                     await form.locator('[name="kinds"][value="person"]').uncheck()
-                    await form.locator("[data-sandbox-run]").click()
+
+                    def is_submission(candidate):
+                        parts = urlsplit(candidate.url)
+                        return (
+                            parts.netloc == "testserver"
+                            and parts.path == sandbox_path
+                            and candidate.request.method == "GET"
+                            and parse_qs(parts.query).get("run") == ["1"]
+                        )
+
+                    try:
+                        async with page.expect_response(is_submission, timeout=8_000) as submitted:
+                            await form.locator("[data-sandbox-run]").click()
+                        search_response = await submitted.value
+                    except BrowserTimeout:
+                        pytest.fail(f"Native Telegram GET submission did not complete: member={member}")
+                    fields = parse_qs(urlsplit(search_response.url).query, keep_blank_values=True)
+                    assert fields["source_id"] == [""]
+                    assert fields["platform"] == ["telegram"] and fields["kinds"] == ["community"]
+                    assert fields["queries"] == ["synthetic"] and "city" not in fields
+                    assert (
+                        search_response.status == 200
+                    ), f"Sandbox GET {sandbox_path} with Auto source returned {search_response.status}: member={member}"
+                    await page.wait_for_load_state("domcontentloaded")
+                    marker = page.locator("[data-sandbox-refusal]")
                     if member == 0:
-                        await page.locator("[data-sandbox-results]").get_by_text("Synthetic public channel").wait_for()
+                        result = page.locator("[data-sandbox-results]").get_by_text(
+                            "Synthetic public channel", exact=True
+                        )
+                        assert await result.count() == 1, (
+                            f"Own grant search returned no candidate: provider_reads={len(calls)}, "
+                            f"refused={await marker.count()}"
+                        )
                     else:
-                        await page.locator("[data-sandbox-refusal]").get_by_text(
-                            "population_auth_required", exact=True
-                        ).wait_for()
+                        assert await marker.get_by_text("population_auth_required", exact=True).count() == 1
                         assert await page.locator("[data-sandbox-results]").count() == 0
                 finally:
                     await context.close()

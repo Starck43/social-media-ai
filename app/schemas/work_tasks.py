@@ -209,12 +209,14 @@ class PlanDraft(BusinessSchema):
 
 class PlanPublication(PlanDraft):
     expected_version: StrictInt = Field(gt=0)
+    launch_request_key: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PublishedPlan(BusinessSchema):
     task_id: StrictInt = Field(gt=0)
     revision: StrictInt = Field(gt=0)
     task_version: StrictInt = Field(gt=0)
+    run: RunReceipt | None = None
 
 
 class EditorDraft(BusinessSchema):

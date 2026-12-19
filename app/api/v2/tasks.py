@@ -270,13 +270,42 @@ async def preview_plan(request: PlanDraft, task_id: int = Path(gt=0)):
 @router.post(
     "/{task_id}/plan/publish",
     response_model=PublishedPlan,
+    response_model_exclude_none=True,
     dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
 )
 async def publish_plan(request: PlanPublication, task_id: int = Path(gt=0)):
-    return await invoke(
-        execution_plan_service.publish(
-            task_id, request.expected_version, json.dumps(request.plan), require_runnable=True
+    raw = json.dumps(request.plan)
+    if request.launch_request_key is None:
+        published = await invoke(
+            execution_plan_service.publish(task_id, request.expected_version, raw, require_runnable=True)
         )
+        return PublishedPlan(
+            task_id=published.task_id,
+            revision=published.revision,
+            task_version=published.task_version,
+        )
+    publication = await _admission(
+        task_run_service.publish_and_admit_manual(
+            task_id,
+            expected_version=request.expected_version,
+            raw_json=raw,
+            request_key=request.launch_request_key,
+        )
+    )
+    run = publication.run
+    return PublishedPlan(
+        task_id=publication.task_id,
+        revision=publication.revision,
+        task_version=publication.task_version,
+        run=RunReceipt(
+            run_id=run.run_id,
+            task_id=run.task_id,
+            revision=run.revision,
+            job_id=run.job_id,
+            status=run.status,
+            result=run.result,
+            replayed=run.replayed,
+        ),
     )
 
 

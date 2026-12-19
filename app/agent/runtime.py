@@ -303,6 +303,8 @@ _WORK_TASK_ERRORS_BY_MESSAGE = {
 
 def _work_task_done_line(name: str, result: dict) -> str:
     receipt = _WORK_TASK_RECEIPTS.get(name, "действие по задаче выполнено")
+    if name == "work_task_publish" and isinstance(result.get("run"), dict):
+        receipt = "план выполнения сохранён, запуск запрошен"
     title = result.get("title")
     if name in {"work_task_create", "work_task_edit"} and isinstance(title, str) and title.strip():
         return f"Готово · {receipt}: «{title.strip()}»"
@@ -506,6 +508,15 @@ def _human_work_task_edit(args: dict) -> str:
     return f"обновить задачу №{args.get('task_id')} ({detail})"
 
 
+def _human_work_task_publish(args: dict) -> str:
+    action = f"сохранить план выполнения задачи №{args.get('task_id')}"
+    if isinstance(args.get("plan"), dict) and args["plan"].get("pay_with_own_account") is True:
+        action += " с оплатой со своего аккаунта"
+    if args.get("launch_request_key") is not None:
+        action += f" и сразу запустить задачу №{args.get('task_id')}"
+    return action
+
+
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
     from app.services.collection.source_delete_review import review_message
@@ -514,14 +525,7 @@ def _human_confirmation(name: str, args: dict) -> str:
         "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
         "work_task_edit": lambda a: _human_work_task_edit(a),
         "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
-        "work_task_publish": lambda a: (
-            f"сохранить план выполнения задачи №{a.get('task_id')}"
-            + (
-                " с оплатой со своего аккаунта"
-                if isinstance(a.get("plan"), dict) and a["plan"].get("pay_with_own_account") is True
-                else ""
-            )
-        ),
+        "work_task_publish": _human_work_task_publish,
         "work_task_schedule": lambda a: (
             f"{'включить' if a.get('enabled') is True else 'отключить'} расписание задачи №{a.get('task_id')} "
             f"для версии плана №{a.get('revision')}"

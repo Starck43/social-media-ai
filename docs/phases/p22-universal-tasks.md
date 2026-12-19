@@ -167,3 +167,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 124. [P22-T124 — Responsive shared model picker](../audit/p22/p22-t124.md). **DONE** (2026-12-20; accepted `87ae4433`, integrated `21275140`, [#719](https://github.com/Starck43/social-media-ai/pull/719)).
 125. [P22-T125](../audit/p22/p22-t125.md) — DONE 2026-12-20. Canonical task numbers and private draft setup link. Accepted `8df0497e`, integrated `697b5586`.
+126. [P22-T126 — Empty-section service panel audit fixes](../tasks/p22-t126.md).

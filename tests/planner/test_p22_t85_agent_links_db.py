@@ -146,7 +146,11 @@ async def test_mutations_and_results_stay_in_the_reviewed_namespace(workspace):
                 assert (await client.get(old + "/result")).status_code == 403
                 assert (await client.delete(old)).status_code == 403
             assert not (await AgentTask.objects.get(id=schedule.id)).is_active
-            assert (await client.patch(old + "/pause?resume=true")).status_code == 200
+            stale = await client.patch(old + "/pause?resume=true")
+            assert stale.status_code == 409 and stale.json()["detail"]["code"] == "legacy_write_retired"
+            assert not (await AgentTask.objects.get(id=schedule.id)).is_active
+            # Retained manager behavior still matters for reversal, independent of HTTP retirement.
+            await AgentTask.objects.update_by_id(schedule.id, is_active=True)
             assert (await AgentTask.objects.get(id=schedule.id)).is_active
             projected = await work_tasks.work_task_get(mirror.id)
             refusal = await work_tasks.work_task_pause(mirror.id, projected["version"], "Legacy schedule")

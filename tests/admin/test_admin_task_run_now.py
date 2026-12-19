@@ -1,12 +1,4 @@
-"""The admin "run now" action must credit the signed-in operator, not untrusted
-input, into the manual Job admission context.
-
-`_admit_task_run` reads the trusted actor from the ambient `permission_scope`
-user and stamps `Job.initiated_by_user_id` from it. The action must run its
-dispatch inside `permission_scope(request.state.admin_user)` and fail closed
-when the operator identity is missing — never fall back to query/body/task
-payload values.
-"""
+"""Retired operator links require authentication but can never admit a job."""
 
 from types import SimpleNamespace
 
@@ -28,13 +20,6 @@ class _StubRequest:
 
 
 def _run_now_action():
-    """The executor, not the GET confirmation page.
-
-    Since S4 the action URL only renders a confirmation; the state change lives
-    in `_run_task_now`, which the CSRF-checked POST route calls. This test is
-    about the executor's own contract — the trusted operator enters the
-    admission context — so it targets that method directly.
-    """
     return AgentTaskAdmin._run_task_now
 
 
@@ -71,9 +56,7 @@ def _patch_dispatch(monkeypatch, captured):
 
 
 @pytest.mark.asyncio
-async def test_a_trusted_active_operator_reaches_the_admission_context(monkeypatch):
-    """The authenticated operator, not the query params, enters the manual Job
-    admission context (`permission_scope` -> `get_current_user`)."""
+async def test_a_trusted_active_operator_cannot_replay_an_old_action(monkeypatch):
     captured: dict = {}
     seen: dict = {}
     request = _StubRequest(admin_user=_admin_user())
@@ -82,8 +65,8 @@ async def test_a_trusted_active_operator_reaches_the_admission_context(monkeypat
 
     await _run_now_action()(AgentTaskAdmin(), request, 7)
 
-    assert captured["task_id"] == 7
-    assert captured["actor_id"] == 42
+    assert not captured
+    assert request.session["admin_message"]["type"] == "error"
     # A staff operator reads the task inside their own scope, never by bypass:
     # a guessed id from a foreign workspace would resolve to nothing.
     assert seen["bypass"] is False
@@ -98,7 +81,7 @@ async def test_the_owner_reads_the_task_across_workspaces(monkeypatch):
 
     await _run_now_action()(AgentTaskAdmin(), _StubRequest(admin_user=_admin_user(superuser=True)), 7)
 
-    assert captured["task_id"] == 7
+    assert not captured
     assert seen["bypass"] is True
 
 

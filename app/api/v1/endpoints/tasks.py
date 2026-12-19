@@ -1,4 +1,4 @@
-"""Task CRUD + run API endpoints."""
+"""Legacy task reads, previews and migration guidance. Prior writers are unmounted."""
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -23,14 +23,14 @@ from app.services.planner.legacy_migration import LegacyExecutionTransferred
 from app.types import ActionType
 
 
-def _transferred(error: LegacyExecutionTransferred, *commands: str) -> HTTPException:
+def _write_conflict(schedule_id: int, *commands: str, transferred: bool = True) -> HTTPException:
     # A schedule ID is never a card ID. Only the authorized resolver can
     # supply task_id. Clients must review the current version and intent.
     return HTTPException(
         status_code=409,
         detail={
-            "code": "execution_transferred",
-            "resolve": f"/api/v2/tasks/legacy/agent/{error.schedule_id}",
+            "code": "execution_transferred" if transferred else "legacy_write_retired",
+            "resolve": f"/api/v2/tasks/legacy/agent/{schedule_id}",
             "after_resolution": list(commands),
         },
     )
@@ -86,6 +86,82 @@ def _request_collection(request, payload: dict | None) -> dict | None:
 
 
 router = APIRouter(tags=["tasks"])
+
+
+# Legacy commands never redirect or translate a schedule ID into a card ID.
+@router.post("", include_in_schema=False)
+async def retired_create(_user=Depends(require_model_perm("agenttask", ActionType.CREATE))):
+    raise HTTPException(409, detail={"code": "legacy_write_retired", "commands": ["POST /api/v2/tasks"]})
+
+
+@router.post("/run", include_in_schema=False)
+@router.post("/run/plan", include_in_schema=False)
+async def retired_oneoff(
+    _creator=Depends(require_model_perm("agenttask", ActionType.CREATE)),
+    _operator=Depends(require_model_perm("agenttask", ActionType.UPDATE)),
+):
+    raise HTTPException(
+        409,
+        detail={
+            "code": "legacy_write_retired",
+            "commands": [
+                "POST /api/v2/tasks",
+                "POST /api/v2/tasks/{task_id}/plan/preview",
+                "POST /api/v2/tasks/{task_id}/plan/publish",
+            ],
+        },
+    )
+
+
+async def _refuse_schedule_write(task_id: int, *commands: str):
+    from sqlalchemy import select
+
+    from app.core.database import new_session
+    from app.core.tenant_context import current_tenant_id
+    from app.models.planner import LegacyTaskId
+
+    tenant = current_tenant_id()
+    if not tenant or not 0 < task_id <= 2_147_483_647:
+        raise HTTPException(404, detail="Task not found")
+    async with new_session() as db:
+        row = (
+            await db.execute(
+                select(AgentTask.id, LegacyTaskId.details)
+                .outerjoin(
+                    LegacyTaskId,
+                    (LegacyTaskId.tenant_id == AgentTask.tenant_id)
+                    & (LegacyTaskId.legacy_namespace == "agent")
+                    & (LegacyTaskId.legacy_id == AgentTask.id),
+                )
+                .where(AgentTask.id == task_id, AgentTask.tenant_id == tenant)
+            )
+        ).one_or_none()
+    if not row:
+        raise HTTPException(404, detail="Task not found")
+    transferred = (row.details or {}).get("execution_owner") == "task_trigger"
+    raise _write_conflict(task_id, *commands, transferred=transferred)
+
+
+@router.patch("/{task_id}", include_in_schema=False)
+async def retired_edit(task_id: int, _user=Depends(require_model_perm("agenttask", ActionType.UPDATE))):
+    await _refuse_schedule_write(task_id, "PATCH /api/v2/tasks/{task_id}")
+
+
+@router.patch("/{task_id}/pause", include_in_schema=False)
+async def retired_pause(task_id: int, _user=Depends(require_model_perm("agenttask", ActionType.UPDATE))):
+    await _refuse_schedule_write(task_id, "POST /api/v2/tasks/{task_id}/schedule")
+
+
+@router.delete("/{task_id}", include_in_schema=False)
+async def retired_delete(task_id: int, _user=Depends(require_model_perm("agenttask", ActionType.DELETE))):
+    await _refuse_schedule_write(
+        task_id, "POST /api/v2/tasks/{task_id}/delete/preview", "POST /api/v2/tasks/{task_id}/delete"
+    )
+
+
+@router.post("/{task_id}/run", include_in_schema=False)
+async def retired_run(task_id: int, _user=Depends(require_model_perm("agenttask", ActionType.UPDATE))):
+    await _refuse_schedule_write(task_id, "POST /api/v2/tasks/{task_id}/runs")
 
 
 @router.get("/vk-connections", response_model=dict)
@@ -163,7 +239,6 @@ async def preview_task_plan(
     )
 
 
-@router.post("/run/plan", response_model=dict)
 async def run_task_plan(
     request: TaskPlanRunRequest,
     _user=Depends(require_model_perm("agenttask", ActionType.CREATE)),
@@ -280,7 +355,6 @@ async def get_task_result(
     return await task_result(task_id, job_id=job_id, limit=limit)
 
 
-@router.post("", response_model=TaskResponse, status_code=201)
 async def create_task(
     request: TaskCreate,
     _user=Depends(require_model_perm("agenttask", ActionType.CREATE)),
@@ -437,7 +511,6 @@ async def create_task(
     return _task_response(task)
 
 
-@router.patch("/{task_id}", response_model=TaskResponse)
 async def update_task(
     task_id: int,
     request: TaskUpdate,
@@ -544,7 +617,7 @@ async def update_task(
                 elif source_ids is not None:
                     await AgentTaskManager().set_sources(task_id, source_ids, session=session)
     except LegacyExecutionTransferred as error:
-        raise _transferred(error, "PATCH /api/v2/tasks/{task_id}") from None
+        raise _write_conflict(error.schedule_id, "PATCH /api/v2/tasks/{task_id}") from None
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
     finally:
@@ -554,7 +627,6 @@ async def update_task(
     return _task_response(task)
 
 
-@router.delete("/{task_id}", status_code=204)
 async def delete_task(
     task_id: int,
     _user=Depends(require_model_perm("agenttask", ActionType.DELETE)),
@@ -567,12 +639,11 @@ async def delete_task(
     try:
         await AgentTask.objects.delete(id=task_id)
     except LegacyExecutionTransferred as error:
-        raise _transferred(
-            error, "POST /api/v2/tasks/{task_id}/delete/preview", "POST /api/v2/tasks/{task_id}/delete"
+        raise _write_conflict(
+            error.schedule_id, "POST /api/v2/tasks/{task_id}/delete/preview", "POST /api/v2/tasks/{task_id}/delete"
         ) from None
 
 
-@router.patch("/{task_id}/pause")
 async def pause_task(
     task_id: int,
     resume: bool = False,
@@ -589,12 +660,11 @@ async def pause_task(
         with tenant_scope(task.tenant_id):
             await AgentTask.objects.update_by_id(task_id, is_active=resume)
     except LegacyExecutionTransferred as error:
-        raise _transferred(error, "POST /api/v2/tasks/{task_id}/schedule") from None
+        raise _write_conflict(error.schedule_id, "POST /api/v2/tasks/{task_id}/schedule") from None
     task = await AgentTask.objects.get(id=task_id)
     return _task_response(task)
 
 
-@router.post("/{task_id}/run")
 async def run_task(
     task_id: int,
     request: TaskRunRequest = TaskRunRequest(),
@@ -618,7 +688,7 @@ async def run_task(
             supersede_unfinished=True,
         )
     except LegacyExecutionTransferred as error:
-        raise _transferred(error, "POST /api/v2/tasks/{task_id}/runs") from None
+        raise _write_conflict(error.schedule_id, "POST /api/v2/tasks/{task_id}/runs") from None
     except SourceJobBusy as busy:
         raise HTTPException(status_code=409, detail={"code": "source_busy", "job_id": busy.job.id}) from None
     except ValueError as error:
@@ -638,7 +708,6 @@ async def run_task(
     }
 
 
-@router.post("/run", response_model=dict)
 async def run_task_oneoff(
     job_type: str,
     payload: dict = {},

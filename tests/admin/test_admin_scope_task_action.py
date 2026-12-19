@@ -9,10 +9,11 @@ import pytest
 from app.admin.views import AgentTaskAdmin
 from app.core.permissions import get_current_user, operator_permission_scope, permission_scope
 from app.core.tenant_context import current_tenant_ids, is_bypass, tenant_scope
-from app.models import AgentTask, Tenant
+from app.models import AgentTask
 from app.types import ActionType
 
 pytestmark = pytest.mark.tenancy
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 
 
 @contextmanager
@@ -24,12 +25,6 @@ def _trusted_setup():
 
 def _name(prefix):
     return f"{prefix}-{secrets.token_hex(5)}"
-
-
-async def _workspace():
-    with _trusted_setup():
-        slug = _name("p9-task-action")
-        return await Tenant.objects.create(name=slug, slug=slug)
 
 
 async def _task(tenant, label):
@@ -73,8 +68,8 @@ def _unwrapped_action():
 
 
 @pytest.mark.asyncio
-async def test_staff_run_now_reads_only_active_workspace_task(monkeypatch):
-    workspace_a, workspace_b = await _workspace(), await _workspace()
+async def test_staff_run_now_reads_only_active_workspace_task(workspace, monkeypatch):
+    workspace_a, workspace_b = workspace.tenants
     task_a = await _task(workspace_a, "own-task")
     task_b = await _task(workspace_b, "foreign-task")
     actor = _Actor()
@@ -97,18 +92,13 @@ async def test_staff_run_now_reads_only_active_workspace_task(monkeypatch):
 
     with tenant_scope(workspace_a.id), permission_scope(actor, member_grants=member_grants):
         # The real AgentTask manager lookup must hide a guessed foreign ID.
-        await action(AgentTaskAdmin(), _Request(task_b.id, actor), task_b.id)
+        foreign = _Request(task_b.id, actor)
+        await action(AgentTaskAdmin(), foreign, task_b.id)
+        assert not foreign.session
         assert dispatched == []
 
-        # A task in the active workspace still dispatches under the same tenant
-        # and the authenticated actor identity.
-        await action(AgentTaskAdmin(), _Request(task_a.id, actor), task_a.id)
+        own = _Request(task_a.id, actor)
+        await action(AgentTaskAdmin(), own, task_a.id)
+        assert own.session["admin_message"]["type"] == "error"
 
-    assert dispatched == [
-        {
-            "task_id": task_a.id,
-            "actor_id": actor.id,
-            "tenant_ids": (workspace_a.id,),
-            "bypass": False,
-        }
-    ]
+    assert dispatched == []

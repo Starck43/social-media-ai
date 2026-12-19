@@ -15,9 +15,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import PlatformScopeMiddleware, current_tenant_id, is_bypass, tenant_scope
-from app.main import create_application
 from app.models import AgentTask, Job, PersonalBillingAccount, User
 from app.models.managers.tenant_manager import TenantInviteManager, TenantUserManager, tenants
+from tests.shared.legacy_task_adapters import historical_web_app
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -27,7 +27,7 @@ def _name(prefix: str) -> str:
 
 
 async def _client() -> AsyncClient:
-    app = create_application()
+    app = historical_web_app()
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
@@ -525,7 +525,7 @@ async def test_run_now_on_once_completes_task(client: AsyncClient) -> None:
         try:
             csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/tasks",
+                "/web/fixture-tasks",
                 data={
                     "name": name,
                     "job_type": "collect",

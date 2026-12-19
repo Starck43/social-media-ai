@@ -181,7 +181,7 @@ def _run_task_platform(coro):
         raise typer.Exit(EXIT_OPERATOR_REQUIRED) from None
 
 
-task_app = typer.Typer(help="Operator-only task management. Requires an authenticated active platform admin context.")
+task_app = typer.Typer(help="Operator task history and previews. Use worktasks for card changes and launches.")
 
 
 @task_app.callback()
@@ -655,7 +655,6 @@ async def _add_task(
     return task
 
 
-@task_app.command("add")
 @_json_command("task add")
 def task_add(
     name: str = typer.Argument(..., help="Unique task name"),
@@ -826,7 +825,6 @@ async def _remove_task(name: str, tenant: str | None) -> int:
     return deleted
 
 
-@task_app.command("remove")
 @_json_command("task remove")
 def task_remove(
     name: str = typer.Argument(..., help="Task name in the selected workspace"),
@@ -837,7 +835,6 @@ def task_remove(
     return {"deleted": _run_task_platform(_remove_task(name, tenant)), "name": name}
 
 
-@task_app.command("pause")
 @_json_command("task pause")
 def task_pause(
     name: str = typer.Argument(..., help="Task name in the selected workspace"),
@@ -876,7 +873,6 @@ def task_pause(
     return _run_task_platform(_run())
 
 
-@task_app.command("update")
 @_json_command("task update")
 def task_update(
     name: str = typer.Argument(..., help="Task name to update"),
@@ -1303,8 +1299,36 @@ def _make_task_run_command(job_type: str) -> Callable:
     return run
 
 
-for _jt in ("collect", "digest", "analyze", "prune", "learn", "reflect"):
-    task_app.command(name=_jt)(_json_command(f"task {_jt}")(_make_task_run_command(_jt)))
+def _retired_write(
+    ctx: typer.Context, tenant: str = typer.Option(..., "--tenant"), name: str | None = typer.Argument(None)
+):
+    """Reject obsolete commands without interpreting their payload as a member intent."""
+    from app.core.tenant_context import tenant_scope
+    from app.models import AgentTask
+
+    from .task_output import task_print
+
+    command = ctx.info_name
+
+    async def resolve():
+        tenant_id = await _require_explicit_tenant(tenant)
+        if command in {"pause", "remove", "update"} and name:
+            with tenant_scope(tenant_id):
+                row = await AgentTask.objects.filter(name=name, tenant_id=tenant_id).first()
+                return row.id if row else None
+        return None
+
+    schedule_id = _run_task_platform(resolve())
+    task_print("Legacy writes are retired. Use worktasks as a workspace member.")
+    if schedule_id is not None:
+        task_print(f"worktasks --tenant <workspace> --user <member> resolve agent {schedule_id}")
+    raise typer.Exit(EXIT_TARGET_UNRESOLVED)
+
+
+for _jt in ("add", "remove", "pause", "update", "collect", "digest", "analyze", "prune", "learn", "reflect"):
+    task_app.command(
+        name=_jt, hidden=True, context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+    )(_json_command(f"task {_jt}")(_retired_write))
 
 
 @task_app.command("digest-send")

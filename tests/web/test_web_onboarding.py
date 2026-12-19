@@ -1,7 +1,7 @@
 """Onboarding and navigation for a workspace that starts empty (docs/platform/API.md).
 
 The source step posts directly. Task setup links to the unified editor.
-The legacy schedule route retains its return-path contract for old callers.
+The legacy schedule form sends the browser to a fresh editor without saving.
 
 The navigation half pins the two invariants the old template violated: sections
 live as data (`app/web/nav.py`, not a tuple literal in the HTML), and the
@@ -332,47 +332,26 @@ async def test_wizard_creates_a_source_and_returns_to_the_wizard() -> None:
             await _drop(user, tenant_id)
 
 
-async def test_legacy_schedule_post_keeps_onboarding_return_path() -> None:
+async def test_legacy_schedule_post_opens_editor_without_creating() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "OnbTask")
-        # A unified social-analysis task needs an active scenario in the
-        # workspace (the same rule the tasks page enforces).
-        from app.models import AgentScenario
-
-        with tenant_scope(bypass=True):
-            scenario = await AgentScenario.objects.create(
-                name=_name("onb-scenario"), analysis_types=["sentiment"], is_active=True, tenant_id=tenant_id
-            )
         name = _name("wizard-task")
-        task_id = None
         try:
             token = await _csrf(client, "/onboarding")
             resp = await client.post(
                 "/tasks",
                 data={
                     "name": name,
-                    "job_type": "analyze",
-                    "scenario_id": str(scenario.id),
-                    "cron_custom": "0 9 * * *",
+                    "job_type": "collect",
+                    "cron_custom": "@once",
                     "next": "/onboarding",
-                    "start_date": "2026-09-01",
                     "_csrf": token,
                 },
             )
-            assert resp.status_code == 200
-            assert resp.url.path == "/onboarding"
-            assert "создана" in resp.text
-
+            assert resp.status_code == 200 and resp.url.path == "/web/tasks/new"
             with tenant_scope(bypass=True):
-                task = await AgentTask.objects.filter(name=name).first()
-            assert task is not None
-            task_id = task.id
+                assert await AgentTask.objects.filter(name=name).first() is None
         finally:
-            if task_id is not None:
-                with tenant_scope(bypass=True):
-                    await AgentTask.objects.delete(id=task_id)
-            with tenant_scope(bypass=True):
-                await AgentScenario.objects.delete(id=scenario.id)
             await _drop(user, tenant_id)
 
 

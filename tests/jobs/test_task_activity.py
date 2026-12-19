@@ -23,11 +23,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
-from app.main import create_application
 from app.models import AgentScenario, AgentTask, Platform, Source, User
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import SourceType
+from tests.shared.account_cleanup import purge_account
+from tests.shared.legacy_task_adapters import historical_web_app
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -37,7 +38,7 @@ def _name(prefix: str) -> str:
 
 
 async def _client() -> AsyncClient:
-    app = create_application()
+    app = historical_web_app()
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
@@ -107,8 +108,8 @@ def _past() -> datetime:
 
 async def _drop(user: User | None, tenant_id: int | None) -> None:
     if user is not None:
-        await User.objects.delete_user(user.id)
-    if tenant_id is not None:
+        await purge_account(user.id)
+    elif tenant_id is not None:
         await tenants.delete_by_id(tenant_id)
 
 
@@ -168,7 +169,7 @@ async def test_create_collect_without_start_date_is_refused(client: AsyncClient)
         try:
             csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/tasks",
+                "/web/fixture-tasks",
                 data={"name": name, "job_type": "collect", "cron_custom": "@once", "_csrf": csrf},
             )
             assert resp.status_code == 200
@@ -194,7 +195,7 @@ async def test_create_analyze_stores_dates_and_the_default_repeat_policy(client:
         try:
             csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/tasks",
+                "/web/fixture-tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
@@ -232,7 +233,7 @@ async def test_create_analyze_stores_trigger_and_action(client: AsyncClient) -> 
         try:
             csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/tasks",
+                "/web/fixture-tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
@@ -384,7 +385,7 @@ async def test_create_reflect_task_starts_active_without_sources(client: AsyncCl
         try:
             csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/tasks",
+                "/web/fixture-tasks",
                 data={
                     "name": name,
                     "job_type": "reflect",
@@ -415,7 +416,7 @@ async def test_create_analyze_task_without_sources_starts_inactive(client: Async
         try:
             csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/tasks",
+                "/web/fixture-tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
@@ -451,7 +452,7 @@ async def test_create_with_inactive_scenario_starts_inactive(client: AsyncClient
         try:
             csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/tasks",
+                "/web/fixture-tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",

@@ -20,11 +20,11 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
-from app.main import create_application
 from app.models import AgentScenario, AgentTask, Platform, Source, User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.types import SourceType
 from tests.shared.account_cleanup import purge_account  # noqa: E402
+from tests.shared.legacy_task_adapters import historical_web_app
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -47,7 +47,7 @@ def _name(prefix: str) -> str:
 
 
 async def _client() -> AsyncClient:
-    app = create_application()
+    app = historical_web_app()
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
@@ -194,7 +194,7 @@ async def test_create_stores_the_canonical_collection_block(client: AsyncClient)
         name = _name("collect")
         csrf = await _csrf(client, "/tasks")
         resp = await client.post(
-            "/tasks",
+            "/web/fixture-tasks",
             data={
                 "name": name,
                 "job_type": "analyze",

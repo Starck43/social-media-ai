@@ -382,59 +382,36 @@ async def test_sources_api_refuses_a_null_update_field() -> None:
 
 
 async def test_tasks_crud() -> None:
-    """Full CRUD cycle for tasks."""
+    """The authenticated writer is v2. Old client input never creates another schedule."""
     async with await _client() as c:
         owner, tenant_id = await _register_owner(c, "TaskOwner")
-        headers = await _auth_headers(c, owner.username)
-
-        # CREATE
-        resp = await c.post(
-            "/api/v1/tasks",
-            json={
-                "name": f"test-task-{secrets.token_hex(3)}",
-                "cron_expr": "@once",
-                "job_type": "collect",
-                "payload": {"period": "day"},
-            },
-            headers=headers,
-        )
-        assert resp.status_code == 201
-        task_id = resp.json()["id"]
-
-        # READ
-        resp = await c.get(f"/api/v1/tasks/{task_id}", headers=headers)
-        assert resp.status_code == 200
-        assert resp.json()["job_type"] == "collect"
-
-        # UPDATE
-        resp = await c.patch(
-            f"/api/v1/tasks/{task_id}",
-            json={"payload": {"period": "week"}},
-            headers=headers,
-        )
-        assert resp.status_code == 200
-        assert resp.json()["payload"]["period"] == "week"
-
-        # PAUSE
-        resp = await c.patch(f"/api/v1/tasks/{task_id}/pause", json={}, headers=headers)
-        assert resp.status_code == 200
-        assert resp.json()["is_active"] == False
-
-        # RESUME
-        resp = await c.patch(f"/api/v1/tasks/{task_id}/pause?resume=true", json={}, headers=headers)
-        assert resp.status_code == 200
-        assert resp.json()["is_active"] == True
-
-        # LIST
-        resp = await c.get("/api/v1/tasks", headers=headers)
-        assert resp.status_code == 200
-        assert len(resp.json()) >= 1
-
-        # DELETE
-        resp = await c.delete(f"/api/v1/tasks/{task_id}", headers=headers)
-        assert resp.status_code == 204
-
-        await _drop(owner, tenant_id)
+        try:
+            headers = await _auth_headers(c, owner.username)
+            legacy = await c.post(
+                "/api/v1/tasks", json={"name": "old", "cron_expr": "@once", "job_type": "collect"}, headers=headers
+            )
+            assert legacy.status_code == 409
+            assert (await c.get("/api/v1/tasks", headers=headers)).json() == []
+            root = "/api/v2/tasks"
+            created = await c.post(root, json={"title": "Review"}, headers=headers)
+            assert created.status_code == 201, created.text
+            card = created.json()
+            path = f"{root}/{card['id']}"
+            assert (await c.get(path, headers=headers)).json()["title"] == "Review"
+            edit = {"scope": "occurrence", "expected_version": card["version"], "title": "Edited"}
+            updated = await c.patch(path, json=edit, headers=headers)
+            assert updated.status_code == 200 and updated.json()["title"] == "Edited"
+            assert (await c.patch(path, json=edit, headers=headers)).status_code == 409
+            assert any(row["id"] == card["id"] for row in (await c.get(root, headers=headers)).json()["items"])
+            pause = {"expected_version": updated.json()["version"], "comment": "Review changes"}
+            assert (await c.post(path + "/pause", json=pause, headers=headers)).status_code == 200
+            preview = await c.post(path + "/delete/preview", json={"scope": "occurrence"}, headers=headers)
+            assert preview.status_code == 200
+            intent = {"scope": "occurrence", "confirmation": preview.json()["confirmation"]}
+            assert (await c.post(path + "/delete", json=intent, headers=headers)).status_code == 200
+            assert (await c.get(path, headers=headers)).status_code == 404
+        finally:
+            await _drop(owner, tenant_id)
 
 
 # ── Credentials tests ───────────────────────────────────────────────────────

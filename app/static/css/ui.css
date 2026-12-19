@@ -586,7 +586,7 @@ input:disabled + .sc-choice-circle { opacity: .6; }
     display: grid;
     gap: .2rem;
 }
-.ui-shell .source-services button.source-connector {
+.ui-shell .source-services .source-connector {
     width: 100%;
     justify-content: flex-start;
     text-align: left;

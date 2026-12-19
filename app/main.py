@@ -122,7 +122,7 @@ def create_application() -> FastAPI:
 
     # Include API routes with rate limiting
     application.include_router(entry.router, prefix="/api/v1")
-    # Canonical local tasks (P22-T07). v1 `/tasks` stays the social-monitoring surface.
+    # Canonical local tasks (P22-T07). v1 retains reads, previews and issued digest receipts.
     application.include_router(work_tasks.router, prefix="/api/v2")
     application.include_router(health_router)
 

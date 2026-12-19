@@ -17,8 +17,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P22-T85](docs/tasks/p22-t85.md) Retire AgentTask after T98–101 and private custody proof — **IN_PROGRESS** · Astra · `Sentinel_578510a59f648191bb49cec0eaae261a` · `P0` · `C5`
-- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a28b21-2b31-7ac3-81e4-48c7afc75b23) · `P0` · `C5`
-- [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **TODO** · unassigned · — · `P0` · `C5`
+- [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a28b21-2b31-7ac3-81e4-48c7afc75b23) · `P0` · `C5`
 - [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Astra · `Sentinel_9385f3090ec081919a038cc2bbfd8f51` · `P0` · `C5`
 
 ### Priority P1
@@ -38,9 +37,10 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
+- [P22-T128](docs/tasks/p22-t128.md) Save the chat model without reloading the conversation — **IN_PROGRESS** · Astra · `fix/p22-t128-chat-model-no-reload` · [dialogue follow-up](https://github.com/Starck43/social-media-ai/pull/719) · `P2` · `C3`
+
 - [P22-T127](docs/tasks/p22-t127.md) Render and export saved task answers — **IN_PROGRESS** · Astra · `Sentinel_c060596403e88191bd2920c75faa4a3a` · `P2` · `C3`
 
-- [P22-T126](docs/tasks/p22-t126.md) Correct empty-section service drawers, availability and read-only actions — **IN_PROGRESS** · Astra · `Sentinel_51c0cb99448881918b65e5428b27109d` · `P2` · `C3`
 
 
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`

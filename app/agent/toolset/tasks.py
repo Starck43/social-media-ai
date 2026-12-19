@@ -1078,24 +1078,37 @@ async def search_plan(
             }
         )
     )
-    from app.services.social.vk_task_access import preview_vk_access
+    vk_access_preview = None
+    telegram_access_preview = None
+    if platform == "vk":
+        from app.services.social.vk_task_access import preview_vk_access
 
-    preview_plan = {
-        "version": 1,
-        "goal": goal.strip(),
-        "platforms": [platform],
-        "source_scope": source_scope,
-        "source_ids": ids,
-        "collection": {"queries": queries},
-        "window": {"type": "rolling", "days": 1},
-        "trigger": {"type": "once"},
-    }
-    if vk_access is not None:
-        preview_plan["vk_access"] = vk_access
-    vk_access_preview = await preview_vk_access(preview_plan)
+        preview_plan = {
+            "version": 1,
+            "goal": goal.strip(),
+            "platforms": [platform],
+            "source_scope": source_scope,
+            "source_ids": ids,
+            "collection": {"queries": queries},
+            "window": {"type": "rolling", "days": 1},
+            "trigger": {"type": "once"},
+        }
+        if vk_access is not None:
+            preview_plan["vk_access"] = vk_access
+        vk_access_preview = await preview_vk_access(preview_plan)
+    elif platform == "telegram":
+        from app.core.permissions import get_current_user
+        from app.core.tenant_context import current_tenant_id
+        from app.services.social.telegram_runtime import telegram_connection_catalog
+
+        actor_id = getattr(get_current_user(), "id", None)
+        tenant_id = current_tenant_id()
+        if isinstance(actor_id, int) and actor_id > 0 and isinstance(tenant_id, int) and tenant_id > 0:
+            telegram_access_preview = await telegram_connection_catalog(tenant_id=tenant_id, actor_id=actor_id)
     return {
         "entitlements": entitlement_preview,
         "vk_access": vk_access_preview,
+        **({"telegram_access": telegram_access_preview} if telegram_access_preview is not None else {}),
         "status": "proposal",
         "goal": goal.strip(),
         "platform": platform,
@@ -1131,6 +1144,29 @@ async def task_vk_connections() -> dict[str, Any]:
         return await connection_catalog(tenant_id=tenant_id, actor_id=actor_id)
     except PermissionError:
         return {"error": "Нет доступа к подключениям ВКонтакте", "code": "vk_access_unavailable"}
+
+
+@tool(
+    name="task_telegram_connections",
+    description="Показать активные подключения Telegram в рабочем пространстве (метаданные без секретов).",
+    required_permission="scheduling.task.view",
+    parameters={"type": "object", "properties": {}, "required": []},
+)
+async def task_telegram_connections() -> dict[str, Any]:
+    """Discover active workspace Telegram grants before constructing a Telegram monitoring task."""
+    from app.core.permissions import get_current_user
+    from app.core.tenant_context import current_tenant_id
+    from app.services.social.connector_authorizations import AuthorizationUnavailable
+    from app.services.social.telegram_runtime import telegram_connection_catalog
+
+    actor_id = getattr(get_current_user(), "id", None)
+    tenant_id = current_tenant_id()
+    if type(actor_id) is not int or type(tenant_id) is not int:
+        return {"error": "Нужен активный участник рабочего пространства", "code": "telegram_access_unavailable"}
+    try:
+        return await telegram_connection_catalog(tenant_id=tenant_id, actor_id=actor_id)
+    except (PermissionError, AuthorizationUnavailable):
+        return {"error": "Нет доступа к подключениям Telegram", "code": "telegram_access_unavailable"}
 
 
 @tool(
@@ -1209,9 +1245,22 @@ async def task_plan(plan: dict[str, Any]) -> dict[str, Any]:
     entitlements = _json_preview(
         await preview_entitlements({"task_plan": normalized, "collection": normalized.get("collection", {})})
     )
-    from app.services.social.vk_task_access import preview_vk_access
+    plan_platforms = set(normalized.get("platforms") or [])
+    vk_access_preview = None
+    telegram_access_preview = None
+    if "vk" in plan_platforms:
+        from app.services.social.vk_task_access import preview_vk_access
 
-    vk_access_preview = await preview_vk_access(normalized)
+        vk_access_preview = await preview_vk_access(normalized)
+    if "telegram" in plan_platforms:
+        from app.core.permissions import get_current_user
+        from app.core.tenant_context import current_tenant_id
+        from app.services.social.telegram_runtime import telegram_connection_catalog
+
+        actor_id = getattr(get_current_user(), "id", None)
+        tenant_id = current_tenant_id()
+        if isinstance(actor_id, int) and actor_id > 0 and isinstance(tenant_id, int) and tenant_id > 0:
+            telegram_access_preview = await telegram_connection_catalog(tenant_id=tenant_id, actor_id=actor_id)
     return {
         "status": "validated_preview",
         "plan": normalized,
@@ -1219,6 +1268,7 @@ async def task_plan(plan: dict[str, Any]) -> dict[str, Any]:
         "run_created": False,
         "entitlements": entitlements,
         "vk_access": vk_access_preview,
+        **({"telegram_access": telegram_access_preview} if telegram_access_preview is not None else {}),
     }
 
 

@@ -381,7 +381,7 @@
 <section data-task-step="sources" class="task-editor-step">
     <header class="task-editor-step-head">
         <h2 tabindex="-1" data-sources-heading>Источники и параметры сбора</h2>
-        <p class="task-editor-step-subtitle">Выберите источники или задайте фразы для поиска по ВКонтакте.</p>
+        <p class="task-editor-step-subtitle">Выберите источники или задайте фразы для поиска по ВКонтакте и Telegram.</p>
     </header>
     {{ social.sources(automation.sources, automation.platforms, selected_platforms, selected_sources, values, wizard=true) }}
 
@@ -404,6 +404,19 @@
             <a class="task-editor-back-link" href="/connections/vk/authorize" target="_blank" rel="noopener" data-vk-connect>Подключить или обновить доступ к VK ↗</a>
             <div data-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
             <p class="task-editor-meta">Поиск людей и сообществ идёт от имени личного аккаунта VK. Подключение откроется в новой вкладке — черновик задачи останется на месте.</p>
+        </div>
+    </fieldset>
+    {% endif %}
+
+    {% if 'telegram' in automation.platforms %}
+    <fieldset data-telegram-discovery class="task-editor-city-box" {% if 'telegram' not in selected_platforms %}hidden{% endif %}>
+        <legend class="task-editor-legend">Поиск каналов, групп и людей в Telegram</legend>
+        <p class="task-editor-meta">Поиск по фразам работает по открытым каналам, группам и профилям Telegram от имени подключённого аккаунта в пространстве.</p>
+        <div class="task-editor-discovery-inline">
+            <button type="button" class="ui-button ui-button-soft" data-telegram-discovery-check>Проверить совпадения в Telegram</button>
+            <a class="task-editor-back-link" href="/web/settings/telegram-accounts/workspace" target="_blank" rel="noopener" data-telegram-connect>Подключить или настроить Telegram ↗</a>
+            <div data-telegram-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
+            <p class="task-editor-meta">Настройки откроются в новой вкладке — черновик задачи останется на месте.</p>
         </div>
     </fieldset>
     {% endif %}

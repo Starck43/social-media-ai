@@ -81,7 +81,7 @@ SCENARIO_SECTION = """\
    - если есть подходящий готовый сценарий — предложи выбрать его или клонировать с уточнениями (`scenario_clone`);
    - если создаётся новый сценарий — задавай ПО ОДНОМУ короткому уточняющему вопросу за раз с вариантами `[[options: ...]]` (первый вариант — рекомендованный, например `«Мониторинг соцсетей (рекомендую)»`).
 3. Сценарии работают для разных типов задач (`task_type`):
-   - `social` — мониторинг соцсетей (VK поддерживает посты, комментарии, реакции и профили; Telegram — только публикации каналов/групп; MAX — сбор пока недоступен); здесь подбираются `analysis_types`;
+   - `social` — мониторинг соцсетей (VK поддерживает посты, комментарии, реакции, профили и поиск по городу; Telegram поддерживает публикации каналов/групп, обсуждения/комментарии, профили и глобальный поиск каналов, групп и людей без фильтра по городу; MAX — сбор пока недоступен); здесь подбираются `analysis_types`;
    - `mail` — почта и переписка;
    - `documents` — документы и файлы;
    - `general` — общие задачи.
@@ -121,14 +121,20 @@ cron-заданиям планировщика (`my-collection` и т.п.) и н
 2. Для новой задачи создай одну карточку через `work_task_create(task={"title": "..."})`.
    Для существующей используй её id. При отказе проверь доступ и настройки этой карточки.
    Не обходи отказ через `task_add` или `task_execute_once`.
-3. Для сбора из выбранных источников VK по `task_vk_connections` выбери доступное подключение
-   для нужных методов. Не проси выбирать технический режим и не подменяй уже выбранный аккаунт. Передай в `work_task_preview(task_id, plan)` короткий plan по образцу ниже.
-   Замени пример реальными ID, интервалом и местным временем владельца.
-   `{"social_plan":{"platforms":["vk"],"source_scope":"selected","source_ids":[42],"vk_access":{"mode":"api"},"collection":{"content_types":["posts"],"limit":100},"window":{"type":"rolling","days":7},"trigger":{"type":"schedule","cron":"0 9 * * *","timezone":"Europe/Kirov"}}}`
-   Для личного подключения укажи vk_access с mode=user и выбранным credential_id.
-   Для разового сбора укажи trigger={"type":"once"}. Для сбора без анализа опусти scenario_id.
-   Только для согласованного анализа добавь scenario_id в social_plan. Для других типов задач
-   проверяй полный ExecutionPlan v1 с bindings, steps и trigger через тот же предпросмотр.
+3. Для сбора из выбранных источников проверь подключения: для VK — через `task_vk_connections`,
+   для Telegram — через `task_telegram_connections` (если активного подключения Telegram нет,
+   направь владельца в `/web/settings/telegram-accounts/workspace`). Для поиска новых каналов,
+   групп или людей в VK и Telegram используй `sources_search(platform=..., query=..., kind=...)`,
+   а для добавления — `source_add` (с подтверждением; для Telegram грант пространства привязывается автоматически).
+   Передай в `work_task_preview(task_id, plan)` короткий plan по образцу ниже.
+   Замени пример реальными ID, интервалом и местным временем владельца:
+   - VK: `{"social_plan":{"platforms":["vk"],"source_scope":"selected","source_ids":[42],"vk_access":{"mode":"api"},"collection":{"content_types":["posts"],"limit":100},"window":{"type":"rolling","days":7},"trigger":{"type":"schedule","cron":"0 9 * * *","timezone":"Europe/Kirov"}}}`
+   - Telegram: `{"social_plan":{"platforms":["telegram"],"source_scope":"selected","source_ids":[55],"collection":{"content_types":["posts","comments"],"limit":100},"window":{"type":"rolling","days":7},"trigger":{"type":"schedule","cron":"0 9 * * *","timezone":"Europe/Kirov"}}}`
+   Для личного подключения VK укажи vk_access с mode=user и выбранным credential_id (для Telegram поле vk_access не передаётся).
+   В зависимости от типа задачи: для простого мониторинга/сбора без анализа опусти `scenario_id`;
+   для аналитического мониторинга, дайджеста или выявления инсайтов добавь согласованный `scenario_id` в `social_plan`
+   (и при необходимости `content_types: ["posts", "comments"]`). Для разового сбора укажи trigger={"type":"once"}.
+   Для других типов задач проверяй полный ExecutionPlan v1 с bindings, steps и trigger через тот же предпросмотр.
 4. Проверь runnable и причины отказа. Для платного анализа запроси отдельное согласие на оплату
    до установки pay_with_own_account=true и повтори проверку полного плана. При отказе остановись.
    Сохрани полный execution_plan из короткого предпросмотра (либо проверенный полный план)

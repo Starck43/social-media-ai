@@ -478,6 +478,7 @@ class ContentCollector:
                     collection_context=collection_context,
                     seen_items=seen_items,
                     report_empty=report_empty,
+                    derived_feed=derived_feed,
                 )
 
             client = get_social_client(platform_obj)

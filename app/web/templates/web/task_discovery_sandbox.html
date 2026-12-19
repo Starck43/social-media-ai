@@ -1,9 +1,11 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon, brand_icon %}
+{% set active_platform = active_platform if active_platform is defined and active_platform in ('vk', 'telegram') else 'vk' %}
+{% set is_tg = active_platform == 'telegram' %}
 {% block title %}Песочница поиска — AI Assistant{% endblock %}
 {% block page_heading %}Песочница поиска{% endblock %}
 {% block page_actions %}
-<a class="ui-control" href="/web/tasks/new" data-unified-task-editor>{{ icon('plus') }}<span>Новая задача</span></a>
+<a class="ui-control" href="/web/tasks/new?task_type=social&amp;platform={{ active_platform }}" data-unified-task-editor>{{ icon('plus') }}<span>Новая задача</span></a>
 {% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
@@ -11,16 +13,37 @@
 {% endblock %}
 
 {% block content %}
-<section class="task-editor task-editor--panel ui-card" aria-label="Песочница поиска ВКонтакте" data-vk-sandbox>
-    <div class="task-editor-meta flex items-center gap-2">Соцсеть {{ brand_icon('vk', 'ВКонтакте', decorative=true) }} <strong>ВКонтакте</strong></div>
+<section class="task-editor task-editor--panel ui-card" aria-label="Песочница поиска {{ 'Telegram' if is_tg else 'ВКонтакте' }}" data-vk-sandbox data-sandbox-platform="{{ active_platform }}">
+    <div class="task-editor-meta flex items-center gap-2">
+        Платформа
+        {{ brand_icon(active_platform, 'Telegram' if is_tg else 'ВКонтакте', decorative=true) }}
+        <strong>{{ 'Telegram' if is_tg else 'ВКонтакте' }}</strong>
+    </div>
     <p class="task-editor-meta">Поиск не создаёт источники и ленты и не сохраняет публикации.</p>
 
     <form method="get" action="/web/tasks/discovery/sandbox" data-sandbox-form>
         <input type="hidden" name="run" value="1">
         <input type="hidden" name="embedded" value="{{ '1' if request.query_params.get('embedded') == '1' else '' }}" data-embedded-field>
-        {% if result and not result.city_ambiguous and result.city_id %}
+        {% if not is_tg and result and not result.city_ambiguous and result.city_id %}
         <input type="hidden" name="city_id" value="{{ result.city_id }}" data-sandbox-city-id>
         {% endif %}
+
+        <div class="task-editor-fields">
+            <label class="task-editor-label" for="sandbox-platform">Платформа
+                <select id="sandbox-platform" class="ui-control task-editor-input" name="platform" data-sandbox-platform-select>
+                    <option value="vk" {% if not is_tg %}selected{% endif %}>ВКонтакте</option>
+                    <option value="telegram" {% if is_tg %}selected{% endif %}>Telegram</option>
+                </select>
+            </label>
+            <label class="task-editor-label" for="sandbox-source">Подключение / источник {{ 'Telegram' if is_tg else 'VK' }}
+                <select id="sandbox-source" class="ui-control task-editor-input" name="source_id">
+                    <option value="">{{ 'Авто (подключённый аккаунт Telegram)' if is_tg else 'Авто (личный аккаунт VK)' }}</option>
+                    {% for src in vk_sources %}
+                    <option value="{{ src.id }}" {% if source_id == src.id %}selected{% endif %}>{{ src.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
 
         <label class="task-editor-label" for="sandbox-queries">Фразы для поиска
             <textarea id="sandbox-queries" class="ui-control task-editor-input" name="queries" rows="3" maxlength="10050"
@@ -39,17 +62,9 @@
             </label>
         </div>
 
-        <div class="task-editor-fields">
+        <div class="task-editor-fields" data-sandbox-city-row {% if is_tg %}hidden{% endif %}>
             <label class="task-editor-label" for="sandbox-city">Город (необязательно)
-                <input id="sandbox-city" class="ui-control task-editor-input" name="city" maxlength="120" value="{{ city }}" placeholder="Например: Киров">
-            </label>
-            <label class="task-editor-label" for="sandbox-source">Подключение / источник VK
-                <select id="sandbox-source" class="ui-control task-editor-input" name="source_id">
-                    <option value="">Авто (личный аккаунт VK)</option>
-                    {% for src in vk_sources %}
-                    <option value="{{ src.id }}" {% if source_id == src.id %}selected{% endif %}>{{ src.name }}</option>
-                    {% endfor %}
-                </select>
+                <input id="sandbox-city" class="ui-control task-editor-input" name="city" maxlength="120" value="{{ city }}" placeholder="Например: Киров" {% if is_tg %}disabled{% endif %}>
             </label>
         </div>
 
@@ -57,7 +72,7 @@
             <legend class="task-editor-label">Что искать</legend>
             <label class="task-editor-choice">
                 <input type="checkbox" name="kinds" value="community" {% if 'community' in selected_kinds %}checked{% endif %}>
-                <span>Сообщества</span>
+                <span>{{ 'Каналы и группы' if is_tg else 'Сообщества' }}</span>
             </label>
             <label class="task-editor-choice">
                 <input type="checkbox" name="kinds" value="person" {% if 'person' in selected_kinds %}checked{% endif %}>
@@ -65,7 +80,7 @@
             </label>
         </fieldset>
 
-        {% if result and result.city_ambiguous and result.cities %}
+        {% if not is_tg and result and result.city_ambiguous and result.cities %}
         <fieldset class="task-editor-source-list" data-sandbox-city-choices>
             <legend class="task-editor-label">Найдено несколько городов ({{ result.cities|length }}). Выберите нужный:</legend>
             {% for item in result.cities %}
@@ -79,10 +94,10 @@
 
         <footer class="task-editor-footer">
             <button type="submit" class="ui-button ui-button-primary" data-sandbox-run>
-                {{ icon('search') }}<span>{% if result and result.city_ambiguous %}Искать в выбранном городе{% else %}Проверить поиск{% endif %}</span>
+                {{ icon('search') }}<span>{% if not is_tg and result and result.city_ambiguous %}Искать в выбранном городе{% else %}Проверить поиск{% endif %}</span>
             </button>
-            {% if result and result.city_id %}
-            <a class="ui-control" href="/web/tasks/discovery/sandbox?queries={{ queries | urlencode }}&amp;queries_match={{ queries_match }}&amp;city={{ city | urlencode }}&amp;limit={{ limit }}{% for kind in selected_kinds %}&amp;kinds={{ kind }}{% endfor %}{% if source_id %}&amp;source_id={{ source_id }}{% endif %}&amp;run=1{% if request.query_params.get('embedded') == '1' %}&amp;embedded=1{% endif %}">Сбросить выбор города</a>
+            {% if not is_tg and result and result.city_id %}
+            <a class="ui-control" href="/web/tasks/discovery/sandbox?platform=vk&amp;queries={{ queries | urlencode }}&amp;queries_match={{ queries_match }}&amp;city={{ city | urlencode }}&amp;limit={{ limit }}{% for kind in selected_kinds %}&amp;kinds={{ kind }}{% endfor %}{% if source_id %}&amp;source_id={{ source_id }}{% endif %}&amp;run=1{% if request.query_params.get('embedded') == '1' %}&amp;embedded=1{% endif %}">Сбросить выбор города</a>
             {% endif %}
         </footer>
     </form>
@@ -90,21 +105,30 @@
     {% if refusal %}
     <section class="task-editor-source-list" role="alert" data-sandbox-refusal>
         <p class="task-editor-error">Отказ поиска (<code>{{ refusal.code }}</code>): {{ refusal.hint }}</p>
-        {% if refusal.code in ('api_5', 'population_auth_required', 'resource_unavailable') %}
+        {% if refusal.code in ('api_5', 'population_auth_required', 'resource_unavailable', 'telegram_grant_required') %}
         <p class="task-editor-meta">
+            {% if is_tg %}
+            <a class="task-editor-back-link" href="/web/settings/telegram-accounts/workspace">Перейти в настройки Telegram в пространстве →</a>
+            {% else %}
             {% if refusal.code == 'api_5' %}Хранимый токен ВКонтакте отклонён (<code>api_5</code>). {% endif %}
             <a class="task-editor-back-link" href="/web/settings?tab=connections">Перейти в настройки подключений →</a>
+            {% endif %}
         </p>
         {% endif %}
     </section>
     {% elif result and not result.city_ambiguous %}
     <section class="task-editor-source-list" aria-live="polite" data-sandbox-output>
-        {% if result.city_id %}
+        {% if result.warnings %}
+        {% for warn in result.warnings %}
+        <p class="task-editor-meta">{{ warn }}</p>
+        {% endfor %}
+        {% endif %}
+        {% if not is_tg and result.city_id %}
         <p class="task-editor-meta" data-sandbox-resolved-city>
             Выбранный город: <strong>id {{ result.city_id }}</strong>{% if selected_city_label %} — {{ selected_city_label }}{% endif %}
         </p>
         {% endif %}
-        {% if result.cities and result.cities|length > 1 %}
+        {% if not is_tg and result.cities and result.cities|length > 1 %}
         <details class="task-editor-description-field">
             <summary>Все варианты города ({{ result.cities|length }})</summary>
             <ul class="task-editor-source-list">
@@ -117,11 +141,11 @@
 
         <form method="get" action="/web/tasks/new" target="_top" data-sandbox-handoff>
             <input type="hidden" name="task_type" value="social">
-            <input type="hidden" name="platform" value="vk">
+            <input type="hidden" name="platform" value="{{ active_platform }}">
             <input type="hidden" name="queries" value="{{ normalized_queries }}">
             <input type="hidden" name="queries_match" value="{{ queries_match }}">
-            {% if city %}<input type="hidden" name="city" value="{{ city }}">{% endif %}
-            {% if result.city_id %}<input type="hidden" name="city_id" value="{{ result.city_id }}">{% endif %}
+            {% if not is_tg and city %}<input type="hidden" name="city" value="{{ city }}">{% endif %}
+            {% if not is_tg and result.city_id %}<input type="hidden" name="city_id" value="{{ result.city_id }}">{% endif %}
             {% if source_id %}<input type="hidden" name="source_id" value="{{ source_id }}">{% endif %}
             <input type="hidden" name="search_everywhere" value="yes">
 
@@ -131,10 +155,12 @@
                 {% for item in result.entities %}
                 <li class="task-editor-choice">
                     <label class="flex flex-wrap items-center gap-2">
-                        <input type="checkbox" name="candidates" value="{{ item.external_id }}">
-                        <span>{{ 'Человек' if item.kind == 'person' else 'Сообщество' }}</span>
+                        <input type="checkbox" name="candidates" value="{{ item.screen_name if is_tg and item.screen_name else item.external_id }}">
+                        <span>{{ 'Человек' if item.kind == 'person' else ('Канал / группа' if is_tg else 'Сообщество') }}</span>
                         <strong>{{ item.name or item.external_id }}</strong>
+                        {% if item.href %}
                         <a href="{{ item.href }}" target="_blank" rel="noopener noreferrer">{{ item.href }}</a>
+                        {% endif %}
                     </label>
                 </li>
                 {% endfor %}
@@ -157,6 +183,22 @@
     const cityIdInput = document.querySelector("[data-sandbox-city-id]");
     if (cityInput && cityIdInput) {
         cityInput.addEventListener("input", () => { cityIdInput.value = ""; });
+    }
+    const platformSelect = document.querySelector("[data-sandbox-platform-select]");
+    const cityRow = document.querySelector("[data-sandbox-city-row]");
+    if (platformSelect) {
+        platformSelect.addEventListener("change", () => {
+            const isTg = platformSelect.value === "telegram";
+            if (cityRow) cityRow.hidden = isTg;
+            if (cityInput) cityInput.disabled = isTg;
+            const url = new URL(window.location.href);
+            url.searchParams.set("platform", platformSelect.value);
+            url.searchParams.delete("source_id");
+            url.searchParams.delete("city");
+            url.searchParams.delete("city_id");
+            url.searchParams.delete("run");
+            window.location.assign(url.href);
+        });
     }
 })();
 </script>

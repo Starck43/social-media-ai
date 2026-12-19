@@ -13,6 +13,7 @@ from app.jobs.dispatcher import _execute_claimed
 from app.models.managers.job_manager import JobManager
 from app.services import task_run_operations
 from app.services.task_run_admission import task_run_service
+from app.tasks.maintenance import check_guards
 from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t04_run_admission_db import _publish
 
@@ -27,6 +28,7 @@ async def _without_schedules():
     async with async_session_maker() as db, db.begin():
         await _check_target(db)
         await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await check_guards(db)
         await db.execute(text("CREATE SCHEMA t101_hold"))
         await db.execute(
             text("LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources IN ACCESS EXCLUSIVE MODE")
@@ -37,6 +39,8 @@ async def _without_schedules():
         await db.execute(text("ALTER TABLE t12_drill.agent_tasks SET SCHEMA t101_hold"))
     try:
         async with async_session_maker() as db:
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await check_guards(db)
             for name in ("agent_tasks", "agent_task_sources"):
                 assert await db.scalar(text("SELECT to_regclass(:name) IS NULL"), {"name": f"t12_drill.{name}"})
         yield
@@ -47,6 +51,7 @@ async def _without_schedules():
             await db.execute(text("ALTER TABLE t101_hold.agent_tasks SET SCHEMA t12_drill"))
             await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
             await db.execute(text("DROP SCHEMA t101_hold"))
+            await check_guards(db)
 
 
 async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypatch):

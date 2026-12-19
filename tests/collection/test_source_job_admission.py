@@ -724,9 +724,16 @@ async def test_busy_api_run_returns_conflict_without_running_existing_job():
     function.decorator_list = []
     function.args.defaults = [ast.Constant(None) for _ in function.args.defaults]
     function.body = [node for node in function.body if not isinstance(node, ast.ImportFrom)]
+
+    # The source-only loader removes imports. Keep the earlier transferred
+    # exception distinct from SourceJobBusy so the real 409 branch runs.
+    class LegacyExecutionTransferred(Exception):
+        pass
+
     run = AsyncMock()
     scope = {
         "HTTPException": HTTPException,
+        "LegacyExecutionTransferred": LegacyExecutionTransferred,
         "SourceJobBusy": activity.SourceJobBusy,
         "AgentTask": NS(objects=NS(get=AsyncMock(return_value=NS(payload={})))),
         "enqueue_task_run": AsyncMock(side_effect=activity.SourceJobBusy(NS(id=9, status="running"))),

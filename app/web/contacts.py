@@ -25,7 +25,12 @@ async def contacts_page(request: Request, before_id: int | None = Query(None, gt
         page["can_update"] = True
     except PermissionError:
         page["can_update"] = False
-    return render(request, "web/contacts.html", section="contacts", **page)
+    service_ctx: dict = {}
+    if not page.get("items"):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "contacts")
+    return render(request, "web/contacts.html", section="contacts", **service_ctx, **page)
 
 
 @router.post("/contacts/{contact_id}/standing")

@@ -503,10 +503,17 @@ async def _page(request: Request, *, preview_text=None):
         except Exception:
             delivery_unavailable = True
 
+    service_ctx: dict[str, Any] = {}
+    if not data.get("subscriptions"):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "digests")
+
     return render(
         request,
         "web/digests.html",
         section="digests",
+        **service_ctx,
         periods=PERIODS,
         period_labels=PERIOD_LABELS,
         timezone_name=request_timezone(request),

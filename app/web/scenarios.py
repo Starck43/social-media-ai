@@ -438,10 +438,17 @@ async def scenarios_list(request: Request):
         for tt in ScenarioTaskType.ordered()
         if grouped_items[tt.value]
     ]
+    service_ctx: dict = {}
+    if not (rows or templates):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "scenarios")
+
     return render(
         request,
         "web/scenarios.html",
         section="scenarios",
+        **service_ctx,
         scenario_groups=scenario_groups,
         has_scenarios=bool(rows or templates),
         my_count=len(rows),

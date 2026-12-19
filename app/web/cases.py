@@ -67,10 +67,17 @@ async def cases_page(request: Request, boundary: str = Query("cloud", pattern="^
         if can_create_task and can_view_scenarios:
             scenario_choices = await scenario_choices_for_cases(perms=perms)
 
+    service_ctx: dict[str, Any] = {}
+    if not evidence_rows:
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "cases")
+
     return render(
         request,
         "web/cases.html",
         section="cases",
+        **service_ctx,
         evidence_rows=evidence_rows,
         boundary=boundary,
         can_view_sources=can_view_sources,

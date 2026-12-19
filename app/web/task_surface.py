@@ -252,11 +252,17 @@ async def task_hub(
         from app.web.tracker_tasks import list_context
 
         tracker = await list_context(request, status)
+    service_ctx: dict = {}
+    if not page.get("items") and "decisions" not in active_filters and not (tracker and (tracker.get("page") or tracker.get("issue"))):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "tasks")
     response = render(
         request,
         "web/task_hub.html",
         tracker=tracker,
         section="tasks",
+        **service_ctx,
         page=page,
         active_filters=page.get("filters", active_filters),
         boundary=boundary,

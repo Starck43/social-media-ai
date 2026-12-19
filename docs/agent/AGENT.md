@@ -263,7 +263,12 @@ Main and task chats share the same per-attempt limit. The runtime rebuilds a pri
 
 P22 adds a global entry at `/chat` and private task conversations for user delegation and setup assistance on open tasks. The right sidebar selects the session rendered on the main page. Reuse `agent_sessions` and `agent_messages.session_id`; resolve the authorized user/workspace/session before loading history, pending confirmation or model context. [Task chat contract](../product/UNIVERSAL_TASKS.md#task-conversations)
 The progressive task editor hands unfinished settings to the same conversation. `work_task_get` returns the actor's `editor_draft`; `work_task_editor_draft` saves those settings without publishing or restoring payment consent. Core fields use `work_task_edit` and the current version. Publication uses preview/publish.
-When the owner already asked for an immediate paid run, the task chat sets
+An explicit request to run analysis needs no special payment wording or separate
+price warning. Preserve the user's spending restrictions and the standard action
+confirmation. Check recent runs before a repeat. A status question triggers a
+read only. For an unchanged published plan, read the current revision and use
+`work_task_run` with `expected_revision` for a requested new launch.
+For a new or revised paid plan with an immediate launch, the task chat prepares
 `pay_with_own_account=true`, previews, and calls `work_task_publish` with
 `launch_request_key` so one standard confirmation covers payment, saving and launch; no
 separate prose payment ask or `work_task_run` follows. Always reuse the task ID supplied by

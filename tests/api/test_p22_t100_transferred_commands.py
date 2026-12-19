@@ -5,7 +5,7 @@ import json
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from typer.testing import CliRunner
 
 from app.core.api_scope import TENANT_ID_HEADER
@@ -13,7 +13,7 @@ from app.core.database import async_session_maker
 from app.core.hashing import get_password_hash
 from app.main import create_application
 from app.models import AgentTask, Job, PlatformRole, User
-from app.models.planner import LegacyTaskId, TaskTrigger
+from app.models.planner import LegacyTaskId, Task, TaskParticipant, TaskTrigger
 from cli.commands.tasks import EXIT_TARGET_UNRESOLVED, task_app
 from cli.commands.work_tasks import app as worktasks
 from tests.shared.collect_handoff import drill as drill
@@ -45,7 +45,7 @@ async def client(transferred, workspace):
         yield http
 
 
-async def test_transferred_requests_only_offer_scoped_resolution(client, transferred, workspace):
+async def test_transferred_requests_require_scoped_resolution_before_v2_commands(client, transferred, workspace):
     schedule_id, armed = transferred
     old = f"/api/v1/tasks/{schedule_id}"
     resolver = f"/api/v2/tasks/legacy/agent/{schedule_id}"
@@ -61,7 +61,20 @@ async def test_transferred_requests_only_offer_scoped_resolution(client, transfe
     ):
         result = await client.request(method, old + path, json=data)
         assert result.status_code == 409, (method, path, result.text)
-        assert result.json()["detail"] == {"code": "execution_transferred", "resolve": resolver}
+        card = "/api/v2/tasks/{task_id}"
+        commands = {
+            ("PATCH", "/pause"): [f"POST {card}/schedule"],
+            ("PATCH", "/pause?resume=true"): [f"POST {card}/schedule"],
+            ("PATCH", ""): [f"PATCH {card}"],
+            ("DELETE", ""): [f"POST {card}/delete/preview", f"POST {card}/delete"],
+            ("POST", "/run"): [f"POST {card}/runs"],
+        }
+        assert result.json()["detail"] == {
+            "code": "execution_transferred",
+            "resolve": resolver,
+            "after_resolution": commands[method, path],
+        }
+        assert "location" not in result.headers
     assert (await client.get(resolver)).json()["task"]["id"] == armed.task_id
     assert (await client.get(old)).json()["name"] == "Edited collection"
     async with async_session_maker() as db:
@@ -298,6 +311,22 @@ async def test_onboarding_uses_visible_canonical_card_and_never_dispatches(drill
         async with async_session_maker() as db:
             assert not await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == workspace.tenants[0].id))
             assert not await db.scalar(select(Job.id).where(Job.tenant_id == workspace.tenants[0].id))
+
+        tenant = workspace.tenants[0].id
+        async with async_session_maker() as db, db.begin():
+            card_id = (await db.scalars(select(Task.id).where(Task.tenant_id == tenant))).one()
+            await db.execute(delete(TaskParticipant).where(TaskParticipant.task_id == card_id))
+            await db.execute(
+                update(Task)
+                .where(Task.id == card_id)
+                .values(owner_user_id=workspace.other_user.id, assignee_id=None, visibility="private")
+            )
+        private = await http.get("/web/onboarding")
+        assert 'href="/web/tasks/new"' in private.text and "Задача создана" not in private.text
+        async with async_session_maker() as db, db.begin():
+            await db.execute(update(Task).where(Task.id == card_id).values(visibility="workspace"))
+        shared = await http.get("/web/onboarding")
+        assert "Задача создана" in shared.text and 'href="/web/tasks/new"' not in shared.text
 
 
 @pytest.mark.parametrize(("source", "error"), [("2147483647", "Unknown source"), ("bad", "Specify numeric source IDs")])

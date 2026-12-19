@@ -17,14 +17,14 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P22-T85](docs/tasks/p22-t85.md) Retire AgentTask after T98–101 and private custody proof — **IN_PROGRESS** · Astra · `Sentinel_578510a59f648191bb49cec0eaae261a` · `P0` · `C5`
-- [P22-T99](docs/tasks/p22-t99.md) Native effects and history after T98 closes — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a28b21-2b31-7ac3-81e4-48c7afc75b23) · `P0` · `C5`
-- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity, inventory only — **IN_PROGRESS** · Astra · `Sentinel_8012d9d0aba88191815c5c1bd9a400ac` · `P0` · `C5`
+- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a28b21-2b31-7ac3-81e4-48c7afc75b23) · `P0` · `C5`
 - [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **TODO** · unassigned · — · `P0` · `C5`
 - [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Astra · `Sentinel_9385f3090ec081919a038cc2bbfd8f51` · `P0` · `C5`
 
 ### Priority P1
 
 - [P22-T119](docs/tasks/p22-t119.md) Repair actor-owned Telegram monitoring, discovery and staging — **IN_PROGRESS** · Astra · `Sentinel_8ea2e89f96848191a07d849bcf092b43` · `P1` · `C4`
+- [P22-T120](docs/tasks/p22-t120.md) One confirmed paid task launch without duplicate asks — **IN_PROGRESS** · OpenCode · `ses_d701dcfacffeVKvmhbl8pfKpb6` · `P1` · `C3`
 
 
 
@@ -84,6 +84,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Owner or provider gates
 
+* [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review under T85.
 * [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — separate owner approval before a real schedule switch; verify 0185 before startup, one eligible schedule and coordinated drain. Keep flags OFF until approved.
 * [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
 * [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.

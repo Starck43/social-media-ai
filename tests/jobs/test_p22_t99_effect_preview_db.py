@@ -354,3 +354,39 @@ async def test_preview_refuses_a_disabled_or_contended_source(workspace, vk_sour
         assert run.result["code"] == "resource_unavailable" and not run.result.get("steps")
         assert run.checkpoint_encrypted is None
     await _assert_no_effects(workspace.tenants[0].id)
+
+
+async def test_card_rechecks_run_source_and_shows_only_preview_totals(workspace, vk_sources, no_remote, monkeypatch):
+    from app.services.social import vk_connections
+    from app.services.workspace.task_hub import run_history
+    from app.web.deps import templates
+
+    renew = AsyncMock(side_effect=AssertionError("Card reads must not refresh credentials"))
+    monkeypatch.setattr(vk_connections, "_renew_if_expiring", renew)
+    await _seed_cache(workspace, vk_sources)
+    task, _, receipt = await _publish(workspace, vk_sources[0])
+    job = await JobManager.claim_job(receipt.job_id)
+    assert (await _execute_claimed(job))["status"] == "done"
+
+    async def card():
+        with workspace.scope():
+            rows = await run_history(task.id)
+            return templates.get_template("web/_task_run_history.html").render(receipts=rows, task_id=task.id)
+
+    html = await card()
+    assert "Подошло 1 из 2" in html and "Лимит в час — 2" in html and "Интервал — 60 с" in html
+    assert "Лимит не расходуется" in html
+    assert all(
+        private not in html for private in ("ремонт", "проект", "Synthetic content", "source_id", "effect_preview")
+    )
+    with monkeypatch.context() as off:
+        off.setattr(settings, "NATIVE_EFFECT_PREVIEW_ENABLED", False)
+        assert "Подошло" not in await card()
+    async with async_session_maker() as s, s.begin():
+        source = await s.get(Source, vk_sources[0], with_for_update=True)
+        assert "Подошло" not in await card()
+        source.is_active = False
+    after = await card()
+    assert "Подошло" not in after and "Лимит в час" not in after
+    renew.assert_not_called()
+    await _assert_no_effects(workspace.tenants[0].id)

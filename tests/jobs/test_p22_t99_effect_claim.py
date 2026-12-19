@@ -85,3 +85,19 @@ def test_cooldown_boundary_and_expired_uncertainty_are_not_replay_permission():
     assert effect_identity("t99-fixture-effect-v1", 1, 2, "one", 3, 8) != effect_identity(
         "t99-fixture-effect-v1", 2, 2, "one", 3, 8
     )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {"kind": "USER_MENTION", "usernames": ["(a+)+"]},
+        {"kind": "USER_MENTION", "usernames": ["@"]},
+        {"kind": "ACTIVITY_SPIKE", "baseline_period_hours": 0, "spike_multiplier": 1},
+        {"kind": "ACTIVITY_SPIKE", "baseline_period_hours": 24, "spike_multiplier": 1, "baseline": 0},
+        {"kind": "SENTIMENT_THRESHOLD", "threshold": 2, "direction": "below"},
+        {"kind": "SENTIMENT_THRESHOLD", "threshold": 0.2, "direction": "below", "scores": [0.1]},
+    ],
+)
+def test_special_filter_rejects_patterns_and_plan_supplied_evidence(condition):
+    with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+        parse_execution_plan(json.dumps(_plan(effect_rehearsal={"condition": condition})))

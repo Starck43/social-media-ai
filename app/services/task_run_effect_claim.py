@@ -4,6 +4,7 @@ import json
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 
@@ -16,7 +17,12 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import User
 from app.models.planner import TaskEffectReceipt, TaskRun
-from app.services.execution_plan_contracts import ExecutionPlanError
+from app.services.execution_plan_contracts import (
+    ActivityFilter,
+    ExecutionPlanError,
+    MentionFilter,
+    NativeEffectRehearsal,
+)
 from app.types import ActionType
 
 DRILL_SCHEMA = "t99_effect_drill"
@@ -25,13 +31,28 @@ Sink = Callable[[str], Awaitable[str | None]]
 _sink: ContextVar[Sink | None] = ContextVar("t99_synthetic_effect_sink", default=None)
 
 
+@dataclass(frozen=True)
+class SyntheticAnalysis:
+    """Out-of-band only. A plan cannot provide the observations it will test."""
+
+    batch: str
+    baseline_hours: int | None = None
+    baseline: float | None = None
+    scores: tuple[float, ...] = ()
+
+
+_analysis: ContextVar[SyntheticAnalysis | None] = ContextVar("t99_synthetic_analysis", default=None)
+
+
 @contextmanager
-def synthetic_effect_sink(sink: Sink):
+def synthetic_effect_sink(sink: Sink, *, analysis: SyntheticAnalysis | None = None):
     """Internal fixture injection only; no route, transport or automatic enrollment."""
     token = _sink.set(sink)
+    observation = _analysis.set(analysis)
     try:
         yield
     finally:
+        _analysis.reset(observation)
         _sink.reset(token)
 
 
@@ -44,6 +65,49 @@ def require_synthetic_effect() -> Sink:
 
 def effect_identity(*scope) -> str:
     return sha256(json.dumps(scope, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+async def rehearsal_targets(context, source_id, items):
+    from app.services.ai.trigger_evaluator import TriggerEvaluator
+    from app.services.task_run_effect_preview import cached_keyword_matches
+
+    require_synthetic_effect()
+    config = context.plan.effect_rehearsal
+    evaluator = TriggerEvaluator()
+    if isinstance(config, NativeEffectRehearsal):
+        return await cached_keyword_matches(config, items)
+    condition = config.condition
+    if isinstance(condition, MentionFilter):
+        return await evaluator._filter_by_mentions(items, condition.model_dump())
+
+    signal = _analysis.get()
+    batch = effect_identity(context.tenant_id, context.run_id, source_id, items)
+    if signal is None or signal.batch != batch:
+        raise ExecutionPlanError("task_step_unavailable")
+    if isinstance(condition, ActivityFilter):
+        baseline = signal.baseline
+        if (
+            type(baseline) not in (float, int)
+            or not 0 <= baseline <= 2147483647
+            or type(signal.baseline_hours) is not int
+            or signal.baseline_hours != condition.baseline_period_hours
+        ):
+            raise ExecutionPlanError("task_step_unavailable")
+        # Same inclusive cutoff as TriggerEvaluator, with an explicitly
+        # supplied synthetic baseline instead of a workspace-wide query.
+        return items if len(items) >= baseline * condition.spike_multiplier else []
+
+    if (
+        type(signal.scores) is not tuple
+        or len(signal.scores) != len(items)
+        or any(type(score) not in (int, float) or not 0 <= score <= 1 for score in signal.scores)
+    ):
+        raise ExecutionPlanError("task_step_unavailable")
+    return [
+        item
+        for item, score in zip(items, signal.scores, strict=True)
+        if await evaluator._check_sentiment_threshold({"sentiment": {"score": score}}, condition.model_dump())
+    ]
 
 
 def guard_reason(config, now, *, recent: int, latest_settled, held: bool) -> str | None:
@@ -124,9 +188,19 @@ async def _authorized_scope(session, claim, position):
             targets = (await _read_sources(session, context, step, {}, resources)).output
     except (PermissionError, PlannerUnavailable):
         raise ExecutionPlanError("task_authorization_lost") from None
+    if not targets and type(position) is int and position == 0:
+        return run, step, plan.effect_rehearsal, None, None
     if type(position) is not int or not 0 <= position < len(targets):
         raise ExecutionPlanError("task_step_unavailable")
     source, target, content_digest = targets[position]
+    if not isinstance(plan.effect_rehearsal, NativeEffectRehearsal):
+        condition = plan.effect_rehearsal.condition
+        if not isinstance(condition, MentionFilter):
+            # Do not let a different observation of the same batch settle a
+            # previously reserved action, even when it picks the same target.
+            signal = _analysis.get()
+            evidence = signal.baseline if isinstance(condition, ActivityFilter) else signal.scores
+            content_digest = effect_identity(content_digest, signal.batch, evidence)
     key = effect_identity("t99-fixture-effect-v1", run.tenant_id, run.id, step.name, source, target)
     intent = effect_identity(
         "t99-fixture-intent-v1",
@@ -191,6 +265,17 @@ async def reserve_effect(claim, *, position=0):
     """Commit a one-hour/cooldown reservation without starting the effect."""
     async with async_session_maker() as session, session.begin():
         run, step, config, key, intent = await _authorized_scope(session, claim, position)
+        prior_step = (run.result or {}).get("steps", {}).get(step.name)
+        if prior_step == {"status": "done", "condition": "unmatched"}:
+            return None
+        if key is None:
+            prior = await session.scalar(
+                select(TaskEffectReceipt.id).filter_by(tenant_id=run.tenant_id, run_id=run.id).limit(1)
+            )
+            if prior is not None or prior_step is not None:
+                raise ExecutionPlanError("task_step_outcome_requires_review")
+            run.result = {**(run.result or {}), "steps": {step.name: {"status": "done", "condition": "unmatched"}}}
+            return None
         row = await _receipt(session, run.tenant_id, key)
         if row is not None:
             if not _same_claim(row, run, step, intent, claim) or row.state == "started":
@@ -231,6 +316,8 @@ async def reserve_effect(claim, *, position=0):
 async def _advance(claim, key, *, position, settle=False):
     async with async_session_maker() as session, session.begin():
         run, step, config, expected, intent = await _authorized_scope(session, claim, position)
+        if expected is None:
+            raise ExecutionPlanError("task_step_outcome_requires_review")
         row = await _receipt(session, run.tenant_id, expected)
         required = "started" if settle else "reserved"
         if key != expected or row is None or not _same_claim(row, run, step, intent, claim) or row.state != required:

@@ -54,7 +54,9 @@
 {% block page_heading %}Чат с агентом{% endblock %}
 {% block page_context %}
 {% set cm = chat_model if chat_model is defined and chat_model else none %}
-<span id="chat-main-status"></span><span class="chat-model-line" data-chat-model>{% if cm and cm.label %}Модель: {{ cm.label }}{% if cm.is_auto %} (автовыбор){% endif %}{% else %}Модель не выбрана{% endif %}</span>
+{% set model_prefix = 'Модель: ' %}
+{% set model_auto_suffix = ' (автовыбор)' %}
+<span id="chat-main-status"></span><span class="chat-model-line" data-chat-model data-label-prefix="{{ model_prefix }}" data-auto-suffix="{{ model_auto_suffix }}">{% if cm and cm.label %}{{ model_prefix ~ cm.label ~ (model_auto_suffix if cm.is_auto else '') }}{% else %}Модель не выбрана{% endif %}</span>
 {% endblock %}
 {% block content %}
 {% set is_embedded = request.query_params.get('embedded') == '1' %}
@@ -512,7 +514,7 @@
                 </div>
                 <button type="button" class="ui-button ui-button-icon chat-send" :class="sending ? 'chat-send-stop' : 'ui-button-primary'"
                         @click="sending ? stopGeneration() : sendMessage()"
-                        :disabled="!sending && (pending || modelSaving || modelUnsynced || attachmentModelIssue() || workspaceContextBlocked() || isLocalOnlyBlocked() || conversationBlocked())"
+                        :disabled="(pending && !sending) || (!sending && (modelSaving || modelUnsynced || attachmentModelIssue())) || workspaceContextBlocked() || isLocalOnlyBlocked() || conversationBlocked()"
                         :aria-label="sending ? 'Остановить генерацию' : 'Отправить сообщение'"
                         :title="sending ? 'Остановить' : 'Отправить'">
                     <span x-show="!sending">{{ icon('send') }}</span>

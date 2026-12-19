@@ -580,6 +580,11 @@ function chatApp() {
                     }
                     this.attachmentPolicy = data.attachment_policy;
                     this.modelUnsynced = false;
+                    const headline = document.querySelector('[data-chat-model]');
+                    if (headline && data.label) {
+                        const auto = data.model_id === null ? headline.dataset.autoSuffix : '';
+                        headline.textContent = headline.dataset.labelPrefix + data.label + auto;
+                    }
                     picker?.dispatchEvent(new CustomEvent('model-picker:saved', {detail: data, bubbles: true}));
                 } catch (_) {
                     // The response may have been lost after the write; stay safe until a fresh save.
@@ -1426,6 +1431,11 @@ ${text}`
                 const chat = this.$refs.messages?.getBoundingClientRect();
                 if (chat && this.$refs.scrollButton) {
                     this.$refs.scrollButton.style.left = (chat.left + chat.width / 2) + 'px';
+                    // The embedded transcript scrolls independently. Its shortcut
+                    // must sit over the transcript, not cover the model trigger.
+                    if (this.isEmbedded) {
+                        this.$refs.scrollButton.style.bottom = Math.max(16, window.innerHeight - chat.bottom + 12) + 'px';
+                    }
                 }
             },
 

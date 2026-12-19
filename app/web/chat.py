@@ -591,7 +591,9 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
     tenant = getattr(getattr(request, "state", None), "tenant", None)
     selected = getattr(tenant, "agent_model_id", None) if tenant is not None else None
     options_list = options or []
-    selected_opt = next((item for item in options_list if item["id"] == selected), None) if selected is not None else None
+    selected_opt = (
+        next((item for item in options_list if item["id"] == selected), None) if selected is not None else None
+    )
     effective = selected_opt or next((item for item in options_list if item["id"] == policy.get("model_id")), None)
     effective_id = effective["id"] if effective else policy.get("model_id")
     label = (

@@ -94,6 +94,9 @@ async def test_card_filters_the_model_and_refuses_the_unguarded_one_off_even_if_
     legacy = hidden - {"work_task_create"}
     visible = {s["function"]["name"] for s in runtime._conversation_tools(_chat("10"), specs)}
     assert visible == main.keys() - legacy
+    telegram = SimpleNamespace(channel="telegram", chat_id="10")
+    assert runtime._conversation_tools(telegram, specs) == specs
+    assert confirmation.task_command_refusal(telegram, TOOL_REGISTRY["task_add"], {}) is None
     assert {"work_task_create", "work_task_resolve_legacy", "work_task_delete_preview", "task_get"} <= visible
     for name in legacy:
         reply, stop = await runtime._dispatch_or_stage(_chat("10"), name, {}, "call", ACTOR)

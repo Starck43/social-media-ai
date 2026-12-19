@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.agent.confirmation import (
+    LEGACY_SCHEDULE_WRITES,
     OUTSIDE_TASK_CARD,
     confirmed_dispatch_scope,
     conversation_task_id,
@@ -1235,14 +1236,16 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
 
 def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
     """Narrow the model's view without changing registry contracts or other conversations."""
-    if conversation_task_id(session) is None:
+    if getattr(session, "channel", None) != "web":
         return specs
+    in_card = conversation_task_id(session) is not None
+    hidden = OUTSIDE_TASK_CARD if in_card else LEGACY_SCHEDULE_WRITES
     visible = []
     for schema in specs:
         function = schema["function"]
-        if function["name"] in OUTSIDE_TASK_CARD:
+        if function["name"] in hidden:
             continue
-        if function["name"] == "work_task_run":
+        if in_card and function["name"] == "work_task_run":
             from copy import deepcopy
 
             schema = deepcopy(schema)

@@ -54,10 +54,9 @@ def _arguments(args: Any) -> bool:
     return isinstance(args, dict) and all(isinstance(key, str) for key in args) and _canonical(args) is not None
 
 
-# These tools create another task or address a legacy schedule, never the open card.
-OUTSIDE_TASK_CARD = frozenset(
-    {"task_add", "task_execute_once", "task_update", "task_remove", "task_pause", "work_task_create"}
-)
+# Web chat can read legacy receipts but only canonical commands can write.
+LEGACY_SCHEDULE_WRITES = frozenset({"task_add", "task_execute_once", "task_update", "task_remove", "task_pause"})
+OUTSIDE_TASK_CARD = LEGACY_SCHEDULE_WRITES | {"work_task_create"}
 
 
 def conversation_task_id(session: Any) -> str | None:
@@ -70,6 +69,8 @@ def conversation_task_id(session: Any) -> str | None:
 
 def task_command_refusal(session: Any, spec: Any, args: dict) -> str | None:
     """Check both model calls and persisted approvals, including those staged before an upgrade."""
+    if getattr(session, "channel", None) == "web" and spec.name in LEGACY_SCHEDULE_WRITES:
+        return "Изменение старого расписания недоступно. Откройте карточку задачи и проверьте её текущую версию."
     task_id = conversation_task_id(session)
     if task_id is None:
         return None

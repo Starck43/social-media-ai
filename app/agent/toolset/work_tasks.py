@@ -558,8 +558,8 @@ def register_work_task_tools() -> None:
             "Обновить методику задачи до актуальной версии привязанного сценария (публикует новую ревизию vN+1).",
             WRITE,
             True,
-            {"task_id": integer, "expected_version": {"type": ["integer", "null"], "minimum": 1}},
-            ["task_id"],
+            {"task_id": integer, "expected_version": integer},
+            ["task_id", "expected_version"],
         ),
         (
             "work_task_rollback_revision",
@@ -570,9 +570,9 @@ def register_work_task_tools() -> None:
             {
                 "task_id": integer,
                 "target_revision": integer,
-                "expected_version": {"type": ["integer", "null"], "minimum": 1},
+                "expected_version": integer,
             },
-            ["task_id", "target_revision"],
+            ["task_id", "target_revision", "expected_version"],
         ),
         (
             "work_task_read_results",

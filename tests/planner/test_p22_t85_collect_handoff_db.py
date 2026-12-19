@@ -1,12 +1,11 @@
 """Private handoff from a selected-source cron to a native scheduled revision."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from unittest.mock import AsyncMock
-from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -15,97 +14,25 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import AgentTask, Job, Source
-from app.models.billing.billing import PersonalBillingAccount
 from app.models.managers.job_manager import JobManager
-from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
-from app.services.billing.payer import (
-    configure_current_personal_account,
-    consent_current_user_as_task_payer,
-    resolve_scheduled_task_payer,
-)
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.monitoring.collector import ContentCollector
 from app.services.planner.legacy_migration import (
     LegacyMappingConflict,
     _agent_fingerprint,
-    project_legacy_task,
 )
 from app.services.planner.tasks import PlannerUnavailable
-from app.services.task_creation import create_task_with_sources, prepare_task_plan_create
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
-from app.tasks.cron import next_run_at
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_collect_handoff import reverse, switch
-from scripts.rehearse_task_fence import _check_target
-from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
-from tests.shared.payer_cleanup import purge_task_payer_consents
+from tests.shared.collect_handoff import drill as drill
+from tests.shared.collect_handoff import prepare_collection as _prepare
+from tests.shared.collect_handoff import switch_collection as _switch
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
-
-
-@pytest.fixture
-async def drill(workspace, monkeypatch):
-    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
-    if settings.DB_SCHEMA != "t12_drill":
-        pytest.skip("schedule transfer requires private t12_drill")
-    async with async_session_maker() as db:
-        await _check_target(db)
-    yield
-    await purge_tenant_audit_events(workspace.tenants[0].id)
-    await purge_task_payer_consents(workspace.tenants[0].id)
-    async with async_session_maker() as db, db.begin():
-        await db.execute(delete(PersonalBillingAccount).where(PersonalBillingAccount.user_id == workspace.user.id))
-
-
-async def _prepare(workspace, source_id):
-    tenant = workspace.tenants[0].id
-    zone = "Europe/Kirov"
-    cron = f"0 {(datetime.now(ZoneInfo(zone)).hour + 2) % 24} * * *"
-    pin = {"mode": "api"}
-    prepared = prepare_task_plan_create(
-        {},
-        {
-            "source_scope": "selected",
-            "source_ids": [source_id],
-            "vk_access": pin,
-            "trigger": {"type": "schedule", "cron": cron, "timezone": zone},
-        },
-        job_type="collect",
-    )
-    due = next_run_at(cron, zone, after=datetime.now(timezone.utc))
-    schedule = await create_task_with_sources(
-        task_values=dict(
-            name="Synthetic collection",
-            job_type="collect",
-            cron_expr=cron,
-            payload=prepared.payload,
-            is_active=True,
-            next_run_at=due,
-        ),
-        source_ids=[source_id],
-        tenant_id=tenant,
-    )
-    await configure_current_personal_account("5")
-    with pytest.raises(PersonalBillingUnavailable, match="consent"):
-        await resolve_scheduled_task_payer(task_id=schedule.id, tenant_id=tenant)
-    await consent_current_user_as_task_payer(schedule.id)
-    await AgentTask.objects.update_by_id(schedule.id, name="Edited collection")
-    projection = await project_legacy_task(tenant, "agent", schedule.id)
-    assert projection.title == "Edited collection"
-    row = await AgentTask.objects.get(id=schedule.id)
-    return schedule.id, dict(
-        expected_task_id=projection.id,
-        expected_version=projection.version,
-        expected_fingerprint=_agent_fingerprint(row),
-    )
-
-
-async def _switch(workspace, source_id):
-    schedule_id, expected = await _prepare(workspace, source_id)
-    return schedule_id, await switch(schedule_id, **expected)
 
 
 async def test_reject_drift_without_disarming_old_schedule(drill, workspace, vk_sources):

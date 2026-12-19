@@ -165,6 +165,7 @@ def _run_task_platform(coro):
     from app.core.permissions import get_current_user, operator_permission_scope, permission_scope
     from app.core.tenant_context import tenant_scope
     from app.models import User
+    from app.services.planner.legacy_migration import LegacyExecutionTransferred
 
     async def _authenticated():
         actor = get_current_user()
@@ -180,6 +181,12 @@ def _run_task_platform(coro):
     try:
         with tenant_scope(bypass=True), operator_permission_scope():
             return asyncio.run(_authenticated())
+    except LegacyExecutionTransferred as error:
+        from .task_output import task_print
+
+        task_print("[yellow]Schedule transferred. Review the task as a workspace member.[/yellow]")
+        task_print(f"worktasks --tenant <workspace> --user <member> resolve agent {error.schedule_id}")
+        raise typer.Exit(EXIT_TARGET_UNRESOLVED) from None
     except OperatorIdentityRequired:
         from .task_output import task_print as rprint
 

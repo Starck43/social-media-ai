@@ -34,6 +34,14 @@ class LegacyMappingConflict(LegacyIdentityError):
     """A legacy key is already bound to another canonical identity."""
 
 
+class LegacyExecutionTransferred(LegacyMappingConflict):
+    """The old schedule no longer owns execution. Resolve its alias read-only."""
+
+    def __init__(self, schedule_id: int):
+        super().__init__("execution_transferred")
+        self.schedule_id = schedule_id
+
+
 @dataclass(frozen=True)
 class LegacyReference:
     tenant_id: int
@@ -284,7 +292,7 @@ class LegacyCompatibilityWriter:
             and mapping is not None
             and (mapping.details or {}).get("execution_owner") == "task_trigger"
         ):
-            raise LegacyMappingConflict("execution_transferred")
+            raise LegacyExecutionTransferred(reference.legacy_id)
         return mapping
 
     async def require_agent_writer(self, session: AsyncSession, row: AgentTask) -> None:

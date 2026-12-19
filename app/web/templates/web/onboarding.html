@@ -1,4 +1,4 @@
-{% from "web/_macros.html" import control, source_fields, task_fields %}
+{% from "web/_macros.html" import source_fields %}
 {% extends "web/base.html" %}
 {% block title %}Начало работы — AI Monitor{% endblock %}
 {% block page_heading %}Начало работы{% endblock %}
@@ -7,7 +7,7 @@
     <div class="mb-6">
 
         <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Подключите источник, выберите методику анализа и создайте задачу. Запуск можно выполнить сразу или сохранить расписание.
+            Создайте задачу и подключите нужные источники. Для сбора без анализа сценарий не нужен.
         </p>
     </div>
 
@@ -27,7 +27,7 @@
             </div>
 
             {% if has_source %}
-                <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">Источник готов. Добавьте его в задачу анализа.</p>
+                <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">Источник готов. Добавьте его в задачу.</p>
                 <a href="/web/sources" class="mt-4 inline-block text-sm text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
                     Управлять источниками →
                 </a>
@@ -56,7 +56,7 @@
             <div class="flex items-start justify-between gap-3">
                 <div>
                     <p class="text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400">Шаг 2</p>
-                    <h2 class="mt-1 text-lg font-semibold">Задача анализа</h2>
+                    <h2 class="mt-1 text-lg font-semibold">Первая задача</h2>
                 </div>
                 {% if has_task %}
                     <span class="rounded-full bg-emerald-50 dark:bg-emerald-950 px-3 py-1 text-xs text-emerald-700 dark:text-emerald-400">готово</span>
@@ -66,39 +66,16 @@
             </div>
 
             {% if has_task %}
-                <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">Задача настроена — её можно запустить или изменить расписание.</p>
+                <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">Задача создана. Настроить запуск можно в её карточке.</p>
                 <a href="/web/tasks" class="mt-4 inline-block text-sm text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
                     Управлять задачами →
                 </a>
-            {% elif perms and perms.can('agenttask', 'create') %}
-                <form method="post" action="/web/tasks" class="mt-4 grid gap-3 sm:grid-cols-2">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="next" value="/web/onboarding">
-                    {{ task_fields(job_types, "ob") }}
-                    {# Bound the first analysis window to avoid importing all history. #}
-                    <div class="sm:col-span-2">
-                        <label for="ob-start_date" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">С какого периода анализировать</label>
-                        <input type="date" id="ob-start_date" name="start_date"
-                               value="{{ default_start_date }}" class="{{ control() }}">
-                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">За выбранный период задача соберёт новые данные и проанализирует доступные записи.</p>
-                    </div>
-                    <div class="sm:col-span-2">
-                        <label for="ob-cron" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Когда</label>
-                        <select id="ob-cron" name="cron_custom" required class="{{ control() }}">
-                            {% for expr, label in presets %}
-                                <option value="{{ expr }}">{{ label }} · {{ cron_to_human(expr) }}</option>
-                            {% endfor %}
-                        </select>
-                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                            Нужен свой интервал? Задайте его на <a href="/web/tasks" class="text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">странице задач</a>.
-                        </p>
-                    </div>
-                    <div class="sm:col-span-2">
-                        <button class="w-full rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
-                            Создать задачу анализа
-                        </button>
-                    </div>
-                </form>
+            {% elif perms and perms.can('plannertask', 'create') %}
+                <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">
+                    Начните с названия. Период сбора и расписание можно настроить в редакторе.
+                    Сохранение задачи не запускает сбор.
+                </p>
+                <a href="/web/tasks/new" class="ui-button ui-button-soft mt-4">Создать задачу</a>
             {% else %}
                 <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">
                     Недостаточно прав, чтобы создать задачу — обратитесь к владельцу workspace.

@@ -648,6 +648,11 @@ async def run_task_oneoff(
     from app.jobs.dispatcher import run_job_now
     from app.jobs.enqueue import enqueue_task_run
 
+    from app.core.permissions import has_permission
+
+    if not has_permission(_user, "agenttask", ActionType.CREATE):
+        raise HTTPException(status_code=403, detail="Missing permission: agenttask.create")
+
     # Create temporary task
     stamp = datetime.now(timezone.utc)
     safe_payload = _web_api_payload(payload)

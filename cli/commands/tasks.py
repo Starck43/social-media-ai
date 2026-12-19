@@ -126,19 +126,6 @@ async def _check_task_sources(source_ids: list[int], tenant_id: int) -> None:
         raise typer.Exit(f"[red]Source(s) {', '.join(map(str, foreign))} belong to another workspace[/red]")
 
 
-async def _set_task_sources(task_id: int, source_ids: list[int], tenant_id: int) -> None:
-    """Link a task to the given sources via the m2m table.
-
-    `agent_task_sources` has no tenant column of its own, so nothing stops a task
-    from being linked to a source of another workspace — and the job would then
-    read that source's rows. Check the sources against the task's workspace here.
-    """
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    await _check_task_sources(source_ids, tenant_id)
-    await AgentTaskManager().add_sources(task_id, source_ids)
-
-
 class OperatorIdentityRequired(PermissionError):
     """The task operator surface needs a fresh authenticated platform admin."""
 
@@ -1219,17 +1206,30 @@ async def _run_task(
             # unique per workspace: two one-offs started within the same second
             # would otherwise collide on that constraint.
             stamp = datetime.now(timezone.utc)
-            target = await AgentTask.objects.create(
-                name=f"one-off-{job_type}-{stamp:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}",
-                cron_expr="@once",
-                job_type=job_type,
-                payload=payload,
-                agent_scenario_id=scenario,
-                is_active=False,
-                next_run_at=None,  # disarmed one-shot: no scheduled fire
-            )
-            if _split_ints(sources):
-                await _set_task_sources(target.id, _split_ints(sources), target.tenant_id)
+            from app.core.database import new_session
+
+            # The operator is not a proven member owner. Never infer a card from
+            # that identity or leave an unlinked one-off on source failure.
+            parts = (sources or "").replace(",", " ").split()
+            if sources is not None and (not parts or any(not part.isdecimal() for part in parts)):
+                rprint("[red]Specify numeric source IDs[/red]")
+                raise typer.Exit(EXIT_USAGE)
+            source_ids = [int(part) for part in parts]
+            if source_ids:
+                await _check_task_sources(source_ids, tenant_id)
+            async with new_session() as session, session.begin():
+                target = await AgentTask.objects.create(
+                    session=session,
+                    name=f"one-off-{job_type}-{stamp:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}",
+                    cron_expr="@once",
+                    job_type=job_type,
+                    payload=payload,
+                    agent_scenario_id=scenario,
+                    is_active=False,
+                    next_run_at=None,
+                )
+                if source_ids:
+                    await AgentTaskManager().set_sources(target.id, source_ids, session=session)
 
     # Full-cycle refresh: for `collect` re-fetch + re-analyze (overwrite by
     # source/date); for other job types just pass the flag so the handler can

@@ -340,3 +340,75 @@ input:disabled + .sc-choice-circle { opacity: .6; }
 @media (prefers-reduced-motion: reduce) {
     .ui-panel-motion { transition: none; }
 }
+
+/* Unified illustrated empty state (matching first-task creation card in task_hub) */
+.ui-empty-card {
+    display: grid;
+    justify-items: center;
+    gap: .35rem;
+    padding: 2.5rem 1.25rem 2.75rem;
+    text-align: center;
+    border-radius: 1rem;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+}
+.ui-empty-card--bare {
+    border: 0;
+    background: transparent;
+    padding: 2rem 1rem 2.5rem;
+}
+.ui-empty-card-art {
+    width: 7rem;
+    height: 7rem;
+    margin-bottom: .65rem;
+}
+.ui-empty-card-halo { fill: var(--ui-accent-soft); }
+.ui-empty-card-sheet {
+    fill: var(--color-surface);
+    stroke: var(--color-border-strong);
+    stroke-width: 1.5;
+}
+.ui-empty-card-sheet--back {
+    fill: var(--color-surface-secondary);
+    stroke: var(--color-border);
+}
+.ui-empty-card-dot { fill: var(--color-border-strong); }
+.ui-empty-card-line {
+    fill: none;
+    stroke: var(--color-border-strong);
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+.ui-empty-card-accent-stroke {
+    fill: none;
+    stroke: var(--ui-accent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.ui-empty-card-badge {
+    fill: var(--ui-accent-soft);
+    stroke: var(--ui-accent);
+    stroke-width: 1.5;
+}
+.ui-empty-card-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--color-text);
+    text-wrap: balance;
+}
+.ui-empty-card-hint {
+    margin: 0 0 .9rem;
+    max-width: 28rem;
+    font-size: .875rem;
+    line-height: 1.5;
+    color: var(--color-text-secondary);
+}
+.ui-empty-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: .5rem .65rem;
+}

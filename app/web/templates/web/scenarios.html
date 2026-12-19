@@ -1,5 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon %}
+{% from "web/_macros.html" import empty_state_card %}
 {% block title %}Сценарии{% endblock %}
 {% block page_heading %}Сценарии{% endblock %}
 {% block extra_head %}
@@ -266,14 +267,14 @@
         {% endfor %}
     </div>
     {% else %}
-    <div class="ui-card p-10 text-center">
-        <p class="text-sm text-slate-600 dark:text-slate-400">Сценариев пока нет.</p>
-        {% if can_create_btn %}
-        <a href="/web/scenarios/new" class="ui-button ui-button-primary mt-3">
-            {{ icon('plus') }}<span>Создать сценарий</span>
-        </a>
-        {% endif %}
-    </div>
+    {{ empty_state_card(
+        "Сценариев пока нет",
+        hint="Создайте сценарий анализа — агент будет разбирать публикации, почту или документы по вашим правилам.",
+        cta_label="Создать сценарий" if can_create_btn else "",
+        cta_href="/web/scenarios/new",
+        art="scenarios",
+        attrs={"data-scenarios-empty": ""},
+    ) }}
     {% endif %}
 </div>
 

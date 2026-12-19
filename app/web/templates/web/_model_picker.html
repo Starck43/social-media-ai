@@ -36,9 +36,11 @@
                     {% for opt in [none] + models|list %}
                     {% set id = opt.id if opt else '' %}
                     {% set current = id == (selected or '') %}
+                    {% set has_efforts = (not scenario and not task and opt and opt.efforts) %}
                     {% set level = (effort if current and effort in opt.efforts else opt.efforts|first) if opt and opt.efforts else '' %}
                     <li><button type="{{ 'submit' if chat else 'button' }}" {% if chat %}form="chat-model-form" name="model_id"{% endif %}
                             value="{{ id }}{{ ':' ~ level if level else '' }}" data-id="{{ id }}"
+                            data-has-efforts="{{ 'true' if has_efforts else 'false' }}"
                             class="chat-model-option{{ ' is-current' if current }}" aria-pressed="{{ current|lower }}"
                             data-chat-model-option data-model-search="{{ (opt.name ~ ' ' ~ opt.model_id ~ ' ' ~ opt.provider_name)|lower if opt else 'автовыбор по умолчанию' }}">
                         {% if (chat or task) and opt %}
@@ -48,6 +50,7 @@
                         {% endif %}
                         <span class="chat-model-option-name">{{ (opt.name or opt.label) if opt else 'Автовыбор' }}</span>
                         {% if opt %}{{ model_caps(opt.analyze) }}{% endif %}
+                        {% if has_efforts %}<span class="chat-model-option-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>{% endif %}
                         {% if task and opt %}<span class="sr-only">{{ opt.source_label }} · {{ opt.capability_label }}</span>{% endif %}
                     </button></li>
                     {% endfor %}
@@ -56,6 +59,12 @@
             </div>
             {% if not scenario and not task %}
             <div class="chat-model-detail" data-chat-model-detail>
+                <div class="chat-model-detail-nav">
+                    <button type="button" class="chat-model-back" data-chat-model-back aria-label="Назад к списку моделей">
+                        {{ icon('chevron-down', 'chat-model-back-chevron') }}
+                        <span>Модели</span>
+                    </button>
+                </div>
                 {% for opt in [none] + models|list %}
                 <section data-detail="{{ opt.id if opt else '' }}" {% if (opt and opt != active) or (not opt and active) %}hidden{% endif %}>
                     {% if opt %}
@@ -69,7 +78,8 @@
                         {% set chosen = effort if opt.id == selected and effort in opt.efforts else opt.efforts|first %}
                         {% for code, title in opt.efforts.items() %}
                         <button type="{{ 'submit' if chat else 'button' }}" {% if chat %}form="chat-model-form" name="model_id"{% endif %}
-                                value="{{ opt.id }}:{{ code }}" aria-pressed="{{ (code == chosen)|lower }}">{{ title }}</button>
+                                value="{{ opt.id }}:{{ code }}" aria-pressed="{{ (code == chosen)|lower }}"
+                                data-model-id="{{ opt.id }}" data-effort="{{ code }}">{{ title }}</button>
                         {% endfor %}
                     </div>
                     {% endif %}

@@ -304,6 +304,12 @@ async def test_onboarding_uses_visible_canonical_card_and_never_dispatches(drill
         assert 'href="/web/tasks/new"' in page.text
         editor = await http.get("/web/tasks/new")
         assert editor.status_code == 200
+        for old in ("/web/tasks", "/tasks"):
+            response = await http.post(
+                old, data={"_csrf": csrf(editor), "name": "old", "job_type": "collect", "cron_custom": "@once"}
+            )
+            assert response.status_code == 303 and response.headers["location"] == "/web/tasks/new"
+            editor = await http.get("/web/tasks/new")
         saved = await http.post("/web/tasks/new", data={"_csrf": csrf(editor), "title": "First manual card"})
         assert saved.status_code == 303
         after = await http.get("/web/onboarding")
@@ -371,3 +377,30 @@ async def test_installed_cli_exposes_member_commands_and_never_mutates_by_name(d
         assert current and not current.is_active and current.cron_expr == "0 8 * * *"
     help_page = await asyncio.to_thread(CliRunner().invoke, app, ["worktasks", "--help"])
     assert help_page.exit_code == 0 and "schedule" in help_page.output
+
+
+async def test_retired_v1_never_creates_or_launches_and_preserves_reads(client, workspace):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        row = await AgentTask.objects.create(
+            name="Unmapped schedule", job_type="collect", cron_expr="0 8 * * *", is_active=False
+        )
+    root = "/api/v1/tasks"
+    for path in ("", "/run", "/run/plan"):
+        response = await client.post(root + path, json={"name": "No copy", "cron_expr": "@once", "job_type": "collect"})
+        assert response.status_code == 409 and "location" not in response.headers
+        assert "POST /api/v2/tasks" in response.json()["detail"]["commands"]
+    old = f"{root}/{row.id}"
+    for method, path in (("PATCH", ""), ("PATCH", "/pause?resume=true"), ("DELETE", ""), ("POST", "/run")):
+        response = await client.request(method, old + path)
+        assert response.status_code == 409 and "location" not in response.headers
+        detail = response.json()["detail"]
+        assert detail["code"] == "legacy_write_retired"
+        assert detail["resolve"] == f"/api/v2/tasks/legacy/agent/{row.id}"
+        assert (await client.get(detail["resolve"])).status_code == 404
+    assert (await client.get(old)).json()["name"] == row.name
+    with workspace.scope():
+        assert not (await AgentTask.objects.get(id=row.id)).is_active
+    async with async_session_maker() as db:
+        assert not await db.scalar(select(AgentTask.id).filter_by(tenant_id=tenant, name="No copy"))
+        assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))

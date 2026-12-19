@@ -26,7 +26,6 @@ from .commands.tasks import (
     _remove_task,
     _run_platform,
     _run_task,
-    _set_task_sources,
     _split_ints,
     _split_names,
     _split_phrases,

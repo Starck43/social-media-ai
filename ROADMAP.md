@@ -64,7 +64,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
-* [P22-T120](docs/audit/p22/p22-t120.md) — Check worker failure after single admission of run #33 (job #53300, `unexpected_error`). Reconcile the unknown outcome and any effects before considering a retry.
+* [P22-T120](docs/audit/p22/p22-t120.md) — Investigate worker failures #33 (`unexpected_error`) and #34 (`value_error`). The authorized retry #35 finished with partial coverage and a truncated analysis. Check output completeness and missing job attribution in the web analysis attempt journal. No automatic replay.
 
 * [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors after P22-T105, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 

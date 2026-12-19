@@ -318,9 +318,14 @@ this setting does not append a plan step or change the task collection schedule.
 `digestrun.create` is required to enable; `digestrun.view` gates reads. The
 service checks the task's current visibility and membership on every access.
 
-Each subscription owns an `AgentTask(job_type="digest.subscription")` schedule.
-The existing supervisor tick and worker run it without a web request. Presets
-fire at 09:00 daily, Monday weekly, or the first day of each month, in the
+By default the supervisor and worker run the subscription through its legacy
+`AgentTask(job_type="digest.subscription")` schedule. [T98](../audit/p22/p22-t98.md#working-rollout-still-gated)
+added a separately gated native path for one confirmed scheduled subscription
+with a verified personal payer and recipient. Its switches default off. No live
+cutover or send was part of acceptance; [native manual delivery](../tasks/p22-t98-f7.md)
+is a separate follow-up.
+
+Presets fire at 09:00 daily, Monday weekly, or the first day of each month, in the
 workspace timezone. P22-T56 owns the subscription control center in `/digests`;
 this task supplies its model/service, wizard control and delivery history.
 

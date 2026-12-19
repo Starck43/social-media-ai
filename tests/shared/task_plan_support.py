@@ -157,8 +157,13 @@ def adapter_update(surface, payload, changes):
         # while this helper deliberately skips CLI module initialization.
         "cli.commands.task_output": NS(task_print=lambda *_args, **_kwargs: None),
     }
+
+    class LegacyExecutionTransferred(Exception):
+        pass
+
     if surface == "api":
         namespace = {
+            "LegacyExecutionTransferred": LegacyExecutionTransferred,
             "router": NS(patch=lambda *a, **kw: lambda f: f),
             "Depends": lambda *a: None,
             "require_model_perm": lambda *a: None,
@@ -183,6 +188,8 @@ def adapter_update(surface, payload, changes):
         asyncio.run(module.update_task(7, request, _user=NS(id=5)))
     elif surface == "chat":
         namespace = {
+            "LegacyExecutionTransferred": LegacyExecutionTransferred,
+            "agent_task_url": source_functions("app/services/task_contracts.py", ["agent_task_url"], {}).agent_task_url,
             "tool": lambda **kw: lambda f: f,
             "_MAX_PG_INTEGER": 2_147_483_647,
             "_get_job_types": lambda: ("collect", "analyze", "digest", "prune", "learn", "reflect"),

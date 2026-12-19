@@ -11,7 +11,8 @@ from app.core.tenant_context import tenant_scope
 from app.models import Platform
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.tasks.cron import next_run_at
-from tests.api.test_api_permissions import _auth_headers, _client, _drop, _platform_value, _register_owner
+from tests.api.test_api_permissions import _auth_headers, _drop, _platform_value, _register_owner
+from tests.shared.legacy_task_adapters import historical_api_client
 
 
 async def _vk_platform_id() -> int:
@@ -23,7 +24,7 @@ async def _vk_platform_id() -> int:
 @pytest.mark.tenancy
 async def test_legacy_task_source_links_round_trip_and_survive_omitted_patch() -> None:
     """Legacy API source_ids still write links; omission preserves them on PATCH."""
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner, tenant_id = await _register_owner(client, "P8T29SourceRoundTrip")
         headers = await _auth_headers(client, owner.username)
         source_id = None
@@ -43,7 +44,7 @@ async def test_legacy_task_source_links_round_trip_and_survive_omitted_patch() -
             source_id = source_response.json()["id"]
 
             created = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": f"source-round-trip-{secrets.token_hex(3)}",
                     "cron_expr": "0 9 * * *",
@@ -60,7 +61,7 @@ async def test_legacy_task_source_links_round_trip_and_survive_omitted_patch() -
                 assert await AgentTaskManager().get_sources(task_id) == [source_id]
 
             explicit = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"source_ids": [source_id]},
                 headers=headers,
             )
@@ -69,7 +70,7 @@ async def test_legacy_task_source_links_round_trip_and_survive_omitted_patch() -
                 assert await AgentTaskManager().get_sources(task_id) == [source_id]
 
             omitted = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"name": "renamed-source-round-trip"},
                 headers=headers,
             )
@@ -78,7 +79,7 @@ async def test_legacy_task_source_links_round_trip_and_survive_omitted_patch() -
                 assert await AgentTaskManager().get_sources(task_id) == [source_id]
         finally:
             if task_id is not None:
-                await client.delete(f"/api/v1/tasks/{task_id}", headers=headers)
+                await client.delete(f"/api/v1/fixture-tasks/{task_id}", headers=headers)
             if source_id is not None:
                 await client.delete(f"/api/v1/sources/{source_id}", headers=headers)
             await _drop(owner, tenant_id)
@@ -87,7 +88,7 @@ async def test_legacy_task_source_links_round_trip_and_survive_omitted_patch() -
 @pytest.mark.tenancy
 async def test_plan_source_links_and_plan_payload_stay_in_sync() -> None:
     """Plan-owned sources cannot be changed through the legacy field alone."""
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner, tenant_id = await _register_owner(client, "P8T29PlanSourceSync")
         headers = await _auth_headers(client, owner.username)
         source_id = None
@@ -117,7 +118,7 @@ async def test_plan_source_links_and_plan_payload_stay_in_sync() -> None:
             }
             before = datetime.now(timezone.utc)
             created = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": f"planned-source-sync-{secrets.token_hex(3)}",
                     "job_type": "collect",
@@ -141,7 +142,7 @@ async def test_plan_source_links_and_plan_payload_stay_in_sync() -> None:
                 assert await AgentTaskManager().get_sources(task_id) == [source_id]
 
             diverged = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"source_ids": []},
                 headers=headers,
             )
@@ -150,7 +151,7 @@ async def test_plan_source_links_and_plan_payload_stay_in_sync() -> None:
                 assert await AgentTaskManager().get_sources(task_id) == [source_id]
 
             payload_update = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"payload": {"round_trip_marker": "preserved-plan"}},
                 headers=headers,
             )
@@ -163,7 +164,7 @@ async def test_plan_source_links_and_plan_payload_stay_in_sync() -> None:
                 assert await AgentTaskManager().get_sources(task_id) == [source_id]
         finally:
             if task_id is not None:
-                await client.delete(f"/api/v1/tasks/{task_id}", headers=headers)
+                await client.delete(f"/api/v1/fixture-tasks/{task_id}", headers=headers)
             if source_id is not None:
                 await client.delete(f"/api/v1/sources/{source_id}", headers=headers)
             await _drop(owner, tenant_id)

@@ -1,5 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import badge, control %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}База знаний — AI Assistant{% endblock %}
 {% block page_heading %}База знаний{% endblock %}
 {% block page_actions %}
@@ -9,6 +10,7 @@
 <a href="/web/knowledge/research" class="ui-control">Веб-ресёрч и разбор сайтов</a>
 <a href="/web/documents" class="ui-control">Перейти к документам</a>
 <a href="/web/chat" class="ui-control">← К чату</a>
+{% if not evidence_rows and not q|default('') and not entry_result|default(none) %}{{ services_panel_toggle() }}{% endif %}
 {% endblock %}
 {% block right_panel %}
 <div class="space-y-3 text-sm">
@@ -137,6 +139,31 @@
     </section>
     {% endif %}
 
+    {% if not evidence_rows and not q|default('') and not entry_result|default(none) %}
+    {% set evidence_welcome = true %}
+    {% set evidence_empty_eyebrow = "Первый шаг · База знаний" %}
+    {% set evidence_empty_title = "База знаний пока пуста" %}
+    {% set evidence_empty_hint = "Подключите диски, почту или каналы в панели сервисов — агент соберёт проверенные фрагменты с указанием первоисточника и быстрым поиском." %}
+    {% set evidence_mobile_services = "Подключить источники" %}
+    {% set evidence_welcome_steps = (
+        ("Подключите источники", "Выберите диски, почту, Telegram или ВКонтакте в панели сервисов."),
+        ("Соберите фрагменты", "Агент извлечёт ключевые выдержки с привязкой к ревизии."),
+        ("Ищите и обсуждайте", "Находите нужные факты и передавайте их в чат или задачи."),
+    ) %}
+    <div class="empty-services-layout" data-empty-services-layout>
+        <div class="empty-services-main space-y-6">
+            {% include "web/_evidence_rows.html" %}
+        </div>
+        {{ services_sidebar(
+            section_services|default([]),
+            connector_states|default({}),
+            title=services_panel_title|default('Источники базы знаний'),
+            hint=services_panel_hint|default('Подключите диски, почту и каналы — важные фрагменты сохранятся со ссылкой на оригинал.'),
+            fallback_platforms=('yandex_disk', 'mailru_cloud', 'email', 'telegram', 'vk'),
+        ) }}
+    </div>
+    {% else %}
     {% include "web/_evidence_rows.html" %}
+    {% endif %}
 </div>
 {% endblock %}

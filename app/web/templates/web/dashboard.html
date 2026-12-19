@@ -1,6 +1,7 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import brand_icon %}
 {% from "web/_macros.html" import empty_state_card, incomplete_analysis_badge, icon with context %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сегодня — AI Assistant{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
@@ -44,7 +45,7 @@
 {% endblock %}
 {% block page_heading %}Сегодня{% endblock %}
 {% block page_context %}{% endblock %}
-{% block page_actions %}{% if today_date_label | default('') %}<span class="today-header-date">{{ today_date_label }}</span>{% endif %}{% endblock %}
+{% block page_actions %}{% if today_date_label | default('') %}<span class="today-header-date">{{ today_date_label }}</span>{% endif %}{% if next_step|default(none) %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block content %}
 {% macro render_item_state_controls(item, today, csrf) %}
 {% if item.actor_state in ('dismissed', 'snoozed') %}
@@ -499,14 +500,31 @@
     {% if not (today | default(false)) %}{{ render_home_results() }}{% endif %}
 
     {% if next_step %}
-    <div class="mt-5">
-        {{ empty_state_card(
-            "Начните с одного шага",
-            hint="Создайте первую задачу — настройте мониторинг, сводки или работу с документами.",
-            cta_label=next_step.label,
-            cta_href=next_step.href,
-            art="tasks",
-            attrs={"data-home-next-step": ""},
+    <div class="mt-5 empty-services-layout" data-empty-services-layout>
+        <div class="empty-services-main">
+            {{ empty_state_card(
+                "Добро пожаловать — начните с первого шага",
+                eyebrow="Первый шаг · Сегодня",
+                hint="Подключите рабочие сервисы и создайте первую задачу — на этом экране соберутся сводка дня, решения и важные события.",
+                cta_label=next_step.label,
+                cta_href=next_step.href,
+                mobile_services_label="Подключить сервисы",
+                steps=(
+                    ("Подключите сервисы", "Выберите каналы, почту, диски или календарь в панели сервисов."),
+                    ("Создайте задачу", "Настройте мониторинг, регулярную сводку или разбор писем."),
+                    ("Получайте сводку дня", "Результаты и запросы на согласование появятся на одном экране."),
+                ),
+                welcome=true,
+                art="tasks",
+                attrs={"data-home-next-step": ""},
+            ) }}
+        </div>
+        {{ services_sidebar(
+            section_services|default([]),
+            connector_states|default({}),
+            title=services_panel_title|default('Сервисы для старта'),
+            hint=services_panel_hint|default('Подключите каналы, почту и календари — здесь соберётся ваша сводка дня.'),
+            fallback_platforms=('vk', 'telegram', 'email', 'yandex_disk', 'google_calendar', 'yandex_calendar'),
         ) }}
     </div>
     {% endif %}

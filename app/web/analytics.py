@@ -367,10 +367,17 @@ async def analytics_page(request: Request):
             return_to=_analytics_origin(request, days_key),
         )
 
+    service_ctx: dict[str, Any] = {}
+    if not data.get("kpis", {}).get("total_analyses") and not data.get("chains"):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "analytics")
+
     return render(
         request,
         "web/analytics.html",
         section="analytics",
+        **service_ctx,
         analytics=data,
         days=days_key,
         periods=PERIODS,

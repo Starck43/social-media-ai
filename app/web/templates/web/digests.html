@@ -1,7 +1,9 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import empty_state_card %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Рассылки — AI Monitor{% endblock %}
 {% block page_heading %}Рассылки{% endblock %}
+{% block page_actions %}{% if (can_view|default(true)) and not subscriptions %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block content %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 {% set periods = periods|default([('day', 'День'), ('week', 'Неделя'), ('month', 'Месяц')]) %}
@@ -51,12 +53,35 @@
     {% if sub.manual_unavailable %}<p class="mt-2 text-xs ui-muted" id="digest-manual-{{ sub.id }}">Для этой подписки ручная отправка пока недоступна.</p>{% endif %}
     <p class="mt-2 text-xs ui-muted">Отправка идёт через очередь. Уже отправленные результаты повторно не отправляются; неподтверждённая доставка требует сверки.</p>
 </article>
-{% else %}{{ empty_state_card(
-        "Рассылок пока нет",
-        hint="Добавьте рассылку для задачи с результатами, чтобы регулярно получать сводки в выбранные каналы.",
-        art="messages",
-        attrs={"data-digests-empty": ""},
-    ) }}{% endfor %}
+{% else %}
+<div class="empty-services-layout" data-empty-services-layout>
+    <div class="empty-services-main">
+        {{ empty_state_card(
+            "Рассылок пока нет",
+            eyebrow="Первый шаг · Рассылки",
+            hint="Подключите каналы доставки и добавьте рассылку для задачи с результатами — сводки будут приходить по расписанию без лишнего шума.",
+            cta_label="Создать задачу" if (not available_tasks and perms is defined and perms and perms.can('plannertask', 'create')) else "",
+            cta_href="/web/tasks/new",
+            mobile_services_label="Подключить каналы",
+            steps=(
+                ("Подключите каналы", "Настройте Telegram, почту или Slack в панели сервисов."),
+                ("Выберите задачу", "Подключите рассылку к задаче с результатами анализа."),
+                ("Получайте дайджесты", "Контролируйте историю и статус каждой доставки."),
+            ),
+            welcome=true,
+            art="messages",
+            attrs={"data-digests-empty": ""},
+        ) }}
+    </div>
+    {{ services_sidebar(
+        section_services|default([]),
+        connector_states|default({}),
+        title=services_panel_title|default('Каналы для рассылок'),
+        hint=services_panel_hint|default('Подключите мессенджеры и почту для сбора данных и доставки регулярных сводок.'),
+        fallback_platforms=('telegram', 'email', 'vk', 'slack'),
+    ) }}
+</div>
+{% endfor %}
 </section>
 <section class="mt-6 ui-card" aria-labelledby="digest-add-heading">
     <h2 id="digest-add-heading" class="font-semibold">Добавить рассылку</h2>

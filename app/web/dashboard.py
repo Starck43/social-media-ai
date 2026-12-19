@@ -563,6 +563,10 @@ async def dashboard(request: Request):
         or "Europe/Moscow"
     )
     today_dock = build_today_dock_context(extra_context.get("today"), recent_runs_24h)
+    if next_step:
+        from app.web.section_services import section_service_context
+
+        extra_context.update(await section_service_context(request, "dashboard"))
 
     return render(
         request,

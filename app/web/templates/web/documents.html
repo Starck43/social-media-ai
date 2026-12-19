@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Документы и версии — AI Assistant{% endblock %}
 {% block page_heading %}Документы и версии{% endblock %}
 {% block page_actions %}
@@ -8,6 +9,7 @@
 {% endif %}
 <a href="/web/knowledge" class="ui-control">← К базе знаний</a>
 <a href="/web/cases" class="ui-control">Предложения</a>
+{% if not evidence_rows and not entry_result|default(none) %}{{ services_panel_toggle() }}{% endif %}
 {% endblock %}
 {% block right_panel %}
 <div class="space-y-3 text-sm">
@@ -130,6 +132,31 @@
     </section>
     {% endif %}
 
+    {% if not evidence_rows and not entry_result|default(none) %}
+    {% set evidence_welcome = true %}
+    {% set evidence_empty_eyebrow = "Первый шаг · Документы и версии" %}
+    {% set evidence_empty_title = "Документов пока нет" %}
+    {% set evidence_empty_hint = "Подключите облачные диски, почту или 1С в панели сервисов — здесь появятся версии документов с проверкой правок, историей и точными цитатами." %}
+    {% set evidence_mobile_services = "Подключить хранилища" %}
+    {% set evidence_welcome_steps = (
+        ("Подключите хранилища", "Добавьте Яндекс.Диск, Облако Mail.ru, почту или 1С в панели сервисов."),
+        ("Сохраните версии", "Загрузите или синхронизируйте документы в рабочее пространство."),
+        ("Сравнивайте и ссылайтесь", "Отслеживайте изменения между ревизиями и создавайте задачи."),
+    ) %}
+    <div class="empty-services-layout" data-empty-services-layout>
+        <div class="empty-services-main space-y-6">
+            {% include "web/_evidence_rows.html" %}
+        </div>
+        {{ services_sidebar(
+            section_services|default([]),
+            connector_states|default({}),
+            title=services_panel_title|default('Хранилища документов'),
+            hint=services_panel_hint|default('Подключите облачные диски, почту или 1С, чтобы сверять версии и работать с цитатами.'),
+            fallback_platforms=('yandex_disk', 'mailru_cloud', 'email', 'onec'),
+        ) }}
+    </div>
+    {% else %}
     {% include "web/_evidence_rows.html" %}
+    {% endif %}
 </div>
 {% endblock %}

@@ -331,8 +331,7 @@ async def _rows(session, world, job_id):
     return receipt, personal, reservation, state, day
 
 
-@pytest.mark.parametrize("guarded", [False, True], ids=["ordinary", "current-authority"])
-async def test_canonical_unknown_and_exact_late_personal_observation_settle_original_day_once(world, guarded):
+async def _pending_response(world):
     task, ref = await _plan(world)
     with world.scope():
         admitted = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="test")
@@ -387,6 +386,41 @@ async def test_canonical_unknown_and_exact_late_personal_observation_settle_orig
         assert attempt == AnalysisAttempt(
             world.tenant, task.id, ref.revision, admitted.run_id, job.id, world.user, world.account, receipt.dispatch_id
         )
+    return task, ref, admitted, job, attempt, event, reservation
+
+
+async def test_conflicting_stored_responses_hold_original_reservation(world):
+    _, _, _, job, attempt, first, reservation = await _pending_response(world)
+    async with async_session_maker() as session:
+        receipt, *_ = await _rows(session, world, job.id)
+        record = {name: getattr(receipt, name) for name in RECEIPT_FIELDS}
+    second = build_outcome_event(
+        record,
+        event_id=uuid4().hex,
+        observed_at=datetime.now(timezone.utc),
+        event_kind="reconciliation",
+        dispatch_state="response_received",
+        outcome="succeeded",
+        accounting_envelope={**world.observed[0], "accounting_cost_usd": "0.0011"},
+    )
+    with world.scope():
+        assert await LLMOutcomeEvent.objects.record_event(second)
+        for event in (first, second):
+            with pytest.raises(PermissionError, match="analysis_reconciliation_unavailable"):
+                await reconcile_analysis(attempt, event_id=event["event_id"])
+    async with async_session_maker() as session:
+        _, _, _, state, day = await _rows(session, world, job.id)
+        assert state.status == "reserved" and day.reserved_usd == reservation.ceiling_usd
+        assert day.settled_usd == 0 and len(world.calls) == 1
+        assert not await session.scalar(
+            select(PersonalLLMLedgerEntry).filter_by(dispatch_id=attempt.dispatch_id, entry_kind="settlement")
+        )
+
+
+@pytest.mark.parametrize("guarded", [False, True], ids=["ordinary", "current-authority"])
+async def test_canonical_unknown_and_exact_late_personal_observation_settle_original_day_once(world, guarded):
+    task, ref, admitted, job, attempt, event, reservation = await _pending_response(world)
+    with world.scope():
         if guarded:
             await _deny_inexact_or_revoked(world, attempt, event["event_id"])
 

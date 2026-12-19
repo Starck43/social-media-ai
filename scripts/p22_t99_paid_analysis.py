@@ -129,6 +129,15 @@ async def reconcile_analysis(attempt: AnalysisAttempt, *, event_id: str) -> bool
 
 
 async def _settlement_scope(session, attempt, source_id, event_id):
+    # The disposable stand has one producer. Refuse concurrent inserts during
+    # the inventory instead of accepting the first of two competing outcomes.
+    await session.execute(
+        text(
+            "LOCK TABLE t99_settlement_drill.llm_dispatch_receipts, "
+            "t99_settlement_drill.personal_llm_dispatches, t99_settlement_drill.llm_outcome_events "
+            "IN SHARE MODE NOWAIT"
+        )
+    )
     # A fallback or fan-out would require a separate per-dispatch proof.
     for model in (LLMDispatchReceipt, PersonalLLMDispatch):
         rows = (
@@ -162,29 +171,23 @@ async def _settlement_scope(session, attempt, source_id, event_id):
     scope = dict(dispatch_id=attempt.dispatch_id, account_id=account.id, utc_day=day)
     _require(await session.scalar(select(PersonalLLMReservation).filter_by(**scope)))
     state = await session.scalar(select(PersonalLLMReservationState).filter_by(**scope).with_for_update())
-    event = await session.scalar(
-        select(LLMOutcomeEvent).filter_by(
-            tenant_id=attempt.tenant_id,
-            dispatch_id=attempt.dispatch_id,
-            event_id=event_id,
-            event_kind="reconciliation",
-            dispatch_state="response_received",
-            outcome="succeeded",
+    events = (
+        await session.scalars(
+            select(LLMOutcomeEvent).filter_by(tenant_id=attempt.tenant_id, dispatch_id=attempt.dispatch_id).limit(3)
         )
+    ).all()
+    _require(state and len(events) == 2)
+    initial, final = sorted(events, key=lambda item: item.id)
+    _require(
+        initial.event_kind == "observation"
+        and initial.dispatch_state == "possible"
+        and initial.outcome == "unknown"
+        and final.event_kind == "reconciliation"
+        and final.event_id == event_id
+        and final.dispatch_state == "response_received"
+        and final.outcome == "succeeded"
+        and final.cost_certainty in {"priced", "free"}
+        and final.cost_usd is not None
+        and final.observed_at >= initial.observed_at
+        and (state.status, state.latest_event_id) in {("reserved", initial.event_id), ("settled", final.event_id)}
     )
-    _require(state and event and event.cost_certainty in {"priced", "free"} and event.cost_usd is not None)
-    if state.status == "settled":
-        _require(state.latest_event_id == event_id)
-    else:
-        _require(
-            state.status == "reserved"
-            and await session.scalar(
-                select(LLMOutcomeEvent).filter_by(
-                    tenant_id=attempt.tenant_id,
-                    dispatch_id=attempt.dispatch_id,
-                    event_id=state.latest_event_id,
-                    dispatch_state="possible",
-                    outcome="unknown",
-                )
-            )
-        )

@@ -460,7 +460,7 @@ async def test_wizard_posts_exactly_the_fields_the_list_pages_expose() -> None:
     """
     wizard = _render("web/onboarding.html")
 
-    wizard_source = _form_fields(wizard, "/web/sources")
+    wizard_source = _form_fields(wizard, "/sources")
     list_source = _form_fields(_render("web/sources.html"), "/sources")
     # `next` is the wizard's own addition — it is what sends the POST back here
     # instead of to the list page — so it is the one field allowed to exist

@@ -300,11 +300,12 @@ async def test_onboarding_uses_visible_canonical_card_and_never_dispatches(drill
             assert not await db.scalar(select(Job.id).where(Job.tenant_id == workspace.tenants[0].id))
 
 
-async def test_operator_oneoff_unknown_source_leaves_no_schedule(drill, workspace, operator):
+@pytest.mark.parametrize(("source", "error"), [("2147483647", "Unknown source"), ("bad", "Specify numeric source IDs")])
+async def test_operator_oneoff_unknown_source_leaves_no_schedule(drill, workspace, operator, source, error):
     tenant = workspace.tenants[0].id
-    args = ["--operator-user", str(operator.id), "collect", "--tenant", str(tenant), "--sources", "2147483647"]
+    args = ["--operator-user", str(operator.id), "collect", "--tenant", str(tenant), "--sources", source]
     result = await asyncio.to_thread(CliRunner().invoke, task_app, args)
-    assert result.exit_code != 0
+    assert result.exit_code != 0 and error in result.output
     async with async_session_maker() as db:
         assert not await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == tenant))
         assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))

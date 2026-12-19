@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
 from dataclasses import dataclass
-from importlib.util import find_spec
-from io import StringIO
 from typing import Literal
 
 from markdown_it import MarkdownIt
 from markupsafe import Markup, escape
-
 
 MAX_CHARS = 32_768
 _SECTIONS = {
@@ -38,9 +34,58 @@ class Answer:
     html: Markup
     text: str
     title: str
+    document: str
+    notes: tuple[str, ...]
     fingerprint: str
     table: tuple[tuple[str, ...], ...]
     formats: tuple[str, ...]
+
+
+def _inline(token):
+    parts = []
+    href = None
+    for child in token.children or ():
+        if child.type == "link_open":
+            href = child.attrGet("href")
+        elif child.type == "link_close":
+            if href and (not parts or parts[-1] != href):
+                parts.append(f" ({href})")
+            href = None
+        elif child.type in {"text", "code_inline"}:
+            parts.append(child.content)
+        elif child.type in {"softbreak", "hardbreak"}:
+            parts.append("\n")
+    return "".join(parts)
+
+
+def _readable(tokens):
+    lines, counters, row = [], [], None
+    marker = ""
+    for token in tokens:
+        if token.type == "ordered_list_open":
+            counters.append(int(token.attrGet("start") or 1))
+        elif token.type == "bullet_list_open":
+            counters.append(None)
+        elif token.type in {"ordered_list_close", "bullet_list_close"}:
+            counters.pop()
+        elif token.type == "list_item_open":
+            marker = "• " if counters[-1] is None else f"{counters[-1]}. "
+            if counters[-1] is not None:
+                counters[-1] += 1
+        elif token.type == "tr_open":
+            row = []
+        elif token.type == "tr_close":
+            lines.append(" | ".join(row))
+            row = None
+        elif token.type == "inline":
+            if row is not None:
+                row.append(_inline(token))
+            else:
+                lines.append(marker + _inline(token))
+                marker = ""
+        elif token.type in {"fence", "code_block"}:
+            lines.append(token.content.rstrip("\n"))
+    return "\n".join(lines)
 
 
 def _table(tokens):
@@ -57,7 +102,7 @@ def _table(tokens):
         elif active and token.type == "tr_open":
             rows.append([])
         elif active and token.type == "inline":
-            rows[-1].append("".join(t.content for t in token.children or () if t.type in {"text", "code_inline"}))
+            rows[-1].append(_inline(token))
     if not 2 <= len(rows) <= 1001 or not 1 <= len(rows[0]) <= 32:
         return ()
     if any(len(r) != len(rows[0]) or any(len(c) > 300 for c in r) for r in rows):
@@ -82,25 +127,34 @@ def describe(kind, item):
             ("unknown_citation", "Есть неподтверждённые ссылки."),
             ("empty_search", "Страницы не найдены."),
             ("partial_search", "Поиск неполный."),
+            ("refusals", "Часть страниц недоступна."),
+            ("no_pages", "Нет прочитанных страниц."),
+            ("no_citations", "Нет проверяемых ссылок на прочитанные страницы."),
         ):
             if key in item.get("uncertainty", ()):
                 notes.append(label)
+    elif kind == "analysis" and (item.get("coverage") or {}).get("incomplete"):
+        reasons = "; ".join(item["coverage"].get("reasons") or ())
+        notes.append("Неполный анализ: " + (reasons or "обработана часть материалов."))
     text = "\n\n".join(filter(None, (body, "\n".join(notes))))
     fingerprint = hashlib.sha256(text.encode()).hexdigest()
     if not body or len(text) > MAX_CHARS:
-        return Answer(Markup("<pre>{}</pre>").format(escape(body)), text, title, fingerprint, (), ())
+        return Answer(
+            Markup("<pre>{}</pre>").format(escape(body)), text, title, text, tuple(notes), fingerprint, (), ()
+        )
     env = {}
     tokens = _PARSER.parse(body, env)
     rendered = Markup(_PARSER.renderer.render(tokens, _PARSER.options, env))
     table = _table(tokens)
     formats = ("docx", "pdf")
     if table:
-        formats += ("xlsx",) if find_spec("openpyxl") else ("csv",)
-    return Answer(rendered, text, title, fingerprint, table, formats)
+        formats += ("xlsx",)
+    document = "\n\n".join(filter(None, (_readable(tokens), "\n".join(notes))))
+    return Answer(rendered, text, title, document, tuple(notes), fingerprint, table, formats)
 
 
 def find_answer(payload, kind, run_id, item_id, fingerprint):
-    for item in payload[_SECTIONS[kind][0]]:
+    for item in payload.get(_SECTIONS[kind][0], ()):
         if item.get("run_id") != run_id or item.get("id", run_id) != item_id:
             continue
         answer = describe(kind, item)
@@ -109,29 +163,20 @@ def find_answer(payload, kind, run_id, item_id, fingerprint):
     return None
 
 
-def export(answer: Answer, fmt: Literal["pdf", "docx", "xlsx", "csv"], run_id: int):
+def export(answer: Answer, fmt: Literal["pdf", "docx", "xlsx"], run_id: int):
     if fmt not in answer.formats:
         raise ValueError("format_unavailable")
     if fmt in ("pdf", "docx"):
         from app.services.knowledge.export import ExportRevision, render_revision
 
-        revision = ExportRevision(run_id, "sha256:" + answer.fingerprint, answer.title, answer.text)
+        checksum = hashlib.sha256(answer.document.encode()).hexdigest()
+        revision = ExportRevision(run_id, "sha256:" + checksum, answer.title, answer.document)
         result = render_revision(revision, fmt)
         return result.content, result.media_type
-    header, *rows = answer.table
-    if fmt == "xlsx":
-        from app.services.onec.export import OneCResultTable, render_xlsx
+    from app.utils.table_export import render_text_workbook
 
-        table = OneCResultTable("Таблица", header, tuple(rows), "")
-        return render_xlsx(table), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    # Excel-compatible CSV when the optional native workbook writer is absent.
-    stream = StringIO(newline="")
-    writer = csv.writer(stream, delimiter=";", quoting=csv.QUOTE_ALL)
-    for row in answer.table:
-        writer.writerow(
-            [
-                "'" + c if c.lstrip().startswith(("=", "+", "-", "@")) or c.startswith(("\t", "\r", "\n")) else c
-                for c in row
-            ]
-        )
-    return stream.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8"
+    header, *rows = answer.table
+    return (
+        render_text_workbook("Таблица", header, tuple(rows), notes=answer.notes),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )

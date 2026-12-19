@@ -7,8 +7,9 @@
         <button type="button" class="ui-control" data-answer-copy>Копировать ответ</button>
         <template data-answer-text>{{ answer.text }}</template>
         {% if item.run_id %}
+        {% if not answer.formats and body %}<span class="task-results-hint">Ответ доступен для копирования, но слишком велик для экспорта.</span>{% endif %}
         {% for fmt in answer.formats %}
-        <a class="ui-control" download href="/web/tasks/{{ task_id }}/results/export/{{ kind }}/{{ item.run_id }}/{{ item.id|default(item.run_id) }}/{{ answer.fingerprint }}/{{ fmt }}">{{ {'pdf':'PDF','docx':'Word (.docx)','xlsx':'Таблица Excel (.xlsx)','csv':'Таблица Excel (.csv)'}[fmt] }}</a>
+        <a class="ui-control" download href="/web/tasks/{{ task_id }}/results/export/{{ kind }}/{{ item.run_id }}/{{ item.id|default(item.run_id) }}/{{ answer.fingerprint }}/{{ fmt }}">{{ {'pdf':'PDF','docx':'Word (.docx)','xlsx':'Таблица Excel (.xlsx)'}[fmt] }}</a>
         {% endfor %}
         {% endif %}
         <span class="task-results-hint" data-answer-feedback role="status"></span>

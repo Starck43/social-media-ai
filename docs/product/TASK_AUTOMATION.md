@@ -246,13 +246,20 @@ alternative and is the second decision below.
 
 ### The legacy create route
 
-`POST /web/tasks` (also mounted at `/tasks`) remains the 67-field compatibility writer.
-The old `/app/tasks` prefix returns a 301 redirect. Send forms directly to the mounted
-route. Schedule links use `/web/tasks/legacy/agent/{id}` so an unrelated canonical
-card with the same number is never selected by a new schedule link.
-The new editor creates a canonical `Task`
-and publishes a revision, and it never creates a parallel `AgentTask` row for the same work. The
-route's retirement remains with P22-T85, after parity and single-dispatch verification.
+The owner retired legacy schedule writes after client and approval inventory.
+An authorized, CSRF-checked POST to `/web/tasks` or `/tasks` returns 303 to
+`/web/tasks/new` with a notice. No form data is forwarded or saved. Review
+the plan in the editor before scheduling or running it.
+
+Legacy v1 creation, execution and mutations return 409 with v2 guidance.
+For an existing schedule, read `/api/v2/tasks/legacy/agent/{legacy_id}`
+first. Stop if resolution fails. Never substitute a schedule ID. Review
+the current card version and plan revision for scheduling. Deletion requires
+a fresh preview and confirmation. Do not replay an old launch as a new intent.
+CLI writers use `worktasks` with an explicit workspace member. An operator
+does not inherit that identity. Old links and result, preview and digest
+receipt access remain subject to their existing grants. T85 owns operational
+reversal and storage retirement.
 
 ## Adding a new source: five pieces
 

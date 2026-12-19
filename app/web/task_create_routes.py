@@ -41,6 +41,19 @@ from .task_use_cases import (
 
 
 @router.post("")
+async def retired_task_form(request: Request, token: str = Form("", alias="_csrf")):
+    """Never replay an old form body against a card endpoint."""
+    if not ensure_csrf(request, token):
+        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
+        return RedirectResponse("/web/tasks", status_code=303)
+    denied = guard_web(request, "plannertask", "create", back="/web/tasks")
+    if denied is not None:
+        return denied
+    add_flash(request, "error", "Старая форма больше не действует. Задача не создана. Введите данные в редакторе.")
+    return RedirectResponse("/web/tasks/new", status_code=303)
+
+
+# Retained for transaction and compatibility comparisons only. Not mounted.
 async def task_create(
     request: Request,
     name: str = Form(...),

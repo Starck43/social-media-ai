@@ -340,6 +340,18 @@ async def test_operator_oneoff_unknown_source_leaves_no_schedule(drill, workspac
     tenant = workspace.tenants[0].id
     args = ["--operator-user", str(operator.id), "collect", "--tenant", str(tenant), "--sources", source]
     result = await asyncio.to_thread(CliRunner().invoke, task_app, args)
+    assert result.exit_code == EXIT_TARGET_UNRESOLVED and "worktasks" in result.output
+    # Exercise input validation separately on the unregistered compatibility adapter.
+    import typer
+
+    from cli.commands.tasks import _make_task_run_command
+
+    legacy = typer.Typer()
+    legacy.command()(_make_task_run_command("collect"))
+    from app.core.permissions import permission_scope
+
+    with permission_scope(operator):
+        result = await asyncio.to_thread(CliRunner().invoke, legacy, args[3:])
     assert result.exit_code != 0 and error in result.output
     async with async_session_maker() as db:
         assert not await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == tenant))
@@ -375,6 +387,11 @@ async def test_installed_cli_exposes_member_commands_and_never_mutates_by_name(d
     with workspace.scope():
         current = await AgentTask.objects.get(id=schedule.id)
         assert current and not current.is_active and current.cron_expr == "0 8 * * *"
+    for command in ("add", "collect", "digest", "analyze", "prune", "learn", "reflect"):
+        args = ["task", "--operator-user", str(operator.id), "--output", "json", command, "--tenant", str(tenant)]
+        result = await asyncio.to_thread(CliRunner().invoke, app, args)
+        assert result.exit_code == EXIT_TARGET_UNRESOLVED, (result.output, result.exception)
+        assert "worktasks" in json.loads(result.stdout)["error"]["message"]
     help_page = await asyncio.to_thread(CliRunner().invoke, app, ["worktasks", "--help"])
     assert help_page.exit_code == 0 and "schedule" in help_page.output
 

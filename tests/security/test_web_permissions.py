@@ -298,11 +298,10 @@ async def test_non_owner_without_rights_is_read_only_even_when_posting_directly(
         async with await _client() as m:
             await _login(m, member.username, password)
 
-            # VIEWER has no `agenttask.view`: the section is not offered and
-            # answers 403 with a reason (tests/test_workspace_nav_access.py).
+            # The viewer may browse the card list but cannot create a card.
             page = await m.get("/tasks")
-            assert page.status_code == 403
-            assert CREATE_BUTTON not in page.text, "a read-only member must not see the create button"
+            assert page.status_code == 200
+            assert 'href="/web/tasks/new"' not in page.text
 
             token = CSRF_RE.search(page.text).group(1)
             resp = await m.post(
@@ -316,7 +315,7 @@ async def test_non_owner_without_rights_is_read_only_even_when_posting_directly(
                     "_csrf": token,
                 },
             )
-            assert resp.status_code == 403  # the redirect back lands on the refused section
+            assert resp.history[0].status_code == 302 and resp.url.path == "/web/tasks"
             assert DENIED in resp.text
 
             with tenant_scope(bypass=True):

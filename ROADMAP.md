@@ -24,6 +24,9 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
+- [P22-T119](docs/tasks/p22-t119.md) Repair actor-owned Telegram monitoring, discovery and staging — **IN_PROGRESS** · Astra · `Sentinel_8ea2e89f96848191a07d849bcf092b43` · `P1` · `C4`
+- [P22-T120](docs/tasks/p22-t120.md) One confirmed paid task launch without duplicate asks — **IN_PROGRESS** · OpenCode · `ses_d701dcfacffeVKvmhbl8pfKpb6` · `P1` · `C3`
+
 
 
 

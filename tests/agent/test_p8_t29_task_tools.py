@@ -425,11 +425,13 @@ def test_scenario_warning_names_missing_task_instruction_and_target() -> None:
     draft = ScenarioDraft(
         name="Social review",
         base_prompt="Review posts in {text}",
+        scope={"prompt_variables": []},
         summary_prompt="",
         media_overrides={},
         analysis_types=["brand_mentions"],
     )
 
+    assert "payload_instruction" not in draft.prompt_variables
     warnings = _prompt_warnings(draft)
 
     assert any("payload_instruction" in warning for warning in warnings)
@@ -449,3 +451,12 @@ def test_scenario_with_payload_instruction_has_no_missing_target_warning() -> No
     )
 
     assert _prompt_warnings(draft) == []
+
+
+def test_social_default_instruction_needs_no_missing_instruction_warning() -> None:
+    from app.agent.toolset.scenarios import _prompt_warnings
+    from app.services.ai.scenario_builder import ScenarioDraft
+
+    draft = ScenarioDraft(name="Default selection", base_prompt="Review posts in {text}", analysis_types=["sentiment"])
+    assert "payload_instruction" in draft.prompt_variables
+    assert not any("payload_instruction" in warning for warning in _prompt_warnings(draft))

@@ -118,6 +118,10 @@ connection plus an object filter.** One `Binding` contract, different selections
 
 The canonical `Task` never changes identity when automation is attached: publication bumps
 `Task.version` and adds a revision under the same `task_id` (`publish`, `task_execution_plans.py:271`).
+`work_task_publish` with `launch_request_key` couples that publication with manual run admission
+in one transaction and one confirmed action: the gate names payment when applicable, saving and
+launch; a replay returns the same revision and run, and a conflict leaves no new revision or run.
+Publishing without the key still only saves the revision; scheduling remains `work_task_schedule`.
 
 ## Typed parameters
 

@@ -261,8 +261,11 @@ def publish_cmd(
     task_id: int = typer.Argument(..., min=1),
     plan_file: str = typer.Option(..., "--plan", help="Path to a JSON execution plan"),
     expected_version: int = typer.Option(..., "--version", min=1),
+    launch_request_key: str | None = typer.Option(
+        None, "--launch-request-key", help="Save and immediately launch with this stable key"
+    ),
 ):
-    """Publish a plan version without launching it."""
+    """Publish a plan version, optionally saving and launching it in one step."""
     from pathlib import Path
 
     from app.agent.toolset import work_tasks as tool
@@ -272,7 +275,10 @@ def publish_cmd(
     except (OSError, ValueError):
         console.print_json(json.dumps({"error": "Plan must be readable JSON", "code": "invalid_arguments"}))
         raise typer.Exit(EXIT_USAGE) from None
-    _run(lambda: tool.work_task_publish(task_id, expected_version, plan))
+    if launch_request_key is None:
+        _run(lambda: tool.work_task_publish(task_id, expected_version, plan))
+    else:
+        _run(lambda: tool.work_task_publish(task_id, expected_version, plan, launch_request_key=launch_request_key))
 
 
 @app.command("complete")

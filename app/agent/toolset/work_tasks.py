@@ -240,11 +240,24 @@ async def work_task_run_window(
     return await _call(run_window(hours=hours, limit=limit, before_at=before_at, before_id=before_id))
 
 
-async def work_task_publish(task_id: int, expected_version: int, plan: dict[str, Any]) -> dict:
+async def work_task_publish(
+    task_id: int, expected_version: int, plan: dict[str, Any], launch_request_key: str | None = None
+) -> dict:
     from app.services.task_execution_plans import execution_plan_service
 
+    raw_json = json.dumps(plan)
+    if launch_request_key is None:
+        result = await _call(execution_plan_service.publish(task_id, expected_version, raw_json, require_runnable=True))
+        return _outcome(result)
+    from app.services.task_run_admission import task_run_service
+
     result = await _call(
-        execution_plan_service.publish(task_id, expected_version, json.dumps(plan), require_runnable=True)
+        task_run_service.publish_and_admit_manual(
+            task_id,
+            expected_version=expected_version,
+            raw_json=raw_json,
+            request_key=launch_request_key,
+        )
     )
     return _outcome(result)
 
@@ -611,11 +624,21 @@ def register_work_task_tools() -> None:
         (
             "work_task_publish",
             work_task_publish,
-            "Сохранить полный ExecutionPlan v1 без запуска. Включение расписания выполняет work_task_schedule. "
-            "Оплата со своего аккаунта требует явного подтверждения пользователя.",
+            "Сохранить полный ExecutionPlan v1. Без launch_request_key только сохраняет план без запуска. "
+            "С launch_request_key сохраняет и сразу запускает по этому ключу: одно подтверждение покрывает "
+            "оплату со своего аккаунта, сохранение и запуск, а повтор ключа возвращает тот же план и запуск. "
+            "Включение расписания выполняет work_task_schedule.",
             WRITE,
             True,
-            {"task_id": integer, "expected_version": integer, "plan": execution_plan_schema},
+            {
+                "task_id": integer,
+                "expected_version": integer,
+                "plan": execution_plan_schema,
+                "launch_request_key": {
+                    "type": ["string", "null"],
+                    "description": "Stable key for one confirmed save-and-launch; omit or null to only save the plan.",
+                },
+            },
             ["task_id", "expected_version", "plan"],
         ),
         (

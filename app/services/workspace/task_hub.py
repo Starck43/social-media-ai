@@ -277,6 +277,24 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
         ],
     )
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
+    from app.services.task_chat import task_chat_service
+    from app.services.task_editor_drafts import unconfigured_draft_ids
+
+    # _task_scenarios has a key for every stored revision, even collect-only and
+    # unreadable plans. Missing scenario names or an empty run history are not drafts.
+    candidates = []
+    if editable and task_service.action_allowed(identity, ActionType.UPDATE):
+        candidates = [
+            row.id
+            for row in rows
+            if row.id not in scenarios
+            and row.id in editable
+            and row.status in OPEN_STATUSES
+            and row.recurrence_source == "planner"
+        ]
+    drafts = await unconfigured_draft_ids(session, identity, candidates)
+    # Candidates are already visible, open and planless. Only the workspace chat gate remains.
+    chat_available = bool(drafts) and await task_chat_service.ai_chat_available(session=session)
     commitment_ids: set[int] = set()
     if ids:
         from app.services.workspace.task_queries import approved_commitment
@@ -298,6 +316,8 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
             "schedule_enabled": triggers.get(item.id, {}).get("schedule_enabled", False),
             "schedule_label": triggers.get(item.id, {}).get("schedule_label", ""),
             "delegable": item.id in delegable,
+            "setup_draft": item.id in drafts,
+            "can_resume_setup": item.id in drafts and chat_available,
             "editable": item.id in editable,
             "is_commitment": item.id in commitment_ids,
             "has_scenario": scenarios.get(item.id, {}).get("has_scenario", False),

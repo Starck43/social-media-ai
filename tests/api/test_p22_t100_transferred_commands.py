@@ -222,3 +222,35 @@ async def test_member_revision_history_sync_and_append_only_rollback(client, wor
         )
     assert (await client.get(path + "/revisions")).status_code == 403
     assert (await cli("revisions")).exit_code == 1
+
+
+async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, transferred):
+    from types import SimpleNamespace
+
+    from app.admin.views import AgentTaskAdmin
+    from app.agent.toolset import tasks
+
+    schedule_id, armed = transferred
+    with workspace.scope():
+        for operation, params in (
+            (tasks.task_pause, {"pause": False}),
+            (tasks.task_update, {"cron": "0 11 * * *"}),
+            (tasks.task_remove, {}),
+        ):
+            result = await operation("Edited collection", **params)
+            assert result["code"] == "execution_transferred" and result["error"]
+            assert result["task_url"] == f"/web/tasks/legacy/agent/{schedule_id}"
+        request = SimpleNamespace(
+            state=SimpleNamespace(admin_user=workspace.user),
+            session={},
+            url_for=lambda *args, **kwargs: "/admin/tasks",
+        )
+        response = await AgentTaskAdmin()._run_task_now(request, schedule_id)
+        assert response.status_code == 303
+        assert request.session["admin_message"]["type"] == "error"
+        assert not (await AgentTask.objects.get(id=schedule_id)).is_active
+
+    async with async_session_maker() as db:
+        trigger = await db.get(TaskTrigger, armed.trigger_id)
+        assert trigger.enabled and trigger.next_due_at == armed.next_due_at
+        assert not await db.scalar(select(Job.id).where(Job.tenant_id == workspace.tenants[0].id))

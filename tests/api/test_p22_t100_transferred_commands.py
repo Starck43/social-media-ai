@@ -351,3 +351,23 @@ async def test_raw_oneoff_requires_create_before_source_processing(drill, worksp
             await run_task_oneoff("collect", {}, [2147483647], None, workspace.user)
         assert denied.value.status_code == 403
         assert denied.value.detail == "Missing permission: agenttask.create"
+
+
+async def test_installed_cli_exposes_member_commands_and_never_mutates_by_name(drill, workspace, operator):
+    from cli.main import app
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        schedule = await AgentTask.objects.create(
+            name="Old schedule", job_type="collect", cron_expr="0 8 * * *", is_active=False
+        )
+    for command, options in (("pause", ["--resume"]), ("update", ["--cron", "0 9 * * *"]), ("remove", [])):
+        args = ["task", "--operator-user", str(operator.id), command, schedule.name, "--tenant", str(tenant), *options]
+        result = await asyncio.to_thread(CliRunner().invoke, app, args)
+        assert result.exit_code == EXIT_TARGET_UNRESOLVED, (result.output, result.exception)
+        assert f"resolve agent {schedule.id}" in result.output
+    with workspace.scope():
+        current = await AgentTask.objects.get(id=schedule.id)
+        assert current and not current.is_active and current.cron_expr == "0 8 * * *"
+    help_page = await asyncio.to_thread(CliRunner().invoke, app, ["worktasks", "--help"])
+    assert help_page.exit_code == 0 and "schedule" in help_page.output

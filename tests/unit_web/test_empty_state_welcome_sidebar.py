@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
 import pytest
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, StrictUndefined, select_autoescape
+from starlette.datastructures import URL
 
 from app.services.social.connections import CONNECTIONS_BY_PLATFORM
-from app.web.section_services import INTERACTIVE_PLATFORMS, SECTION_SERVICE_PROFILES, section_panel_meta, services_for_section
+from app.web.section_services import (
+    INTERACTIVE_PLATFORMS,
+    SECTION_SERVICE_PROFILES,
+    section_panel_meta,
+    section_service_context,
+    services_for_section,
+)
 
 __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,6 +101,20 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
 
     cases = [
         (
+            "dashboard",
+            "web/dashboard.html",
+            {
+                "request": base_req,
+                "is_superuser": False,
+                "perms": perms,
+                "csrf": "tok",
+                "offer": NS(analytics=True, digests=False),
+                "recent_results": [],
+                "next_step": NS(label="Создать задачу", href="/web/tasks/new"),
+            },
+            "data-home-next-step",
+        ),
+        (
             "tasks",
             "web/task_hub.html",
             {
@@ -100,10 +123,17 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
                 "tenant": base_tenant,
                 "perms": perms,
                 "section": "tasks",
-                "page": {"items": [], "scope": "mine", "status_filter": "open", "priority_filter": "", "can_team": True, "next_before_id": None},
+                "page": {
+                    "items": [],
+                    "scope": "mine",
+                    "status_filter": "open",
+                    "priority_filter": "",
+                    "can_team": True,
+                    "next_before_id": None,
+                },
                 "active_filters": [],
                 "boundary": "cloud",
-                "decisions": [],
+                "decisions": {"total": 0, "items": []},
                 "proposals": None,
                 "tracker": None,
                 "can_create": True,
@@ -278,7 +308,11 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
         ),
     ]
 
+    assert {case[0] for case in cases} == set(SECTION_SERVICE_PROFILES)
     for section_key, tpl_name, ctx, marker in cases:
+        # Production supplies the service catalog and authorized status projection.
+        ctx.update(section_panel_meta(section_key))
+        ctx.setdefault("connector_states", {p: "add" for p in SECTION_SERVICE_PROFILES[section_key].platforms})
         html = env.get_template(tpl_name).render(**ctx)
         assert marker in html, f"{section_key} missing {marker}"
         assert "data-empty-services-layout" in html, f"{section_key} missing layout wrapper"
@@ -288,6 +322,48 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
         assert "ui-welcome-steps" in html, f"{section_key} missing 3-step welcome strip"
         assert 'data-dialog-open="source-connect-dialog"' in html, f"{section_key} missing connect dialog buttons"
         assert "data-empty-services-dialog" in html, f"{section_key} missing mobile services drawer"
+
+        if section_key == "communications":
+            for tab in ("inbox", "outbox"):
+                readonly = env.get_template(tpl_name).render(
+                    **(ctx | {"can_connect_messages": False, "active_tab": tab})
+                )
+                assert "Только просмотр" in readonly
+                assert "Посмотреть каналы" in readonly
+                assert 'data-dialog-open="source-connect-dialog"' not in readonly
+                assert "Подключить сообщения" not in readonly
+                assert 'class="empty-services-all-link"' not in readonly
+
+
+@pytest.mark.asyncio
+async def test_status_read_failure_keeps_catalog_but_never_advertises_add(monkeypatch):
+    from app.web import source_connect
+
+    read = AsyncMock(side_effect=RuntimeError("status store unavailable"))
+    monkeypatch.setattr(source_connect, "panel_states", read)
+    request = NS(state=NS(web_user=NS(id=1), tenant_id=7))
+    ctx = await section_service_context(request, "analytics")
+    read.assert_awaited_once_with(request)
+    panel = _env().get_template("web/_empty_services_sidebar.html").module.services_sidebar
+    html = panel(ctx["section_services"], ctx["connector_states"])
+    assert "ВКонтакте" in html
+    assert 'data-service-state="unknown"' in html
+    assert "data-source-connect=" not in html
+    assert 'data-service-state="add"' not in html
+
+
+def test_missing_state_is_not_a_connect_action():
+    from bs4 import BeautifulSoup
+
+    panel = _env().get_template("web/_empty_services_sidebar.html").module.services_sidebar
+    markup = BeautifulSoup(
+        panel(services_for_section("analytics"), {"vk": "add", "email": "unavailable"}), "html.parser"
+    )
+    for surface in markup.select("[data-services-panel], [data-empty-services-dialog]"):
+        assert surface.select_one('[data-source-connect="vk"] [data-service-state="add"]')
+        for state in ("unknown", "unavailable"):
+            indicator = surface.select_one(f'[data-service-state="{state}"]')
+            assert indicator and not indicator.find_parent("button")
 
 
 def test_populated_contacts_and_analytics_omit_empty_services_sidebar():
@@ -305,8 +381,40 @@ def test_populated_contacts_and_analytics_omit_empty_services_sidebar():
     assert "data-services-panel" not in contacts_html
     assert "data-empty-services-layout" not in contacts_html
 
+    analytics_html = env.get_template("web/analytics.html").render(
+        request=NS(url=URL("/web/analytics"), query_params={}),
+        tenant=NS(name="Demo"),
+        is_superuser=False,
+        periods=[("30", "30 дней")],
+        days="30",
+        perms=perms,
+        analytics=NS(
+            kpis=NS(total_analyses=1, total_posts=1, peak_users=1, cost_usd=0.0),
+            chains=[],
+            activity_by_user=[],
+            sentiment_by_user=[],
+            entities=[],
+            topics=[],
+            engagement=None,
+            llm=NS(providers={}),
+        ),
+        grouped_data=NS(
+            visible_axes=["themes"],
+            axis="themes",
+            axis_urls={"themes": "/web/analytics"},
+            group_counts={"themes": 0},
+            sentiment=None,
+            filter_return_to=None,
+            groups=[],
+        ),
+    )
+    assert "Группировка анализов" in analytics_html
+    assert "data-services-panel" not in analytics_html
+    assert "data-empty-services-layout" not in analytics_html
 
-def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer():
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
     playwright_sync = pytest.importorskip("playwright.sync_api")
     env = _env(use_real_base=True)
     perms = NS(
@@ -344,13 +452,13 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer():
         tenants=[],
         filter_tenant_id=None,
         chains_url="/web/analytics/chains",
-        connector_states={"vk": "add", "telegram": "connected"},
+        connector_states={"vk": "add", "telegram": "connected", "email": "add"},
         **meta,
     )
 
     with playwright_sync.sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        browser = p.chromium.launch(executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme=theme)
 
         def respond(route):
             path = urlsplit(route.request.url).path
@@ -364,7 +472,7 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer():
                         f'<section data-connector-platform="{plat}" data-service-state="connected">'
                         '<p class="source-connect-success">Подключено</p>'
                         '<template data-service-indicator><span class="source-service-state" data-service-state="connected">OK</span></template>'
-                        '</section>'
+                        "</section>"
                     ),
                 )
             if path.startswith("/static/") and (ROOT / "app" / path[1:]).is_file():
@@ -373,6 +481,7 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer():
 
         page.route("**/*", respond)
         page.goto("https://app.invalid/web/analytics")
+        assert page.locator("html").evaluate("el => el.style.colorScheme") == theme
         panel = page.locator("[data-services-panel]")
         playwright_sync.expect(panel).to_be_visible()
         playwright_sync.expect(panel.locator('[data-source-connect="vk"]')).to_be_visible()
@@ -380,7 +489,9 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer():
         # Desktop collapse/expand toggle
         toggle = page.locator("[data-services-panel-toggle]")
         toggle.click()
-        playwright_sync.expect(page.locator("[data-empty-services-layout]")).to_have_attribute("data-panel-collapsed", "true")
+        playwright_sync.expect(page.locator("[data-empty-services-layout]")).to_have_attribute(
+            "data-panel-collapsed", "true"
+        )
         toggle.click()
         playwright_sync.expect(toggle).to_have_attribute("aria-expanded", "true")
 
@@ -389,16 +500,36 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer():
         dialog = page.locator("#source-connect-dialog")
         playwright_sync.expect(dialog).to_be_visible()
         playwright_sync.expect(dialog.locator(".source-connect-success")).to_be_visible()
-        playwright_sync.expect(panel.locator('[data-source-connect="vk"] [data-service-state="connected"]')).to_be_visible()
+        playwright_sync.expect(
+            panel.locator('[data-source-connect="vk"] [data-service-state="connected"]')
+        ).to_be_visible()
         page.keyboard.press("Escape")
 
         # Mobile viewport: right aside hides, mobile trigger opens drawer cleanly
         page.set_viewport_size({"width": 390, "height": 844})
         playwright_sync.expect(panel).to_be_hidden()
-        page.locator("[data-empty-services-open]").click()
+        launcher = page.locator("[data-empty-services-open]")
+        page.evaluate("document.body.style.overflow = 'auto'")
+        launcher.click()
         drawer = page.locator("[data-empty-services-dialog]")
         playwright_sync.expect(drawer).to_be_visible()
+        playwright_sync.expect(launcher).to_have_attribute("aria-expanded", "true")
+        assert page.evaluate("document.body.style.overflow") == "hidden"
+        page.keyboard.press("Escape")
+        playwright_sync.expect(drawer).to_be_hidden()
+        playwright_sync.expect(launcher).to_be_focused()
+        playwright_sync.expect(launcher).to_have_attribute("aria-expanded", "false")
+        assert page.evaluate("document.body.style.overflow") == "auto"
+        launcher.click()
+        drawer.locator("[data-dialog-close]").click()
+        playwright_sync.expect(launcher).to_be_focused()
+        launcher.click()
         drawer.locator('[data-source-connect="email"]').click()
         playwright_sync.expect(drawer).to_be_hidden()
         playwright_sync.expect(dialog).to_be_visible()
+        playwright_sync.expect(dialog.locator(".source-connect-success")).to_be_visible()
+        assert page.evaluate("document.body.style.overflow") == "hidden"
+        page.keyboard.press("Escape")
+        playwright_sync.expect(launcher).to_be_focused()
+        assert page.evaluate("document.body.style.overflow") == "auto"
         browser.close()

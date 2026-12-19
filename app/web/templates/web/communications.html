@@ -142,12 +142,12 @@
                 hint="Подключите почту или мессенджер в панели сервисов, чтобы здесь появились входящие цепочки, категории разбора и черновики ответов." if (can_connect_messages | default(false)) else "Подключение каналов доступно владельцу или менеджеру пространства.",
                 cta_label="Подключить сообщения" if (can_connect_messages | default(false)) else "",
                 cta_href="/web/settings?tab=connections",
-                mobile_services_label="Подключить каналы",
+                mobile_services_label="Подключить каналы" if can_connect_messages|default(false) else "Посмотреть каналы",
                 steps=(
                     ("Подключите каналы", "Выберите почту, Telegram, ВКонтакте или Slack в панели сервисов."),
                     ("Получайте входящие", "Цепочки автоматически раскладываются по срочности и каналам."),
                     ("Отвечайте и ставьте задачи", "Готовьте черновики ответов и фиксируйте договорённости."),
-                ),
+                ) if can_connect_messages|default(false) else (),
                 welcome=true,
                 art="messages",
                 attrs={"data-communications-empty": ""},
@@ -159,6 +159,7 @@
             title=services_panel_title|default('Каналы переписки'),
             hint=services_panel_hint|default('Подключите почту и мессенджеры, чтобы видеть единый входящий поток и черновики ответов.'),
             fallback_platforms=('email', 'telegram', 'vk', 'slack'),
+            can_connect=can_connect_messages|default(false),
         ) }}
     </div>
     {% endif %}
@@ -172,12 +173,12 @@
                 hint="Подключите нужный канал в панели сервисов, чтобы начать собирать сообщения и работать с ними в едином реестре." if (can_connect_messages | default(false)) else "Сохранённые записи появятся после подключения канала владельцем или менеджером пространства.",
                 cta_label="Подключить сообщения" if (can_connect_messages | default(false)) else "",
                 cta_href="/web/settings?tab=connections",
-                mobile_services_label="Подключить каналы",
+                mobile_services_label="Подключить каналы" if can_connect_messages|default(false) else "Посмотреть каналы",
                 steps=(
                     ("Подключите каналы", "Добавьте почту или мессенджеры в панели сервисов."),
                     ("Настройте сбор", "Запустите задачу сбора, чтобы наполнить реестр переписки."),
                     ("Ищите по метаданным", "Находите цепочки по теме, участнику, каналу и периоду."),
-                ),
+                ) if can_connect_messages|default(false) else (),
                 welcome=true,
                 art="messages",
                 attrs={"data-communications-empty": ""},
@@ -189,6 +190,7 @@
             title=services_panel_title|default('Каналы переписки'),
             hint=services_panel_hint|default('Подключите почту и мессенджеры, чтобы видеть единый входящий поток и черновики ответов.'),
             fallback_platforms=('email', 'telegram', 'vk', 'slack'),
+            can_connect=can_connect_messages|default(false),
         ) }}
     </div>
     {% endif %}

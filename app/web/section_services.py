@@ -135,7 +135,7 @@ async def section_service_context(request: Request, section: str) -> dict[str, A
 
     Safe to call on empty-state renders: if the request lacks an authenticated
     workspace or a provider status read fails, falls back to `{}` states so the
-    welcome page always renders cleanly.
+    welcome page renders these statuses as unknown, not unconnected.
     """
     meta = section_panel_meta(section)
     if not meta["section_services"]:

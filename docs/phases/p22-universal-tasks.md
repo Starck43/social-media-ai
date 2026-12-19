@@ -116,7 +116,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 82. [P22-T82 — Operator job queue in SQLAdmin](../audit/p22/p22-t82.md) — **DONE 2026-12-14**. Accepted `f665f61d`, merged `b61ea79b`. Retired the user Jobs queue and moved redacted diagnostics and protected per-job controls into SQLAdmin.
 83. [P22-T83 — Embedded task chat layout and message deletion](../audit/p22/p22-t83.md) — **DONE 2026-12-14**. Accepted `179259bc`, merged `f4ca180d`. Aligned the embedded chat and verified confirmed message deletion stays within the selected conversation.
 84. [P22-T84 — Personal VK history and cross-account verification](../tasks/p22-t84.md). Owner deferred live checks until method access and explicit consent.
-85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96 synthetic evidence](../audit/p22/p22-t96.md) · [T97](../audit/p22/p22-t97.md) · [T98](../audit/p22/p22-t98.md) · [T99](../audit/p22/p22-t99.md) · [T100](../tasks/p22-t100.md) · [T101](../tasks/p22-t101.md). Operational private VK custody stays gated on [T105](../tasks/p22-t105.md).
+85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96 synthetic evidence](../audit/p22/p22-t96.md) · [T97](../audit/p22/p22-t97.md) · [T98](../audit/p22/p22-t98.md) · [T99](../audit/p22/p22-t99.md) · [T100](../audit/p22/p22-t100.md) · [T101](../tasks/p22-t101.md). Operational private VK custody stays gated on [T105](../tasks/p22-t105.md).
 
 ## Non-social task kinds
 
@@ -143,7 +143,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 98. [P22-T98](../audit/p22/p22-t98.md) — Subscription schedules and signed morning briefs. **DONE** (2026-12-17 MSK, accepted `f726a19f`, merged `923474ce`). Scheduled code only; rollout remains OFF and T98-F7 is separate.
     - [P22-T98-F7](../tasks/p22-t98-f7.md) — Native manual digest delivery and retained receipt boundaries after T98.
 99. [P22-T99 — Native effects and authorized action history](../audit/p22/p22-t99.md) — **DONE 2026-12-19** (accepted `583d3244`, integrated `fe945e06`). Isolated trigger, settlement and reversal evidence. Live transition remains with T85.
-100. [P22-T100](../tasks/p22-t100.md) — Canonical commands and Web parity.
+100. [P22-T100 — Canonical commands and Web parity](../audit/p22/p22-t100.md) — **DONE 2026-12-20** (104fdc93). Retired schedule writes and launches at the old entry points. T85 and T101 retain operational and storage migration.
 101. [P22-T101](../tasks/p22-t101.md) — Remove superseded storage after comparison and cutover.
 102. [P22-T102 — Source catalog, checks and agent entry points](../audit/p22/p22-t102.md). **DONE** (2026-12-15, `01e86bd1`). Sources lives under Agent. Settings owns credentials.
 103. [P22-T103 — Source detail overview and shared editor controls](../audit/p22/p22-t103.md). **DONE** (2026-12-15, `99fe33a3`). The page and dialog show collection readiness, access and task links and share the editor controls.

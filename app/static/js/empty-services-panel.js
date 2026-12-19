@@ -4,7 +4,6 @@
     const layout = document.querySelector('[data-empty-services-layout]');
     const panel = document.querySelector('[data-services-panel]');
     const toggles = [...document.querySelectorAll('[data-services-panel-toggle]')];
-    const mobileDialog = document.querySelector('[data-empty-services-dialog]');
 
     function setPanelOpen(open) {
         if (!layout || !panel) return;
@@ -25,21 +24,4 @@
             setPanelOpen(toggle.getAttribute('aria-expanded') !== 'true');
         });
     }
-
-    document.addEventListener('click', event => {
-        const openBtn = event.target.closest('[data-empty-services-open]');
-        if (openBtn && mobileDialog) {
-            event.preventDefault();
-            if (!mobileDialog.open) mobileDialog.showModal();
-            return;
-        }
-        const connectBtn = event.target.closest('[data-empty-services-dialog] [data-dialog-open="source-connect-dialog"]');
-        if (connectBtn && mobileDialog && mobileDialog.open) {
-            mobileDialog.close();
-        }
-    });
-
-    mobileDialog?.addEventListener('click', event => {
-        if (event.target === mobileDialog) mobileDialog.close();
-    });
 })();

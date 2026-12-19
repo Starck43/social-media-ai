@@ -38,7 +38,10 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T124](docs/tasks/p22-t124.md) Keep shared model picker controls reachable at container breakpoints — **IN_PROGRESS** · Astra · `fix/p22-t124-model-picker-layout` · `Sentinel_57ef5cde57448191bc5b6f9dd78bd9a5` · `P2` · `C3`
+- [P22-T127](docs/tasks/p22-t127.md) Render and export saved task answers — **IN_PROGRESS** · Astra · `Sentinel_c060596403e88191bd2920c75faa4a3a` · `P2` · `C3`
+
+- [P22-T126](docs/tasks/p22-t126.md) Correct empty-section service drawers, availability and read-only actions — **IN_PROGRESS** · Astra · `Sentinel_51c0cb99448881918b65e5428b27109d` · `P2` · `C3`
+
 
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`
 - [P22-T94-F7](docs/tasks/p22-t94-f7.md) Cases comparison workspace and version-bound approvals — **TODO** · unassigned · `Sentinel_6999dc58f5848191b0f31a4577335ad5` · `P2` · `C4`

@@ -352,7 +352,9 @@
             document.querySelectorAll('[data-dialog-open]').forEach(trigger => {
                 if (trigger.dataset.dialogOpen === dialog.id) trigger.setAttribute('aria-expanded', 'false');
             });
-            restoreFocus(dialog, dialog.shellLauncher);
+            if (!dialog.shellHandingOff) restoreFocus(dialog, dialog.shellReturnFocus || dialog.shellLauncher);
+            dialog.shellHandingOff = false;
+            dialog.shellReturnFocus = null;
         };
         // The open attribute is authoritative even if a reused native dialog's
         // queued close event has not arrived. Both paths perform cleanup once.
@@ -383,7 +385,13 @@
         });
         function openDialog(dialog, launcher = document.activeElement) {
             if (!dialog || dialog.open) return;
+            const previous = launcher?.closest('dialog[open][data-dialog-handoff]');
             dialog.shellLauncher = launcher || document.activeElement;
+            dialog.shellReturnFocus = previous?.shellReturnFocus || previous?.shellLauncher;
+            if (previous && previous !== dialog) {
+                previous.shellHandingOff = true;
+                previous.close();
+            }
             dialog.showModal();
             notifyOpened(dialog);
         }

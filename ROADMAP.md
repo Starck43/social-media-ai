@@ -55,6 +55,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ## Questions
 
+- [P22-T125](docs/tasks/p22-t125.md) Number task cards and route unfinished setup to agent — **IN_PROGRESS** · Astra · `Sentinel_13b31f3666dc8191965df9fb595a8a5c` · `P2` · `C2`
+
 ### Priority P3
 
 - [Q-19](docs/tasks/q-19.md) Verify native mounts, ACLs, packaged parsers and real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`

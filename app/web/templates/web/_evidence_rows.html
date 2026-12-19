@@ -39,7 +39,7 @@
         </div>
     </article>
     {% else %}
-    <section class="ui-empty-card" data-evidence-empty role="status">
+    <section class="ui-empty-card{% if evidence_welcome|default(false) %} ui-empty-card--welcome{% endif %}" data-evidence-empty role="status">
         <svg class="ui-empty-card-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
             <circle class="ui-empty-card-halo" cx="60" cy="60" r="47"/>
             <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="44" y="23" width="46" height="60" rx="10"/>
@@ -48,12 +48,27 @@
             <circle class="ui-empty-card-badge" cx="82" cy="85" r="14"/>
             <path class="ui-empty-card-accent-stroke" d="M82 78v14M75 85h14"/>
         </svg>
-        <h2 class="ui-empty-card-title">Нет доступных сохранённых записей</h2>
-        <p class="ui-empty-card-hint">Нет записей, подходящих под запрос и выбранный фильтр, или у вас нет к ним доступа.</p>
-        <div class="ui-empty-card-actions" data-evidence-empty-actions>
+        {% if evidence_empty_eyebrow|default('') %}<p class="ui-empty-card-eyebrow">{{ evidence_empty_eyebrow }}</p>{% endif %}
+        <h2 class="ui-empty-card-title">{{ evidence_empty_title|default('Нет доступных сохранённых записей') }}</h2>
+        <p class="ui-empty-card-hint">{{ evidence_empty_hint|default('Нет записей, подходящих под запрос и выбранный фильтр, или у вас нет к ним доступа.') }}</p>
+        <div class="ui-empty-card-actions flex-wrap" data-evidence-empty-actions>
             <a href="/web/settings?tab=connections" class="ui-button ui-button-primary">Подключить источник</a>
             <a href="/web/sources" class="ui-button ui-button-soft">Управление источниками</a>
+            {% if evidence_mobile_services|default('') %}
+            <button type="button" class="ui-button ui-button-soft empty-services-mobile-trigger" data-empty-services-open>{{ evidence_mobile_services }}</button>
+            {% endif %}
         </div>
+        {% if evidence_welcome_steps|default(()) %}
+        <ol class="ui-welcome-steps" aria-label="Первые шаги">
+            {% for step_title, step_desc in evidence_welcome_steps %}
+            <li class="ui-welcome-step">
+                <span class="ui-welcome-step-num" aria-hidden="true">{{ "%02d"|format(loop.index) }}</span>
+                <span class="ui-welcome-step-title">{{ step_title }}</span>
+                <span class="ui-welcome-step-desc">{{ step_desc }}</span>
+            </li>
+            {% endfor %}
+        </ol>
+        {% endif %}
     </section>
     {% endfor %}
 </div>

@@ -1,8 +1,10 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon %}
 {% from "web/_macros.html" import empty_state_card %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сценарии{% endblock %}
 {% block page_heading %}Сценарии{% endblock %}
+{% block page_actions %}{% if not has_scenarios %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
@@ -267,14 +269,33 @@
         {% endfor %}
     </div>
     {% else %}
-    {{ empty_state_card(
-        "Сценариев пока нет",
-        hint="Создайте сценарий анализа — агент будет разбирать публикации, почту или документы по вашим правилам.",
-        cta_label="Создать сценарий" if can_create_btn else "",
-        cta_href="/web/scenarios/new",
-        art="scenarios",
-        attrs={"data-scenarios-empty": ""},
-    ) }}
+    <div class="empty-services-layout" data-empty-services-layout>
+        <div class="empty-services-main">
+            {{ empty_state_card(
+                "Сценариев пока нет",
+                eyebrow="Первый шаг · Сценарии",
+                hint="Создайте сценарий анализа и подключите нужные сервисы — агент будет разбирать публикации, почту или документы по вашим правилам.",
+                cta_label="Создать сценарий" if can_create_btn else "",
+                cta_href="/web/scenarios/new",
+                mobile_services_label="Подключить сервисы",
+                steps=(
+                    ("Подключите сервисы", "Выберите источники данных в панели сервисов."),
+                    ("Задайте правила", "Опишите, какие факты, темы и сигналы должен находить агент."),
+                    ("Подключайте к задачам", "Используйте готовый сценарий в любых регулярных запусках."),
+                ),
+                welcome=true,
+                art="scenarios",
+                attrs={"data-scenarios-empty": ""},
+            ) }}
+        </div>
+        {{ services_sidebar(
+            section_services|default([]),
+            connector_states|default({}),
+            title=services_panel_title|default('Сервисы для сценариев'),
+            hint=services_panel_hint|default('Подключите сервисы, с которыми будут работать ваши сценарии разбора и автоматизации.'),
+            fallback_platforms=('vk', 'telegram', 'email', 'yandex_disk', 'mailru_cloud', 'onec'),
+        ) }}
+    </div>
     {% endif %}
 </div>
 

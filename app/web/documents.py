@@ -19,15 +19,23 @@ router = APIRouter()
 @router.get("/documents")
 async def documents_page(request: Request, boundary: str = Query("cloud", pattern="^(local_only|company|cloud)$")):
     """Render versioned documents page with immutable SHA256 hashes and approval states."""
+    rows = await document_rows(boundary)
+    service_ctx: dict = {}
+    if not rows:
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "documents")
     return render(
         request,
         "web/documents.html",
-        evidence_rows=await document_rows(boundary),
+        section="documents",
+        evidence_rows=rows,
         boundary=boundary,
         source_types=source_availability(boundary),
         can_create_task=perms_can(request, "plannertask", ActionType.CREATE),
         entry_result=None,
         entry_error=None,
+        **service_ctx,
     )
 
 

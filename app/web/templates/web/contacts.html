@@ -1,7 +1,9 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import empty_state_card %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Контакты — AI Assistant{% endblock %}
 {% block page_heading %}Контакты{% endblock %}
+{% block page_actions %}{% if not items %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block content %}
 <section class="ui-card space-y-6" aria-labelledby="contacts-heading">
     <div>
@@ -36,18 +38,38 @@
         </li>
         {% endfor %}
     </ul>
-    {% else %}
-    {{ empty_state_card(
-        "Контактов пока нет.",
-        hint="Импорт и редактирование появятся отдельно. Подключите каналы переписки, чтобы контакты собирались автоматически.",
-        cta_label="Подключить каналы" if (perms is defined and perms and perms.can('source', 'view')) else "",
-        cta_href="/web/settings?tab=connections",
-        art="messages",
-        bare=true,
-    ) }}
     {% endif %}
     {% if next_before_id %}
     <a class="ui-control" href="/web/contacts?before_id={{ next_before_id }}">Следующие контакты</a>
     {% endif %}
 </section>
+{% if not items %}
+<div class="mt-4 empty-services-layout" data-empty-services-layout>
+    <div class="empty-services-main">
+        {{ empty_state_card(
+            "Контактов пока нет.",
+            eyebrow="Первый шаг · Контакты",
+            hint="Подключите каналы переписки в панели сервисов — адресная книга, история обращений и приоритеты отправителей появятся автоматически.",
+            cta_label="Подключить каналы" if (perms is defined and perms and perms.can('source', 'view')) else "",
+            cta_href="/web/settings?tab=connections",
+            mobile_services_label="Подключить сервисы",
+            steps=(
+                ("Подключите каналы", "Добавьте почту, Telegram, ВКонтакте или Slack в панели сервисов."),
+                ("Соберите переписку", "Контакты автоматически свяжутся с цепочками диалогов."),
+                ("Управляйте приоритетом", "Отмечайте важных отправителей для быстрого разбора."),
+            ),
+            welcome=true,
+            art="contacts",
+            attrs={"data-contacts-empty": ""},
+        ) }}
+    </div>
+    {{ services_sidebar(
+        section_services|default([]),
+        connector_states|default({}),
+        title=services_panel_title|default('Источники контактов'),
+        hint=services_panel_hint|default('Подключите каналы общения — адресная книга и приоритеты отправителей заполнятся сами.'),
+        fallback_platforms=('email', 'telegram', 'vk', 'slack'),
+    ) }}
+</div>
+{% endif %}
 {% endblock %}

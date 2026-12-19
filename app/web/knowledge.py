@@ -24,9 +24,15 @@ async def knowledge_page(
 ):
     """Render knowledge snippets catalog with ACL and data boundary checks."""
     snippets = await snippet_rows("knowledge", boundary, q)
+    service_ctx: dict = {}
+    if not snippets and not q:
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "knowledge")
     return render(
         request,
         "web/knowledge.html",
+        section="knowledge",
         evidence_rows=snippets,
         q=q,
         boundary=boundary,
@@ -34,6 +40,7 @@ async def knowledge_page(
         can_create_task=perms_can(request, "plannertask", ActionType.CREATE),
         entry_result=None,
         entry_error=None,
+        **service_ctx,
     )
 
 

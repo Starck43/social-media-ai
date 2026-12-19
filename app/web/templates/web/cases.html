@@ -1,5 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import empty_state_card, popover_select %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 
 {% set _can_view_sources = can_view_sources | default(true) %}
 {% set _can_create_task = can_create_task | default(perms.can('plannertask', 'create') if (perms is defined and perms) else false) %}
@@ -20,6 +21,7 @@
 {% if _can_view_tasks %}<a href="/web/tasks" class="ui-control">Задачи</a>{% endif %}
 {% if _can_view_scenarios %}<a href="/web/scenarios" class="ui-control">Сценарии</a>{% endif %}
 <a href="/web/settings?tab=connections" class="ui-control">Подключения</a>
+{% if not evidence_rows %}{{ services_panel_toggle() }}{% endif %}
 {% endblock %}
 {% block right_panel %}
 <div class="space-y-3 text-sm">
@@ -186,30 +188,60 @@
             </section>
         </article>
         {% else %}
-        <section class="ui-empty-card" data-evidence-empty role="status">
-            <svg class="ui-empty-card-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
-                <circle class="ui-empty-card-halo" cx="60" cy="60" r="47"/>
-                <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="44" y="23" width="46" height="60" rx="10"/>
-                <rect class="ui-empty-card-sheet" x="30" y="31" width="54" height="64" rx="10"/>
-                <path class="ui-empty-card-line" d="M41 47h24M41 59h31M41 71h20"/>
-                <circle class="ui-empty-card-badge" cx="82" cy="85" r="14"/>
-                <path class="ui-empty-card-accent-stroke" d="M82 78v14M75 85h14"/>
-            </svg>
-            <h2 class="ui-empty-card-title">Нет доступных сохранённых записей по закупкам</h2>
-            {% if not _can_view_sources %}
-            <p class="ui-empty-card-hint" data-case-sources-denied>
-                Записи закупок недоступны: у вашей роли нет права просмотра источников (collection.source.view).
-            </p>
-            {% else %}
-            <p class="ui-empty-card-hint">
-                Нет записей, подходящих под выбранный фильтр границы данных, или у вас нет доступа к их источникам.
-            </p>
-            {% endif %}
-            <div class="ui-empty-card-actions" data-evidence-empty-actions>
-                <a href="/web/settings?tab=connections" class="ui-button ui-button-primary">Подключить источник</a>
-                <a href="/web/sources" class="ui-button ui-button-soft">Управление источниками</a>
+        <div class="empty-services-layout" data-empty-services-layout>
+            <div class="empty-services-main">
+                <section class="ui-empty-card ui-empty-card--welcome" data-evidence-empty role="status">
+                    <svg class="ui-empty-card-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+                        <circle class="ui-empty-card-halo" cx="60" cy="60" r="47"/>
+                        <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="44" y="24" width="46" height="58" rx="10"/>
+                        <rect class="ui-empty-card-sheet" x="28" y="34" width="58" height="54" rx="10"/>
+                        <path class="ui-empty-card-line" d="M47 34v-5a4 4 0 0 1 4-4h12a4 4 0 0 1 4 4v5M38 54h38M38 66h24"/>
+                        <circle class="ui-empty-card-badge" cx="84" cy="84" r="14"/>
+                        <path class="ui-empty-card-accent-stroke" d="m78 84 4.2 4.2 8.2-8.4"/>
+                    </svg>
+                    <p class="ui-empty-card-eyebrow">Первый шаг · Закупки</p>
+                    <h2 class="ui-empty-card-title">Нет доступных сохранённых записей по закупкам</h2>
+                    {% if not _can_view_sources %}
+                    <p class="ui-empty-card-hint" data-case-sources-denied>
+                        Записи закупок недоступны: у вашей роли нет права просмотра источников (collection.source.view).
+                    </p>
+                    {% else %}
+                    <p class="ui-empty-card-hint">
+                        Подключите почту, облачные диски или 1С в панели сервисов — здесь появятся предложения поставщиков, связанные документы и задачи по каждой закупке.
+                    </p>
+                    {% endif %}
+                    <div class="ui-empty-card-actions flex-wrap" data-evidence-empty-actions>
+                        <a href="/web/settings?tab=connections" class="ui-button ui-button-primary">Подключить источник</a>
+                        <a href="/web/sources" class="ui-button ui-button-soft">Управление источниками</a>
+                        <button type="button" class="ui-button ui-button-soft empty-services-mobile-trigger" data-empty-services-open>Подключить сервисы</button>
+                    </div>
+                    <ol class="ui-welcome-steps" aria-label="Первые шаги">
+                        <li class="ui-welcome-step">
+                            <span class="ui-welcome-step-num" aria-hidden="true">01</span>
+                            <span class="ui-welcome-step-title">Подключите источники</span>
+                            <span class="ui-welcome-step-desc">Добавьте почту, облачные папки или 1С в панели сервисов.</span>
+                        </li>
+                        <li class="ui-welcome-step">
+                            <span class="ui-welcome-step-num" aria-hidden="true">02</span>
+                            <span class="ui-welcome-step-title">Соберите предложения</span>
+                            <span class="ui-welcome-step-desc">Коммерческие предложения и сметы сохранятся с привязкой к документам.</span>
+                        </li>
+                        <li class="ui-welcome-step">
+                            <span class="ui-welcome-step-num" aria-hidden="true">03</span>
+                            <span class="ui-welcome-step-title">Зафиксируйте шаги</span>
+                            <span class="ui-welcome-step-desc">Создавайте задачи и проверяйте первоисточник по каждой позиции.</span>
+                        </li>
+                    </ol>
+                </section>
             </div>
-        </section>
+            {{ services_sidebar(
+                section_services|default([]),
+                connector_states|default({}),
+                title=services_panel_title|default('Сервисы для закупок'),
+                hint=services_panel_hint|default('Подключите почту, облачные диски и 1С для сбора коммерческих предложений и смет.'),
+                fallback_platforms=('email', 'yandex_disk', 'mailru_cloud', 'onec'),
+            ) }}
+        </div>
         {% endfor %}
     </div>
 

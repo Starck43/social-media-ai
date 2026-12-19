@@ -334,4 +334,11 @@ def render(request: Request, name: str, status_code: int = 200, **extra: Any):
         "_tz": tenant_tz,
     }
     context.update(extra)
+    section_key = context.get("section")
+    if isinstance(section_key, str) and "section_services" not in context:
+        from .section_services import section_panel_meta
+
+        for key, value in section_panel_meta(section_key).items():
+            context.setdefault(key, value)
+        context.setdefault("connector_states", {})
     return templates.TemplateResponse(request=request, name=name, context=context, status_code=status_code)

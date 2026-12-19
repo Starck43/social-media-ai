@@ -1,7 +1,9 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import empty_state_card, icon, incomplete_analysis_badge, segment, sentiment_badge, sentiment_filters %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Аналитика — AI Monitor{% endblock %}
 {% block page_heading %}Аналитика{% endblock %}
+{% block page_actions %}{% if analytics.kpis.total_analyses == 0 and not analytics.chains and not ((grouped_data|default(none)).groups if grouped_data|default(none) else []) and not analytics.sentiment_by_user and not analytics.activity_by_user %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block content %}
 <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
     <div>
@@ -34,6 +36,36 @@
     </form>
 </div>
 
+{% set _analytics_empty = (analytics.kpis.total_analyses == 0 and not analytics.chains and not ((grouped_data|default(none)).groups if grouped_data|default(none) else []) and not analytics.sentiment_by_user and not analytics.activity_by_user) %}
+{% if _analytics_empty %}
+<div class="empty-services-layout" data-empty-services-layout>
+    <div class="empty-services-main">
+        {{ empty_state_card(
+            "Нет данных за выбранный период",
+            eyebrow="Первый шаг · Аналитика",
+            hint="Подключите источники в панели сервисов и запустите первую задачу со сценарием анализа — здесь появятся темы, цепочки событий, тональность и активность.",
+            cta_label="Создать задачу" if (perms is defined and perms and perms.can('plannertask', 'create')) else "",
+            cta_href="/web/tasks/new",
+            mobile_services_label="Подключить сервисы",
+            steps=(
+                ("Подключите каналы", "Выберите соцсети, почту или диски в панели сервисов."),
+                ("Запустите анализ", "Создайте задачу с нужным сценарием и периодом."),
+                ("Изучайте динамику", "Отслеживайте темы, тональность аудитории и ключевые упоминания."),
+            ),
+            welcome=true,
+            art="analytics",
+            attrs={"data-analytics-empty": ""},
+        ) }}
+    </div>
+    {{ services_sidebar(
+        section_services|default([]),
+        connector_states|default({}),
+        title=services_panel_title|default('Источники аналитики'),
+        hint=services_panel_hint|default('Подключите каналы и почту, чтобы агент разбирал публикации, темы и тональность.'),
+        fallback_platforms=('vk', 'telegram', 'email', 'yandex_disk'),
+    ) }}
+</div>
+{% else %}
 <div class="grid grid-cols-2 gap-4 xl:grid-cols-4">
     <div class="ui-card">
         <p class="text-sm text-slate-500 dark:text-slate-400">Анализов</p>
@@ -331,4 +363,5 @@
     <p class="mt-4 text-sm text-slate-500 dark:text-slate-400">Нет данных</p>
     {% endif %}
 </div>
+{% endif %}
 {% endblock %}

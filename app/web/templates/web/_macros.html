@@ -513,8 +513,8 @@
 {# An empty list with a way out. `cta_label` is omitted entirely when the caller
    has no right to act — a link to a page that will refuse the same action is
    worse than no link, because it costs the reader a dead end. #}
-{% macro empty_state_card(title, hint="", cta_label="", cta_href="", cta_icon="plus", cta_attrs={}, secondary_label="", secondary_href="", secondary_attrs={}, art="tasks", bare=false, attrs={}) -%}
-    <div class="ui-empty-card{% if bare %} ui-empty-card--bare{% endif %}" role="status" {{ attrs|xmlattr }}>
+{% macro empty_state_card(title, hint="", cta_label="", cta_href="", cta_icon="plus", cta_attrs={}, secondary_label="", secondary_href="", secondary_attrs={}, art="tasks", bare=false, attrs={}, eyebrow="", steps=(), welcome=false, mobile_services_label="") -%}
+    <div class="ui-empty-card{% if bare %} ui-empty-card--bare{% endif %}{% if welcome %} ui-empty-card--welcome{% endif %}" role="status" {{ attrs|xmlattr }}>
         <svg class="ui-empty-card-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
             <circle class="ui-empty-card-halo" cx="60" cy="60" r="47"/>
             {% if art == 'scenarios' %}
@@ -538,6 +538,13 @@
             <path class="ui-empty-card-line" d="m34 44 23 16 23-16"/>
             <circle class="ui-empty-card-badge" cx="83" cy="84" r="14"/>
             <path class="ui-empty-card-accent-stroke" d="m77 84 4.2 4.2 8.2-8.4"/>
+            {% elif art == 'contacts' %}
+            <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="44" y="23" width="46" height="60" rx="10"/>
+            <rect class="ui-empty-card-sheet" x="28" y="31" width="56" height="62" rx="10"/>
+            <circle class="ui-empty-card-dot" cx="56" cy="50" r="8"/>
+            <path class="ui-empty-card-line" d="M41 72c3.5-6 9.2-9 15-9s11.5 3 15 9"/>
+            <circle class="ui-empty-card-badge" cx="83" cy="85" r="14"/>
+            <path class="ui-empty-card-accent-stroke" d="M83 78v14M76 85h14"/>
             {% elif art == 'analytics' %}
             <rect class="ui-empty-card-sheet" x="28" y="30" width="60" height="60" rx="10"/>
             <path class="ui-empty-card-line" d="M40 76V62M52 76V52M64 76V58M76 76V46"/>
@@ -549,6 +556,12 @@
             <path class="ui-empty-card-line" d="M41 47h24M41 59h31M41 71h20"/>
             <circle class="ui-empty-card-badge" cx="82" cy="85" r="14"/>
             <path class="ui-empty-card-accent-stroke" d="M82 78v14M75 85h14"/>
+            {% elif art == 'cases' %}
+            <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="44" y="24" width="46" height="58" rx="10"/>
+            <rect class="ui-empty-card-sheet" x="28" y="34" width="58" height="54" rx="10"/>
+            <path class="ui-empty-card-line" d="M47 34v-5a4 4 0 0 1 4-4h12a4 4 0 0 1 4 4v5M38 54h38M38 66h24"/>
+            <circle class="ui-empty-card-badge" cx="84" cy="84" r="14"/>
+            <path class="ui-empty-card-accent-stroke" d="m78 84 4.2 4.2 8.2-8.4"/>
             {% else %}
             <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="43" y="23" width="47" height="61" rx="10"/>
             <rect class="ui-empty-card-sheet" x="30" y="31" width="54" height="64" rx="10"/>
@@ -562,9 +575,10 @@
             <path class="ui-empty-card-accent-stroke" d="m75.5 85 4.4 4.4 8.6-9"/>
             {% endif %}
         </svg>
+        {% if eyebrow %}<p class="ui-empty-card-eyebrow">{{ eyebrow }}</p>{% endif %}
         <p class="ui-empty-card-title">{{ title }}</p>
         {% if hint %}<p class="ui-empty-card-hint">{{ hint }}</p>{% endif %}
-        {% if cta_label or secondary_label %}
+        {% if cta_label or secondary_label or mobile_services_label %}
         <div class="ui-empty-card-actions">
             {% if cta_label %}
             <a class="ui-button ui-button-primary" href="{{ cta_href }}" {{ cta_attrs|xmlattr }}>
@@ -578,11 +592,26 @@
             <button type="button" class="ui-button ui-button-soft" {{ secondary_attrs|xmlattr }}>{{ secondary_label }}</button>
             {% endif %}
             {% endif %}
+            {% if mobile_services_label %}
+            <button type="button" class="ui-button ui-button-soft empty-services-mobile-trigger" data-empty-services-open>
+                {{ _base_icon('settings') }}<span>{{ mobile_services_label }}</span>
+            </button>
+            {% endif %}
         </div>
+        {% endif %}
+        {% if steps %}
+        <ol class="ui-welcome-steps" aria-label="Первые шаги">
+            {% for step_title, step_desc in steps %}
+            <li class="ui-welcome-step">
+                <span class="ui-welcome-step-num" aria-hidden="true">{{ "%02d"|format(loop.index) }}</span>
+                <span class="ui-welcome-step-title">{{ step_title }}</span>
+                <span class="ui-welcome-step-desc">{{ step_desc }}</span>
+            </li>
+            {% endfor %}
+        </ol>
         {% endif %}
     </div>
 {%- endmacro %}
-
 
 {# An empty list with a way out. `cta_label` is omitted entirely when the caller
    has no right to act — a link to a page that will refuse the same action is

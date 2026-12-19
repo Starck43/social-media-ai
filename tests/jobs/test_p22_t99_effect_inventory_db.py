@@ -21,6 +21,7 @@ from app.models.planner import TaskEffectReceipt, TaskRun
 from app.services import task_run_effect_claim
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import _agent_fingerprint
+from app.services.social.guards import GuardsChecker
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_effect_claim import DRILL_SCHEMA, synthetic_effect_sink
@@ -135,7 +136,7 @@ async def _challenge_writers(reader_pid, *, held):
                 await other.execute(writer_lock)
 
 
-async def _inspect(workspace, expected, *, terminal_runs=(), challenge=False):
+async def _inspect(workspace, expected, *, terminal_runs=(), challenge=False, acknowledgement=None):
     """Only the test harness has writers; no worker, network, or external send is present."""
     tenant, task = expected.tenant_id, expected.task_id
     # NOWAIT refusal cannot be converted into an empty inventory.
@@ -172,7 +173,19 @@ async def _inspect(workspace, expected, *, terminal_runs=(), challenge=False):
         ).all()
         native_rows = (
             await s.execute(
-                select(n.tenant_id, n.task_id, n.revision, n.id, n.state, n.reserved_at, n.started_at, n.settled_at)
+                select(
+                    n.tenant_id,
+                    n.task_id,
+                    n.revision,
+                    n.id,
+                    n.state,
+                    n.reserved_at,
+                    n.started_at,
+                    n.settled_at,
+                    n.run_id,
+                    n.job_id,
+                    n.effect_key,
+                )
                 .where(n.tenant_id == tenant, n.task_id == task)
                 .order_by(n.id)
             )
@@ -180,10 +193,20 @@ async def _inspect(workspace, expected, *, terminal_runs=(), challenge=False):
         legacy = tuple(
             LegacyEffect(t, i, aid, status.name, _utc(c), _utc(e)) for t, i, aid, status, c, e in legacy_rows
         )
-        # R3 does not attest action linkage. Do not mark a row as exact just because it was read.
+        # Only the single callback observed independently by the fixture can attest a row.
         native = tuple(
-            NativeEffect(t, i, r, rid, st, _utc(a), _utc(b), _utc(c), False)
-            for t, i, r, rid, st, a, b, c in native_rows
+            NativeEffect(
+                t,
+                i,
+                r,
+                rid,
+                st,
+                _utc(a),
+                _utc(b),
+                _utc(c),
+                acknowledgement == (t, i, r, rid, run, job, key) and (run, "done") in terminal_runs,
+            )
+            for t, i, r, rid, st, a, b, c, run, job, key in native_rows
         )
         # All synthetic workers were synchronously joined. Compare their independently
         # observed run IDs and terminal outcomes; a generic failed job is not evidence.
@@ -301,3 +324,55 @@ async def test_other_task_is_not_counted_and_both_writers_are_fenced(workspace, 
             assert result == WindowCheck("hold", "fixture_fence_busy") and not legacy and not native
     result, legacy, native = await _inspect(workspace, expected, challenge=True)
     assert not legacy and not native and result == WindowCheck("windows_elapsed")
+
+
+@pytest.mark.parametrize("age", [5, 65], ids=["legacy-would-admit-too-soon", "both-windows-clear"])
+async def test_joined_acknowledgement_under_fence(workspace, vk_sources, simulator, monkeypatch, age):
+    async with async_session_maker() as s:
+        started = _utc(await s.scalar(select(func.clock_timestamp()))) - timedelta(minutes=age)
+
+    async def clock(_session):
+        return started
+
+    observed = []
+
+    async def acknowledge(key):
+        async with async_session_maker() as s:
+            row = (
+                await s.scalars(
+                    select(TaskEffectReceipt).where(
+                        TaskEffectReceipt.tenant_id == expected.tenant_id, TaskEffectReceipt.task_id == task.id
+                    )
+                )
+            ).one()
+            assert row.state == "started" and row.effect_key == key
+            assert (row.run_id, row.job_id, row.revision) == (admission.run_id, admission.job_id, ref.revision)
+            observed.append(
+                (expected.tenant_id, task.id, ref.revision, row.id, admission.run_id, admission.job_id, key)
+            )
+        return key
+
+    monkeypatch.setattr(task_run_effect_claim, "_effect_now", clock)
+    simulator.side_effect = acknowledge
+    with synthetic_effect_sink(simulator):
+        task, ref, admission = await _admit(workspace, vk_sources[0])
+        expected = await _fixture_pair(workspace, ref)
+        assert (await _execute(admission))["status"] == "done"
+
+    (ack,) = observed
+    terminal = ((admission.run_id, "done"),)
+    async with async_session_maker() as s:
+        old = await s.get(AgentTask, expected.legacy_task_id)
+        with workspace.scope():
+            assert (await GuardsChecker(BotAction.objects).check(old))[0] is True
+
+    for wrong in (None, (*ack[:-1], "wrong"), (*ack[:-2], admission.job_id + 1, ack[-1])):
+        refused, _, _ = await _inspect(workspace, expected, terminal_runs=terminal, acknowledgement=wrong)
+        assert refused == WindowCheck("hold", "native_outcome_unverified")
+
+    result, legacy, native = await _inspect(
+        workspace, expected, terminal_runs=terminal, acknowledgement=ack, challenge=True
+    )
+    assert not legacy and len(native) == 1 and native[0].exact_receipt_verified
+    assert result == WindowCheck("wait" if age == 5 else "windows_elapsed", None, started + timedelta(hours=1))
+    simulator.assert_awaited_once_with(ack[-1])

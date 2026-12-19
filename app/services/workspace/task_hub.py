@@ -822,6 +822,7 @@ async def run_history(task_id):
     """The polling endpoint and initial card use exactly the same task visibility gate."""
     from app.core.config import settings
     from app.models import Job
+    from app.services.task_run_results import visible_effect_decision
     from app.web.task_progress import canonical_run_progress
 
     async with async_session_maker() as session, session.begin():
@@ -856,6 +857,8 @@ async def run_history(task_id):
             receipt = canonical_run_progress(run, jobs.get(run.job_id))
             receipt["task_id"] = row.id
             receipt["can_cancel"] = can_cancel and run.status in {"pending", "running"}
+            if decision := await visible_effect_decision(session, run, identity):
+                receipt["effect_decision"] = decision
             receipts.append(receipt)
         return receipts
 

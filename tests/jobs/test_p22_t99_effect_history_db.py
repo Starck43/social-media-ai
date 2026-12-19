@@ -163,6 +163,9 @@ async def test_native_receipt_is_exact_and_history_rechecks_membership(sink, wor
         api = api_tasks.RunReceiptPage.model_validate(api_page, from_attributes=True).model_dump(mode="json")
         agent = await work_task_runs(task.id, limit=50, before_id=None)
 
+    assert "Достигнут часовой лимит" in web[0]["effect_decision"]
+    assert "Лимит в час — 1" in web[0]["effect_decision"]
+    assert "Действие смоделировано" in web[1]["effect_decision"]
     expected = [(second.run_id, "failed"), (first.run_id, "done")]
     for history in (web, api["items"], agent["items"]):
         assert [(item["run_id"], item["status"]) for item in history] == expected

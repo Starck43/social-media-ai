@@ -4,6 +4,7 @@ import asyncio
 import json
 from datetime import timedelta
 from hashlib import sha256
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import pytest
@@ -19,12 +20,22 @@ from app.models.llm.llm_dispatch_receipt import LLMDispatchReceipt
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskEffectReceipt, TaskRun
 from app.services import task_run_effect_claim
+from app.services.ai.trigger_evaluator import TriggerEvaluator
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.monitoring.collector import ContentCollector
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
-from app.services.task_run_effect_claim import DRILL_SCHEMA, _advance, reserve_effect, synthetic_effect_sink
+from app.services.task_run_effect_claim import (
+    DRILL_SCHEMA,
+    SyntheticAnalysis,
+    _advance,
+    effect_identity,
+    reserve_effect,
+    synthetic_effect_sink,
+)
+from app.services.workspace.task_hub import run_history
+from app.types import BotTriggerType
 from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -47,10 +58,18 @@ def simulator(monkeypatch):
     external.assert_not_called()
 
 
-async def _admit(workspace, source_id, *, dry_run=False, cooldown=0):
+async def _admit(
+    workspace,
+    source_id,
+    *,
+    dry_run=False,
+    cooldown=0,
+    filter_config=None,
+    bodies=("synthetic first cache row", "synthetic second cache row"),
+):
     tenant = workspace.tenants[0].id
     async with async_session_maker() as session, session.begin():
-        for body in ("synthetic first cache row", "synthetic second cache row"):
+        for body in bodies:
             session.add(
                 CollectedItem(
                     tenant_id=tenant,
@@ -66,7 +85,11 @@ async def _admit(workspace, source_id, *, dry_run=False, cooldown=0):
             {"name": "cached", "capability": "vk.posts.read", "resource_id": source_id, "vk_access": {"mode": "api"}}
         ],
         "steps": [{"name": "one", "operation": "social.cached", "bindings": ["cached"], "max_items": 5}],
-        "effect_rehearsal": {"keywords": ["synthetic"], "rate_limit_per_hour": 1, "cooldown_seconds": cooldown},
+        "effect_rehearsal": {
+            **(filter_config or {"keywords": ["synthetic"]}),
+            "rate_limit_per_hour": 1,
+            "cooldown_seconds": cooldown,
+        },
     }
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Isolated T99 canonical rehearsal"))
@@ -293,3 +316,86 @@ async def test_old_settled_fixture_clears_hourly_window_but_not_configured_coold
     async with async_session_maker() as session:
         run = await session.get(TaskRun, receipt.run_id)
         assert run.result["code"] == "effect_rehearsal_cooldown"
+
+
+@pytest.mark.parametrize(
+    "kind,params,target",
+    [
+        ("KEYWORD_MATCH", {"keywords": ["urgent", "help"], "mode": "all"}, 0),
+        ("USER_MENTION", {"usernames": ["@team"]}, 1),
+        ("USER_MENTION", {"usernames": ["@teams"]}, None),
+        ("ACTIVITY_SPIKE", {"baseline_period_hours": 12, "spike_multiplier": 2}, 0),
+        ("ACTIVITY_SPIKE", {"baseline_period_hours": 12, "spike_multiplier": 3}, None),
+        ("SENTIMENT_THRESHOLD", {"threshold": 0.3, "direction": "below"}, 1),
+        ("SENTIMENT_THRESHOLD", {"threshold": 0.2, "direction": "below"}, None),
+        ("SENTIMENT_THRESHOLD", {"threshold": 0.2, "direction": "above"}, 0),
+    ],
+)
+async def test_t85_trigger_parity_through_claimed_worker(workspace, vk_sources, simulator, kind, params, target):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    config = params if kind == "KEYWORD_MATCH" else {"condition": {"kind": kind, **params}}
+    with synthetic_effect_sink(simulator):
+        task, ref, admitted = await _admit(
+            workspace, source, filter_config=config, bodies=("Urgent help", "Help @team")
+        )
+    async with async_session_maker() as s:
+        items = [
+            dict(id=i, text=body)
+            for i, body in (
+                await s.execute(
+                    select(CollectedItem.id, CollectedItem.text)
+                    .filter_by(tenant_id=tenant, source_id=source)
+                    .order_by(CollectedItem.id)
+                )
+            ).all()
+        ]
+    scores = (0.3, 0.2)
+    legacy = SimpleNamespace(trigger_type=BotTriggerType[kind], trigger_config=params)
+    evaluator = TriggerEvaluator()
+    baseline = AsyncMock(return_value=1)
+    evaluator._get_baseline_content_count = baseline
+    candidates = await evaluator.should_analyze(items, legacy)
+    eligible = [
+        item
+        for item in candidates
+        if await evaluator.should_act({"sentiment": {"score": scores[items.index(item)]}}, legacy)
+    ]
+    if kind == "ACTIVITY_SPIKE":
+        baseline.assert_awaited_once_with(hours=12)
+    else:
+        baseline.assert_not_called()
+    assert (items.index(eligible[0]) if eligible else None) == target
+    analysis = SyntheticAnalysis(effect_identity(tenant, admitted.run_id, source, items), 12, 1, scores)
+    with synthetic_effect_sink(simulator, analysis=analysis):
+        assert (await _execute(admitted))["status"] == "done"
+        with workspace.scope():
+            replay = await task_run_service.admit_manual(
+                task.id, expected_revision=ref.revision, request_key="effect-1"
+            )
+            assert replay.replayed and replay.run_id == admitted.run_id
+            (card,) = await run_history(task.id)
+    effects = await _effects(workspace)
+    if target is None:
+        assert not effects
+        simulator.assert_not_called()
+        assert "Действие пропущено" in card["effect_decision"]
+    else:
+        (row,) = effects
+        expected = effect_identity("t99-fixture-effect-v1", tenant, admitted.run_id, "one", source, eligible[0]["id"])
+        assert row.effect_key == expected and row.state == "settled"
+        simulator.assert_awaited_once_with(expected)
+        assert "Действие смоделировано" in card["effect_decision"]
+    assert "Лимит в час — 1" in card["effect_decision"]
+    assert "@team" not in json.dumps(card, default=str)
+
+
+@pytest.mark.parametrize("signal", [None, SyntheticAnalysis("other-batch", scores=(0.1, 0.2))])
+async def test_unverified_postfilter_cannot_act(workspace, vk_sources, simulator, signal):
+    config = {"condition": {"kind": "SENTIMENT_THRESHOLD", "direction": "below", "threshold": 0.7}}
+    with synthetic_effect_sink(simulator, analysis=signal):
+        task, _, admission = await _admit(workspace, vk_sources[0], filter_config=config)
+        assert (await _execute(admission))["status"] == "failed"
+    assert not await _effects(workspace)
+    simulator.assert_not_called()
+    with workspace.scope():
+        assert "effect_decision" not in (await run_history(task.id))[0]

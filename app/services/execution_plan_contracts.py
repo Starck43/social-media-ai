@@ -133,6 +133,31 @@ class NativeEffectPreview(Contract):
         return self
 
 
+class MentionFilter(Contract):
+    kind: Literal["USER_MENTION"]
+    # The legacy matcher constructs a regular expression. Only literal handles
+    # may enter it, including when a persisted revision is parsed again.
+    usernames: tuple[Annotated[str, Field(pattern=r"^@?[A-Za-z0-9_]{1,64}$")], ...] = Field(min_length=1, max_length=8)
+
+
+class ActivityFilter(Contract):
+    kind: Literal["ACTIVITY_SPIKE"]
+    baseline_period_hours: int = Field(ge=1, le=720)
+    spike_multiplier: float = Field(gt=0, le=1000, allow_inf_nan=False)
+
+
+class SentimentFilter(Contract):
+    kind: Literal["SENTIMENT_THRESHOLD"]
+    direction: Literal["below", "above"]
+    threshold: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+
+class FilteredRehearsal(Contract):
+    condition: MentionFilter | ActivityFilter | SentimentFilter = Field(discriminator="kind")
+    rate_limit_per_hour: int = Field(default=1, ge=0, le=1)
+    cooldown_seconds: int = Field(default=0, ge=0, le=86400)
+
+
 class NativeEffectRehearsal(NativeEffectPreview):
     """One non-billable cached action witness; no production capability is selected."""
 
@@ -207,7 +232,9 @@ class ExecutionPlan(Contract):
     social_plan: dict[str, JsonValue] | None = None
     legacy_effects: LegacyEffects | None = None
     effect_preview: NativeEffectPreview | None = Field(default=None, exclude_if=lambda value: value is None)
-    effect_rehearsal: NativeEffectRehearsal | None = Field(default=None, exclude_if=lambda value: value is None)
+    effect_rehearsal: NativeEffectRehearsal | FilteredRehearsal | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("version", mode="before")
     @classmethod

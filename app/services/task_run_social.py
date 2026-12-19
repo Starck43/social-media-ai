@@ -164,7 +164,8 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
         if rehearsal is not None:
             from hashlib import sha256
 
-            from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT, cached_keyword_matches
+            from app.services.task_run_effect_claim import rehearsal_targets
+            from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT
             from app.services.task_run_worker import TaskRunStopped
 
             bounded = func.left(CollectedItem.text, MAX_EFFECT_PREVIEW_TEXT + 1)
@@ -172,7 +173,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             items = [{"id": item_id, "text": body or ""} for item_id, body in rows]
             if any(len(item["text"]) > MAX_EFFECT_PREVIEW_TEXT for item in items):
                 raise TaskRunStopped("task_step_unavailable")
-            matching = await cached_keyword_matches(rehearsal, items)
+            matching = await rehearsal_targets(context, source.id, items)
             targets = [(source.id, item["id"], sha256(item["text"].encode()).hexdigest()) for item in matching[:2]]
             return StepOutput(targets, len(targets))
         if preview is not None:

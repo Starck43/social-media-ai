@@ -137,3 +137,89 @@ async def visible_coverage(session, run, identity):
             or source.get("provider") == "planner"
         )
     ]
+
+
+async def visible_effect_decision(session, run, identity):
+    """Web task history only. Never copy filter terms or raw receipts to shared progress."""
+    from app.core.config import settings
+    from app.core.pii import PIIError
+    from app.integrations.task_resources import ScopedResource
+    from app.services.social.vk_connections import without_vk_renewal
+    from app.services.task_execution_plans import _resolve as resolve_current
+    from app.services.task_run_effect_claim import DRILL_SCHEMA
+    from app.services.task_run_effect_preview import lock_effect_preview_source, safe_effect_preview
+
+    rehearsal = settings.NATIVE_EFFECT_REHEARSAL_ENABLED and settings.DB_SCHEMA == DRILL_SCHEMA
+    if (
+        not (settings.NATIVE_EFFECT_PREVIEW_ENABLED or rehearsal)
+        or run.status not in {"done", "failed"}
+        or run.tenant_id != identity[0]
+        or run.principal_id != identity[1]
+        or run.manual_actor_id != identity[1]
+        or not _permits(identity, "source", ActionType.VIEW)
+    ):
+        return None
+    try:
+        snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+        raw = snapshot["plan"]
+        if not raw.get("effect_preview") and not raw.get("effect_rehearsal"):
+            return None
+        plan = parse_execution_plan(json.dumps(raw))
+        config = plan.effect_preview or plan.effect_rehearsal
+        if config is None:
+            return None
+        (binding,) = plan.bindings
+        (resource,) = snapshot["resources"]
+        selection = binding.selection()
+        if (
+            resource["tenant_id"] != identity[0]
+            or resource["actor_id"] != identity[1]
+            or resource["capability_id"] != binding.capability
+            or admitted_selection(resource["selection"]) != selection
+        ):
+            return None
+        result = run.result or {}
+        step = result.get("steps", {}).get(plan.steps[0].name, {})
+        if plan.effect_preview:
+            if not settings.NATIVE_EFFECT_PREVIEW_ENABLED or run.status != "done" or step.get("status") != "previewed":
+                return None
+            preview = safe_effect_preview(step.get("effect_preview"))
+            if (
+                not preview
+                or preview["scanned"] > plan.steps[0].max_items
+                or preview["rate_limit_per_hour"] != config.rate_limit_per_hour
+                or preview["cooldown_seconds"] != config.cooldown_seconds
+            ):
+                return None
+            decision = f"Пробный запуск. Подошло {preview['matched']} из {preview['scanned']}. Лимит не расходуется."
+        elif rehearsal and not plan.dry_run:
+            if run.status == "failed":
+                decision = {
+                    "effect_rehearsal_rate": "Достигнут часовой лимит.",
+                    "effect_rehearsal_cooldown": "Интервал между действиями ещё не прошёл.",
+                    "task_step_outcome_requires_review": "Результат требует проверки. Повтор заблокирован.",
+                }.get(result.get("code"))
+                if not decision:
+                    return None
+            elif step == {"status": "done", "condition": "unmatched"}:
+                decision = "Условие не выполнено. Действие пропущено."
+            elif step == {"status": "done"}:
+                decision = "Условие выполнено. Действие смоделировано без отправки."
+            else:
+                return None
+        else:
+            return None
+        async with session.begin_nested():
+            await lock_effect_preview_source(session, run.tenant_id, binding.resource_id)
+            with without_vk_renewal():
+                resolved = await resolve_current(session, identity, binding.capability, selection)
+            if not isinstance(resolved, ScopedResource):
+                return None
+    except (PIIError, PermissionError, ValueError, AttributeError, KeyError, TypeError):
+        return None
+    limits = []
+    if config.rate_limit_per_hour is not None:
+        limits.append(f"Лимит в час — {config.rate_limit_per_hour}")
+    if config.cooldown_seconds is not None:
+        limits.append(f"Интервал — {config.cooldown_seconds} с")
+    return " ".join([decision, " · ".join(limits)]).strip()

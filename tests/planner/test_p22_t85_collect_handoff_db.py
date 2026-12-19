@@ -27,10 +27,11 @@ from app.services.task_run_admission import TaskRunAdmissionError, task_run_serv
 from app.services.task_run_triggers import task_trigger_service
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_collect_handoff import reverse, switch
+from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import prepare_collection as _prepare
 from tests.shared.collect_handoff import switch_collection as _switch
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db", "tests.shared.collect_handoff")
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 

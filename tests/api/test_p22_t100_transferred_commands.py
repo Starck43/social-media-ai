@@ -16,9 +16,10 @@ from app.models import AgentTask, Job, PlatformRole, User
 from app.models.planner import LegacyTaskId, TaskTrigger
 from cli.commands.tasks import EXIT_TARGET_UNRESOLVED, task_app
 from cli.commands.work_tasks import app as worktasks
+from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db", "tests.shared.collect_handoff")
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 

@@ -166,4 +166,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 120. [P22-T120](../audit/p22/p22-t120.md) — DONE 2026-12-20. One confirmation for paid publication and immediate launch. Accepted `82e64e64`, integrated `1eddb4e2`. Worker outcome tracked separately in ROADMAP.
 
 124. [P22-T124 — Responsive shared model picker](../tasks/p22-t124.md). Follow-up to [#718](https://github.com/Starck43/social-media-ai/pull/718).
-125. [P22-T125](../tasks/p22-t125.md) · Draft task number and agent setup navigation.
+125. [P22-T125](../audit/p22/p22-t125.md) — DONE 2026-12-20. Canonical task numbers and private draft setup link. Accepted `8df0497e`, integrated `697b5586`.

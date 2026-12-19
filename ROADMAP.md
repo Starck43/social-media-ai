@@ -55,7 +55,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ## Questions
 
-- [P22-T125](docs/tasks/p22-t125.md) Number task cards and route unfinished setup to agent — **IN_PROGRESS** · Astra · `Sentinel_13b31f3666dc8191965df9fb595a8a5c` · `P2` · `C2`
 
 ### Priority P3
 

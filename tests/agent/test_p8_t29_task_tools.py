@@ -420,8 +420,10 @@ async def test_source_add_persists_only_allowed_platform_params(monkeypatch) -> 
 
 def test_scenario_warning_names_missing_task_instruction_and_target() -> None:
     from app.agent.toolset.scenarios import _prompt_warnings
+    from app.services.ai.scenario_builder import ScenarioDraft
 
-    draft = SimpleNamespace(
+    draft = ScenarioDraft(
+        name="Social review",
         base_prompt="Review posts in {text}",
         summary_prompt="",
         media_overrides={},
@@ -436,8 +438,10 @@ def test_scenario_warning_names_missing_task_instruction_and_target() -> None:
 
 def test_scenario_with_payload_instruction_has_no_missing_target_warning() -> None:
     from app.agent.toolset.scenarios import _prompt_warnings
+    from app.services.ai.scenario_builder import ScenarioDraft
 
-    draft = SimpleNamespace(
+    draft = ScenarioDraft(
+        name="Social review",
         base_prompt="Use {payload_instruction} with {text}",
         summary_prompt="",
         media_overrides={},

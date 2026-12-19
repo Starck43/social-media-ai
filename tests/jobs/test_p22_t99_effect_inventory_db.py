@@ -1,0 +1,303 @@
+"""Synthetic R3 only: full task ledgers under a disposable, transaction-held fence.
+
+This is not a drain protocol or a reader callable by an operator. In particular,
+row/table locks cannot stop an external effect already in flight.
+"""
+
+import json
+import os
+from datetime import timedelta, timezone
+from hashlib import sha256
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.models import AgentTask, BotAction
+from app.models.planner import TaskEffectReceipt, TaskRun
+from app.services import task_run_effect_claim
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.planner.legacy_migration import _agent_fingerprint
+from app.services.task_execution_plans import execution_plan_service
+from app.services.task_run_admission import task_run_service
+from app.services.task_run_effect_claim import DRILL_SCHEMA, synthetic_effect_sink
+from app.types import BotActionStatus
+from scripts.p22_t99_reversal_window import (
+    Cohort,
+    DrainObservation,
+    GuardPolicy,
+    LegacyEffect,
+    NativeEffect,
+    WindowCheck,
+    check_windows,
+)
+from tests.jobs.test_p22_t99_effect_claim_db import _admit, _execute
+from tests.support.schema_guard import require_isolated_schema
+
+pytest_plugins = ("tests.jobs.test_p22_t99_effect_claim_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+# Only literals in the dedicated schema, never caller-selected identifiers.
+LOCK_FIXTURE = text(
+    "LOCK TABLE t99_effect_drill.agent_tasks, t99_effect_drill.task_plan_revisions, "
+    "t99_effect_drill.planner_tasks, t99_effect_drill.task_runs, "
+    "t99_effect_drill.bot_actions, t99_effect_drill.task_effect_receipts IN SHARE MODE NOWAIT"
+)
+WRITER_LOCKS = (
+    text("LOCK TABLE t99_effect_drill.bot_actions IN ROW EXCLUSIVE MODE NOWAIT"),
+    text("LOCK TABLE t99_effect_drill.task_effect_receipts IN ROW EXCLUSIVE MODE NOWAIT"),
+)
+
+
+@pytest.fixture(scope="session", autouse=True)
+async def private_inventory_target():
+    if os.getenv("P22_T99_INVENTORY_DRILL") != "1":
+        pytest.skip("Requires the dedicated disposable R3 schema")
+    assert require_isolated_schema() == DRILL_SCHEMA
+    assert not settings.NATIVE_EFFECT_REHEARSAL_ENABLED
+    async with async_session_maker() as session:
+        assert await session.scalar(
+            text("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''")
+        )
+        assert (await session.scalars(text("SELECT version_num FROM t99_effect_drill.alembic_version"))).all() == [
+            "0187"
+        ]
+
+
+def _utc(db_time):
+    if db_time is None:
+        return None
+    assert db_time.tzinfo is not None and db_time.utcoffset() is not None
+    return db_time.astimezone(timezone.utc)
+
+
+async def _native_plan(workspace, source, task=None):
+    raw = {
+        "dry_run": False,
+        "bindings": [
+            {"name": "cached", "capability": "vk.posts.read", "resource_id": source, "vk_access": {"mode": "api"}}
+        ],
+        "steps": [{"name": "one", "operation": "social.cached", "bindings": ["cached"], "max_items": 5}],
+        "effect_rehearsal": {"keywords": ["synthetic"], "rate_limit_per_hour": 1, "cooldown_seconds": 0},
+    }
+    with workspace.scope():
+        if task is None:
+            task = await task_service.create(CreateTask(title="Isolated inventory control"))
+            version = task.version
+        else:
+            version = (await execution_plan_service.get_reference(task.id)).task_version
+        ref = await execution_plan_service.publish(task.id, version, json.dumps(raw), require_runnable=True)
+    return ref
+
+
+async def _fixture_pair(workspace, ref, legacy_status=None):
+    # This is an explicit synthetic pairing, NOT an inferred legacy-to-native map.
+    tenant = workspace.tenants[0].id
+    async with async_session_maker() as s, s.begin():
+        old = AgentTask(
+            tenant_id=tenant,
+            name="Isolated R3 definition",
+            cron_expr="0 9 * * *",
+            job_type="analyze",
+            is_active=False,
+            dry_run=True,
+            rate_limit_per_hour=1,
+            cooldown_seconds=0,
+        )
+        s.add(old)
+        await s.flush()
+        await s.refresh(old)
+        if legacy_status is not None:
+            s.add(
+                BotAction(tenant_id=tenant, agent_task_id=old.id, status=legacy_status, executed_at=None, dry_run=True)
+            )
+        return Cohort(tenant, old.id, ref.task_id, ref.revision, _agent_fingerprint(old), GuardPolicy(1, 0))
+
+
+def _lock_conflict(error):
+    return getattr(error.orig, "sqlstate", None) == "55P03" or getattr(error.orig, "pgcode", None) == "55P03"
+
+
+async def _challenge_writers(reader_pid, *, held):
+    # Exercise PostgreSQL's actual writer lock on both ledgers without modifying either.
+    for writer_lock in WRITER_LOCKS:
+        async with async_session_maker() as other, other.begin():
+            assert await other.scalar(select(func.pg_backend_pid())) != reader_pid
+            if held:
+                with pytest.raises(DBAPIError) as error:
+                    async with other.begin_nested():
+                        await other.execute(writer_lock)
+                assert _lock_conflict(error.value)
+            else:
+                await other.execute(writer_lock)
+
+
+async def _inspect(workspace, expected, *, terminal_runs=(), challenge=False):
+    """Only the test harness has writers; no worker, network, or external send is present."""
+    tenant, task = expected.tenant_id, expected.task_id
+    # NOWAIT refusal cannot be converted into an empty inventory.
+    async with async_session_maker() as s, s.begin():
+        try:
+            async with s.begin_nested():
+                await s.execute(LOCK_FIXTURE)
+        except DBAPIError as error:
+            if not _lock_conflict(error):
+                raise
+            return WindowCheck("hold", "fixture_fence_busy"), (), ()
+        pid = await s.scalar(select(func.pg_backend_pid()))
+        if challenge:
+            await _challenge_writers(pid, held=True)
+        old = (
+            await s.scalars(
+                select(AgentTask).where(AgentTask.tenant_id == tenant, AgentTask.id == expected.legacy_task_id)
+            )
+        ).one()
+        with workspace.scope():
+            plan = await execution_plan_service.get_plan(task, session=s)
+        cfg = plan["plan"]["effect_rehearsal"]
+        native_policy = GuardPolicy(cfg["rate_limit_per_hour"], cfg["cooldown_seconds"])
+        old_policy = GuardPolicy(old.rate_limit_per_hour, old.cooldown_seconds)
+        observed_pair = Cohort(tenant, old.id, plan["task_id"], plan["revision"], _agent_fingerprint(old), old_policy)
+
+        a, n = BotAction, TaskEffectReceipt
+        legacy_rows = (
+            await s.execute(
+                select(a.tenant_id, a.agent_task_id, a.id, a.status, a.created_at, a.executed_at)
+                .where(a.tenant_id == tenant, a.agent_task_id == old.id)
+                .order_by(a.id)
+            )
+        ).all()
+        native_rows = (
+            await s.execute(
+                select(n.tenant_id, n.task_id, n.revision, n.id, n.state, n.reserved_at, n.started_at, n.settled_at)
+                .where(n.tenant_id == tenant, n.task_id == task)
+                .order_by(n.id)
+            )
+        ).all()
+        legacy = tuple(
+            LegacyEffect(t, i, aid, status.name, _utc(c), _utc(e)) for t, i, aid, status, c, e in legacy_rows
+        )
+        # R3 does not attest action linkage. Do not mark a row as exact just because it was read.
+        native = tuple(
+            NativeEffect(t, i, r, rid, st, _utc(a), _utc(b), _utc(c), False)
+            for t, i, r, rid, st, a, b, c in native_rows
+        )
+        # All synthetic workers were synchronously joined. Compare their independently
+        # observed run IDs and terminal outcomes; a generic failed job is not evidence.
+        runs = (
+            await s.execute(
+                select(TaskRun.id, TaskRun.status)
+                .where(TaskRun.tenant_id == tenant, TaskRun.task_id == task)
+                .order_by(TaskRun.id)
+            )
+        ).all()
+        as_of = _utc(await s.scalar(select(func.clock_timestamp())))
+        marker = sha256(uuid4().bytes).hexdigest()  # labels THIS observation; never a proof of a fence
+        observed = DrainObservation(
+            cohort=observed_pair,
+            fence=marker,
+            as_of=as_of,
+            writers_drained=True,
+            inventory_complete=True,
+            checkpoint_settled=(not old.is_active and tuple(map(tuple, runs)) == terminal_runs),
+            legacy_policy=old_policy,
+            native_policy=native_policy,
+            legacy=legacy,
+            native=native,
+        )
+        result = check_windows(expected, current_fence=marker, as_of=as_of, observed=observed)
+        if challenge:
+            await _challenge_writers(pid, held=True)
+    if challenge:
+        # A new reader keeps one backend busy while challengers demonstrate the writer locks have been released.
+        async with async_session_maker() as observer:
+            await _challenge_writers(await observer.scalar(select(func.pg_backend_pid())), held=False)
+    return result, legacy, native
+
+
+@pytest.mark.parametrize("unresolved", [True, False], ids=["aged-started-r1", "recent-settled-r1"])
+async def test_old_revision_is_not_a_cold_current_revision(workspace, vk_sources, simulator, monkeypatch, unresolved):
+    async with async_session_maker() as s:
+        probe = _utc(await s.scalar(select(func.clock_timestamp())))
+    now = probe - timedelta(minutes=125 if unresolved else 5)
+
+    async def clock(_session):
+        return now
+
+    monkeypatch.setattr(task_run_effect_claim, "_effect_now", clock)
+    if unresolved:
+        simulator.side_effect = None
+        simulator.return_value = None
+    with synthetic_effect_sink(simulator):
+        task, r1, first = await _admit(workspace, vk_sources[0])
+        assert (await _execute(first))["status"] == ("failed" if unresolved else "done")
+        r2 = await _native_plan(workspace, vk_sources[0], task)
+        assert r2.revision == r1.revision + 1
+        now = probe
+        with workspace.scope():
+            second = await task_run_service.admit_manual(task.id, expected_revision=r2.revision, request_key="r3-guard")
+        assert (await _execute(second))["status"] == "failed"
+    assert simulator.await_count == 1
+    async with async_session_maker() as s:
+        run = await s.get(TaskRun, second.run_id)
+        assert run.result["code"] == ("task_step_outcome_requires_review" if unresolved else "effect_rehearsal_rate")
+    result, legacy, native = await _inspect(
+        workspace,
+        await _fixture_pair(workspace, r2),
+        terminal_runs=((first.run_id, "failed" if unresolved else "done"), (second.run_id, "failed")),
+    )
+    assert result == WindowCheck("hold", "native_scope_unverified") and not legacy
+    (receipt,) = native
+    assert (receipt.task_id, receipt.revision) == (task.id, r1.revision)
+    assert receipt.state == ("started" if unresolved else "settled")
+    assert receipt.started_at == probe - timedelta(minutes=125 if unresolved else 5)
+
+
+@pytest.mark.parametrize("legacy_status", [BotActionStatus.UNKNOWN, BotActionStatus.EXECUTED])
+async def test_legacy_status_and_missing_clock_are_not_filtered(workspace, vk_sources, simulator, legacy_status):
+    with synthetic_effect_sink(simulator):
+        ref = await _native_plan(workspace, vk_sources[0])
+    simulator.assert_not_called()
+    result, legacy, native = await _inspect(workspace, await _fixture_pair(workspace, ref, legacy_status))
+    assert not native and len(legacy) == 1
+    assert legacy[0].status == legacy_status.name and legacy[0].executed_at is None
+    assert result == WindowCheck("hold", "legacy_outcome_unverified")
+    simulator.assert_not_called()
+
+
+async def test_other_task_is_not_counted_and_both_writers_are_fenced(workspace, vk_sources, simulator):
+    # Deliberately make a real settled effect for a DIFFERENT task in the SAME workspace.
+    with synthetic_effect_sink(simulator):
+        other, _, admission = await _admit(workspace, vk_sources[0])
+        assert (await _execute(admission))["status"] == "done"
+    simulator.assert_awaited_once()
+    async with async_session_maker() as s:
+        assert (
+            await s.scalar(
+                select(func.count())
+                .select_from(TaskEffectReceipt)
+                .where(
+                    TaskEffectReceipt.tenant_id == workspace.tenants[0].id,
+                    TaskEffectReceipt.task_id == other.id,
+                    TaskEffectReceipt.run_id == admission.run_id,
+                    TaskEffectReceipt.state == "settled",
+                )
+            )
+            == 1
+        )
+    with synthetic_effect_sink(simulator):
+        clean = await _native_plan(workspace, vk_sources[0])
+    simulator.assert_called_once()
+    simulator.assert_awaited_once()
+    assert clean.task_id != other.id
+    expected = await _fixture_pair(workspace, clean)
+    for lock in WRITER_LOCKS:
+        async with async_session_maker() as busy, busy.begin():
+            await busy.execute(lock)
+            result, legacy, native = await _inspect(workspace, expected)
+            assert result == WindowCheck("hold", "fixture_fence_busy") and not legacy and not native
+    result, legacy, native = await _inspect(workspace, expected, challenge=True)
+    assert not legacy and not native and result == WindowCheck("windows_elapsed")

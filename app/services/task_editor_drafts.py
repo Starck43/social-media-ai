@@ -7,7 +7,7 @@ unfinished automation input. They confer neither connector access nor run consen
 import json
 from collections.abc import Mapping
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user
@@ -103,6 +103,38 @@ def clean_fields(form):
     return fields
 
 
+def _actor_draft_messages(tenant_id, actor_id, task_ids):
+    return (
+        select(AgentMessage)
+        .select_from(AgentMessage)
+        .join(TaskChatBinding, TaskChatBinding.session_id == AgentMessage.session_id)
+        .where(
+            TaskChatBinding.tenant_id == tenant_id,
+            TaskChatBinding.user_id == actor_id,
+            TaskChatBinding.task_id.in_(task_ids),
+            AgentMessage.tenant_id == tenant_id,
+            AgentMessage.role == "user",
+            AgentMessage.content.startswith(MARKER),
+        )
+    )
+
+
+async def unconfigured_draft_ids(session, identity, task_ids):
+    """Return presence only, for visible candidate IDs already established to have no plan."""
+    if not task_ids:
+        return set()
+    latest = (
+        _actor_draft_messages(identity[0], identity[1], task_ids)
+        .with_only_columns(TaskChatBinding.task_id, func.max(AgentMessage.id).label("message_id"))
+        .group_by(TaskChatBinding.task_id)
+        .subquery()
+    )
+    rows = await session.execute(
+        select(latest.c.task_id, AgentMessage.content).join(AgentMessage, AgentMessage.id == latest.c.message_id)
+    )
+    return {task_id for task_id, content in rows if _current_draft_fields(content, 0)}
+
+
 async def read_draft(task_id, *, session=None):
     if session is None:
         async with async_session_maker() as owned:
@@ -110,24 +142,17 @@ async def read_draft(task_id, *, session=None):
     await task_service.get(task_id, session=session)
     actor = get_current_user()
     row = await session.scalar(
-        select(AgentMessage)
-        .join(TaskChatBinding, TaskChatBinding.session_id == AgentMessage.session_id)
-        .where(
-            TaskChatBinding.tenant_id == current_tenant_id(),
-            TaskChatBinding.user_id == actor.id,
-            TaskChatBinding.task_id == task_id,
-            AgentMessage.tenant_id == current_tenant_id(),
-            AgentMessage.role == "user",
-            AgentMessage.content.startswith(MARKER),
-        )
-        .order_by(AgentMessage.id.desc())
-        .limit(1)
+        _actor_draft_messages(current_tenant_id(), actor.id, [task_id]).order_by(AgentMessage.id.desc()).limit(1)
     )
     if not row:
         return {}
     current_revision = await execution_revision(session, current_tenant_id(), task_id)
+    return _current_draft_fields(row.content, current_revision)
+
+
+def _current_draft_fields(content, current_revision):
     try:
-        payload = draft_payload(row.content)
+        payload = draft_payload(content)
         if payload.get("plan_revision", 0) != (current_revision or 0):
             return {}
         fields = payload["fields"]

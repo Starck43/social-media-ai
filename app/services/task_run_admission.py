@@ -197,12 +197,28 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         if task.paused_at is None and task.status != "in_progress":
             task.status = "in_progress"
             task.version += 1
+        job_payload = {}
+        telegram_source_ids = sorted(
+            {
+                resource.selection.resource_id
+                for resource in admitted.resources
+                if resource.capability_id == "telegram.session.read"
+            }
+        )
+        if telegram_source_ids:
+            from app.services.social.telegram_queue_selection import _snapshot_queue_bindings
+
+            job_payload = await _snapshot_queue_bindings(
+                session,
+                {"source_ids": telegram_source_ids},
+                task.tenant_id,
+            )
         job = Job(
             tenant_id=task.tenant_id,
             task_run_id=run.id,
             job_type=CANONICAL_JOB_TYPE,
             run_at=effective_at,
-            payload={},
+            payload=job_payload,
             initiated_by_user_id=principal_id,
             max_attempts=MAX_RUN_ATTEMPTS,
         )

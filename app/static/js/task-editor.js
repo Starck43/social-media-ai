@@ -278,12 +278,16 @@
                 } else if (platform === "vk") {
                     sourcesHeading.textContent = "Источники и поиск ВКонтакте";
                 } else if (platform === "telegram") {
-                    sourcesHeading.textContent = "Источники Telegram";
+                    sourcesHeading.textContent = "Источники и поиск Telegram";
                 } else if (platform === "max") {
                     sourcesHeading.textContent = "Источники MAX";
                 } else {
                     sourcesHeading.textContent = "Источники и параметры сбора";
                 }
+            }
+            const tgBox = form.querySelector("[data-telegram-discovery]");
+            if (tgBox) {
+                tgBox.hidden = !platforms.includes("telegram");
             }
             const windowType = value("window_type") || "since";
             const windowFields = form.querySelector("[data-window-fields]");
@@ -396,11 +400,16 @@
                 const hasSelectedSource = visibleSourceInputs.some((input) => input.checked);
                 const hasUsernames = Boolean(value("usernames").trim());
                 const hasQueries = Boolean(value("queries").trim());
-                if (platforms.includes("vk")) {
+                const hasDiscoveryPlatform = platforms.includes("vk") || platforms.includes("telegram");
+                if (hasDiscoveryPlatform) {
                     if (!hasQueries && (form.querySelector('[name="search_everywhere"]:checked:enabled') ||
                         form.querySelector('[data-query-anchor="yes"] input:checked:enabled'))) {
                         const phrases = field("queries");
-                        phrases.setCustomValidity("Введите фразу для поиска ВКонтакте.");
+                        phrases.setCustomValidity(
+                            platforms.includes("telegram") && !platforms.includes("vk")
+                                ? "Введите фразу для поиска в Telegram."
+                                : "Введите фразу для поиска ВКонтакте."
+                        );
                         phrases.reportValidity();
                         return false;
                     }
@@ -705,110 +714,156 @@
     }
 })();
 
+function isSafeDiscoveryHref(href, platform) {
+    if (typeof href !== "string" || !href) return false;
+    if (platform === "telegram") {
+        return href.startsWith("https://t.me/") || href.startsWith("tg://user?id=");
+    }
+    return href.startsWith("https://vk.com/");
+}
+
 function bindDiscovery(form) {
-    const button = form.querySelector("[data-discovery-check]");
-    if (!button) return;
     const field = (name) => form.elements.namedItem(name);
-    const output = form.querySelector("[data-discovery-result]");
-    let current;
-    function reset() {
-        current?.abort();
-        output.replaceChildren();
-        button.disabled = false;
-    }
-    form.addEventListener("input", (event) => {
-        if (["queries", "usernames"].includes(event.target.name)) {
-            event.target.setCustomValidity("");
-            for (const input of form.querySelectorAll('input[name="source_ids"]')) input.setCustomValidity("");
+
+    function wire(platform, buttonSelector, outputSelector) {
+        const button = form.querySelector(buttonSelector);
+        const output = form.querySelector(outputSelector);
+        if (!button || !output) return;
+        let current;
+        function reset() {
+            current?.abort();
+            output.replaceChildren();
+            button.disabled = false;
         }
-        if (!["platform", "source_ids", "queries", "queries_match", "city"].includes(event.target.name)) return;
-        if (event.target.name === "city" || event.target.name === "platform") field("city_id").value = "";
-        reset();
-    });
-    async function preview() {
-        reset();
-        const source = form.querySelector('[name="source_ids"]:checked:enabled');
-        const queries = field("queries").value.trim();
-        if (!queries) {
-            output.textContent = "Введите хотя бы одну фразу.";
-            return;
-        }
-        const request = new AbortController();
-        current = request;
-        button.disabled = true;
-        output.textContent = "Идёт поиск…";
-        const params = new URLSearchParams({
-            queries, queries_match: field("queries_match").value, city: field("city").value,
+        form.addEventListener("input", (event) => {
+            if (["queries", "usernames"].includes(event.target.name)) {
+                event.target.setCustomValidity("");
+                for (const input of form.querySelectorAll('input[name="source_ids"]')) input.setCustomValidity("");
+            }
+            if (!["platform", "platforms", "source_ids", "queries", "queries_match", "city"].includes(event.target.name)) return;
+            if (platform === "vk" && (event.target.name === "city" || event.target.name === "platform") && field("city_id")) {
+                field("city_id").value = "";
+            }
+            reset();
         });
-        // Preview with the same scope the task will collect: a «Группа»-only task
-        // must not show personal VK profiles in the phrase matches.
-        for (const input of form.querySelectorAll('input[name="source_types"]')) {
-            if (!input.disabled) params.append("source_types", input.value);
-        }
-        if (source) params.set("source_id", source.value);
-        if (field("city_id").value) params.set("city_id", field("city_id").value);
-        try {
-            const response = await fetch(output.dataset.discoveryEndpoint + "?" + params, { signal: request.signal });
-            const data = await response.json();
-            if (request.signal.aborted) return;
-            if (!response.ok) {
+        async function preview() {
+            reset();
+            const source = form.querySelector(
+                `[data-source-platform="${platform}"] input[name="source_ids"]:checked:enabled`
+            );
+            const queries = field("queries")?.value.trim() || "";
+            if (!queries) {
+                output.textContent = "Введите хотя бы одну фразу.";
+                return;
+            }
+            const request = new AbortController();
+            current = request;
+            button.disabled = true;
+            output.textContent = "Идёт поиск…";
+            const params = new URLSearchParams({
+                platform,
+                queries,
+                queries_match: field("queries_match")?.value || "any",
+            });
+            if (platform === "vk" && field("city")) {
+                params.set("city", field("city").value);
+            }
+            for (const input of form.querySelectorAll('input[name="source_types"]')) {
+                if (!input.disabled) params.append("source_types", input.value);
+            }
+            if (source) params.set("source_id", source.value);
+            if (platform === "vk" && field("city_id")?.value) params.set("city_id", field("city_id").value);
+            try {
+                const response = await fetch(output.dataset.discoveryEndpoint + "?" + params, { signal: request.signal });
+                const data = await response.json();
+                if (request.signal.aborted) return;
+                if (!response.ok) {
+                    output.replaceChildren();
+                    const message = document.createElement("p");
+                    message.textContent = data.hint || data.detail || "Поиск недоступен.";
+                    output.append(message);
+                    if (
+                        data.code === "population_auth_required" ||
+                        data.code === "task_connection_owner_required" ||
+                        data.code === "telegram_grant_required"
+                    ) {
+                        const connect = document.createElement("a");
+                        connect.className = "task-editor-back-link";
+                        connect.href = platform === "telegram" ? "/web/settings/telegram-accounts/workspace" : "/connections/vk/authorize";
+                        connect.target = "_blank";
+                        connect.rel = "noopener";
+                        connect.textContent = platform === "telegram" ? "Настроить Telegram в пространстве ↗" : "Подключить VK ↗";
+                        output.append(connect);
+                    }
+                    return;
+                }
+                if (platform === "vk" && field("city_id")) {
+                    field("city_id").value = data.city_id || "";
+                }
+                if (platform === "vk" && data.city_ambiguous) {
+                    const label = document.createElement("label");
+                    label.className = "task-editor-label";
+                    label.textContent = "Найдено несколько городов. Уточните регион";
+                    const select = document.createElement("select");
+                    select.className = "ui-control task-editor-input";
+                    select.add(new Option("Выберите город", ""));
+                    for (const city of data.cities) {
+                        select.add(new Option([city.title, city.region, city.country].filter(Boolean).join(", "), city.id));
+                    }
+                    select.addEventListener("change", () => {
+                        if (field("city_id")) field("city_id").value = select.value;
+                        if (select.value) preview();
+                    });
+                    label.append(select);
+                    output.replaceChildren(label);
+                    select.focus();
+                    return;
+                }
+                const list = document.createElement("ul");
+                const entities = Array.isArray(data.entities) ? data.entities : [];
+                for (const item of entities) {
+                    const li = document.createElement("li");
+                    const prefix =
+                        item.kind === "person"
+                            ? "Человек · "
+                            : platform === "telegram"
+                              ? "Канал / группа · "
+                              : "Сообщество · ";
+                    const labelText = prefix + (item.name || item.external_id || "");
+                    if (isSafeDiscoveryHref(item.href, platform)) {
+                        const a = document.createElement("a");
+                        a.href = item.href;
+                        a.target = "_blank";
+                        a.rel = "noopener noreferrer";
+                        a.textContent = labelText;
+                        li.append(a);
+                    } else {
+                        const span = document.createElement("span");
+                        span.textContent = labelText;
+                        li.append(span);
+                    }
+                    list.append(li);
+                }
                 output.replaceChildren();
-                const message = document.createElement("p");
-                message.textContent = data.hint || data.detail || "Поиск недоступен.";
-                output.append(message);
-                // Missing or expired personal access is fixed in one click, here
-                // rather than only in settings.
-                if (data.code === "population_auth_required" || data.code === "task_connection_owner_required") {
-                    const connect = document.createElement("a");
-                    connect.className = "task-editor-back-link";
-                    connect.href = "/connections/vk/authorize";
-                    connect.target = "_blank";
-                    connect.rel = "noopener";
-                    connect.textContent = "Подключить VK ↗";
-                    output.append(connect);
-                }
-                return;
+                const summary = document.createElement("p");
+                summary.textContent = entities.length
+                    ? data.limited
+                        ? "Первые совпадения"
+                        : "Совпадения"
+                    : "Совпадений нет.";
+                output.append(summary);
+                if (entities.length) output.append(list);
+            } catch {
+                if (!request.signal.aborted) output.textContent = "Поиск недоступен. Попробуйте ещё раз.";
+            } finally {
+                if (!request.signal.aborted) button.disabled = false;
             }
-            field("city_id").value = data.city_id || "";
-            if (data.city_ambiguous) {
-                const label = document.createElement("label");
-                label.className = "task-editor-label";
-                label.textContent = "Найдено несколько городов. Уточните регион";
-                const select = document.createElement("select");
-                select.className = "ui-control task-editor-input";
-                select.add(new Option("Выберите город", ""));
-                for (const city of data.cities) {
-                    select.add(new Option([city.title, city.region, city.country].filter(Boolean).join(", "), city.id));
-                }
-                select.addEventListener("change", () => {
-                    field("city_id").value = select.value;
-                    if (select.value) preview();
-                });
-                label.append(select);
-                output.replaceChildren(label);
-                select.focus();
-                return;
-            }
-            const list = document.createElement("ul");
-            for (const item of data.entities) {
-                const li = document.createElement("li");
-                const a = document.createElement("a");
-                a.href = item.href;
-                a.target = "_blank";
-                a.rel = "noopener noreferrer";
-                a.textContent = (item.kind === "person" ? "Человек · " : "Сообщество · ") + (item.name || item.external_id);
-                li.append(a);
-                list.append(li);
-            }
-            output.textContent = data.entities.length ? (data.limited ? "Первые совпадения" : "Совпадения") : "Совпадений нет.";
-            output.append(list);
-        } catch {
-            if (!request.signal.aborted) output.textContent = "Поиск недоступен. Попробуйте ещё раз.";
-        } finally {
-            if (!request.signal.aborted) button.disabled = false;
         }
+        button.addEventListener("click", preview);
     }
-    button.addEventListener("click", preview);
+
+    wire("vk", "[data-discovery-check]", "[data-discovery-result]");
+    wire("telegram", "[data-telegram-discovery-check]", "[data-telegram-discovery-result]");
 }
 function bindVkCityLookup(form) {
     const cityInput = form.elements.namedItem("city");

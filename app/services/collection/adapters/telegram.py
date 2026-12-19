@@ -1,9 +1,9 @@
-"""Telegram collection adapter: channel pull plus explicit unsupported lanes.
+"""Telegram collection adapter: full read-only search, pull, comments and profiles.
 
-Telegram has no global post/people/city search in the bot/MTProto contract used
-by this project. The adapter therefore reports unsupported operations instead
-of returning an empty page. Existing channel pull is reused through the current
-Telegram client; comments/likes/reposts stay unsupported until a later stage.
+Uses the fenced MTProto actor-grant runtime via ``TelegramClient`` while
+honestly reporting unsupported MTProto gaps (city lookup, likes, reposts).
+Minimal stub clients that only expose ``collect_data`` continue to receive
+explicit ``Page.unsupported(...)`` responses.
 """
 
 from __future__ import annotations
@@ -23,19 +23,19 @@ from app.services.social.tg_client import TelegramClient
 
 TELEGRAM_CAPABILITIES = ProviderCapabilities(
     city_lookup=False,
-    people_search=False,
-    community_search=False,
-    post_search=False,
+    people_search=True,
+    community_search=True,
+    post_search=True,
     wall=True,
-    comments=False,
+    comments=True,
     likes=False,
     reposts=False,
-    profiles=False,
+    profiles=True,
 )
 
 
 class TelegramCollectionAdapter(CollectionProvider):
-    """Channel pull and honest capability gaps for Telegram."""
+    """Telegram search, channel pull, discussion comments and profiles."""
 
     platform = "telegram"
     capabilities = TELEGRAM_CAPABILITIES
@@ -53,7 +53,13 @@ class TelegramCollectionAdapter(CollectionProvider):
         limit: int,
         cursor: str | None,
     ) -> Page[Candidate]:
-        return Page.unsupported("telegram_people_search_unsupported")
+        search = getattr(self.client, "search_users", None)
+        if not callable(search):
+            return Page.unsupported("telegram_people_search_unsupported")
+        cap = max(1, int(limit))
+        rows = await search(query, count=cap)
+        candidates = tuple(self._candidate(row, kind="person") for row in rows[:cap] if isinstance(row, dict))
+        return Page(items=candidates, next_cursor=None, limit_reached=len(rows) >= cap)
 
     async def search_communities(
         self,
@@ -62,7 +68,13 @@ class TelegramCollectionAdapter(CollectionProvider):
         limit: int,
         cursor: str | None,
     ) -> Page[Candidate]:
-        return Page.unsupported("telegram_community_search_unsupported")
+        search = getattr(self.client, "search_groups", None)
+        if not callable(search):
+            return Page.unsupported("telegram_community_search_unsupported")
+        cap = max(1, int(limit))
+        rows = await search(query, count=cap)
+        candidates = tuple(self._candidate(row, kind="community") for row in rows[:cap] if isinstance(row, dict))
+        return Page(items=candidates, next_cursor=None, limit_reached=len(rows) >= cap)
 
     async def search_posts(
         self,
@@ -73,7 +85,15 @@ class TelegramCollectionAdapter(CollectionProvider):
         cursor: str | None,
         owner_ids: Sequence[str] | None = None,
     ) -> Page[Item]:
-        return Page.unsupported("telegram_post_search_unsupported")
+        search = getattr(self.client, "search_posts", None)
+        if not callable(search):
+            return Page.unsupported("telegram_post_search_unsupported")
+        cap = max(1, int(limit))
+        rows = await search(
+            query, since=since, until=until, count=cap, owner_ids=list(owner_ids) if owner_ids else None
+        )
+        items = tuple(self._item(row) for row in rows[:cap] if isinstance(row, dict))
+        return Page(items=items, next_cursor=None, limit_reached=len(rows) >= cap)
 
     async def fetch_wall(
         self,
@@ -101,7 +121,21 @@ class TelegramCollectionAdapter(CollectionProvider):
         limit: int,
         cursor: str | None,
     ) -> Page[Item]:
-        return Page.unsupported("telegram_comments_unsupported")
+        fetcher = getattr(self.client, "fetch_comments", None)
+        if not callable(fetcher):
+            return Page.unsupported("telegram_comments_unsupported")
+        chat_ref = str(post.get("source_external_id") or post.get("peer_id") or "").strip()
+        raw_id = post.get("id")
+        if not chat_ref or raw_id is None or not str(raw_id).isdigit():
+            return Page(items=(), next_cursor=None, limit_reached=False)
+        cap = max(1, int(limit))
+        rows = await fetcher(chat_ref, int(raw_id), count=cap)
+        items = tuple(
+            {**row, "platform": row.get("platform") or "telegram", "content_type": "comment"}
+            for row in rows[:cap]
+            if isinstance(row, dict)
+        )
+        return Page(items=items, next_cursor=None, limit_reached=len(rows) >= cap)
 
     async def fetch_likes(
         self,
@@ -120,7 +154,42 @@ class TelegramCollectionAdapter(CollectionProvider):
         return Page.unsupported("telegram_reposts_unsupported")
 
     async def fetch_profiles(self, ids: Sequence[str]) -> list[Profile]:
-        return []
+        fetcher = getattr(self.client, "fetch_profiles", None)
+        if not callable(fetcher):
+            return []
+        rows = await fetcher(list(ids))
+        profiles: list[Profile] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            ext_id = str(row.get("external_id") or row.get("id") or "").strip()
+            if not ext_id:
+                continue
+            profiles.append(
+                Profile(
+                    platform="telegram",
+                    external_id=ext_id,
+                    name=str(row.get("name") or ext_id),
+                    screen_name=row.get("screen_name"),
+                    bio=row.get("description"),
+                    raw=row,
+                )
+            )
+        return profiles
+
+    @staticmethod
+    def _candidate(row: dict[str, Any], *, kind: str) -> Candidate:
+        ext_id = str(row.get("external_id") or row.get("id") or "").strip()
+        return Candidate(
+            platform="telegram",
+            kind=kind,
+            external_id=ext_id,
+            name=str(row.get("name") or ext_id),
+            screen_name=row.get("screen_name"),
+            members_count=row.get("members_count"),
+            description=row.get("description"),
+            raw=row,
+        )
 
     @staticmethod
     def _item(item: dict[str, Any]) -> Item:

@@ -274,7 +274,7 @@ async def test_a_provider_that_cannot_search_is_not_called(monkeypatch) -> None:
     client = _client()
 
     with pytest.raises(PopulationError) as exc:
-        await _resolve(_task(), _intent(), platform="telegram")
+        await _resolve(_task(), _intent(), platform="max")
 
     assert exc.value.code == "population_search_unsupported"
     client.search_groups.assert_not_awaited()

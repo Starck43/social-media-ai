@@ -167,6 +167,71 @@ def _infer_vk_source_type(external_id: str, selected_types: list[str]) -> Source
     return SourceType.USER
 
 
+def _infer_telegram_source_type(external_id: str, selected_types: list[str]) -> SourceType:
+    clean = external_id.strip()
+    if clean.startswith("-100") and clean[4:].isdigit():
+        return SourceType.CHANNEL
+    if clean.startswith("-") and clean[1:].isdigit():
+        return SourceType.GROUP
+    if clean.isdigit():
+        return SourceType.USER
+    if "user" in selected_types and not any(t in selected_types for t in ("channel", "group")):
+        return SourceType.USER
+    if "group" in selected_types and "channel" not in selected_types:
+        return SourceType.GROUP
+    return SourceType.CHANNEL
+
+
+async def _active_actor_telegram_grant(session, identity) -> dict | None:
+    """Return metadata of the actor's active workspace Telegram grant (never selects secrets)."""
+    from sqlalchemy import and_
+
+    from app.models import PersonalConnectorAuthorization as Authorization
+    from app.models import Tenant, TenantUser, User
+    from app.models import WorkspaceAuthorizationGrant as Grant
+    from app.services.social.connector_authorizations import METHOD, PROVIDER
+
+    tenant_id, actor_id = identity[0], identity[1]
+    stmt = (
+        select(
+            Grant.id.label("grant_id"),
+            Grant.authorization_revision.label("authorization_revision"),
+            Authorization.owner_user_id.label("owner_user_id"),
+        )
+        .join(Authorization, Authorization.id == Grant.authorization_id)
+        .join(Tenant, Tenant.id == Grant.tenant_id)
+        .join(
+            TenantUser,
+            and_(
+                TenantUser.tenant_id == Grant.tenant_id,
+                TenantUser.user_id == actor_id,
+                TenantUser.channel == "web",
+                TenantUser.is_active.is_(True),
+            ),
+        )
+        .join(User, and_(User.id == actor_id, User.is_active.is_(True)))
+        .where(
+            Grant.tenant_id == tenant_id,
+            Grant.state == "active",
+            Authorization.provider_id == PROVIDER,
+            Authorization.auth_method == METHOD,
+            Authorization.state == "active",
+            Authorization.revision == Grant.authorization_revision,
+            Tenant.is_active.is_(True),
+        )
+        .order_by((Authorization.owner_user_id == actor_id).desc(), Grant.id.asc())
+        .limit(1)
+    )
+    row = (await session.execute(stmt)).first()
+    if row is None:
+        return None
+    return {
+        "grant_id": int(row.grant_id),
+        "authorization_revision": int(row.authorization_revision),
+        "owner_user_id": int(row.owner_user_id),
+    }
+
+
 def _allowed(resource, action):
     return has_permission(get_current_user(), resource, action)
 
@@ -505,30 +570,40 @@ async def editor_vk_cities(query: str, city_id: int | None = None) -> dict:
     }
 
 
-async def _resolve_vk_source_or_deny(session, identity, source_id: int) -> dict:
-    """Resolve one VK source owned/accessible by the actor, or fail closed on foreign sources."""
+async def _resolve_social_source_or_deny(session, identity, source_id: int, *, platform: str = "vk") -> dict:
+    """Resolve one social source owned/accessible by the actor, or fail closed on foreign sources."""
     from app.services.collection.population import PopulationError
 
+    label = "Telegram" if platform == "telegram" else "ВКонтакте"
     sources = await _sources(session, identity, [source_id])
     if not sources:
         if await session.scalar(select(Source.id).where(Source.id == source_id)) is not None:
             raise PermissionError("source_view_required")
-        raise PopulationError("resource_unavailable", hint="Источник недоступен. Проверьте подключение ВКонтакте.")
-    if sources[0]["platform"] != "vk":
-        raise PopulationError("resource_unavailable", hint="Источник недоступен. Проверьте подключение ВКонтакте.")
+        raise PopulationError("resource_unavailable", hint=f"Источник недоступен. Проверьте подключение {label}.")
+    if sources[0]["platform"] != platform:
+        raise PopulationError("resource_unavailable", hint=f"Источник недоступен. Проверьте подключение {label}.")
     return sources[0]
 
 
-async def sandbox_vk_sources(source_id: int | None = None) -> list[dict]:
-    """List actor-accessible VK sources for the discovery sandbox, fencing foreign source_id."""
+async def _resolve_vk_source_or_deny(session, identity, source_id: int) -> dict:
+    return await _resolve_social_source_or_deny(session, identity, source_id, platform="vk")
+
+
+async def sandbox_sources(source_id: int | None = None, *, platform: str = "vk") -> list[dict]:
+    """List actor-accessible sources for the discovery sandbox, fencing foreign source_id."""
+    target_platform = "telegram" if str(platform or "").strip().lower() == "telegram" else "vk"
     if not _allowed("source", ActionType.VIEW):
         raise PermissionError("source_view_required")
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
-        sources = [row for row in await _sources(session, identity) if row["platform"] == "vk"]
+        sources = [row for row in await _sources(session, identity) if row["platform"] == target_platform]
         if source_id is not None and not any(row["id"] == source_id for row in sources):
-            await _resolve_vk_source_or_deny(session, identity, source_id)
+            await _resolve_social_source_or_deny(session, identity, source_id, platform=target_platform)
     return sources
+
+
+async def sandbox_vk_sources(source_id: int | None = None) -> list[dict]:
+    return await sandbox_sources(source_id=source_id, platform="vk")
 
 
 async def editor_discovery(
@@ -541,12 +616,14 @@ async def editor_discovery(
     kinds: list[str] | None = None,
     limit: int = 10,
     split_commas: bool = True,
+    platform: str = "vk",
 ):
     from app.services.collection.population import MAX_SEARCH_PAGE, PopulationError, preview_population
     from app.services.social.vk_task_access import vk_task_access_scope
 
     if not _allowed("source", ActionType.VIEW):
         raise PermissionError("source_view_required")
+    target_platform = "telegram" if str(platform or "").strip().lower() == "telegram" else "vk"
     selected_kinds = _normalize_discovery_kinds(kinds)
     bounded_limit = max(1, min(int(limit), MAX_SEARCH_PAGE))
     phrases = _phrases(text, match, split_commas=split_commas)
@@ -554,7 +631,36 @@ async def editor_discovery(
         raise ValueError("discovery_needs_phrases")
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
-        source = await _resolve_vk_source_or_deny(session, identity, source_id) if source_id else None
+        source = (
+            await _resolve_social_source_or_deny(session, identity, source_id, platform=target_platform)
+            if source_id
+            else None
+        )
+
+    if target_platform == "telegram":
+        from app.services.social.telegram_runtime import telegram_connection_catalog
+
+        tg_catalog = await telegram_connection_catalog(tenant_id=identity[0], actor_id=identity[1])
+        if not tg_catalog.get("connected"):
+            raise PopulationError(
+                "population_auth_required",
+                hint=(
+                    "Для поиска каналов, групп и людей в Telegram подключите "
+                    "Telegram-аккаунт в настройках пространства."
+                ),
+            )
+        result = await preview_population(
+            tenant_id=identity[0],
+            platform_key="telegram",
+            queries=phrases,
+            kinds=selected_kinds,
+            city_name=city or None,
+            limit=bounded_limit,
+            owner_user_id=identity[1],
+            queries_match=match,
+        )
+        return {**result, "cities": [], "city_id": None, "city_ambiguous": False}
+
     if source is not None:
         pin = parse_vk_selection(source["pin"]["selection"])
     else:
@@ -592,6 +698,7 @@ async def editor_discovery(
 async def social_plan(session, identity, form, *, global_search=False):
     platforms = _selected_platforms(form)
     has_vk = "vk" in platforms
+    has_telegram = "telegram" in platforms
     ids = [int(value) for value in form.getlist("source_ids")]
     selected_types = _selected_source_types(form, platforms)
     usernames = form.get("usernames", "").replace(",", " ").split()
@@ -599,8 +706,11 @@ async def social_plan(session, identity, form, *, global_search=False):
         available = await _sources(session, identity)
         matched = []
         vk_platform = None
+        tg_platform = None
+        tg_grant = None
         for username in usernames:
-            name = _normalize_username(username)
+            raw_token = username.strip()
+            name = _normalize_username(raw_token)
             if not name:
                 continue
             source = next(
@@ -614,7 +724,58 @@ async def social_plan(session, identity, form, *, global_search=False):
             if source is not None:
                 matched.append(source["id"])
                 continue
-            if has_vk and _allowed("source", ActionType.CREATE):
+            looks_tg = has_telegram and (
+                not has_vk
+                or "t.me/" in raw_token.casefold()
+                or raw_token.startswith("@")
+                or raw_token.startswith("-100")
+            )
+            if looks_tg and _allowed("source", ActionType.CREATE):
+                if tg_grant is None:
+                    tg_grant = await _active_actor_telegram_grant(session, identity)
+                    if tg_grant is None:
+                        raise ValueError("telegram_grant_required")
+                if tg_platform is None:
+                    tg_platform_type = dynamic_social_capabilities()["telegram"][1].platform_type
+                    tg_platform = await session.scalar(
+                        select(Platform)
+                        .where(Platform.platform_type == tg_platform_type, Platform.is_active.is_(True))
+                        .order_by(Platform.id)
+                        .limit(1)
+                    )
+                    if tg_platform is None:
+                        raise ValueError("resource_unavailable")
+                existing_row = await session.scalar(
+                    select(Source).where(
+                        Source.tenant_id == identity[0],
+                        Source.platform_id == tg_platform.id,
+                        Source.external_id == name,
+                    )
+                )
+                if existing_row is not None and existing_row.is_active:
+                    matched.append(existing_row.id)
+                else:
+                    created_source = await Source.objects.create(
+                        platform_id=tg_platform.id,
+                        tenant_id=identity[0],
+                        source_type=_infer_telegram_source_type(name, selected_types),
+                        external_id=name,
+                        name=f"@{name}" if not name.lstrip("-").isdigit() else name,
+                        params={
+                            "mode": "user",
+                            "token_owner": tg_grant["owner_user_id"],
+                            "telegram_authorization": {
+                                "grant_id": tg_grant["grant_id"],
+                                "authorization_revision": tg_grant["authorization_revision"],
+                            },
+                        },
+                        owner_user_id=identity[1],
+                        is_active=True,
+                        session=session,
+                    )
+                    await session.flush()
+                    matched.append(created_source.id)
+            elif has_vk and _allowed("source", ActionType.CREATE):
                 if vk_platform is None:
                     catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
                     if not any(
@@ -660,7 +821,7 @@ async def social_plan(session, identity, form, *, global_search=False):
         ids = sorted(set(ids + matched))
     if not ids and "max" in platforms:
         raise ValueError("max_sources_unavailable")
-    if not ids and has_vk:
+    if not ids and (has_vk or has_telegram):
         return await discovery_plan(session, identity, form)
     if not ids or len(ids) > 100 or len(set(ids)) != len(ids) or not platforms:
         raise ValueError("select_resource")
@@ -672,8 +833,9 @@ async def social_plan(session, identity, form, *, global_search=False):
     has_anchor = any(source["query_anchor"] for source in sources)
     match = form.get("queries_match", "any")
     queries = _phrases(form.get("queries", ""), match)
+    has_discovery_platform = has_vk or has_telegram
     discover = bool(
-        has_vk
+        has_discovery_platform
         and queries
         and (
             global_search
@@ -698,11 +860,15 @@ async def social_plan(session, identity, form, *, global_search=False):
         city = {"name": name, "id": selected}
         # Specifying phrases + a resolved VK city enables city-scoped discovery automatically.
         discover = True
-    elif has_vk and not queries and (global_search or has_anchor or form.get("search_everywhere") == "yes"):
+    elif (
+        has_discovery_platform
+        and not queries
+        and (global_search or has_anchor or form.get("search_everywhere") == "yes")
+    ):
         # Search-anchor tasks without concrete wall sources still require at least one phrase.
         raise ValueError("discovery_needs_phrases")
     people, communities = _discovery_flags(selected_types)
-    if discover and not any(source["platform"] == "vk" for source in sources):
+    if discover and not any(source["platform"] in ("vk", "telegram") for source in sources):
         raise ValueError("select_resource")
     if discover and (people or communities):
         # People/community search is personal-token only (users/groups.search);
@@ -1158,7 +1324,7 @@ def _decode_editor_plan(stored) -> dict:
     collection = parameters.get("collection", {})
     discovery = collection.get("discovery", {})
     city = discovery.get("city") or {}
-    has_discovery = "vk" in platforms and bool(discovery.get("queries"))
+    has_discovery = bool(set(platforms) & {"vk", "telegram"}) and bool(discovery.get("queries"))
     disc_people = bool(discovery.get("people", True)) if has_discovery else True
     disc_communities = bool(discovery.get("communities", True)) if has_discovery else True
     ct = list(collection.get("content_types") or ["posts"])
@@ -1652,7 +1818,7 @@ async def crm_plan(session, identity, form):
 
 
 async def discovery_plan(session, identity, form):
-    """Use a real authorized SEARCH resource as the global VK query anchor.
+    """Use real authorized SEARCH resources as global VK / Telegram query anchors.
 
     Source params are immutable for this query identity; task-specific phrases,
     dates and discovery options belong to the versioned execution plan.
@@ -1666,41 +1832,96 @@ async def discovery_plan(session, identity, form):
         raise ValueError("discovery_needs_phrases")
     if not _allowed("source", ActionType.CREATE):
         raise PermissionError("source_create_required")
-    # Verify a usable VK connection before writing the search resource.
-    catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
-    if not any(row["state"] in ("connected", "renewal_unverified") for row in catalog.get("connections", [])):
-        raise ValueError("resource_unavailable")
-    platform_type = dynamic_social_capabilities()["vk"][1].platform_type
-    platform = await session.scalar(
-        select(Platform)
-        .where(Platform.platform_type == platform_type, Platform.is_active.is_(True))
-        .order_by(Platform.id)
-        .limit(1)
-    )
-    if platform is None:
-        raise ValueError("resource_unavailable")
+
+    platforms = _selected_platforms(form)
+    anchor_ids: list[int] = []
     fingerprint = hashlib.sha256(queries[0].encode()).hexdigest()[:32]
-    external_id = f"search:{identity[1]}:{fingerprint}"
-    source = await session.scalar(
-        select(Source).where(
-            Source.tenant_id == identity[0], Source.platform_id == platform.id, Source.external_id == external_id
+
+    if "vk" in platforms:
+        catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
+        if not any(row["state"] in ("connected", "renewal_unverified") for row in catalog.get("connections", [])):
+            raise ValueError("resource_unavailable")
+        platform_type = dynamic_social_capabilities()["vk"][1].platform_type
+        vk_platform = await session.scalar(
+            select(Platform)
+            .where(Platform.platform_type == platform_type, Platform.is_active.is_(True))
+            .order_by(Platform.id)
+            .limit(1)
         )
-    )
-    if source is None:
-        source = await Source.objects.create(
-            platform_id=platform.id,
-            tenant_id=identity[0],
-            source_type=SourceType.SEARCH,
-            external_id=external_id,
-            name=f"Поиск VK: {queries[0][:180]}",
-            params={"query": queries[0], "mode": "auto"},
-            owner_user_id=identity[1],
-            is_active=True,
-            session=session,
+        if vk_platform is None:
+            raise ValueError("resource_unavailable")
+        external_id = f"search:{identity[1]}:{fingerprint}"
+        source = await session.scalar(
+            select(Source).where(
+                Source.tenant_id == identity[0],
+                Source.platform_id == vk_platform.id,
+                Source.external_id == external_id,
+            )
         )
-        await session.flush()
+        if source is None:
+            source = await Source.objects.create(
+                platform_id=vk_platform.id,
+                tenant_id=identity[0],
+                source_type=SourceType.SEARCH,
+                external_id=external_id,
+                name=f"Поиск VK: {queries[0][:180]}",
+                params={"query": queries[0], "mode": "auto"},
+                owner_user_id=identity[1],
+                is_active=True,
+                session=session,
+            )
+            await session.flush()
+        anchor_ids.append(source.id)
+
+    if "telegram" in platforms:
+        tg_grant = await _active_actor_telegram_grant(session, identity)
+        if tg_grant is None:
+            raise ValueError("telegram_grant_required")
+        tg_platform_type = dynamic_social_capabilities()["telegram"][1].platform_type
+        tg_platform = await session.scalar(
+            select(Platform)
+            .where(Platform.platform_type == tg_platform_type, Platform.is_active.is_(True))
+            .order_by(Platform.id)
+            .limit(1)
+        )
+        if tg_platform is None:
+            raise ValueError("resource_unavailable")
+        external_id = f"tg_search:{identity[1]}:{fingerprint}"
+        source = await session.scalar(
+            select(Source).where(
+                Source.tenant_id == identity[0],
+                Source.platform_id == tg_platform.id,
+                Source.external_id == external_id,
+            )
+        )
+        if source is None:
+            source = await Source.objects.create(
+                platform_id=tg_platform.id,
+                tenant_id=identity[0],
+                source_type=SourceType.SEARCH,
+                external_id=external_id,
+                name=f"Поиск Telegram: {queries[0][:180]}",
+                params={
+                    "query": queries[0],
+                    "mode": "user",
+                    "token_owner": tg_grant["owner_user_id"],
+                    "telegram_authorization": {
+                        "grant_id": tg_grant["grant_id"],
+                        "authorization_revision": tg_grant["authorization_revision"],
+                    },
+                },
+                owner_user_id=identity[1],
+                is_active=True,
+                session=session,
+            )
+            await session.flush()
+        anchor_ids.append(source.id)
+
+    if not anchor_ids:
+        raise ValueError("select_resource")
     items = [(key, value) for key, value in form.multi_items() if key != "source_ids"]
-    items.append(("source_ids", str(source.id)))
+    for aid in anchor_ids:
+        items.append(("source_ids", str(aid)))
     return await social_plan(session, identity, FormData(items), global_search=True)
 
 

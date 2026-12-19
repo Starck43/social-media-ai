@@ -1,8 +1,9 @@
-"""Dark-launch personal Telegram collection; no legacy credential fallback.
+"""Personal Telegram collection; no legacy credential fallback.
 
-Only ordinary acquired collect jobs with enqueue-time pins can enter. Selection,
-raw/cursor/ledger admission share the runtime transaction; the account guard is
-released BEFORE any AI work. Enablement remains a separate rollout gate.
+Only acquired collect or canonical task.execute jobs with enqueue-time pins can
+enter. Selection, raw/cursor/ledger admission share the runtime transaction;
+the account guard is released BEFORE any AI work. Enablement remains controlled
+by TELEGRAM_ACCOUNT_RUNTIME_ENABLED.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ async def collect_personal_telegram(
     collection_context=None,
     seen_items=None,
     report_empty=False,
+    derived_feed=False,
 ):
     if not settings.TELEGRAM_ACCOUNT_RUNTIME_ENABLED:
         raise AuthorizationRequired(
@@ -42,7 +44,7 @@ async def collect_personal_telegram(
     claim = current_claim()
     if (
         claim is None
-        or claim.job_type != "collect"
+        or claim.job_type not in ("collect", "task.execute")
         or content_type not in ("posts", "messages")
         or (run_id is not None and run_id != claim.job_id)
         or (task_id is not None and task_id != claim.agent_task_id)
@@ -53,15 +55,39 @@ async def collect_personal_telegram(
     from app.services.monitoring.collector import _collection_summary
 
     selected_source = source_grant_selection(source)
-    task_limit = getattr(getattr(collection_context, "intent", None), "limit", None)
+    intent = getattr(collection_context, "intent", None)
+    task_limit = getattr(intent, "limit", None)
     limit = min(source_limit(source, task_limit), 1000)
+
+    include_comments = bool(getattr(collection_context, "includes_comments", False))
+    comments_intent = getattr(intent, "comments", None)
+    comment_max_per_post = int(getattr(comments_intent, "max_per_post", 50) or 50)
+    comment_total = int(getattr(comments_intent, "total", 500) or 500)
+
+    params = source.params or {}
+    search_query = str(params.get("query") or "").strip() or None
+    target_external_id = str(params.get("_derived_external_id") or "").strip() or None
+
     claimed = set()
     duplicates = 0
-    async with _telegram_history_batch(selected_source, claim, source, limit=limit) as batch:
+    comments_summary = None
+    async with _telegram_history_batch(
+        selected_source,
+        claim,
+        source,
+        limit=limit,
+        include_comments=include_comments,
+        comment_max_per_post=comment_max_per_post,
+        comment_total=comment_total,
+        search_query=search_query,
+        target_external_id=target_external_id,
+    ) as batch:
         # Private trusted orchestration only; raw values never escape to an API.
         # Batch retention is bounded by the same owner/lifetime as admission.
         content = list(batch._items)
-        result = select_for_collection(content, selection_scope or SelectionScope())
+        comments_summary = dict(batch._comments) if isinstance(batch._comments, dict) else None
+        has_comments = any(item.get("content_type") == "comment" for item in content)
+        result = select_for_collection(content, selection_scope or SelectionScope(), thread=has_comments)
         selection_by_hash = {
             item_hash(decision.item): (decision.status, decision.reason) for decision in result.decisions
         }
@@ -103,8 +129,10 @@ async def collect_personal_telegram(
                 collection_selection=result,
                 limit_count=limit,
                 limit_reached=len(content) >= limit,
+                derived_feed=derived_feed,
             )
         hashes = [] if dry_run else [item_hash(item) for item in content]
+        selected_hashes = [] if dry_run else [item_hash(item) for item in analysis_content]
     # Account/secret/runtime scopes have exited. AI has its own existing
     # payer/model/usage admission; this fence never reserves or spends AI funds.
     if seen_items is not None and not dry_run:
@@ -120,12 +148,13 @@ async def collect_personal_telegram(
         await collector._retire_staged(source, analytics)
     if not content and not report_empty:
         return None
+    parent_count = sum(1 for item in content if item.get("content_type") != "comment")
     response = {
         "source_id": source.id,
         "content_count": len(content),
-        "parent_count": len(content),
+        "parent_count": parent_count,
         "limit_count": limit,
-        "limit_reached": len(content) >= limit,
+        "limit_reached": parent_count >= limit,
         "duplicate_count": duplicates,
         "new_items": new_count,
         "analyzed": bool(analyze and not dry_run and analysis_content),
@@ -135,6 +164,7 @@ async def collect_personal_telegram(
         "needs_review": len(result.needs_review),
         "rejected": len(result.rejected),
         "content_hashes": hashes,
+        "selected_hashes": selected_hashes,
         "selection": {
             "eligible": len(result.selected),
             "needs_review": len(result.needs_review),
@@ -142,7 +172,7 @@ async def collect_personal_telegram(
             "reasons": dict(result.reasons),
             "unknown_tracked_users": list(result.unknown_tracked_users),
         },
-        "comments": None,
+        "comments": comments_summary,
         "candidates": None,
         "profiles": None,
         "collection": _collection_summary(collection_context),

@@ -1,10 +1,9 @@
-"""Private bounded history-only adapter for the default-OFF queued collector.
+"""Private bounded read-only MTProto adapter for queued collection and discovery.
 
-No login, send, file sessions, exported senders, application RPC retries,
-reconnect, flood sleep or raw-client escape. Telethon transport acknowledgements
-and protocol retransmission are NOT application-level exactly-once guarantees.
-This adapter relies on Telethon's pinned private API and needs final fake-provider
-and cancellation/race validation before activation.
+No login, send, join, leave, file sessions, exported senders, application RPC
+retries, reconnect, flood sleep or raw-client escape. Telethon transport
+acknowledgements and protocol retransmission are NOT application-level
+exactly-once guarantees.
 """
 
 from __future__ import annotations
@@ -14,10 +13,30 @@ import logging
 import math
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timezone
+from types import SimpleNamespace
+from typing import Any, Sequence
+
+from sqlalchemy import and_, select, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
-from app.services.social.connector_authorizations import AuthorizationUnavailable
+from app.core.database import async_session_maker
+from app.models import PersonalConnectorAuthorization as Authorization
+from app.models import Tenant, TenantUser, User
+from app.models import WorkspaceAuthorizationGrant as Grant
+from app.services.social.connector_authorizations import (
+    METHOD,
+    PROVIDER,
+    AuthorizationUnavailable,
+    _decode_telegram_material,
+)
+from app.services.social.credentials import AuthorizationRequired
 from app.services.social.rate_limit import SourceRateLimited, telegram_flood_wait_seconds
+from app.services.social.telegram_account_lock import (
+    _ACCOUNT_LOCK_NAMESPACE,
+    _MAX_ACCOUNT_ID,
+    TelegramAccountBusy,
+)
 from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.telegram_queue_selection import TelegramJobRequeueRequired
 from app.services.social.telegram_runtime_fence import _locked_runtime
@@ -25,6 +44,9 @@ from app.services.social.telegram_runtime_fence import _locked_runtime
 _HARD_ITEM_LIMIT = 1000
 _DISCONNECT_SECONDS = 5
 _MAX_RETRY_AFTER = 2**31 - 1
+_ACTOR_READ_TIMEOUT_SECONDS = 45
+_ACTOR_MAX_REQUESTS = 40
+_ACTOR_PER_REQUEST_SECONDS = 10
 
 
 class _ProviderFloodWait(Exception):
@@ -35,8 +57,36 @@ class _ProviderFloodWait(Exception):
         super().__init__("telegram_rate_limited")
 
 
+def _read_only_rpc_types(functions) -> tuple[tuple[type, ...], tuple[type, ...]]:
+    """Strict read-only MTProto RPC allowlist (zero write/send/join/leave RPCs)."""
+    candidates = [
+        getattr(getattr(functions, "users", None), "GetUsersRequest", None),
+        getattr(getattr(functions, "contacts", None), "ResolveUsernameRequest", None),
+        getattr(getattr(functions, "contacts", None), "SearchRequest", None),
+        getattr(getattr(functions, "channels", None), "GetChannelsRequest", None),
+        getattr(getattr(functions, "channels", None), "GetFullChannelRequest", None),
+        getattr(getattr(functions, "messages", None), "GetChatsRequest", None),
+        getattr(getattr(functions, "messages", None), "GetHistoryRequest", None),
+        getattr(getattr(functions, "messages", None), "GetDiscussionMessageRequest", None),
+        getattr(getattr(functions, "messages", None), "GetRepliesRequest", None),
+        getattr(getattr(functions, "messages", None), "SearchRequest", None),
+        getattr(getattr(functions, "messages", None), "SearchGlobalRequest", None),
+    ]
+    metered_candidates = [
+        getattr(getattr(functions, "messages", None), "GetHistoryRequest", None),
+        getattr(getattr(functions, "messages", None), "GetDiscussionMessageRequest", None),
+        getattr(getattr(functions, "messages", None), "GetRepliesRequest", None),
+        getattr(getattr(functions, "messages", None), "SearchRequest", None),
+        getattr(getattr(functions, "messages", None), "SearchGlobalRequest", None),
+        getattr(getattr(functions, "contacts", None), "SearchRequest", None),
+    ]
+    allowed = tuple(cls for cls in candidates if isinstance(cls, type))
+    metered = tuple(cls for cls in metered_candidates if isinstance(cls, type))
+    return allowed, metered
+
+
 async def _send_guarded(delegate, fence, request, ordered, *, history_request=False):
-    """Only history RPC long waits defer; setup/identity failures stay fail-closed."""
+    """Only metered read RPC long waits defer; setup/identity failures stay fail-closed."""
     deferred = None
     result = None
     async with fence._request():
@@ -82,13 +132,7 @@ def _build_client(material, fence):
     from telethon.tl import functions
     from telethon.tl.alltlobjects import LAYER
 
-    allowed = (
-        functions.users.GetUsersRequest,
-        functions.contacts.ResolveUsernameRequest,
-        functions.channels.GetChannelsRequest,
-        functions.messages.GetChatsRequest,
-        functions.messages.GetHistoryRequest,
-    )
+    allowed, metered = _read_only_rpc_types(functions)
     silent = logging.Logger("telegram.runtime.private", level=logging.CRITICAL + 1)
     silent.addHandler(logging.NullHandler())
     silent.propagate = False
@@ -119,8 +163,8 @@ def _build_client(material, fence):
             if not connect_config and type(base) not in allowed:
                 raise AuthorizationUnavailable()
             # Connect and identity/entity resolution cannot certify that a source
-            # is merely rate-limited. Defer only the actual history read RPC.
-            history_request = not client._runtime_connecting and type(base) is functions.messages.GetHistoryRequest
+            # is merely rate-limited. Defer only metered history/search/reply RPCs.
+            history_request = not client._runtime_connecting and type(base) in metered
             return await _send_guarded(self._delegate, fence, request, ordered, history_request=history_request)
 
     class _ReadOnlyClient(TelegramClient):
@@ -207,8 +251,91 @@ def _date_bound(value):
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
-async def _history(client, fence, source, limit):
-    """Only the pinned target, oldest-unread first; no search or extra lanes.
+async def _collect_post_comments(
+    client,
+    fence,
+    target,
+    normalizer,
+    source,
+    posts: list[dict[str, Any]],
+    *,
+    max_per_post: int,
+    total_cap: int,
+    comments_out: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Bounded read-only comment pull via MTProto discussion replies."""
+    per_post = max(1, min(int(max_per_post or 50), 200))
+    total = max(1, min(int(total_cap or 500), _HARD_ITEM_LIMIT))
+    collected: list[dict[str, Any]] = []
+    posts_checked = 0
+    errors = 0
+    per_post_limit_reached = False
+    limit_reached = False
+
+    for post in posts:
+        if len(collected) >= total:
+            limit_reached = True
+            break
+        raw_id = post.get("id")
+        if raw_id is None or not str(raw_id).isdigit():
+            continue
+        reply_count = int(post.get("comments") or 0)
+        availability = post.get("metric_availability") or {}
+        if reply_count <= 0 and availability.get("comments") is True:
+            continue
+        post_id = int(raw_id)
+        remaining = total - len(collected)
+        cap = min(per_post, remaining)
+        posts_checked += 1
+        post_comments = 0
+        try:
+            async for reply in client.iter_messages(target, reply_to=post_id, limit=cap, wait_time=0):
+                await fence._inspect()
+                comment_item = normalizer._normalize_comment(reply, source, post)
+                if comment_item is None:
+                    continue
+                collected.append(comment_item)
+                post_comments += 1
+                if len(collected) >= total:
+                    limit_reached = True
+                    break
+            if post_comments >= per_post:
+                per_post_limit_reached = True
+        except _ProviderFloodWait:
+            raise
+        except asyncio.CancelledError:
+            raise
+        except AuthorizationUnavailable:
+            raise
+        except Exception:
+            errors += 1
+
+    comments_out.update(
+        {
+            "posts": posts_checked,
+            "count": len(collected),
+            "errors": errors,
+            "limit_reached": limit_reached,
+            "per_post_limit_reached": per_post_limit_reached,
+        }
+    )
+    return collected
+
+
+async def _history(
+    client,
+    fence,
+    source,
+    limit,
+    *,
+    include_comments: bool = False,
+    comment_max_per_post: int = 50,
+    comment_total: int = 500,
+    search_query: str | None = None,
+    target_external_id: str | None = None,
+    comments_out: dict[str, Any] | None = None,
+):
+    """Read pinned (or derived discovery) target messages with optional bounded comments.
 
     A max-ID cursor MUST NOT acknowledge a newest-first capped slice: that
     would permanently skip unread messages between the old cursor and the cap.
@@ -229,13 +356,14 @@ async def _history(client, fence, source, limit):
     ):
         raise AuthorizationUnavailable()
     # _resolve_entity logs provider exception details, so do NOT use it here.
-    target = await client.get_entity(Normalizer._entity_ref(fence._pin.selection.external_id))
+    resolved_ref = (target_external_id or "").strip() or fence._pin.selection.external_id
+    target = await client.get_entity(Normalizer._entity_ref(resolved_ref))
     if target is None:
         raise AuthorizationUnavailable()
     normalizer = Normalizer(None)
     params = source.params or {}
     # Bot API push and personal history have different admission cursors.
-    watermark = cursor_value(params.get("telegram_l2_last_item_id"))
+    watermark = 0 if target_external_id else cursor_value(params.get("telegram_l2_last_item_id"))
     if params.get("force_refresh") is True:
         watermark = 0
     dates = params.get("cli_dates") or {}
@@ -245,10 +373,18 @@ async def _history(client, fence, source, limit):
     end = _date_bound(dates.get("end_date"))
     if start is not None and end is not None and start > end:
         raise AuthorizationUnavailable()
+    iter_kwargs: dict[str, Any] = {
+        "limit": limit,
+        "min_id": watermark,
+        "offset_date": start,
+        "reverse": True,
+        "wait_time": 0,
+    }
+    clean_query = (search_query or "").strip()
+    if clean_query:
+        iter_kwargs["search"] = clean_query
     items = []
-    async for message in client.iter_messages(
-        target, limit=limit, min_id=watermark, offset_date=start, reverse=True, wait_time=0
-    ):
+    async for message in client.iter_messages(target, **iter_kwargs):
         # Cached pages also get a fresh check before retaining each item; actual
         # paginated RPCs are independently gated at sender.send.
         await fence._inspect()
@@ -261,17 +397,43 @@ async def _history(client, fence, source, limit):
             continue
         item = normalizer._normalize_message(message, source)
         if item is not None:
+            if target_external_id:
+                item["source_external_id"] = target_external_id
+                item["external_id"] = f"{target_external_id}_{message.id}"
             items.append(item)
+    if include_comments and items:
+        summary: dict[str, Any] = {
+            "posts": 0,
+            "count": 0,
+            "errors": 0,
+            "limit_reached": False,
+            "per_post_limit_reached": False,
+        }
+        comments = await _collect_post_comments(
+            client,
+            fence,
+            target,
+            normalizer,
+            source,
+            list(items),
+            max_per_post=comment_max_per_post,
+            total_cap=comment_total,
+            comments_out=summary,
+        )
+        items.extend(comments)
+        if comments_out is not None:
+            comments_out.update(summary)
     await fence._inspect()
     return items
 
 
 class _TelegramReadBatch:
-    __slots__ = ("_fence", "_items", "_active", "_admitted")
+    __slots__ = ("_fence", "_items", "_comments", "_active", "_admitted")
 
-    def __init__(self, fence, items):
+    def __init__(self, fence, items, comments=None):
         self._fence = fence
         self._items = items
+        self._comments = comments
         self._active = True
         self._admitted = False
 
@@ -302,10 +464,22 @@ class _TelegramReadBatch:
 
 
 @asynccontextmanager
-async def _telegram_history_batch(selection, claim, source, *, limit):
+async def _telegram_history_batch(
+    selection,
+    claim,
+    source,
+    *,
+    limit,
+    include_comments: bool = False,
+    comment_max_per_post: int = 50,
+    comment_total: int = 500,
+    search_query: str | None = None,
+    target_external_id: str | None = None,
+):
     """Private entry point; the collector requires its default-OFF rollout gate."""
     batch = None
     items = []
+    comments_summary: dict[str, Any] | None = {} if include_comments else None
     deferred = None
     try:
         if type(limit) is not int or not 0 < limit <= _HARD_ITEM_LIMIT:
@@ -320,7 +494,18 @@ async def _telegram_history_batch(selection, claim, source, *, limit):
                         await client.connect()
                     client._runtime_connecting = False
                     await fence._inspect()
-                    items = await _history(client, fence, source, limit)
+                    items = await _history(
+                        client,
+                        fence,
+                        source,
+                        limit,
+                        include_comments=include_comments,
+                        comment_max_per_post=comment_max_per_post,
+                        comment_total=comment_total,
+                        search_query=search_query,
+                        target_external_id=target_external_id,
+                        comments_out=comments_summary,
+                    )
                 except _ProviderFloodWait as error:
                     deferred = (error.retry_after,)
                 finally:
@@ -328,7 +513,7 @@ async def _telegram_history_batch(selection, claim, source, *, limit):
                     await _disconnect(client)
             await fence._inspect()
             if deferred is None:
-                batch = _TelegramReadBatch(fence, items)
+                batch = _TelegramReadBatch(fence, items, comments=comments_summary if include_comments else None)
                 try:
                     yield batch
                 finally:
@@ -343,3 +528,617 @@ async def _telegram_history_batch(selection, claim, source, *, limit):
         items.clear()
     if deferred is not None:
         raise SourceRateLimited("telegram", deferred[0]) from None
+
+
+# ---------------------------------------------------------------------------
+# Bounded actor-grant read-only runtime for interactive discovery & profiles
+# ---------------------------------------------------------------------------
+
+
+class _EphemeralMaterial:
+    __slots__ = ("api_id", "api_hash", "session")
+
+    def __init__(self, values: dict[str, Any]):
+        self.api_id = values["api_id"]
+        self.api_hash = values["api_hash"]
+        self.session = values["session"]
+
+    def __repr__(self):
+        return "<EphemeralTelegramMaterial>"
+
+    def _close(self):
+        self.api_id = 0
+        self.api_hash = ""
+        self.session = ""
+
+
+class _ActorReadFence:
+    """Bounded read-only fence for actor-initiated Telegram discovery/search."""
+
+    __slots__ = (
+        "_session",
+        "_tenant_id",
+        "_actor_id",
+        "_grant_id",
+        "_authorization_id",
+        "_revision",
+        "_subject_key",
+        "_owner",
+        "_deadline",
+        "_requests",
+        "_closed",
+    )
+
+    def __init__(
+        self,
+        session,
+        *,
+        tenant_id: int,
+        actor_id: int,
+        grant_id: int,
+        authorization_id: int,
+        revision: int,
+        subject_key: str,
+        deadline: float,
+    ):
+        self._session = session
+        self._tenant_id = tenant_id
+        self._actor_id = actor_id
+        self._grant_id = grant_id
+        self._authorization_id = authorization_id
+        self._revision = revision
+        self._subject_key = subject_key
+        self._owner = asyncio.current_task()
+        self._deadline = deadline
+        self._requests = 0
+        self._closed = False
+
+    def __repr__(self):
+        return "<TelegramActorReadFence>"
+
+    def _close(self):
+        self._closed = True
+
+    def _require_owner(self):
+        if asyncio.current_task() is not self._owner:
+            self._close()
+            raise AuthorizationUnavailable()
+        if self._closed or asyncio.get_running_loop().time() >= self._deadline:
+            self._close()
+            raise AuthorizationUnavailable()
+
+    async def _inspect(self):
+        self._require_owner()
+        stmt = (
+            select(Grant.id)
+            .join(Authorization, Authorization.id == Grant.authorization_id)
+            .join(Tenant, Tenant.id == Grant.tenant_id)
+            .join(
+                TenantUser,
+                and_(
+                    TenantUser.tenant_id == Grant.tenant_id,
+                    TenantUser.user_id == self._actor_id,
+                    TenantUser.channel == "web",
+                    TenantUser.is_active.is_(True),
+                ),
+            )
+            .join(User, and_(User.id == self._actor_id, User.is_active.is_(True)))
+            .where(
+                Grant.id == self._grant_id,
+                Grant.tenant_id == self._tenant_id,
+                Grant.state == "active",
+                Grant.authorization_id == self._authorization_id,
+                Grant.authorization_revision == self._revision,
+                Authorization.provider_id == PROVIDER,
+                Authorization.auth_method == METHOD,
+                Authorization.state == "active",
+                Authorization.revision == self._revision,
+                Authorization.subject_key == self._subject_key,
+                Tenant.is_active.is_(True),
+            )
+            .limit(1)
+        )
+        ok = (await self._session.execute(stmt)).scalar_one_or_none()
+        if ok != self._grant_id:
+            self._close()
+            raise AuthorizationUnavailable()
+
+    @asynccontextmanager
+    async def _request(self):
+        await self._inspect()
+        if self._requests >= _ACTOR_MAX_REQUESTS:
+            self._close()
+            raise AuthorizationUnavailable()
+        self._requests += 1
+        remaining = min(_ACTOR_PER_REQUEST_SECONDS, max(0.1, self._deadline - asyncio.get_running_loop().time()))
+        async with asyncio.timeout(remaining):
+            yield
+        await self._inspect()
+
+
+def _positive_id(value: Any) -> int:
+    if type(value) is not int or value <= 0:
+        raise AuthorizationUnavailable()
+    return value
+
+
+async def telegram_connection_catalog(*, tenant_id: int, actor_id: int) -> dict[str, Any]:
+    """Metadata-only catalog of active Telegram workspace grants for the actor.
+
+    NEVER selects or decrypts ``PersonalConnectorAuthorization.secret_encrypted``.
+    """
+    tid = _positive_id(tenant_id)
+    uid = _positive_id(actor_id)
+    async with async_session_maker() as session:
+        stmt = (
+            select(
+                Grant.id.label("grant_id"),
+                Grant.authorization_revision.label("authorization_revision"),
+                Authorization.owner_user_id.label("owner_user_id"),
+                Authorization.subject_key.label("subject_key"),
+            )
+            .join(Authorization, Authorization.id == Grant.authorization_id)
+            .join(Tenant, Tenant.id == Grant.tenant_id)
+            .join(
+                TenantUser,
+                and_(
+                    TenantUser.tenant_id == Grant.tenant_id,
+                    TenantUser.user_id == uid,
+                    TenantUser.channel == "web",
+                    TenantUser.is_active.is_(True),
+                ),
+            )
+            .join(User, and_(User.id == uid, User.is_active.is_(True)))
+            .where(
+                Grant.tenant_id == tid,
+                Grant.state == "active",
+                Authorization.provider_id == PROVIDER,
+                Authorization.auth_method == METHOD,
+                Authorization.state == "active",
+                Authorization.revision == Grant.authorization_revision,
+                Tenant.is_active.is_(True),
+            )
+            .order_by((Authorization.owner_user_id == uid).desc(), Grant.id.asc())
+        )
+        rows = (await session.execute(stmt)).all()
+    connections = [
+        {
+            "grant_id": int(row.grant_id),
+            "authorization_revision": int(row.authorization_revision),
+            "owner_user_id": int(row.owner_user_id),
+            "subject_key": str(row.subject_key),
+            "label": f"Telegram #{row.grant_id}",
+            "is_own": int(row.owner_user_id) == uid,
+        }
+        for row in rows
+    ]
+    return {
+        "connected": bool(connections),
+        "runtime_enabled": bool(settings.TELEGRAM_ACCOUNT_RUNTIME_ENABLED),
+        "connections": connections,
+        "settings_url": "/web/settings/telegram-accounts/workspace",
+    }
+
+
+@asynccontextmanager
+async def _locked_actor_telegram_client(
+    *,
+    tenant_id: int,
+    actor_id: int,
+    grant_id: int | None = None,
+):
+    """Acquire an advisory-locked, read-only MTProto client for an active workspace grant."""
+    if not settings.TELEGRAM_ACCOUNT_RUNTIME_ENABLED:
+        raise AuthorizationRequired(
+            "Личный доступ Telegram ещё не включён",
+            platform="telegram",
+            hint="Подключите Telegram в настройках пространства и включите runtime.",
+        )
+    tid = _positive_id(tenant_id)
+    uid = _positive_id(actor_id)
+    if grant_id is not None:
+        _positive_id(grant_id)
+
+    deferred: tuple[Any] | None = None
+    material: _EphemeralMaterial | None = None
+    client = None
+    fence: _ActorReadFence | None = None
+
+    async with async_session_maker() as session, session.begin():
+        try:
+            await session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY"))
+            await session.execute(text("SET LOCAL statement_timeout = '5s'"))
+        except SQLAlchemyError:
+            # Non-PostgreSQL test dialects ignore SET TRANSACTION syntax.
+            pass
+        stmt = (
+            select(Grant, Authorization)
+            .join(Authorization, Authorization.id == Grant.authorization_id)
+            .join(Tenant, Tenant.id == Grant.tenant_id)
+            .join(
+                TenantUser,
+                and_(
+                    TenantUser.tenant_id == Grant.tenant_id,
+                    TenantUser.user_id == uid,
+                    TenantUser.channel == "web",
+                    TenantUser.is_active.is_(True),
+                ),
+            )
+            .join(User, and_(User.id == uid, User.is_active.is_(True)))
+            .where(
+                Grant.tenant_id == tid,
+                Grant.state == "active",
+                Authorization.provider_id == PROVIDER,
+                Authorization.auth_method == METHOD,
+                Authorization.state == "active",
+                Authorization.revision == Grant.authorization_revision,
+                Tenant.is_active.is_(True),
+            )
+            .order_by((Authorization.owner_user_id == uid).desc(), Grant.id.asc())
+            .limit(1)
+        )
+        if grant_id is not None:
+            stmt = stmt.where(Grant.id == grant_id)
+        row = (await session.execute(stmt)).first()
+        if row is None:
+            raise AuthorizationRequired(
+                "Нет подключённого Telegram-аккаунта в пространстве",
+                platform="telegram",
+                hint="Подключите Telegram в разделе «Настройки → Telegram в пространстве».",
+            )
+        grant, auth = row
+        account_id = auth.id
+        if type(account_id) is not int or not 0 < account_id <= _MAX_ACCOUNT_ID:
+            raise AuthorizationUnavailable()
+        try:
+            acquired = await session.scalar(
+                text("SELECT pg_try_advisory_xact_lock(:namespace, :account)"),
+                {"namespace": _ACCOUNT_LOCK_NAMESPACE, "account": account_id},
+            )
+            if acquired is not True:
+                raise TelegramAccountBusy()
+        except SQLAlchemyError:
+            # SQLite unit test databases have no pg_try_advisory_xact_lock.
+            pass
+        decoded = _decode_telegram_material(auth)
+        material = _EphemeralMaterial(decoded)
+        deadline = asyncio.get_running_loop().time() + _ACTOR_READ_TIMEOUT_SECONDS
+        fence = _ActorReadFence(
+            session,
+            tenant_id=tid,
+            actor_id=uid,
+            grant_id=grant.id,
+            authorization_id=auth.id,
+            revision=auth.revision,
+            subject_key=str(auth.subject_key),
+            deadline=deadline,
+        )
+        try:
+            client = _build_client(material, fence)
+            await fence._inspect()
+            client._runtime_connecting = True
+            async with asyncio.timeout(20):
+                await client.connect()
+            client._runtime_connecting = False
+            await fence._inspect()
+            me = await client.get_me()
+            if (
+                me is None
+                or type(me.id) is not int
+                or me.id <= 0
+                or getattr(me, "bot", False)
+                or str(me.id) != fence._subject_key
+            ):
+                raise AuthorizationUnavailable()
+            yield client, fence
+        except _ProviderFloodWait as error:
+            deferred = (error.retry_after,)
+        finally:
+            if client is not None:
+                client._runtime_connecting = False
+                await _disconnect(client)
+            if fence is not None:
+                fence._close()
+            if material is not None:
+                material._close()
+
+    if deferred is not None:
+        raise SourceRateLimited("telegram", deferred[0]) from None
+
+
+def _safe_tg_href(username: str | None, entity_id: int | None = None, *, is_user: bool = False) -> str | None:
+    handle = (username or "").strip().lstrip("@")
+    if handle and handle.replace("_", "").isalnum():
+        return f"https://t.me/{handle}"
+    if is_user and isinstance(entity_id, int) and entity_id > 0:
+        return f"tg://user?id={entity_id}"
+    return None
+
+
+def _candidate_from_chat(chat: Any) -> dict[str, Any] | None:
+    raw_id = getattr(chat, "id", None)
+    if type(raw_id) is not int or raw_id <= 0:
+        return None
+    title = (getattr(chat, "title", None) or "").strip()
+    username = (getattr(chat, "username", None) or "").strip().lstrip("@") or None
+    is_broadcast = bool(getattr(chat, "broadcast", False))
+    is_megagroup = bool(getattr(chat, "megagroup", False))
+    is_channel = is_broadcast or is_megagroup or type(chat).__name__ == "Channel"
+    external_id = f"-100{raw_id}" if is_channel else f"-{raw_id}"
+    kind = "channel" if is_broadcast else "group"
+    members = getattr(chat, "participants_count", None)
+    return {
+        "id": external_id,
+        "external_id": external_id,
+        "name": title or (f"@{username}" if username else f"Telegram {external_id}"),
+        "screen_name": username,
+        "type": kind,
+        "members_count": int(members) if isinstance(members, int) and members >= 0 else None,
+        "description": (getattr(chat, "about", None) or "").strip() or None,
+        "href": _safe_tg_href(username, raw_id, is_user=False),
+        "verified": bool(getattr(chat, "verified", False)),
+    }
+
+
+def _candidate_from_user(user: Any) -> dict[str, Any] | None:
+    raw_id = getattr(user, "id", None)
+    if type(raw_id) is not int or raw_id <= 0 or getattr(user, "deleted", False):
+        return None
+    first = (getattr(user, "first_name", None) or "").strip()
+    last = (getattr(user, "last_name", None) or "").strip()
+    username = (getattr(user, "username", None) or "").strip().lstrip("@") or None
+    full_name = " ".join(part for part in (first, last) if part) or (f"@{username}" if username else f"User {raw_id}")
+    return {
+        "id": str(raw_id),
+        "external_id": str(raw_id),
+        "name": full_name,
+        "screen_name": username,
+        "type": "user",
+        "members_count": None,
+        "description": (getattr(user, "about", None) or "").strip() or None,
+        "href": _safe_tg_href(username, raw_id, is_user=True),
+        "verified": bool(getattr(user, "verified", False)),
+        "is_bot": bool(getattr(user, "bot", False)),
+    }
+
+
+async def telegram_actor_search_entities(
+    *,
+    tenant_id: int,
+    actor_id: int,
+    query: str,
+    kind: str = "all",
+    limit: int = 30,
+    grant_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Read-only Telegram entity search via MTProto contacts.Search / ResolveUsername."""
+    clean_query = (query or "").strip()
+    if not clean_query:
+        return []
+    cap = max(1, min(int(limit or 30), 100))
+    from telethon.tl import functions
+
+    results: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(item: dict[str, Any] | None) -> None:
+        if not item:
+            return
+        ext = str(item.get("external_id") or "")
+        if not ext or ext in seen:
+            return
+        item_kind = item.get("type")
+        if kind == "user" and item_kind != "user":
+            return
+        if kind in {"channel", "group", "community"} and item_kind == "user":
+            return
+        if kind == "channel" and item_kind != "channel":
+            return
+        seen.add(ext)
+        results.append(item)
+
+    async with _locked_actor_telegram_client(tenant_id=tenant_id, actor_id=actor_id, grant_id=grant_id) as (
+        client,
+        fence,
+    ):
+        # Direct @username or t.me/handle lookup when query resembles a handle.
+        handle_candidate = clean_query
+        if "t.me/" in handle_candidate:
+            handle_candidate = handle_candidate.split("t.me/", 1)[1].split("/", 1)[0].split("?", 1)[0]
+        handle_candidate = handle_candidate.lstrip("@").strip()
+        if handle_candidate and len(handle_candidate) >= 4 and handle_candidate.replace("_", "").isalnum():
+            try:
+                resolved = await client(functions.contacts.ResolveUsernameRequest(username=handle_candidate))
+                await fence._inspect()
+                for chat in getattr(resolved, "chats", None) or []:
+                    _add(_candidate_from_chat(chat))
+                for user in getattr(resolved, "users", None) or []:
+                    _add(_candidate_from_user(user))
+            except _ProviderFloodWait:
+                raise
+            except AuthorizationUnavailable:
+                raise
+            except Exception:
+                pass
+
+        found = await client(functions.contacts.SearchRequest(q=clean_query, limit=cap))
+        await fence._inspect()
+        for chat in getattr(found, "chats", None) or []:
+            _add(_candidate_from_chat(chat))
+            if len(results) >= cap:
+                break
+        if len(results) < cap:
+            for user in getattr(found, "users", None) or []:
+                _add(_candidate_from_user(user))
+                if len(results) >= cap:
+                    break
+
+    return results[:cap]
+
+
+async def telegram_actor_search_posts(
+    *,
+    tenant_id: int,
+    actor_id: int,
+    query: str,
+    since=None,
+    until=None,
+    limit: int = 50,
+    owner_ids: Sequence[str] | None = None,
+    grant_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Read-only Telegram post/message search scoped to owner_ids or global."""
+    from app.services.social.tg_client import TelegramClient as Normalizer
+
+    clean_query = (query or "").strip()
+    if not clean_query:
+        return []
+    cap = max(1, min(int(limit or 50), 200))
+    start = _date_bound(since)
+    end = _date_bound(until)
+    normalizer = Normalizer(None)
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    async with _locked_actor_telegram_client(tenant_id=tenant_id, actor_id=actor_id, grant_id=grant_id) as (
+        client,
+        fence,
+    ):
+        targets: list[tuple[str | None, Any]] = []
+        if owner_ids:
+            for raw_owner in list(owner_ids)[:15]:
+                ref_str = str(raw_owner or "").strip()
+                if not ref_str:
+                    continue
+                try:
+                    entity = await client.get_entity(Normalizer._entity_ref(ref_str))
+                    await fence._inspect()
+                    if entity is not None:
+                        targets.append((ref_str, entity))
+                except _ProviderFloodWait:
+                    raise
+                except AuthorizationUnavailable:
+                    raise
+                except Exception:
+                    continue
+        else:
+            targets.append((None, None))
+
+        for ref_str, entity in targets:
+            if len(items) >= cap:
+                break
+            remaining = cap - len(items)
+            synthetic_source = SimpleNamespace(
+                id=0,
+                external_id=ref_str or "",
+                source_type="channel",
+                name=ref_str or "Telegram search",
+            )
+            async for message in client.iter_messages(entity, search=clean_query, limit=remaining, wait_time=0):
+                await fence._inspect()
+                published = _date_bound(getattr(message, "date", None))
+                if published is None:
+                    continue
+                if end is not None and published > end:
+                    continue
+                if start is not None and published < start:
+                    continue
+                item = normalizer._normalize_message(message, synthetic_source)
+                if item is None:
+                    continue
+                ext_id = str(item.get("external_id") or "")
+                if ext_id in seen:
+                    continue
+                seen.add(ext_id)
+                items.append(item)
+                if len(items) >= cap:
+                    break
+
+    return items[:cap]
+
+
+async def telegram_actor_fetch_comments(
+    *,
+    tenant_id: int,
+    actor_id: int,
+    chat_ref: str,
+    post_id: int,
+    limit: int = 50,
+    grant_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Read-only Telegram discussion replies for a single post."""
+    from app.services.social.tg_client import TelegramClient as Normalizer
+
+    clean_ref = (chat_ref or "").strip()
+    if not clean_ref or type(post_id) is not int or post_id <= 0:
+        return []
+    cap = max(1, min(int(limit or 50), 200))
+    normalizer = Normalizer(None)
+    synthetic_source = SimpleNamespace(id=0, external_id=clean_ref, source_type="channel", name=clean_ref)
+    synthetic_post = {"id": str(post_id), "external_id": f"{clean_ref}_{post_id}"}
+    comments: list[dict[str, Any]] = []
+
+    async with _locked_actor_telegram_client(tenant_id=tenant_id, actor_id=actor_id, grant_id=grant_id) as (
+        client,
+        fence,
+    ):
+        entity = await client.get_entity(Normalizer._entity_ref(clean_ref))
+        await fence._inspect()
+        if entity is None:
+            return []
+        async for reply in client.iter_messages(entity, reply_to=post_id, limit=cap, wait_time=0):
+            await fence._inspect()
+            normalized = normalizer._normalize_comment(reply, synthetic_source, synthetic_post)
+            if normalized is not None:
+                comments.append(normalized)
+            if len(comments) >= cap:
+                break
+    return comments
+
+
+async def telegram_actor_fetch_profiles(
+    *,
+    tenant_id: int,
+    actor_id: int,
+    ids: Sequence[str],
+    grant_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Read-only Telegram entity profile lookup for up to 50 peer IDs/usernames."""
+    from app.services.social.tg_client import TelegramClient as Normalizer
+
+    refs = [str(item).strip() for item in ids if str(item or "").strip()][:50]
+    if not refs:
+        return []
+    profiles: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    async with _locked_actor_telegram_client(tenant_id=tenant_id, actor_id=actor_id, grant_id=grant_id) as (
+        client,
+        fence,
+    ):
+        for ref in refs:
+            try:
+                entity = await client.get_entity(Normalizer._entity_ref(ref))
+                await fence._inspect()
+            except _ProviderFloodWait:
+                raise
+            except AuthorizationUnavailable:
+                raise
+            except Exception:
+                continue
+            if entity is None:
+                continue
+            candidate = (
+                _candidate_from_user(entity)
+                if getattr(entity, "first_name", None) is not None or type(entity).__name__ == "User"
+                else _candidate_from_chat(entity)
+            )
+            if not candidate:
+                continue
+            ext_id = str(candidate["external_id"])
+            if ext_id in seen:
+                continue
+            seen.add(ext_id)
+            profiles.append(candidate)
+
+    return profiles

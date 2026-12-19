@@ -180,6 +180,16 @@ def _translate(error: BaseException, *, query: str | None = None, hint_prefix: s
             "population_auth_required",
             hint="проверьте подключение VK и сервисный ключ в настройках",
         )
+    elif type(error).__name__ == "AuthorizationUnavailable":
+        translated = PopulationError(
+            "population_auth_required",
+            hint="проверьте подключение Telegram-аккаунта в настройках пространства",
+        )
+    elif type(error).__name__ == "SourceRateLimited":
+        translated = PopulationError(
+            "rate_limited",
+            hint="слишком много запросов к платформе, попробуйте чуть позже",
+        )
     elif str(error) in _SELECTED_VK_ERRORS:
         code, hint = _SELECTED_VK_ERRORS[str(error)]
         translated = PopulationError(code, hint=hint)
@@ -278,10 +288,22 @@ async def _search_kind(
     owner_user_id: int | None,
     city_id: int | None,
     count: int,
+    platform_key: str = "vk",
+    tenant_id: int | None = None,
 ) -> list[dict]:
     """One provider page for one phrase and kind; errors stay named."""
     try:
-        if kind == KIND_COMMUNITY:
+        if platform_key == "telegram":
+            tg_kwargs: dict[str, Any] = {"count": count}
+            if tenant_id is not None:
+                tg_kwargs["tenant_id"] = tenant_id
+            if owner_user_id is not None:
+                tg_kwargs["actor_id"] = owner_user_id
+            if kind == KIND_COMMUNITY:
+                rows = await client.search_groups(query, **tg_kwargs)
+            else:
+                rows = await client.search_users(query, **tg_kwargs)
+        elif kind == KIND_COMMUNITY:
             rows = await client.search_groups(query, owner_user_id=owner_user_id, city_id=city_id, count=count)
         else:
             rows = await client.search_users(query, owner_user_id=owner_user_id, city_id=city_id, count=count)
@@ -292,25 +314,47 @@ async def _search_kind(
     return [row for row in (rows or []) if isinstance(row, dict)]
 
 
-def _entities_from_rows(rows: list[dict], kind: str) -> list[PopulationEntity]:
+def _entities_from_rows(rows: list[dict], kind: str, *, platform_key: str = "vk") -> list[PopulationEntity]:
     entities: list[PopulationEntity] = []
     for row in rows:
         raw = row.get("external_id") or row.get("id")
-        digits = str(raw or "").strip().lstrip("-")
+        raw_str = str(raw or "").strip()
+        digits = raw_str.lstrip("-")
         if not digits.isdigit() or int(digits) <= 0:
             continue
-        number = int(digits)
-        number = -number if kind == KIND_COMMUNITY else number
+        if platform_key == "telegram":
+            signed = int(raw_str)
+            number = signed if signed != 0 else int(digits)
+            if kind == KIND_COMMUNITY and number > 0:
+                number = -number
+            ext_id = str(number)
+        else:
+            number = int(digits)
+            number = -number if kind == KIND_COMMUNITY else number
+            ext_id = str(number)
         entities.append(
             PopulationEntity(
                 kind=kind,
-                external_id=str(number),
+                external_id=ext_id,
                 numeric_id=number,
                 name=_brief(row.get("name"), 150) or None,
                 screen_name=_brief(row.get("screen_name"), 100) or None,
             )
         )
     return entities
+
+
+def _entity_href(platform_key: str, entity: PopulationEntity) -> str | None:
+    if platform_key == "telegram":
+        handle = (entity.screen_name or "").strip().lstrip("@")
+        if handle and handle.replace("_", "").isalnum():
+            return f"https://t.me/{handle}"
+        if entity.kind == KIND_PERSON and entity.numeric_id > 0:
+            return f"tg://user?id={entity.numeric_id}"
+        return None
+    return "https://vk.com/" + (
+        f"club{abs(entity.numeric_id)}" if entity.kind == KIND_COMMUNITY else f"id{entity.numeric_id}"
+    )
 
 
 def _combine(per_phrase: list[list[PopulationEntity]], *, mode: str) -> list[PopulationEntity]:
@@ -383,13 +427,23 @@ async def preview_population(
     owner_user_id: int | None = None,
     queries_match: str = MATCH_ANY,
 ) -> dict:
-    """Discover candidates within the caller's authorized VK credential scope."""
-    if _normalise_platform(platform_key) != "vk" or not kinds or set(kinds) - {KIND_COMMUNITY, KIND_PERSON}:
+    """Discover candidates within the caller's authorized VK or Telegram scope."""
+    normalized_platform = _normalise_platform(platform_key)
+    if normalized_platform not in {"vk", "telegram"} or not kinds or set(kinds) - {KIND_COMMUNITY, KIND_PERSON}:
         raise PopulationError("population_search_unsupported")
-    client = await population_client(platform_key)
-    cities = await city_choices(client, city_name, owner_user_id=owner_user_id) if city_name else []
-    effective_city = choose_city(cities, city_id) if cities else city_id
-    pending_city = bool(cities and effective_city is None)
+    caps = _capabilities_for(normalized_platform)
+    client = await population_client(normalized_platform)
+    warnings: list[str] = []
+    if caps.city_lookup:
+        cities = await city_choices(client, city_name, owner_user_id=owner_user_id) if city_name else []
+        effective_city = choose_city(cities, city_id) if cities else city_id
+        pending_city = bool(cities and effective_city is None)
+    else:
+        cities = []
+        effective_city = None
+        pending_city = False
+        if city_name:
+            warnings.append("Поиск по городу в Telegram не поддерживается — показаны глобальные совпадения.")
     count = max(1, min(limit, MAX_SEARCH_PAGE))
     per_phrase = []
     limited = False
@@ -397,15 +451,22 @@ async def preview_population(
         found = []
         for kind in kinds:
             rows = await _search_kind(
-                client, kind, query, owner_user_id=owner_user_id, city_id=effective_city, count=count
+                client,
+                kind,
+                query,
+                owner_user_id=owner_user_id,
+                city_id=effective_city,
+                count=count,
+                platform_key=normalized_platform,
+                tenant_id=tenant_id,
             )
             limited |= len(rows) >= count
-            found.extend(_entities_from_rows(rows, kind))
+            found.extend(_entities_from_rows(rows, kind, platform_key=normalized_platform))
         per_phrase.append(found)
     merged = _combine(per_phrase, mode=queries_match)
     return {
         "limited": limited or len(merged) > count,
-        "platform": platform_key,
+        "platform": normalized_platform,
         "queries": queries,
         "cities": cities,
         "city_id": effective_city,
@@ -417,12 +478,11 @@ async def preview_population(
                 "numeric_id": entity.numeric_id,
                 "name": entity.name,
                 "screen_name": entity.screen_name,
-                "href": "https://vk.com/"
-                + (f"club{abs(entity.numeric_id)}" if entity.kind == KIND_COMMUNITY else f"id{entity.numeric_id}"),
+                "href": _entity_href(normalized_platform, entity),
             }
             for entity in merged[:count]
         ],
-        "warnings": [],
+        "warnings": warnings,
     }
 
 
@@ -486,7 +546,13 @@ async def resolve_population(
         )
     owner_user_id = resolved_owner
 
-    city_id, city_name = await _resolve_city_id(client, discovery, owner_user_id=owner_user_id)
+    caps = _capabilities_for(platform_key)
+    if caps.city_lookup:
+        city_id, city_name = await _resolve_city_id(client, discovery, owner_user_id=owner_user_id)
+    else:
+        city_id, city_name = None, None
+        if discovery.city is not None:
+            _unsupported.append(f"city_lookup_unsupported:{platform_key}")
 
     # One call per discovery phrase and kind, bounded by the task's own
     # candidate limit — the population step is a page, not an infinite crawl.
@@ -505,8 +571,11 @@ async def resolve_population(
                     owner_user_id=owner_user_id,
                     city_id=city_id,
                     count=count,
+                    platform_key=platform_key,
+                    tenant_id=int(task.tenant_id),
                 ),
                 kind,
+                platform_key=platform_key,
             )
             found.extend(entities)
             if kind == KIND_COMMUNITY:

@@ -41,6 +41,7 @@ async def _write_telegram_items(
     run_id=None,
     wake_analysis=False,
     selection: dict[str, tuple[str, str | None]] | None = None,
+    advance_cursor: bool = True,
 ) -> int:
     """Write inside the CALLER'S transaction; result is NOT a committed receipt.
 
@@ -97,9 +98,10 @@ async def _write_telegram_items(
     if type(written) is not int or written < 0 or written > len(rows):
         raise ContentAdmissionError("content_receipt_invalid")
     # Freeze pull progress before L1 advances the display cursor.
-    params["telegram_l2_last_item_id"] = str(pull_cursor if wake_analysis else max(pull_cursor, new_cursor))
-    locked.params = params
-    locked.last_item_id = str(max(previous, new_cursor))
+    if advance_cursor:
+        params["telegram_l2_last_item_id"] = str(pull_cursor if wake_analysis else max(pull_cursor, new_cursor))
+        locked.params = params
+        locked.last_item_id = str(max(previous, new_cursor))
     locked.last_checked = datetime.now(timezone.utc)
     if wake_analysis and written:
         await Job.objects.enqueue("analyze", {"source_ids": [source.id]}, session=session)
@@ -147,6 +149,7 @@ async def _admit_runtime_telegram_batch(
     collection_selection=None,
     limit_count=None,
     limit_reached=False,
+    derived_feed: bool = False,
 ) -> int:
     """One batch/one attempt; acknowledge ONLY after its fenced commit.
 
@@ -163,7 +166,12 @@ async def _admit_runtime_telegram_batch(
     async with batch._admission() as (session, items):
         if items:
             written = await _write_telegram_items(
-                session, list(items), source, run_id=batch._fence._pin.claim.job_id, selection=selection
+                session,
+                list(items),
+                source,
+                run_id=batch._fence._pin.claim.job_id,
+                selection=selection,
+                advance_cursor=not derived_feed,
             )
         else:
             # Empty responses still pass the consent/job/epoch gate, without

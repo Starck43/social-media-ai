@@ -238,7 +238,9 @@ async def test_old_revision_is_not_a_cold_current_revision(workspace, vk_sources
 
 @pytest.mark.parametrize("legacy_status", [BotActionStatus.UNKNOWN, BotActionStatus.EXECUTED])
 async def test_legacy_status_and_missing_clock_are_not_filtered(workspace, vk_sources, simulator, legacy_status):
-    ref = await _native_plan(workspace, vk_sources[0])
+    with synthetic_effect_sink(simulator):
+        ref = await _native_plan(workspace, vk_sources[0])
+    simulator.assert_not_called()
     result, legacy, native = await _inspect(workspace, await _fixture_pair(workspace, ref, legacy_status))
     assert not native and len(legacy) == 1
     assert legacy[0].status == legacy_status.name and legacy[0].executed_at is None
@@ -257,7 +259,10 @@ async def test_other_task_is_not_counted_and_both_writers_are_fenced(workspace, 
             TaskEffectReceipt.tenant_id == workspace.tenants[0].id, TaskEffectReceipt.task_id == other.id,
             TaskEffectReceipt.run_id == admission.run_id, TaskEffectReceipt.state == "settled",
         )) == 1
-    clean = await _native_plan(workspace, vk_sources[0])
+    with synthetic_effect_sink(simulator):
+        clean = await _native_plan(workspace, vk_sources[0])
+    simulator.assert_called_once()
+    simulator.assert_awaited_once()
     assert clean.task_id != other.id
     expected = await _fixture_pair(workspace, clean)
     for lock in WRITER_LOCKS:

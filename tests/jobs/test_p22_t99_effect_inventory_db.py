@@ -150,9 +150,11 @@ async def _inspect(workspace, expected, *, terminal_runs=(), challenge=False):
         pid = await s.scalar(select(func.pg_backend_pid()))
         if challenge:
             await _challenge_writers(pid, held=True)
-        old = (await s.scalars(
-            select(AgentTask).where(AgentTask.tenant_id == tenant, AgentTask.id == expected.legacy_task_id)
-        )).one()
+        old = (
+            await s.scalars(
+                select(AgentTask).where(AgentTask.tenant_id == tenant, AgentTask.id == expected.legacy_task_id)
+            )
+        ).one()
         with workspace.scope():
             plan = await execution_plan_service.get_plan(task, session=s)
         cfg = plan["plan"]["effect_rehearsal"]
@@ -161,33 +163,50 @@ async def _inspect(workspace, expected, *, terminal_runs=(), challenge=False):
         observed_pair = Cohort(tenant, old.id, plan["task_id"], plan["revision"], _agent_fingerprint(old), old_policy)
 
         a, n = BotAction, TaskEffectReceipt
-        legacy_rows = (await s.execute(
-            select(a.tenant_id, a.agent_task_id, a.id, a.status, a.created_at, a.executed_at)
-            .where(a.tenant_id == tenant, a.agent_task_id == old.id).order_by(a.id)
-        )).all()
-        native_rows = (await s.execute(
-            select(n.tenant_id, n.task_id, n.revision, n.id, n.state, n.reserved_at, n.started_at, n.settled_at)
-            .where(n.tenant_id == tenant, n.task_id == task).order_by(n.id)
-        )).all()
+        legacy_rows = (
+            await s.execute(
+                select(a.tenant_id, a.agent_task_id, a.id, a.status, a.created_at, a.executed_at)
+                .where(a.tenant_id == tenant, a.agent_task_id == old.id)
+                .order_by(a.id)
+            )
+        ).all()
+        native_rows = (
+            await s.execute(
+                select(n.tenant_id, n.task_id, n.revision, n.id, n.state, n.reserved_at, n.started_at, n.settled_at)
+                .where(n.tenant_id == tenant, n.task_id == task)
+                .order_by(n.id)
+            )
+        ).all()
         legacy = tuple(
             LegacyEffect(t, i, aid, status.name, _utc(c), _utc(e)) for t, i, aid, status, c, e in legacy_rows
         )
         # R3 does not attest action linkage. Do not mark a row as exact just because it was read.
-        native = tuple(NativeEffect(t, i, r, rid, st, _utc(a), _utc(b), _utc(c), False)
-                       for t, i, r, rid, st, a, b, c in native_rows)
+        native = tuple(
+            NativeEffect(t, i, r, rid, st, _utc(a), _utc(b), _utc(c), False)
+            for t, i, r, rid, st, a, b, c in native_rows
+        )
         # All synthetic workers were synchronously joined. Compare their independently
         # observed run IDs and terminal outcomes; a generic failed job is not evidence.
-        runs = (await s.execute(
-            select(TaskRun.id, TaskRun.status).where(TaskRun.tenant_id == tenant, TaskRun.task_id == task)
-            .order_by(TaskRun.id)
-        )).all()
+        runs = (
+            await s.execute(
+                select(TaskRun.id, TaskRun.status)
+                .where(TaskRun.tenant_id == tenant, TaskRun.task_id == task)
+                .order_by(TaskRun.id)
+            )
+        ).all()
         as_of = _utc(await s.scalar(select(func.clock_timestamp())))
         marker = sha256(uuid4().bytes).hexdigest()  # labels THIS observation; never a proof of a fence
         observed = DrainObservation(
-            cohort=observed_pair, fence=marker, as_of=as_of,
-            writers_drained=True, inventory_complete=True,
+            cohort=observed_pair,
+            fence=marker,
+            as_of=as_of,
+            writers_drained=True,
+            inventory_complete=True,
             checkpoint_settled=(not old.is_active and tuple(map(tuple, runs)) == terminal_runs),
-            legacy_policy=old_policy, native_policy=native_policy, legacy=legacy, native=native,
+            legacy_policy=old_policy,
+            native_policy=native_policy,
+            legacy=legacy,
+            native=native,
         )
         result = check_windows(expected, current_fence=marker, as_of=as_of, observed=observed)
         if challenge:
@@ -226,7 +245,8 @@ async def test_old_revision_is_not_a_cold_current_revision(workspace, vk_sources
         run = await s.get(TaskRun, second.run_id)
         assert run.result["code"] == ("task_step_outcome_requires_review" if unresolved else "effect_rehearsal_rate")
     result, legacy, native = await _inspect(
-        workspace, await _fixture_pair(workspace, r2),
+        workspace,
+        await _fixture_pair(workspace, r2),
         terminal_runs=((first.run_id, "failed" if unresolved else "done"), (second.run_id, "failed")),
     )
     assert result == WindowCheck("hold", "native_scope_unverified") and not legacy
@@ -255,10 +275,19 @@ async def test_other_task_is_not_counted_and_both_writers_are_fenced(workspace, 
         assert (await _execute(admission))["status"] == "done"
     simulator.assert_awaited_once()
     async with async_session_maker() as s:
-        assert await s.scalar(select(func.count()).select_from(TaskEffectReceipt).where(
-            TaskEffectReceipt.tenant_id == workspace.tenants[0].id, TaskEffectReceipt.task_id == other.id,
-            TaskEffectReceipt.run_id == admission.run_id, TaskEffectReceipt.state == "settled",
-        )) == 1
+        assert (
+            await s.scalar(
+                select(func.count())
+                .select_from(TaskEffectReceipt)
+                .where(
+                    TaskEffectReceipt.tenant_id == workspace.tenants[0].id,
+                    TaskEffectReceipt.task_id == other.id,
+                    TaskEffectReceipt.run_id == admission.run_id,
+                    TaskEffectReceipt.state == "settled",
+                )
+            )
+            == 1
+        )
     with synthetic_effect_sink(simulator):
         clean = await _native_plan(workspace, vk_sources[0])
     simulator.assert_called_once()

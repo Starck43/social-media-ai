@@ -578,6 +578,7 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         """Run the selected task's job immediately; completes a @once task."""
         from app.core.tenant_context import current_tenant_id, tenant_scope
         from app.jobs.dispatcher import run_task_directly
+        from app.services.planner.legacy_migration import LegacyExecutionTransferred
 
         # The manual Job admission boundary (`_admit_task_run`) credits the
         # actor from the ambient permission_scope user into the Job row
@@ -597,8 +598,15 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         if task:
             from app.core.permissions import permission_scope
 
-            with permission_scope(admin_user):
-                outcome = await run_task_directly(task)
+            try:
+                with permission_scope(admin_user):
+                    outcome = await run_task_directly(task)
+            except LegacyExecutionTransferred:
+                request.session["admin_message"] = {
+                    "type": "error",
+                    "message": "Расписание перенесено. Откройте карточку задачи и подтвердите запуск заново.",
+                }
+                return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
             if outcome and outcome.get("status") == "failed":
                 request.session["admin_message"] = {
                     "type": "error",

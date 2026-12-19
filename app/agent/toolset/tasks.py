@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.agent.tools import tool
+from app.services.planner.legacy_migration import LegacyExecutionTransferred
 from app.services.task_contracts import TaskLaunchArguments, agent_task_url, task_launch_tool_error
 
 
@@ -31,6 +32,14 @@ _TASK_READ_ERRORS = {
     "task_result_invalid": "Укажите сохранённую задачу этого workspace.",
     "task_read_unconfirmed": "Не удалось безопасно прочитать задачу. Попробуйте позже.",
 }
+
+
+def _transferred_schedule(error: LegacyExecutionTransferred) -> dict[str, str]:
+    return {
+        "code": "execution_transferred",
+        "error": "Расписание перенесено. Откройте карточку и подтвердите новое действие.",
+        "task_url": agent_task_url(error.schedule_id),
+    }
 
 
 def _task_read_error(code: str) -> dict[str, str]:
@@ -477,7 +486,13 @@ async def task_add(
 async def task_remove(name: str) -> dict[str, Any]:
     from app.models import AgentTask
 
-    deleted = await AgentTask.objects.delete(name=name)
+    task = await AgentTask.objects.get(name=name)
+    if task is None:
+        return {"status": "not_found", "name": name}
+    try:
+        deleted = await AgentTask.objects.delete(id=task.id, name=name)
+    except LegacyExecutionTransferred as error:
+        return _transferred_schedule(error)
     return {"status": "deleted" if deleted else "not_found", "name": name}
 
 
@@ -844,6 +859,8 @@ async def task_update(
             if source_ids is not None:
                 changes["sources_updated"] = True
             return changes
+    except LegacyExecutionTransferred as error:
+        return _transferred_schedule(error)
     except ValueError as error:
         return {"error": str(error)}
     finally:
@@ -873,7 +890,12 @@ async def task_pause(name: str, pause: bool = True) -> dict[str, Any]:
     task = await AgentTask.objects.get(name=name)
     if task is None:
         return {"error": f"Task {name!r} not found"}
-    await AgentTask.objects.update_by_id(task.id, is_active=not pause)
+    try:
+        updated = await AgentTask.objects.update_by_id(task.id, is_active=not pause)
+    except LegacyExecutionTransferred as error:
+        return _transferred_schedule(error)
+    if updated is None:
+        return {"error": f"Task {name!r} not found"}
     return {"status": "paused" if pause else "resumed", "name": name}
 
 

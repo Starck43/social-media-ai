@@ -16,9 +16,9 @@ router = APIRouter(prefix="/onboarding")
 @router.get("")
 @router.get("/")
 async def onboarding(request: Request):
-    """Only an authorized card in the member's own list completes the task step."""
+    """Only a card visible to this member completes the task step."""
     try:
-        has_task = bool((await task_service.list(limit=1, view="mine"))["items"])
+        has_task = bool((await task_service.list(limit=1))["items"])
     except PermissionError:
         has_task = False
     sources_count = await Source.objects.filter(is_active=True).values(func.count(Source.id)).scalar(0)

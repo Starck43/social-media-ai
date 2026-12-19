@@ -23,12 +23,16 @@ from app.services.planner.legacy_migration import LegacyExecutionTransferred
 from app.types import ActionType
 
 
-def _transferred(error: LegacyExecutionTransferred) -> HTTPException:
-    # The legacy payload cannot express a reviewed version or deletion intent.
-    # Offer the authorized read endpoint only, never a write redirect.
+def _transferred(error: LegacyExecutionTransferred, *commands: str) -> HTTPException:
+    # A schedule ID is never a card ID. Only the authorized resolver can
+    # supply task_id. Clients must review the current version and intent.
     return HTTPException(
         status_code=409,
-        detail={"code": "execution_transferred", "resolve": f"/api/v2/tasks/legacy/agent/{error.schedule_id}"},
+        detail={
+            "code": "execution_transferred",
+            "resolve": f"/api/v2/tasks/legacy/agent/{error.schedule_id}",
+            "after_resolution": list(commands),
+        },
     )
 
 
@@ -540,7 +544,7 @@ async def update_task(
                 elif source_ids is not None:
                     await AgentTaskManager().set_sources(task_id, source_ids, session=session)
     except LegacyExecutionTransferred as error:
-        raise _transferred(error) from None
+        raise _transferred(error, "PATCH /api/v2/tasks/{task_id}") from None
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
     finally:
@@ -563,7 +567,9 @@ async def delete_task(
     try:
         await AgentTask.objects.delete(id=task_id)
     except LegacyExecutionTransferred as error:
-        raise _transferred(error) from None
+        raise _transferred(
+            error, "POST /api/v2/tasks/{task_id}/delete/preview", "POST /api/v2/tasks/{task_id}/delete"
+        ) from None
 
 
 @router.patch("/{task_id}/pause")
@@ -583,7 +589,7 @@ async def pause_task(
         with tenant_scope(task.tenant_id):
             await AgentTask.objects.update_by_id(task_id, is_active=resume)
     except LegacyExecutionTransferred as error:
-        raise _transferred(error) from None
+        raise _transferred(error, "POST /api/v2/tasks/{task_id}/schedule") from None
     task = await AgentTask.objects.get(id=task_id)
     return _task_response(task)
 
@@ -612,7 +618,7 @@ async def run_task(
             supersede_unfinished=True,
         )
     except LegacyExecutionTransferred as error:
-        raise _transferred(error) from None
+        raise _transferred(error, "POST /api/v2/tasks/{task_id}/runs") from None
     except SourceJobBusy as busy:
         raise HTTPException(status_code=409, detail={"code": "source_busy", "job_id": busy.job.id}) from None
     except ValueError as error:

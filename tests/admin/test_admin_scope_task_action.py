@@ -100,15 +100,8 @@ async def test_staff_run_now_reads_only_active_workspace_task(monkeypatch):
         await action(AgentTaskAdmin(), _Request(task_b.id, actor), task_b.id)
         assert dispatched == []
 
-        # A task in the active workspace still dispatches under the same tenant
-        # and the authenticated actor identity.
-        await action(AgentTaskAdmin(), _Request(task_a.id, actor), task_a.id)
+        own = _Request(task_a.id, actor)
+        await action(AgentTaskAdmin(), own, task_a.id)
+        assert own.session["admin_message"]["type"] == "error"
 
-    assert dispatched == [
-        {
-            "task_id": task_a.id,
-            "actor_id": actor.id,
-            "tenant_ids": (workspace_a.id,),
-            "bypass": False,
-        }
-    ]
+    assert dispatched == []

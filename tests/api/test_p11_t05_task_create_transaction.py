@@ -369,9 +369,9 @@ async def test_legacy_oneoff_rolls_back_source_failure_and_keeps_inactive_task_o
 
     from sqlalchemy import select
 
-    from app.api.v1.endpoints.tasks import run_task_oneoff
     from app.core.database import async_session_maker
     from app.models import AgentTask
+    from tests.shared.legacy_api_writers import run_task_oneoff
 
     async with await historical_api_client() as client:
         owner = None

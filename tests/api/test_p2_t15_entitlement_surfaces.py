@@ -6,9 +6,10 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from app.api.v1.endpoints.tasks import get_task_entitlements, preview_task_plan, run_task_plan
+from app.api.v1.endpoints.tasks import get_task_entitlements, preview_task_plan
 from app.schemas.task import TaskPlanPreviewRequest, TaskPlanRunRequest
 from app.services.tenancy.entitlements import EntitlementDecision, EntitlementDenied
+from tests.shared.legacy_api_writers import run_task_plan
 
 __source_only__ = True
 

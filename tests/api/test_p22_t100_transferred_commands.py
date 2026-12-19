@@ -361,8 +361,8 @@ async def test_operator_oneoff_unknown_source_leaves_no_schedule(drill, workspac
 async def test_raw_oneoff_requires_create_before_source_processing(drill, workspace):
     from fastapi import HTTPException
 
-    from app.api.v1.endpoints.tasks import run_task_oneoff
     from app.types import ActionType
+    from tests.shared.legacy_api_writers import run_task_oneoff
 
     with workspace.scope(grants=frozenset({("agenttask", ActionType.UPDATE)})):
         with pytest.raises(HTTPException) as denied:

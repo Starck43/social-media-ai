@@ -7,11 +7,11 @@ override a permission dependency. Surface tests must use create_application.
 from fastapi import APIRouter
 from httpx import ASGITransport, AsyncClient
 
-from app.api.v1.endpoints import tasks
 from app.api.v1.entry import API_AUTH
 from app.main import create_application
 from app.schemas.task import TaskResponse
-from app.web.task_create_routes import task_create
+from tests.shared import legacy_api_writers as tasks
+from tests.shared.legacy_web_writer import task_create
 
 
 async def historical_api_client() -> AsyncClient:

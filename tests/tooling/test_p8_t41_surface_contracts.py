@@ -39,8 +39,8 @@ def is_confirmation_gate(test, op, value):
 class SurfaceSeamTests(unittest.TestCase):
     def test_all_five_writers_retain_shared_plan_preparation(self):
         cases = (
-            ("app/api/v1/endpoints/tasks.py", "create_task", None, {"prepare_task_plan_create"}),
-            ("app/web/task_create_routes.py", "task_create", None, {"prepare_task_plan_create"}),
+            ("tests/shared/legacy_api_writers.py", "create_task", None, {"prepare_task_plan_create"}),
+            ("tests/shared/legacy_web_writer.py", "task_create", None, {"prepare_task_plan_create"}),
             ("cli/commands/tasks.py", "task_add", None, {"prepare_task_plan_create"}),
             ("app/agent/toolset/tasks.py", "task_add", None, {"resolve_task_plan_create", "project_task_plan_create"}),
             (
@@ -56,7 +56,7 @@ class SurfaceSeamTests(unittest.TestCase):
 
     def test_api_and_chat_run_delegate_to_one_launch_contract_with_request_identity(self):
         cases = (
-            ("app/api/v1/endpoints/tasks.py", "run_task_plan"),
+            ("tests/shared/legacy_api_writers.py", "run_task_plan"),
             ("app/agent/toolset/tasks.py", "task_execute_once"),
         )
         for path, name in cases:

@@ -177,7 +177,7 @@ def adapter_update(surface, payload, changes):
             "_task_response": lambda task: task,
         }
         module = source_functions(
-            "app/api/v1/endpoints/tasks.py", ["update_task", "_web_api_payload"], imports, namespace
+            "tests/shared/legacy_api_writers.py", ["update_task", "_web_api_payload"], imports, namespace
         )
         request = NS(model_fields_set=set(changes), model_dump=lambda **kw: dict(changes))
         asyncio.run(module.update_task(7, request, _user=NS(id=5)))

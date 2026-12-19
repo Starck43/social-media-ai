@@ -24,7 +24,7 @@ def test_compatibility_facade_reexports_canonical_objects():
 
 def test_task_router_has_stable_methods_paths_and_handler_order():
     expected = [
-        ("POST", "/tasks", "task_create"),
+        ("POST", "/tasks", "retired_task_form"),
         ("GET", "/tasks/vk-connections", "web_vk_connections"),
         ("GET", "/tasks/vk-search-categories", "web_vk_search_categories"),
         ("GET", "/tasks/", "legacy_tasks_list"),
@@ -42,6 +42,23 @@ def test_task_router_has_stable_methods_paths_and_handler_order():
 
 def test_route_modules_register_into_the_facade_router_once():
     route_endpoints = [route.endpoint for route in tasks.router.routes]
-    assert route_endpoints.count(task_create_routes.task_create) == 1
+    assert route_endpoints.count(task_create_routes.retired_task_form) == 1
     assert route_endpoints.count(task_routes.web_vk_connections) == 1
     assert route_endpoints.count(task_routes.web_vk_search_categories) == 1
+
+
+def test_retired_writers_are_absent_from_production_imports():
+    from app.api.v1.endpoints import tasks as v1
+
+    assert not hasattr(tasks, "task_create")
+    assert not hasattr(task_create_routes, "task_create")
+    for name in (
+        "create_task",
+        "update_task",
+        "delete_task",
+        "pause_task",
+        "run_task",
+        "run_task_oneoff",
+        "run_task_plan",
+    ):
+        assert not hasattr(v1, name)

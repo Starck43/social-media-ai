@@ -49,7 +49,7 @@ async def test_web_queue_explicitly_disables_force_flags_for_legacy_task():
 
 
 def test_api_payload_scrubber_removes_repeat_bypass_keys_only():
-    function = _function(ROOT / "app/api/v1/endpoints/tasks.py", "_web_api_payload")
+    function = _function(ROOT / "tests/shared/legacy_api_writers.py", "_web_api_payload")
     namespace: dict = {}
     exec(
         compile(
@@ -67,7 +67,7 @@ def test_api_payload_scrubber_removes_repeat_bypass_keys_only():
 
 @pytest.mark.asyncio
 async def test_api_task_run_uses_only_false_force_flags_as_one_off_overrides():
-    function = _function(ROOT / "app/api/v1/endpoints/tasks.py", "run_task")
+    function = _function(ROOT / "tests/shared/legacy_api_writers.py", "run_task")
     function.decorator_list = []
     function.args.defaults = [ast.Constant(None) for _ in function.args.defaults]
     function.body = [node for node in function.body if not isinstance(node, ast.ImportFrom)]

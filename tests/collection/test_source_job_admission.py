@@ -719,7 +719,7 @@ async def test_busy_api_run_returns_conflict_without_running_existing_job():
 
     from fastapi import HTTPException
 
-    tree = ast.parse((ROOT / "app/api/v1/endpoints/tasks.py").read_text())
+    tree = ast.parse((ROOT / "tests/shared/legacy_api_writers.py").read_text())
     function = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "run_task")
     function.decorator_list = []
     function.args.defaults = [ast.Constant(None) for _ in function.args.defaults]

@@ -14,6 +14,8 @@ mutation uses (`guard_web` + `perms.can`), never open to a plain viewer.
 from __future__ import annotations
 
 import re
+from typing import Any
+
 from collections import Counter
 from urllib.parse import quote, unquote, urlencode, urlsplit
 

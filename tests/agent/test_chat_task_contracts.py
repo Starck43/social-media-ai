@@ -5,7 +5,7 @@ their stored value, explicit clearing is honoured, a cron change writes its
 planned occurrence, and source links are replaced as one exact set inside the
 caller's transaction.
 
-The tests exercise the real registered handlers, but every mutation lands in
+The tests exercise the legacy Python handlers, but every mutation lands in
 compact manager/model/session doubles. The module still imports the real
 ``app.core.database``, ORM models and manager, and the root ``tests/conftest.py``
 redirects the engine to ``DB_TEST_SCHEMA`` and validates that schema at session
@@ -290,17 +290,15 @@ async def test_task_list_reads_the_model_and_formats_rows(install) -> None:
 
 
 def test_task_tools_keep_registration_and_confirmation_metadata() -> None:
-    add = get_tool("task_add")
-    update = get_tool("task_update")
-    assert add is not None and update is not None
-    assert add.handler is tasks.task_add
-    assert update.handler is tasks.task_update
-    assert add.confirm and add.required_permission == "scheduling.task.create"
-    assert update.confirm and update.required_permission == "scheduling.task.update"
-
+    assert get_tool("task_add") is None and get_tool("task_update") is None
+    add = get_tool("work_task_create")
+    update = get_tool("work_task_edit")
+    assert add.confirm and add.required_permission == "planner.task.create"
+    assert update.confirm and update.required_permission == "planner.task.update"
     specs = {spec["function"]["name"]: spec["function"] for spec in tool_specs()}
-    update_properties = specs["task_update"]["parameters"]["properties"]
-    assert {"scenario_id", "clear_scenario", "source_ids", "start_date", "end_date"} <= set(update_properties)
+    assert "task_add" not in specs and "task_update" not in specs
+    assert specs["work_task_create"]["parameters"]["properties"]["task"]["required"] == ["title"]
+    assert "task_id" in specs["work_task_edit"]["parameters"]["required"]
 
 
 async def test_task_add_omits_unset_fields_and_forwards_one_session(install) -> None:

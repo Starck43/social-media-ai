@@ -20,7 +20,6 @@ from typing import Any, Optional
 
 from app.agent.confirmation import (
     LEGACY_SCHEDULE_WRITES,
-    OUTSIDE_TASK_CARD,
     confirmed_dispatch_scope,
     conversation_task_id,
     make_pending_intent,
@@ -1236,16 +1235,14 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
 
 def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
     """Narrow the model's view without changing registry contracts or other conversations."""
-    if getattr(session, "channel", None) != "web":
+    if conversation_task_id(session) is None:
         return specs
-    in_card = conversation_task_id(session) is not None
-    hidden = OUTSIDE_TASK_CARD if in_card else LEGACY_SCHEDULE_WRITES
     visible = []
     for schema in specs:
         function = schema["function"]
-        if function["name"] in hidden:
+        if function["name"] == "work_task_create":
             continue
-        if in_card and function["name"] == "work_task_run":
+        if function["name"] == "work_task_run":
             from copy import deepcopy
 
             schema = deepcopy(schema)
@@ -1264,6 +1261,8 @@ async def _dispatch_or_stage(
     identity: RuntimeIdentity,
 ) -> tuple[str, bool]:
     """Fresh identity and declared rights for every tool, before any effect."""
+    if name in LEGACY_SCHEDULE_WRITES:
+        return "Команда больше не доступна. Откройте карточку задачи и проверьте её текущую версию.", True
     spec = TOOL_REGISTRY.get(name)
     if spec is None:
         return f"Unknown tool: {name}", False

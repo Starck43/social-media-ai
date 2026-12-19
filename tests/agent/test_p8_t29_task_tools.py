@@ -23,18 +23,17 @@ def _module(monkeypatch, name: str, **attributes):
     return module
 
 
-def test_execute_once_is_unconfirmed_while_recurring_and_external_actions_stay_confirmed() -> None:
+def test_task_writes_use_confirmed_card_commands_and_external_actions_stay_confirmed() -> None:
     from app.agent.tools import get_tool
-    from app.agent.toolset import reports, tasks
+    from app.agent.toolset import reports, work_tasks
 
-    assert get_tool("task_execute_once").handler is tasks.task_execute_once
-    assert get_tool("task_execute_once").confirm is False
-    assert get_tool("task_add").confirm is True
+    assert get_tool("task_execute_once") is None and get_tool("task_add") is None
+    assert get_tool("work_task_run").handler is work_tasks.work_task_run
+    assert get_tool("work_task_run").confirm
+    assert get_tool("work_task_publish").confirm
+    assert get_tool("work_task_create").confirm
     assert get_tool("digest_send_now").handler is reports.digest_send_now
     assert get_tool("digest_send_now").confirm is True
-    job_type = get_tool("task_execute_once").parameters["properties"]["job_type"]
-    assert job_type["enum"] == ["collect", "analyze"]
-    assert job_type["default"] == "analyze"
 
 
 async def test_execute_once_delegates_fixed_job_and_request_key(monkeypatch) -> None:

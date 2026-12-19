@@ -21,7 +21,8 @@ def test_digest_send_tool_is_confirmed_and_requires_digest_create_permission():
     assert send.required_permission == "notifications.digest_run.create"
     assert send.parameters["required"] == ["task_id", "job_id"]
     assert send.parameters["additionalProperties"] is False
-    assert get_tool("task_add").confirm is True
+    assert get_tool("task_add") is None
+    assert get_tool("work_task_create").confirm is True
 
 
 async def test_digest_send_delegates_only_the_selected_saved_run(monkeypatch):

@@ -1,4 +1,4 @@
-"""Tools: manage cron agent tasks (list / add / remove / pause)."""
+"""Read old schedule receipts and preview plans. Legacy writers are not registered tools."""
 
 from __future__ import annotations
 
@@ -122,132 +122,6 @@ async def task_list() -> list[dict[str, Any]]:
     ]
 
 
-@tool(
-    name="task_add",
-    description=(
-        "Совместимость со старыми cron-задачами. Для новых задач используй work_task_create и work_task_preview. Примеры: «каждый день в 9:00» → '0 9 * * *', "
-        "«каждый час» → '0 * * * *'. Тип задачи: collect, digest, prune, analyze, learn, reflect."
-        " Источники задаются списком source_ids (связываются с задачей); пустой список = все активные. "
-        "Выборка задаётся задачей: tracked_users — авторы (platform:external_id), чьи записи анализируются "
-        "из источников задачи (пусто — материалы самих источников); keywords_list + keywords_match — фразы, "
-        "которые должны быть в записи. Типы контента (посты, комментарии…) "
-        "задаются сценарием, а не задачей. "
-        "Обязательные поля: name, cron, job_type; для collect/analyze ещё start_date (с какой даты собирать "
-        "контент, YYYY-MM-DD) — иначе первый запуск вытянет всё с первого поста; для анализа — scenario_id. "
-        "Без них вызов отклоняется со списком пропущенного: не создавай задачу, а спроси владельца. "
-        "Конкретные цели анализа (brands, competitors, hashtags, influencer_names) кладутся в payload "
-        "задачи, а не в сценарий: сценарий — это методика, задача — конкретика. Если сценарий требует "
-        "цель, а она не задана, результат вернёт warnings."
-    ),
-    confirm=True,
-    required_permission="scheduling.task.create",
-    parameters={
-        "type": "object",
-        "properties": {
-            "name": {"type": "string", "description": "Уникальное имя задачи"},
-            "cron": {
-                "type": "string",
-                "description": (
-                    "Расписание: cron-выражение из 5 полей (мин час день месяц день-недели) "
-                    "или @once — разовый запуск через минуту после создания"
-                ),
-            },
-            "deactivate_after_success": {
-                "type": "boolean",
-                "description": (
-                    "Пробный прогон: задача выключается после первого успешного выполнения. "
-                    "Спрашивай владельца при создании задачи; по умолчанию false — "
-                    "расписание работает и дальше"
-                ),
-            },
-            "job_type": {"type": "string", "enum": list(_get_job_types()), "description": "Что запускать"},
-            "source_ids": {
-                "type": "array",
-                "items": {"type": "integer"},
-                "description": "ID источников для задачи (связываются через m2m). Пусто = все активные",
-            },
-            "tracked_users": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Опционально: авторы platform:external_id, чьи записи анализируются "
-                "(фильтр по автору, не цель сбора)",
-            },
-            "keywords_list": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Опционально: фразы, которые должны быть в записи, чтобы её анализировали",
-            },
-            "keywords_match": {
-                "type": "string",
-                "enum": ["any", "all"],
-                "description": "any — любая из фраз, all — все (по умолчанию any)",
-            },
-            "scenario_id": {"type": "integer", "description": "Опционально: ID сценария агента"},
-            "period": {"type": "string", "description": "Период для digest: day | week (default day)"},
-            "start_date": {
-                "type": "string",
-                "description": "Обязательно для collect/analyze: с какой даты собирать контент (YYYY-MM-DD)",
-            },
-            "end_date": {"type": "string", "description": "Опционально: до какой даты собирать контент (YYYY-MM-DD)"},
-            "force_refresh": {
-                "type": "boolean",
-                "description": "Перетирать данные за период на каждом запуске (collect)",
-            },
-            "force_reanalyze": {
-                "type": "boolean",
-                "description": "Принудительно повторно анализировать уже обработанные записи (analyze)",
-            },
-            "brands": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Бренды для отслеживания (для сценария с brand_mentions)",
-            },
-            "competitors": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Конкуренты для анализа (для сценария с competitor)",
-            },
-            "hashtags": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Хэштеги для отслеживания (для сценария с hashtag_analysis)",
-            },
-            "influencer_names": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Авторы/инфлюенсеры для анализа (для сценария с influencer)",
-            },
-            "keywords_list": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Ключевые слова для поиска (для сценария с keywords)",
-            },
-            "topic_list": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Темы для анализа (для сценария с topics)",
-            },
-            "collection": {
-                "type": "object",
-                "description": (
-                    "Что и где собирать (принадлежит задаче, не сценарию): content_types (posts|comments), "
-                    "engagement_types (likes|reposts), limit, queries, city {name, mode}, "
-                    "discovery {people, communities, queries}, comments {max_per_post, total}, "
-                    "candidates {limit, confirm}, date_window {start, end}"
-                ),
-            },
-            "task_plan": {
-                "type": "object",
-                "description": (
-                    "Универсальный план соцзадачи: goal, platforms, source_scope/source_ids, collection, "
-                    "window (since с start, fixed с start/end или rolling с days), scenario_id и trigger (once либо schedule "
-                    "с cron/timezone). План задаёт источники, сценарий, сбор, окно и расписание."
-                ),
-            },
-        },
-        "required": ["name", "cron", "job_type"],
-    },
-)
 async def task_add(
     name: str,
     cron: str,
@@ -472,17 +346,6 @@ async def task_add(
     return result
 
 
-@tool(
-    name="task_remove",
-    description="Удалить задачу по имени.",
-    confirm=True,
-    required_permission="scheduling.task.delete",
-    parameters={
-        "type": "object",
-        "properties": {"name": {"type": "string", "description": "Имя задачи"}},
-        "required": ["name"],
-    },
-)
 async def task_remove(name: str) -> dict[str, Any]:
     from app.models import AgentTask
 
@@ -496,125 +359,6 @@ async def task_remove(name: str) -> dict[str, Any]:
     return {"status": "deleted" if deleted else "not_found", "name": name}
 
 
-@tool(
-    name="task_update",
-    description=(
-        "Изменить существующую задачу. Можно поменять: job_type (collect, digest, prune, analyze, learn, reflect), "
-        "cron-расписание, payload (tracked_users, keywords_list, brands, competitors и т.д.), "
-        "scenario_id, source_ids. clear_scenario=true явно отвязывает сценарий; source_ids заменяет весь список. "
-        "Передавайте только те поля, которые нужно изменить. "
-        "Неизменные поля остаются текущими. job_type можно сменить полностью."
-    ),
-    confirm=True,
-    required_permission="scheduling.task.update",
-    parameters={
-        "type": "object",
-        "properties": {
-            "name": {"type": "string", "description": "Имя задачи для изменения"},
-            "job_type": {
-                "type": "string",
-                "enum": list(_get_job_types()),
-                "description": "Новый тип задачи: collect, digest, prune, analyze, learn, reflect",
-            },
-            "cron": {
-                "type": "string",
-                "description": "Новое cron-выражение (5 полей) или @once",
-            },
-            "deactivate_after_success": {
-                "type": "boolean",
-                "description": "Пробный прогон: выключить задачу после первого успешного выполнения",
-            },
-            "source_ids": {
-                "type": "array",
-                "items": {"type": "integer"},
-                "description": "Новый точный список source IDs, заменяющий текущие связи; [] = все активные",
-            },
-            "tracked_users": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Новый список авторов platform:external_id (пусто = материалы источников)",
-            },
-            "keywords_list": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Новый список фраз отбора (пусто = без отбора по тексту)",
-            },
-            "keywords_match": {
-                "type": "string",
-                "enum": ["any", "all"],
-                "description": "any — любая из фраз, all — все",
-            },
-            "scenario_id": {
-                "type": "integer",
-                "description": "Новый ID сценария агента; не передавайте, чтобы сохранить текущий",
-            },
-            "clear_scenario": {
-                "type": "boolean",
-                "description": "true — отвязать сценарий; нельзя одновременно с scenario_id",
-            },
-            "period": {"type": "string", "description": "Период для digest: day | week"},
-            "start_date": {
-                "type": "string",
-                "description": "Новая start_date (YYYY-MM-DD) для collect/analyze",
-            },
-            "end_date": {"type": "string", "description": "Новая end_date (YYYY-MM-DD)"},
-            "force_refresh": {
-                "type": "boolean",
-                "description": "Новое значение force_refresh (collect)",
-            },
-            "force_reanalyze": {
-                "type": "boolean",
-                "description": "Новое значение force_reanalyze (analyze)",
-            },
-            "brands": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Новый список брендов",
-            },
-            "competitors": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Новый список конкурентов",
-            },
-            "hashtags": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Новый список хэштегов",
-            },
-            "influencer_names": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Новый список инфлюенсеров",
-            },
-            "keywords_list": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Новый список ключевых слов",
-            },
-            "topic_list": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Новый список тем",
-            },
-            "collection": {
-                "type": "object",
-                "description": (
-                    "Новый сбор задачи (content_types, engagement_types, limit, queries, city, discovery, "
-                    "comments, candidates, date_window). Не передавайте, чтобы сохранить текущий; {} убирает сбор"
-                ),
-            },
-            "task_plan": {
-                "type": "object",
-                "description": (
-                    "Полная замена универсального плана соцзадачи (goal, platforms, source_scope/source_ids, "
-                    "collection, window, scenario_id, trigger). При передаче omit legacy source_ids, "
-                    "scenario_id, cron, collection и даты. Без task_plan существующий план сохраняется."
-                ),
-            },
-        },
-        "required": ["name"],
-    },
-)
 async def task_update(
     name: str,
     job_type: str | None = None,
@@ -867,23 +611,6 @@ async def task_update(
         await session.close()
 
 
-@tool(
-    name="task_pause",
-    description="Поставить задачу на паузу или возобновить её.",
-    confirm=True,
-    required_permission="scheduling.task.update",
-    parameters={
-        "type": "object",
-        "properties": {
-            "name": {"type": "string", "description": "Имя задачи"},
-            "pause": {
-                "type": "boolean",
-                "description": "true = поставить на паузу (по умолчанию), false = возобновить",
-            },
-        },
-        "required": ["name"],
-    },
-)
 async def task_pause(name: str, pause: bool = True) -> dict[str, Any]:
     from app.models import AgentTask
 
@@ -899,19 +626,6 @@ async def task_pause(name: str, pause: bool = True) -> dict[str, Any]:
     return {"status": "paused" if pause else "resumed", "name": name}
 
 
-@tool(
-    name="task_execute_once",
-    description=(
-        "Запустить одну ограниченную социальную задачу сбора или сбора с анализом сразу через общий диспетчер. "
-        "При повторе того же запроса передай тот же request_id: результат запуска будет использован повторно. "
-        "Разные намерения пользователя получают разные request_id. Тип ограничен collect/analyze; "
-        "произвольные поля команды и payload запрещены."
-    ),
-    required_permission="scheduling.task.create",
-    parameters={
-        **TaskLaunchArguments.model_json_schema(),
-    },
-)
 async def task_execute_once(
     request_id: str | None = None,
     plan: dict[str, Any] | None = None,
@@ -959,7 +673,7 @@ async def task_execute_once(
     name="task_result",
     description=(
         "Показать состояние запуска и доступные результаты задачи. "
-        "После task_execute_once используй возвращённый task_id; queued ещё не означает готовый результат."
+        "Для старых запусков используй сохранённый task_id. Статус queued означает ожидание."
     ),
     required_permission="scheduling.task.view",
     parameters={

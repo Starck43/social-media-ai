@@ -63,9 +63,11 @@ def _discovery_collect_plan() -> dict:
 
 
 async def test_collect_discovery_launch_replays_and_projects_partial_results(launch_workspace, monkeypatch):
-    """Registered chat tools preview, launch, retrieve and follow up one discovery plan."""
-    from app.agent.tools import call_tool
+    """Legacy launch replay retains its receipts after retirement of the chat write tool."""
+    from app.agent.tools import call_tool, get_tool
+    from app.agent.toolset.tasks import task_execute_once
 
+    assert get_tool("task_execute_once") is None
     monkeypatch.setattr(
         "app.services.collection.entitlement_policy.preview_entitlements", AsyncMock(return_value={"allowed": True})
     )
@@ -77,15 +79,9 @@ async def test_collect_discovery_launch_replays_and_projects_partial_results(lau
         await configure_current_personal_account("20")
         before_sources = await Source.objects.count()
         preview = await call_tool("task_plan", {"plan": plan})
-        first = await call_tool(
-            "task_execute_once",
-            {"plan": plan, "request_id": "p8t39-collect-discovery-01", "job_type": "collect"},
-        )
+        first = await task_execute_once(plan=plan, request_id="p8t39-collect-discovery-01", job_type="collect")
         launch_workspace.task_ids.append(first["task_id"])
-        replay = await call_tool(
-            "task_execute_once",
-            {"plan": plan, "request_id": "p8t39-collect-discovery-01", "job_type": "collect"},
-        )
+        replay = await task_execute_once(plan=plan, request_id="p8t39-collect-discovery-01", job_type="collect")
 
     assert preview["status"] == "validated_preview" and preview["writes"] is False
     assert first["status"] == "queued"

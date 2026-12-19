@@ -30,14 +30,18 @@ from app.schemas.work_tasks import (
     EditorDraftSaved,
     LegacyTarget,
     PlanDraft,
+    PlanHistory,
     PlanPreview,
     PlanPublication,
+    PlanRestored,
+    PlanRollback,
     PublishedPlan,
     ReopenChoice,
     ReopenConfirmation,
     RunReceipt,
     RunReceiptPage,
     RunWindowPage,
+    ScenarioSync,
     ScheduleOutcome,
     ScheduleRequest,
     TaskPauseRequest,
@@ -204,6 +208,38 @@ async def save_editor_draft(request: EditorDraft, task_id: int = Path(gt=0)):
     """Store unfinished editor fields in the actor's task conversation."""
     await invoke(save_draft(task_id, request.expected_version, request.fields))
     return EditorDraftSaved(task_id=task_id, version=request.expected_version, saved=True)
+
+
+@router.get("/{task_id}/plan/revisions", response_model=PlanHistory)
+async def plan_revisions(task_id: int = Path(gt=0), limit: int = Query(20, ge=1, le=50)):
+    """Read revision summaries and scenario drift without plan bodies."""
+    revisions = await invoke(execution_plan_service.list_revisions(task_id, limit=limit))
+    drift = await invoke(execution_plan_service.get_task_scenario_drift(task_id))
+    return {"task_id": task_id, "revisions": revisions, "drift": drift}
+
+
+@router.post(
+    "/{task_id}/plan/sync-scenario",
+    response_model=ScenarioSync,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def sync_scenario(request: WorkTaskVersion, task_id: int = Path(gt=0)):
+    return await invoke(execution_plan_service.sync_task_scenario(task_id, expected_version=request.expected_version))
+
+
+@router.post(
+    "/{task_id}/plan/rollback",
+    response_model=PlanRestored,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def rollback_revision(request: PlanRollback, task_id: int = Path(gt=0)):
+    """Append a revision restoring the selected plan without rewriting history."""
+    return await invoke(
+        execution_plan_service.rollback_revision(
+            task_id, request.target_revision, expected_version=request.expected_version
+        )
+    )
 
 
 @router.get("/{task_id}/plan", response_model=TaskPlanOut)

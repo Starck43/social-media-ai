@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agent import runtime
+from app.agent import confirmation, runtime
 from app.agent.confirmation import make_pending_intent, pending_rejection
 from app.agent.identity import RuntimeIdentity
 from app.agent.tools import TOOL_REGISTRY, tool_specs
@@ -46,11 +46,19 @@ def _chat(chat_id="task:17:10"):
         ("work_task_run", {"task_id": 17, "request_key": "zero", "expected_revision": 0}),
     ],
 )
-def test_card_rejects_staging_and_previous_intents_but_main_keeps_compatibility(name, args):
+def test_card_rejects_staging_and_previous_intents_but_main_keeps_card_commands(name, args, monkeypatch):
     spec = TOOL_REGISTRY[name]
     main = _chat("10")
-    pending = make_pending_intent(ACTOR, main, spec, args, "call")
-    assert pending and pending_rejection(pending, ACTOR, main, spec) is None
+    with monkeypatch.context() as old:
+        old.setattr(confirmation, "task_command_refusal", lambda *_: None)
+        pending = make_pending_intent(ACTOR, main, spec, args, "call")
+    assert pending
+    if name.startswith("task_"):
+        assert make_pending_intent(ACTOR, main, spec, args, "call") is None
+        assert pending_rejection(pending, ACTOR, main, spec) == "task_context_changed"
+    else:
+        assert pending_rejection(pending, ACTOR, main, spec) is None
+        assert make_pending_intent(ACTOR, main, spec, args, "call")
     # Same session id, authority, contract and digest as a pending pre-upgrade action.
     assert pending_rejection(pending, ACTOR, _chat(), spec) == "task_context_changed"
     assert make_pending_intent(ACTOR, _chat(), spec, args, "call") is None
@@ -83,7 +91,13 @@ async def test_card_filters_the_model_and_refuses_the_unguarded_one_off_even_if_
     assert not TOOL_REGISTRY["task_execute_once"].confirm
     hidden = {"task_execute_once", "task_add", "task_update", "task_pause", "task_remove", "work_task_create"}
     assert hidden <= main.keys()
-    assert runtime._conversation_tools(_chat("10"), specs) == specs
+    legacy = hidden - {"work_task_create"}
+    visible = {s["function"]["name"] for s in runtime._conversation_tools(_chat("10"), specs)}
+    assert visible == main.keys() - legacy
+    assert {"work_task_create", "work_task_resolve_legacy", "work_task_delete_preview", "task_get"} <= visible
+    for name in legacy:
+        reply, stop = await runtime._dispatch_or_stage(_chat("10"), name, {}, "call", ACTOR)
+        assert stop and "карточк" in reply
     card = {s["function"]["name"]: s["function"] for s in runtime._conversation_tools(_chat(), specs)}
     assert not hidden.intersection(card)
     assert {"work_task_publish", "work_task_run", "work_task_schedule", "task_vk_connections"} <= card.keys()

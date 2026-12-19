@@ -92,3 +92,22 @@ async def test_card_filters_the_model_and_refuses_the_unguarded_one_off_even_if_
     for name in hidden:
         reply, stop = await runtime._dispatch_or_stage(_chat(), name, {}, "call", ACTOR)
         assert stop and "карточк" in reply
+
+
+def test_explicit_launch_does_not_require_a_payment_phrase_or_republication():
+    import inspect
+
+    from app.agent.prompts import TASK_SECTION
+    from app.web.chat import chat_send
+
+    task = " ".join(TASK_SECTION.split())
+    assert "Если владелец уже согласовал платный анализ" not in task
+    assert "не требуй слов «с оплатой»" in task
+    assert "не предупреждай отдельно о стоимости модели" in task
+    assert "не запускай повторно по вопросу о статусе" in task
+    assert "При отказе остановись" in task
+    web = inspect.getsource(chat_send)
+    assert "Если план уже опубликован и не меняется" in web
+    assert "work_task_run с expected_revision" in web
+    assert "не публикуй план повторно" in web
+    assert "не требуй слов «с оплатой»" in web

@@ -153,6 +153,42 @@ def _patch_vk_env(monkeypatch, client, *, own_sources=None, foreign_exists=None)
     return session
 
 
+@pytest.mark.parametrize(
+    ("submitted", "expected_id", "status"),
+    [("", None, 200), ("7", 7, 200), ("0", None, 422), ("-1", None, 422), ("bad", None, 422)],
+)
+def test_sandbox_form_auto_source_accepts_only_blank_or_positive_id(monkeypatch, submitted, expected_id, status):
+    client = _make_client(monkeypatch)
+    sources = AsyncMock(return_value=[])
+    discovery = AsyncMock(return_value={"entities": []})
+    monkeypatch.setattr(task_editor, "sandbox_sources", sources)
+    monkeypatch.setattr(task_editor, "editor_discovery", discovery)
+
+    reply = client.get(
+        "/web/tasks/discovery/sandbox",
+        params={
+            "run": "1",
+            "platform": "telegram",
+            "queries": "synthetic",
+            "kinds": "community",
+            "source_id": submitted,
+        },
+    )
+    actual = (
+        (reply.status_code, reply.json()["detail"][0]["loc"][:2])
+        if reply.status_code == 422
+        else (reply.status_code, None)
+    )
+    assert actual == (status, ["query", "source_id"] if status == 422 else None)
+    if status == 200:
+        sources.assert_awaited_once_with(source_id=expected_id, platform="telegram")
+        discovery.assert_awaited_once()
+        assert discovery.await_args.args[0] == expected_id
+    else:
+        sources.assert_not_awaited()
+        discovery.assert_not_awaited()
+
+
 def test_sandbox_requires_plannertask_and_source_view_and_sets_no_store(monkeypatch):
     denied_task = _make_client(monkeypatch, perms={"source"})
     assert denied_task.get("/web/tasks/discovery/sandbox").status_code == 403

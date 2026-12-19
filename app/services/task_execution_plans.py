@@ -831,6 +831,137 @@ def _binding_values(binding):
     }
 
 
+async def _parse_preview_plan_for_actor(session, identity, raw_json: str) -> tuple[ExecutionPlan, bool]:
+    """Expand VK, Telegram, or combined social_plan drafts into an explicit graph."""
+    from app.services.execution_plan_contracts import Binding, _check_plan_size, _unexpected_paths, map_social_plan
+    from app.services.task_plans import parse_task_plan, task_plan_block
+
+    _check_plan_size(raw_json)
+    try:
+        draft = json.loads(raw_json)
+    except (ValueError, TypeError, RecursionError):
+        raise ExecutionPlanError("invalid_execution_plan") from None
+
+    if not isinstance(draft, dict) or draft.keys() != {"social_plan"}:
+        return parse_preview_plan(raw_json)
+
+    raw = draft["social_plan"]
+    if not isinstance(raw, dict):
+        raise ExecutionPlanError("invalid_social_draft")
+    try:
+        social = parse_task_plan(raw)
+    except ValueError:
+        raise ExecutionPlanError("invalid_social_draft") from None
+
+    if social.platforms == ("vk",) and social.source_scope == "selected":
+        return parse_preview_plan(raw_json)
+
+    supported = {"vk", "telegram"}
+    if (
+        not social.platforms
+        or not set(social.platforms).issubset(supported)
+        or social.pipeline is not None
+        or not isinstance(raw.get("window"), dict)
+        or not isinstance(raw.get("trigger"), dict)
+        or (social.trigger.type == "schedule" and not social.trigger.timezone)
+        or _unexpected_paths(raw, task_plan_block(social))
+    ):
+        raise ExecutionPlanError("invalid_social_draft")
+
+    if "vk" in social.platforms and social.vk_access is None:
+        raise ExecutionPlanError("invalid_social_draft")
+
+    bindings_list: list[Binding] = []
+    if social.source_scope == "all":
+        resources = await _dynamic_sources(session, identity, social)
+        for index, resource in enumerate(resources, 1):
+            sel = resource.selection
+            if resource.capability_id == "vk.posts.read" and sel.vk_access is not None:
+                bindings_list.append(
+                    Binding(
+                        name=f"src_{index}",
+                        capability="vk.posts.read",
+                        resource_id=sel.resource_id,
+                        vk_access=sel.vk_access.to_dict(),
+                    )
+                )
+            elif resource.capability_id == "telegram.session.read" and sel.telegram_grant is not None:
+                bindings_list.append(
+                    Binding(
+                        name=f"src_{index}",
+                        capability="telegram.session.read",
+                        resource_id=sel.resource_id,
+                        telegram_grant=(sel.telegram_grant.grant_id, sel.telegram_grant.authorization_revision),
+                    )
+                )
+        raw_expanded = {**raw, "source_scope": "selected", "source_ids": [b.resource_id for b in bindings_list]}
+    else:
+        if not social.source_ids or len(social.source_ids) != len(raw.get("source_ids") or []):
+            raise ExecutionPlanError("invalid_social_draft")
+        rows = (
+            await session.execute(
+                select(Source, Platform.platform_type)
+                .join(Platform, Platform.id == Source.platform_id)
+                .where(
+                    Source.id.in_(social.source_ids),
+                    Source.tenant_id == identity[0],
+                    Source.is_active.is_(True),
+                    Platform.is_active.is_(True),
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        by_id = {source.id: (source, ptype) for source, ptype in rows}
+        for index, source_id in enumerate(social.source_ids, 1):
+            entry = by_id.get(source_id)
+            if entry is None:
+                raise ExecutionPlanError("resource_unavailable")
+            source, ptype = entry
+            from app.utils.enum_helpers import get_enum_value
+
+            pname = str(get_enum_value(ptype) or "").lower()
+            if pname not in social.platforms:
+                raise ExecutionPlanError("invalid_social_draft")
+            if pname == "vk":
+                if social.vk_access is None:
+                    raise ExecutionPlanError("invalid_social_draft")
+                bindings_list.append(
+                    Binding(
+                        name=f"src_{index}",
+                        capability="vk.posts.read",
+                        resource_id=source.id,
+                        vk_access=social.vk_access.to_dict(),
+                    )
+                )
+            elif pname == "telegram":
+                try:
+                    grant = source_grant_selection(source)
+                except (AuthorizationUnavailable, ValueError):
+                    raise ExecutionPlanError("telegram_grant_required") from None
+                bindings_list.append(
+                    Binding(
+                        name=f"src_{index}",
+                        capability="telegram.session.read",
+                        resource_id=source.id,
+                        telegram_grant=(grant.grant_id, grant.authorization_revision),
+                    )
+                )
+            else:
+                raise ExecutionPlanError("unsupported_capability")
+        raw_expanded = raw
+
+    if not bindings_list:
+        raise ExecutionPlanError("no_authorized_sources")
+
+    analyze = social.scenario_id is not None
+    plan = map_social_plan(
+        {"task_plan": raw_expanded, "collect_before_analyze": analyze},
+        job_type="analyze" if analyze else "collect",
+        bindings=tuple(bindings_list),
+    )
+    return parse_execution_plan(plan.model_dump_json()), True
+
+
 class ExecutionPlanService:
     @staticmethod
     async def _revision(session, task, revision=None):
@@ -853,7 +984,7 @@ class ExecutionPlanService:
             and await task_service._can_edit(session, task, identity)
         ):
             raise PermissionError("task_update_denied")
-        plan, expanded = parse_preview_plan(raw_json)
+        plan, expanded = await _parse_preview_plan_for_actor(session, identity, raw_json)
         validate_authored_parameters(plan)
         rows = await _active_scenarios(session, identity, plan, validate_types=True)
         await _validate_resources(session, identity, plan)

@@ -84,20 +84,22 @@ def _compact(source: Any, platform_key: str | None = None) -> dict[str, Any]:
 @tool(
     name="sources_search",
     description=(
-        "Найти сообщества или людей на платформе по строке запроса (как поиск на сайте). "
+        "Найти каналы, сообщества или людей в ВКонтакте или Telegram по строке запроса. "
         "Возвращает кандидатов с external_id, который можно передать в source_add."
     ),
     parameters={
         "type": "object",
         "properties": {
-            "platform": {"type": "string", "description": "vk (поиск людей/сообществ сейчас только ВКонтакте)"},
-            "query": {"type": "string", "description": "Поисковая строка, например «дизайн интерьера Киров»"},
+            "platform": {"type": "string", "description": "vk или telegram"},
+            "query": {"type": "string", "description": "Поисковая строка, например «дизайн интерьера» или @channel"},
             "kind": {
                 "type": "string",
-                "enum": ["group", "page", "event", "user"],
-                "description": "group/page/event — сообщества, user — люди (по умолчанию group)",
+                "enum": ["group", "channel", "page", "event", "user", "all"],
+                "description": (
+                    "group/channel/page/event — каналы и сообщества, " "user — люди, all — всё (по умолчанию group)"
+                ),
             },
-            "city": {"type": "string", "description": "Город для сужения (например, Киров)"},
+            "city": {"type": "string", "description": "Город для сужения в VK (в Telegram не применяется)"},
             "limit": {"type": "integer", "description": "Максимум кандидатов (по умолчанию 10, максимум 50)"},
         },
         "required": ["platform", "query"],
@@ -107,31 +109,80 @@ def _compact(source: Any, platform_key: str | None = None) -> dict[str, Any]:
 async def sources_search(
     platform: str, query: str, kind: str = "group", city: str | None = None, limit: int = 10
 ) -> dict:
-    """Platform search that feeds `source_add` instead of guessing a wall id.
-
-    VK `groups.search`/`users.search` need a user token, which is why the
-    result can be an actionable authorization error rather than an empty list.
-    """
+    """Platform search (VK & Telegram) that feeds `source_add` instead of guessing an id."""
     from types import SimpleNamespace
 
+    from app.core.permissions import get_current_user
     from app.core.tenant_context import current_tenant_id
     from app.models import Platform
+    from app.services.social.connector_authorizations import AuthorizationUnavailable
     from app.services.social.credentials import AuthorizationRequired
     from app.services.social.factory import get_social_client
     from app.services.social.owner import resolve_source_owner
 
     if not isinstance(query, str) or not query.strip() or len(query.strip()) > 200:
         return {"error": "Укажите поисковую фразу длиной от 1 до 200 символов", "code": "query_invalid"}
-    if kind not in {"group", "page", "event", "user"}:
-        return {"error": "Тип поиска должен быть group, page, event или user", "code": "kind_invalid"}
+    if kind not in {"group", "channel", "page", "event", "user", "all"}:
+        return {"error": "Тип поиска должен быть group, channel, page, event, user или all", "code": "kind_invalid"}
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         return {"error": "Лимит кандидатов должен быть от 1 до 50", "code": "limit_invalid"}
     query = query.strip()
     platform_key = _PLATFORM_ALIASES.get(platform.strip().lower())
     if platform_key is None:
         return {"error": f"Unknown platform: {platform}. Available: vk, telegram, max"}
+    if platform_key == "telegram":
+        plat = await Platform.objects.filter(platform_type="telegram").first()
+        if plat is None:
+            return {"error": "Платформа Telegram не настроена в этом окружении"}
+        tenant_id = current_tenant_id()
+        actor_id = getattr(get_current_user(), "id", None)
+        client = get_social_client(plat)
+        warnings: list[str] = []
+        if city and str(city).strip():
+            warnings.append("Поиск по городу в Telegram не поддерживается — показаны глобальные совпадения.")
+        try:
+            if kind == "user":
+                items = await client.search_users(query, count=limit, tenant_id=tenant_id, actor_id=actor_id)
+            elif kind == "all":
+                tg_kind = "all"
+                items = await client.search_groups(
+                    query, count=limit, kind=tg_kind, tenant_id=tenant_id, actor_id=actor_id
+                )
+            else:
+                tg_kind = "channel" if kind == "channel" else "community"
+                items = await client.search_groups(
+                    query, count=limit, kind=tg_kind, tenant_id=tenant_id, actor_id=actor_id
+                )
+        except (AuthorizationRequired, AuthorizationUnavailable) as error:
+            return {
+                "error": str(error) or "Нет активного подключения Telegram в пространстве",
+                "hint": getattr(error, "hint", None)
+                or "Подключите Telegram в разделе «Настройки → Telegram в пространстве».",
+                "needs_action": "connect_telegram",
+                "settings_url": "/web/settings/telegram-accounts/workspace",
+                "code": "authorization_required",
+            }
+        except Exception as error:
+            from app.services.social.rate_limit import SourceRateLimited
+
+            if isinstance(error, SourceRateLimited):
+                return {
+                    "error": "Telegram ограничил частоту запросов; повторите поиск позже.",
+                    "code": "rate_limited",
+                }
+            raise
+        result_payload: dict[str, Any] = {
+            "platform": "telegram",
+            "query": query,
+            "kind": kind,
+            "count": len(items),
+            "candidates": items[:limit],
+        }
+        if warnings:
+            result_payload["warnings"] = warnings
+        return result_payload
     if platform_key != "vk":
-        return {"error": "Поиск источников сейчас поддержан только для ВКонтакте"}
+        return {"error": "Поиск источников поддержан для ВКонтакте и Telegram"}
 
     plat = await Platform.objects.filter(platform_type="vk").first()
     if plat is None:
@@ -251,6 +302,7 @@ async def sources_search(
                 "enum": ["auto", "api", "user"],
                 "description": "Способ доступа платформы; auto сохраняет существующее поведение",
             },
+            "telegram_grant_id": {"type": "integer", "description": "ID собственного подключения Telegram"},
             "token_owner": {
                 "type": "integer",
                 "description": "ID активного участника текущего workspace, чей личный токен разрешено использовать",
@@ -268,6 +320,7 @@ async def source_add(
     owner_ids: list[int] | None = None,
     mode: str = "auto",
     token_owner: int | None = None,
+    telegram_grant_id: int | None = None,
 ) -> dict:
     from app.core.permissions import get_current_user
     from app.models import Platform
@@ -296,6 +349,13 @@ async def source_add(
     if mode not in {"auto", "api", "user"}:
         return {"error": "Способ доступа должен быть auto, api или user", "code": "mode_invalid"}
     params: dict[str, Any] = {"mode": mode} if mode != "auto" else {}
+    if platform_key == "telegram":
+        if token_owner is not None and token_owner != actor_id:
+            return {"error": "Требуется собственное подключение Telegram", "code": "telegram_grant_required"}
+        if telegram_grant_id is not None and (
+            type(telegram_grant_id) is not int or telegram_grant_id <= 0 or mode == "api"
+        ):
+            return {"error": "Некорректное подключение Telegram", "code": "telegram_grant_required"}
     if token_owner is not None:
         if isinstance(token_owner, bool) or not isinstance(token_owner, int) or token_owner <= 0:
             return {
@@ -326,16 +386,57 @@ async def source_add(
     elif owner_ids is not None:
         return {"error": "owner_ids допустимы только для поискового источника", "code": "owner_ids_invalid"}
 
-    existing = await SourceManager().get_source_by_platform(plat.id, external_id.strip())
+    clean_external_id = external_id.strip()
+    if platform_key == "telegram":
+        low_ext = clean_external_id.casefold()
+        for prefix in ("https://t.me/", "http://t.me/", "t.me/"):
+            if low_ext.startswith(prefix):
+                clean_external_id = clean_external_id[len(prefix) :].split("?", 1)[0].split("#", 1)[0].strip("/")
+                break
+        clean_external_id = clean_external_id.lstrip("@")
+        if mode != "api" and "telegram_authorization" not in params:
+            from app.core.tenant_context import current_tenant_id
+            from app.services.social.telegram_grant_access import select_owned_connection
+            from app.services.social.telegram_runtime import telegram_connection_catalog
+
+            tid = current_tenant_id()
+            if type(tid) is not int or tid <= 0 or actor_id is None or token_owner not in (None, actor_id):
+                return {"error": "Требуется собственное подключение Telegram", "code": "telegram_grant_required"}
+            tg_catalog = await telegram_connection_catalog(tenant_id=tid, actor_id=actor_id)
+            chosen = select_owned_connection(tg_catalog["connections"], actor_id, grant_id=telegram_grant_id)
+            if chosen is None:
+                return {
+                    "error": "Выберите собственное активное подключение Telegram",
+                    "code": "telegram_grant_required",
+                }
+            params.update(
+                mode="user",
+                token_owner=actor_id,
+                telegram_authorization={
+                    "grant_id": chosen["grant_id"],
+                    "authorization_revision": chosen["authorization_revision"],
+                },
+            )
+
+    existing = await SourceManager().get_source_by_platform(plat.id, clean_external_id)
     if existing is not None:
+        if platform_key == "telegram" and mode != "api":
+            old = existing.params or {}
+            if (
+                existing.owner_user_id != actor_id
+                or old.get("token_owner", actor_id) != actor_id
+                or old.get("telegram_authorization") != params["telegram_authorization"]
+                or not existing.is_active
+            ):
+                return {"error": "Источник недоступен", "code": "resource_unavailable"}
         # Re-adding is not an error: the caller asked for an outcome ("this
         # source is in the workspace"), and a duplicate is that outcome.
         return {"status": "exists", **_compact(existing, platform_key)}
     source = await SourceManager().create_source(
         platform_id=plat.id,
         source_type=st,
-        external_id=external_id.strip(),
-        name=name or external_id.strip(),
+        external_id=clean_external_id,
+        name=name or clean_external_id,
         params=params or None,
         # An agent-created source belongs to the member on whose behalf the
         # tool ran, not to the workspace owner.

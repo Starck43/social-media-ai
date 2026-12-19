@@ -199,6 +199,163 @@ class TelegramClient(BaseClient):
             item["attachments"] = attachments
         return item
 
+    def _normalize_comment(self, message: Any, source: Source, parent_post: dict[str, Any]) -> Optional[dict]:
+        """Normalize a Telegram discussion reply into the shared comment contract."""
+        item = self._normalize_message(message, source)
+        if item is None:
+            return None
+        parent_ext = str(parent_post.get("external_id") or f"{source.external_id}_{parent_post.get('id')}")
+        parent_id = str(parent_post.get("id") or "")
+        item["content_type"] = "comment"
+        item["message_type"] = "comment"
+        item["parent_id"] = parent_id
+        if "source_external_id" in parent_post:
+            item["source_external_id"] = parent_post["source_external_id"]
+        item["parent_external_id"] = parent_ext
+        item["external_id"] = f"{parent_ext}_comment_{message.id}"
+        return item
+
+    @staticmethod
+    def _resolve_actor_scope(
+        *,
+        tenant_id: int | None = None,
+        actor_id: int | None = None,
+    ) -> tuple[int, int]:
+        from app.services.social.credentials import AuthorizationRequired
+
+        tid, uid = tenant_id, actor_id
+        if not (type(tid) is int and tid > 0 and type(uid) is int and uid > 0):
+            raise AuthorizationRequired(
+                "Для поиска в Telegram требуется активная рабочая сессия",
+                platform="telegram",
+                hint="Подключите Telegram в разделе «Настройки → Telegram в пространстве».",
+            )
+        return tid, uid
+
+    async def search_groups(
+        self,
+        query: str,
+        *,
+        count: int = 30,
+        kind: str = "community",
+        tenant_id: int | None = None,
+        actor_id: int | None = None,
+        grant_id: int | None = None,
+        authorization_revision: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search Telegram channels and groups via the actor's fenced workspace grant."""
+        from app.services.social.telegram_runtime import telegram_actor_search_entities
+
+        tid, uid = self._resolve_actor_scope(tenant_id=tenant_id, actor_id=actor_id)
+        return await telegram_actor_search_entities(
+            tenant_id=tid,
+            actor_id=uid,
+            query=query,
+            kind=kind,
+            limit=count,
+            grant_id=grant_id,
+            authorization_revision=authorization_revision,
+        )
+
+    async def search_users(
+        self,
+        query: str,
+        *,
+        count: int = 30,
+        tenant_id: int | None = None,
+        actor_id: int | None = None,
+        grant_id: int | None = None,
+        authorization_revision: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search Telegram users via the actor's fenced workspace grant."""
+        from app.services.social.telegram_runtime import telegram_actor_search_entities
+
+        tid, uid = self._resolve_actor_scope(tenant_id=tenant_id, actor_id=actor_id)
+        return await telegram_actor_search_entities(
+            tenant_id=tid,
+            actor_id=uid,
+            query=query,
+            kind="user",
+            limit=count,
+            grant_id=grant_id,
+            authorization_revision=authorization_revision,
+        )
+
+    async def search_posts(
+        self,
+        query: str,
+        *,
+        since: Any = None,
+        until: Any = None,
+        count: int = 50,
+        owner_ids: list[str] | tuple[str, ...] | None = None,
+        tenant_id: int | None = None,
+        actor_id: int | None = None,
+        grant_id: int | None = None,
+        authorization_revision: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search Telegram messages via the actor's fenced workspace grant."""
+        from app.services.social.telegram_runtime import telegram_actor_search_posts
+
+        tid, uid = self._resolve_actor_scope(tenant_id=tenant_id, actor_id=actor_id)
+        return await telegram_actor_search_posts(
+            tenant_id=tid,
+            actor_id=uid,
+            query=query,
+            since=since,
+            until=until,
+            limit=count,
+            owner_ids=owner_ids,
+            grant_id=grant_id,
+            authorization_revision=authorization_revision,
+        )
+
+    async def fetch_comments(
+        self,
+        chat_ref: str,
+        post_id: int,
+        *,
+        count: int = 50,
+        tenant_id: int | None = None,
+        actor_id: int | None = None,
+        grant_id: int | None = None,
+        authorization_revision: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch discussion replies for a Telegram post."""
+        from app.services.social.telegram_runtime import telegram_actor_fetch_comments
+
+        tid, uid = self._resolve_actor_scope(tenant_id=tenant_id, actor_id=actor_id)
+        return await telegram_actor_fetch_comments(
+            tenant_id=tid,
+            actor_id=uid,
+            chat_ref=chat_ref,
+            post_id=post_id,
+            limit=count,
+            grant_id=grant_id,
+            authorization_revision=authorization_revision,
+        )
+
+    async def fetch_profiles(
+        self,
+        ids: list[str] | tuple[str, ...],
+        *,
+        tenant_id: int | None = None,
+        actor_id: int | None = None,
+        grant_id: int | None = None,
+        authorization_revision: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Resolve public profile metadata for Telegram users/channels."""
+        from app.services.social.telegram_runtime import telegram_actor_fetch_profiles
+
+        tid, uid = self._resolve_actor_scope(tenant_id=tenant_id, actor_id=actor_id)
+        return await telegram_actor_fetch_profiles(
+            tenant_id=tid,
+            actor_id=uid,
+            ids=ids,
+            grant_id=grant_id,
+            authorization_revision=authorization_revision,
+        )
+
     def _extract_items_from_response(self, response: dict) -> list:
         if not response:
             return []

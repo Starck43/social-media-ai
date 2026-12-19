@@ -34,8 +34,17 @@ async def connector_data(monkeypatch):
             )
             for i in range(2)
         ]
-        tenants = [Tenant(name=f"P12-T14 synthetic reuse {i}", slug=f"p12t14reuse-{suffix}-{i}") for i in range(2)]
-        session.add_all(users + tenants)
+        session.add_all(users)
+        await session.flush()
+        tenants = [
+            Tenant(
+                name=f"P12-T14 synthetic reuse {i}",
+                slug=f"p12t14reuse-{suffix}-{i}",
+                plan_holder_user_id=holder.id,
+            )
+            for i, holder in enumerate(users)
+        ]
+        session.add_all(tenants)
         await session.flush()
         session.add_all(
             TenantUser(

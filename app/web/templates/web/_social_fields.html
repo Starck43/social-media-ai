@@ -38,7 +38,7 @@
         {% set anchor = src.get('query_anchor') or src.get('source_type') == 'search' %}
         <label class="task-editor-choice task-editor-source-item" data-source-platform="{{ src.platform }}" data-query-anchor="{{ 'yes' if anchor else 'no' }}" {% if inactive %}hidden{% endif %}>
             <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in chosen %}checked{% endif %} {% if inactive %}disabled{% endif %}>{{ choice_check() }}
-            <span class="task-editor-source-name">{{ 'Сохранённый поиск VK' if anchor else src.name }}</span>
+            <span class="task-editor-source-name">{{ ('Сохранённый поиск Telegram' if src.platform == 'telegram' else 'Сохранённый поиск VK') if anchor else src.name }}</span>
             {{ brand_icon(src.platform, catalog.get(src.platform, src.platform)) }}
             {% if src.get('source_type_label') and not anchor %}
             <span class="task-editor-source-badge">{{ src.source_type_label }}</span>
@@ -78,9 +78,10 @@
         {{ popover_select('queries_match', 'social-match', [('any','Любая из фраз',''), ('all','Все фразы','')], values.get('queries_match', plan.get('queries_match', 'any')), allow_empty=false, label='Совпадение фраз') }}
     </div>
     <p class="task-editor-meta" data-scope-hint aria-live="polite">Фразы отбирают публикации выбранных источников. Без фраз собираются все доступные публикации.</p>
-    {% if 'vk' in catalog %}
-    <div data-vk-expand>
-        {{ switch_toggle('search_everywhere', 'Также искать за пределами выбранных страниц VK', checked=wide, attrs={'value':'yes'}) }}
+    {% if 'vk' in catalog or 'telegram' in catalog %}
+    <div data-vk-expand data-social-expand>
+        {% set expand_label = 'Также искать за пределами выбранных каналов и групп Telegram' if selected == ['telegram'] else ('Также искать за пределами выбранных источников' if ('vk' in selected and 'telegram' in selected) else 'Также искать за пределами выбранных страниц VK') %}
+        {{ switch_toggle('search_everywhere', expand_label, checked=wide, attrs={'value':'yes'}) }}
     </div>
     {% if wide %}
     <div data-saved-kinds>

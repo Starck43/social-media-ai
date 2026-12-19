@@ -46,6 +46,7 @@ class CollectionContext:
     intent: CollectionIntent
     capabilities: ProviderCapabilities
     warnings: tuple[str, ...] = ()
+    telegram_scope: tuple[int, int, int, int] | None = None
 
     @property
     def includes_comments(self) -> bool:
@@ -79,6 +80,11 @@ class CollectionContext:
     def adapter(self, client: Any) -> Any:
         """Build the provider adapter for this context, if one is supported."""
         provider = _PROVIDERS.get(self.platform)
+        if self.platform == "telegram" and self.telegram_scope:
+            tid, uid, grant_id, revision = self.telegram_scope
+            return TelegramCollectionAdapter(
+                client, tenant_id=tid, actor_id=uid, grant_id=grant_id, authorization_revision=revision
+            )
         return provider[1](client) if provider is not None else None
 
 
@@ -87,6 +93,7 @@ def build_collection_context(
     *,
     platform: str,
     source_id: int | None = None,
+    telegram_scope: tuple[int, int, int, int] | None = None,
 ) -> CollectionContext:
     """Parse the task payload and attach capabilities for one source.
 
@@ -100,6 +107,7 @@ def build_collection_context(
     capabilities = provider[0] if provider is not None else ProviderCapabilities()
     return CollectionContext(
         platform=name,
+        telegram_scope=telegram_scope,
         source_id=source_id,
         intent=intent,
         capabilities=capabilities,

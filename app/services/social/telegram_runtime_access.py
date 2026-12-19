@@ -58,7 +58,13 @@ def _payload_digest(payload, source_id):
 
 def _check_context(selection, claim, actor_id=None):
     _validate_selection_context(selection)
-    if type(claim) is not JobClaim or claim.tenant_id != selection.tenant_id or claim.job_type != "collect":
+    if (
+        type(claim) is not JobClaim
+        or claim.tenant_id != selection.tenant_id
+        or claim.job_type not in ("collect", "task.execute")
+    ):
+        raise AuthorizationUnavailable()
+    if actor_id is not None and actor_id != selection.owner_user_id:
         raise AuthorizationUnavailable()
     ambient = get_current_user()
     if ambient is not None and actor_id is not None and getattr(ambient, "id", None) != actor_id:

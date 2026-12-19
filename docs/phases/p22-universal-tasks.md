@@ -162,3 +162,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 116. [P22-T116](../audit/p22/p22-t116.md) — DONE 2026-12-16. Chat status and uniform icon actions at `fb5f5150`.
 117. [P22-T117](../audit/p22/p22-t117.md) — DONE 2026-12-16. Personal notifications, category preferences and scoped acknowledgement at `e6c8b6b6`, integrated `fe4c5adb`.
 118. [P22-T118](../audit/p22/p22-t118.md) — DONE 2026-12-16. Preference constraint compatibility at `9b84731f`, merged `b8a90517`. Local public and test_schema verified at 0183.
+119. [P22-T119](../tasks/p22-t119.md) — Actor-owned Telegram discovery and monitoring; recover Draft #714.

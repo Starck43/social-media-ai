@@ -40,8 +40,20 @@ class TelegramCollectionAdapter(CollectionProvider):
     platform = "telegram"
     capabilities = TELEGRAM_CAPABILITIES
 
-    def __init__(self, client: TelegramClient) -> None:
+    def __init__(
+        self, client: TelegramClient, *, tenant_id=None, actor_id=None, grant_id=None, authorization_revision=None
+    ) -> None:
         self.client = client
+        self._scope = dict(
+            tenant_id=tenant_id, actor_id=actor_id, grant_id=grant_id, authorization_revision=authorization_revision
+        )
+
+    def _read_scope(self):
+        from app.services.social.connector_authorizations import AuthorizationUnavailable
+
+        if any(type(v) is not int or v <= 0 for v in self._scope.values()):
+            raise AuthorizationUnavailable()
+        return self._scope
 
     async def resolve_city(self, name: str) -> CityRef | None:
         return None
@@ -57,7 +69,7 @@ class TelegramCollectionAdapter(CollectionProvider):
         if not callable(search):
             return Page.unsupported("telegram_people_search_unsupported")
         cap = max(1, int(limit))
-        rows = await search(query, count=cap)
+        rows = await search(query, count=cap, **self._read_scope())
         candidates = tuple(self._candidate(row, kind="person") for row in rows[:cap] if isinstance(row, dict))
         return Page(items=candidates, next_cursor=None, limit_reached=len(rows) >= cap)
 
@@ -72,7 +84,7 @@ class TelegramCollectionAdapter(CollectionProvider):
         if not callable(search):
             return Page.unsupported("telegram_community_search_unsupported")
         cap = max(1, int(limit))
-        rows = await search(query, count=cap)
+        rows = await search(query, count=cap, **self._read_scope())
         candidates = tuple(self._candidate(row, kind="community") for row in rows[:cap] if isinstance(row, dict))
         return Page(items=candidates, next_cursor=None, limit_reached=len(rows) >= cap)
 
@@ -90,7 +102,12 @@ class TelegramCollectionAdapter(CollectionProvider):
             return Page.unsupported("telegram_post_search_unsupported")
         cap = max(1, int(limit))
         rows = await search(
-            query, since=since, until=until, count=cap, owner_ids=list(owner_ids) if owner_ids else None
+            query,
+            since=since,
+            until=until,
+            count=cap,
+            owner_ids=list(owner_ids) if owner_ids else None,
+            **self._read_scope(),
         )
         items = tuple(self._item(row) for row in rows[:cap] if isinstance(row, dict))
         return Page(items=items, next_cursor=None, limit_reached=len(rows) >= cap)
@@ -129,7 +146,7 @@ class TelegramCollectionAdapter(CollectionProvider):
         if not chat_ref or raw_id is None or not str(raw_id).isdigit():
             return Page(items=(), next_cursor=None, limit_reached=False)
         cap = max(1, int(limit))
-        rows = await fetcher(chat_ref, int(raw_id), count=cap)
+        rows = await fetcher(chat_ref, int(raw_id), count=cap, **self._read_scope())
         items = tuple(
             {**row, "platform": row.get("platform") or "telegram", "content_type": "comment"}
             for row in rows[:cap]
@@ -157,7 +174,7 @@ class TelegramCollectionAdapter(CollectionProvider):
         fetcher = getattr(self.client, "fetch_profiles", None)
         if not callable(fetcher):
             return []
-        rows = await fetcher(list(ids))
+        rows = await fetcher(list(ids), **self._read_scope())
         profiles: list[Profile] = []
         for row in rows:
             if not isinstance(row, dict):

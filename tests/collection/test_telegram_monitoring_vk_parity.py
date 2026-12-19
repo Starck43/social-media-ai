@@ -127,7 +127,7 @@ async def test_telegram_adapter_capabilities_and_live_methods():
             return_value=[{"external_id": "-100123456", "name": "Дизайн Киров", "screen_name": "design_kirov"}]
         ),
     )
-    adapter = TelegramCollectionAdapter(fake_client)
+    adapter = TelegramCollectionAdapter(fake_client, tenant_id=1, actor_id=2, grant_id=3, authorization_revision=4)
     comm_page = await adapter.search_communities("дизайн", None, 10, None)
     people_page = await adapter.search_people("иван", None, 10, None)
     posts_page = await adapter.search_posts("новость", None, None, 10, None)
@@ -265,7 +265,9 @@ async def test_collect_telegram_discovery_preserves_grant_and_emits_lanes(monkey
 
     result = await collect_telegram_discovery(fake_session, context, step, {}, (resource,), read=fake_read)
     assert result is not None
-    assert result.count == 3
+    assert result.count == 2
+    assert "9001" not in read_calls
+    assert any(row.get("content") == "profile_metadata_only" for row in result.coverage)
     lanes = {entry["lane"] for entry in result.coverage if "lane" in entry}
     assert {"telegram_person_search", "telegram_community_search", "telegram_post_search"}.issubset(lanes)
 

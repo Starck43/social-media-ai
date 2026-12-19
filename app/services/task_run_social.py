@@ -72,7 +72,15 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             if window is not None:
                 start, end = date_window(window, context.effective_at)
                 payload["collection"]["date_window"] = {"start": start.isoformat(), "end": end.isoformat()}
-            collection = build_collection_context(payload, platform=platform_name(source), source_id=source.id)
+            tg = selection.telegram_grant
+            collection = build_collection_context(
+                payload,
+                platform=platform_name(source),
+                source_id=source.id,
+                telegram_scope=(
+                    (context.tenant_id, context.principal_id, tg.grant_id, tg.authorization_revision) if tg else None
+                ),
+            )
             if collection.intent.discovery.queries and selection_scope is None and collection.intent.queries:
                 selection_scope = SelectionScope(
                     keywords=collection.intent.queries, match=collection.intent.queries_match

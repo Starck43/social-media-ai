@@ -96,8 +96,7 @@ def _compact(source: Any, platform_key: str | None = None) -> dict[str, Any]:
                 "type": "string",
                 "enum": ["group", "channel", "page", "event", "user", "all"],
                 "description": (
-                    "group/channel/page/event — каналы и сообщества, "
-                    "user — люди, all — всё (по умолчанию group)"
+                    "group/channel/page/event — каналы и сообщества, " "user — люди, all — всё (по умолчанию group)"
                 ),
             },
             "city": {"type": "string", "description": "Город для сужения в VK (в Telegram не применяется)"},
@@ -303,6 +302,7 @@ async def sources_search(
                 "enum": ["auto", "api", "user"],
                 "description": "Способ доступа платформы; auto сохраняет существующее поведение",
             },
+            "telegram_grant_id": {"type": "integer", "description": "ID собственного подключения Telegram"},
             "token_owner": {
                 "type": "integer",
                 "description": "ID активного участника текущего workspace, чей личный токен разрешено использовать",
@@ -320,6 +320,7 @@ async def source_add(
     owner_ids: list[int] | None = None,
     mode: str = "auto",
     token_owner: int | None = None,
+    telegram_grant_id: int | None = None,
 ) -> dict:
     from app.core.permissions import get_current_user
     from app.models import Platform
@@ -348,6 +349,13 @@ async def source_add(
     if mode not in {"auto", "api", "user"}:
         return {"error": "Способ доступа должен быть auto, api или user", "code": "mode_invalid"}
     params: dict[str, Any] = {"mode": mode} if mode != "auto" else {}
+    if platform_key == "telegram":
+        if token_owner is not None and token_owner != actor_id:
+            return {"error": "Требуется собственное подключение Telegram", "code": "telegram_grant_required"}
+        if telegram_grant_id is not None and (
+            type(telegram_grant_id) is not int or telegram_grant_id <= 0 or mode == "api"
+        ):
+            return {"error": "Некорректное подключение Telegram", "code": "telegram_grant_required"}
     if token_owner is not None:
         if isinstance(token_owner, bool) or not isinstance(token_owner, int) or token_owner <= 0:
             return {
@@ -388,23 +396,39 @@ async def source_add(
         clean_external_id = clean_external_id.lstrip("@")
         if mode != "api" and "telegram_authorization" not in params:
             from app.core.tenant_context import current_tenant_id
+            from app.services.social.telegram_grant_access import select_owned_connection
             from app.services.social.telegram_runtime import telegram_connection_catalog
 
             tid = current_tenant_id()
-            if isinstance(tid, int) and tid > 0 and isinstance(actor_id, int) and actor_id > 0:
-                tg_catalog = await telegram_connection_catalog(tenant_id=tid, actor_id=actor_id)
-                conns = tg_catalog.get("connections") or []
-                if conns:
-                    chosen = conns[0]
-                    params["mode"] = "user"
-                    params["token_owner"] = chosen["owner_user_id"]
-                    params["telegram_authorization"] = {
-                        "grant_id": chosen["grant_id"],
-                        "authorization_revision": chosen["authorization_revision"],
-                    }
+            if type(tid) is not int or tid <= 0 or actor_id is None or token_owner not in (None, actor_id):
+                return {"error": "Требуется собственное подключение Telegram", "code": "telegram_grant_required"}
+            tg_catalog = await telegram_connection_catalog(tenant_id=tid, actor_id=actor_id)
+            chosen = select_owned_connection(tg_catalog["connections"], actor_id, grant_id=telegram_grant_id)
+            if chosen is None:
+                return {
+                    "error": "Выберите собственное активное подключение Telegram",
+                    "code": "telegram_grant_required",
+                }
+            params.update(
+                mode="user",
+                token_owner=actor_id,
+                telegram_authorization={
+                    "grant_id": chosen["grant_id"],
+                    "authorization_revision": chosen["authorization_revision"],
+                },
+            )
 
     existing = await SourceManager().get_source_by_platform(plat.id, clean_external_id)
     if existing is not None:
+        if platform_key == "telegram" and mode != "api":
+            old = existing.params or {}
+            if (
+                existing.owner_user_id != actor_id
+                or old.get("token_owner", actor_id) != actor_id
+                or old.get("telegram_authorization") != params["telegram_authorization"]
+                or not existing.is_active
+            ):
+                return {"error": "Источник недоступен", "code": "resource_unavailable"}
         # Re-adding is not an error: the caller asked for an outcome ("this
         # source is in the workspace"), and a duplicate is that outcome.
         return {"status": "exists", **_compact(existing, platform_key)}

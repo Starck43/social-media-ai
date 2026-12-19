@@ -66,7 +66,9 @@ async def collect_personal_telegram(
 
     params = source.params or {}
     search_query = str(params.get("query") or "").strip() or None
-    target_external_id = str(params.get("_derived_external_id") or "").strip() or None
+    target_external_id = (str(params.get("_derived_external_id") or "").strip() or None) if derived_feed else None
+    source_type = getattr(source.source_type, "db_value", getattr(source.source_type, "value", source.source_type))
+    global_search = str(source_type).lower() == "search"
 
     claimed = set()
     duplicates = 0
@@ -129,7 +131,7 @@ async def collect_personal_telegram(
                 collection_selection=result,
                 limit_count=limit,
                 limit_reached=len(content) >= limit,
-                derived_feed=derived_feed,
+                derived_feed=derived_feed or global_search,
             )
         hashes = [] if dry_run else [item_hash(item) for item in content]
         selected_hashes = [] if dry_run else [item_hash(item) for item in analysis_content]

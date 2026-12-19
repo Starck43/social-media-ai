@@ -290,11 +290,15 @@ async def _search_kind(
     count: int,
     platform_key: str = "vk",
     tenant_id: int | None = None,
+    grant_id: int | None = None,
+    authorization_revision: int | None = None,
 ) -> list[dict]:
     """One provider page for one phrase and kind; errors stay named."""
     try:
         if platform_key == "telegram":
             tg_kwargs: dict[str, Any] = {"count": count}
+            if grant_id is not None:
+                tg_kwargs.update(grant_id=grant_id, authorization_revision=authorization_revision)
             if tenant_id is not None:
                 tg_kwargs["tenant_id"] = tenant_id
             if owner_user_id is not None:
@@ -426,6 +430,8 @@ async def preview_population(
     limit: int = 10,
     owner_user_id: int | None = None,
     queries_match: str = MATCH_ANY,
+    grant_id: int | None = None,
+    authorization_revision: int | None = None,
 ) -> dict:
     """Discover candidates within the caller's authorized VK or Telegram scope."""
     normalized_platform = _normalise_platform(platform_key)
@@ -459,6 +465,8 @@ async def preview_population(
                 count=count,
                 platform_key=normalized_platform,
                 tenant_id=tenant_id,
+                grant_id=grant_id,
+                authorization_revision=authorization_revision,
             )
             limited |= len(rows) >= count
             found.extend(_entities_from_rows(rows, kind, platform_key=normalized_platform))

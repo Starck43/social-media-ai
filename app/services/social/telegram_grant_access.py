@@ -31,6 +31,67 @@ def _positive(value):
     return value
 
 
+def owned_actor_grants(tenant_id: int, actor_id: int, *columns):
+    """Query only the requesting member's usable personal Telegram grants."""
+    _positive(tenant_id)
+    _positive(actor_id)
+    return (
+        select(*columns)
+        .select_from(Grant)
+        .join(
+            Authorization,
+            and_(Authorization.id == Grant.authorization_id, Authorization.owner_user_id == Grant.owner_user_id),
+        )
+        .join(Tenant, Tenant.id == Grant.tenant_id)
+        .join(
+            TenantUser,
+            and_(
+                TenantUser.tenant_id == Grant.tenant_id,
+                TenantUser.user_id == Grant.owner_user_id,
+                TenantUser.channel == "web",
+                TenantUser.is_active.is_(True),
+            ),
+        )
+        .join(User, and_(User.id == Grant.owner_user_id, User.is_active.is_(True)))
+        .where(
+            Grant.tenant_id == tenant_id,
+            Grant.owner_user_id == actor_id,
+            Grant.is_active.is_(True),
+            Tenant.is_active.is_(True),
+            Authorization.provider_id == "telegram",
+            Authorization.auth_method == "mtproto",
+            Authorization.state == "active",
+            Authorization.secret_encrypted != "",
+            Authorization.revision == Grant.authorization_revision,
+        )
+    )
+
+
+async def owned_actor_connections(session, tenant_id, actor_id):
+    rows = (
+        await session.execute(
+            owned_actor_grants(
+                tenant_id,
+                actor_id,
+                Grant.id.label("grant_id"),
+                Grant.authorization_revision.label("authorization_revision"),
+                Grant.owner_user_id.label("owner_user_id"),
+            ).order_by(Grant.id)
+        )
+    ).mappings()
+    return [dict(row) for row in rows]
+
+
+def select_owned_connection(connections, actor_id, *, grant_id=None):
+    """Never pick an arbitrary account; absent an explicit choice only one is eligible."""
+    owned = [
+        row
+        for row in connections
+        if row.get("owner_user_id") == actor_id and (grant_id is None or row.get("grant_id") == grant_id)
+    ]
+    return owned[0] if len(owned) == 1 else None
+
+
 @dataclass(frozen=True, repr=False)
 class SourceGrantSelection:
     """Non-secret pin; queued work must not silently follow an edited source."""

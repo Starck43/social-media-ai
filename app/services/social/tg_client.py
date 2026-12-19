@@ -209,6 +209,8 @@ class TelegramClient(BaseClient):
         item["content_type"] = "comment"
         item["message_type"] = "comment"
         item["parent_id"] = parent_id
+        if "source_external_id" in parent_post:
+            item["source_external_id"] = parent_post["source_external_id"]
         item["parent_external_id"] = parent_ext
         item["external_id"] = f"{parent_ext}_comment_{message.id}"
         return item
@@ -219,16 +221,10 @@ class TelegramClient(BaseClient):
         tenant_id: int | None = None,
         actor_id: int | None = None,
     ) -> tuple[int, int]:
-        from app.core.permissions import get_current_user
-        from app.core.tenant_context import current_tenant_id
         from app.services.social.credentials import AuthorizationRequired
 
-        tid = tenant_id if isinstance(tenant_id, int) and tenant_id > 0 else current_tenant_id()
-        uid = actor_id
-        if not (isinstance(uid, int) and uid > 0):
-            user = get_current_user()
-            uid = getattr(user, "id", None) if user is not None else None
-        if not (isinstance(tid, int) and tid > 0 and isinstance(uid, int) and uid > 0):
+        tid, uid = tenant_id, actor_id
+        if not (type(tid) is int and tid > 0 and type(uid) is int and uid > 0):
             raise AuthorizationRequired(
                 "Для поиска в Telegram требуется активная рабочая сессия",
                 platform="telegram",
@@ -245,6 +241,7 @@ class TelegramClient(BaseClient):
         tenant_id: int | None = None,
         actor_id: int | None = None,
         grant_id: int | None = None,
+        authorization_revision: int | None = None,
     ) -> list[dict[str, Any]]:
         """Search Telegram channels and groups via the actor's fenced workspace grant."""
         from app.services.social.telegram_runtime import telegram_actor_search_entities
@@ -257,6 +254,7 @@ class TelegramClient(BaseClient):
             kind=kind,
             limit=count,
             grant_id=grant_id,
+            authorization_revision=authorization_revision,
         )
 
     async def search_users(
@@ -267,6 +265,7 @@ class TelegramClient(BaseClient):
         tenant_id: int | None = None,
         actor_id: int | None = None,
         grant_id: int | None = None,
+        authorization_revision: int | None = None,
     ) -> list[dict[str, Any]]:
         """Search Telegram users via the actor's fenced workspace grant."""
         from app.services.social.telegram_runtime import telegram_actor_search_entities
@@ -279,6 +278,7 @@ class TelegramClient(BaseClient):
             kind="user",
             limit=count,
             grant_id=grant_id,
+            authorization_revision=authorization_revision,
         )
 
     async def search_posts(
@@ -292,6 +292,7 @@ class TelegramClient(BaseClient):
         tenant_id: int | None = None,
         actor_id: int | None = None,
         grant_id: int | None = None,
+        authorization_revision: int | None = None,
     ) -> list[dict[str, Any]]:
         """Search Telegram messages via the actor's fenced workspace grant."""
         from app.services.social.telegram_runtime import telegram_actor_search_posts
@@ -306,6 +307,7 @@ class TelegramClient(BaseClient):
             limit=count,
             owner_ids=owner_ids,
             grant_id=grant_id,
+            authorization_revision=authorization_revision,
         )
 
     async def fetch_comments(
@@ -317,6 +319,7 @@ class TelegramClient(BaseClient):
         tenant_id: int | None = None,
         actor_id: int | None = None,
         grant_id: int | None = None,
+        authorization_revision: int | None = None,
     ) -> list[dict[str, Any]]:
         """Fetch discussion replies for a Telegram post."""
         from app.services.social.telegram_runtime import telegram_actor_fetch_comments
@@ -329,6 +332,7 @@ class TelegramClient(BaseClient):
             post_id=post_id,
             limit=count,
             grant_id=grant_id,
+            authorization_revision=authorization_revision,
         )
 
     async def fetch_profiles(
@@ -338,6 +342,7 @@ class TelegramClient(BaseClient):
         tenant_id: int | None = None,
         actor_id: int | None = None,
         grant_id: int | None = None,
+        authorization_revision: int | None = None,
     ) -> list[dict[str, Any]]:
         """Resolve public profile metadata for Telegram users/channels."""
         from app.services.social.telegram_runtime import telegram_actor_fetch_profiles
@@ -348,6 +353,7 @@ class TelegramClient(BaseClient):
             actor_id=uid,
             ids=ids,
             grant_id=grant_id,
+            authorization_revision=authorization_revision,
         )
 
     def _extract_items_from_response(self, response: dict) -> list:

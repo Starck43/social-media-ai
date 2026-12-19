@@ -33,6 +33,53 @@ def cursor_value(value) -> int:
     return parsed
 
 
+def _telegram_content_cursor(content, source_external_id, *, runtime=False, multi_peer=False):
+    """Validate content under the fenced source; cursor only counts direct parents.
+
+    Per-channel message ids are not globally ordered. Comments live in discussion
+    peers, so a reply's id must never advance its parent channel's watermark.
+    Ordinary push and direct post identity are unchanged.
+    """
+    message_cursor(content)  # every raw provider message ID must still be positive
+    posts = []
+    for item in content:
+        prefix = str(source_external_id)
+        if "source_external_id" in item:
+            peer = item["source_external_id"]
+            if not (
+                runtime
+                and multi_peer
+                and isinstance(peer, str)
+                and peer.startswith("-")
+                and peer[1:].isascii()
+                and peer[1:].isdecimal()
+                and len(peer) <= 21
+                and int(peer) < 0
+            ):
+                raise ContentAdmissionError("content_identity_invalid")
+            prefix = peer
+        elif multi_peer:
+            raise ContentAdmissionError("content_identity_invalid")
+        if item.get("content_type") == "comment":
+            parent = item.get("parent_id")
+            if (
+                not runtime
+                or type(parent) is not str
+                or not parent.isascii()
+                or not parent.isdecimal()
+                or int(parent) <= 0
+                or item.get("parent_external_id") != f"{prefix}_{parent}"
+            ):
+                raise ContentAdmissionError("content_identity_invalid")
+            expected = f"{prefix}_{parent}_comment_{item['id']}"
+        else:
+            expected = f"{prefix}_{item['id']}"
+            posts.append(item)
+        if item.get("external_id") != expected:
+            raise ContentAdmissionError("content_identity_invalid")
+    return message_cursor(posts) if posts and not multi_peer else 0
+
+
 async def _write_telegram_items(
     session,
     content: list[dict],
@@ -42,6 +89,8 @@ async def _write_telegram_items(
     wake_analysis=False,
     selection: dict[str, tuple[str, str | None]] | None = None,
     advance_cursor: bool = True,
+    runtime: bool = False,
+    multi_peer: bool = False,
 ) -> int:
     """Write inside the CALLER'S transaction; result is NOT a committed receipt.
 
@@ -66,9 +115,7 @@ async def _write_telegram_items(
         or any(type(item) is not dict or item.get("platform") != "telegram" for item in content)
     ):
         raise ContentAdmissionError("content_platform_invalid")
-    new_cursor = message_cursor(content)
-    if any(item.get("external_id") != f"{source.external_id}_{item['id']}" for item in content):
-        raise ContentAdmissionError("content_identity_invalid")
+    new_cursor = _telegram_content_cursor(content, source.external_id, runtime=runtime, multi_peer=multi_peer)
     rows = [
         row
         for row in build_staged_rows(content, source, run_id, selection=selection)
@@ -172,6 +219,12 @@ async def _admit_runtime_telegram_batch(
                 run_id=batch._fence._pin.claim.job_id,
                 selection=selection,
                 advance_cursor=not derived_feed,
+                runtime=True,
+                multi_peer=derived_feed
+                and (
+                    bool((source.params or {}).get("_derived_external_id"))
+                    or getattr(source.source_type, "db_value", source.source_type) == "search"
+                ),
             )
         else:
             # Empty responses still pass the consent/job/epoch gate, without

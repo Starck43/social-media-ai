@@ -113,6 +113,8 @@ async def collect_telegram_discovery(session, context, step, inputs, resources, 
                     tenant_id=context.tenant_id,
                     platform_key="telegram",
                     owner_user_id=context.principal_id,
+                    grant_id=_pin.grant_id,
+                    authorization_revision=_pin.authorization_revision,
                     kinds=[kind],
                     queries=list(discovery.queries),
                     queries_match=discovery.queries_match,
@@ -123,6 +125,20 @@ async def collect_telegram_discovery(session, context, step, inputs, resources, 
                 continue
             entities = matches["entities"]
             collected = 0
+            # A person's discovery result is profile metadata, not a public
+            # wall and never consent to read a private chat with that person.
+            if kind == "person":
+                coverage.append(
+                    {
+                        "source_id": source.id,
+                        "lane": lane,
+                        "status": "done",
+                        "content": "profile_metadata_only",
+                        "count": len(entities),
+                        "limited": matches.get("limited", False),
+                    }
+                )
+                continue
             for entity in entities[:_CHANNEL_SEARCH_PAGE]:
                 if await read_feed(entity["external_id"], source_type):
                     collected += 1

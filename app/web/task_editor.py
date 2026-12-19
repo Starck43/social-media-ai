@@ -184,52 +184,36 @@ def _infer_telegram_source_type(external_id: str, selected_types: list[str]) -> 
 
 async def _active_actor_telegram_grant(session, identity) -> dict | None:
     """Return metadata of the actor's active workspace Telegram grant (never selects secrets)."""
-    from sqlalchemy import and_
+    from app.services.social.telegram_grant_access import owned_actor_connections, select_owned_connection
 
-    from app.models import PersonalConnectorAuthorization as Authorization
-    from app.models import Tenant, TenantUser, User
-    from app.models import WorkspaceAuthorizationGrant as Grant
-    from app.services.social.connector_authorizations import METHOD, PROVIDER
+    tid, actor_id = identity[:2]
+    return select_owned_connection(await owned_actor_connections(session, tid, actor_id), actor_id)
 
-    tenant_id, actor_id = identity[0], identity[1]
-    stmt = (
-        select(
-            Grant.id.label("grant_id"),
-            Grant.authorization_revision.label("authorization_revision"),
-            Authorization.owner_user_id.label("owner_user_id"),
-        )
-        .join(Authorization, Authorization.id == Grant.authorization_id)
-        .join(Tenant, Tenant.id == Grant.tenant_id)
-        .join(
-            TenantUser,
-            and_(
-                TenantUser.tenant_id == Grant.tenant_id,
-                TenantUser.user_id == actor_id,
-                TenantUser.channel == "web",
-                TenantUser.is_active.is_(True),
-            ),
-        )
-        .join(User, and_(User.id == actor_id, User.is_active.is_(True)))
-        .where(
-            Grant.tenant_id == tenant_id,
-            Grant.state == "active",
-            Authorization.provider_id == PROVIDER,
-            Authorization.auth_method == METHOD,
-            Authorization.state == "active",
-            Authorization.revision == Grant.authorization_revision,
-            Tenant.is_active.is_(True),
-        )
-        .order_by((Authorization.owner_user_id == actor_id).desc(), Grant.id.asc())
-        .limit(1)
-    )
-    row = (await session.execute(stmt)).first()
-    if row is None:
-        return None
-    return {
-        "grant_id": int(row.grant_id),
-        "authorization_revision": int(row.authorization_revision),
-        "owner_user_id": int(row.owner_user_id),
-    }
+
+async def _reuse_named_source(session, row, actor_id, *, grant=None):
+    """A released/quarantined or differently owned binding is not reactivatable."""
+    if (
+        row.lane_private
+        or row.owner_task_id is not None
+        or row.owner_card_id is not None
+        or row.owner_user_id != actor_id
+    ):
+        raise ValueError("resource_unavailable")
+    if grant is not None:
+        params = row.params or {}
+        if (
+            params.get("mode", "auto") not in ("auto", "user")
+            or params.get("token_owner", actor_id) != actor_id
+            or params.get("telegram_authorization")
+            != {"grant_id": grant["grant_id"], "authorization_revision": grant["authorization_revision"]}
+        ):
+            raise ValueError("resource_unavailable")
+    if not row.is_active:
+        if not _allowed("source", ActionType.UPDATE):
+            raise ValueError("resource_unavailable")
+        row.is_active = True
+        await session.flush()
+    return row.id
 
 
 def _allowed(resource, action):
@@ -641,7 +625,12 @@ async def editor_discovery(
         from app.services.social.telegram_runtime import telegram_connection_catalog
 
         tg_catalog = await telegram_connection_catalog(tenant_id=identity[0], actor_id=identity[1])
-        if not tg_catalog.get("connected"):
+        from app.services.social.telegram_grant_access import select_owned_connection
+
+        selected = select_owned_connection(
+            tg_catalog["connections"], identity[1], grant_id=source["pin"]["grant_id"] if source else None
+        )
+        if not selected or (source and selected["authorization_revision"] != source["pin"]["authorization_revision"]):
             raise PopulationError(
                 "population_auth_required",
                 hint=(
@@ -652,6 +641,8 @@ async def editor_discovery(
         result = await preview_population(
             tenant_id=identity[0],
             platform_key="telegram",
+            grant_id=selected["grant_id"],
+            authorization_revision=selected["authorization_revision"],
             queries=phrases,
             kinds=selected_kinds,
             city_name=city or None,
@@ -746,14 +737,16 @@ async def social_plan(session, identity, form, *, global_search=False):
                     if tg_platform is None:
                         raise ValueError("resource_unavailable")
                 existing_row = await session.scalar(
-                    select(Source).where(
+                    select(Source)
+                    .where(
                         Source.tenant_id == identity[0],
                         Source.platform_id == tg_platform.id,
                         Source.external_id == name,
                     )
+                    .with_for_update()
                 )
-                if existing_row is not None and existing_row.is_active:
-                    matched.append(existing_row.id)
+                if existing_row is not None:
+                    matched.append(await _reuse_named_source(session, existing_row, identity[1], grant=tg_grant))
                 else:
                     created_source = await Source.objects.create(
                         platform_id=tg_platform.id,
@@ -792,14 +785,16 @@ async def social_plan(session, identity, form, *, global_search=False):
                     if vk_platform is None:
                         raise ValueError("resource_unavailable")
                 existing_row = await session.scalar(
-                    select(Source).where(
+                    select(Source)
+                    .where(
                         Source.tenant_id == identity[0],
                         Source.platform_id == vk_platform.id,
                         Source.external_id == name,
                     )
+                    .with_for_update()
                 )
-                if existing_row is not None and existing_row.is_active:
-                    matched.append(existing_row.id)
+                if existing_row is not None:
+                    matched.append(await _reuse_named_source(session, existing_row, identity[1]))
                 else:
                     created_source = await Source.objects.create(
                         platform_id=vk_platform.id,
@@ -1888,11 +1883,13 @@ async def discovery_plan(session, identity, form):
             raise ValueError("resource_unavailable")
         external_id = f"tg_search:{identity[1]}:{fingerprint}"
         source = await session.scalar(
-            select(Source).where(
+            select(Source)
+            .where(
                 Source.tenant_id == identity[0],
                 Source.platform_id == tg_platform.id,
                 Source.external_id == external_id,
             )
+            .with_for_update()
         )
         if source is None:
             source = await Source.objects.create(
@@ -1915,6 +1912,8 @@ async def discovery_plan(session, identity, form):
                 session=session,
             )
             await session.flush()
+        else:
+            await _reuse_named_source(session, source, identity[1], grant=tg_grant)
         anchor_ids.append(source.id)
 
     if not anchor_ids:

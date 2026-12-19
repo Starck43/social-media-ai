@@ -47,6 +47,8 @@ function chatApp() {
             sendToken: 0,
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
             attachmentPolicy: window.__chatAttachmentPolicy || null,
+            modelSaving: false,
+            modelUnsynced: false,
             attachments: [],
             attachmentUploading: false,
             attachmentSeq: 0,
@@ -545,8 +547,61 @@ function chatApp() {
             visibleMessages(items) {
                 return items.filter(m => ['user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content.trim());
             },
+            async saveChatModel(event) {
+                const submitter = event.submitter;
+                if (!submitter || this.modelSaving) return;
+                if (this.pending || this.attachmentUploading) {
+                    this.notice = 'Дождитесь завершения текущей операции перед сменой модели.';
+                    return;
+                }
+                const form = event.currentTarget;
+                const body = new FormData(form);
+                body.set(submitter.name, submitter.value);
+                const picker = submitter.closest('[data-chat-model-picker]');
+                this.modelSaving = true;
+                this.notice = '';
+                try {
+                    const response = await fetch(form.action, {
+                        method: 'POST',
+                        headers: {Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+                        redirect: 'error',
+                        body,
+                    });
+                    const data = await response.json();
+                    if (!response.ok && [403, 409, 422].includes(response.status) && data.error) {
+                        this.notice = data.error;
+                        return;
+                    }
+                    if (!response.ok || !data.attachment_policy || !Object.hasOwn(data, 'model_id')) {
+                        throw new Error('Model preference response not confirmed');
+                    }
+                    if (this.attachmentPolicy?.model_id !== data.attachment_policy.model_id) {
+                        for (const att of this.attachments) att.confirmed = false;
+                    }
+                    this.attachmentPolicy = data.attachment_policy;
+                    this.modelUnsynced = false;
+                    picker?.dispatchEvent(new CustomEvent('model-picker:saved', {detail: data, bubbles: true}));
+                } catch (_) {
+                    // The response may have been lost after the write; stay safe until a fresh save.
+                    this.modelUnsynced = true;
+                    this.notice = 'Не удалось подтвердить сохранение модели. Выберите модель ещё раз. Черновик и вложения сохранены.';
+                } finally {
+                    this.modelSaving = false;
+                }
+            },
+            attachmentModelIssue() {
+                const ready = this.readyAttachments();
+                if (!this.attachmentPolicy?.image_supported && ready.some(att => att.kind === 'image')) {
+                    return 'Модель не поддерживает прикреплённые фото. Выберите модель с поддержкой фото или уберите их из сообщения.';
+                }
+                const limit = this.attachmentPolicy?.max_turn_attachment_tokens;
+                if (limit && ready.reduce((total, att) => total + (Number(att.estimated_tokens) || 0), 0) > limit) {
+                    return 'Вложения превышают лимит модели. Выберите модель с большим контекстом или уберите часть файлов.';
+                }
+                return '';
+            },
             attachmentEnabled() {
-                return Boolean(this.attachmentPolicy && this.attachmentPolicy.enabled);
+                return !this.modelSaving && !this.modelUnsynced && Boolean(this.attachmentPolicy?.enabled);
             },
             attachmentAcceptAttr() {
                 if (!this.attachmentPolicy) return '';
@@ -650,7 +705,10 @@ function chatApp() {
                 const ready = this.readyAttachments();
                 if (!ready.length) return false;
                 if (ready.some((a) => a.requires_confirmation && !a.confirmed)) return true;
-                const threshold = this.attachmentPolicy?.confirm_token_threshold || 1500;
+                const policy = this.attachmentPolicy;
+                const ratio = policy?.limits?.confirm_model_ratio;
+                const modelThreshold = ratio && policy?.model_max_tokens ? Math.ceil(ratio * policy.model_max_tokens) : Infinity;
+                const threshold = Math.min(policy?.confirm_token_threshold || 1500, modelThreshold);
                 const totalTokens = ready.reduce((acc, a) => acc + (Number(a.estimated_tokens) || 0), 0);
                 return totalTokens >= threshold && !ready.every((a) => a.confirmed);
             },
@@ -726,6 +784,7 @@ function chatApp() {
                     }
                     const srv = data.attachment;
                     entry.id = srv.id;
+                    entry.kind = srv.kind;
                     entry.filename = srv.filename || entry.filename;
                     entry.summary_label = srv.summary_label || '';
                     entry.estimated_tokens = Number(srv.estimated_tokens) || 0;
@@ -1090,6 +1149,12 @@ function chatApp() {
                     this.notice = this.conversation?.reason === 'task_closed'
                         ? 'Задача закрыта: история сохранена, новые поручения недоступны.'
                         : 'В этом разговоре отправка недоступна: выберите другой разговор.'
+                    return
+                }
+                if (this.modelSaving || this.modelUnsynced) return
+                const attachmentIssue = this.attachmentModelIssue()
+                if (attachmentIssue) {
+                    this.notice = attachmentIssue
                     return
                 }
                 if ((!rawText && !readyAtts.length) || this.pending || this.workspaceContextBlocked()) return

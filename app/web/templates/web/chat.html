@@ -367,7 +367,7 @@
         <p x-show="draftNotice" x-cloak class="chat-notice" role="status" x-text="draftNotice"></p>
         <!-- Composer -->
         {% if can_select_chat_model | default(false) and chat_model_choices is defined and chat_model_choices %}
-        <form id="chat-model-form" method="post" action="/chat/model" class="chat-model-form">
+        <form id="chat-model-form" method="post" action="/chat/model" class="chat-model-form" @submit.prevent="saveChatModel($event)">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="conversation" value="{{ conversation_value | default('main') }}" :value="conversationParam()">
             <input type="hidden" name="embedded" value="{{ '1' if is_embedded else '0' }}" :value="isEmbedded ? '1' : '0'">
@@ -396,6 +396,7 @@
                 class="sr-only"
                 aria-label="Выбрать файлы для прикрепления"
             >
+            <p class="chat-attachment-error" x-show="attachmentModelIssue()" x-cloak role="status" x-text="attachmentModelIssue()"></p>
             <div class="chat-attachments" x-show="attachments.length" x-cloak aria-live="polite" data-chat-attachments>
                 <template x-for="att in attachments" :key="att.clientId">
                     <div class="chat-attachment-card" :data-attachment-state="att.state">
@@ -505,13 +506,13 @@
                         {% if _chat_model.get('analyze') %}{{ model_caps(_chat_model.get('analyze')) }}{% endif %}
                     </span>
                     {% endif %}
-                    <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-attach" @click="handleAttachClick()" :disabled="pending || awaitingConfirmation"
+                    <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-attach" @click="handleAttachClick()" :disabled="pending || awaitingConfirmation || modelSaving || modelUnsynced"
                             :aria-label="attachmentEnabled() ? 'Прикрепить фото или документ' : 'Прикрепить файл — о доступности'"
                             title="Фото и документы">{{ icon('clip') }}</button>
                 </div>
                 <button type="button" class="ui-button ui-button-icon chat-send" :class="sending ? 'chat-send-stop' : 'ui-button-primary'"
                         @click="sending ? stopGeneration() : sendMessage()"
-                        :disabled="(pending && !sending) || workspaceContextBlocked() || isLocalOnlyBlocked() || conversationBlocked()"
+                        :disabled="!sending && (pending || modelSaving || modelUnsynced || attachmentModelIssue() || workspaceContextBlocked() || isLocalOnlyBlocked() || conversationBlocked())"
                         :aria-label="sending ? 'Остановить генерацию' : 'Отправить сообщение'"
                         :title="sending ? 'Остановить' : 'Отправить'">
                     <span x-show="!sending">{{ icon('send') }}</span>
@@ -568,7 +569,7 @@
         {% if attachment_policy is defined and attachment_policy %}
         <div class="chat-attachment-policy-body">
             <p>
-                Активная модель чата: <strong x-text="attachmentPolicy?.model_name || '{{ attachment_policy.model_name }}'">{{ attachment_policy.model_name }}</strong>
+                Активная модель чата: <strong x-text="attachmentPolicy?.model_name">{{ attachment_policy.model_name }}</strong>
                 (лимит ответа модели: <span x-text="attachmentPolicy?.model_max_tokens || {{ attachment_policy.model_max_tokens }}">{{ attachment_policy.model_max_tokens }}</span> токенов).
             </p>
             <p>
@@ -579,7 +580,7 @@
                 <strong>Изображения:</strong>
                 <code>.png</code>, <code>.jpg</code>, <code>.webp</code>, <code>.gif</code> — до {{ attachment_policy.max_image_size_label }}, до {{ attachment_policy.max_image_dimension }}×{{ attachment_policy.max_image_dimension }} пикс.
             </p>
-            <p x-show="!attachmentPolicy?.image_supported" x-text="attachmentPolicy?.image_reason || '{{ attachment_policy.image_reason }}'"></p>
+            <p x-show="!attachmentPolicy?.image_supported" x-text="attachmentPolicy?.image_reason"></p>
             <p>
                 <strong>Отклоняются агентом:</strong> исполняемые файлы и скрипты (<code>.exe</code>, <code>.sh</code>, <code>.py</code>, <code>.js</code>), архивы (<code>.zip</code>, <code>.rar</code>, <code>.7z</code>), аудио/видео, бинарные таблицы и макросы (<code>.doc</code>, <code>.xls</code>, <code>.xlsx</code>, <code>.docm</code>), <code>.svg</code>, зашифрованные файлы и сканы PDF без текста.
             </p>

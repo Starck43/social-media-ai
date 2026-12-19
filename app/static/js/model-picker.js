@@ -325,6 +325,7 @@
             return;
         }
 
+        if (button.type === 'submit') return;
         const [id] = button.value.split(':');
         const section = [...picker.querySelectorAll('[data-detail]')].find(el => el.dataset.detail === id);
         if (section) {
@@ -333,7 +334,6 @@
             }
         }
         markSelected(picker, id);
-        if (button.type === 'submit') return;
 
         const input = picker.querySelector('input[type=hidden]');
         if (input) {
@@ -342,6 +342,30 @@
         }
         picker.open = false;
         picker.querySelector('summary').focus();
+    });
+
+    document.addEventListener('model-picker:saved', event => {
+        const picker = event.target;
+        if (!picker.matches(selector + '.picker-chat')) return;
+        const { model_id, effort, label, attachment_policy } = event.detail;
+        const id = String(model_id ?? '');
+        const options = new Map(rows(picker).map(row => [row.dataset.id, row]));
+        for (const section of picker.querySelectorAll('[data-detail]')) {
+            const levels = [...section.querySelectorAll('.chat-effort button')];
+            if (!levels.length) continue;
+            const modelId = section.dataset.detail;
+            const chosen = (modelId === id && levels.find(level => level.dataset.effort === effort)) || levels[0];
+            for (const level of levels) level.setAttribute('aria-pressed', String(level === chosen));
+            const row = options.get(modelId);
+            if (row) row.value = chosen.value;
+        }
+        markSelected(picker, id);
+        if (label) picker.querySelector('.chat-model-trigger-label').textContent = label;
+        picker.dataset.preview = id || String(attachment_policy.model_id ?? '');
+        preview(picker, picker.dataset.preview);
+        const restoreFocus = picker.open && picker.contains(document.activeElement);
+        picker.open = false;
+        if (restoreFocus) picker.querySelector('summary').focus({ preventScroll: true });
     });
 
     const openPickers = (host = document) => [...host.querySelectorAll(selector + '[open]')].filter(hasDetail);

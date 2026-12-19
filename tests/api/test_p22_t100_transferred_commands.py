@@ -96,15 +96,24 @@ async def test_confirmed_delete_does_not_release_old_writer(client, transferred,
         assert alias.details["execution_owner"] == "task_trigger" and alias.details["deleted"] is True
 
 
-async def test_cli_refuses_old_writer_then_member_controls_only_reviewed_schedule(client, transferred, workspace):
-    schedule_id, armed = transferred
+@pytest.fixture
+async def operator(workspace):
     async with async_session_maker() as db, db.begin():
         role = await db.scalar(select(PlatformRole.id).filter_by(codename="admin"))
         await db.execute(update(User).where(User.id == workspace.other_user.id).values(role_id=role))
+    actor = await User.objects.prefetch_related("role").get(id=workspace.other_user.id, is_active=True)
+    assert actor.is_platform_admin
+    return actor
+
+
+async def test_cli_refuses_old_writer_then_member_controls_only_reviewed_schedule(
+    client, transferred, workspace, operator
+):
+    schedule_id, armed = transferred
     tenant = str(workspace.tenants[0].id)
-    operator = ["--operator-user", str(workspace.other_user.id)]
+    operator_args = ["--operator-user", str(operator.id)]
     for command in ("pause", "remove"):
-        args = [*operator, command, "Edited collection", "--tenant", tenant]
+        args = [*operator_args, command, "Edited collection", "--tenant", tenant]
         result = await asyncio.to_thread(CliRunner().invoke, task_app, args)
         assert result.exit_code == EXIT_TARGET_UNRESOLVED, (result.output, result.exception)
         assert f"resolve agent {schedule_id}" in result.output
@@ -224,7 +233,7 @@ async def test_member_revision_history_sync_and_append_only_rollback(client, wor
     assert (await cli("revisions")).exit_code == 1
 
 
-async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, transferred):
+async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, transferred, operator):
     from types import SimpleNamespace
 
     from app.admin.views import AgentTaskAdmin
@@ -241,7 +250,7 @@ async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, tr
             assert result["code"] == "execution_transferred" and result["error"]
             assert result["task_url"] == f"/web/tasks/legacy/agent/{schedule_id}"
         request = SimpleNamespace(
-            state=SimpleNamespace(admin_user=workspace.user),
+            state=SimpleNamespace(admin_user=operator),
             session={},
             url_for=lambda *args, **kwargs: "/admin/tasks",
         )

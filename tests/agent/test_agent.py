@@ -437,7 +437,11 @@ async def test_confirmed_tool_resumes_the_plan(_clean_sessions, monkeypatch):
     calls = []
 
     async def fake_chat(messages, specs, **kwargs):
+        names = {item["function"]["name"] for item in specs}
+        assert "work_task_create" in names and "task_add" not in names
         calls.append(1)
+        if len(calls) > 2:
+            return {"content": "Задача создана.", "tool_calls": [], "usage": {}}
         if len(calls) == 1:
             return {
                 "content": "Создаю источник, затем задачу.",
@@ -460,15 +464,8 @@ async def test_confirmed_tool_resumes_the_plan(_clean_sessions, monkeypatch):
             "tool_calls": [
                 {
                     "id": "c2",
-                    "name": "task_add",
-                    "arguments": {
-                        "name": "Слежение за Анной",
-                        "cron": "0 21 * * 1",
-                        "job_type": "collect",
-                        "scenario_id": 8,
-                        "source_ids": [2939],
-                        "start_date": "2026-07-01",
-                    },
+                    "name": "work_task_create",
+                    "arguments": {"task": {"title": "Слежение за Анной"}},
                 }
             ],
             "usage": {},
@@ -477,8 +474,9 @@ async def test_confirmed_tool_resumes_the_plan(_clean_sessions, monkeypatch):
     async def fake_tool(name, args):
         if name == "source_add":
             return {"status": "created", "source_id": 2939, "name": "Анна Стрижова"}
-        if name == "task_add":
-            return {"status": "created", "name": args["name"], "next_run_at": "2026-10-12T18:00:00+00:00"}
+        if name == "work_task_create":
+            assert args == {"task": {"title": "Слежение за Анной"}}
+            return {"id": 17, "title": args["task"]["title"], "version": 1}
         raise AssertionError(f"unexpected tool {name}")
 
     monkeypatch.setattr(agent_runtime, "_chat", fake_chat)
@@ -497,7 +495,7 @@ async def test_confirmed_tool_resumes_the_plan(_clean_sessions, monkeypatch):
     assert "подтверждение" in second.lower(), second
     assert "задачу" in second.lower(), second
     assert "0 21" not in second, f"cron must read as human text, not as an expression: {second!r}"
-    assert "Еженедельно" in second, f"cron must read as human text: {second!r}"
+    assert "Слежение за Анной" in second and "Еженедельно" not in second
 
     # The staged tool message must now carry the real result, not the
     # «Требуется подтверждение» text the model would have replayed.
@@ -511,7 +509,7 @@ async def test_confirmed_tool_resumes_the_plan(_clean_sessions, monkeypatch):
     assert "source_id" in tool_rows[-1], f"the tool result must overwrite the confirmation text: {tool_rows[-1]!r}"
     assert "Требуется подтверждение" not in tool_rows[-1]
 
-    # A second «да» runs task_add — the staged next step fires.
+    # A second «да» runs work_task_create — the staged next step fires.
     third = await agent_runtime.handle_inbound(_inbound("да"))
     assert third.startswith("Готово ·"), third
     assert "Слежение за Анной" in third, third

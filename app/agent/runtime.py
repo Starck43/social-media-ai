@@ -19,10 +19,13 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.agent.confirmation import (
+    OUTSIDE_TASK_CARD,
     confirmed_dispatch_scope,
+    conversation_task_id,
     make_pending_intent,
     pending_actor_matches,
     pending_rejection,
+    task_command_refusal,
 )
 from app.agent.identity import (
     RuntimeIdentity,
@@ -1230,6 +1233,26 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
     return allowed
 
 
+def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
+    """Narrow the model's view without changing registry contracts or other conversations."""
+    if conversation_task_id(session) is None:
+        return specs
+    visible = []
+    for schema in specs:
+        function = schema["function"]
+        if function["name"] in OUTSIDE_TASK_CARD:
+            continue
+        if function["name"] == "work_task_run":
+            from copy import deepcopy
+
+            schema = deepcopy(schema)
+            required = schema["function"]["parameters"]["required"]
+            if "expected_revision" not in required:
+                required.append("expected_revision")
+        visible.append(schema)
+    return visible
+
+
 async def _dispatch_or_stage(
     session: Any,
     name: str,
@@ -1243,6 +1266,10 @@ async def _dispatch_or_stage(
         return f"Unknown tool: {name}", False
     if not isinstance(args, dict) or any(not isinstance(key, str) for key in args):
         return "Некорректные аргументы инструмента.", False
+    if getattr(session, "channel", None) == "web":
+        refusal = task_command_refusal(session, spec, args)
+        if refusal:
+            return refusal, True
     fresh = await refresh_runtime_identity(identity)
     if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
         return "Доступ изменился. Инструмент не выполнен.", True
@@ -1321,6 +1348,8 @@ async def _run_tool_loop(
     function (the caller already wrote it to the transcript) — it is how a
     confirmed tool's «Выполнено: …» survives a resumed plan.
     """
+    if getattr(session, "channel", None) == "web":
+        specs = _conversation_tools(session, specs)
     reply: Optional[str] = seed_reply
     for _iteration in range(max(1, settings.AGENT_MAX_ITERATIONS)):
         fresh = await refresh_runtime_identity(identity)

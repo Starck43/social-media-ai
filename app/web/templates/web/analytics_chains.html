@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import card, empty_state, page_title, sentiment_badge, sentiment_filters %}
+{% from "web/_macros.html" import card, empty_state, empty_state_card, page_title, sentiment_badge, sentiment_filters %}
 {% block title %}Цепочки тем — AI Monitor{% endblock %}
 {% block page_heading %}Цепочки тем{% endblock %}
 {% block page_context %}Ретроспектива тем, источников и пользователей{% endblock %}
@@ -86,6 +86,13 @@
             {% endfor %}
         </div>
     {% else %}
-        {{ empty_state("Цепочек тем пока нет.", "Анализы появляются здесь, когда у них есть topic_chain_id.", height="h-48") }}
+        {{ empty_state_card(
+            "Цепочек тем пока нет.",
+            hint="Анализы появляются здесь, когда у них есть topic_chain_id.",
+            cta_label="Перейти к аналитике",
+            cta_href="/web/analytics",
+            cta_icon="",
+            art="analytics",
+        ) }}
     {% endif %}
 {% endblock %}

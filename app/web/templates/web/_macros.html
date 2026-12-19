@@ -513,18 +513,82 @@
 {# An empty list with a way out. `cta_label` is omitted entirely when the caller
    has no right to act — a link to a page that will refuse the same action is
    worse than no link, because it costs the reader a dead end. #}
-{% macro empty_state_cta(title, cta_label, cta_href, hint="", height="h-40") -%}
-    <div class="flex {{ height }} items-center justify-center rounded-2xl border border-dashed
-                border-slate-300 dark:border-slate-700 text-sm text-slate-500 dark:text-slate-400">
-        <p class="max-w-md px-4 text-center">
-            {{ title }}
-            {% if cta_label %}
-                {% if hint %}{{ hint }} <a href="{{ cta_href }}" class="text-cyan-700 dark:text-cyan-400 hover:underline">{{ cta_label }}</a>{% else %}<a href="{{ cta_href }}" class="text-cyan-700 dark:text-cyan-400 hover:underline">{{ cta_label }}</a>{% endif %}
-            {% elif hint %}
-                {{ hint }}
+{% macro empty_state_card(title, hint="", cta_label="", cta_href="", cta_icon="plus", cta_attrs={}, secondary_label="", secondary_href="", secondary_attrs={}, art="tasks", bare=false, attrs={}) -%}
+    <div class="ui-empty-card{% if bare %} ui-empty-card--bare{% endif %}" role="status" {{ attrs|xmlattr }}>
+        <svg class="ui-empty-card-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+            <circle class="ui-empty-card-halo" cx="60" cy="60" r="47"/>
+            {% if art == 'scenarios' %}
+            <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="43" y="22" width="46" height="60" rx="10"/>
+            <rect class="ui-empty-card-sheet" x="30" y="30" width="54" height="64" rx="10"/>
+            <path class="ui-empty-card-line" d="M41 47h30M41 59h22M41 71h26"/>
+            <circle class="ui-empty-card-badge" cx="82" cy="84" r="14"/>
+            <path class="ui-empty-card-accent-stroke" d="M82 76v16M74 84h16"/>
+            {% elif art == 'sources' %}
+            <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="44" y="24" width="46" height="58" rx="10"/>
+            <rect class="ui-empty-card-sheet" x="28" y="34" width="56" height="58" rx="10"/>
+            <circle class="ui-empty-card-dot" cx="42" cy="50" r="5"/>
+            <path class="ui-empty-card-line" d="M53 47h20M53 54h13"/>
+            <circle class="ui-empty-card-dot" cx="42" cy="70" r="5"/>
+            <path class="ui-empty-card-line" d="M53 67h18M53 74h12"/>
+            <circle class="ui-empty-card-badge" cx="82" cy="85" r="14"/>
+            <path class="ui-empty-card-accent-stroke" d="m76 85 4.2 4.2 8.2-8.4"/>
+            {% elif art == 'messages' %}
+            <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="42" y="24" width="48" height="50" rx="10"/>
+            <rect class="ui-empty-card-sheet" x="28" y="36" width="58" height="48" rx="10"/>
+            <path class="ui-empty-card-line" d="m34 44 23 16 23-16"/>
+            <circle class="ui-empty-card-badge" cx="83" cy="84" r="14"/>
+            <path class="ui-empty-card-accent-stroke" d="m77 84 4.2 4.2 8.2-8.4"/>
+            {% elif art == 'analytics' %}
+            <rect class="ui-empty-card-sheet" x="28" y="30" width="60" height="60" rx="10"/>
+            <path class="ui-empty-card-line" d="M40 76V62M52 76V52M64 76V58M76 76V46"/>
+            <circle class="ui-empty-card-badge" cx="84" cy="84" r="14"/>
+            <path class="ui-empty-card-accent-stroke" d="M78 86l4-4 3 3 5-6"/>
+            {% elif art == 'documents' %}
+            <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="44" y="23" width="46" height="60" rx="10"/>
+            <rect class="ui-empty-card-sheet" x="30" y="31" width="54" height="64" rx="10"/>
+            <path class="ui-empty-card-line" d="M41 47h24M41 59h31M41 71h20"/>
+            <circle class="ui-empty-card-badge" cx="82" cy="85" r="14"/>
+            <path class="ui-empty-card-accent-stroke" d="M82 78v14M75 85h14"/>
+            {% else %}
+            <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="43" y="23" width="47" height="61" rx="10"/>
+            <rect class="ui-empty-card-sheet" x="30" y="31" width="54" height="64" rx="10"/>
+            <circle class="ui-empty-card-dot" cx="42" cy="47" r="4.5"/>
+            <path class="ui-empty-card-line" d="M51 47h21"/>
+            <circle class="ui-empty-card-dot" cx="42" cy="61" r="4.5"/>
+            <path class="ui-empty-card-line" d="M51 61h14"/>
+            <circle class="ui-empty-card-dot" cx="42" cy="75" r="4.5"/>
+            <path class="ui-empty-card-line" d="M51 75h18"/>
+            <circle class="ui-empty-card-badge" cx="82" cy="85" r="14"/>
+            <path class="ui-empty-card-accent-stroke" d="m75.5 85 4.4 4.4 8.6-9"/>
             {% endif %}
-        </p>
+        </svg>
+        <p class="ui-empty-card-title">{{ title }}</p>
+        {% if hint %}<p class="ui-empty-card-hint">{{ hint }}</p>{% endif %}
+        {% if cta_label or secondary_label %}
+        <div class="ui-empty-card-actions">
+            {% if cta_label %}
+            <a class="ui-button ui-button-primary" href="{{ cta_href }}" {{ cta_attrs|xmlattr }}>
+                {% if cta_icon %}{{ _base_icon(cta_icon) }}{% endif %}<span>{{ cta_label }}</span>
+            </a>
+            {% endif %}
+            {% if secondary_label %}
+            {% if secondary_href %}
+            <a class="ui-button ui-button-soft" href="{{ secondary_href }}" {{ secondary_attrs|xmlattr }}>{{ secondary_label }}</a>
+            {% else %}
+            <button type="button" class="ui-button ui-button-soft" {{ secondary_attrs|xmlattr }}>{{ secondary_label }}</button>
+            {% endif %}
+            {% endif %}
+        </div>
+        {% endif %}
     </div>
+{%- endmacro %}
+
+
+{# An empty list with a way out. `cta_label` is omitted entirely when the caller
+   has no right to act — a link to a page that will refuse the same action is
+   worse than no link, because it costs the reader a dead end. #}
+{% macro empty_state_cta(title, cta_label, cta_href, hint="", height="h-40", art="tasks") -%}
+    {{ empty_state_card(title, hint=hint, cta_label=cta_label, cta_href=cta_href, art=art) }}
 {%- endmacro %}
 
 

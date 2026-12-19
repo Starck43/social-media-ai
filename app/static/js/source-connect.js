@@ -84,6 +84,16 @@
                     if (platform !== 'telegram') dialog.shellLauncher.textContent = 'Проверить подключение';
                 }
             }
+            const todayRow = dialog.shellLauncher?.closest('.today-connection-row');
+            if (todayRow && step.dataset.serviceState === 'connected') {
+                todayRow.classList.add('is-reconnected');
+                const meta = todayRow.querySelector('.today-row-meta');
+                if (meta) meta.textContent = 'Подключение восстановлено.';
+                dialog.shellLauncher.disabled = true;
+                dialog.shellLauncher.setAttribute('aria-disabled', 'true');
+                const btnLabel = dialog.shellLauncher.querySelector('span');
+                if (btnLabel) btnLabel.textContent = 'Подключено';
+            }
             if (platform === 'vk' && step.dataset.serviceState === 'connected') {
                 document.dispatchEvent(new CustomEvent('source:connected', {detail: {sourceId: null}}));
             }
@@ -116,8 +126,13 @@
         platform = dialog.shellLauncher.dataset.sourceConnect;
         const service = services.find(button => button.dataset.sourceConnect === platform);
         dialog.querySelector('h2').textContent = service?.querySelector('[data-service-title]')?.textContent ||
-            dialog.shellLauncher.closest('.settings-connector-card')?.querySelector('h2')?.textContent || 'Подключение сервиса';
-        if (!restoring && platform === 'vk' && dialog.shellLauncher.querySelector('[data-service-state="renew"]')) {
+            dialog.shellLauncher.closest('.settings-connector-card')?.querySelector('h2')?.textContent ||
+            dialog.shellLauncher.dataset.connectTitle || 'Подключение сервиса';
+        const wantsRenew = Boolean(
+            dialog.shellLauncher.querySelector('[data-service-state="renew"]') ||
+            dialog.shellLauncher.dataset.serviceState === 'renew'
+        );
+        if (!restoring && platform === 'vk' && wantsRenew) {
             authorizeVK();
         } else load();
     });

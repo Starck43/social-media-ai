@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import control, icon %}
+{% from "web/_macros.html" import control, empty_state_card, icon %}
 {% block title %}Файлы подключённых папок — AI Assistant{% endblock %}
 {% block page_heading %}Файлы подключённых папок{% endblock %}
 {% block page_actions %}
@@ -77,11 +77,15 @@
         </nav>
     </section>
     {% else %}
-    <section class="ui-card file-catalog-empty" data-file-catalog-empty>
-        <h2>Нет доступных подключённых папок</h2>
-        <p>Здесь появятся записи из ваших личных подключений. Отключённые папки и папки других участников не показываются.</p>
-        <a href="/web/settings?tab=connections" class="ui-control">К настройкам подключений</a>
-    </section>
+    {{ empty_state_card(
+        "Нет доступных подключённых папок",
+        hint="Здесь появятся записи из ваших личных подключений. Отключённые папки и папки других участников не показываются.",
+        cta_label="К настройкам подключений",
+        cta_href="/web/settings?tab=connections",
+        cta_icon="",
+        art="documents",
+        attrs={"data-file-catalog-empty": ""},
+    ) }}
     {% endif %}
 </div>
 {% endblock %}

@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% from "web/_macros.html" import empty_state_card %}
 {% block title %}Рассылки — AI Monitor{% endblock %}
 {% block page_heading %}Рассылки{% endblock %}
 {% block content %}
@@ -50,7 +51,12 @@
     {% if sub.manual_unavailable %}<p class="mt-2 text-xs ui-muted" id="digest-manual-{{ sub.id }}">Для этой подписки ручная отправка пока недоступна.</p>{% endif %}
     <p class="mt-2 text-xs ui-muted">Отправка идёт через очередь. Уже отправленные результаты повторно не отправляются; неподтверждённая доставка требует сверки.</p>
 </article>
-{% else %}<p class="ui-card">Рассылок пока нет. Добавьте рассылку для задачи с результатами.</p>{% endfor %}
+{% else %}{{ empty_state_card(
+        "Рассылок пока нет",
+        hint="Добавьте рассылку для задачи с результатами, чтобы регулярно получать сводки в выбранные каналы.",
+        art="messages",
+        attrs={"data-digests-empty": ""},
+    ) }}{% endfor %}
 </section>
 <section class="mt-6 ui-card" aria-labelledby="digest-add-heading">
     <h2 id="digest-add-heading" class="font-semibold">Добавить рассылку</h2>

@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import icon, incomplete_analysis_badge, segment, sentiment_badge, sentiment_filters %}
+{% from "web/_macros.html" import empty_state_card, icon, incomplete_analysis_badge, segment, sentiment_badge, sentiment_filters %}
 {% block title %}Аналитика — AI Monitor{% endblock %}
 {% block page_heading %}Аналитика{% endblock %}
 {% block content %}
@@ -168,9 +168,14 @@
         </div>
         {% endif %}
         {% else %}
-        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-8">
-            <p class="text-sm text-slate-600 dark:text-slate-400">Нет данных за выбранный период</p>
-        </div>
+        {{ empty_state_card(
+            "Нет данных за выбранный период",
+            hint="Создайте задачу со сценарием анализа или расширьте период — здесь появятся темы, тональность и упоминания.",
+            cta_label="Создать задачу" if (perms is defined and perms and perms.can('plannertask', 'create')) else "",
+            cta_href="/web/tasks/new",
+            art="analytics",
+            attrs={"data-analytics-empty": ""},
+        ) }}
         {% endif %}
     </section>
 

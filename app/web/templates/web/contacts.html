@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% from "web/_macros.html" import empty_state_card %}
 {% block title %}Контакты — AI Assistant{% endblock %}
 {% block page_heading %}Контакты{% endblock %}
 {% block content %}
@@ -36,7 +37,14 @@
         {% endfor %}
     </ul>
     {% else %}
-    <p class="py-8 ui-muted" role="status">Контактов пока нет. Импорт и редактирование появятся отдельно.</p>
+    {{ empty_state_card(
+        "Контактов пока нет.",
+        hint="Импорт и редактирование появятся отдельно. Подключите каналы переписки, чтобы контакты собирались автоматически.",
+        cta_label="Подключить каналы" if (perms is defined and perms and perms.can('source', 'view')) else "",
+        cta_href="/web/settings?tab=connections",
+        art="messages",
+        bare=true,
+    ) }}
     {% endif %}
     {% if next_before_id %}
     <a class="ui-control" href="/web/contacts?before_id={{ next_before_id }}">Следующие контакты</a>

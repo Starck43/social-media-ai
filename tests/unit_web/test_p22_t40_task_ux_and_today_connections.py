@@ -406,18 +406,23 @@ async def test_today_connections_show_real_social_and_mail_status_and_clean_rows
     snap = await proj.snapshot(merged_results=[])
     items = snap["by_key"]["attention"]["items"]
     titles = [it["title"] for it in items]
+    # Only previously configured connections that stopped working are surfaced;
+    # unconfigured VK ("missing") and unconfigured Mail must NOT clutter Today.
     assert any("Telegram" in t for t in titles)
-    assert any("ВКонтакте" in t for t in titles)
-    assert any("Почта" in t for t in titles)
+    assert not any("ВКонтакте" in t for t in titles)
+    assert not any("Почта" in t for t in titles)
+    assert items[0]["connect_platform"] == "telegram"
 
     html = _render_dashboard(snap, perms=perms)
     assert "today-connections-list" in html
     assert "today-connection-row" in html
-    assert "Войти повторно" in html
-    assert "Подключить почту" in html
+    assert 'data-dialog-open="source-connect-dialog"' in html
+    assert 'data-source-connect="telegram"' in html
+    assert "Переподключить" in html
+    assert "Подключить почту" not in html
     assert "Восстановить →" not in html
 
-    # Cloud-storage workspace connections (e.g. mailru_cloud) must NOT be misclassified as mail
+    # Healthy configured connections (even without mail configured) produce the clean OK state.
     class CloudOnlyRepo(LiveShapeRepo):
         async def personal_connections_overview(self, *_a):
             return [
@@ -446,12 +451,11 @@ async def test_today_connections_show_real_social_and_mail_status_and_clean_rows
         repository=CloudOnlyRepo(),
         now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
     ).snapshot(merged_results=[])
-    cloud_titles = [it["title"] for it in cloud_snap["by_key"]["attention"]["items"]]
-    assert cloud_titles == ["Почта · не подключена"]
-    assert "Все соцсети и почта подключены." not in _render_dashboard(cloud_snap, perms=perms)
+    assert cloud_snap["by_key"]["attention"]["items"] == []
+    assert "Все настроенные подключения работают." in _render_dashboard(cloud_snap, perms=perms)
 
-    # Real email provider connection satisfies has_mail_conn and yields the connected empty state
-    class AllConnectedRepo(CloudOnlyRepo):
+    # Configured workspace connection with error/reauth IS surfaced with 1-click reconnect platform.
+    class BrokenMailRepo(CloudOnlyRepo):
         async def workspace_connections(self, *_a, **_k):
             return [
                 NS(
@@ -460,21 +464,25 @@ async def test_today_connections_show_real_social_and_mail_status_and_clean_rows
                     provider_id="yandex_mail",
                     platform="email",
                     label="Рабочая почта",
-                    state="verified",
-                    last_error_code=None,
+                    state="failed",
+                    last_error_code="auth_expired",
                     updated_at=None,
                 )
             ]
 
-    all_snap = await TodayProjection(
+    broken_snap = await TodayProjection(
         workspace_id=7,
         user_id=10,
         perms=perms,
-        repository=AllConnectedRepo(),
+        repository=BrokenMailRepo(),
         now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
     ).snapshot(merged_results=[])
-    assert all_snap["by_key"]["attention"]["items"] == []
-    assert "Все соцсети и почта подключены." in _render_dashboard(all_snap, perms=perms)
+    broken_items = broken_snap["by_key"]["attention"]["items"]
+    assert len(broken_items) == 1
+    assert broken_items[0]["connect_platform"] == "email"
+    broken_html = _render_dashboard(broken_snap, perms=perms)
+    assert 'data-source-connect="email"' in broken_html
+    assert "Все настроенные подключения работают." not in broken_html
 
 
 def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():

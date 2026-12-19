@@ -785,3 +785,37 @@ def test_efforts_only_in_model_details_default_first_and_restore_selection():
     assert 'value="11:low" aria-pressed="true"' in template.render(**args).split("data-chat-model-detail")[1]
     model["efforts"] = {}
     assert 'class="chat-effort"' not in template.render(**args)
+
+
+def test_model_picker_renders_stepped_touch_navigation_and_effort_markers():
+    template = _build_jinja_env().get_template("web/chat.html")
+    args = _chat_page_context(
+        chat_model={"id": 20, "is_auto": False, "effort": None, "label": "Mercury 3"},
+        chat_model_choices=[
+            {
+                "id": 10,
+                "name": "DeepSeek 4.1 Flash",
+                "label": "DeepSeek 4.1 Flash",
+                "model_id": "deepseek-v4.1-flash",
+                "provider_name": "ZRO",
+                "efforts": {"none": "Без размышлений", "low": "Низкая", "high": "Высокая"},
+                "analyze": ["text", "image"],
+            },
+            {
+                "id": 20,
+                "name": "Mercury 3",
+                "label": "Mercury 3",
+                "model_id": "mercury-3",
+                "provider_name": "ZRO",
+                "efforts": {},
+                "analyze": ["text"],
+            },
+        ],
+        can_select_chat_model=True,
+    )
+    html = template.render(**args)
+    assert 'data-chat-model-back' in html
+    assert 'data-has-efforts="true"' in html
+    assert 'data-has-efforts="false"' in html
+    assert 'class="chat-model-option-chevron"' in html
+    assert 'value="10:high" aria-pressed="false"' in html

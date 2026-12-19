@@ -369,8 +369,8 @@
         {% if can_select_chat_model | default(false) and chat_model_choices is defined and chat_model_choices %}
         <form id="chat-model-form" method="post" action="/chat/model" class="chat-model-form">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <input type="hidden" name="conversation" :value="conversationParam()">
-            <input type="hidden" name="embedded" :value="isEmbedded ? '1' : '0'">
+            <input type="hidden" name="conversation" value="{{ conversation_value | default('main') }}" :value="conversationParam()">
+            <input type="hidden" name="embedded" value="{{ '1' if is_embedded else '0' }}" :value="isEmbedded ? '1' : '0'">
         </form>
         {% endif %}
         <form @submit.prevent="sendMessage()" class="chat-composer" x-ref="form">

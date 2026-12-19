@@ -1726,6 +1726,7 @@ async def resolve_workspace_attachment_policy(
     plan = "pro"
     plan_label = "Pro"
     allows_image_tier = True
+    allowed_types = None
     agent_model_id: int | None = None
     daily_remaining_usd: float | None = None
 
@@ -1761,7 +1762,7 @@ async def resolve_workspace_attachment_policy(
         from app.models import LLMModel
         from app.services.ai.personal_catalog import eligible_chat_model
 
-        allowed_set = {"text", "image", "embedding"} if allows_image_tier else {"text"}
+        allowed_set = None if allowed_types is None else set(allowed_types)
         if agent_model_id is not None:
             candidate = await LLMModel.objects.select_related("provider").get(id=agent_model_id, is_active=True)
             if candidate is not None and eligible_chat_model(candidate, user_id=user_id, allowed_types=allowed_set):

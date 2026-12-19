@@ -89,3 +89,57 @@ async def test_models_settings_validate_and_clear_chat_effort(monkeypatch):
     await save("", "")
     assert update.await_args.kwargs["agent_model_id"] is None
     assert update.await_args.kwargs["agent_reasoning_effort"] is None
+
+
+@pytest.mark.asyncio
+async def test_chat_reasoning_switches_between_two_models(monkeypatch):
+    """Selecting a reasoning effort on a second model switches both model and effort."""
+    state = SimpleNamespace(
+        web_user=SimpleNamespace(id=2),
+        tenant_id=1,
+        web_perms=SimpleNamespace(can_manage_workspace=lambda tid: tid == 1),
+    )
+    first_model = SimpleNamespace(id=10, provider=SimpleNamespace(api_format="openai"), reasoning_efforts="none,low,high,max")
+    second_model = SimpleNamespace(id=20, provider=SimpleNamespace(api_format="openai"), reasoning_efforts="low,high")
+    catalog = {10: first_model, 20: second_model}
+
+    async def fake_validate(*, user_id, tenant_id, model_id):
+        if model_id is None:
+            return None
+        if model_id not in catalog:
+            raise ValueError("Missing model")
+        return catalog[model_id]
+
+    update = AsyncMock()
+    monkeypatch.setattr(chat, "ensure_csrf", lambda *a: True)
+    monkeypatch.setattr(chat, "add_flash", lambda *a: None)
+    monkeypatch.setattr(personal_catalog, "validate_chat_model", fake_validate)
+    monkeypatch.setattr(tenants, "update_by_id", update)
+    request = SimpleNamespace(state=state)
+
+    # First select model 20 directly, then switch to model 10 via its "high" reasoning level.
+    await chat.chat_model_update(request, conversation="task:17", embedded="1", model_id="20:low", token="test")
+    update.assert_awaited_with(1, agent_model_id=20, agent_reasoning_effort="low")
+
+    result = await chat.chat_model_update(request, conversation="task:17", embedded="1", model_id="10:high", token="test")
+    assert result.headers["location"] == "/chat?conversation=task%3A17&embedded=1"
+    update.assert_awaited_with(1, agent_model_id=10, agent_reasoning_effort="high")
+
+
+def test_chat_model_context_prefers_explicit_selected_option_over_stale_policy():
+    from app.services.chat_attachments import WorkspaceAttachmentPolicy
+
+    request = SimpleNamespace(
+        state=SimpleNamespace(tenant=SimpleNamespace(agent_model_id=10, agent_reasoning_effort="high"))
+    )
+    # Even if policy resolved to another fallback id, the picker context reflects the selected option.
+    policy = WorkspaceAttachmentPolicy(tenant_id=1, user_id=2, model_id=20, model_display_name="Mercury 3").to_public_dict()
+    options = [
+        {"id": 10, "name": "DeepSeek 4.1 Flash", "efforts": {"none": "Без размышлений", "high": "Высокая"}, "analyze": ["text", "image"]},
+        {"id": 20, "name": "Mercury 3", "efforts": {}, "analyze": ["text"]},
+    ]
+    ctx = chat._chat_model_context(request, policy, options)
+    assert ctx["id"] == 10
+    assert ctx["label"] == "DeepSeek 4.1 Flash"
+    assert ctx["effort"] == "high"
+    assert ctx["effort_label"] == "Высокая"

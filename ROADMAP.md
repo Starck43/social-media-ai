@@ -55,6 +55,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ## Questions
 
+
 ### Priority P3
 
 - [Q-19](docs/tasks/q-19.md) Verify native mounts, ACLs, packaged parsers and real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`

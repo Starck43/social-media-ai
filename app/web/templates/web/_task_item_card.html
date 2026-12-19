@@ -46,14 +46,16 @@
                 </span>
                 {% endif %}
             </div>
-            <a class="task-hub-title" href="{{ item.href }}/results"
+            <a class="task-hub-title" href="{{ item.href if item.get('setup_draft') else item.href ~ '/results' }}"
+               {% if not item.get('setup_draft') %}
                data-task-results-open="{{ item.href }}/results"
                data-task-results-title="#{{ item.id }}: {{ item.title }}"
                data-task-results-card-href="{{ item.href }}"
                data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary"
-               {% if _modal %}target="_top"{% endif %}
-               title="Открыть результаты и собранные публикации">
-                <span>{{ item.title }}</span>
+               title="Открыть результаты и собранные публикации"
+               {% endif %}
+               {% if _modal %}target="_top"{% endif %}>
+                <span>#{{ item.id }}: {{ item.title }}</span>
                 {{ icon('arrow-up-right', 'task-hub-title-arrow') }}
             </a>
         </div>
@@ -212,6 +214,13 @@
             <a class="task-hub-detail-link" href="{{ item.href }}">
                 {{ icon('arrow-right') }}<span>Открыть карточку задачи</span>
             </a>
+            {% if item.get('setup_draft') %}
+            {% if item.get('can_resume_setup') %}
+            <a class="task-hub-detail-link" href="{{ item.href }}?tab=agent"{% if _modal %} target="_top"{% endif %}>
+                {{ icon('chat') }}<span>Завершить настройку с агентом</span>
+            </a>
+            {% endif %}
+            {% else %}
             <a class="task-hub-detail-link" href="{{ item.href }}/results"
                data-task-results-open="{{ item.href }}/results"
                data-task-results-title="#{{ item.id }}: {{ item.title }}"
@@ -219,6 +228,7 @@
                {% if _modal %}target="_top"{% endif %}>
                 {{ icon('chart') }}<span>Посмотреть результат работы</span>
             </a>
+            {% endif %}
         </div>
     </div>
 </li>

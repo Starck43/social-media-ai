@@ -1,0 +1,20 @@
+{% macro result_answer(task_id, kind, item, body) -%}
+<div class="task-answer">
+{% if result_answer_view is defined %}
+    {% set answer = result_answer_view(kind, item) %}
+    <div class="task-answer-markdown">{{ answer.html }}</div>
+    <div class="task-answer-tools">
+        <button type="button" class="ui-control" data-answer-copy>Копировать ответ</button>
+        <template data-answer-text>{{ answer.text }}</template>
+        {% if item.run_id %}
+        {% for fmt in answer.formats %}
+        <a class="ui-control" download href="/web/tasks/{{ task_id }}/results/export/{{ kind }}/{{ item.run_id }}/{{ item.id|default(item.run_id) }}/{{ answer.fingerprint }}/{{ fmt }}">{{ {'pdf':'PDF','docx':'Word (.docx)','xlsx':'Таблица Excel (.xlsx)','csv':'Таблица Excel (.csv)'}[fmt] }}</a>
+        {% endfor %}
+        {% endif %}
+        <span class="task-results-hint" data-answer-feedback role="status"></span>
+    </div>
+{% else %}
+    <p class="task-result-conclusion-summary whitespace-pre-line">{{ body }}</p>
+{% endif %}
+</div>
+{%- endmacro %}

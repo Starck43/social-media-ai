@@ -133,3 +133,91 @@ async def test_cli_refuses_old_writer_then_member_controls_only_reviewed_schedul
     assert json.loads(resumed.stdout)["enabled"]
     with workspace.scope():
         assert not (await AgentTask.objects.get(id=schedule_id)).is_active
+
+
+async def test_member_revision_history_sync_and_append_only_rollback(client, workspace, vk_sources):
+    from app.models import AgentScenario, TenantUser
+    from app.services.planner.canonical_tasks import CreateTask, task_service
+    from app.services.task_execution_plans import execution_plan_service
+
+    tenant = workspace.tenants[0].id
+    member = ["--tenant", str(tenant), "--user", str(workspace.user.id)]
+
+    async def cli(command, *args):
+        return await asyncio.to_thread(CliRunner().invoke, worktasks, [*member, command, str(card.id), *args])
+
+    with workspace.scope():
+        card = await task_service.create(CreateTask(title="Review only"))
+        async with async_session_maker() as db, db.begin():
+            scenario = AgentScenario(tenant_id=tenant, name="Synthetic", base_prompt="Private method one")
+            db.add(scenario)
+            await db.flush()
+        plan = {
+            "version": 1,
+            "dry_run": True,
+            "bindings": [
+                {
+                    "name": "feed",
+                    "capability": "vk.posts.read",
+                    "resource_id": vk_sources[0],
+                    "vk_access": {"mode": "api"},
+                }
+            ],
+            "steps": [
+                {
+                    "name": "collect",
+                    "operation": "social.collect",
+                    "bindings": ["feed"],
+                    "window": {"type": "rolling", "days": 7},
+                },
+                {
+                    "name": "analyze",
+                    "operation": "social.analyze",
+                    "inputs": {"posts": ["collect"]},
+                    "scenario_id": scenario.id,
+                },
+            ],
+        }
+        first = await execution_plan_service.publish(card.id, card.version, json.dumps(plan))
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AgentScenario, scenario.id)).base_prompt = "Private method two"
+
+    path = f"/api/v2/tasks/{card.id}/plan"
+    history = await client.get(path + "/revisions")
+    assert history.status_code == 200, history.text
+    assert history.json()["drift"]["drifted"] and "Private method" not in history.text
+    listing = await cli("revisions")
+    assert listing.exit_code == 0 and json.loads(listing.stdout) == history.json()
+    assert (await client.get(path + "/revisions?limit=51")).status_code == 422
+    assert (
+        await client.get(path + "/revisions", headers={TENANT_ID_HEADER: str(workspace.tenants[1].id)})
+    ).status_code == 404
+    for verb in ("sync-scenario", "rollback"):
+        assert (await client.post(path + "/" + verb, json={})).status_code == 422
+
+    sync = {"expected_version": first.task_version}
+    synced = await client.post(path + "/sync-scenario", json=sync)
+    assert synced.status_code == 200 and synced.json()["status"] == "synced", synced.text
+    assert (await client.post(path + "/sync-scenario", json=sync)).status_code == 409
+    version = synced.json()["task_version"]
+    rollback = {"target_revision": 1, "expected_version": version}
+    restored = await cli("rollback-revision", "--target-revision", "1", "--version", str(version))
+    assert restored.exit_code == 0, (restored.output, restored.exception)
+    third = json.loads(restored.stdout)
+    assert third["revision"] == 3 and third["rolled_back_from"] == 1
+    assert (await client.post(path + "/rollback", json=rollback)).status_code == 409
+    again = await cli("sync-scenario", "--version", str(third["task_version"]))
+    assert again.exit_code == 0 and json.loads(again.stdout)["revision"] == 4
+    rollback["expected_version"] = json.loads(again.stdout)["task_version"]
+    final = await client.post(path + "/rollback", json=rollback)
+    assert final.status_code == 200 and final.json()["revision"] == 5, final.text
+    current = (await client.get(path + "/revisions")).json()
+    assert [r["revision"] for r in current["revisions"]] == [5, 4, 3, 2, 1]
+    assert current["drift"]["drifted"]
+    async with async_session_maker() as db, db.begin():
+        assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))
+        await db.execute(
+            update(TenantUser).filter_by(tenant_id=tenant, user_id=workspace.user.id).values(is_active=False)
+        )
+    assert (await client.get(path + "/revisions")).status_code == 403
+    assert (await cli("revisions")).exit_code == 1

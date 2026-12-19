@@ -4,8 +4,8 @@
         'connected': ('check', 'Подключено'),
         'renew': ('refresh', 'Войти в VK заново' if platform == 'vk' else 'Обновить доступ'),
         'saved': ('clock-check', 'Доступ не подтверждён'),
-        'unknown': ('alert', 'Статус подключения неизвестен'),
+        'add': ('plus', 'Подключить'),
         'unavailable': ('alert', 'Подключение недоступно')
-    }.get(state, ('plus', 'Подключить')) %}
+    }.get(state, ('alert', 'Статус подключения неизвестен')) %}
     <span class="source-service-state" data-service-state="{{ state }}" role="img" aria-label="{{ label }}" title="{{ label }}">{{ icon(action) }}</span>
 {%- endmacro %}

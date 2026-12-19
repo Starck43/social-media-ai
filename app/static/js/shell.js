@@ -352,7 +352,8 @@
             document.querySelectorAll('[data-dialog-open]').forEach(trigger => {
                 if (trigger.dataset.dialogOpen === dialog.id) trigger.setAttribute('aria-expanded', 'false');
             });
-            if (!document.querySelector('dialog:modal')) restoreFocus(dialog, dialog.shellReturnFocus || dialog.shellLauncher);
+            if (!dialog.shellHandingOff) restoreFocus(dialog, dialog.shellReturnFocus || dialog.shellLauncher);
+            dialog.shellHandingOff = false;
         };
         // The open attribute is authoritative even if a reused native dialog's
         // queued close event has not arrived. Both paths perform cleanup once.
@@ -386,7 +387,10 @@
             const previous = launcher?.closest('dialog[open][data-dialog-handoff]');
             dialog.shellLauncher = launcher || document.activeElement;
             dialog.shellReturnFocus = previous?.shellLauncher || dialog.shellLauncher;
-            if (previous && previous !== dialog) previous.close();
+            if (previous && previous !== dialog) {
+                previous.shellHandingOff = true;
+                previous.close();
+            }
             dialog.showModal();
             notifyOpened(dialog);
         }

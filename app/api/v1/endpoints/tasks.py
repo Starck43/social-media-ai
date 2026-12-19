@@ -19,7 +19,17 @@ from app.schemas.task import (
     TaskRunRequest,
     TaskUpdate,
 )
+from app.services.planner.legacy_migration import LegacyExecutionTransferred
 from app.types import ActionType
+
+
+def _transferred(error: LegacyExecutionTransferred) -> HTTPException:
+    # The legacy payload cannot express a reviewed version or deletion intent.
+    # Offer the authorized read endpoint only, never a write redirect.
+    return HTTPException(
+        status_code=409,
+        detail={"code": "execution_transferred", "resolve": f"/api/v2/tasks/legacy/agent/{error.schedule_id}"},
+    )
 
 
 def _web_api_payload(payload: dict | None) -> dict:
@@ -515,39 +525,26 @@ async def update_task(
     if plan_source_ids is not None:
         source_ids = plan_source_ids
 
-    if task_plan_supplied:
-        from app.core.database import new_session
-        from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.core.database import new_session
+    from app.models.managers.agent_task_manager import AgentTaskManager
 
-        session = new_session()
-        try:
-            with tenant_scope(task.tenant_id):
-                async with session.begin():
+    session = new_session()
+    try:
+        with tenant_scope(task.tenant_id):
+            async with session.begin():
+                if updates or task_plan_supplied:
                     await AgentTask.objects.update_by_id(task_id, session=session, **updates)
+                if task_plan_supplied:
                     with service_permission_scope("agenttask", "update"):
                         await AgentTaskManager().set_sources(task_id, source_ids or [], session=session)
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
-        finally:
-            await session.close()
-    else:
-        from app.core.database import new_session
-        from app.models.managers.agent_task_manager import AgentTaskManager
-
-        # Resolve both row and relationship writes in the same persisted
-        # workspace, including legacy callers without a task_plan envelope.
-        session = new_session()
-        try:
-            with tenant_scope(task.tenant_id):
-                async with session.begin():
-                    if updates:
-                        await AgentTask.objects.update_by_id(task_id, session=session, **updates)
-                    if source_ids is not None:
-                        await AgentTaskManager().set_sources(task_id, source_ids, session=session)
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
-        finally:
-            await session.close()
+                elif source_ids is not None:
+                    await AgentTaskManager().set_sources(task_id, source_ids, session=session)
+    except LegacyExecutionTransferred as error:
+        raise _transferred(error) from None
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        await session.close()
 
     task = await AgentTask.objects.get(id=task_id)
     return _task_response(task)
@@ -563,7 +560,10 @@ async def delete_task(
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    await AgentTask.objects.delete(id=task_id)
+    try:
+        await AgentTask.objects.delete(id=task_id)
+    except LegacyExecutionTransferred as error:
+        raise _transferred(error) from None
 
 
 @router.patch("/{task_id}/pause")
@@ -579,8 +579,11 @@ async def pause_task(
 
     # The manager serializes schedule changes with source admission. Re-enter
     # the persisted tenant of the already-scoped task for that lock.
-    with tenant_scope(task.tenant_id):
-        await AgentTask.objects.update_by_id(task_id, is_active=resume)
+    try:
+        with tenant_scope(task.tenant_id):
+            await AgentTask.objects.update_by_id(task_id, is_active=resume)
+    except LegacyExecutionTransferred as error:
+        raise _transferred(error) from None
     task = await AgentTask.objects.get(id=task_id)
     return _task_response(task)
 
@@ -608,6 +611,8 @@ async def run_task(
             initiated_by_user_id=getattr(_user, "id", None),
             supersede_unfinished=True,
         )
+    except LegacyExecutionTransferred as error:
+        raise _transferred(error) from None
     except SourceJobBusy as busy:
         raise HTTPException(status_code=409, detail={"code": "source_busy", "job_id": busy.job.id}) from None
     except ValueError as error:

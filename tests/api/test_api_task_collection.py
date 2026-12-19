@@ -151,7 +151,7 @@ async def test_malformed_collection_is_a_400_and_does_not_mutate() -> None:
             assert response.status_code == 400
             assert "collection_limit_out_of_range" in response.json()["detail"]
 
-            current = await client.get(f"/api/v1/fixture-tasks/{task_id}", headers=headers)
+            current = await client.get(f"/api/v1/tasks/{task_id}", headers=headers)
             assert current.json()["payload"]["collection"]["limit"] == 250
         finally:
             await _drop(owner, tenant_id)

@@ -24,7 +24,6 @@ from ._shared import (
     SelectField,
     Source,
     Tenant,
-    action,
     cron_to_human,
     datetime,
     expose,
@@ -524,48 +523,14 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         pk = int(request.path_params["pk"])
         return AgentTask.objects.prefetch_related("sources", "agent_scenario").filter(id=pk).to_select()
 
-    @action(
-        name="run_now",
-        label="Выполнить сейчас",
-        add_in_list=True,
-        add_in_detail=True,
-    )
+    @expose("/action/run-now", methods=["GET"])
     async def run_now_action(self, request: Request):
-        """Render the confirmation step; only the CSRF-checked POST runs the task."""
-        from app.admin.actions import render_action_confirmation
-        from app.core.tenant_context import current_tenant_id, tenant_scope
-
-        pks = request.query_params.get("pks", "")
-        if not pks:
-            return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
-        task_id = int(pks.split(",")[0])
-
-        admin_user = self.get_admin_user(request)
-        if admin_user is None or not getattr(admin_user, "is_active", False):
-            raise HTTPException(status_code=403, detail="Доступ запрещён: оператор не аутентифицирован")
-
-        # The same scoped read the executor performs, so the page names the task
-        # only when the actor may actually see it.
-        with tenant_scope(current_tenant_id(), bypass=bool(getattr(admin_user, "is_superuser", False))):
-            task = await AgentTask.objects.get(id=task_id)
-        if task is None:
-            return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
-
-        return await render_action_confirmation(
-            self,
-            request,
-            title="Выполнить задачу сейчас",
-            message=(
-                f"Задача «{task.name}» будет поставлена в очередь немедленно. "
-                "Действие изменяет состояние и может списать токены провайдера."
-            ),
-            submit_label="Выполнить сейчас",
-            cancel_url=request.url_for("admin:list", identity=self.identity),
-        )
+        """Old bookmarks never offer a confirmation for an obsolete command."""
+        return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
 
     @expose("/action/run-now", methods=["POST"])
     async def run_now_submit(self, request: Request):
-        """Execute the confirmed run; the only state-changing entry point."""
+        """Verify stale forms, but never consume them as a new launch intent."""
         from app.admin.actions import verified_action_form
 
         form = await verified_action_form(request)
@@ -575,17 +540,9 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         return await self._run_task_now(request, int(pks.split(",")[0]))
 
     async def _run_task_now(self, request: Request, task_id: int):
-        """Run the selected task's job immediately; completes a @once task."""
+        """Limit any guidance to a schedule the authenticated actor can see."""
         from app.core.tenant_context import current_tenant_id, tenant_scope
-        from app.jobs.dispatcher import run_task_directly
-        from app.services.planner.legacy_migration import LegacyExecutionTransferred
 
-        # The manual Job admission boundary (`_admit_task_run`) credits the
-        # actor from the ambient permission_scope user into the Job row
-        # (`initiated_by_user_id`). That identity comes only from the session
-        # the admin authorization backend put on `request.state.admin_user` —
-        # never from query/path/body or the task payload. Fail closed when the
-        # trusted operator is absent or inactive.
         admin_user = self.get_admin_user(request)
         if admin_user is None or not getattr(admin_user, "is_active", False):
             raise HTTPException(status_code=403, detail="Доступ запрещён: оператор не аутентифицирован")
@@ -596,24 +553,10 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         with tenant_scope(current_tenant_id(), bypass=bool(getattr(admin_user, "is_superuser", False))):
             task = await AgentTask.objects.get(id=task_id)
         if task:
-            from app.core.permissions import permission_scope
-
-            try:
-                with permission_scope(admin_user):
-                    outcome = await run_task_directly(task)
-            except LegacyExecutionTransferred:
-                request.session["admin_message"] = {
-                    "type": "error",
-                    "message": "Расписание перенесено. Откройте карточку задачи и подтвердите запуск заново.",
-                }
-                return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
-            if outcome and outcome.get("status") == "failed":
-                request.session["admin_message"] = {
-                    "type": "error",
-                    "message": f"Задача «{task.name}» не выполнена: {outcome.get('error') or '?'}",
-                }
-            else:
-                request.session["admin_message"] = {"type": "success", "message": f"Задача «{task.name}» выполнена"}
+            request.session["admin_message"] = {
+                "type": "error",
+                "message": "Запуск по старому расписанию отключён. Откройте «Операции с задачами» и проверьте версию плана.",
+            }
         return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
 
 

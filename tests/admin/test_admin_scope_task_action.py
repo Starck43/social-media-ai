@@ -75,33 +75,40 @@ def _unwrapped_action():
 @pytest.mark.asyncio
 async def test_staff_run_now_reads_only_active_workspace_task(monkeypatch):
     workspace_a, workspace_b = await _workspace(), await _workspace()
-    task_a = await _task(workspace_a, "own-task")
-    task_b = await _task(workspace_b, "foreign-task")
-    actor = _Actor()
-    member_grants = frozenset({("agenttask", ActionType.UPDATE)})
-    dispatched = []
+    try:
+        task_a = await _task(workspace_a, "own-task")
+        task_b = await _task(workspace_b, "foreign-task")
+        actor = _Actor()
+        member_grants = frozenset({("agenttask", ActionType.UPDATE)})
+        dispatched = []
 
-    async def fake_run_task_directly(task):
-        dispatched.append(
-            {
-                "task_id": task.id,
-                "actor_id": getattr(get_current_user(), "id", None),
-                "tenant_ids": current_tenant_ids(),
-                "bypass": is_bypass(),
-            }
-        )
-        return {"status": "done"}
+        async def fake_run_task_directly(task):
+            dispatched.append(
+                {
+                    "task_id": task.id,
+                    "actor_id": getattr(get_current_user(), "id", None),
+                    "tenant_ids": current_tenant_ids(),
+                    "bypass": is_bypass(),
+                }
+            )
+            return {"status": "done"}
 
-    monkeypatch.setattr("app.jobs.dispatcher.run_task_directly", fake_run_task_directly)
-    action = _unwrapped_action()
+        monkeypatch.setattr("app.jobs.dispatcher.run_task_directly", fake_run_task_directly)
+        action = _unwrapped_action()
 
-    with tenant_scope(workspace_a.id), permission_scope(actor, member_grants=member_grants):
-        # The real AgentTask manager lookup must hide a guessed foreign ID.
-        await action(AgentTaskAdmin(), _Request(task_b.id, actor), task_b.id)
+        with tenant_scope(workspace_a.id), permission_scope(actor, member_grants=member_grants):
+            # The real AgentTask manager lookup must hide a guessed foreign ID.
+            foreign = _Request(task_b.id, actor)
+            await action(AgentTaskAdmin(), foreign, task_b.id)
+            assert not foreign.session
+            assert dispatched == []
+
+            own = _Request(task_a.id, actor)
+            await action(AgentTaskAdmin(), own, task_a.id)
+            assert own.session["admin_message"]["type"] == "error"
+
         assert dispatched == []
-
-        own = _Request(task_a.id, actor)
-        await action(AgentTaskAdmin(), own, task_a.id)
-        assert own.session["admin_message"]["type"] == "error"
-
-    assert dispatched == []
+    finally:
+        with _trusted_setup():
+            await Tenant.objects.delete_by_id(workspace_a.id)
+            await Tenant.objects.delete_by_id(workspace_b.id)

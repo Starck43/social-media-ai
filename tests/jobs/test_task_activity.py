@@ -27,6 +27,7 @@ from app.models import AgentScenario, AgentTask, Platform, Source, User
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import SourceType
+from tests.shared.account_cleanup import purge_account
 from tests.shared.legacy_task_adapters import historical_web_app
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
@@ -107,8 +108,8 @@ def _past() -> datetime:
 
 async def _drop(user: User | None, tenant_id: int | None) -> None:
     if user is not None:
-        await User.objects.delete_user(user.id)
-    if tenant_id is not None:
+        await purge_account(user.id)
+    elif tenant_id is not None:
         await tenants.delete_by_id(tenant_id)
 
 

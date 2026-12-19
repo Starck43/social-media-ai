@@ -263,3 +263,61 @@ async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, tr
         trigger = await db.get(TaskTrigger, armed.trigger_id)
         assert trigger.enabled and trigger.next_due_at == armed.next_due_at
         assert not await db.scalar(select(Job.id).where(Job.tenant_id == workspace.tenants[0].id))
+
+
+async def test_onboarding_uses_visible_canonical_card_and_never_dispatches(drill, workspace):
+    import re
+
+    password = "synthetic-onboarding"
+    async with async_session_maker() as db, db.begin():
+        await db.execute(
+            update(User).where(User.id == workspace.user.id).values(hashed_password=get_password_hash(password))
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_application()), base_url="http://testserver"
+    ) as http:
+
+        def csrf(page):
+            return re.search(r'name="_csrf" value="([^"]+)"', page.text).group(1)
+
+        login = await http.get("/web/login")
+        await http.post(
+            "/web/login", data={"_csrf": csrf(login), "username": workspace.user.username, "password": password}
+        )
+        page = await http.get("/web/onboarding")
+        assert page.status_code == 200
+        assert 'action="/web/tasks"' not in page.text
+        assert 'href="/web/tasks/new"' in page.text
+        editor = await http.get("/web/tasks/new")
+        assert editor.status_code == 200
+        saved = await http.post("/web/tasks/new", data={"_csrf": csrf(editor), "title": "First manual card"})
+        assert saved.status_code == 303
+        after = await http.get("/web/onboarding")
+        assert "Задача создана" in after.text
+        async with async_session_maker() as db:
+            assert not await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == workspace.tenants[0].id))
+            assert not await db.scalar(select(Job.id).where(Job.tenant_id == workspace.tenants[0].id))
+
+
+async def test_operator_oneoff_unknown_source_leaves_no_schedule(drill, workspace, operator):
+    tenant = workspace.tenants[0].id
+    args = ["--operator-user", str(operator.id), "collect", "--tenant", str(tenant), "--sources", "2147483647"]
+    result = await asyncio.to_thread(CliRunner().invoke, task_app, args)
+    assert result.exit_code != 0
+    async with async_session_maker() as db:
+        assert not await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == tenant))
+        assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))
+
+
+async def test_raw_oneoff_requires_create_before_source_processing(drill, workspace):
+    from fastapi import HTTPException
+
+    from app.api.v1.endpoints.tasks import run_task_oneoff
+    from app.types import ActionType
+
+    with workspace.scope(grants=frozenset({("agenttask", ActionType.UPDATE)})):
+        with pytest.raises(HTTPException) as denied:
+            await run_task_oneoff("collect", {}, [2147483647], None, workspace.user)
+        assert denied.value.status_code == 403
+        assert denied.value.detail == "Missing permission: agenttask.create"

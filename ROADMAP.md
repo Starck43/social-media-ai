@@ -38,6 +38,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
+- [P22-T127](docs/tasks/p22-t127.md) Render and export saved task answers — **IN_PROGRESS** · Astra · `Sentinel_c060596403e88191bd2920c75faa4a3a` · `P2` · `C3`
+
 - [P22-T126](docs/tasks/p22-t126.md) Correct empty-section service drawers, availability and read-only actions — **IN_PROGRESS** · Astra · `Sentinel_51c0cb99448881918b65e5428b27109d` · `P2` · `C3`
 
 

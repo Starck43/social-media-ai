@@ -590,8 +590,15 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
     """Model badge for the chat heading: explicit choice or the automatic default."""
     tenant = getattr(getattr(request, "state", None), "tenant", None)
     selected = getattr(tenant, "agent_model_id", None) if tenant is not None else None
-    label = str(policy.get("model_display_name") or policy.get("model_name") or "")
-    effective = next((item for item in options or [] if item["id"] == policy.get("model_id")), None)
+    options_list = options or []
+    selected_opt = next((item for item in options_list if item["id"] == selected), None) if selected is not None else None
+    effective = selected_opt or next((item for item in options_list if item["id"] == policy.get("model_id")), None)
+    effective_id = effective["id"] if effective else policy.get("model_id")
+    label = (
+        str(effective.get("name") or effective.get("label") or "")
+        if selected_opt is not None and policy.get("model_id") != selected
+        else str(policy.get("model_display_name") or policy.get("model_name") or "")
+    )
     effort = getattr(tenant, "agent_reasoning_effort", None) if selected else None
     efforts = effective.get("efforts", {}) if effective and effective["id"] == selected else {}
     return {
@@ -599,7 +606,7 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
         "is_auto": selected is None,
         "effort": effort if effort in efforts else None,
         "effort_label": efforts.get(effort),
-        "id": policy.get("model_id"),
+        "id": effective_id,
         "analyze": list(effective["analyze"]) if effective else [],
     }
 
@@ -896,17 +903,11 @@ async def chat_send(
                 + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови "
                 + "work_task_edit (scope='occurrence', expected_version из work_task_get), чтобы задать "
                 + "понятные title и description, и сохрани параметры через work_task_editor_draft. "
-                + "После work_task_edit / work_task_editor_draft / work_task_publish (включая вызов с "
-                + "launch_request_key, который сразу запускает задачу) прямо сообщи, что именно "
-                + "сохранено в задаче и, если запуск запрошен, что он запрошен. Не показывай служебные "
-                + "имена инструментов и коды статусов (todo, in_progress): говори по-русски о результате. "
-                + "Не создавай дубликат через work_task_create; подключения требуют отдельного разрешения. "
-                + "Для платного анализа не задавай отдельный прозаический вопрос про оплату: проверь план с "
-                + "pay_with_own_account=true. Для немедленного выполнения, в том числе платного анализа, "
-                + "вызови work_task_publish с launch_request_key: одна стандартная кнопка подтверждает "
-                + "оплату, сохранение и запуск. Не дублируй запуск через work_task_run после "
-                + "подтверждённого work_task_publish с launch_request_key и не проси подтвердить "
-                + "сохранение плана ещё раз.]\n"
+                + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно "
+                + "сохранено в задаче. Не показывай служебные имена инструментов и коды статусов "
+                + "(todo, in_progress): говори по-русски о результате. "
+                + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют "
+                + "отдельных разрешений.]\n"
                 + text
             )
     # An explicit selection is context, never authority. Validate it again at

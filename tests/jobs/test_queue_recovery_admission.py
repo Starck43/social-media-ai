@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import unittest
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
@@ -242,6 +243,12 @@ class Base:
     @classmethod
     def __class_getitem__(cls, item):
         return cls
+
+    @asynccontextmanager
+    async def _get_owned_session(self, session):
+        # Admission must pass the caller-owned transaction to enqueue.
+        assert session is not None
+        yield session
 
     async def _apply_tenant(self, session, kwargs):
         return kwargs | {"tenant_id": self.fixture.tenant}

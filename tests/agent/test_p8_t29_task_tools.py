@@ -37,7 +37,7 @@ def test_task_writes_use_confirmed_card_commands_and_external_actions_stay_confi
 
 
 async def test_execute_once_delegates_fixed_job_and_request_key(monkeypatch) -> None:
-    from app.agent.toolset import tasks
+    from tests.shared import legacy_agent_writers as tasks
 
     calls = []
 
@@ -45,7 +45,7 @@ async def test_execute_once_delegates_fixed_job_and_request_key(monkeypatch) -> 
         calls.append((plan, request_id, job_type))
         return {"status": "queued", "task_id": 31, "job_id": 41}
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=launch)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=launch)
     plan = {"trigger": {"type": "once"}, "source_scope": "selected"}
 
     result = await tasks.task_execute_once("request-123", plan)
@@ -60,7 +60,7 @@ async def test_execute_once_delegates_fixed_job_and_request_key(monkeypatch) -> 
 
 
 async def test_execute_once_rejects_missing_and_extra_arguments_before_launch(monkeypatch) -> None:
-    from app.agent.toolset import tasks
+    from tests.shared import legacy_agent_writers as tasks
 
     calls = []
 
@@ -68,7 +68,7 @@ async def test_execute_once_rejects_missing_and_extra_arguments_before_launch(mo
         calls.append(True)
         return {"status": "queued"}
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=launch)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=launch)
 
     assert await tasks.task_execute_once() == {
         "error": "The task launch request is invalid.",
@@ -82,12 +82,12 @@ async def test_execute_once_rejects_missing_and_extra_arguments_before_launch(mo
 
 
 async def test_execute_once_surfaces_a_replayed_request(monkeypatch) -> None:
-    from app.agent.toolset import tasks
+    from tests.shared import legacy_agent_writers as tasks
 
     async def replay(plan, *, request_id, job_type):
         return {"status": "replayed", "task_id": 31, "job_id": 41}
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=replay)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=replay)
     assert await tasks.task_execute_once("request-123", {"trigger": {"type": "once"}}) == {
         "status": "replayed",
         "task_id": 31,
@@ -96,8 +96,8 @@ async def test_execute_once_surfaces_a_replayed_request(monkeypatch) -> None:
 
 
 async def test_execute_once_rejects_a_recurring_trigger_through_shared_guard(monkeypatch) -> None:
-    from app.agent.toolset import tasks
     from app.services.task_contracts import TaskLaunchError
+    from tests.shared import legacy_agent_writers as tasks
 
     async def launch(plan, *, request_id, job_type):
         assert job_type == "analyze"
@@ -105,7 +105,7 @@ async def test_execute_once_rejects_a_recurring_trigger_through_shared_guard(mon
             raise TaskLaunchError("schedule_confirmation_required")
         return {"status": "queued"}
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=launch)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=launch)
     result = await tasks.task_execute_once("request-123", {"trigger": {"type": "schedule", "cron": "0 9 * * *"}})
     assert result == {
         "error": "Recurring tasks require explicit schedule confirmation.",
@@ -114,15 +114,15 @@ async def test_execute_once_rejects_a_recurring_trigger_through_shared_guard(mon
 
 
 async def test_execute_once_maps_plan_validation_to_a_bounded_error_code(monkeypatch) -> None:
-    from app.agent.toolset import tasks
     from app.services.task_plans import TaskPlanError
+    from tests.shared import legacy_agent_writers as tasks
 
     marker = "provider secret must not escape"
 
     async def launch(*_args, **_kwargs):
         raise TaskPlanError(marker)
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=launch)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=launch)
 
     assert await tasks.task_execute_once("request-123", {"trigger": {"type": "once"}}) == {
         "error": "Invalid task plan (task_plan_invalid).",
@@ -131,15 +131,15 @@ async def test_execute_once_maps_plan_validation_to_a_bounded_error_code(monkeyp
 
 
 async def test_execute_once_hides_known_and_unknown_external_error_text(monkeypatch) -> None:
-    from app.agent.toolset import tasks
     from app.services.task_contracts import TaskLaunchError
+    from tests.shared import legacy_agent_writers as tasks
 
     marker = "provider credential detail"
 
     async def known(*_args, **_kwargs):
         raise TaskLaunchError("request_id_conflict", cause=RuntimeError(marker))
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=known)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=known)
     known_result = await tasks.task_execute_once("request-123", {"trigger": {"type": "once"}})
     assert known_result == {
         "error": "request_id was already used for different task conditions",
@@ -150,7 +150,7 @@ async def test_execute_once_hides_known_and_unknown_external_error_text(monkeypa
     async def unknown(*_args, **_kwargs):
         raise RuntimeError(marker)
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=unknown)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=unknown)
     unknown_result = await tasks.task_execute_once("request-123", {"trigger": {"type": "once"}})
     assert unknown_result == {
         "error": "The launch result is unconfirmed; inspect the task before retrying.",

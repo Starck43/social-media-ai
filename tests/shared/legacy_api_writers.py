@@ -81,8 +81,8 @@ async def run_task_plan(
     from app.jobs.source_activity import SourceJobBusy
     from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
     from app.services.task_contracts import TaskLaunchArguments, TaskLaunchError
-    from app.services.task_launch import launch_social_task
     from app.services.task_plans import TaskPlanError
+    from tests.shared.legacy_task_launch import launch_social_task
 
     # One-off plans create a task receipt, so callers need both rights even
     # though the legacy task-run route only requires update.

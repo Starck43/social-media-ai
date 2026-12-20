@@ -10,8 +10,8 @@ from __future__ import annotations
 import inspect
 
 from app.agent import runtime
-from app.agent.toolset import tasks
 from app.agent.tools import tool_specs
+from tests.shared import legacy_agent_writers as tasks
 
 
 def test_task_add_and_update_accept_collection() -> None:

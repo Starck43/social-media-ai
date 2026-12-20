@@ -80,7 +80,7 @@ async def test_plan_preview_preserves_required_keys_and_denial_reasons(monkeypat
 async def test_launch_denial_is_a_403_with_the_canonical_decision(monkeypatch):
     decision = _denied_decision()
     launch = AsyncMock(side_effect=EntitlementDenied(decision))
-    monkeypatch.setattr("app.services.task_launch.launch_social_task", launch)
+    monkeypatch.setattr("tests.shared.legacy_task_launch.launch_social_task", launch)
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     with pytest.raises(HTTPException) as raised:

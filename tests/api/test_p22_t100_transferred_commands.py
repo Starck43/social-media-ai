@@ -250,7 +250,7 @@ async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, tr
     from types import SimpleNamespace
 
     from app.admin.views import AgentTaskAdmin
-    from app.agent.toolset import tasks
+    from tests.shared import legacy_agent_writers as tasks
 
     schedule_id, armed = transferred
     with workspace.scope():

@@ -180,7 +180,7 @@ async def test_both_morning_brief_writers_refuse_new_slot_at_capacity(drill, wor
 
 async def test_once_only_admission_does_not_spend_a_schedule_slot(drill, workspace, vk_sources, monkeypatch):
     from app.core.config import settings
-    from app.services.task_launch import launch_social_task
+    from tests.shared.legacy_task_launch import launch_social_task
 
     tenant = workspace.tenants[0].id
     plan = dict(

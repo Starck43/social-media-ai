@@ -19,6 +19,7 @@ from ._shared import (
     Request,
     Select,
     SelectField,
+    action,
     cron_to_human,
     expose,
     logger,
@@ -240,7 +241,7 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         pk = int(request.path_params["pk"])
         return AgentTask.objects.prefetch_related("sources", "agent_scenario").filter(id=pk).to_select()
 
-    @expose("/action/run-now", methods=["GET"])
+    @action(name="run-now", add_in_list=False, add_in_detail=False, include_in_schema=False)
     async def run_now_action(self, request: Request):
         """Old bookmarks never offer a confirmation for an obsolete command."""
         return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)

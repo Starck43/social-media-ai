@@ -480,37 +480,103 @@ class TodayRepository:
             .limit(limit * 2)
         )
 
-    async def planner_tasks(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
+    async def planner_tasks(
+        self, workspace_id: int, limit: int = PROVIDER_LIMIT, *, view=None, now=None, tz=None
+    ) -> list[Any]:
         from types import SimpleNamespace
 
-        from sqlalchemy import select
+        from sqlalchemy import DateTime, and_, case, cast, exists, func, or_, select
 
         from app.core.database import async_session_maker
         from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.models.planner import Task
+        from app.models.planner import Task, TaskTrigger
+        from app.models.planner.today_result_read import today_task_dispositions as state
         from app.services.planner.canonical_tasks import task_service
-        from app.services.workspace.task_queries import default_task_visibility
+        from app.services.workspace.task_queries import day_bounds
+        from app.services.workspace.today_agenda import PRIORITIES, decorate_tasks
         from app.types import ActionType
 
         if is_bypass() or current_tenant_id() != workspace_id:
             raise PermissionError("planner_scope_denied")
-        page_limit = min(limit * 3, 100)
+        now = now or _utc_now()
+        day, start, end = day_bounds(tz, now=now)
         async with async_session_maker() as session, session.begin():
-            identity = await task_service.action_actor(session, ActionType.VIEW)
+            identity = await task_service.action_actor(session, ActionType.VIEW, member_channel="web")
+            trigger = select(TaskTrigger.id).where(
+                TaskTrigger.tenant_id == workspace_id, TaskTrigger.task_id == Task.id
+            )
+            any_schedule = or_(Task.recurrence.is_not(None), Task.recurrence_source != "planner", exists(trigger))
+            late = or_(Task.due_at < now, Task.due_date < day)
+            late = func.coalesce(late, False)
+            overdue = and_(~any_schedule, late)
+            today_due = or_(
+                Task.due_date == day,
+                and_(Task.due_at >= start, Task.due_at < end),
+                exists(
+                    trigger.where(
+                        TaskTrigger.enabled.is_(True), TaskTrigger.next_due_at >= start, TaskTrigger.next_due_at < end
+                    )
+                ),
+            )
+            today_due = func.coalesce(today_due, False)
+            marked = select(state.c.task_id).where(
+                state.c.tenant_id == workspace_id, state.c.user_id == identity[1], state.c.task_id == Task.id
+            )
+            snooze = or_(Task.paused_at.is_not(None), exists(marked.where(state.c.snoozed_until > now)))
+            hidden = exists(marked.where(state.c.dismissed.is_(True)))
             query = select(Task).where(
                 Task.tenant_id == workspace_id,
                 task_service.visibility(identity[1], identity[2]),
-                default_task_visibility(),
+                Task.status.in_(("todo", "in_progress")),
+                or_(
+                    ~exists(trigger), exists(trigger.where(TaskTrigger.enabled.is_(True))), Task.paused_at.is_not(None)
+                ),
+                ~(and_(exists(trigger), Task.recurrence.is_(None), late)),
             )
-            rows = []
-            for statuses in (("todo", "in_progress"), ("done",)):
-                rows.extend(
-                    await session.scalars(
-                        query.where(Task.status.in_(statuses)).order_by(Task.id.desc()).limit(page_limit)
-                    )
-                )
-            items = await task_service.project_for_actor(rows, session, identity)
-        return [SimpleNamespace(tenant_id=workspace_id, canonical_task=True, **task.model_dump()) for task in items]
+            if view == "mine":
+                query = task_service.filter_list(query, identity, "mine")
+            # Use one deadline axis (all-day lasts until the next local midnight).
+            deadline = func.coalesce(
+                Task.due_at, func.timezone(tz or "UTC", cast(Task.due_date, DateTime) + timedelta(days=1))
+            )
+            query = query.order_by(
+                case({key: v[0] for key, v in PRIORITIES.items()}, value=Task.priority, else_=4),
+                deadline.asc().nulls_last(),
+                Task.id,
+            )
+            rows = {}
+            for category in (
+                and_(~hidden, ~snooze, overdue),
+                and_(~hidden, ~snooze, ~overdue, today_due),
+                and_(~hidden, ~snooze, ~overdue, ~today_due),
+                and_(~hidden, snooze),
+                hidden,
+            ):
+                rows.update((r.id, r) for r in await session.scalars(query.where(category).limit(min(limit * 2, 100))))
+            # Keep ordinary tasks closed today discoverable without crowding any open bucket.
+            # A completed recurring series disappears from the agenda, not from unread run history.
+            closed = select(Task).where(
+                Task.tenant_id == workspace_id,
+                task_service.visibility(identity[1], identity[2]),
+                Task.status == "done",
+                Task.completed_at >= start,
+                Task.completed_at < end,
+                ~any_schedule,
+            )
+            closed = task_service.filter_list(closed, identity, "mine").order_by(Task.completed_at.desc(), Task.id)
+            rows.update((r.id, r) for r in await session.scalars(closed.limit(limit)))
+            extras = await decorate_tasks(session, list(rows.values()), identity, now=now)
+            items = await task_service.project_for_actor(list(rows.values()), session, identity)
+        return [
+            SimpleNamespace(
+                tenant_id=workspace_id,
+                canonical_task=True,
+                scope_matched=view == "mine",
+                **item.model_dump(),
+                **extras[item.id],
+            )
+            for item in items
+        ]
 
     async def planner_schedule(self, task_id: int):
         from app.services.planner.canonical_tasks import task_service
@@ -733,7 +799,6 @@ class TodayRepository:
         }
 
 
-
 _CONNECT_DIALOG_PLATFORMS = frozenset(
     {
         "vk",
@@ -890,7 +955,7 @@ class TodayProjection:
             joined = ", ".join(parts)
             payload["headline"] = joined[0].upper() + joined[1:] + "."
         else:
-            payload["headline"] = str(brief_data.get("summary") or "Срочных событий за время вашего отсутствия нет.")
+            payload["headline"] = str(brief_data.get("summary") or "По проверенным данным срочных событий не обнаружено.")
         notices = brief_data.get("notices")
         payload["notices"] = (
             [str(row) for row in notices if isinstance(row, str)][:3] if isinstance(notices, list) else []
@@ -1125,14 +1190,19 @@ class TodayProjection:
 
         if can_planner:
             try:
-                for ptask in await self.repo.planner_tasks(self.workspace_id, limit=PROVIDER_LIMIT):
+                planner_kwargs = (
+                    dict(view=self.scope, now=self.now, tz=self.tz_name)
+                    if isinstance(self.repo, TodayRepository)
+                    else {}
+                )
+                for ptask in await self.repo.planner_tasks(self.workspace_id, limit=PROVIDER_LIMIT, **planner_kwargs):
                     if getattr(ptask, "tenant_id", None) != self.workspace_id or not _positive_int(
                         getattr(ptask, "id", None)
                     ):
                         continue
                     owner_id = getattr(ptask, "owner_user_id", None)
                     assignee_id = getattr(ptask, "assignee_id", None)
-                    is_own = self.user_id in {owner_id, assignee_id}
+                    is_own = getattr(ptask, "scope_matched", False) or self.user_id in {owner_id, assignee_id}
                     if not is_own and (self.scope == "mine" or not is_mgr):
                         continue
                     status = str(getattr(ptask, "status", "todo")).lower()
@@ -1172,9 +1242,14 @@ class TodayProjection:
                     )
                     due_at_local = _to_local_dt(due_at, local_now.tzinfo) if isinstance(due_at, datetime) else None
                     due_day = due_d or (due_at_local.date() if due_at_local is not None else None)
-                    if not is_done and not source_unavail and (due_day is None or due_day > today_date):
+                    from app.services.workspace.today_agenda import describe
+
+                    agenda = describe(ptask, schedule, local_now)
+                    if agenda is None and (
+                        not is_done or getattr(ptask, "recurrence", None) or getattr(ptask, "trigger_exists", False)
+                    ):
                         continue
-                    is_overdue = not is_done and due_day is not None and due_day < today_date
+                    is_overdue = bool(agenda and agenda["agenda_bucket"] == "overdue")
                     if is_done:
                         time_label = completed_dt.strftime("%H:%M") if completed_dt is not None else "—"
                     elif due_day == today_date and due_at_local is not None:
@@ -1189,6 +1264,13 @@ class TodayProjection:
                     items.append(
                         {
                             "item_key": f"plan:{'task' if getattr(ptask, 'canonical_task', False) else 'planner'}:{self.workspace_id}:{ptask.id}",
+                            **(
+                                agenda
+                                or {
+                                    "canonical": bool(getattr(ptask, "canonical_task", False)),
+                                    "completed_sort": completed_dt.timestamp() if completed_dt else 0,
+                                }
+                            ),
                             "kind": "planner_task",
                             "id": ptask.id,
                             "title": title,
@@ -1358,15 +1440,28 @@ class TodayProjection:
                 errors.append("agent_tasks")
                 logger.warning("Today upcoming_agent_tasks provider failed", exc_info=True)
 
-        items.sort(
-            key=lambda row: (
-                bool(row.get("is_done")),
-                (row.get("time_label") in (None, "", "—")),
-                str(row.get("time_label") or "99:99"),
+        from app.services.workspace.today_agenda import pack_agenda
+
+        # Legacy callers of today_plan keep its time-limited contract. New agenda includes
+        # open upcoming/no-deadline tasks and separates personal snoozes from completed work.
+        section.meta = {
+            "agenda": pack_agenda(items, self.actor_states, include_hidden=self.include_dismissed),
+            "has_dismissed": any(
+                self.actor_states.get(i.get("item_key"), {}).get("state") == "dismissed" for i in items
+            ),
+        }
+        plan_items = [
+            i for i in items if i.get("agenda_bucket", "today") in {"today", "overdue"} or i.get("stale_or_unavailable")
+        ]
+        plan_items.sort(
+            key=lambda r: (
+                bool(r.get("is_done")),
+                r.get("time_label") in (None, "", "—"),
+                r.get("time_label") or "99:99",
             )
         )
-        section.items, section.hidden_count = self._apply_actor_state(items)
-        if errors and not section.items:
+        section.items, section.hidden_count = self._apply_actor_state(plan_items)
+        if errors and not (section.items or any(section.meta["agenda"].values())):
             section.status = "unavailable"
             section.reason = "Не удалось загрузить план на сегодня."
         elif errors:
@@ -1583,8 +1678,7 @@ class TodayProjection:
                 if state not in {"reauth", "renewable", "renewal_unverified"}:
                     continue
                 if not has_live_overview and (
-                    not getattr(status, "needs_action", False)
-                    or not getattr(status, "can_connect", False)
+                    not getattr(status, "needs_action", False) or not getattr(status, "can_connect", False)
                 ):
                     continue
                 label = platform_labels[plat]

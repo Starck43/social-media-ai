@@ -294,7 +294,10 @@ async def test_today_dashboard_removes_chat_buttons_preserves_css_vars_and_build
         assert forbidden not in html
 
     assert "среда, 2 декабря 2026 г." in html
-    assert "Пока вас не было" in html
+    # T132 unifies the old absence and rolling-24h cards, without implying a last-visit timestamp.
+    assert "Что требует внимания" in html
+    assert "Перейти в чат" in html
+    assert html.count('data-today-section="recent_results"') == 1
     assert "План на сегодня" in html
     assert "data-object-context" in html
     assert 'data-context-type="page"' in html

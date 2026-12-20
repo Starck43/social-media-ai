@@ -10,6 +10,9 @@ from test_p20_t07_today_home import ALL_RIGHTS, FakePerms, FakeTodayRepository, 
 
 from app.services.workspace.today import TODAY_SECTION_ORDER, TodayProjection, clear_today_state_for_tests
 
+# All cases use FakeTodayRepository, pure grouping and template renders, not the DB.
+__source_only__ = True
+
 
 @pytest.fixture(autouse=True)
 def _reset_today_state():
@@ -105,7 +108,7 @@ async def test_today_uses_one_action_section_with_per_item_actions():
     assert html.index('data-today-section="today_plan"') < html.index('data-today-section="awaiting_reply"')
     assert 'data-today-section="decisions"' in html
     assert 'data-today-section="awaiting_reply"' in html
-    assert "Собрано за последние 24 часа" in html
+    assert "Новые результаты" in html and "Собрано за последние 24 часа" not in html
     assert "Ждут ответа" in html
     assert "Согласовать" in html
     assert "Ответить" in html
@@ -137,8 +140,8 @@ async def test_today_brief_is_full_width_and_summarizes_existing_sections():
 
     html = _render_dashboard(snap, perms=perms)
     assert 'class="ui-card today-brief-card"' in html
-    assert "today-brief-lines" in html
-    assert "Пока вас не было" in html
+    assert "Что требует внимания" in html and "Новые результаты" in html
+    assert "Перейти в чат" in html and "Пока вас не было" not in html
     assert "Обсудить в чате" not in html
     assert "Открыть чат с агентом" not in html
 
@@ -254,43 +257,26 @@ async def test_today_completed_personal_task_expired_tg_and_partial_run_flow():
     assert "today-done-row" in html
     assert "today-done-title" in html
     assert 'href="#today-attention"' in html
-    assert "data-today-runs-24h" in html
-    assert 'href="/web/tasks/5?run_id=303#run-303"' in html
-    assert "Частично" in html
+    # A legacy run count is not evidence of an unread and currently accessible result.
+    assert "data-today-runs-24h" not in html and "/web/tasks/5?run_id=303#run-303" not in html
+    assert "Не удалось проверить непросмотренные результаты" in html
     assert 'data-recipient="Рабочий чат студии"' in html
     assert 'data-inbound-id="501"' in html
 
 
 @pytest.mark.asyncio
-async def test_today_command_hash_field_timezone_and_starvation_fixes(monkeypatch):
-    from unittest.mock import AsyncMock
+async def test_today_command_hash_field_timezone_and_starvation_fixes():
+    from app.services.workspace.today_agenda import pack_agenda
 
-    from app.core import tenant_context
-    from app.services.planner.tasks import planner_service
-    from app.services.workspace.today import TodayRepository
-
-    # 1. Completed tasks must not crowd out active todo items in TodayRepository.planner_tasks.
-    monkeypatch.setattr(tenant_context, "current_tenant_id", lambda: 7)
-    monkeypatch.setattr(tenant_context, "is_bypass", lambda: False)
-    active_task = NS(id=1, model_dump=lambda: {"id": 1, "title": "Active", "status": "todo"})
-    many_done = [
-        NS(id=100 + i, model_dump=lambda: {"id": 100 + i, "title": f"Done {i}", "status": "done"}) for i in range(15)
+    # Completed and in-progress rows have independent caps (also exercised on the real DB route).
+    items = [{"id": 1, "item_key": "1", "agenda_bucket": "current", "is_done": False}] + [
+        {"id": i, "item_key": str(i), "is_done": True, "completed_sort": i} for i in range(100, 115)
     ]
-    monkeypatch.setattr(
-        planner_service,
-        "list",
-        AsyncMock(
-            side_effect=[
-                {"items": [active_task], "next_before_id": None},
-                {"items": [], "next_before_id": None},
-                {"items": many_done, "next_before_id": None},
-            ]
-        ),
-    )
-    rows = await TodayRepository().planner_tasks(7, limit=5)
-    assert any(r.id == 1 and r.status == "todo" for r in rows)
+    grouped = pack_agenda(items, {}, limit=5)
+    assert [r["id"] for r in grouped["current"]] == [1]
+    assert [r["id"] for r in grouped["completed"]] == [114, 113, 112, 111, 110]
 
-    # 2. Local timezone (Europe/Moscow = UTC+3) decides "completed today".
+    # Local timezone (Europe/Moscow = UTC+3) decides "completed today".
     now_utc = datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc)
     repo = FakeTodayRepository(
         planner_tasks=[
@@ -359,7 +345,7 @@ async def test_today_command_hash_field_timezone_and_starvation_fixes(monkeypatc
             }
         ],
     )
-    assert 'href="/web/tasks/5?run_id=303#run-303"' in html
+    assert "/web/tasks/5?run_id=303#run-303" not in html and "data-home-results" in html
     assert 'data-hash-field="expected_payload_hash"' in html
     assert 'action="/web/today/item-state"' in html
     assert "data-today-workspace data-workspace-id=" in html

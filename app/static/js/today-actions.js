@@ -41,6 +41,45 @@
     });
   }
 
+  // Reuse the versioned canonical completion endpoint. Opening, Escape or Cancel
+  // never submits. Only a confirmed success refreshes the current dashboard.
+  document.addEventListener('click', (event) => {
+    const trigger = event.target.closest('[data-today-complete]');
+    const dialog = document.getElementById('today-complete-dialog');
+    if (!trigger || !dialog || dialog.open || !/^\d+$/.test(trigger.dataset.todayComplete)) return;
+    const form = dialog.querySelector('[data-today-complete-form]');
+    const version = trigger.dataset.taskVersion;
+    if (!form || !/^[1-9]\d*$/.test(version)) return;
+    wireDialogClose(dialog);
+    form.action = '/web/tasks/' + trigger.dataset.todayComplete + '/complete';
+    form.elements.expected_version.value = version;
+    form.querySelector('[type=submit]').disabled = false;
+    form.querySelector('[role=status]').textContent = '';
+    dialog.querySelector('[data-today-complete-label]').textContent = trigger.dataset.taskLabel || '';
+    dialog.querySelector('[data-today-recurring-note]').hidden = trigger.dataset.recurring !== '1';
+    dialog.showModal();
+  });
+
+  document.addEventListener('submit', async (event) => {
+    const form = event.target.closest('[data-today-complete-form]');
+    if (!form) return;
+    event.preventDefault();
+    const button = form.querySelector('[type=submit]');
+    if (button.disabled || !form.closest('dialog')?.open) return;
+    button.disabled = true;
+    const status = form.querySelector('[role=status]');
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST', body: new FormData(form), credentials: 'same-origin', redirect: 'manual'
+      });
+      if (response.type === 'opaqueredirect' || response.status === 303) {
+        window.location.reload();
+        return;
+      }
+      status.textContent = response.status === 409 ? 'Задача изменилась. Обновите страницу.' : 'Не удалось закрыть задачу. Проверьте доступ и обновите страницу.';
+    } catch (_) { status.textContent = 'Ответ не получен. Проверьте состояние задачи перед повтором.'; }
+  });
+
   document.addEventListener('click', (event) => {
     const warnLink = event.target.closest('[data-today-brief-warning]');
     if (warnLink) {

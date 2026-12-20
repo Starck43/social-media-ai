@@ -1,0 +1,36 @@
+{% set feed = personal_feed|default({}) %}
+<div class="today-fresh-results" data-home-results data-today-section="recent_results">
+    <div class="today-section-head"><h3>Новые результаты</h3></div>
+    {% if not feed or feed.get('status') == 'unavailable' %}
+    <p class="today-row-meta" role="status">Не удалось проверить непросмотренные результаты. Это не означает, что их нет.</p>
+    {% else %}
+    <p class="today-row-meta">{{ feed.window_label }} · Из доступных вам пространств</p>
+    {% if feed.get('scope_note') %}<p class="today-row-meta">{{ feed.scope_note }}</p>{% endif %}
+    {% if feed.status == 'partial' %}<p class="today-row-meta" role="status">Часть результатов сейчас нельзя проверить.</p>{% endif %}
+    {% if feed.get('items') %}<ul class="today-list">
+        {% for r in feed.get('items') %}
+        <li class="today-row" data-fresh-run="{{ r.run_id }}">
+            <div class="today-row-body">
+                <p class="today-kicker">{{ r.workspace_label }} · {{ r.origin_label }}</p>
+                <strong class="today-row-title">#{{ r.task_id }} · {{ r.title }}</strong>
+                <p class="today-row-meta">Запуск #{{ r.run_id }}{% if r.finished_at %} · {{ r.finished_at|human_dt(tz=_tz) }}{% endif %}</p>
+            </div>
+            <div class="today-row-actions">
+                {% if r.href %}<a class="ui-button ui-button-small ui-button-quiet" href="{{ r.href }}" data-task-results-open="{{ r.href }}"
+                    data-task-results-title="#{{ r.task_id }}: {{ r.title }}" data-task-results-card-href="/web/tasks/{{ r.task_id }}">Все результаты задачи</a>
+                {% else %}<form method="post" action="/web/today/tasks/{{ r.workspace_id }}/{{ r.task_id }}/open">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="destination" value="results"><input type="hidden" name="run_id" value="{{ r.run_id }}">
+                    <button class="ui-button ui-button-small ui-button-quiet">Все результаты задачи в «{{ r.workspace_label }}»</button>
+                </form>{% endif %}
+                <form method="post" action="/web/today/results/{{ r.workspace_id }}/{{ r.run_id }}/seen">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">{{ today_view_inputs(today) }}
+                    <button class="ui-button ui-button-small ui-button-quiet" aria-label="Пометить запуск #{{ r.run_id }} просмотренным">{{ icon('check','today-action-icon') }} Просмотрено</button>
+                </form>
+            </div>
+        </li>
+        {% endfor %}
+    </ul>{% elif feed.status != 'partial' %}<p class="today-row-meta">За этот период новых непросмотренных результатов нет.</p>{% endif %}
+    {% if feed.has_older and not feed_older|default(false) %}<a class="today-section-link" href="?older=1&amp;scope={{ today.scope }}">Более ранние непросмотренные →</a>
+    {% elif feed_older|default(false) %}<a class="today-section-link" href="?scope={{ today.scope }}">К свежим результатам →</a>{% endif %}
+    {% endif %}
+</div>

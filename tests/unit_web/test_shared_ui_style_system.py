@@ -6,7 +6,9 @@ import re
 from pathlib import Path
 
 from bs4 import BeautifulSoup
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from jinja2 import Environment, StrictUndefined
+
+from app.web.deps import templates
 
 ROOT = Path(__file__).resolve().parents[2]
 CSS_DIR = ROOT / "app" / "static" / "css"
@@ -14,11 +16,7 @@ TEMPLATES_DIR = ROOT / "app" / "web" / "templates"
 
 
 def _jinja_env() -> Environment:
-    return Environment(
-        loader=FileSystemLoader(str(TEMPLATES_DIR)),
-        autoescape=True,
-        undefined=StrictUndefined,
-    )
+    return templates.env.overlay(undefined=StrictUndefined)
 
 
 def test_theme_css_defines_canonical_tokens_and_legacy_aliases() -> None:
@@ -150,3 +148,11 @@ def test_lazy_discovery_docs_index_and_style_guide_stay_in_sync() -> None:
         "web/_confirm.html",
     ):
         assert required_ref in style_guide, f"Missing reference in UI_STYLE_GUIDE.md: {required_ref}"
+
+    # The router is an index, not just a list of expected keywords. Validate
+    # its local destinations against the guide's actual (ASCII) headings.
+    router = style_guide.split("## Quick Router\n", 1)[1].split("\n## ", 1)[0]
+    headings = re.findall(r"^#{1,6} (.+)$", style_guide, re.MULTILINE)
+    anchors = {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in headings}
+    links = re.findall(r"\]\(#([^)]+)\)", router)
+    assert links and set(links) <= anchors, set(links) - anchors

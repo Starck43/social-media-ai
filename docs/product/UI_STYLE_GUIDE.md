@@ -15,7 +15,7 @@ change touches.
 | Status badges, semantic chips, filter pills | [`#2-compact-status-pills--filter-pills`](#2-compact-status-pills--filter-pills) | `app/static/css/ui.css`, `web/_ui_components.html` |
 | Dropdowns (`popover_select`) & action menus | [`#3-custom-listbox-popover_select--command-menus`](#3-custom-listbox-popover_select--command-menus) | `app/web/templates/web/_pickers.html`, `app/static/js/shell.js` |
 | Circular radios, checkboxes, progressive choice cards | [`#4-circular-radios-checkboxes--progressive-choices`](#4-circular-radios-checkboxes--progressive-choices) | `app/static/css/ui.css`, `web/_macros.html` |
-| Model picker & reasoning effort | [`#5-model-picker-and-agent-controls`](#5-model-picker-and-agent-controls) | `web/_model_picker.html`, `app/static/css/model-picker.css` |
+| Model picker & reasoning effort | [`#model-picker-and-agent-controls`](#model-picker-and-agent-controls) | `web/_model_picker.html`, `app/static/css/model-picker.css` |
 | List row density & confirmation dialogs | [`#6-list-density--destructive-confirmation`](#6-list-density--destructive-confirmation) | `web/_confirm.html`, `app/static/js/ui-confirm.js` |
 | Service connector sidebars, welcome empty states, connect dialog | [`#7-in-place-reauthorization`](#7-in-place-reauthorization) | `app/static/css/ui-connectors.css`, `web/_empty_services_sidebar.html` |
 | Page-specific CSS or avoiding style drift | [`#page-css-rules-and-anti-duplication`](#page-css-rules-and-anti-duplication) | `app/static/css/<page>.css` |
@@ -24,7 +24,7 @@ change touches.
 ## CSS Layers and Tokens
 
 `app/web/templates/web/base.html` loads shared stylesheets in a strict four-layer
-order. Every page inherits all four layers automatically:
+order. Pages extending this base inherit the shared layers. Standalone readers load their own stylesheet and must supply fallbacks for any shared geometry tokens they consume:
 
 1. **`app/static/css/theme.css`** — color palette (`--color-bg`, `--color-surface`,
    `--color-surface-secondary`, `--color-text`, `--color-text-secondary`,
@@ -110,6 +110,12 @@ Keep visual weight restrained — **at most one solid primary button per screen*
   - Keep command labels concise («Изменить», «Активировать» / «Деактивировать», «Дублировать», «Удалить»).
   - Separate destructive commands with a thin hairline divider (`.scenario-actions-sep`) and attach `data-confirm` on the form.
 
+### Model picker and agent controls
+
+Model choices share `web/_model_picker.html` and `model-picker.js`. Show real
+health and modality hints only. When the form owns a separate reasoning control,
+omit the model details pane, not the shared option row.
+
 ## 4. Circular Radios, Checkboxes & Progressive Choices
 
 For AI-assisted creation flows and multi-option selection (inspired by Notion / Slack / Coder):
@@ -187,9 +193,6 @@ wide layouts, both themes, disabled/read-only state, and form submission.
 - A selectable item has one native input and one visible tick in an accent-filled
   circle, not a dot or a second visible checkbox. Use `switch_toggle` from
   `web/_macros.html` for a standalone on/off setting, with an explicit label.
-- Model choices share `web/_model_picker.html` and `model-picker.js`. Show real
-  health and modality hints only. When the form owns a separate reasoning control,
-  omit the model details pane, not the shared option row.
 - A docked panel shares its parent's background and scroll; its divider meets the
   header and extends to the bottom. Only overlays need a separate background.
   Respect reduced motion, keep one heading, and restore focus on close.

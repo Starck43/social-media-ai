@@ -24,7 +24,6 @@ from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Notification, NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
 from app.services.social import connections
-from app.services.notifications.attention import AttentionRepository
 from app.types import WorkspaceRoleType
 
 from tests.web.test_web_settings import _client, _csrf, _invitee, _login

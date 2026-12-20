@@ -1,21 +1,31 @@
-{% macro result_answer(task_id, kind, item, body) -%}
-<div class="task-answer">
-{% if result_answer_view is defined %}
-    {% set answer = result_answer_view(kind, item) %}
-    <div class="task-answer-markdown">{{ answer.html }}</div>
-    <div class="task-answer-tools">
-        <button type="button" class="ui-control" data-answer-copy>Копировать ответ</button>
-        <template data-answer-text>{{ answer.text }}</template>
-        {% if item.run_id %}
-        {% if not answer.formats and body %}<span class="task-results-hint">Ответ доступен для копирования, но слишком велик для экспорта.</span>{% endif %}
-        {% for fmt in answer.formats %}
-        <a class="ui-control" download href="/web/tasks/{{ task_id }}/results/export/{{ kind }}/{{ item.run_id }}/{{ item.id|default(item.run_id) }}/{{ answer.fingerprint }}/{{ fmt }}">{{ {'pdf':'PDF','docx':'Word (.docx)','xlsx':'Таблица Excel (.xlsx)'}[fmt] }}</a>
-        {% endfor %}
-        {% endif %}
-        <span class="task-results-hint" data-answer-feedback role="status"></span>
+{% from "web/_icons.html" import icon %}
+{% macro answer_tools(task_id, kind, item, answer) -%}
+{% if answer %}
+<div class="task-answer-tools" role="group" aria-label="Действия с ответом">
+    <button type="button" class="ui-control task-answer-icon" data-answer-copy aria-label="Копировать ответ" title="Копировать ответ">{{ icon('copy') }}</button>
+    <template data-answer-text>{{ answer.text }}</template>
+    {% if item.run_id and answer.formats %}
+    <div class="shell-popover" data-shell-popover data-popover-commands>
+        <button type="button" class="ui-control task-answer-icon" data-popover-trigger aria-haspopup="menu" aria-expanded="false" aria-label="Скачать в формате" title="Скачать в формате">{{ icon('download') }}</button>
+        <div class="shell-popover-panel task-answer-formats" hidden role="menu" aria-label="Формат файла">
+            {% for fmt in answer.formats %}
+            <a role="menuitem" download href="/web/tasks/{{ task_id }}/results/export/{{ kind }}/{{ item.run_id }}/{{ item.id|default(item.run_id) }}/{{ answer.fingerprint }}/{{ fmt }}">{{ {'pdf':'PDF','docx':'Word (.docx)','xlsx':'Таблица Excel (.xlsx)'}[fmt] }}</a>
+            {% endfor %}
+        </div>
     </div>
-{% else %}
-    <p class="task-result-conclusion-summary whitespace-pre-line">{{ body }}</p>
+    {% endif %}
+    <span class="task-results-hint task-answer-feedback" data-answer-feedback role="status"></span>
+</div>
 {% endif %}
+{%- endmacro %}
+
+{% macro answer_body(item, answer, body) -%}
+<div class="task-answer">
+    {% if answer %}
+    <div class="task-answer-markdown">{{ answer.html }}</div>
+    {% if item.run_id and not answer.formats and body %}<p class="task-results-hint">Ответ доступен для копирования, но слишком велик для экспорта.</p>{% endif %}
+    {% else %}
+    <p class="task-result-conclusion-summary whitespace-pre-line">{{ body }}</p>
+    {% endif %}
 </div>
 {%- endmacro %}

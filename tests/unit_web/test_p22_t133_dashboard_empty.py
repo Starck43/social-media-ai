@@ -19,7 +19,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core import database
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.workspace import task_run_window, today_agenda, today_feed
 from app.services.workspace.today import PROVIDER_LIMIT, TodayProjection, TodaySection
 from app.types import ActionType
@@ -58,6 +57,7 @@ def site(monkeypatch):
         source_count=0,
         visible_tasks=False,
         task_reads=[],
+        schedule_rows=[],
         personal_feed={"status": "ok", "items": [], "has_older": False, "window_label": "Контрольный период"},
         other_priority={"items": [], "partial": False},
         workspace_connections=[],
@@ -98,11 +98,13 @@ def site(monkeypatch):
         # A scoped lookup for an already configured personal connection finds no binding in this unit fixture.
         return NS(select_related=lambda *_: NS(first=AsyncMock(return_value=None)))
 
+    state.schedules = AsyncMock(side_effect=lambda _stmt: state.schedule_rows)
+
     @asynccontextmanager
     async def task_storage():
         query = AsyncMock(side_effect=[user.id, MY_WORKSPACE, NS(role_id=2), "owner", state.visible_tasks])
         state.task_reads.append(query)
-        yield NS(scalar=query, begin=nullcontext)
+        yield NS(scalar=query, execute=state.schedules, begin=nullcontext)
 
     state.source_read = Mock(side_effect=source_storage)
     monkeypatch.setattr(dashboard.Source.objects, "filter", state.source_read)
@@ -138,7 +140,6 @@ def site(monkeypatch):
 
     state.runs = AsyncMock(return_value={"items": []})
     monkeypatch.setattr(task_run_window, "grouped_run_window", state.runs)
-    monkeypatch.setattr(AgentTaskManager, "upcoming_effective", AsyncMock(return_value=[]))
 
     async def get(query=""):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture.test") as client:
@@ -190,7 +191,8 @@ async def test_empty_workspace_has_one_card_and_no_personal_vk_breadcrumb(site):
     dock = json.loads(doc.select_one("[data-dock-context-data]").string)
     assert [s["label"] for s in dock["suggestions"]] == ["Помоги начать"]
     assert doc.select_one('a[href="/web/settings?tab=account"]')
-    assert len(site.task_reads) == 1 and site.task_reads[0].await_count == 5
+    assert [query.await_count for query in site.task_reads] == [4, 5]
+    site.schedules.assert_awaited_once()
     site.source_read.assert_called_once_with(tenant_id=MY_WORKSPACE)
     site.service_panel.assert_not_awaited()
 
@@ -234,7 +236,9 @@ async def test_read_only_does_not_offer_onboarding_writes_or_probe_for_them(site
     doc = BeautifulSoup(html, "html.parser")
     assert not doc.select("[data-today-onboarding-only],[data-home-next-step],a[href='/web/tasks/new']")
     assert WARNING not in html
-    assert not site.task_reads
+    # Canonical read permission may load schedules, but never runs the create/emptiness probe.
+    assert [query.await_count for query in site.task_reads] == [4]
+    site.schedules.assert_awaited_once()
     site.source_read.assert_not_called()
     site.service_panel.assert_not_awaited()
 
@@ -266,6 +270,19 @@ async def test_existing_or_unverified_activity_never_becomes_first_step_only(sit
         assert "Рабочее подключение" in doc.select_one('[data-today-section="attention"]').get_text()
     if case == "plan_error":
         assert doc.find(attrs={"data-today-section-unavailable": "today_plan"})
+
+
+@pytest.mark.asyncio
+async def test_visible_canonical_schedule_prevents_first_step_only_even_without_sources(site):
+    site.schedule_rows.append((21, datetime.now(timezone.utc) + timedelta(days=4)))
+    doc = BeautifulSoup(await site.get(), "html.parser")
+    assert doc.select_one('[data-today-section="brief"]')
+    assert not doc.select("[data-today-onboarding-only]")
+    site.schedules.assert_awaited_once()
+    query = str(site.schedules.await_args.args[0]).lower()
+    assert "task_triggers" in query and "agent_tasks" not in query and "agent_task_sources" not in query
+    # A confirmed upcoming schedule short-circuits the extra first-task existence probe.
+    assert [query.await_count for query in site.task_reads] == [4]
 
 
 def _workspace_notice(i=23):
@@ -311,7 +328,6 @@ async def test_unrelated_personal_notice_does_not_consume_workspace_warning_capa
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cause", ["read_failed", "malformed_response"])
 async def test_permitted_unverified_run_window_does_not_prove_empty(site, cause):
-    site.grants |= {("agenttask", ActionType.VIEW)}
     if cause == "read_failed":
         site.runs.side_effect = SQLAlchemyError("synthetic run read unavailable")
     else:

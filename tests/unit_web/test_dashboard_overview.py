@@ -40,7 +40,9 @@ def _functions(*names):
                     "app.models.collection.collected_item",
                     "app.models.notifications.digest_run",
                     "app.models.scheduling.job",
-                    "app.models.managers.agent_task_manager",
+                    "app.services.workspace.today",
+                    "app.services.workspace.today_agenda",
+                    "app.services.workspace.today_feed",
                     "app.core.tenant_context",
                 ):
                     return None
@@ -52,6 +54,14 @@ def _functions(*names):
         type_ignores=[],
     )
     scope = {}
+    if "dashboard" in names:
+        scope.update(
+            other_workspace_priorities=AsyncMock(return_value={"items": [], "partial": False}),
+            personal_fresh_feed=AsyncMock(return_value={"items": []}),
+            _recent_runs_24h=AsyncMock(return_value=[]),
+            build_today_dock_context=lambda *_: {},
+            _format_russian_date=lambda _: "today",
+        )
     exec(compile(ast.fix_missing_locations(module), "isolated home functions", "exec"), scope)
     return scope
 
@@ -317,7 +327,7 @@ def test_digest_delivery_status_uses_ledger_and_reports_missing_evidence_as_unkn
 
 @pytest.mark.asyncio
 async def test_handler_skips_unauthorized_queries():
-    scope = _functions("_offers", "dashboard")
+    scope = _functions("_offers", "_home_has_content", "dashboard")
     results = AsyncMock(side_effect=AssertionError("unauthorized analysis query"))
     digests = AsyncMock(side_effect=AssertionError("unauthorized digest query"))
     tasks = AsyncMock(side_effect=AssertionError("unauthorized task query"))
@@ -346,7 +356,7 @@ async def test_handler_skips_unauthorized_queries():
 
 @pytest.mark.asyncio
 async def test_handler_ignores_platform_admin_workspace_selection_and_uses_active_scope():
-    scope = _functions("_offers", "dashboard")
+    scope = _functions("_offers", "_home_has_content", "dashboard")
     results = AsyncMock(return_value=[])
     digests = AsyncMock(return_value=[])
     tasks = AsyncMock(return_value=[SimpleNamespace(id=i) for i in range(3)])
@@ -359,7 +369,7 @@ async def test_handler_ignores_platform_admin_workspace_selection_and_uses_activ
         _pipeline=AsyncMock(return_value=None),
         render=lambda request, template, **context: context,
     )
-    rights = {("aianalytics", "view"), ("agenttask", "view")}
+    rights = {("aianalytics", "view"), ("plannertask", "view")}
     request = SimpleNamespace(
         state=SimpleNamespace(
             tenant_id=7,
@@ -368,9 +378,11 @@ async def test_handler_ignores_platform_admin_workspace_selection_and_uses_activ
         )
     )
     context = await scope["dashboard"](request)
-    results.assert_awaited_once_with(7, False, False)
+    scope["tenant_filter_context"].assert_not_awaited()
+    scope["personal_fresh_feed"].assert_awaited_once_with(request, older=False)
+    results.assert_not_awaited()
     digests.assert_not_awaited()
-    tasks.assert_awaited_once_with(7, False, None, show_sources=False)
+    tasks.assert_awaited_once_with(7)
     assert len(context["recent_tasks"]) == 3
 
 
@@ -384,7 +396,7 @@ async def test_handler_ignores_platform_admin_workspace_selection_and_uses_activ
     ],
 )
 async def test_analysis_and_digest_reads_have_independent_view_gates(rights, expect_analyses, expect_digests):
-    scope = _functions("_offers", "dashboard")
+    scope = _functions("_offers", "_home_has_content", "dashboard")
     analyses = AsyncMock(return_value=[])
     digests = AsyncMock(return_value=[])
     scope.update(
@@ -403,10 +415,14 @@ async def test_analysis_and_digest_reads_have_independent_view_gates(rights, exp
         )
     )
 
-    await scope["dashboard"](request)
+    context = await scope["dashboard"](request)
 
-    assert analyses.await_count == int(expect_analyses)
-    assert digests.await_count == int(expect_digests)
+    assert context["offer"]["analytics"] is expect_analyses
+    assert context["offer"]["digests"] is expect_digests
+    # T132 resolves individual read permissions inside the personal feed.
+    scope["personal_fresh_feed"].assert_awaited_once_with(request, older=False)
+    analyses.assert_not_awaited()
+    digests.assert_not_awaited()
 
 
 class _CountQuery:

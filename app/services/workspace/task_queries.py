@@ -314,6 +314,7 @@ async def scheduled_in_range(session, identity, *, start_utc, end_utc, limit=50)
             task_service.visibility(identity[1], identity[2]),
             Task.status.in_(OPEN_STATUSES),
             Task.recurrence_source != "calendar",
+            Task.paused_at.is_(None),
             TaskTrigger.enabled.is_(True),
             TaskTrigger.next_due_at >= start_utc,
             TaskTrigger.next_due_at < end_utc,

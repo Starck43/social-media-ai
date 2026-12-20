@@ -1094,7 +1094,7 @@ async def test_slack_mutations_enforce_transactional_authorize_before_lock_and_f
     assert secret_row.secret_encrypted == ""
 
 
-def _render_task_calendar(*, event_provider, agent_provider=None):
+def _render_task_calendar(*, event_provider, truncated=False):
     def _norm_provider(p):
         out = {
             "items": [],
@@ -1102,19 +1102,15 @@ def _render_task_calendar(*, event_provider, agent_provider=None):
             "range_complete": True,
             "inventory_only": False,
             "next_before_id": None,
-            "next_agent_at": None,
-            "next_agent_id": None,
             "limit": 100,
         }
         out.update(p)
         return out
 
     providers = [
-        _norm_provider({"kind": "planner", "status": "available"}),
+        _norm_provider({"kind": "planner", "status": "available", "pending_truncated": truncated}),
         _norm_provider(event_provider),
     ]
-    if agent_provider is not None:
-        providers.append(_norm_provider(agent_provider))
     ctx = settings_context("connections")
     ctx.update(
         year=2026,
@@ -1156,7 +1152,7 @@ def test_task_calendar_exposes_visible_settings_links_and_honest_inventory_state
     assert 'data-calendar-event-status="reauth"' in visible_reauth
     assert "повторная авторизация" in visible_reauth
 
-    # 3. Populated Yandex CalDAV inventory-only state (grid_eligible=False) + incomplete agent range
+    # 3. Populated Yandex CalDAV inventory-only state (grid_eligible=False) + truncated scheduled runs
     html_inventory = _render_task_calendar(
         event_provider={
             "kind": "event",
@@ -1186,14 +1182,7 @@ def test_task_calendar_exposes_visible_settings_links_and_honest_inventory_state
                 },
             ],
         },
-        agent_provider={
-            "kind": "agent",
-            "status": "available",
-            "items": [],
-            "range_complete": False,
-            "next_agent_at": "2026-06-20T09:00:00Z",
-            "next_agent_id": 9,
-        },
+        truncated=True,
     )
     visible_inv = html_inventory.split("<section hidden", 1)[0]
     assert "data-calendar-event-inventory" in visible_inv
@@ -1202,8 +1191,8 @@ def test_task_calendar_exposes_visible_settings_links_and_honest_inventory_state
     assert "Ретро команды" in visible_inv
     assert "Яндекс Календаря CalDAV" in visible_inv
     assert "before_event=44" in visible_inv
-    assert "data-calendar-agent-limit" in visible_inv
-    assert "after_agent_id=9" in visible_inv
+    assert "data-calendar-run-limit" in visible_inv
+    assert "after_agent_id" not in visible_inv
 
 
 def test_task_calendar_and_google_oauth_callback_wire_sources_return():

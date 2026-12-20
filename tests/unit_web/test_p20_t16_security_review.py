@@ -289,7 +289,6 @@ async def test_calendar_view_preserves_reauth_as_unavailable_not_empty(monkeypat
 
     event_provider = next(row for row in result["providers"] if row["kind"] == "event")
     planner_provider = next(row for row in result["providers"] if row["kind"] == "planner")
-    agent_provider = next(row for row in result["providers"] if row["kind"] == "agent")
     assert event_provider == {"kind": "event", "status": "reauth", "items": [], "next_before_id": None}
     assert planner_provider["status"] == "available"
-    assert agent_provider["status"] == "denied"
+    assert {row["kind"] for row in result["providers"]} == {"planner", "event"}

@@ -124,8 +124,8 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 86. [P22-T86 — Typed task kinds and source eligibility](../audit/p22/p22-t86.md). **DONE** (2026-12-14).
 87. [P22-T87 — Provider-ready public web discovery (O-5 off by default)](../audit/p22/p22-t87.md). **DONE** (2026-12-14).
-88. [P22-T88 — Web research as a selectable task source](../audit/p22/p22-t88.md).
-89. [P22-T89 — Read-only messenger and mail history intake](../audit/p22/p22-t89.md).
+88. [P22-T88 — Web research as a selectable task source](../audit/p22/p22-t88.md). **DONE** (accepted `e4c29de5`, [#644](https://github.com/Starck43/social-media-ai/pull/644)).
+89. [P22-T89 — Read-only messenger and mail history intake](../audit/p22/p22-t89.md). **DONE** (accepted `9f010fcf`, [#645](https://github.com/Starck43/social-media-ai/pull/645)). Bounded metadata via injected readers; no default live readers.
 90. [P22-T90 — Channel-aware correspondence timeline and task context](../audit/p22/p22-t90.md). **DONE** (2026-12-15, `655776a4`). Depends on T86, T89.
 91. [P22-T91 — Built-in document operations on permitted inputs](../audit/p22/p22-t91.md). **DONE** (2026-12-15, `944aa29f`).
 92. [P22-T92 — Documents, Files and Knowledge task entry points](../audit/p22/p22-t92.md). **DONE** (2026-12-15, `9181c7a2`). Depends on T86, T91.
@@ -148,7 +148,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 102. [P22-T102 — Source catalog, checks and agent entry points](../audit/p22/p22-t102.md). **DONE** (2026-12-15, `01e86bd1`). Sources lives under Agent. Settings owns credentials.
 103. [P22-T103 — Source detail overview and shared editor controls](../audit/p22/p22-t103.md). **DONE** (2026-12-15, `99fe33a3`). The page and dialog show collection readiness, access and task links and share the editor controls.
 104. [P22-T104 — Source catalog and detail UI polish, actions menu, dependent settings, and desktop sidebar](../audit/p22/p22-t104.md). **DONE** (2026-12-15, `3be041df`). Catalog filter pills, transparent tables/settings, «Действия» menu, consistent modal open, fail-closed/legacy-safe dependent field validation, inline «Активен» switch, and full-height desktop right sidebar.
-105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Isolated development only. Operational transfer requires separate approval and T85 evidence.
+105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Isolated development only: [#715](https://github.com/Starck43/social-media-ai/pull/715) verified synthetic saved SEARCH bindings, revision pins and retained history; [#733](https://github.com/Starck43/social-media-ai/pull/733) verified preview and HOLD while a prior run was unresolved. Neither transferred custody or activated VK. The private custody contract remains unresolved for the affected T101 retirement path; [#734](https://github.com/Starck43/social-media-ai/pull/734) is a docs-only draft proposal. Operational transfer requires separate approval and T85 evidence.
 106. [P22-T106 — VK deployment callback and password defaults](../audit/p22/p22-t106.md). **DONE** (2026-12-16, `07e62acd`). Derive callbacks from the public URL and resolve the documented password minimum per environment.
 107. [P22-T107 — Deployment settings cleanup](../audit/p22/p22-t107.md). **DONE** (2026-12-16, `b0320e05`). Removed nine inactive settings and honored shorter production access token lifetimes.
 108. [P22-T108 — In-place source connections and usage](../audit/p22/p22-t108.md). **DONE** (2026-12-16, `b2aa6825`, merge `8bc0be91`). Six service dialogs, separate VK sandbox, task usage badges and bounded diagnostics.
@@ -175,4 +175,6 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 131. [P22-T131 — Shared monitoring result confirmation](../tasks/p22-t131.md).
 132. [P22-T132 — Personal Today briefing and actionable dashboard](../audit/p22/p22-t132.md). **DONE** (2026-12-21; accepted `a0c80144`, integrated `1e587bdc`, [#732](https://github.com/Starck43/social-media-ai/pull/732)).
 133. [P22-T133 — First-step view for a verified empty Today workspace](../tasks/p22-t133.md).
-134. [P22-T134 — Compact actions for a saved result](../tasks/p22-t134.md).
+134. [P22-T134 — Compact actions for a saved result](../audit/p22/p22-t134.md). **DONE** (2026-12-21; accepted `e50e9d09`, integrated `1ebf7647`, [#736](https://github.com/Starck43/social-media-ai/pull/736)).
+135. [P22-T135 — Task scenario and contextual operations panel](../tasks/p22-t135.md).
+136. [P22-T136 — Shared style regressions after #737](../tasks/p22-t136.md).

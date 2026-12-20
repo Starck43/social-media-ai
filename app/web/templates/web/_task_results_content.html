@@ -1,7 +1,7 @@
 {% from "web/_macros.html" import card, sentiment_badge, incomplete_analysis_badge %}
 {% macro metric(value, decimals=0) -%}{% if value is none %}—{% elif decimals %}{{ "%.1f"|format(value) }}{% else %}{{ "%.0f"|format(value) }}{% endif %}{%- endmacro %}
 {% from "web/_icons.html" import icon %}
-{% from "web/_result_answer.html" import result_answer with context %}
+{% from "web/_result_answer.html" import answer_body, answer_tools %}
 <div class="task-results-view"
      data-task-results-view
      data-results-mode="{{ mode }}"
@@ -58,11 +58,15 @@
     {% endif %}
 
     {% for brief in web_research | default([]) %}
+    {% set answer = result_answer_view('web', brief) if brief.summary and result_answer_view is defined else none %}
     <section class="ui-card task-results-summary" aria-label="Веб-исследование">
         <div class="task-results-summary-main">
-            <h2>Ответ · запуск #{{ brief.run_id }}</h2>
+            <header class="task-result-conclusion-head">
+                <h2>Ответ · запуск #{{ brief.run_id }}</h2>
+                {{ answer_tools(task.id, 'web', brief, answer) }}
+            </header>
             {% if brief.is_stub %}<p role="status">Поиск был тестовым. Только явно заданные страницы могут служить источниками.</p>{% endif %}
-            {{ result_answer(task.id, 'web', brief, brief.summary) }}
+            {{ answer_body(brief, answer, brief.summary) }}
             <h3>Источники ответа</h3>
             <ul>
                 {% for link in brief.citations %}
@@ -97,6 +101,7 @@
             </div>
             <div class="task-results-conclusions">
                 {% for c in conclusions %}
+                {% set answer = result_answer_view('analysis', c) if c.analysis_summary and result_answer_view is defined else none %}
                 {% set stats = c.content_statistics %}
                 <article class="ui-card task-result-conclusion" data-result-conclusion="{{ c.id }}">
                     <header class="task-result-conclusion-head">
@@ -112,7 +117,7 @@
                             {{ incomplete_analysis_badge(c.coverage.incomplete) }}
                         </div>
                         <div class="task-result-conclusion-actions">
-                            <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
+                            {{ answer_tools(task.id, 'analysis', c, answer) }}
                             {% if _can_del_analysis %}
                             <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить этот вывод анализа? Собранные публикации сохранятся; посты без квитанции анализа попадут в следующий запуск, а уже покрытые повторно не анализируются. Восстановить удалённый вывод нельзя." data-confirm-title="Удалить вывод анализа?" data-confirm-label="Удалить">
                                 <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
@@ -135,7 +140,7 @@
                     {% endif %}
 
                     {% if c.analysis_summary %}
-                    {{ result_answer(task.id, 'analysis', c, c.analysis_summary) }}
+                    {{ answer_body(c, answer, c.analysis_summary) }}
                     {% else %}
                     <p class="task-result-conclusion-empty">Текстовая сводка не сохранена.</p>
                     {% endif %}
@@ -207,6 +212,7 @@
             </div>
             <div class="task-results-conclusions">
                 {% for d in digests %}
+                {% set answer = result_answer_view('digest', d) if d.content and result_answer_view is defined else none %}
                 <article class="ui-card task-result-conclusion" data-result-digest="{{ d.id }}">
                     <header class="task-result-conclusion-head">
                         <div class="task-result-conclusion-meta">
@@ -214,9 +220,10 @@
                             <span>{{ d.period_start|human_dt(tz=_tz|default('Europe/Moscow')) }} — {{ d.period_end|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
                             <span>Канал: {{ d.channel }}</span>
                         </div>
+                        {{ answer_tools(task.id, 'digest', d, answer) }}
                     </header>
                     {% if d.content %}
-                    {{ result_answer(task.id, 'digest', d, d.content) }}
+                    {{ answer_body(d, answer, d.content) }}
                     {% endif %}
                     {% if d.raw_posts %}
                     <details class="task-result-raw-drawer" data-raw-posts-drawer>
@@ -291,6 +298,7 @@
                     {% endif %}
                     <div class="task-results-conclusions">
                         {% for c in conclusions %}
+                        {% set answer = result_answer_view('analysis', c) if c.analysis_summary and result_answer_view is defined else none %}
                         <article class="ui-card task-result-conclusion" data-result-conclusion="{{ c.id }}">
                             <header class="task-result-conclusion-head">
                                 <div class="task-result-conclusion-meta">
@@ -298,7 +306,7 @@
                                     <span>{{ c.source_name }}</span>
                                 </div>
                                 <div class="task-result-conclusion-actions">
-                            <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
+                            {{ answer_tools(task.id, 'analysis', c, answer) }}
                             {% if _can_del_analysis %}
                             <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить этот вывод анализа? Собранные публикации сохранятся; посты без квитанции анализа попадут в следующий запуск, а уже покрытые повторно не анализируются. Восстановить удалённый вывод нельзя." data-confirm-title="Удалить вывод анализа?" data-confirm-label="Удалить">
                                 <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
@@ -311,7 +319,7 @@
                         </div>
                             </header>
                             <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
-                            {% if c.analysis_summary %}{{ result_answer(task.id, 'analysis', c, c.analysis_summary) }}{% endif %}
+                            {% if c.analysis_summary %}{{ answer_body(c, answer, c.analysis_summary) }}{% endif %}
                         </article>
                         {% endfor %}
                     </div>

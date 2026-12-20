@@ -572,6 +572,7 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
 
     static_files = {
         "/static/css/ui.css": ("text/css", ROOT / "app/static/css/ui.css"),
+        "/static/css/ui-connectors.css": ("text/css", ROOT / "app/static/css/ui-connectors.css"),
         "/static/css/theme.css": ("text/css", ROOT / "app/static/css/theme.css"),
         "/static/css/shell.css": ("text/css", ROOT / "app/static/css/shell.css"),
         "/static/css/task-list.css": ("text/css", ROOT / "app/static/css/task-list.css"),

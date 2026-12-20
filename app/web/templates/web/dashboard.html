@@ -97,8 +97,8 @@
         {{ empty_state_card(
             "С чего начать",
             hint="Создайте задачу или подключите первый источник. Когда появятся результаты, они будут видны здесь.",
-            cta_label="Создать задачу" if offer.tasks else "Открыть задачи",
-            cta_href="/web/tasks/new" if offer.tasks else "/web/tasks",
+            cta_label="Создать задачу" if open_task_create else "Открыть задачи",
+            cta_href="/web/tasks/new" if open_task_create else "/web/tasks",
             secondary_label="Подключить источник",
             secondary_href="/web/sources",
             attrs={"data-home-next-step": ""},

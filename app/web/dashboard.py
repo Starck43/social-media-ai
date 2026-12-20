@@ -227,65 +227,40 @@ def _merge_result_feed(analyses: list[dict], digests: list[dict]) -> list[dict]:
     )[:5]
 
 
-async def _recent_tasks(
-    tenant_id: int | None,
-    is_superuser: bool = False,
-    filter_tenant_id: int | None = None,
-    *,
-    show_sources: bool = True,
-):
-    """Fetch the next three schedules that remain effectively runnable.
+async def _recent_tasks(tenant_id: int | None) -> list[dict]:
+    """Only visible schedule metadata is needed for the home content check."""
+    from sqlalchemy import and_, select
 
-    Source based schedules are excluded before querying source state when the
-    caller lacks source.view. The manager applies all other effective activity
-    rules in SQL before its limit, so paused or stale rows cannot crowd out the
-    actual next runs.
-    """
-    if tenant_id is None:
+    from app.core.database import async_session_maker
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.models.planner import Task, TaskTrigger
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.task_run_triggers import exhausted_schedule
+    from app.services.workspace.task_queries import OPEN_STATUSES
+    from app.types import ActionType
+
+    if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
         return []
-
-    from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    now = datetime.now(timezone.utc)
-    with tenant_scope(tenant_id):
-        tasks = await AgentTaskManager().upcoming_effective(now=now, include_source_based=show_sources, limit=3)
-    return [
-        {
-            "id": task.id,
-            "name": task.name,
-            "next_run_at": task.next_run_at,
-            "is_due": task.next_run_at <= now,
-            "last_status": task.last_status,
-        }
-        for task in tasks
-    ]
-
-
-async def _effective_active_ids(recent_tasks) -> set[int]:
-    """Task ids among `recent_tasks` that are effectively active.
-
-    Groups the (possibly multi-tenant, superuser) batch by workspace so the
-    "all active sources" fallback is resolved against the right tenant.
-    """
-    if not recent_tasks:
-        return set()
-    from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    mgr = AgentTaskManager()
-    by_tenant: dict[int, list] = {}
-    for t in recent_tasks:
-        by_tenant.setdefault(t.tenant_id, []).append(t)
-
-    effective: set[int] = set()
-    for tid, tasks in by_tenant.items():
-        with tenant_scope(tid):
-            active = await mgr.get_workspace_active_source_ids()
-        for t in tasks:
-            if mgr._task_effectively_active(t, active):
-                effective.add(t.id)
-    return effective
+    async with async_session_maker() as session, session.begin():
+        try:
+            _, actor_id, role = await task_service.action_actor(session, ActionType.VIEW, member_channel="web")
+        except PermissionError:
+            return []
+        rows = await session.execute(
+            select(Task.id, TaskTrigger.next_due_at)
+            .join(TaskTrigger, and_(TaskTrigger.tenant_id == Task.tenant_id, TaskTrigger.task_id == Task.id))
+            .where(
+                Task.tenant_id == tenant_id,
+                task_service.visibility(actor_id, role),
+                Task.status.in_(OPEN_STATUSES),
+                Task.paused_at.is_(None),
+                TaskTrigger.enabled.is_(True),
+                ~exhausted_schedule(),
+            )
+            .order_by(TaskTrigger.next_due_at, Task.id)
+            .limit(3)
+        )
+        return [{"id": task_id, "next_run_at": due} for task_id, due in rows]
 
 
 # A path of "" is rejected by FastAPI when the router is included, so the index
@@ -353,7 +328,7 @@ def _offers(perms) -> dict[str, bool]:
         "sources": can("source", "view"),
         "add_source": can("source", "view", "create"),
         "add_scenario": can("agentscenario", "view", "create"),
-        "tasks": can("agenttask", "view"),
+        "tasks": can("plannertask", "view"),
         "add_task": can("plannertask", "view", "create"),
         "digests": can("digestrun", "view"),
         "analytics": can("aianalytics", "view"),
@@ -623,11 +598,7 @@ async def dashboard(request: Request):
         except Exception:
             logger.warning("Today personal feed unavailable", exc_info=True)
 
-    recent_tasks = (
-        await _recent_tasks(tenant_id, is_superuser, filter_tenant_id, show_sources=offer["sources"])
-        if offer["tasks"]
-        else []
-    )
+    recent_tasks = await _recent_tasks(tenant_id) if offer["tasks"] else []
     recent_runs_24h = await _recent_runs_24h(offer)
 
     pipeline = await _pipeline(filter_tenant_id if is_superuser else tenant_id, is_superuser, offer)
@@ -691,7 +662,13 @@ async def dashboard(request: Request):
         and await _needs_first_task(tenant_id, user)
     )
     today_dock = build_today_dock_context(today, recent_runs_24h)
+    open_task_create = False
     if start_here_only:
+        from .nav import allows, section_of
+
+        # Canonical schedule visibility does not imply access to the create subpage.
+        create_section = section_of("/web/tasks/new")
+        open_task_create = create_section is None or allows(create_section, perms)
         today_dock.update(
             summary="С чего начать в этом пространстве",
             suggestions=[
@@ -714,7 +691,6 @@ async def dashboard(request: Request):
         recent_runs_24h=recent_runs_24h or [],
         recent_runs_unavailable=recent_runs_24h is None,
         recent_tasks=recent_tasks,
-        source_schedule_status_unknown=bool(offer["tasks"] and not offer["sources"]),
         pipeline=pipeline,
         is_superuser=is_superuser,
         tenants=tenants,
@@ -722,6 +698,7 @@ async def dashboard(request: Request):
         offer=offer,
         next_step=next_step,
         start_here_only=start_here_only,
+        open_task_create=open_task_create,
         can_open_chat=bool(getattr(perms, "can_open_chat", False)),
         home_has_content=bool(personal_feed.get("items")) or local_content,
         today_date_label=_format_russian_date(tz_name),

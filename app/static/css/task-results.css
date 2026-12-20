@@ -1102,3 +1102,15 @@ dialog.results-media-lightbox::backdrop {
     font-size: 0.78rem;
     color: var(--color-text-secondary);
 }
+
+.task-answer { min-width: 0; }
+.task-answer-markdown { overflow-wrap: anywhere; overflow-x: auto; }
+.task-answer-markdown :is(ul, ol) { padding-inline-start: 1.5rem; }
+.task-answer-markdown ul { list-style: disc; }
+.task-answer-markdown ol { list-style: decimal; }
+.task-answer-markdown :is(p, ul, ol, pre, table, blockquote, hr) { margin-block: .6rem; }
+.task-answer-markdown :is(h1,h2,h3,h4,h5,h6) { font-weight: 650; margin-block: .9rem .35rem; }
+.task-answer-markdown a { text-decoration: underline; }
+.task-answer-markdown pre { white-space: pre-wrap; }
+.task-answer-markdown :is(th, td) { padding: .35rem .65rem; border: 1px solid currentColor; }
+.task-answer-tools { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-block: .65rem; }

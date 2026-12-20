@@ -22,6 +22,7 @@ from app.models import Tenant
 from app.types import ActionType
 
 from .nav import MOBILE_NAV_ITEMS, NAV_ITEMS, allows
+from .result_answers import describe as result_answer_view
 
 _j2_env = Environment(
     loader=FileSystemLoader(str(Path(__file__).resolve().parent / "templates"), encoding="UTF-8"),
@@ -31,6 +32,7 @@ _j2_env = Environment(
     auto_reload=True,  # recompile templates on change
 )
 templates = Jinja2Templates(env=_j2_env)
+templates.env.globals["result_answer_view"] = result_answer_view
 # Keep Cyrillic readable in the HTML source: |tojson escapes non-ASCII to \uXXXX
 # by default, which turns every reply into escape noise in the markup.
 # `<`, `>`, `&` and `'` are still escaped by Jinja's htmlsafe_json_dumps.

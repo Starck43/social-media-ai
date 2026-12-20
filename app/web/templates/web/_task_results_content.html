@@ -1,6 +1,7 @@
 {% from "web/_macros.html" import card, sentiment_badge, incomplete_analysis_badge %}
 {% macro metric(value, decimals=0) -%}{% if value is none %}—{% elif decimals %}{{ "%.1f"|format(value) }}{% else %}{{ "%.0f"|format(value) }}{% endif %}{%- endmacro %}
 {% from "web/_icons.html" import icon %}
+{% from "web/_result_answer.html" import result_answer with context %}
 <div class="task-results-view"
      data-task-results-view
      data-results-mode="{{ mode }}"
@@ -61,7 +62,7 @@
         <div class="task-results-summary-main">
             <h2>Ответ · запуск #{{ brief.run_id }}</h2>
             {% if brief.is_stub %}<p role="status">Поиск был тестовым. Только явно заданные страницы могут служить источниками.</p>{% endif %}
-            <p class="whitespace-pre-wrap break-words">{{ brief.summary }}</p>
+            {{ result_answer(task.id, 'web', brief, brief.summary) }}
             <h3>Источники ответа</h3>
             <ul>
                 {% for link in brief.citations %}
@@ -134,7 +135,7 @@
                     {% endif %}
 
                     {% if c.analysis_summary %}
-                    <p class="task-result-conclusion-summary whitespace-pre-line">{{ c.analysis_summary }}</p>
+                    {{ result_answer(task.id, 'analysis', c, c.analysis_summary) }}
                     {% else %}
                     <p class="task-result-conclusion-empty">Текстовая сводка не сохранена.</p>
                     {% endif %}
@@ -215,7 +216,7 @@
                         </div>
                     </header>
                     {% if d.content %}
-                    <p class="task-result-conclusion-summary whitespace-pre-line">{{ d.content }}</p>
+                    {{ result_answer(task.id, 'digest', d, d.content) }}
                     {% endif %}
                     {% if d.raw_posts %}
                     <details class="task-result-raw-drawer" data-raw-posts-drawer>
@@ -310,7 +311,7 @@
                         </div>
                             </header>
                             <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
-                            {% if c.analysis_summary %}<p class="task-result-conclusion-summary whitespace-pre-line">{{ c.analysis_summary }}</p>{% endif %}
+                            {% if c.analysis_summary %}{{ result_answer(task.id, 'analysis', c, c.analysis_summary) }}{% endif %}
                         </article>
                         {% endfor %}
                     </div>

@@ -12,7 +12,6 @@ import html
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
-from io import BytesIO
 from typing import Any, Literal, Mapping
 
 from app.services.onec.query import MonetaryValue, OneCQueryResult
@@ -20,8 +19,6 @@ from app.services.onec.query import MonetaryValue, OneCQueryResult
 MAX_EXPORT_ROWS = 1000
 MAX_CELL_CHARS = 300
 MAX_TITLE_CHARS = 120
-_ILLEGAL_SHEET_CHARS = re.compile(r"[\\/*?:\[\]]")
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 class OneCExportError(ValueError):
@@ -135,40 +132,12 @@ def format_result(result: OneCQueryResult, *, title: str | None = None) -> OneCR
     )
 
 
-def _safe_cell(value: str) -> str:
-    """Neutralize spreadsheet formula prefixes without changing the visible value."""
-    if value.startswith(_FORMULA_PREFIXES):
-        return "'" + value
-    return value
-
-
-def _sheet_name(title: str) -> str:
-    cleaned = _ILLEGAL_SHEET_CHARS.sub(" ", title).strip() or "1C"
-    return cleaned[:31]
-
-
 def render_xlsx(table: OneCResultTable) -> bytes:
-    """Render a bounded table as XLSX; every cell is plain text, never a formula."""
-    from openpyxl import Workbook
-    from openpyxl.styles import Font
+    from app.utils.table_export import render_text_workbook
 
     if not isinstance(table, OneCResultTable):
         raise OneCExportError("invalid_table")
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = _sheet_name(table.title)
-    sheet.append([_safe_cell(column) for column in table.columns])
-    for cell in sheet[1]:
-        cell.font = Font(bold=True)
-    for row in table.rows:
-        sheet.append([_safe_cell(value) for value in row])
-    sheet.freeze_panes = "A2"
-    for index, column in enumerate(table.columns, start=1):
-        width = max([len(column), *(len(row[index - 1]) for row in table.rows)] or [len(column)])
-        sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = min(max(10, width + 2), 60)
-    buffer = BytesIO()
-    workbook.save(buffer)
-    return buffer.getvalue()
+    return render_text_workbook(table.title, table.columns, table.rows)
 
 
 def _no_fetch(url, *args, **kwargs):

@@ -2072,6 +2072,48 @@ async def task_hub_results(
     )
 
 
+@router.get("/tasks/{task_id:int}/results/export/{kind}/{run_id:int}/{item_id:int}/{fingerprint}/{fmt}")
+async def task_result_download(
+    task_id: int,
+    kind: Literal["web", "analysis", "digest"],
+    run_id: int,
+    item_id: int,
+    fingerprint: str = Path(pattern=r"^[0-9a-f]{64}$"),
+    fmt: Literal["docx", "pdf", "xlsx", "csv"] = Path(),
+):
+    from fastapi.responses import Response
+    from starlette.concurrency import run_in_threadpool
+
+    from app.services.workspace.task_results_view import task_results_payload
+    from app.web.result_answers import export, find_answer
+
+    try:
+        payload = await task_results_payload(task_id)
+    except PermissionError:
+        raise HTTPException(403, "Task results unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Task unavailable") from None
+
+    answer = find_answer(payload, kind, run_id, item_id, fingerprint)
+    if not answer or fmt not in answer.formats:
+        raise HTTPException(404, "Answer unavailable")
+    try:
+        data, mime = await run_in_threadpool(export, answer, fmt, run_id)
+    except (ImportError, OSError):
+        raise HTTPException(503, "Export unavailable") from None
+    except ValueError:
+        raise HTTPException(422, "Answer cannot be exported") from None
+    return Response(
+        data,
+        media_type=mime,
+        headers={
+            "Content-Disposition": f'attachment; filename="task-{task_id}-{kind}-{run_id}-{item_id}.{fmt}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/tasks/{task_id:int}/results/engagement", response_class=HTMLResponse)
 async def task_hub_results_engagement(
     request: Request,

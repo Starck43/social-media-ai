@@ -125,10 +125,11 @@ async def test_upcoming_schedules_filter_before_the_limit(workspace):
             ],
         ):
             await db.execute(update(Task).where(Task.tenant_id == tenant.id, Task.id == task.id).values(**updates))
-    with workspace.scope(), async_session_maker() as db:
-        runs = await scheduled_in_range(
-            db, (tenant.id, workspace.user.id, "owner"), start_utc=now, end_utc=now + timedelta(minutes=9)
-        )
+    with workspace.scope():
+        async with async_session_maker() as db:
+            runs = await scheduled_in_range(
+                db, (tenant.id, workspace.user.id, "owner"), start_utc=now, end_utc=now + timedelta(minutes=9)
+            )
         assert [run["task_id"] for run in runs] == [t.id for t in tasks[4:]]
         assert [item["id"] for item in await _recent_tasks(tenant.id)] == [t.id for t in tasks[5:8]]
         assert await _recent_tasks(other.id) == []

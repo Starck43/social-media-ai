@@ -174,3 +174,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 130. [P22-T130 — Evidence drawer and inline controls](../audit/p22/p22-t130.md). **DONE** (2026-12-20; accepted `ce822c6c`, integrated `071362cf`, [#727](https://github.com/Starck43/social-media-ai/pull/727)).
 131. [P22-T131 — Shared monitoring result confirmation](../tasks/p22-t131.md).
 132. [P22-T132 — Personal Today briefing and actionable dashboard](../audit/p22/p22-t132.md). **DONE** (2026-12-21; accepted `a0c80144`, integrated `1e587bdc`, [#732](https://github.com/Starck43/social-media-ai/pull/732)).
+133. [P22-T133 — First-step view for a verified empty Today workspace](../tasks/p22-t133.md).

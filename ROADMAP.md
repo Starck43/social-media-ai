@@ -37,7 +37,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T128](docs/tasks/p22-t128.md) Save the chat model without reloading the conversation — **IN_PROGRESS** · Astra · `fix/p22-t128-chat-model-no-reload` · [dialogue follow-up](https://github.com/Starck43/social-media-ai/pull/719) · `P2` · `C3`
 
 - [P22-T127](docs/tasks/p22-t127.md) Render and export saved task answers — **IN_PROGRESS** · Astra · `Sentinel_c060596403e88191bd2920c75faa4a3a` · `P2` · `C3`
 

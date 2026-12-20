@@ -241,6 +241,7 @@ class WorkspaceAttachmentPolicy:
             "max_pdf_pages": MAX_PDF_PAGES,
             "max_files_per_turn": MAX_ATTACHMENTS_PER_MESSAGE,
             "confirm_token_threshold": HIGH_TOKEN_CONFIRM_THRESHOLD,
+            "max_turn_attachment_tokens": turn_attachment_token_ceiling(self.model_max_tokens),
             "allowed_document_extensions": allowed_doc_exts,
             "allowed_image_extensions": allowed_img_exts,
             "allowed_extensions": allowed_doc_exts + allowed_img_exts,
@@ -1159,12 +1160,7 @@ def inspect_and_extract_attachment(
 
     # 4) Check against model token limits and daily cost budget
     model_max = max(256, int(policy.model_max_tokens or 4096))
-    hard_token_ceiling = min(
-        MAX_TURN_ATTACHMENT_TOKENS,
-        max(384, model_max - MIN_REPLY_TOKEN_RESERVE, int(model_max * MODEL_CONTEXT_HARD_RATIO)),
-    )
-    if model_max <= 4096:
-        hard_token_ceiling = min(hard_token_ceiling, max(256, int(model_max * MODEL_CONTEXT_HARD_RATIO)))
+    hard_token_ceiling = turn_attachment_token_ceiling(model_max)
 
     prior_tokens = sum(item.estimated_tokens for item in existing)
     combined_tokens = prior_tokens + est_tokens
@@ -1250,6 +1246,17 @@ def inspect_and_extract_attachment(
         model_max_tokens=model_max,
         status="confirm_required" if requires_confirmation else "uploaded",
     )
+
+
+def turn_attachment_token_ceiling(model_max_tokens: int) -> int:
+    model_max = max(256, int(model_max_tokens or 4096))
+    hard_token_ceiling = min(
+        MAX_TURN_ATTACHMENT_TOKENS,
+        max(384, model_max - MIN_REPLY_TOKEN_RESERVE, int(model_max * MODEL_CONTEXT_HARD_RATIO)),
+    )
+    if model_max <= 4096:
+        hard_token_ceiling = min(hard_token_ceiling, max(256, int(model_max * MODEL_CONTEXT_HARD_RATIO)))
+    return hard_token_ceiling
 
 
 def evaluate_turn_attachments(

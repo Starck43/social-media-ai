@@ -354,12 +354,12 @@ async def task_create(
     try:
         with tenant_scope(tenant_id):
             from app.core.permissions import get_current_user
-            from app.services.task_creation import create_task_with_sources
+            from tests.shared.legacy_task_creation import create_task_with_sources
 
             create = create_task_with_sources
             link_args = {}
             if planner_id is not None or planner_version is not None:
-                from app.services.workspace.task_surface import create_linked_assignment
+                from tests.shared.legacy_assignment import create_linked_assignment
 
                 create = create_linked_assignment
                 link_args = {"planner_id": planner_id, "expected_version": planner_version}

@@ -144,7 +144,7 @@ async def _add_task(
             session = new_session()
             try:
                 async with session.begin():
-                    from app.services.task_creation import persist_task_create
+                    from tests.shared.legacy_task_creation import persist_task_create
 
                     task = await persist_task_create(
                         session=session,
@@ -172,7 +172,7 @@ async def _add_task(
             from app.core.database import new_session
             from app.core.permissions import get_current_user
             from app.models.managers.agent_task_manager import AgentTaskManager
-            from app.services.task_creation import persist_task_create
+            from tests.shared.legacy_task_creation import persist_task_create
 
             session = new_session()
             try:

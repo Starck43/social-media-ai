@@ -11,7 +11,7 @@ from app.services import task_creation, task_preparation
 from app.services.planner.legacy_migration import project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.workspace import task_surface
-from app.services.workspace.task_surface import create_linked_assignment
+from tests.shared.legacy_assignment import create_linked_assignment
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy

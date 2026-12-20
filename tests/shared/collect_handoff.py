@@ -17,11 +17,12 @@ from app.services.billing.payer import (
     resolve_scheduled_task_payer,
 )
 from app.services.planner.legacy_migration import _agent_fingerprint, project_legacy_task
-from app.services.task_creation import create_task_with_sources, prepare_task_plan_create
+from app.services.task_creation import prepare_task_plan_create
 from app.tasks.cron import next_run_at
 from scripts.rehearse_collect_handoff import switch
 from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_task_creation import create_task_with_sources
 from tests.shared.payer_cleanup import purge_task_payer_consents
 
 

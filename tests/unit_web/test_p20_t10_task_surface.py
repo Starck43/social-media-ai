@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 
 from app.services.workspace import task_surface as surface
+from tests.shared import legacy_assignment
 
 __source_only__ = True
 
@@ -171,15 +172,15 @@ async def test_calendar_keeps_only_owned_planner_items_and_preserves_independent
 @pytest.mark.asyncio
 async def test_linked_assignment_stores_only_scoped_reference_and_rejects_stale_task(monkeypatch):
     session = FakeSession()
-    monkeypatch.setattr(surface, "async_session_maker", lambda: session)
-    monkeypatch.setattr(surface, "actor_identity", AsyncMock(return_value=(4, 8, "member")))
+    monkeypatch.setattr(legacy_assignment, "async_session_maker", lambda: session)
+    monkeypatch.setattr(legacy_assignment, "actor_identity", AsyncMock(return_value=(4, 8, "member")))
     monkeypatch.setattr(surface.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
     monkeypatch.setattr(surface.planner_service, "_task", AsyncMock(return_value=NS(id=12, version=3)))
     persisted = AsyncMock(return_value=NS(id=90))
-    monkeypatch.setattr(surface, "persist_task_create", persisted)
+    monkeypatch.setattr(legacy_assignment, "persist_task_create", persisted)
     task_values = {"name": "Research", "payload": {"goal": "Find sources"}}
 
-    await surface.create_linked_assignment(
+    await legacy_assignment.create_linked_assignment(
         task_values=task_values, source_ids=[], tenant_id=4, planner_id=12, expected_version=3
     )
 
@@ -189,7 +190,7 @@ async def test_linked_assignment_stores_only_scoped_reference_and_rejects_stale_
 
     surface.planner_service._task.return_value.version = 4
     with pytest.raises(surface.PlannerConflict):
-        await surface.create_linked_assignment(
+        await legacy_assignment.create_linked_assignment(
             task_values=task_values, source_ids=[], tenant_id=4, planner_id=12, expected_version=3
         )
     assert persisted.await_count == 1
@@ -198,9 +199,9 @@ async def test_linked_assignment_stores_only_scoped_reference_and_rejects_stale_
 @pytest.mark.asyncio
 async def test_linked_assignment_rejects_invalid_reference_before_writing(monkeypatch):
     persisted = AsyncMock()
-    monkeypatch.setattr(surface, "persist_task_create", persisted)
+    monkeypatch.setattr(legacy_assignment, "persist_task_create", persisted)
     with pytest.raises(ValueError, match="invalid_planner_reference"):
-        await surface.create_linked_assignment(
+        await legacy_assignment.create_linked_assignment(
             task_values={}, source_ids=[], tenant_id=4, planner_id=0, expected_version=1
         )
     persisted.assert_not_awaited()
@@ -475,7 +476,7 @@ async def test_actor_identity_fails_closed_for_revoked_user_membership_or_role(
 async def test_linked_assignment_locks_workspace_before_reading_planner(monkeypatch):
     session = FakeSession()
     calls = []
-    monkeypatch.setattr(surface, "async_session_maker", lambda: session)
+    monkeypatch.setattr(legacy_assignment, "async_session_maker", lambda: session)
 
     async def actor(_session, resource, action=surface.ActionType.VIEW, *, write_lock=False):
         calls.append(("identity", resource, action, write_lock))
@@ -485,11 +486,11 @@ async def test_linked_assignment_locks_workspace_before_reading_planner(monkeypa
         calls.append(("planner", planner_id, lock))
         return NS(id=planner_id, version=3)
 
-    monkeypatch.setattr(surface, "actor_identity", actor)
+    monkeypatch.setattr(legacy_assignment, "actor_identity", actor)
     monkeypatch.setattr(surface.planner_service, "_task", task)
-    monkeypatch.setattr(surface, "persist_task_create", AsyncMock(return_value=NS(id=90)))
+    monkeypatch.setattr(legacy_assignment, "persist_task_create", AsyncMock(return_value=NS(id=90)))
 
-    await surface.create_linked_assignment(
+    await legacy_assignment.create_linked_assignment(
         task_values={}, source_ids=[], tenant_id=4, planner_id=12, expected_version=3
     )
 

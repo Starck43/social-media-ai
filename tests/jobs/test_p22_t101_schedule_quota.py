@@ -6,9 +6,10 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select, update
 
+from app.agent.toolset.system import system_status
 from app.agent.toolset.work_tasks import work_task_schedule
 from app.core.database import async_session_maker
-from app.core.tenant_context import TenantContextError
+from app.core.tenant_context import TenantContextError, tenant_scope
 from app.models import AgentTask, Tenant
 from app.models.planner import TaskTrigger
 from app.services.digest import subscriptions
@@ -21,7 +22,7 @@ from app.tasks.bootstrap import ensure_default_tasks
 from app.web.settings import _plan_usage
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.jobs.test_p22_t12_system_schedules import _seed
-from tests.shared.maintenance_storage import contract_schedules
+from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -85,6 +86,7 @@ async def test_only_enabled_user_rows_and_no_exemption_by_name(drill, workspace)
         await _seed(tenant, "hourly-collect", is_active=False)
         await _seed(tenant, "daily-analyze", cron_expr="@once")
         assert await enabled_schedule_count(tenant) == 0
+        assert (await system_status())["schedules_active"] == 0
         await _seed(tenant, "hourly-learn", payload={"custom": True})
         assert await enabled_schedule_count(tenant) == 1
         async with async_session_maker() as db, db.begin():
@@ -110,6 +112,7 @@ async def test_subscription_and_trigger_share_capacity(drill, workspace, vk_sour
             await task_trigger_service.configure(**values)
         await digest("week")
         assert await enabled_schedule_count(tenant) == 3
+        assert (await system_status())["schedules_active"] == 3
         await digest("no")
         await task_trigger_service.configure(**plans[2])
         with pytest.raises(ExecutionPlanError, match="workspace_task_limit"):
@@ -201,3 +204,27 @@ async def test_once_only_admission_does_not_spend_a_schedule_slot(drill, workspa
         assert launch["status"] == "queued" and again["status"] == "replayed"
         assert launch["job_id"] == again["job_id"]
         assert await enabled_schedule_count(tenant) == 3
+
+
+async def test_agent_status_tracks_the_selected_workspace_across_restoration(drill, workspace, vk_sources):
+    with workspace.scope():
+        trigger = await task_trigger_service.configure(**await _scheduled(vk_sources[0]))
+        before = await system_status()
+        assert before["schedules_active"] == 1
+        assert before["jobs"] == {"pending": 0, "running": 0, "failed": 0}
+        assert before["llm_cost_today_usd"] == 0
+        async with without_schedules(seal=True):
+            assert await system_status() == before
+        assert await system_status() == before
+        await task_service.pause(trigger.task_id, trigger.task_version, "Status check")
+        assert (await system_status())["schedules_active"] == 0
+
+
+async def test_agent_status_has_no_global_schedule_fallback(drill, workspace, vk_sources):
+    with workspace.scope():
+        await task_trigger_service.configure(**await _scheduled(vk_sources[0]))
+    with workspace.scope(1):
+        assert (await system_status())["schedules_active"] == 0
+    for bypass in (True, False):
+        with tenant_scope(bypass=bypass), pytest.raises(TenantContextError):
+            await system_status()

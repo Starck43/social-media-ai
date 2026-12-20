@@ -63,3 +63,27 @@ async def test_list_and_details_show_only_selected_workspace_history(view, works
             for pk, expected in ((own, [own]), (foreign, [])):
                 query = view.details_query(SimpleNamespace(path_params={"pk": str(pk)}))
                 assert [row.id for row in (await session.scalars(query)).unique()] == expected
+
+
+async def test_retired_bookmark_enforces_the_action_grant_without_offering_a_button(view):
+    from sqladmin.authorization import custom_action
+
+    assert "run-now" not in view._custom_actions_in_list
+    assert "run-now" not in view._custom_actions_in_detail
+    assert "run-now" not in view._custom_actions_confirmation
+
+    # Exercise SQLAdmin's actual authorization wrapper after the login layer.
+    endpoint = view.run_now_action.__wrapped__
+    grants = {(view.identity, "list"), (view.identity, "details")}
+    request = SimpleNamespace(
+        state=SimpleNamespace(sqladmin_grants=grants),
+        url_for=lambda name, identity: f"/admin/{identity}/list",
+    )
+    with pytest.raises(HTTPException) as caught:
+        await endpoint(view, request)
+    assert caught.value.status_code == 403
+
+    grants.add((view.identity, custom_action("run-now")))
+    response = await endpoint(view, request)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/admin/agent-task/list"

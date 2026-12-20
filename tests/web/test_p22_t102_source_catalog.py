@@ -211,16 +211,11 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await open_vk(sidebar, check_loading=True)
             await page.emulate_media(reduced_motion="no-preference")
 
-            # Q-25: this workspace has only VK. Exercise the other authenticated
-            # connector forms directly, without adding launchers to the catalog.
-            await expect(sidebar.locator("[data-source-connect]")).to_have_count(1)
-            await expect(sidebar.locator('[data-source-connect="email"]')).to_have_count(0)
-            cards = await browser.new_page()
-            await cards.route("**/*", serve)
-            settings_url = "http://testserver/web/settings?tab=connections"
-            await cards.set_extra_http_headers({"X-Source-Connect": "email"})
-            await cards.goto(settings_url)
-            email = cards.locator('[data-connector-platform="email"]')
+            # The catalog offers eligible connectors before their first source.
+            email_launcher = sidebar.locator('[data-source-connect="email"]')
+            await expect(email_launcher).to_be_visible()
+            await email_launcher.click()
+            email = content.locator('[data-connector-platform="email"]')
             mailru = email.locator('[data-provider="mailru_mail"]')
             await mailru.locator("summary").click()
             mail_form = mailru.locator('form[action="/web/settings/workspace-connections"]')
@@ -241,10 +236,15 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await expect(email.locator(".sources-dialog-flash--success")).to_contain_text("Доступ ещё не проверен")
             assert mail_redirects == [303, 303]
             assert "synthetic-test-only" not in await email.inner_html()
+            await expect(email.locator(".source-connect-success")).to_have_count(0)
             await expect(page).to_have_url(catalog_url)
+            await page.keyboard.press("Escape")
             await expect(dialog).to_be_hidden()
-            await expect(sidebar.locator('[data-source-connect="vk"]')).to_be_focused()
+            await expect(email_launcher).to_be_focused()
 
+            cards = await browser.new_page()
+            await cards.route("**/*", serve)
+            settings_url = "http://testserver/web/settings?tab=connections"
             service_forms = (
                 ("telegram", "/web/settings/telegram-accounts/workspace/login", "phone"),
                 ("onec", "/web/settings/onec/connect", "base_url"),
@@ -252,7 +252,6 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 ("mailru_cloud", "/web/settings/mailru-cloud-connections/start?from_sources=1", "account"),
             )
             for platform, action, field in service_forms:
-                await expect(sidebar.locator(f'[data-source-connect="{platform}"]')).to_have_count(0)
                 await cards.set_extra_http_headers({"X-Source-Connect": platform})
                 await cards.goto(settings_url)
                 step = cards.locator(f'[data-connector-platform="{platform}"]')

@@ -4,17 +4,31 @@ import asyncio
 import re
 
 from app.core.database import async_session_maker
-from app.integrations.catalog.task_capabilities import TaskKind
+from app.integrations.catalog import PROVIDERS
+from app.integrations.catalog.task_capabilities import Direction, TaskKind, task_source_ports
 from app.services.planner.canonical_tasks import task_service
-from app.services.social.connections import CONNECTIONS
+from app.services.social.connections import CONNECTIONS, ConnectionSpec
 from app.services.task_source_eligibility import eligible_sources, social_sources
 from app.types import ActionType
+
+from .section_services import INTERACTIVE_PLATFORMS
 
 RESOURCE_LABELS = {"mail_folder": "Почта", "disk_folder": "Облачный диск", "crm": "CRM"}
 
 
+def source_service_specs() -> tuple[ConnectionSpec, ...]:
+    """List task-source connectors for which this web surface has an interactive flow."""
+    providers = {
+        capability.provider
+        for kind in TaskKind
+        for _, capability, _ in task_source_ports(kind, Direction.READ)
+    }
+    platforms = {PROVIDERS[provider].platform for provider in providers if provider in PROVIDERS}
+    return tuple(spec for spec in CONNECTIONS if spec.platform in platforms & INTERACTIVE_PLATFORMS)
+
+
 async def directory(can_select: bool):
-    result = {"connectors": CONNECTIONS, "resources": [], "selectable": set(), "limited": False}
+    result = {"connectors": source_service_specs(), "resources": [], "selectable": set(), "limited": False}
     if not can_select:
         return result
     try:

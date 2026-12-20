@@ -3,6 +3,7 @@
 import json
 import os
 from contextlib import asynccontextmanager, nullcontext
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
@@ -18,8 +19,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core import database
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.services.workspace import today_agenda, today_feed
-from app.services.workspace.today import TodayProjection, TodaySection
+from app.models.managers.agent_task_manager import AgentTaskManager
+from app.services.workspace import task_run_window, today_agenda, today_feed
+from app.services.workspace.today import PROVIDER_LIMIT, TodayProjection, TodaySection
 from app.types import ActionType
 from app.web import dashboard, section_services
 from app.web.perms import WebPerms
@@ -31,7 +33,8 @@ MY_WORKSPACE = 11
 OTHER_WORKSPACE = 12
 RESULT_ID = 33
 TASK_ID = 14
-WARNING = "ВКонтакте · синтетический просроченный личный доступ"
+WARNING = "ВКонтакте · токен истёк"
+PERSONAL_KEY = f"attention:personal_conn:{MY_WORKSPACE}:7:vk:reauth"
 ANOTHER_TASK = "Контрольный срок другого пространства"
 ANOTHER_RESULT = "Контрольный результат другого пространства"
 
@@ -57,19 +60,29 @@ def site(monkeypatch):
         task_reads=[],
         personal_feed={"status": "ok", "items": [], "has_older": False, "window_label": "Контрольный период"},
         other_priority={"items": [], "partial": False},
-        current_items=[],
+        workspace_connections=[],
+        actor_states={},
         status_overrides={},
     )
 
     @app.middleware("http")
     async def workspace_fixture(request, call_next):
-        request.scope["session"] = {"app_tenant_id": MY_WORKSPACE}
+        request.scope["session"] = {
+            "app_tenant_id": MY_WORKSPACE,
+            "today_item_states": {f"{user.id}:{MY_WORKSPACE}": state.actor_states},
+        }
         request.state.web_user = user
         request.state.tenant_id = MY_WORKSPACE
         request.state.tenant = NS(id=MY_WORKSPACE, name="Новый стенд", timezone="UTC")
         request.state.web_perms = WebPerms(user, [member], MY_WORKSPACE, state.grants)
-        # Actor item state is synthetic as well (signed PostgreSQL is separate).
-        request.state.today_repository = NS()
+        # Storage and account metadata are synthetic; attention qualification,
+        # personal filters, caps and the resulting summaries are production code.
+        request.state.today_repository = NS(
+            personal_connections_overview=AsyncMock(return_value=[NS(platform="vk", state="reauth", can_connect=True)]),
+            workspace_connections=AsyncMock(return_value=state.workspace_connections),
+            budget_status=AsyncMock(return_value=None),
+            brief=AsyncMock(return_value={"tenant_id": MY_WORKSPACE, "created_at": datetime.now(timezone.utc)}),
+        )
         with tenant_scope(MY_WORKSPACE), permission_scope(user, member_grants=state.grants):
             return await call_next(request)
 
@@ -99,23 +112,13 @@ def site(monkeypatch):
 
     async def snapshot(self, *, merged_results):
         assert self.workspace_id == MY_WORKSPACE and self.user_id == user.id
-        latest = {
-            "item_key": "attention:personal_conn:11:7:vk:reauth",
-            "kind": "personal_connection",
-            "platform": "vk",
-            "title": WARNING,
-            "href": "/web/settings?tab=connections#conn-vk",
-        }
+        attention = await self.build_attention_section()
         rows = {
-            "brief": TodaySection(
-                "brief",
-                "Сводка",
-                brief={"status": "ok", "warnings": [{"item_key": latest["item_key"], "href": "#", "label": WARNING}]},
-            ),
+            "brief": await self.build_brief_section(context={"attention": attention.items}),
             "today_plan": TodaySection("today_plan", "План", meta={"agenda": {}}),
             "decisions": TodaySection("decisions", "Ждут решения"),
             "awaiting_reply": TodaySection("awaiting_reply", "Ждут ответа"),
-            "attention": TodaySection("attention", "Подключения", items=[latest, *state.current_items]),
+            "attention": attention,
         }
         by_key = {key: {**row.to_dict(), **state.status_overrides.get(key, {})} for key, row in rows.items()}
         return {
@@ -132,6 +135,10 @@ def site(monkeypatch):
     priorities = AsyncMock(side_effect=lambda *_args: state.other_priority)
     monkeypatch.setattr(today_feed, "personal_fresh_feed", feed)
     monkeypatch.setattr(today_agenda, "other_workspace_priorities", priorities)
+
+    state.runs = AsyncMock(return_value={"items": []})
+    monkeypatch.setattr(task_run_window, "grouped_run_window", state.runs)
+    monkeypatch.setattr(AgentTaskManager, "upcoming_effective", AsyncMock(return_value=[]))
 
     async def get(query=""):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture.test") as client:
@@ -249,14 +256,7 @@ async def test_existing_or_unverified_activity_never_becomes_first_step_only(sit
     elif case == "feed_partial":
         site.personal_feed["status"] = "partial"
     else:
-        site.current_items.append(
-            {
-                "item_key": "attention:ws_conn:11:23",
-                "kind": "workspace_connection",
-                "title": "Рабочее подключение",
-                "href": "/web/settings?tab=connections",
-            },
-        )
+        site.workspace_connections.append(_workspace_notice())
     html = await site.get()
     doc = BeautifulSoup(html, "html.parser")
     assert not doc.select("[data-today-onboarding-only]")
@@ -266,6 +266,66 @@ async def test_existing_or_unverified_activity_never_becomes_first_step_only(sit
         assert "Рабочее подключение" in doc.select_one('[data-today-section="attention"]').get_text()
     if case == "plan_error":
         assert doc.find(attrs={"data-today-section-unavailable": "today_plan"})
+
+
+def _workspace_notice(i=23):
+    return NS(
+        tenant_id=MY_WORKSPACE, id=i, platform="email", provider_id="imap", label="Рабочее подключение", state="reauth"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["dismissed", "snoozed"])
+async def test_irrelevant_personal_notice_never_counts_as_hidden_local_work(site, state):
+    site.actor_states[PERSONAL_KEY] = {
+        "state": state,
+        "until_iso": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat() if state == "snoozed" else None,
+    }
+    for query in ("", "?show_dismissed=1"):
+        html = await site.get(query)
+        doc = BeautifulSoup(html, "html.parser")
+        assert doc.select_one("[data-today-onboarding-only]")
+        assert not doc.select("[data-today-section], [data-today-toolbar]")
+        assert WARNING not in html
+
+
+@pytest.mark.asyncio
+async def test_hidden_relevant_workspace_notice_does_not_become_a_new_workspace(site):
+    site.workspace_connections.append(_workspace_notice())
+    key = f"attention:ws_conn:{MY_WORKSPACE}:23"
+    site.actor_states[key] = {"state": "dismissed"}
+    hidden = BeautifulSoup(await site.get(), "html.parser")
+    assert not hidden.select("[data-today-onboarding-only]")
+    assert not hidden.select(f'[data-today-item="{key}"]')
+    requested = BeautifulSoup(await site.get("?show_dismissed=1"), "html.parser")
+    assert requested.select_one(f'[data-today-item="{key}"]')
+
+
+@pytest.mark.asyncio
+async def test_unrelated_personal_notice_does_not_consume_workspace_warning_capacity(site):
+    site.workspace_connections.extend(_workspace_notice(i) for i in range(1, PROVIDER_LIMIT + 1))
+    doc = BeautifulSoup(await site.get(), "html.parser")
+    assert len(doc.select('[data-today-section="attention"] [data-today-item]')) == PROVIDER_LIMIT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cause", ["read_failed", "malformed_response"])
+async def test_permitted_unverified_run_window_does_not_prove_empty(site, cause):
+    site.grants |= {("agenttask", ActionType.VIEW)}
+    if cause == "read_failed":
+        site.runs.side_effect = SQLAlchemyError("synthetic run read unavailable")
+    else:
+        site.runs.return_value = {"items": None}
+    doc = BeautifulSoup(await site.get(), "html.parser")
+    assert not doc.select("[data-today-onboarding-only]")
+    assert doc.select_one('[data-today-runs-unavailable][role="status"]')
+    site.runs.assert_awaited_once_with(hours=24, limit=6)
+
+    site.runs.side_effect = None
+    site.runs.return_value = {"items": []}
+    verified = BeautifulSoup(await site.get(), "html.parser")
+    assert verified.select_one("[data-today-onboarding-only]")
+    assert not verified.select("[data-today-runs-unavailable]")
 
 
 @pytest.mark.asyncio

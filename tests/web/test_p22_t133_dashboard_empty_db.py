@@ -14,8 +14,9 @@ from app.core.database import async_session_maker
 from app.core.hashing import get_password_hash
 from app.main import create_application
 from app.models import Platform, Source, TenantUser, User
+from app.models.planner import Task, today_result_reads
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.workspace.today import TodayRepository
+from app.services.workspace.today import TodayRepository, record_actor_item_state
 from app.types import PlatformType, SourceType
 from tests.support.schema_guard import require_isolated_schema
 from tests.web.test_p22_t132_dashboard_db import local_http, login, submit_from_page, workspace  # noqa: F401
@@ -64,7 +65,9 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
 
     async with local_http(app) as base, async_playwright() as pw:
         browser = await pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        stale_personal_key = f"attention:personal_conn:{home.id}:{actor.id}:vk:reauth"
         try:
+            record_actor_item_state(actor.id, home.id, stale_personal_key, "dismiss")
             context = await browser.new_context(
                 base_url=base, viewport={"width": 1440, "height": 900}, service_workers="block"
             )
@@ -118,19 +121,33 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
                         visibility="workspace",
                     )
                 )
+                recurring = await task_service.create(
+                    CreateTask(
+                        title="T133 foreign completed schedule",
+                        priority="critical",
+                        due_at=now - timedelta(hours=3),
+                        visibility="workspace",
+                    )
+                )
             run_id = await _record(
-                SimpleNamespace(tenant_id=other.id, id=urgent.id),
+                SimpleNamespace(tenant_id=other.id, id=recurring.id),
                 actor,
                 completions=[("done", "done", now - timedelta(minutes=3))],
                 scheduled=True,
             )
             assert (await page.goto("/web/?scope=team")).status == 200
             await expect(only).to_have_attribute("data-workspace-id", str(home.id))
+            priority = abroad.get_by_role("button", name=re.compile(r"^Просрочено: T133 foreign urgent"))
+            await expect(priority).to_have_count(1)
+            await expect(priority).to_be_visible()
+            await expect(priority.locator("xpath=..")).to_have_attribute(
+                "action", f"/web/today/tasks/{other.id}/{urgent.id}/open"
+            )
             await expect(
-                abroad.locator(f'form[action="/web/today/tasks/{other.id}/{urgent.id}/open"]').first
-            ).to_be_visible()
+                abroad.get_by_role("button", name=re.compile(r"^Просрочено: T133 foreign completed schedule"))
+            ).to_have_count(0)
             row = abroad.locator(f'[data-fresh-run="{run_id}"]')
-            await expect(row).to_contain_text(urgent.title)
+            await expect(row).to_contain_text(recurring.title)
             await expect(brief).to_have_count(0)
             await expect(warning).to_have_count(0)
             assert not posts
@@ -142,11 +159,28 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
             assert location.path == "/web/" and "scope=team" in location.query
             await expect(row).to_have_count(0)
             await expect(only).to_have_attribute("data-workspace-id", str(home.id))
-            await expect(abroad).to_contain_text(urgent.title)  # priority is independent of the read receipt
+            await expect(priority).to_be_visible()  # read receipt cannot remove a real priority
+            async with async_session_maker() as db:
+                assert (
+                    await db.scalar(
+                        select(today_result_reads.c.run_id).where(
+                            today_result_reads.c.tenant_id == other.id,
+                            today_result_reads.c.user_id == actor.id,
+                            today_result_reads.c.run_id == run_id,
+                        )
+                    )
+                    == run_id
+                )
+                assert (
+                    await db.scalar(select(Task.status).where(Task.tenant_id == other.id, Task.id == urgent.id))
+                    == "todo"
+                )
 
             await select_workspace(other, csrf)
             await expect(brief).to_be_visible()
-            await expect(page.locator('[data-agenda-group="overdue"]')).to_contain_text(urgent.title)
+            overdue = page.locator('[data-agenda-group="overdue"]')
+            await expect(overdue).to_contain_text(urgent.title)
+            await expect(overdue).not_to_contain_text(recurring.title)
             await expect(warning).to_have_count(0)
             async with async_session_maker() as db, db.begin():
                 await db.execute(
@@ -178,4 +212,5 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
             await expect(abroad).to_have_count(0)
             assert personal.await_count
         finally:
+            record_actor_item_state(actor.id, home.id, stale_personal_key, "restore")
             await browser.close()

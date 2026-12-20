@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from functools import partial
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
@@ -395,71 +396,46 @@ async def _needs_first_task(tenant_id: int, user) -> bool:
         return False
 
 
-async def _scope_personal_attention(today, tenant_id, user, can_view_sources, sources_empty) -> None:
-    """An expired personal VK token is a workspace warning only for its active source binding."""
-    if not today:
-        return
+async def _workspace_personal_connection_applies(
+    platform: str, *, tenant_id: int, user, can_view_sources: bool, sources_empty: bool
+) -> bool:
+    """Require an actual selected-workspace binding before showing a personal VK warning."""
+    # Legacy Telegram vault status cannot prove a bound workspace grant.
+    # Verified workspace connection alerts use their own, independent provider.
+    if platform != "vk" or sources_empty or not can_view_sources:
+        return False
+    from sqlalchemy import and_, or_
 
-    by_key = today.get("by_key") or {}
-    attention = by_key.get("attention") or {}
-    items = attention.get("items") or []
-    personal = {item["item_key"] for item in items if item["kind"] == "personal_connection"}
-    if not personal:
-        return
+    from app.core.permissions import get_current_user
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.models.collection.platform import Platform
+    from app.services.social.connections import source_connection_spec
+    from app.services.social.owner import resolve_source_owner
+    from app.types import PlatformType
 
-    visible = set()
-    error = False
-    if not sources_empty and can_view_sources:
-        from sqlalchemy import and_, or_
-
-        from app.core.permissions import get_current_user
-        from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.models.collection.platform import Platform
-        from app.services.social.connections import source_connection_spec
-        from app.services.social.owner import resolve_source_owner
-        from app.types import PlatformType
-
-        actor = getattr(user, "id", None)
-        if (
-            actor
-            and not is_bypass()
-            and current_tenant_id() == tenant_id
-            and getattr(get_current_user(), "id", None) == actor
-        ):
-            # Telegram's personal vault status cannot prove a workspace grant.
-            # Real Telegram workspace failures still use workspace-connection rows.
-            owner = Source.params["token_owner"].as_string()
-            mode = Source.params["mode"].as_string()
-            try:
-                source = await (
-                    Source.objects.filter(
-                        or_(owner == str(actor), and_(owner.is_(None), Source.owner_user_id == actor)),
-                        or_(mode.is_(None), mode != "push"),
-                        Source.platform.has(Platform.platform_type == PlatformType.VK),
-                        tenant_id=tenant_id,
-                        is_active=True,
-                    )
-                    .select_related("platform")
-                    .first()
-                )
-                if source and source_connection_spec(source) and await resolve_source_owner(source) == actor:
-                    visible = {item["item_key"] for item in items if item.get("platform") == "vk"}
-            except (SQLAlchemyError, OSError):
-                error = True
-                logger.warning("Today could not verify the active workspace VK binding", exc_info=True)
-
-    removed = personal - visible
-    kept = [item for item in items if item.get("item_key") not in removed]
-    attention.update(items=kept, count=len(kept))
-    if error:
-        attention["status"] = "ok" if kept else "unavailable"
-        attention["reason"] = "Часть подключений в этом пространстве не удалось проверить."
-    brief = (by_key.get("brief") or {}).get("brief") or {}
-    if brief:
-        brief["warnings"] = [item for item in brief.get("warnings", []) if item.get("item_key") not in removed]
-    for section in today.get("sections") or []:
-        if section["key"] == "attention":
-            section.update(attention)
+    actor = getattr(user, "id", None)
+    if (
+        type(actor) is not int
+        or actor <= 0
+        or is_bypass()
+        or current_tenant_id() != tenant_id
+        or getattr(get_current_user(), "id", None) != actor
+    ):
+        return False
+    owner = Source.params["token_owner"].as_string()
+    mode = Source.params["mode"].as_string()
+    source = await (
+        Source.objects.filter(
+            or_(owner == str(actor), and_(owner.is_(None), Source.owner_user_id == actor)),
+            or_(mode.is_(None), mode != "push"),
+            Source.platform.has(Platform.platform_type == PlatformType.VK),
+            tenant_id=tenant_id,
+            is_active=True,
+        )
+        .select_related("platform")
+        .first()
+    )
+    return bool(source and source_connection_spec(source) and await resolve_source_owner(source) == actor)
 
 
 def _home_has_content(today: dict | None, recent_results: list[dict], recent_tasks: list[dict], pipeline) -> bool:
@@ -503,6 +479,8 @@ async def _today_projection_for_request(
     user,
     perms,
     recent_results: list[dict],
+    *,
+    personal_connection_relevance=None,
 ) -> dict:
     from app.services.workspace.today import (
         TodayProjection,
@@ -551,13 +529,14 @@ async def _today_projection_for_request(
         actor_states=actor_states,
         include_dismissed=show_dismissed,
         tz=tz_name,
+        personal_connection_relevance=personal_connection_relevance,
     )
     snapshot = await projection.snapshot(merged_results=recent_results)
     return {"today": snapshot, "task_state_unknown": state_unknown}
 
 
-async def _recent_runs_24h(offer: dict) -> list[dict]:
-    """Rolling 24-hour canonical task runs (P22-T18); fails closed to empty list when unavailable."""
+async def _recent_runs_24h(offer: dict) -> list[dict] | None:
+    """Return None for an unavailable permitted read, not a proven empty window."""
     if not offer.get("tasks"):
         return []
     try:
@@ -565,9 +544,12 @@ async def _recent_runs_24h(offer: dict) -> list[dict]:
 
         page = await grouped_run_window(hours=24, limit=6)
         items = page.get("items") if isinstance(page, dict) else None
-        return list(items) if isinstance(items, list) else []
+        if isinstance(items, list):
+            return items
+        logger.warning("Today canonical run window returned no valid items collection")
     except Exception:
-        return []
+        logger.warning("Today canonical run window unavailable", exc_info=True)
+    return None
 
 
 def _format_russian_date(tz_name: str) -> str:
@@ -669,7 +651,20 @@ async def dashboard(request: Request):
     extra_context = {}
     helper = globals().get("_today_projection_for_request")
     if callable(helper):
-        outcome = await helper(request, filter_tenant_id if is_superuser else tenant_id, user, perms, recent_results)
+        outcome = await helper(
+            request,
+            filter_tenant_id if is_superuser else tenant_id,
+            user,
+            perms,
+            recent_results,
+            personal_connection_relevance=partial(
+                _workspace_personal_connection_applies,
+                tenant_id=tenant_id,
+                user=user,
+                can_view_sources=offer["sources"],
+                sources_empty=sources_empty,
+            ),
+        )
         if isinstance(outcome, dict) and "redirect" in outcome:
             return outcome["redirect"]
         if isinstance(outcome, dict):
@@ -684,12 +679,12 @@ async def dashboard(request: Request):
         or "Europe/Moscow"
     )
     today = extra_context.get("today")
-    await _scope_personal_attention(today, tenant_id, user, offer["sources"], sources_empty)
     local_content = _home_has_content(today, recent_results, recent_tasks, pipeline) or bool(recent_runs_24h)
     start_here_only = (
         sources_empty
         and offer["add_task"]
         and not local_content
+        and recent_runs_24h is not None
         and personal_feed.get("status") == "ok"
         and not any(row["workspace_id"] == tenant_id for row in personal_feed.get("items", []))
         and _today_reads_complete(today, tenant_id, user, extra_context.get("task_state_unknown", False))
@@ -716,7 +711,8 @@ async def dashboard(request: Request):
         "web/dashboard.html",
         section="dashboard",
         recent_results=recent_results,
-        recent_runs_24h=recent_runs_24h,
+        recent_runs_24h=recent_runs_24h or [],
+        recent_runs_unavailable=recent_runs_24h is None,
         recent_tasks=recent_tasks,
         source_schedule_status_unknown=bool(offer["tasks"] and not offer["sources"]),
         pipeline=pipeline,

@@ -159,6 +159,9 @@
                     {% if seen_agenda %}В плане на сегодня: {{ seen_agenda|length }}. {% endif %}
                     {% if verified_feed.get('items') %}Непросмотренные результаты: {{ verified_feed.get('items')|length }}. {% endif %}
                     {% if not seen_agenda and not verified_feed.get('items') %}Проверьте открытые дела и запросы на решение ниже.{% endif %}</p>{% endif %}
+                {% if recent_runs_unavailable|default(false) %}
+                <p data-today-runs-unavailable class="today-row-meta" role="status">Не удалось проверить недавние запуски в этом пространстве.</p>
+                {% endif %}
                 {% if agenda.get('overdue') %}
                 <p class="today-focused-tasks"><strong>Сначала проверьте просроченные:</strong>
                 {% for r in agenda.overdue[:3] %}<a class="today-section-link" href="{{ r.href }}">{{ r.title }}</a>{% if not loop.last %}·{% endif %}{% endfor %}</p>

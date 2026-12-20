@@ -94,7 +94,7 @@
     {% if analytics.chains %}
     <div class="mt-6">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">{{ icon('chain') }} Тематические
+            <h2 class="ui-group-title">{{ icon('chain') }} Тематические
                 цепочки</h2>
             <a href="{{ chains_url|e }}"
                class="text-xs text-cyan-700 dark:text-cyan-400 hover:text-cyan-500 dark:hover:text-cyan-300">Все цепочки
@@ -214,7 +214,7 @@
     <div class="mt-6 grid gap-4 lg:grid-cols-2">
         <div class="ui-card">
             <div class="flex flex-wrap items-center justify-between gap-3">
-                <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Тональность по пользователям</h2>
+                <h2 class="ui-group-title">Тональность по пользователям</h2>
                 <div class="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
                     <span class="flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-emerald-400"></span>Позитивная</span>
                     <span class="flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-amber-300"></span>Нейтральная</span>
@@ -239,7 +239,7 @@
         </div>
 
         <div class="ui-card">
-            <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Активность по пользователям</h2>
+            <h2 class="ui-group-title">Активность по пользователям</h2>
             {% if analytics.activity_by_user %}
             <div class="mt-4 space-y-2">
                 {% for u in analytics.activity_by_user %}
@@ -262,7 +262,7 @@
 
     <div class="mt-6 grid gap-4 lg:grid-cols-3">
         <div class="ui-card">
-            <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Топ тем</h2>
+            <h2 class="ui-group-title">Топ тем</h2>
             {% if analytics.topics %}
             <div class="mt-4 space-y-2">
                 {% for t in analytics.topics %}
@@ -278,7 +278,7 @@
         </div>
 
         <div class="ui-card">
-            <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Упоминания людей, брендов и
+            <h2 class="ui-group-title">Упоминания людей, брендов и
                 организаций</h2>
             {% if analytics.entities %}
             <div class="mt-4 space-y-2">
@@ -307,7 +307,7 @@
         </div>
 
         <div class="ui-card">
-            <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Вовлечённость</h2>
+            <h2 class="ui-group-title">Вовлечённость</h2>
             {% if analytics.engagement %}
             <div class="mt-4 space-y-3 text-sm">
                 <div class="flex flex-wrap items-center justify-between gap-3">
@@ -334,7 +334,7 @@
     </div>
 
     <div class="mt-6 ui-card">
-        <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Расход по LLM-провайдерам</h2>
+        <h2 class="ui-group-title">Расход по LLM-провайдерам</h2>
         {% if analytics.llm.providers %}
     <div class="mt-4 overflow-x-auto">
     <table class="w-full text-sm">

@@ -104,6 +104,13 @@ def _safe_analytics_return(value: str | None) -> str | None:
     return value
 
 
+def _safe_analysis_list_return(value: str | None) -> str | None:
+    back = _safe_analytics_return(value)
+    if back and urlsplit(back).path.rstrip("/") in {"/web/analytics", "/analytics"}:
+        return back
+    return None
+
+
 def _analysis_back_label(url: str, fallback: str = "К списку анализов") -> str:
     path = urlsplit(url).path
     if path.startswith("/web/"):
@@ -1622,9 +1629,16 @@ async def analytics_detail(request: Request, analysis_id: int):
     retry_available = retry["available"]
     retry_running = retry["status"] in ("pending", "running", "unconfirmed") or bool(retry["blocking"])
     retry_window_known = retry["window_known"]
+    from app.services.workspace.analytics_actions import producing_task_actions
+
+    task_actions = None
+    if tenant_id == row.tenant_id and user and request.query_params.get("embedded") != "1":
+        task_actions = await producing_task_actions(row)
     return render(
         request,
         "web/analytics_detail.html",
+        task_actions=task_actions,
+        analytics_list_return=_safe_analysis_list_return(explicit_return),
         section="analytics",
         analysis=row,
         handoff_available=analytics_handoff_available(row.source, platform, tenant_id),

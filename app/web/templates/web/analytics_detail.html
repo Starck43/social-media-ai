@@ -30,8 +30,23 @@
     } | tojson }}</script>
 </div>
 <nav aria-label="Навигация анализа" class="mb-4 flex flex-wrap items-center gap-4 text-sm">
+    {% if task_actions and request.query_params.get('embedded') != '1' %}
+    {% if task_actions.edit %}<a class="ui-button ui-button-soft" href="/web/tasks/{{ task_actions.task_id }}?edit=1">Редактировать задачу №{{ task_actions.task_id }}</a>{% endif %}
+    {% if task_actions.delete %}
+    <form method="post" action="/web/tasks/{{ task_actions.task_id }}/results/delete"
+          data-confirm-title="Удалить анализ из задачи?" data-confirm-label="Удалить"
+          data-confirm="Удалить анализ №{{ analysis.id }} из результатов задачи №{{ task_actions.task_id }}? Задача и публикации сохранятся. Общий анализ останется доступен другим задачам.">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="kind" value="analysis">
+        <input type="hidden" name="item_id" value="{{ analysis.id }}">
+        <input type="hidden" name="confirm" value="yes">
+        {% if analytics_list_return %}<input type="hidden" name="return_to" value="{{ analytics_list_return }}">{% endif %}
+        <button type="button" onclick="if (window.uiConfirm) this.form.requestSubmit()" class="ui-button ui-button-danger-quiet">Удалить анализ из задачи</button>
+    </form>
+    {% endif %}
+    {% endif %}
     {% if handoff_available and user and tenant and perms and perms.can('aianalytics', 'view') and request.query_params.get('embedded') != '1' %}
-    {% if perms.can('plannertask', 'create') %}
+    {% if not (task_actions and task_actions.edit) and perms.can('plannertask', 'create') %}
     <a class="ui-button ui-button-soft" href="/web/tasks/new?origin=analytics&amp;origin_id={{ analysis.id }}&amp;boundary=cloud">Создать задачу</a>
     {% endif %}
     {% if perms.can_open_chat %}
@@ -79,14 +94,14 @@
 {% if retry is defined %}{% include "web/analytics_retry_status.html" %}{% endif %}
 <div class="mt-4 grid gap-4 {% if display.sentiment.score is not none or display.overall_mood %}lg:grid-cols-3{% endif %}">
     {% call card(extra='lg:col-span-2' if display.sentiment.score is not none or display.overall_mood else '') %}
-        <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Сводка</h2>
+        <h2 class="ui-group-title">Сводка</h2>
         {% if display.analysis_summary %}<p class="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-700 dark:text-slate-300">{{ display.analysis_summary }}</p>
         {% else %}<p class="mt-3 text-sm text-slate-500 dark:text-slate-400">Сводка не сохранена.</p>{% endif %}
         {% if topics %}<div class="mt-4 flex flex-wrap gap-2" aria-label="Темы анализа">{% for topic in topics %}<a href="{{ topic.url }}" class="rounded-full bg-cyan-50 px-3 py-1 text-xs text-cyan-800 hover:underline dark:bg-cyan-950 dark:text-cyan-300">{{ topic.label }}</a>{% endfor %}</div>{% endif %}
     {% endcall %}
     {% if display.sentiment.score is not none or display.overall_mood %}
     {% call card() %}
-        <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Тональность текста</h2>
+        <h2 class="ui-group-title">Тональность текста</h2>
         {% if display.sentiment.score is not none %}<div class="mt-3">{{ sentiment_badge(display.sentiment.score) }}</div>
         <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">0 — негативная · 0,5 — нейтральная · 1 — позитивная</p>{% endif %}
         {% if display.overall_mood %}<p class="mt-3 text-sm text-slate-600 dark:text-slate-400">{{ display.overall_mood }}</p>{% endif %}
@@ -94,12 +109,12 @@
     {% endif %}
 </div>
 {% if display.highlights %}{% call card(extra='mt-4') %}
-    <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Выделяющиеся моменты</h2>
+    <h2 class="ui-group-title">Выделяющиеся моменты</h2>
     <ul class="mt-3 list-inside list-disc space-y-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{% for highlight in display.highlights %}<li>{{ highlight }}</li>{% endfor %}</ul>
 {% endcall %}{% endif %}
 {% if display.post_evidence %}{% call card(extra='mt-4') %}
     <div id="analyzed-materials" class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Проанализированные материалы и медиа</h2>
+        <h2 class="ui-group-title">Проанализированные материалы и медиа</h2>
         {% set ev_count = display.post_evidence|length %}
         <span class="text-xs text-slate-500 dark:text-slate-400">{{ ev_count }} {% if ev_count % 10 == 1 and ev_count % 100 != 11 %}материал{% elif ev_count % 10 in (2, 3, 4) and ev_count % 100 not in (12, 13, 14) %}материала{% else %}материалов{% endif %}</span>
     </div>

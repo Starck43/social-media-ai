@@ -218,7 +218,7 @@ async def task_add(
         ):
             return {"error": "Source ids must be positive PostgreSQL INTEGER values"}
         from app.core.permissions import get_current_user
-        from app.services.task_creation import create_task_with_sources
+        from tests.shared.legacy_task_creation import create_task_with_sources
 
         task = await create_task_with_sources(
             task_values={

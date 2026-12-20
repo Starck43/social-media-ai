@@ -53,6 +53,23 @@ async def local_http(app):
             await asyncio.wait_for(running, timeout=10)
 
 
+def observe_http(app, responses):
+    """Record actual ASGI replies without changing requests or logging their contents."""
+
+    async def observed(scope, receive, send):
+        async def trace(message):
+            if scope["type"] == "http" and message["type"] == "http.response.start":
+                raw_location = next((v for k, v in message.get("headers", ()) if k.lower() == b"location"), b"")
+                # The path only; no query, body, cookie, or authorization header.
+                location = urlsplit(raw_location.decode("latin-1")).path
+                responses.append((scope["method"], scope["path"], message["status"], location))
+            await send(message)
+
+        await app(scope, receive, trace)
+
+    return observed
+
+
 async def login(context, user, password):
     await context.clear_cookies()
     client = context.request
@@ -160,7 +177,8 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
     with monkeypatch.context() as m:
         m.setattr(settings, "ENVIRONMENT", "development")
         app = create_application()
-    async with local_http(app) as base:
+    server_responses = []
+    async with local_http(observe_http(app, server_responses)) as base:
         reqs = []
 
         async with async_playwright() as p:
@@ -308,16 +326,27 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                     pg.locator(f'[data-agenda-group="snoozed"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
                 ).to_be_visible()
                 ctl = pg.locator(f'[data-today-complete="{due.id}"]')
+                complete_path = f"/web/tasks/{due.id}/complete"
+                offset = len(server_responses)
                 await ctl.click()
                 await pg.locator("#today-complete-dialog").get_by_role("button", name="Отмена").click()
                 await expect(ctl).to_be_visible()
+                assert not [e for e in server_responses[offset:] if e[0] == "POST"]
                 await ctl.click()
-                await submit_from_page(
-                    pg,
-                    pg.locator("#today-complete-dialog").get_by_role("button", name="Закрыть задачу"),
-                    f"/web/tasks/{due.id}/complete",
-                )
+                # The client uses fetch(redirect="manual"), so Chromium/Playwright
+                # may emit ERR_ABORTED instead of a response event for an actual 303.
+                # Assert that response from the real ASGI listener, not the CDP event.
+                async with pg.expect_response(
+                    lambda r: r.request.method == "GET"
+                    and urlsplit(r.url).path == "/web/"
+                    and parse_qs(urlsplit(r.url).query) == {"scope": ["team"], "show_dismissed": ["1"]}
+                ) as reloaded:
+                    await pg.locator("#today-complete-dialog").get_by_role("button", name="Закрыть задачу").click()
+                assert (await reloaded.value).status == 200
                 await expect(ctl).to_have_count(0)
+                assert [e for e in server_responses[offset:] if e[0] == "POST"] == [
+                    ("POST", complete_path, 303, f"/web/tasks/{due.id}")
+                ]
                 await pg.locator(".today-completed > summary").click()
                 await expect(
                     pg.locator(f'[data-agenda-group="completed"] [data-today-item="plan:task:{t1.id}:{due.id}"]')
@@ -367,5 +396,9 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                     f"/web/tasks/{paused.id}/complete", form={"expected_version": 1, "_csrf": csrf}, max_redirects=0
                 )
                 assert denied.status in {403, 404}
+            except Exception as error:
+                actions = [evt for evt in server_responses if evt[0] == "POST" or evt[1] == "/web/"]
+                error.add_note(f"Observed ASGI actions / dashboard navigations (no request data): {actions[-18:]}")
+                raise
             finally:
                 await browser.close()

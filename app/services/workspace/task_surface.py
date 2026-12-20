@@ -19,10 +19,9 @@ from app.models.planner.legacy import LegacyTaskId
 from app.services.calendar.service import calendar_service
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.contracts import TaskCreate, TaskUpdate
-from app.services.planner.legacy_migration import AGENT_NAMESPACE, PLANNER_NAMESPACE, compatibility_writer
+from app.services.planner.legacy_migration import AGENT_NAMESPACE, PLANNER_NAMESPACE
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
 from app.services.task_contracts import agent_task_url
-from app.services.task_creation import persist_task_create
 from app.types import ActionType
 
 PAGE_SIZE = 50
@@ -389,29 +388,6 @@ async def calendar_view(
             # Discard partial output; failures must never look like an empty source.
             provider.update(status="source_unavailable", items=[], next_before_id=None)
     return {"today": now.date().isoformat(), "year": year, "month": month, "providers": providers}
-
-
-async def create_linked_assignment(*, task_values, source_ids, tenant_id, planner_id, expected_version):
-    if not _positive(planner_id) or not _positive(expected_version):
-        raise ValueError("invalid_planner_reference")
-    async with async_session_maker() as session, session.begin():
-        # Own the workspace write lock before source admission/task locks.
-        identity = await actor_identity(session, "plannertask", write_lock=True)
-        await actor_identity(session, "agenttask", ActionType.CREATE)
-        task = await planner_service._task(session, planner_id, identity, lock=True)
-        if tenant_id != identity[0] or task.version != expected_version:
-            raise PlannerConflict("planner_changed")
-        canonical_planner = await compatibility_writer.planner(session, task)
-        payload = dict(task_values.get("payload") or {})
-        payload[REFERENCE_KEY] = {"tenant_id": identity[0], "task_id": task.id}
-        return await persist_task_create(
-            session,
-            task_values={**task_values, "payload": payload},
-            source_ids=source_ids,
-            tenant_id=tenant_id,
-            canonical_owner_id=identity[1],
-            attach_to_task_id=canonical_planner.id,
-        )
 
 
 async def _result(session, agent_id, job_id, *, write=False):

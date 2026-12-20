@@ -67,6 +67,7 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
 
             event.listen(async_engine.sync_engine, "before_cursor_execute", trace)
             try:
+                calendar = await client.get("/web/tasks/calendar")
                 home = await client.get("/web/")
                 main = await client.get("/web/chat")
                 chat = await client.get("/web/chat", params={"conversation": f"task:{task.id}"})
@@ -77,6 +78,12 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
             match = re.search(r"window.__chatConversation = (.+);", chat.text)
             target = json.loads(match[1]) if match else {}
             return (
+                calendar.status_code,
+                len(
+                    BeautifulSoup(calendar.text, "html.parser").select(
+                        f'[data-calendar-item][data-kind="Запуск"][data-calendar-card-id="{task.id}"]'
+                    )
+                ),
                 home.status_code,
                 main.status_code,
                 chat.status_code,
@@ -89,7 +96,7 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
         async with without_schedules(seal=True):
             during = await probe()
         after = await probe()
-        assert [before, during, after] == [(200, 200, 200, 1, True, 0)] * 3
+        assert [before, during, after] == [(200, 1, 200, 200, 200, 1, True, 0)] * 3
 
 
 async def test_upcoming_schedules_filter_before_the_limit(workspace):

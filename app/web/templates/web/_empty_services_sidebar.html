@@ -13,10 +13,11 @@
     'slack': {'platform': 'slack', 'title': 'Slack'},
 } %}
 
-{% macro _render_service_buttons(services, states, can_connect) -%}
-<div class="source-services" data-empty-services-list>
+{% macro service_buttons(services, states, can_connect, empty_section=False) -%}
+<div class="source-services"{% if empty_section %} data-empty-services-list{% endif %}>
     {% for spec in services %}
     {% set state = (states or {}).get(spec.platform) or 'unknown' %}
+    {% if not can_connect and state in ('add', 'renew', 'saved') %}{% set state = 'unavailable' %}{% endif %}
     {% set actionable = can_connect and state in ('add', 'renew', 'saved', 'connected') %}
     {% if actionable %}
     <button type="button" class="ui-button ui-button-quiet source-connector"
@@ -31,6 +32,8 @@
         <span data-service-title>{{ spec.title }}</span>
         {{ indicator(spec.platform, state) }}
     {% if actionable %}</button>{% else %}</span>{% endif %}
+    {% else %}
+        <p class="text-sm ui-muted">Нет доступных сервисов для источников.</p>
     {% endfor %}
 </div>
 {%- endmacro %}
@@ -62,7 +65,7 @@
             {% if description %}<p class="empty-services-hint">{{ description }}</p>{% endif %}
         </div>
         <div class="empty-services-body">
-            {{ _render_service_buttons(_ns.items, states, can_connect) }}
+            {{ service_buttons(_ns.items, states, can_connect, empty_section=true) }}
         </div>
         {% if can_connect %}<div class="empty-services-footer">
             <a class="empty-services-all-link" href="{{ settings_href }}">
@@ -79,7 +82,7 @@
     </div>
     {% if description %}<p class="empty-services-hint mb-3">{{ description }}</p>{% endif %}
     <div class="empty-services-body">
-        {{ _render_service_buttons(_ns.items, states, can_connect) }}
+        {{ service_buttons(_ns.items, states, can_connect, empty_section=true) }}
     </div>
     {% if can_connect %}<div class="empty-services-footer">
         <a class="empty-services-all-link" href="{{ settings_href }}">

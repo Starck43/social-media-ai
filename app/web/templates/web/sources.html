@@ -3,9 +3,6 @@
 {% from "web/_macros.html" import empty_state_card %}
 {% set has_source_launcher = true %}
 {% set panel_title = "Сервисы источников" %}
-{# A Telegram bot source still belongs to Telegram even without a personal credential. #}
-{% set active_services = sources|default([])|selectattr('is_active')|map(attribute='platform.platform_type.db_value')|unique|list %}
-{% set used_services = connectors|default([])|rejectattr('platform', 'in', ('bitrix24', 'local_gateway'))|selectattr('platform', 'in', active_services)|list %}
 {% set hide_context_panel_trigger = true %}
 {% set hide_panel_handoff = true %}
 {% block title %}Источники{% endblock %}

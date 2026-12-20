@@ -98,6 +98,12 @@ wide layouts, both themes, disabled/read-only state, and form submission.
 
 Component map (load only what the change uses):
 
+- Use shell shape tokens `--ui-radius-card`, `--ui-radius-control` and
+  `--ui-radius-badge` for new local wrappers, rather than a second radius scale.
+- For connector sidebars, reuse `service_buttons` from
+  `web/_empty_services_sidebar.html`; reuse the shared source connection dialog.
+  Unknown and unavailable are not offers to connect; saved is not verified.
+
 - `web/_macros.html`: place `choice_check()` immediately after the native
   checkbox/radio inside its label. Do not combine it with `switch_toggle`.
 - `web/_pickers.html`: use `popover_select(..., searchable=true)` for a long

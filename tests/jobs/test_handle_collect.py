@@ -9,8 +9,10 @@ import uuid
 
 import pytest
 
+from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Platform, Source
 from app.types import SourceType
+from tests.shared.legacy_web_form import _activate_selected_sources, _replace_task_sources
 from tests.shared.platform_catalog import shared_platform
 
 
@@ -32,9 +34,21 @@ async def sources(platform):
             is_active=True,
         )
         items.append(s)
-    yield items
+    with tenant_scope(items[0].tenant_id):
+        yield items
     for s in items:
         await Source.objects.delete_by_id(s.id)
+
+
+async def test_historical_form_activates_only_selected_sources(sources):
+    selected, other = sources[:2]
+    for source in (selected, other):
+        await Source.objects.update_by_id(source.id, is_active=False)
+
+    await _activate_selected_sources(selected.tenant_id, [selected.id])
+
+    assert (await Source.objects.get(id=selected.id)).is_active
+    assert not (await Source.objects.get(id=other.id)).is_active
 
 
 def _fake_result(content_count=3):
@@ -44,7 +58,6 @@ def _fake_result(content_count=3):
 async def test_handle_collect_uses_m2m_sources(platform, sources, monkeypatch):
     """Sources come from the task's m2m set, not every active source."""
     from app.jobs.handlers import handle_collect
-    from app.web.tasks import _replace_task_sources
 
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
@@ -135,8 +148,6 @@ async def test_handle_collect_passes_lane_evidence_per_source(platform, sources,
         is_active=True,
     )
     try:
-        from app.web.tasks import _replace_task_sources
-
         await _replace_task_sources(task.id, [sources[0].id], task.tenant_id)
 
         comments = {"posts": 1, "fetched": 3, "limit_reached": False, "warnings": [], "errors": 0, "error_codes": []}
@@ -183,8 +194,6 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
         is_active=True,
     )
     try:
-        from app.web.tasks import _replace_task_sources
-
         await _replace_task_sources(task.id, [sources[0].id, sources[1].id], task.tenant_id)
 
         async def fake_collect(
@@ -233,8 +242,6 @@ async def test_handle_collect_reports_an_empty_source_as_empty(platform, sources
         is_active=True,
     )
     try:
-        from app.web.tasks import _replace_task_sources
-
         await _replace_task_sources(task.id, [sources[0].id], task.tenant_id)
 
         async def fake_collect(
@@ -278,8 +285,6 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
         is_active=True,
     )
     try:
-        from app.web.tasks import _replace_task_sources
-
         await _replace_task_sources(task.id, [s.id for s in sources], task.tenant_id)
 
         called = []
@@ -312,7 +317,6 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
 async def test_handle_collect_passes_task_collection_context(platform, sources, monkeypatch):
     """The parsed intent and provider capabilities reach the collector."""
     from app.jobs.handlers import handle_collect
-    from app.web.tasks import _replace_task_sources
 
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
@@ -365,7 +369,6 @@ async def test_handle_collect_passes_task_collection_context(platform, sources, 
 async def test_handle_collect_rejects_a_malformed_collection_block(platform, sources, monkeypatch):
     """A bad collection config is a source error, not a guessed post-only run."""
     from app.jobs.handlers import handle_collect
-    from app.web.tasks import _replace_task_sources
 
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",

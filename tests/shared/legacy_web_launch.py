@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from app.web.task_forms import (
-    _can_activate,
-)
 from app.web.task_shared import (
     AgentTask,
     AgentTaskManager,
     Any,
 )
+from tests.shared.legacy_web_form import _can_activate
 
 
 async def run_task_now(task: "AgentTask") -> dict | None:

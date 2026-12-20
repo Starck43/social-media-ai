@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.web import task_forms as tasks
+from tests.shared import legacy_web_form
 
 __source_only__ = True
 
@@ -48,11 +49,11 @@ def test_edit_payload_preserves_fixed_legacy_dates_and_plan_window(monkeypatch):
 async def test_discovery_query_plan_can_activate_without_existing_sources(monkeypatch, collection):
     rows = AsyncMock(return_value=[])
     manager = SimpleNamespace(filter=lambda **kwargs: SimpleNamespace(values=lambda *args: SimpleNamespace(rows=rows)))
-    monkeypatch.setattr(tasks, "Source", SimpleNamespace(id=1, objects=manager))
+    monkeypatch.setattr(legacy_web_form, "Source", SimpleNamespace(id=1, objects=manager))
     plan = {"task_plan": {"source_scope": "discovery", "collection": collection}}
-    assert await tasks._can_activate(9, "analyze", [], None, payload=plan) is None
+    assert await legacy_web_form._can_activate(9, "analyze", [], None, payload=plan) is None
     rows.assert_not_awaited()
-    assert await tasks._can_activate(9, "analyze", [], None, payload={}) is not None
+    assert await legacy_web_form._can_activate(9, "analyze", [], None, payload={}) is not None
     rows.assert_awaited_once()
 
 

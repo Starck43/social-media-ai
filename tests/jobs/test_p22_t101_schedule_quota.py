@@ -127,3 +127,52 @@ async def test_enabled_count_survives_physical_drop(drill, workspace, vk_sources
             assert await enabled_schedule_count(tenant, session=db) == 1
             await point.rollback()
         assert await enabled_schedule_count(tenant) == 1
+
+
+async def test_account_policy_overrides_workspace_and_missing_policy_denies(drill, workspace, monkeypatch):
+    from app.core.config import settings
+    from app.models.tenancy.service_plan import ServicePlanPolicy, UserServicePlan
+    from app.services.tenancy.limits import require_schedule_capacity
+    from app.services.tenancy.service_plan_policy import ServicePlanPolicyError
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope(), monkeypatch.context() as patch:
+        patch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", True)
+        async with async_session_maker() as db:
+            with pytest.raises(ServicePlanPolicyError):
+                await require_schedule_capacity(db, tenant)
+            db.add(
+                ServicePlanPolicy(
+                    plan_code="starter",
+                    policy_version=101,
+                    module_grants=["*"],
+                    daily_quotas={},
+                    resource_limits=Tenant.PLAN_LIMITS["starter"] | {"max_tasks": 0},
+                )
+            )
+            await db.flush()
+            db.add(UserServicePlan(user_id=workspace.user.id, plan_code="starter", policy_version=101))
+            await db.flush()
+            with pytest.raises(ExecutionPlanError, match="workspace_task_limit"):
+                await require_schedule_capacity(db, tenant)
+            await db.rollback()
+
+
+async def test_both_morning_brief_writers_refuse_new_slot_at_capacity(drill, workspace, monkeypatch):
+    from app.core.config import settings
+    from app.services.social.brief_schedule import configure_schedule
+    from app.services.social.native_morning_brief import save_settings
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        await _starter(tenant)
+        async with async_session_maker() as db, db.begin():
+            for i in range(3):
+                db.add(AgentTask(tenant_id=tenant, name=f"Recurring {i}", job_type="collect", cron_expr="0 9 * * *"))
+        args = dict(user_id=workspace.user.id, local_time="09:00", timezone_name="Europe/Kirov", days=2)
+        monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", True)
+        with pytest.raises(ExecutionPlanError, match="workspace_task_limit"):
+            await configure_schedule(tenant, **args)
+        with pytest.raises(ExecutionPlanError, match="workspace_task_limit"):
+            await save_settings(**args, expected_revision=0, enabled=True, inbox_consent=True)
+        assert await enabled_schedule_count(tenant) == 3

@@ -205,7 +205,7 @@ def _legacy_schedule_count(tenant_id):
     from sqlalchemy import and_, func, or_, select
     from sqlalchemy.dialects.postgresql import JSONB
 
-    from app.models.scheduling.agent_task import AgentTask
+    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
     from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 
     # A user-provided name alone cannot exempt a custom schedule.
@@ -226,6 +226,12 @@ def _legacy_schedule_count(tenant_id):
         AgentTask.trigger_type.is_(None),
         AgentTask.action_type.is_(None),
         AgentTask.launch_key.is_(None),
+        AgentTask.launch_job_id.is_(None),
+        AgentTask.launch_fingerprint.is_(None),
+        AgentTask.cooldown_seconds.is_(None),
+        AgentTask.rate_limit_per_hour.is_(None),
+        or_(AgentTask.trigger_config.is_(None), AgentTask.trigger_config.cast(JSONB).in_([{}, JSONB.NULL])),
+        ~select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == AgentTask.id).exists(),
         ~AgentTask.dry_run,
     )
     return (
@@ -239,10 +245,16 @@ async def require_schedule_capacity(session, tenant_id: int) -> None:
     """Called only for a net new activation under the existing workspace write lock."""
     from app.services.execution_plan_contracts import ExecutionPlanError
 
-    tenant = await session.get(Tenant, tenant_id, populate_existing=True)
-    if tenant is None or not tenant.is_active:
-        raise PermissionError("workspace_inactive")
-    ceiling = tenant.effective_limits().get("max_tasks")
+    if settings.USER_SERVICE_PLANS_ENABLED:
+        from app.services.tenancy.service_plan_policy import load_workspace_policy
+
+        policy = await load_workspace_policy(session, tenant_id)
+        ceiling = policy.policy.resource_limits["max_tasks"]
+    else:
+        tenant = await session.get(Tenant, tenant_id, populate_existing=True)
+        if tenant is None or not tenant.is_active:
+            raise PermissionError("workspace_inactive")
+        ceiling = tenant.effective_limits()["max_tasks"]
     if ceiling is not None and await enabled_schedule_count(tenant_id, session=session) >= ceiling:
         raise ExecutionPlanError("workspace_task_limit")
 
@@ -326,5 +338,5 @@ async def plan_overage(tenant_id: int, plan: str) -> list[str]:
         ceiling = tenant.effective_limits().get(key)
         if ceiling is not None and current > ceiling:
             unit = _plural(_UNITS.get(key, key), int(ceiling))
-            over.append(f"{_plural(_UNITS.get(key, key), current)} при максимуме {unit}")
+            over.append(f"{current} {_plural(_UNITS.get(key, key), current)} при максимуме {int(ceiling)} {unit}")
     return over

@@ -173,4 +173,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 129. [P22-T129 — Clarify digest destinations and surface source connectors](../audit/p22/p22-t129.md). **DONE** (2026-12-20; UI only, accepted `25d5c9dc`, integrated `951e505e`, [#728](https://github.com/Starck43/social-media-ai/pull/728)).
 130. [P22-T130 — Evidence drawer and inline controls](../audit/p22/p22-t130.md). **DONE** (2026-12-20; accepted `ce822c6c`, integrated `071362cf`, [#727](https://github.com/Starck43/social-media-ai/pull/727)).
 131. [P22-T131 — Shared monitoring result confirmation](../tasks/p22-t131.md).
-132. [P22-T132 — Personal Today briefing and actionable dashboard](../tasks/p22-t132.md).
+132. [P22-T132 — Personal Today briefing and actionable dashboard](../audit/p22/p22-t132.md). **DONE** (2026-12-21; accepted `a0c80144`, integrated `1e587bdc`, [#732](https://github.com/Starck43/social-media-ai/pull/732)).

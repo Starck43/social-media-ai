@@ -15,47 +15,6 @@ from tests.source_import_isolation import load_isolated_source
 __source_only__ = True
 
 
-class _Field:
-    def desc(self):
-        return self
-
-    def ilike(self, expression, **kwargs):
-        return (expression, kwargs)
-
-
-class _Query:
-    def __init__(self, rows, calls):
-        self.rows = rows
-        self.calls = calls
-        self._offset = 0
-        self._limit = None
-
-    def filter(self, *args, **kwargs):
-        self.calls.append(("filter", args, kwargs))
-        return self
-
-    def order_by(self, *args):
-        self.calls.append(("order_by", args))
-        return self
-
-    def offset(self, value):
-        self.calls.append(("offset", value))
-        self._offset = value
-        return self
-
-    def limit(self, value):
-        self.calls.append(("limit", value))
-        self._limit = value
-        return self
-
-    def __await__(self):
-        async def result():
-            rows = self.rows[self._offset :]
-            return rows if self._limit is None else rows[: self._limit]
-
-        return result().__await__()
-
-
 def _module(name, **values):
     module = ModuleType(name)
     module.__dict__.update(values)
@@ -94,20 +53,14 @@ def _load_workspace(monkeypatch, *, rows=(), config=None, result=None, calls=Non
         calls.append(("result", task_id, limit, active_tenant["id"]))
         return result
 
-    task_query = _Query(list(rows), calls)
+    async def picker_page(user_id, *, search, offset, limit):
+        calls.append(("page", active_tenant["id"], user_id, search, offset, limit))
+        page = rows[offset : offset + limit]
+        return [{"id": f"task:{row.id}", "name": row.name} for row in page], len(rows) > offset + limit
 
-    def task_filter(**kwargs):
-        calls.append(("manager_filter", kwargs))
-        return task_query
-
-    task_model = SimpleNamespace(
-        objects=SimpleNamespace(filter=task_filter),
-        id=_Field(),
-        name=_Field(),
-    )
     deps = _module("app.web.deps", perms_can=lambda request, model, action: request._task_view)
     tenant = _module("app.core.tenant_context", tenant_scope=tenant_scope)
-    models = _module("app.models", AgentTask=task_model)
+    chat = _module("app.services.task_chat", task_chat_service=SimpleNamespace(picker_page=picker_page))
     results = _module(
         "app.services.task_results",
         task_configuration=task_configuration,
@@ -119,7 +72,7 @@ def _load_workspace(monkeypatch, *, rows=(), config=None, result=None, calls=Non
         imports={
             "app.web.deps": deps,
             "app.core.tenant_context": tenant,
-            "app.models": models,
+            "app.services.task_chat": chat,
             "app.services.task_results": results,
         },
     )
@@ -155,11 +108,10 @@ async def test_picker_is_bounded_and_filters_to_active_workspace(monkeypatch):
     assert response.status_code == 200
     body = json.loads(response.body)
     assert body == {
-        "tasks": [{"id": 21, "name": "Task 21"}, {"id": 22, "name": "Task 22"}],
+        "tasks": [{"id": "task:21", "name": "Task 21"}, {"id": "task:22", "name": "Task 22"}],
         "next_offset": None,
     }
-    assert ("manager_filter", {"tenant_id": 12, "job_type__in": ["collect", "analyze"]}) in calls
-    assert ("offset", 20) in calls and ("limit", module.PAGE_SIZE + 1) in calls
+    assert ("page", 12, 7, "", 20, module.PAGE_SIZE) in calls
     assert active_tenant["id"] is None
 
 
@@ -169,7 +121,7 @@ async def test_picker_search_treats_wildcards_as_literal_text(monkeypatch):
     response = await module.workspace_tasks(_request(), search="100%_ready", offset=0)
 
     assert response.status_code == 200
-    assert ("filter", ((r"%100\%\_ready%", {"escape": "\\"}),), {}) in calls
+    assert ("page", 12, 7, "100%_ready", 0, module.PAGE_SIZE) in calls
 
 
 def test_fastapi_rejects_out_of_range_picker_offset_before_query(monkeypatch):

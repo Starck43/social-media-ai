@@ -241,7 +241,7 @@ function chatApp() {
                 return data;
             },
             async loadWorkspaceTasks(offset = 0) {
-                if (!document.querySelector('[data-chat-task-picker]')) return;
+                if (this.isEmbedded || !document.querySelector('[data-chat-task-picker]')) return;
                 const request = ++this.workspaceListRequest;
                 this.workspaceListLoading = true;
                 this.workspaceListError = '';
@@ -265,8 +265,8 @@ function chatApp() {
             async selectWorkspaceTask(id) {
                 if (this.pending || this.awaitingConfirmation) return;
                 this.clearWorkspaceTask();
-                this.workspaceTaskId = Number(id);
-                await this.refreshWorkspaceTask();
+                if (this.isEmbedded || typeof id !== 'string' || !/^task:[1-9][0-9]*$/.test(id)) return;
+                await this.selectConversation(id);
             },
             clearWorkspaceTask() {
                 if (this.pending || this.awaitingConfirmation) return;

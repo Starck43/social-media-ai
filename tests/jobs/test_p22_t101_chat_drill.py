@@ -21,7 +21,7 @@ async def test_chat_and_run_identity_survive_schedule_removal(workspace):
         pytest.skip("requires the private socket-only T85 cluster")
     task, reference, _ = await _publish(workspace)
     with workspace.scope():
-        other = await task_service.create(CreateTask(title="Separate conversation"))
+        other = await task_service.create(CreateTask(title="Separate 100%_conversation"))
         before = await task_chat_service.list_task_conversations()
         assert {row["task_id"] for row in before} == {task.id, other.id}
         assert not any(row["saved"] for row in before)
@@ -32,9 +32,23 @@ async def test_chat_and_run_identity_survive_schedule_removal(workspace):
     async with without_schedules(seal=True):
         with workspace.scope():
             assert await task_chat_service.list_task_conversations() == before
+            user = workspace.user.id
+            page, more = await task_chat_service.picker_page(user, search="100%_", offset=0, limit=1)
+            assert page == [{"id": f"task:{other.id}", "name": other.title}] and more
+            assert await task_chat_service.picker_page(user, search="%", offset=1, limit=1) == ([], False)
+            with pytest.raises(PermissionError):
+                await task_chat_service.picker_page(workspace.other_user.id, search="", offset=0, limit=20)
             run = await task_run_service.admit_manual(
                 task.id, expected_revision=reference.revision, request_key="chat-drill"
             )
+            assert await task_chat_service.recent_runs(user) == [
+                {
+                    "id": f"run:{run.run_id}",
+                    "name": task.title,
+                    "status": "pending",
+                    "task_url": f"/web/tasks/{task.id}",
+                }
+            ]
             cards = await task_cards_by_ids([task.id, other.id])
             assert cards[task.id]["active_run"]["id"] == run.run_id
             assert cards[other.id]["latest_run"] is None
@@ -42,6 +56,8 @@ async def test_chat_and_run_identity_survive_schedule_removal(workspace):
                 await task_run_service.cancel_run(other.id, run.run_id)
 
         with workspace.scope(1):
+            assert await task_chat_service.recent_runs(user) == []
+            assert await task_chat_service.picker_page(user, search="", offset=0, limit=20) == ([], False)
             assert await task_chat_service.list_task_conversations() == []
             assert not (await task_chat_service.open_task_chat(task.id)).available
             assert await task_cards_by_ids([task.id]) == {}
@@ -56,6 +72,7 @@ async def test_chat_and_run_identity_survive_schedule_removal(workspace):
     with workspace.scope():
         assert await task_chat_service.list_task_conversations() == before
         assert await task_run_service.get_receipt(run.run_id) == cancelled
+        assert (await task_chat_service.recent_runs(user))[0]["status"] == "cancelled"
         card = (await task_cards_by_ids([task.id]))[task.id]
         assert card["active_run"] is None
         assert card["latest_run"]["run_id"] == run.run_id

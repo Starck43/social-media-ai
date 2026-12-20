@@ -50,24 +50,23 @@ async def workspace_tasks(
     search: str = Query("", max_length=100),
     offset: int = Query(0, ge=0, le=10000),
 ):
-    denied = workspace_denied(request)
+    denied = chat_panel_denied(request)
     if denied is not None:
         return denied
+    if not perms_can(request, "plannertask", "view"):
+        return JSONResponse({"error": "Задачи недоступны"}, status_code=403)
     from app.core.tenant_context import tenant_scope
-    from app.models import AgentTask
+    from app.services.task_chat import task_chat_service
 
-    with tenant_scope(request.state.tenant_id):
-        query = AgentTask.objects.filter(tenant_id=request.state.tenant_id, job_type__in=["collect", "analyze"])
-        if search.strip():
-            # Escape SQL LIKE metacharacters: the picker searches literal names.
-            escaped = search.strip().replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
-            query = query.filter(AgentTask.name.ilike(f"%{escaped}%", escape="\\"))
-        rows = await query.order_by(AgentTask.id.desc()).offset(offset).limit(PAGE_SIZE + 1)
+    try:
+        with tenant_scope(request.state.tenant_id):
+            tasks, more = await task_chat_service.picker_page(
+                request.state.web_user.id, search=search, offset=offset, limit=PAGE_SIZE
+            )
+    except PermissionError:
+        return JSONResponse({"error": "Задачи недоступны"}, status_code=403)
     return JSONResponse(
-        {
-            "tasks": [{"id": row.id, "name": row.name[:160]} for row in rows[:PAGE_SIZE]],
-            "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE and offset < 10000 else None,
-        },
+        {"tasks": tasks, "next_offset": offset + PAGE_SIZE if more and offset + PAGE_SIZE <= 10000 else None},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -583,8 +582,7 @@ async def workspace_panel(
 
     tenant_id = request.state.tenant_id
     user = request.state.web_user
-    can_view_tasks = perms_can(request, "agenttask", "view")
-    can_update_tasks = perms_can(request, "agenttask", "update")
+    can_view_tasks = perms_can(request, "plannertask", "view")
     can_view_results = perms_can(request, "source", "view") and perms_can(request, "aianalytics", "view")
 
     resolved_context = None
@@ -601,55 +599,13 @@ async def workspace_panel(
 
     runs: list[dict] = []
     if can_view_tasks:
-        try:
-            from app.core.tenant_context import tenant_scope
-            from app.models import AgentTask
-            from app.services.research_delegation import project_delegated_run_for_workspace
-            from app.services.task_results import task_result
+        from app.core.tenant_context import tenant_scope
+        from app.services.task_chat import task_chat_service
 
+        try:
             with tenant_scope(tenant_id):
-                query = AgentTask.objects.filter(tenant_id=tenant_id, job_type__in=["collect", "analyze"])
-                task_rows = await query.order_by(AgentTask.id.desc()).offset(0).limit(5)
-                for row in task_rows[:5]:
-                    res = await task_result(row.id, limit=1)
-                    status = (res or {}).get("job_status", "unavailable")
-                    progress = (res or {}).get("progress")
-                    safe_prog = None
-                    if isinstance(progress, dict):
-                        safe_prog = {k: progress.get(k) for k in ("phase", "total", "completed", "updated_at")}
-                    row_name = str(getattr(row, "name", f"Задача #{row.id}"))[:160]
-                    delegated = project_delegated_run_for_workspace(
-                        row.id,
-                        row_name,
-                        res if isinstance(res, dict) else None,
-                        can_cancel=can_update_tasks,
-                    )
-                    is_active = status in {"pending", "running"} or (
-                        isinstance(delegated, dict) and delegated.get("status") in {"pending", "running", "started"}
-                    )
-                    runs.append(
-                        sanitize_card_payload(
-                            {
-                                "id": row.id,
-                                "name": row_name,
-                                "status": delegated["status"] if isinstance(delegated, dict) else status,
-                                "progress": safe_prog,
-                                "steps": delegated.get("steps") if isinstance(delegated, dict) else None,
-                                "completed_steps": (
-                                    delegated.get("completed_steps") if isinstance(delegated, dict) else None
-                                ),
-                                "total_steps": delegated.get("total_steps") if isinstance(delegated, dict) else None,
-                                "can_cancel": bool(can_update_tasks and is_active),
-                                "cancel_url": (
-                                    f"/chat/workspace/tasks/{row.id}/cancel"
-                                    if (can_update_tasks and is_active)
-                                    else None
-                                ),
-                                "task_url": agent_task_url(row.id),
-                            }
-                        )
-                    )
-        except Exception:
+                runs = await task_chat_service.recent_runs(user.id)
+        except PermissionError:
             runs = []
 
     decisions: list[dict] = []

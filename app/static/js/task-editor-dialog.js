@@ -247,6 +247,7 @@
                 }
             }
         });
+        root.dispatchEvent(new CustomEvent("task-editor:tab-change", { detail: { tab: tabName, target: opts.target } }));
     }
 
     // Keep the same controls and listeners when the edit pane docks outside its form.
@@ -594,7 +595,7 @@
             selectHubTab(
                 tabSwitch.closest("[data-task-drawer-root]"),
                 tabSwitch.getAttribute("data-hub-tab-switch"),
-                { triggerAssist: tabSwitch.hasAttribute("data-delegate-assist") }
+                { triggerAssist: tabSwitch.hasAttribute("data-delegate-assist"), target: tabSwitch.dataset.taskContextTarget }
             );
             return;
         }

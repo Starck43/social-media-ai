@@ -1,19 +1,19 @@
 {# Visual schedule builder UI (vanilla JS, zero CDN/Alpine dependency; reused in automation wizard and task inline edit). #}
-{% macro legacy_schedule_block(initial_cron='', timezone_name='UTC', x_data_expr=none, show_timezone=false) -%}
+{% macro legacy_schedule_block(initial_cron='', timezone_name='UTC', x_data_expr=none, show_timezone=false, hide_manual_preview=false) -%}
 {% set normalized_cron = initial_cron if initial_cron else '@once' %}
 <div class="task-schedule-builder"
      data-schedule-builder
      data-initial-cron="{{ normalized_cron }}"
      data-initial-timezone="{{ timezone_name }}">
     <div class="task-schedule-presets" role="group" aria-label="Быстрый выбор расписания">
-        <button type="button" class="ui-control task-schedule-preset" data-sched-preset="once" aria-pressed="{{ 'true' if normalized_cron == '@once' else 'false' }}">Разово</button>
+        <button type="button" class="ui-control task-schedule-preset" data-sched-preset="once" aria-pressed="{{ 'true' if normalized_cron == '@once' else 'false' }}">{{ 'Ручной запуск' if hide_manual_preview else 'Разово' }}</button>
         <button type="button" class="ui-control task-schedule-preset" data-sched-preset="daily" aria-pressed="false">Ежедневно 09:00</button>
         <button type="button" class="ui-control task-schedule-preset" data-sched-preset="weekdays" aria-pressed="false">По будням 09:00</button>
         <button type="button" class="ui-control task-schedule-preset" data-sched-preset="weekly" aria-pressed="false">Еженедельно (Пн)</button>
         <button type="button" class="ui-control task-schedule-preset" data-sched-preset="every_6_hours" aria-pressed="false">Каждые 6 ч</button>
     </div>
 
-    <div class="task-schedule-preview" data-schedule-preview aria-live="polite">
+    <div class="task-schedule-preview" data-schedule-preview aria-live="polite" {% if hide_manual_preview %}data-hide-manual-preview{% if normalized_cron == '@once' %} hidden{% endif %}{% endif %}>
         <span class="task-schedule-preview-label">Режим запуска:</span>
         <strong class="task-schedule-preview-value" data-sched-summary>{{ 'Разово (по кнопке «Запустить»)' if normalized_cron == '@once' else normalized_cron }}</strong>
     </div>

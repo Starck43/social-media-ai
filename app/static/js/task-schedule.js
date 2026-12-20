@@ -233,6 +233,7 @@
 
         const presetBtns = Array.from(root.querySelectorAll("[data-sched-preset]"));
         const summaryEl = root.querySelector("[data-sched-summary]");
+        const optionalPreview = root.querySelector("[data-hide-manual-preview]");
         const detailsEl = root.querySelector("[data-sched-details]");
         const freqSelect = root.querySelector("[data-sched-freq]");
         const timeWrap = root.querySelector("[data-sched-time-wrap]");
@@ -255,6 +256,7 @@
             const isOnce = state.isOnce;
 
             if (summaryEl) summaryEl.textContent = state.humanSummary;
+            if (optionalPreview) optionalPreview.hidden = isOnce;
             if (detailsEl) detailsEl.hidden = isOnce;
             if (freqSelect) freqSelect.value = state.freq;
             if (timeWrap) timeWrap.hidden = state.freq === "interval";

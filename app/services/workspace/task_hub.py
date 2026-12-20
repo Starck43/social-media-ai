@@ -633,11 +633,16 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         paused_by_username = None
         if item.paused_by_user_id:
             paused_by_username = await session.scalar(select(User.username).where(User.id == item.paused_by_user_id))
-        task_type = plan_values.get("task_type") or ("manual" if not sc_info.get("has_scenario") else "")
+        task_type = plan_values.get("task_type") or (
+            "manual" if not plan_values and not sc_info.get("has_scenario") else ""
+        )
         task_type_labels = {
             "manual": "Выполнить вручную",
             "social": "Мониторинг соцсетей",
             "mail": "Мониторинг почты и переписки",
+            "web": "Веб-исследование",
+            "crm": "Работа с CRM",
+            "work": "Задачи и календарь",
         }
         from app.services.task_editor_drafts import read_draft
 
@@ -669,9 +674,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "plan_values": plan_values,
             "editor_draft": editor_draft,
             "source_names": source_names,
-            "task_type_label": task_type_labels.get(
-                task_type, "Расширенный план" if plan_values.get("plan_readonly") else "Вручную"
-            ),
+            "task_type_label": task_type_labels.get(task_type, "Расширенный план" if plan_values else ""),
             "platforms": platforms_list,
             "platform_label": platform_label,
             "trigger": (

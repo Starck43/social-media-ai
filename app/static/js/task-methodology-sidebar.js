@@ -3,12 +3,24 @@
     if (!grid) return;
     const sidebar = grid.querySelector("[data-methodology-sidebar]");
     const settings = grid.querySelector("[data-type-sidebar]");
-    const taskId = grid.closest("[data-task-card]")?.dataset.taskCard;
-    const storageKey = "task_methodology_sidebar_" + taskId;
+    const root = grid.closest("[data-task-card]");
+    const taskId = root?.dataset.taskCard;
+    const context = grid.querySelector("[data-task-context-panel]");
+    const contextToggle = document.querySelector("[data-task-context-toggle]");
+    const contexts = [...grid.querySelectorAll("[data-task-context-tab]")];
+    const storageKey = "task_context_sidebar_" + taskId;
     const embedded = window.self !== window.top;
     const wide = window.matchMedia("(min-width: 64rem)");
     const panels = new Map();
     let active = null;
+    let desktopOpen = true;
+    let tab = root.querySelector("[data-hub-tab-pane]:not([hidden])")?.dataset.hubTabPane;
+    const tabContent = () => contexts.find(section =>
+        section.dataset.taskContextTab === (tab === "agent" ? "chat" : tab));
+    const desiredPanel = () => (tab === "edit" && sidebar ? sidebar : tabContent() && context) || null;
+    try {
+        desktopOpen = localStorage.getItem(storageKey) !== "closed";
+    } catch (_) { /* Optional display preference. */ }
 
     function syncLayer(panel) {
         const layer = panel.closest("dialog");
@@ -18,7 +30,7 @@
         else layer.showModal();
     }
 
-    function showPanel(next, userAction = true, settled = false) {
+    function showPanel(next, userAction = true, settled = false, afterClose) {
         const previous = active;
         if (!next && previous && userAction && !settled) {
             previous.classList.add("ui-panel-motion", "ui-panel-away");
@@ -26,7 +38,7 @@
             if (transitions.length) {
                 Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
                     if (active === previous && previous.classList.contains("ui-panel-away")) {
-                        showPanel(null, true, true);
+                        showPanel(null, true, true, afterClose);
                     }
                 });
                 return;
@@ -37,8 +49,14 @@
         grid.classList.toggle("has-open-sidebar", !!active);
         for (const [panel, toggle] of panels) {
             panel.hidden = panel !== active;
-            toggle.setAttribute("aria-expanded", String(!panel.hidden));
+            toggle?.setAttribute("aria-expanded", String(!panel.hidden));
             if (panel.hidden) syncLayer(panel);
+        }
+        if (contextToggle) {
+            contextToggle.hidden = !desiredPanel();
+            contextToggle.setAttribute("aria-controls", (active || desiredPanel())?.closest("dialog").id || "task-tab-context");
+            contextToggle.setAttribute("aria-expanded", String(Boolean(active)));
+            contextToggle.setAttribute("aria-label", active ? "Закрыть боковую панель задачи" : "Открыть боковую панель задачи");
         }
         if (active) {
             if (userAction && active !== previous) active.classList.add("ui-panel-motion", "ui-panel-away");
@@ -50,28 +68,39 @@
         }
         if (embedded) {
             window.parent.postMessage({ type: "task-editor-instructions", open: !!active }, window.location.origin);
-        } else if (userAction && wide.matches && (active === sidebar || previous === sidebar)) {
-            try {
-                localStorage.setItem(storageKey, active === sidebar ? "open" : "closed");
-            } catch (_) { /* Optional display preference. */ }
+        }
+        if (userAction && wide.matches && (!settings || (active !== settings && previous !== settings))) {
+            desktopOpen = Boolean(active);
+            try { localStorage.setItem(storageKey, desktopOpen ? "open" : "closed"); } catch (_) { /* Optional. */ }
         }
         if (!userAction) return;
         if (active) {
             active.closest("dialog").scrollTop = 0;
             active.querySelector(".task-methodology-close").focus();
-        } else {
-            panels.get(previous)?.focus();
+        } else if (afterClose) {
+            afterClose();
+        } else if (panels.get(previous)?.getClientRects().length) {
+            panels.get(previous).focus();
+        } else if (!contextToggle?.hidden) {
+            contextToggle?.focus();
         }
     }
 
     function register(panel, toggle) {
+        if (!panel.closest("dialog").id) panel.closest("dialog").id = panel.id + "-layer";
         panels.set(panel, toggle);
-        toggle.hidden = false;
-        toggle.addEventListener("click", () => {
-            if (panel === settings) grid.querySelector('[data-hub-tab-btn="edit"]')?.click();
-            showPanel(active === panel ? null : panel);
-        });
-        panel.querySelectorAll("[data-methodology-close], [data-type-close]").forEach(button => {
+        if (toggle && panel !== context) {
+            toggle.hidden = false;
+            toggle.addEventListener("click", () => {
+                if (active === panel) {
+                    showPanel(null);
+                    return;
+                }
+                if (panel === settings && tab !== "edit") grid.querySelector('[data-hub-tab-btn="edit"]')?.click();
+                showPanel(panel);
+            });
+        }
+        panel.querySelectorAll("[data-methodology-close], [data-type-close], [data-task-context-close]").forEach(button => {
             button.addEventListener("click", () => showPanel(null));
         });
         panel.closest("dialog").addEventListener("cancel", event => {
@@ -103,16 +132,77 @@
 
     }
 
-    // Only the standalone desktop page remembers a docked instruction panel.
-    let initiallyOpen = sidebar && !embedded && wide.matches;
-    try {
-        initiallyOpen = initiallyOpen && localStorage.getItem(storageKey) !== "closed";
-    } catch (_) { /* Optional display preference. */ }
-    showPanel(initiallyOpen ? sidebar : null, false);
+    if (context) register(context, contextToggle);
+    contextToggle?.addEventListener("click", () => showPanel(active ? null : desiredPanel()));
+
+    function syncTab() {
+        const content = tabContent();
+        for (const section of contexts) section.hidden = section !== content;
+        // Desktop: keep the user's visibility preference across tabs. Narrow
+        // touch/modal: never automatically conceal the newly selected pane.
+        showPanel(wide.matches && desktopOpen ? desiredPanel() : null, false);
+    }
+    function jumpTo(id) {
+        const target = document.getElementById(id);
+        if (!target?.getClientRects().length || !root.contains(target)) return;
+        target.setAttribute("tabindex", "-1");
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "nearest" });
+    }
+    root.addEventListener("task-editor:tab-change", event => {
+        const closeToTab = Boolean(active && !wide.matches && active.contains(document.activeElement));
+        const target = event.detail.target;
+        tab = event.detail.tab;
+        syncTab();
+        if (target) jumpTo(target);
+        else if (closeToTab) root.querySelector('[data-hub-tab-btn][aria-selected="true"]')?.focus();
+    });
+    context?.addEventListener("click", event => {
+        const link = event.target.closest("[data-task-context-jump]");
+        if (!link) return;
+        event.preventDefault();
+        const target = link.hash.slice(1);
+        if (!wide.matches) showPanel(null, true, false, () => jumpTo(target));
+        else jumpTo(target);
+    });
+    const questions = context?.querySelector("[data-task-chat-suggestions]");
+    if (questions) {
+        let data;
+        try { data = JSON.parse(root.querySelector("[data-dock-context-data]").textContent); } catch (_) { /* No data. */ }
+        if (data?.task_chat_authorized === true && data.context_id === "task:" + taskId && data.boundary === "cloud") {
+            questions.dispatchEvent(new CustomEvent("task-chat:questions-mount", {
+                bubbles: true,
+                detail: {
+                    suggestions: data.suggestions,
+                    onSelect(text) {
+                        const frame = root.querySelector("[data-hub-tab-pane]:not([hidden]) [data-hub-agent-frame]");
+                        if (!frame?.hasAttribute("src")) return;
+                        const send = () => {
+                            if (!frame.closest("[data-hub-tab-pane]").hidden) {
+                                frame.contentWindow?.postMessage({ type: "task-chat:draft-question", taskId, text }, location.origin);
+                            }
+                        };
+                        const draftQuestion = () => {
+                            if (frame.contentDocument?.readyState === "complete") send();
+                            else frame.addEventListener("load", send, { once: true });
+                        };
+                        if (!wide.matches) showPanel(null, true, false, draftQuestion);
+                        else draftQuestion();
+                    },
+                },
+            }));
+        }
+    }
+    if (context || contextToggle) syncTab();
+    else showPanel(sidebar && !embedded && wide.matches && desktopOpen ? sidebar : null, false);
 
     const nestedDialog = () => document.querySelector("dialog:modal:not(.task-instructions-layer)");
     function resizePanel() {
-        if (!active || nestedDialog()) return;
+        if (nestedDialog()) return;
+        if (!active) {
+            if (wide.matches && desktopOpen && context) syncTab();
+            return;
+        }
         const focused = document.activeElement;
         syncLayer(active);
         if (active.contains(focused)) focused.focus({ preventScroll: true });

@@ -75,6 +75,31 @@
         }
     }
 
+    function renderContextQuestions(container, suggestions, { disabled = false, onSelect } = {}) {
+        container.replaceChildren();
+        const items = Array.isArray(suggestions)
+            ? suggestions.filter(item => item && typeof item.label === 'string' && typeof item.prompt === 'string')
+            : [];
+        for (const item of items) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'chat-dock-suggestion-btn';
+            btn.textContent = item.label;
+            btn.title = item.prompt;
+            btn.disabled = disabled;
+            btn.setAttribute('data-dock-suggestion', '');
+            btn.setAttribute('data-prompt', item.prompt);
+            if (onSelect) btn.addEventListener('click', () => onSelect(item.prompt));
+            container.append(btn);
+        }
+        return items.length;
+    }
+
+    document.addEventListener('task-chat:questions-mount', event => {
+        const { suggestions, onSelect } = event.detail;
+        renderContextQuestions(event.target, suggestions, { onSelect });
+    });
+
     function initChatDock() {
         const dock = document.getElementById('chat-dock-drawer');
         const toggleBtn = document.getElementById('chat-dock-toggle');
@@ -146,21 +171,8 @@
 
         function renderSuggestions(suggestions, blocked) {
             if (!suggestionsWrap || !suggestionsEl) return;
-            suggestionsEl.replaceChildren();
-            const items = Array.isArray(suggestions)
-                ? suggestions.filter(item => item && typeof item.label === 'string' && typeof item.prompt === 'string')
-                : [];
-            suggestionsWrap.hidden = items.length === 0;
-            items.forEach(item => {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'chat-dock-suggestion-btn';
-                btn.textContent = item.label;
-                btn.title = item.prompt;
-                btn.disabled = Boolean(blocked || dockPending);
-                btn.setAttribute('data-dock-suggestion', '');
-                btn.setAttribute('data-prompt', item.prompt);
-                suggestionsEl.append(btn);
+            suggestionsWrap.hidden = !renderContextQuestions(suggestionsEl, suggestions, {
+                disabled: Boolean(blocked || dockPending),
             });
         }
 
@@ -261,7 +273,9 @@
             const source = trigger?.hasAttribute('data-context-id')
                 ? trigger
                 : (todayDock ? null : document.querySelector('[data-object-context], [data-evidence-trigger][data-evidence-context-id]'));
-            const defaultSuggestions = (liveDraft && Array.isArray(liveDraft.suggestions) && liveDraft.suggestions.length)
+            const defaultSuggestions = typeof pageData?.task_chat_authorized === 'boolean'
+                ? (pageData.task_chat_authorized ? pageData.suggestions : [])
+                : (liveDraft && Array.isArray(liveDraft.suggestions) && liveDraft.suggestions.length)
                 ? liveDraft.suggestions
                 : ((pageData && Array.isArray(pageData.suggestions) && pageData.suggestions.length)
                     ? pageData.suggestions
@@ -407,8 +421,8 @@
             if (suggestionBtn && dock.contains(suggestionBtn)) {
                 event.preventDefault();
                 const prompt = suggestionBtn.getAttribute('data-prompt') || suggestionBtn.textContent || '';
-                if (todayDock) {
-                    // On Today a quick question is a draft, not an instruction to run anything.
+                if (todayDock || readPageDockData()?.task_chat_authorized === true) {
+                    // Quick questions on Today and on a task prepare the composer, never send.
                     if (!inputEl || dockPending || (boundaryInput?.value || 'cloud') !== 'cloud') return;
                     if (!inputEl.value.split('\n').includes(prompt)) {
                         inputEl.value += (inputEl.value && !inputEl.value.endsWith('\n') ? '\n' : '') + prompt;

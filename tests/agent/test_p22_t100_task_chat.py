@@ -132,3 +132,13 @@ def test_explicit_launch_does_not_require_a_payment_phrase_or_republication():
     assert "work_task_run с expected_revision" in web
     assert "не публикуй план повторно" in web
     assert "не требуй слов «с оплатой»" in web
+
+
+def test_retired_commands_have_no_python_writer_in_the_application():
+    from app.agent.toolset import tasks
+    from app.services import task_launch
+
+    assert not RETIRED.intersection(vars(tasks))
+    assert not {"launch_social_task", "execute_task_launch", "launch_identity"}.intersection(vars(task_launch))
+    assert {"task_list", "task_get", "task_result", "task_plan"} <= vars(tasks).keys()
+    assert callable(task_launch.launch_published_task)

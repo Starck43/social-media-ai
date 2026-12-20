@@ -52,10 +52,10 @@ from app.models import (
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.managers.tenant_manager import tenant_users, tenants
 from app.services.billing.payer import configure_current_personal_account
-from app.services.task_launch import launch_identity, launch_social_task
 from app.services.task_plans import apply_task_plan, materialize_task_plan_window, parse_task_plan, task_plan_block
 from app.types import SourceType
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_task_launch import launch_identity, launch_social_task
 from tests.support.schema_guard import require_isolated_schema
 
 if require_isolated_schema() != _test_schema or settings.DB_SCHEMA != settings.DB_TEST_SCHEMA:

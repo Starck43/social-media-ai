@@ -42,7 +42,12 @@ class SurfaceSeamTests(unittest.TestCase):
             ("tests/shared/legacy_api_writers.py", "create_task", None, {"prepare_task_plan_create"}),
             ("tests/shared/legacy_web_writer.py", "task_create", None, {"prepare_task_plan_create"}),
             ("cli/commands/tasks.py", "task_add", None, {"prepare_task_plan_create"}),
-            ("app/agent/toolset/tasks.py", "task_add", None, {"resolve_task_plan_create", "project_task_plan_create"}),
+            (
+                "tests/shared/legacy_agent_writers.py",
+                "task_add",
+                None,
+                {"resolve_task_plan_create", "project_task_plan_create"},
+            ),
             (
                 "app/admin/view_modules/operations.py",
                 "on_model_change",
@@ -57,7 +62,7 @@ class SurfaceSeamTests(unittest.TestCase):
     def test_api_and_chat_run_delegate_to_one_launch_contract_with_request_identity(self):
         cases = (
             ("tests/shared/legacy_api_writers.py", "run_task_plan"),
-            ("app/agent/toolset/tasks.py", "task_execute_once"),
+            ("tests/shared/legacy_agent_writers.py", "task_execute_once"),
         )
         for path, name in cases:
             with self.subTest(path=path):

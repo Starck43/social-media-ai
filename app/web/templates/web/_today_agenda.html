@@ -12,18 +12,19 @@
     </div>
     {% if rows %}<ul class="today-list">
         {% for item in rows %}
-        <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row">
+        <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row{% if item.get('is_done') %} today-done-row{% endif %}">
             {% if item.get('can_complete') and item.get('task_version') %}
             <button type="button" class="today-complete-trigger" data-today-complete="{{ item.id }}"
                     data-task-version="{{ item.get('task_version') }}" data-task-label="{{ item.title }}" data-recurring="{{ 1 if item.get('recurring') else 0 }}"
                     aria-label="Закрыть задачу #{{ item.id }}: {{ item.title }}" aria-haspopup="dialog"></button>
             {% else %}
-            <span class="today-agenda-marker" aria-hidden="true">{{ icon('clock' if item.get('recurring') else 'calendar', 'today-action-icon') }}</span>
+            <span class="today-agenda-marker" aria-hidden="true">{{ icon('check' if item.get('is_done') else 'clock' if item.get('recurring') else 'calendar', 'today-action-icon') }}</span>
             {% endif %}
             <div class="today-row-body">
-                <a class="today-row-title" href="{{ item.href }}">{% if item.get('canonical') %}#{{ item.id }} · {% endif %}{{ item.title }}</a>
+                <a class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}" href="{{ item.href }}">{% if item.get('canonical') %}#{{ item.id }} · {% endif %}{{ item.title }}</a>
                 <p class="today-row-meta">
-                {% if item.get('canonical') %}
+                {% if item.get('is_done') %}Закрыта сегодня{% if item.time_label %} · {{ item.time_label }}{% endif %}
+                {% elif item.get('canonical') %}
                     {% if bucket == 'overdue' %}<strong class="today-late">Просрочено</strong> · {% endif %}
                     {% if item.deadline_label %}<span>Срок: {{ item.deadline_label }}</span> · {% endif %}
                     <span>{{ item.priority_label }} приоритет</span>
@@ -38,7 +39,7 @@
                 <div class="today-row-actions">
                     {% if item.get('canonical') %}{{ result_link(item) }}{% endif %}
                     {% if item.get('can_delegate') %}<a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}?tab=agent" data-today-delegate>Поручить агенту</a>{% endif %}
-                    {{ controls(item, today, csrf) }}
+                    {% if not item.get('is_done') %}{{ controls(item, today, csrf) }}{% endif %}
                 </div>
             </div>
         </li>

@@ -15,3 +15,6 @@
  .ui-home .today-complete-trigger,.ui-home .today-agenda-marker { width:44px; height:44px }
  .ui-home .today-agenda-row { grid-template-columns:44px minmax(0,1fr) }
 }
+
+.today-completed > summary { cursor: pointer; color: var(--color-text-secondary); padding: .5rem .25rem; }
+.today-done-title { text-decoration: line-through; color: var(--color-text-secondary); }

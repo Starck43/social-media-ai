@@ -1,6 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import brand_icon %}
-{% from "web/_macros.html" import empty_state_card, incomplete_analysis_badge, icon with context %}
+{% from "web/_macros.html" import empty_state_card, icon with context %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сегодня — AI Assistant{% endblock %}
 {% block extra_head %}
@@ -17,30 +17,6 @@
     .ui-home :is(a, select) { min-height: 40px; }
     .ui-home a:not(.ui-home-result):not(.today-run-title) { display: inline-flex; align-items: center; }
     .ui-home h2 { font-size: 1.0625rem; line-height: 1.4; font-weight: 600; color: var(--color-text); }
-    .ui-home-result { display: block; overflow-wrap: anywhere; border-radius: var(--cn-radius); }
-    .ui-home-meta { font-family: var(--cn-mono); font-size: .6875rem; }
-    .ui-home-meta > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-    .ui-home-result-title { font-size: 1rem; line-height: 1.45; font-weight: 600; }
-    .ui-home .ui-home-summary { max-width: 70ch; font-size: .875rem; line-height: 1.5;
-        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-    .ui-home-result-title, .ui-home-source { display: -webkit-box;
-        -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-    .ui-home .ui-home-cov { display: flex; flex-wrap: wrap; gap: .875rem; align-items: center; margin-top: .5rem; }
-    .ui-home .ui-home-cr { display: inline-flex; align-items: center; gap: .45rem; min-width: 0;
-        font: 500 .75rem var(--cn-mono); color: var(--color-text-secondary); }
-    .ui-home .ui-home-cr-label, .ui-home .ui-home-cr-note { overflow-wrap: anywhere; }
-    .ui-home .ui-home-bar { position: relative; flex: none; width: 80px; height: 5px; border-radius: 99px;
-        background: var(--color-surface-secondary); overflow: hidden; }
-    .ui-home .ui-home-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--ui-accent); }
-    .ui-home .ui-home-bar-ok i { background: var(--color-success); }
-    .ui-home .ui-home-bar-none i { background: repeating-linear-gradient(90deg, var(--color-danger) 0 3px, transparent 3px 6px); }
-    .ui-home .ui-home-bar-unknown i { background: var(--color-border); }
-    .ui-home .today-status { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .55rem;
-        border-radius: 999px; font-size: .75rem; line-height: 1.5; font-weight: 600; white-space: nowrap;
-        background: var(--color-surface-secondary); color: var(--color-text-secondary); }
-    .ui-home .today-status-ok, .ui-home .today-status-accent { background: var(--color-success-bg); color: var(--color-success); }
-    .ui-home .today-status-warn { background: var(--color-warning-bg); color: var(--color-warning); }
-    .ui-home .today-status-bad { background: var(--color-danger-bg); color: var(--color-danger); }
     @media (max-width: 639px) {
         .ui-home .ui-card { padding: 1rem; }
     }
@@ -75,73 +51,7 @@
 {% endif %}
 {% endmacro %}
 
-{% macro render_home_results() %}
-<section data-home-results data-today-section="recent_results" class="ui-card min-w-0 today-history">
-    <div class="today-section-head">
-        <h2>Собрано за последние 24 часа</h2>
-        {{ icon('clock', 'today-heading-icon') }}
-    </div>
-    {% set runs_24h = recent_runs_24h | default([]) %}
-    {% if runs_24h %}
-    <div class="today-run-grid mt-3" data-today-runs-24h>
-        {% for run in runs_24h %}
-        <article class="today-run-card">
-            <div class="today-run-meta">
-                <span>{{ run.source_label or run.origin_label }} · Запусков: {{ run.attempts|default(1) }}</span>
-                <span>{{ run.at|human_dt(tz=_tz) if run.at else '' }}</span>
-            </div>
-            <a href="/web/tasks/{{ run.task_id }}?run_id={{ run.run_id }}#run-{{ run.run_id }}" class="today-run-title hover:underline">{{ run.title }}</a>
-            <div class="today-run-sub">{% if run.scenario %}Сценарий · {{ run.scenario }}{% else %}{{ run.origin_label or 'Сбор данных' }}{% endif %}</div>
-            {% if run.waiting_reason|default('') %}
-            <p class="today-run-sub">{{ run.waiting_reason }}</p>
-            <a class="today-run-sub hover:underline" href="/web/tasks/{{ run.task_id }}?tab=manage#task-actions-heading">Причина и действия →</a>
-            {% endif %}
-            {% if run.observed is not none %}
-            <div class="today-run-metric"><strong>{{ run.observed }}</strong></div>
-            {% endif %}
-            <span class="today-status {% if run.outcome == 'done' %}today-status-ok{% elif run.outcome == 'partial' %}today-status-warn{% elif run.outcome == 'failed' %}today-status-bad{% else %}today-status-neutral{% endif %}">{{ run.outcome_label }}</span>
-        </article>
-        {% endfor %}
-    </div>
-    {% endif %}
-    {% if (offer.analytics or offer.digests) and recent_results %}
-    <div class="today-results-grid mt-3">
-        {% for result in recent_results[:3] %}
-        <a href="{{ result.href }}{% if result.kind == 'analysis' %}?return_to={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else ''))|urlencode|e }}{% endif %}"
-           class="ui-home-result today-result-card min-w-0">
-            <div class="ui-home-meta flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span class="ui-home-source">{% if result.kind == 'digest' %}Дайджест{% else %}Анализ{% if offer.sources and result.source_name %} · {{ result.source_name }}{% endif %}{% endif %}</span>
-                <span class="flex flex-wrap items-center gap-2">
-                    {% if result.get('status_label') %}<span data-home-result-status="{{ result.get('status_tone') or 'neutral' }}" class="today-status today-status-{{ result.get('status_tone') or 'neutral' }}">{{ result.status_label }}</span>{% endif %}
-                    <span>{{ result.created_at|human_dt(tz=_tz) }}</span>
-                </span>
-            </div>
-            <p title="{{ result.title }}" class="ui-home-result-title mt-1.5 break-words">{{ result.title }}</p>
-            {% if result.get('coverage') %}
-            <div class="ui-home-cov" data-home-result-coverage="{{ result.get('status_tone') or 'neutral' }}">
-                {% for row in result.coverage %}
-                <span class="ui-home-cr" data-coverage>
-                    <span class="ui-home-cr-label">{{ row.label }}:</span>
-                    <span class="ui-home-bar ui-home-bar-{{ row.state }}" role="img" aria-label="{{ row.label }}: {{ row.percent }}%"><i style="width: {{ row.percent }}%"></i></span>
-                    <span class="ui-home-cr-note">{{ row.note or (row.percent ~ '%') }}</span>
-                </span>
-                {% endfor %}
-            </div>
-            {% endif %}
-            {% if result.analysis_incomplete %}
-            <p class="mt-1.5">{{ incomplete_analysis_badge(true) }}</p>
-            {% endif %}
-            {% if result.summary %}
-            <p class="ui-home-summary mt-1.5 break-words ui-muted">{{ result.summary }}</p>
-            {% endif %}
-        </a>
-        {% endfor %}
-    </div>
-    {% elif not runs_24h %}
-    <p class="mt-3 text-sm ui-muted">За последние 24 часа запусков и результатов нет.</p>
-    {% endif %}
-</section>
-{% endmacro %}
+
 
 {% set _dock_ctx = today_dock if today_dock is defined and today_dock else {} %}
 <div class="ui-home"
@@ -205,7 +115,10 @@
                 <p class="today-kicker">Сводка дня{% if brief.get('time_label') %} · {{ brief.time_label }}{% endif %}</p>
                 <h2 class="today-brief-title">Что требует внимания</h2>
                 {% if brief.status and brief.status != 'ok' %}<p role="status" class="today-brief-lead">{{ brief.reason or 'Сводка дня временно недоступна.' }}</p>
-                {% else %}<p class="today-brief-lead">{{ brief.get('headline') or 'Ваши доступные задачи, результаты и согласования.' }}</p>{% endif %}
+                {% else %}<p class="today-brief-lead">{% set seen_agenda=agenda.get('today',[]) %}{% set verified_feed=personal_feed|default({}) %}
+                    {% if seen_agenda %}В плане на сегодня: {{ seen_agenda|length }}. {% endif %}
+                    {% if verified_feed.get('items') %}Непросмотренные результаты: {{ verified_feed.get('items')|length }}. {% endif %}
+                    {% if not seen_agenda and not verified_feed.get('items') %}Проверьте открытые дела и запросы на решение ниже.{% endif %}</p>{% endif %}
                 {% if agenda.get('overdue') %}
                 <p class="today-focused-tasks"><strong>Сначала проверьте просроченные:</strong>
                 {% for r in agenda.overdue[:3] %}<a class="today-section-link" href="{{ r.href }}">{{ r.title }}</a>{% if not loop.last %}·{% endif %}{% endfor %}</p>
@@ -253,6 +166,11 @@
                 {{ agenda_list('overdue','Просроченные',agenda.get('overdue',[]),'Просроченных разовых задач нет.',render_item_state_controls,today,csrf) }}
                 {{ agenda_list('current','Текущие дела',agenda.get('current',[]),'Других открытых задач нет.',render_item_state_controls,today,csrf) }}
                 {{ agenda_list('snoozed','Отложенные',agenda.get('snoozed',[]),'Отложенных задач нет.',render_item_state_controls,today,csrf) }}
+                {% if agenda.get('completed') %}
+                <details class="today-completed"><summary>Закрыто сегодня · {{ agenda.completed|length }}</summary>
+                    {{ agenda_list('completed','Завершённые задачи',agenda.completed,'',render_item_state_controls,today,csrf) }}
+                </details>{% endif %}
+                <a href="/web/tasks" class="today-section-link">Все задачи текущего пространства →</a>
                 {% if today.include_dismissed and agenda.get('dismissed') %}{{ agenda_list('dismissed','Скрытые задачи',agenda.dismissed,'',render_item_state_controls,today,csrf) }}{% endif %}
                 {% endif %}
             {% endif %}
@@ -362,9 +280,9 @@
         </div>
 
         {% if attention_sec %}
-        <section id="today-attention" tabindex="-1" data-today-section="attention" class="min-w-0 today-section today-section-attention" aria-label="Подключения">
+        <section id="today-attention" tabindex="-1" data-today-section="attention" class="min-w-0 today-section today-section-attention" aria-label="Подключения и доставка">
             <div class="today-section-head">
-                <h2>Подключения</h2>
+                <h2>Подключения и доставка</h2>
                 <a href="/web/settings?tab=connections" class="today-section-link">Настройки →</a>
             </div>
             {% if attention_sec.status == 'unavailable' %}
@@ -424,7 +342,7 @@
             <div data-today-section-empty="attention" class="today-connections-ok" role="status">
                 <span class="today-connections-ok-lead">
                     <span class="today-connections-ok-icon" aria-hidden="true">{{ icon('check') }}</span>
-                    <span>Все настроенные подключения работают.</span>
+                    <span>Нет известных проблем с подключениями и доставкой.</span>
                 </span>
             </div>
             {% endif %}
@@ -498,7 +416,7 @@
         </div>
     </dialog>
     {% endif %}
-    {% if not (today | default(false)) %}{{ render_home_results() }}{% endif %}
+    {% if not (today | default(false)) and not next_step %}<p role="status" class="ui-muted">Не удалось загрузить сводку дня. Попробуйте обновить страницу.</p>{% endif %}
 
     {% if next_step %}
     <div class="mt-5 empty-services-layout" data-empty-services-layout>

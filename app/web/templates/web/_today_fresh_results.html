@@ -19,7 +19,7 @@
             </div>
             <div class="today-row-actions">
                 {% if not r.href %}<form method="post" action="/web/today/tasks/{{ r.workspace_id }}/{{ r.task_id }}/open">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="destination" value="results">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="destination" value="results"><input type="hidden" name="run_id" value="{{ r.run_id }}">
                     <button class="ui-button ui-button-small ui-button-quiet">Открыть в «{{ r.workspace_label }}»</button>
                 </form>{% endif %}
                 <form method="post" action="/web/today/results/{{ r.workspace_id }}/{{ r.run_id }}/seen">

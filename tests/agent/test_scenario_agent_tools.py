@@ -473,9 +473,9 @@ async def test_task_add_stores_targets_in_payload_and_warns() -> None:
     task does not provide, the tool returns a `warnings` hint the agent relays
     to the owner.
     """
-    from app.agent.toolset import tasks as task_tools
     from app.core.config import settings
     from app.models.managers.tenant_manager import tenants
+    from tests.shared import legacy_agent_writers as task_tools
 
     tenant = await tenants.get_or_create_owner(settings.DEFAULT_TENANT_SLUG)
     scenario = await tools.scenario_create(

@@ -389,7 +389,7 @@ async def test_task_admission_429_has_retry_hint_and_safe_detail(monkeypatch) ->
     async def reject_active_limit(*_args, **_kwargs):
         raise TaskLaunchError("actor_task_limit", cause=RuntimeError("private SQL detail"))
 
-    monkeypatch.setattr("app.services.task_launch.launch_social_task", reject_active_limit)
+    monkeypatch.setattr("tests.shared.legacy_task_launch.launch_social_task", reject_active_limit)
     request = TaskPlanRunRequest(
         request_id="p11t08-quota-01",
         task_plan={"source_scope": "all", "trigger": {"type": "once"}},

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 PRIORITIES = {"critical": (0, "Критический"), "high": (1, "Высокий"), "medium": (2, "Обычный"), "low": (3, "Низкий")}
@@ -100,9 +99,11 @@ def describe(row, schedule, now):
 
 def pack_agenda(items, states, limit=5, include_hidden=False):
     """One row per source item, explicit snooze separate from close and read."""
-    groups = {key: [] for key in ("today", "overdue", "current", "snoozed")}
+    groups = {key: [] for key in ("today", "overdue", "current", "snoozed", "completed")}
     for item in items:
         if item.get("is_done"):
+            if not item.get("recurring"):
+                groups["completed"].append(item)
             continue
         key = item.get("item_key")
         state = states.get(key, {}).get("state")
@@ -115,6 +116,9 @@ def pack_agenda(items, states, limit=5, include_hidden=False):
             continue
         groups[bucket].append({**item, "actor_state": state})
     for bucket, rows in groups.items():
+        if bucket == "completed":
+            groups[bucket] = sorted(rows, key=lambda r: (-r.get("completed_sort", 0), r.get("id", 0)))[:limit]
+            continue
         rows.sort(
             key=lambda r: (
                 r.get("priority_rank", 4),
@@ -134,7 +138,8 @@ async def decorate_tasks(session, rows, identity, *, now):
     from app.models.planner import TaskPlanRevision, TaskRun, TaskTrigger
     from app.services.planner.canonical_tasks import task_service
     from app.services.task_chat import task_chat_service
-    from app.services.task_execution_plans import execution_plan_service
+    from app.services.task_execution_plans import execution_plan_service, validate_plan_payer
+    from app.services.task_run_worker import validate_runtime_plan
     from app.types import ActionType
 
     if not rows:
@@ -162,12 +167,14 @@ async def decorate_tasks(session, rows, identity, *, now):
         .subquery()
     )
     last = dict((await session.execute(select(ordered.c.task_id, ordered.c.status).where(ordered.c.n == 1))).all())
-    plans = set(
-        await session.scalars(
-            select(TaskPlanRevision.task_id)
-            .where(TaskPlanRevision.tenant_id == tenant_id, TaskPlanRevision.task_id.in_(task_ids))
-            .distinct()
-        )
+    plans = dict(
+        (
+            await session.execute(
+                select(TaskPlanRevision.task_id, func.max(TaskPlanRevision.revision))
+                .where(TaskPlanRevision.tenant_id == tenant_id, TaskPlanRevision.task_id.in_(task_ids))
+                .group_by(TaskPlanRevision.task_id)
+            )
+        ).all()
     )
     may_update = task_service.action_allowed(identity, ActionType.UPDATE)
     details = {}
@@ -180,17 +187,15 @@ async def decorate_tasks(session, rows, identity, *, now):
         )
         delegable = False
         if row.id in plans and can_edit and not row.paused_at:
-            # Preview is the project's non-writing resource, scenario, runtime and payer preflight.
-            # It does not reserve budget, generate an answer, launch or schedule a run.
+            # Read the true published revision; a redacted display/preview is not a credential pin.
+            # This service reads the plan and its present ACLs. No run, reservation or action is created.
             try:
                 chat = await task_chat_service.open_task_chat(row.id, session=session)
                 if chat.available and chat.delegation:
-                    pinned = await execution_plan_service.get_plan(row.id, session=session)
-                    if pinned.get("plan"):
-                        preview = await execution_plan_service.preview(
-                            row.id, json.dumps(pinned["plan"]), session=session
-                        )
-                        delegable = preview.get("runnable") is True and bool(preview.get("operations"))
+                    loaded = await execution_plan_service.load_for_admission(row.id, plans[row.id], session=session)
+                    validate_runtime_plan(loaded.plan)
+                    payer = await validate_plan_payer(session, loaded.plan, identity[1])
+                    delegable = bool(loaded.plan.steps) and payer == loaded.payer_user_id
             except (ValueError, PermissionError, LookupError):
                 pass
         exhausted = False
@@ -223,7 +228,7 @@ async def decorate_tasks(session, rows, identity, *, now):
 
 async def other_workspace_priorities(request, *, now=None):
     """No workspace switch, source bodies or agent call. Return a few permitted deadlines."""
-    from sqlalchemy import case, exists, or_, select
+    from sqlalchemy import DateTime, case, cast, exists, func, or_, select
 
     from app.core.database import async_session_maker
     from app.models import Tenant
@@ -248,7 +253,7 @@ async def other_workspace_priorities(request, *, now=None):
             ):
                 tz = await session.scalar(select(Tenant.timezone).where(Tenant.id == wid))
                 day, _, _ = day_bounds(tz or "UTC", now=now)
-                late = or_(Task.due_at < now, Task.due_date < day)
+                late = func.coalesce(or_(Task.due_at < now, Task.due_date < day), False)
                 snoozed = exists(
                     select(state.c.task_id).where(
                         state.c.tenant_id == wid,
@@ -278,8 +283,11 @@ async def other_workspace_priorities(request, *, now=None):
                 q = task_service.filter_list(q, identity, "mine").order_by(
                     late.desc(),
                     case({k: v[0] for k, v in PRIORITIES.items()}, value=Task.priority, else_=4),
-                    Task.due_at.asc().nulls_last(),
-                    Task.due_date.asc().nulls_last(),
+                    func.coalesce(
+                        Task.due_at, func.timezone(tz or "UTC", cast(Task.due_date, DateTime) + timedelta(days=1))
+                    )
+                    .asc()
+                    .nulls_last(),
                     Task.id,
                 )
                 for tid, title, priority, at, dt, is_late in (await session.execute(q.limit(3))).all():
@@ -302,7 +310,7 @@ async def other_workspace_priorities(request, *, now=None):
     return {"items": out[:5], "partial": partial}
 
 
-async def may_open_task(request, workspace_id, task_id):
+async def may_open_task(request, workspace_id, task_id, *, result_id=None):
     """Re-read membership + task visibility immediately before explicit navigation."""
     from sqlalchemy import select
 
@@ -317,6 +325,14 @@ async def may_open_task(request, workspace_id, task_id):
             session.begin(),
             personal_workspace_member(session, request, workspace_id) as identity,
         ):
+            if result_id is not None:
+                # A visible task alone is not permission to open another space's selected artifact.
+                from app.services.workspace.today_feed import _can_show, _candidates
+
+                candidate = (await session.execute(_candidates(identity, run_id=result_id))).first()
+                return bool(
+                    candidate and candidate[0].task_id == task_id and await _can_show(session, candidate[0], identity)
+                )
             return bool(
                 await session.scalar(
                     select(Task.id).where(

@@ -726,13 +726,19 @@ async def today_open_other_task(request: Request, workspace_id: int, task_id: in
         return JSONResponse({"error": "forbidden"}, status_code=403)
     if not (0 < workspace_id < 2**63 and 0 < task_id < 2**63):
         return JSONResponse({"error": "not_found"}, status_code=404)
+    result_id = None
+    if form.get("destination") == "results":
+        raw = str(form.get("run_id") or "")
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or not 0 < int(raw) < 2**31:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        result_id = int(raw)
     try:
-        allowed = await may_open_task(request, workspace_id, task_id)
+        allowed = await may_open_task(request, workspace_id, task_id, result_id=result_id)
     except (SQLAlchemyError, ImportError):
         return JSONResponse({"error": "storage_unavailable"}, status_code=503)
     if not allowed:
         return JSONResponse({"error": "not_found"}, status_code=404)
     request.session["app_tenant_id"] = workspace_id
     # Only allow these two fixed, re-authorizing project routes. No redirect input or automatic POST.
-    suffix = "/results" if form.get("destination") == "results" else ""
+    suffix = "/results" if result_id is not None else ""
     return RedirectResponse(f"/web/tasks/{task_id}{suffix}", status_code=303, headers={"Cache-Control": "no-store"})

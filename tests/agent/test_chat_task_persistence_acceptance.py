@@ -58,6 +58,7 @@ from app.models.managers.tenant_manager import tenants
 from app.tasks import cron as cron_module
 from app.tasks.cron import resolve_tz
 from app.types import SourceType
+from tests.shared import legacy_agent_writers
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -160,7 +161,7 @@ async def _create_task(
     collection: dict | None = None,
 ) -> dict:
     with workspace.as_owner(owner):
-        result = await tasks.task_add(
+        result = await legacy_agent_writers.task_add(
             name=name,
             cron="0 9 * * *",
             job_type=job_type,
@@ -216,7 +217,7 @@ async def test_task_list_reports_persisted_state_and_links(workspace) -> None:
     requested = [first.id, second.id]
 
     with workspace.as_owner(owner):
-        created = await tasks.task_add(
+        created = await legacy_agent_writers.task_add(
             name=name,
             cron="0 9 * * *",
             job_type="collect",
@@ -258,7 +259,7 @@ async def test_omitted_update_settings_keep_stored_values(workspace) -> None:
 
     before = await _snapshot(workspace, name)
     with workspace.as_owner(owner):
-        result = await tasks.task_update(name=name)
+        result = await legacy_agent_writers.task_update(name=name)
     after = await _snapshot(workspace, name)
 
     assert result["status"] == "updated"
@@ -285,7 +286,7 @@ async def test_one_sided_date_bound_keeps_the_other(workspace, field, value, exp
     await _create_task(workspace, owner, name=name)
 
     with workspace.as_owner(owner):
-        result = await tasks.task_update(name=name, **{field: value})
+        result = await legacy_agent_writers.task_update(name=name, **{field: value})
     after = await _snapshot(workspace, name)
 
     assert result["status"] == "updated"
@@ -303,7 +304,7 @@ async def test_start_date_after_stored_end_date_is_refused_without_a_write(works
     # Other mutable fields ride along, so a refusal that still wrote anything
     # would be visible in the reloaded row.
     with workspace.as_owner(owner):
-        result = await tasks.task_update(
+        result = await legacy_agent_writers.task_update(
             name=name,
             start_date="2026-02-01",
             cron="0 10 * * *",
@@ -329,7 +330,7 @@ async def test_cron_expr_and_next_run_at_persist_together(workspace) -> None:
     lower_bound = cron_module.next_run_at(new_cron, tz_name)
 
     with workspace.as_owner(owner):
-        result = await tasks.task_update(name=name, cron=new_cron)
+        result = await legacy_agent_writers.task_update(name=name, cron=new_cron)
     upper_bound = cron_module.next_run_at(new_cron, tz_name)
     after = await _snapshot(workspace, name)
 
@@ -357,22 +358,22 @@ async def test_clear_scenario_differs_from_omitted_field(workspace) -> None:
     )
 
     with workspace.as_owner(owner):
-        omitted = await tasks.task_update(name=name)
+        omitted = await legacy_agent_writers.task_update(name=name)
     assert omitted["status"] == "updated"
     assert (await _snapshot(workspace, name)).scenario_id == first.id
 
     with workspace.as_owner(owner):
-        rebound = await tasks.task_update(name=name, scenario_id=second.id)
+        rebound = await legacy_agent_writers.task_update(name=name, scenario_id=second.id)
     assert rebound["status"] == "updated"
     assert (await _snapshot(workspace, name)).scenario_id == second.id
 
     with workspace.as_owner(owner):
-        cleared = await tasks.task_update(name=name, clear_scenario=True)
+        cleared = await legacy_agent_writers.task_update(name=name, clear_scenario=True)
     assert cleared["status"] == "updated"
     assert (await _snapshot(workspace, name)).scenario_id is None
 
     with workspace.as_owner(owner):
-        refused = await tasks.task_update(name=name, clear_scenario=True, scenario_id=second.id)
+        refused = await legacy_agent_writers.task_update(name=name, clear_scenario=True, scenario_id=second.id)
     assert refused.get("error")
     assert (await _snapshot(workspace, name)).scenario_id is None
 
@@ -389,7 +390,7 @@ async def test_source_replacement_is_exact_including_empty(workspace) -> None:
     brands = ["synthetic-brand"]
     collection = {"limit": 25}
     with workspace.as_owner(owner):
-        result = await tasks.task_update(
+        result = await legacy_agent_writers.task_update(
             name=name,
             source_ids=exact,
             brands=brands,
@@ -407,7 +408,7 @@ async def test_source_replacement_is_exact_including_empty(workspace) -> None:
     assert collection == {"limit": 25}
 
     with workspace.as_owner(owner):
-        await tasks.task_update(name=name, source_ids=[])
+        await legacy_agent_writers.task_update(name=name, source_ids=[])
     assert (await _snapshot(workspace, name)).source_ids == []
 
 
@@ -423,7 +424,7 @@ async def test_unavailable_sources_leave_task_and_links_unchanged(two_workspaces
 
     for source_ids in ([_MISSING_SOURCE_ID], [foreign_source.id]):
         with own.as_owner(owner):
-            result = await tasks.task_update(
+            result = await legacy_agent_writers.task_update(
                 name=name,
                 source_ids=source_ids,
                 cron="0 10 * * *",
@@ -443,7 +444,7 @@ async def test_task_add_refuses_unavailable_sources_without_creating_a_task(two_
     for source_ids in ([_MISSING_SOURCE_ID], [foreign_source.id]):
         name = _name("bad-add")
         with own.as_owner(owner):
-            result = await tasks.task_add(
+            result = await legacy_agent_writers.task_add(
                 name=name,
                 cron="0 9 * * *",
                 job_type="collect",
@@ -463,7 +464,7 @@ async def test_task_add_refuses_foreign_scenario_without_creating_a_task(two_wor
     name = _name("foreign-scenario-add")
 
     with own.as_owner(owner):
-        result = await tasks.task_add(
+        result = await legacy_agent_writers.task_add(
             name=name,
             cron="0 9 * * *",
             job_type="analyze",
@@ -487,7 +488,7 @@ async def test_foreign_scenario_update_rolls_back_other_task_changes(two_workspa
     before = await _snapshot(own, name)
 
     with own.as_owner(owner):
-        result = await tasks.task_update(
+        result = await legacy_agent_writers.task_update(
             name=name,
             scenario_id=foreign_scenario.id,
             cron="0 10 * * *",
@@ -508,7 +509,7 @@ async def test_invalid_scenario_ids_are_refused_before_task_writes(workspace, sc
     create_name = _name("invalid-scenario-create")
 
     with workspace.as_owner(owner):
-        create_result = await tasks.task_add(
+        create_result = await legacy_agent_writers.task_add(
             name=create_name,
             cron="0 9 * * *",
             job_type="analyze",
@@ -520,7 +521,7 @@ async def test_invalid_scenario_ids_are_refused_before_task_writes(workspace, sc
         assert await AgentTask.objects.get(name=create_name) is None
 
     with workspace.as_owner(owner):
-        update_result = await tasks.task_update(
+        update_result = await legacy_agent_writers.task_update(
             name=name,
             scenario_id=scenario_id,
             cron="0 10 * * *",
@@ -555,7 +556,7 @@ async def test_link_write_failure_rolls_back_task_and_links(workspace, monkeypat
     monkeypatch.setattr(AgentTaskManager, "set_sources", fail_after_link_write)
 
     with workspace.as_owner(owner), pytest.raises(RuntimeError, match="injected link-write failure"):
-        await tasks.task_update(
+        await legacy_agent_writers.task_update(
             name=name,
             cron=new_cron,
             source_ids=[third.id],

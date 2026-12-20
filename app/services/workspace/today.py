@@ -553,6 +553,18 @@ class TodayRepository:
                 hidden,
             ):
                 rows.update((r.id, r) for r in await session.scalars(query.where(category).limit(min(limit * 2, 100))))
+            # Keep ordinary tasks closed today discoverable without crowding any open bucket.
+            # A completed recurring series disappears from the agenda, not from unread run history.
+            closed = select(Task).where(
+                Task.tenant_id == workspace_id,
+                task_service.visibility(identity[1], identity[2]),
+                Task.status == "done",
+                Task.completed_at >= start,
+                Task.completed_at < end,
+                ~any_schedule,
+            )
+            closed = task_service.filter_list(closed, identity, "mine").order_by(Task.completed_at.desc(), Task.id)
+            rows.update((r.id, r) for r in await session.scalars(closed.limit(limit)))
             extras = await decorate_tasks(session, list(rows.values()), identity, now=now)
             items = await task_service.project_for_actor(list(rows.values()), session, identity)
         return [
@@ -943,7 +955,7 @@ class TodayProjection:
             joined = ", ".join(parts)
             payload["headline"] = joined[0].upper() + joined[1:] + "."
         else:
-            payload["headline"] = str(brief_data.get("summary") or "Срочных событий за время вашего отсутствия нет.")
+            payload["headline"] = str(brief_data.get("summary") or "По проверенным данным срочных событий не обнаружено.")
         notices = brief_data.get("notices")
         payload["notices"] = (
             [str(row) for row in notices if isinstance(row, str)][:3] if isinstance(notices, list) else []
@@ -1252,7 +1264,13 @@ class TodayProjection:
                     items.append(
                         {
                             "item_key": f"plan:{'task' if getattr(ptask, 'canonical_task', False) else 'planner'}:{self.workspace_id}:{ptask.id}",
-                            **(agenda or {}),
+                            **(
+                                agenda
+                                or {
+                                    "canonical": bool(getattr(ptask, "canonical_task", False)),
+                                    "completed_sort": completed_dt.timestamp() if completed_dt else 0,
+                                }
+                            ),
                             "kind": "planner_task",
                             "id": ptask.id,
                             "title": title,

@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t132_today_reads"
+revision = "0188"
 down_revision = "0187"
 branch_labels = None
 depends_on = None

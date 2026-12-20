@@ -452,7 +452,7 @@ async def test_today_connections_show_real_social_and_mail_status_and_clean_rows
         now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
     ).snapshot(merged_results=[])
     assert cloud_snap["by_key"]["attention"]["items"] == []
-    assert "Все настроенные подключения работают." in _render_dashboard(cloud_snap, perms=perms)
+    assert "Нет известных проблем с подключениями и доставкой." in _render_dashboard(cloud_snap, perms=perms)
 
     # Configured workspace connection with error/reauth IS surfaced with 1-click reconnect platform.
     class BrokenMailRepo(CloudOnlyRepo):
@@ -482,7 +482,7 @@ async def test_today_connections_show_real_social_and_mail_status_and_clean_rows
     assert broken_items[0]["connect_platform"] == "email"
     broken_html = _render_dashboard(broken_snap, perms=perms)
     assert 'data-source-connect="email"' in broken_html
-    assert "Все настроенные подключения работают." not in broken_html
+    assert "Нет известных проблем с подключениями и доставкой." not in broken_html
 
 
 def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():

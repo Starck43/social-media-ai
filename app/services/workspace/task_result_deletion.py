@@ -9,8 +9,8 @@ from app.models import AIAnalytics, BotAction, CollectedItem, Source
 from app.models.notifications.digest_subscription import DigestSubscriptionBatch
 from app.models.planner import TaskRun
 from app.models.planner.execution_plan import TaskPlanBinding
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.ai.analysis_render import render_analysis
+from app.services.collection.source_deletion import legacy_source_storage
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.workspace.task_hub import may_edit_plan
@@ -71,11 +71,15 @@ async def _collect_shared_consumers(
                 )
             )
         )
-        shared_sources.update(
-            await session.scalars(
-                select(agent_task_sources.c.source_id).where(agent_task_sources.c.source_id.in_(source_ids))
+        # A missing table alone never proves that legacy consumers are absent.
+        if await legacy_source_storage(session):
+            from app.models.scheduling.agent_task import agent_task_sources
+
+            shared_sources.update(
+                await session.scalars(
+                    select(agent_task_sources.c.source_id).where(agent_task_sources.c.source_id.in_(source_ids))
+                )
             )
-        )
     else:
         shared_sources = set()
 

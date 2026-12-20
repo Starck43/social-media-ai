@@ -7,7 +7,7 @@ Covers all acceptance criteria in `docs/archive/tasks/p20-t04.md`:
 - Rejection of web research steps before P20-T12 acceptance
 - Hostile source prompt injection neutralization (cannot grant tools, permissions, or writes)
 - Budget and token cap exhaustion
-- Cancellation and P20-T08 Chat «В работе» (`runs`) tab + `progress` / `draft` cards projection
+- Cancellation between steps and read-only projection of historical jobs
 - Idempotent resume (completed steps reused without repeated provider work; interrupted step requires review)
 - Partial source failure reporting and bounded retries
 - Zero external writes or sends (`delivery_state="draft_only"`, Bitrix24 draft requires command ledger approval)
@@ -45,7 +45,6 @@ from app.services.research_delegation import (
 )
 from app.services.task_pipeline import PipelineReviewRequired
 from app.services.web_research.service import WebResearchService
-from app.web.chat_workspace import build_task_cards
 
 __source_only__ = True
 
@@ -813,8 +812,8 @@ async def test_idempotent_resume_reuses_completed_steps_and_review_required_on_i
 
 
 @pytest.mark.asyncio
-async def test_cancellation_partial_failure_and_chat_workspace_projection(monkeypatch):
-    """Verify cancellation between steps, partial source failure, and P20-T08 «В работе» + progress card projection."""
+async def test_cancellation_partial_failure_and_chat_workspace_projection():
+    """Verify cancellation between steps, partial source failure, and read-only job history."""
     origin = _make_origin(source_ids=(101, 102))
     cancelled_flag = False
     latest_ckpt: dict[str, Any] = {}
@@ -850,7 +849,7 @@ async def test_cancellation_partial_failure_and_chat_workspace_projection(monkey
     assert outcome["pipeline"]["delegation"]["steps"]["collect"]["state"] == "completed"
     assert outcome["pipeline"]["delegation"]["steps"]["analyze"]["state"] == "cancelled"
 
-    # Project active running state into P20-T08 Chat «В работе» tab and progress card
+    # A running legacy job does not identify the canonical run or confer cancellation rights.
     running_result = {
         "job_id": 506,
         "job_status": "running",
@@ -890,35 +889,18 @@ async def test_cancellation_partial_failure_and_chat_workspace_projection(monkey
         },
     }
 
-    projected = project_delegated_run_for_workspace(42, "Мониторинг Казани", running_result, can_cancel=True)
+    projected = project_delegated_run_for_workspace(42, "Мониторинг Казани", running_result)
     assert projected is not None
     assert projected["status"] == "running"
     assert projected["completed_steps"] == 1
     assert projected["total_steps"] == 3
-    assert projected["can_cancel"] is True
-    assert projected["cancel_url"] == "/chat/workspace/tasks/42/cancel"
+    assert projected["can_cancel"] is False
+    assert projected["cancel_url"] is None
+    assert projected["task_url"] == "/web/tasks/legacy/agent/42"
     assert [s["step"] for s in projected["steps"]] == list(STEP_ORDER)
     assert projected["steps"][0]["status"] == "partial"
     assert projected["steps"][1]["status"] == "started"
     assert projected["steps"][2]["status"] == "pending"
-
-    definition = {
-        "id": 42,
-        "name": "Мониторинг Казани",
-        "job_type": "analyze",
-        "plan_status": "available",
-        "plan": {"goal": "Найти лиды", "platforms": ["vk"], "source_ids": [101, 102]},
-    }
-    cards = build_task_cards(definition, running_result, can_view_results=True, can_cancel=True)
-    card_by_type = {c["card_type"]: c for c in cards}
-    assert "progress" in card_by_type
-    prog_card = card_by_type["progress"]
-    assert prog_card["can_cancel"] is True
-    assert prog_card["cancel_url"] == "/chat/workspace/tasks/42/cancel"
-    assert len(prog_card["steps"]) == 3
-    assert any(a["kind"] == "cancel" and a["href"] == "/chat/workspace/tasks/42/cancel" for a in prog_card["actions"])
-    assert "draft" in card_by_type
-    assert card_by_type["draft"]["status"] == "draft_only"
 
     v2_projection = project_delegated_run_for_workspace(
         42,
@@ -932,7 +914,6 @@ async def test_cancellation_partial_failure_and_chat_workspace_projection(monkey
                 }
             }
         },
-        can_cancel=True,
     )
     assert v2_projection is not None
     assert v2_projection["total_steps"] == 4
@@ -968,71 +949,10 @@ async def test_cancellation_partial_failure_and_chat_workspace_projection(monkey
                 }
             }
         },
-        can_cancel=False,
     )
     assert v2_completed is not None
     assert v2_completed["completed_steps"] == 2
     assert v2_completed["steps"][1]["status"] == "completed"
-
-    # Verify the emitted cancel_url matches the real registered route on app.main.app (web_router -> chat -> workspace)
-    from fastapi.testclient import TestClient
-    from starlette.requests import Request
-
-    import app.models as models_mod
-    import app.web.chat_workspace as cw_mod
-    from app.main import app as real_app
-    from app.web.middleware import TenantUIMiddleware
-
-    updated_jobs: list[tuple[int, dict[str, Any]]] = []
-    fake_job = NS(
-        id=506,
-        tenant_id=7,
-        agent_task_id=42,
-        status="running",
-        result=running_result,
-    )
-
-    class FakeJobQuery:
-        def order_by(self, *_a):
-            return self
-
-        async def first(self):
-            return fake_job
-
-    class FakeJobManager:
-        def filter(self, **_kw):
-            return FakeJobQuery()
-
-        async def update(self, job_id: int, **kwargs):
-            updated_jobs.append((job_id, kwargs))
-
-    async def fake_selected_task(_req, tid: int):
-        return definition if tid == 42 else None
-
-    async def fake_tenant_ui_call(self, scope, receive, send):
-        if scope["type"] == "http":
-            req = Request(scope)
-            req.state.web_user = NS(id=10)
-            req.state.tenant_id = 7
-            req.state.web_perms = NS(
-                can_open_chat=True,
-                can=lambda res, act="view": (res, act) in {("agenttask", "view"), ("agenttask", "update")},
-            )
-        await self.app(scope, receive, send)
-
-    monkeypatch.setattr(cw_mod, "selected_task", fake_selected_task)
-    monkeypatch.setattr(models_mod, "Job", NS(id=NS(desc=lambda: None), objects=FakeJobManager()))
-    monkeypatch.setattr(TenantUIMiddleware, "__call__", fake_tenant_ui_call)
-
-    client = TestClient(real_app)
-    resp = client.post(prog_card["cancel_url"])
-    assert resp.status_code == 200
-    assert resp.json()["cancelled"] is True
-    assert client.post("/chat/workspace/tasks/42/cancel").status_code == 404
-    assert len(updated_jobs) == 1
-    assert updated_jobs[0][0] == 506
-    assert updated_jobs[0][1]["status"] == "cancelled"
-    assert updated_jobs[0][1]["result"]["pipeline"]["delegation"]["state"] == "cancelled"
 
 
 def test_baseline_vs_delegated_evaluation_keeps_simpler_path_when_no_benefit():

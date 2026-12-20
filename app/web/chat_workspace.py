@@ -1,4 +1,4 @@
-"""Read-only workspace panel for chat; shared readers own plan/result access."""
+"""Read-only chat panel for conversations, recent runs and evidence."""
 
 from __future__ import annotations
 
@@ -11,37 +11,6 @@ from .deps import perms_can
 
 router = APIRouter(prefix="/workspace")
 PAGE_SIZE = 20
-
-
-def workspace_denied(request: Request):
-    """Fail before any model imports or reads when identity/grants are absent."""
-    user = getattr(request.state, "web_user", None)
-    tenant_id = getattr(request.state, "tenant_id", None)
-    perms = getattr(request.state, "web_perms", None)
-    if (
-        user is None
-        or type(getattr(user, "id", None)) is not int
-        or type(tenant_id) is not int
-        or perms is None
-        or not getattr(perms, "can_open_chat", False)
-        or not perms_can(request, "agenttask", "view")
-    ):
-        return JSONResponse({"error": "Задачи недоступны в текущем пространстве"}, status_code=403)
-    return None
-
-
-async def selected_task(request: Request, task_id: int) -> dict | None:
-    """Revalidate selected context on every read/send, using the canonical reader."""
-    from app.core.tenant_context import tenant_scope
-    from app.services.task_results import task_configuration
-
-    with tenant_scope(request.state.tenant_id):
-        definition = await task_configuration(task_id)
-    # The panel deliberately exposes only the social task lane, matching its
-    # picker. Retention/operator tasks keep their existing management gate.
-    if definition is None or definition.get("job_type") not in {"collect", "analyze"}:
-        return None
-    return definition
 
 
 @router.get("/tasks")
@@ -67,75 +36,6 @@ async def workspace_tasks(
         return JSONResponse({"error": "Задачи недоступны"}, status_code=403)
     return JSONResponse(
         {"tasks": tasks, "next_offset": offset + PAGE_SIZE if more and offset + PAGE_SIZE <= 10000 else None},
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-def task_snapshot(definition: dict, result: dict | None, *, can_view_results: bool) -> dict:
-    """Project only panel fields; never forward credentials, raw errors or payloads."""
-    task_id = definition["id"]
-    plan = definition.get("plan") if definition.get("plan_status") == "available" else None
-    safe_plan = None
-    if isinstance(plan, dict):
-        safe_plan = {
-            "goal": (plan.get("goal") or definition["name"])[:1000],
-            "platforms": plan.get("platforms", []),
-            "source_scope": plan.get("source_scope"),
-            "source_count": len(plan.get("source_ids", [])),
-            "window": plan.get("window"),
-            "trigger": plan.get("trigger"),
-            "stages": plan.get("pipeline", {}).get("stages", []),
-            "limit": plan.get("collection", {}).get("limit"),
-        }
-    latest = None
-    if result is not None:
-        latest = {
-            "status": result.get("job_status", "unavailable"),
-            "coverage": result.get("coverage"),
-            "progress": None,
-            "analyses": [],
-        }
-        progress = result.get("progress")
-        if isinstance(progress, dict):
-            latest["progress"] = {key: progress.get(key) for key in ("phase", "total", "completed", "updated_at")}
-        if can_view_results:
-            latest["analyses"] = [
-                {"title": row["title"], "url": f"/analytics/{row['id']}"} for row in result.get("analyses", [])[:3]
-            ]
-    return {
-        "id": task_id,
-        "name": definition["name"][:160],
-        "task_url": agent_task_url(task_id),
-        "plan_status": definition.get("plan_status", "unavailable"),
-        "plan": safe_plan,
-        "latest": latest,
-    }
-
-
-@router.get("/tasks/{task_id:int}")
-async def workspace_task(request: Request, task_id: int):
-    denied = workspace_denied(request)
-    if denied is not None:
-        return denied
-    if task_id <= 0:
-        return JSONResponse({"error": "Задача недоступна"}, status_code=404)
-    try:
-        definition = await selected_task(request, task_id)
-        if definition is None:
-            return JSONResponse({"error": "Задача недоступна"}, status_code=404)
-        from app.core.tenant_context import tenant_scope
-        from app.services.task_results import task_result
-
-        with tenant_scope(request.state.tenant_id):
-            result = await task_result(task_id, limit=3)
-    except PermissionError:
-        return JSONResponse({"error": "Доступ к задаче изменился"}, status_code=403)
-    return JSONResponse(
-        task_snapshot(
-            definition,
-            result,
-            can_view_results=perms_can(request, "source", "view") and perms_can(request, "aianalytics", "view"),
-        ),
         headers={"Cache-Control": "no-store"},
     )
 
@@ -184,6 +84,14 @@ def chat_panel_denied(request: Request):
     return None
 
 
+def retired_task_selection() -> JSONResponse:
+    return JSONResponse(
+        {"error": "Выберите задачу заново в чате.", "code": "task_selection_retired"},
+        status_code=410,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def sanitize_card_payload(value):
     """Strip any raw payloads, credentials, secrets, or internal error dumps recursively."""
     if isinstance(value, dict):
@@ -199,143 +107,6 @@ def sanitize_card_payload(value):
     if isinstance(value, list):
         return [sanitize_card_payload(item) for item in value]
     return value
-
-
-def build_task_cards(
-    definition: dict,
-    result: dict | None,
-    *,
-    can_view_results: bool,
-    can_cancel: bool = False,
-) -> list[dict]:
-    """Build typed inline cards (plan_preview, progress, result, draft) from a canonical task snapshot."""
-    from app.services.research_delegation import project_delegated_run_for_workspace
-
-    snap = task_snapshot(definition, result, can_view_results=can_view_results)
-    task_id = snap["id"]
-    task_url = snap["task_url"]
-    cards: list[dict] = []
-
-    plan = snap.get("plan")
-    cards.append(
-        sanitize_card_payload(
-            {
-                "id": f"plan_preview:task:{task_id}",
-                "card_type": "plan_preview",
-                "title": f"План задачи: {snap['name']}",
-                "status": snap.get("plan_status", "unavailable"),
-                "summary": (plan.get("goal") if isinstance(plan, dict) else None)
-                or "План недоступен или требует доступа к источникам.",
-                "plan": plan,
-                "authoritative_ref": f"agent_task:{task_id}",
-                "authoritative_url": task_url,
-                "actions": [
-                    {"kind": "link", "label": "Открыть страницу задачи", "href": task_url},
-                    {
-                        "kind": "draft",
-                        "label": "Обсудить запуск",
-                        "prompt": (
-                            "Покажи актуальный план выбранной задачи, проверь доступ и ограничения. "
-                            "Подготовь разовый запуск и дождись моего подтверждения."
-                        ),
-                    },
-                ],
-            }
-        )
-    )
-
-    delegated = project_delegated_run_for_workspace(
-        task_id,
-        snap["name"],
-        result if isinstance(result, dict) else None,
-        can_cancel=can_cancel,
-    )
-
-    latest = snap.get("latest")
-    if isinstance(latest, dict):
-        status = latest.get("status", "unavailable")
-        if status in {"pending", "running"} or isinstance(latest.get("progress"), dict) or delegated is not None:
-            progress_actions = [
-                {"kind": "link", "label": "Управление запуском", "href": task_url},
-            ]
-            if isinstance(delegated, dict) and delegated.get("can_cancel") and delegated.get("cancel_url"):
-                progress_actions.append(
-                    {
-                        "kind": "cancel",
-                        "label": "Отменить запуск",
-                        "href": delegated["cancel_url"],
-                    }
-                )
-            cards.append(
-                sanitize_card_payload(
-                    {
-                        "id": f"progress:task:{task_id}",
-                        "card_type": "progress",
-                        "title": f"Выполнение: {snap['name']}",
-                        "status": delegated["status"] if isinstance(delegated, dict) else status,
-                        "progress": latest.get("progress"),
-                        "steps": delegated.get("steps") if isinstance(delegated, dict) else None,
-                        "completed_steps": delegated.get("completed_steps") if isinstance(delegated, dict) else None,
-                        "total_steps": delegated.get("total_steps") if isinstance(delegated, dict) else None,
-                        "can_cancel": bool(delegated.get("can_cancel")) if isinstance(delegated, dict) else False,
-                        "cancel_url": delegated.get("cancel_url") if isinstance(delegated, dict) else None,
-                        "authoritative_ref": f"agent_task:{task_id}",
-                        "authoritative_url": task_url,
-                        "actions": progress_actions,
-                    }
-                )
-            )
-        cards.append(
-            sanitize_card_payload(
-                {
-                    "id": f"result:task:{task_id}",
-                    "card_type": "result",
-                    "title": f"Результат: {snap['name']}",
-                    "status": status,
-                    "coverage": latest.get("coverage"),
-                    "limitations": (
-                        "Охват ограничен параметрами запуска; полнота данных не подтверждена."
-                        if latest.get("coverage") == "partial_or_bounded"
-                        else ""
-                    ),
-                    "evidence": latest.get("analyses", []),
-                    "authoritative_ref": f"agent_task:{task_id}",
-                    "authoritative_url": task_url,
-                    "actions": [
-                        {"kind": "link", "label": "Открыть результаты", "href": task_url},
-                        {
-                            "kind": "draft",
-                            "label": "Разобрать результат",
-                            "prompt": (
-                                "Покажи результаты выбранной задачи со ссылками на материалы, "
-                                "охватом и ограничениями. Предложи следующий шаг."
-                            ),
-                        },
-                    ],
-                }
-            )
-        )
-        if can_view_results and isinstance(result, dict) and isinstance(result.get("draft"), dict):
-            draft_data = result["draft"]
-            cards.append(
-                sanitize_card_payload(
-                    {
-                        "id": f"draft:task:{task_id}",
-                        "card_type": "draft",
-                        "title": f"Черновик отчёта: {snap['name']}",
-                        "status": str(draft_data.get("delivery_state") or "draft_only"),
-                        "summary": str(draft_data.get("summary") or "")[:400],
-                        "limitations": "; ".join(str(n) for n in (draft_data.get("coverage_notes") or [])[:3])[:240],
-                        "requires_human_approval": True,
-                        "authoritative_ref": f"agent_task:{task_id}",
-                        "authoritative_url": task_url,
-                        "actions": [
-                            {"kind": "link", "label": "Открыть черновик", "href": task_url},
-                        ],
-                    }
-                )
-            )
-    return cards
 
 
 def build_context_cards(scoped_context: dict | None) -> list[dict]:
@@ -468,7 +239,7 @@ def build_brief_card(items: list[dict] | None = None) -> dict | None:
 @router.get("/cards")
 async def workspace_cards(
     request: Request,
-    task_id: int | None = Query(None),
+    task_id: int | None = Query(None, include_in_schema=False),
     context_type: str | None = Query(None),
     context_id: str | None = Query(None),
     boundary: str | None = Query(None),
@@ -477,36 +248,10 @@ async def workspace_cards(
     denied = chat_panel_denied(request)
     if denied is not None:
         return denied
+    if task_id is not None:
+        return retired_task_selection()
 
     cards: list[dict] = []
-    if task_id is not None:
-        task_gate = workspace_denied(request)
-        if task_gate is not None:
-            return task_gate
-        if task_id <= 0:
-            return JSONResponse({"error": "Задача недоступна", "cards": []}, status_code=404)
-        try:
-            definition = await selected_task(request, task_id)
-            if definition is None:
-                return JSONResponse({"error": "Задача недоступна", "cards": []}, status_code=404)
-            from app.core.tenant_context import tenant_scope
-            from app.services.task_results import task_result
-
-            with tenant_scope(request.state.tenant_id):
-                result = await task_result(task_id, limit=3)
-        except PermissionError:
-            return JSONResponse({"error": "Доступ к задаче изменился", "cards": []}, status_code=403)
-        can_view_results = perms_can(request, "source", "view") and perms_can(request, "aianalytics", "view")
-        can_cancel = perms_can(request, "agenttask", "update")
-        cards.extend(
-            build_task_cards(
-                definition,
-                result,
-                can_view_results=can_view_results,
-                can_cancel=can_cancel,
-            )
-        )
-
     if context_type == "command":
         from app.core.permissions import set_current_user
         from app.core.tenant_context import tenant_scope
@@ -570,7 +315,7 @@ async def workspace_cards(
 @router.get("/panel")
 async def workspace_panel(
     request: Request,
-    task_id: int | None = Query(None),
+    task_id: int | None = Query(None, include_in_schema=False),
     context_type: str | None = Query(None),
     context_id: str | None = Query(None),
     boundary: str | None = Query(None),
@@ -579,6 +324,8 @@ async def workspace_panel(
     denied = chat_panel_denied(request)
     if denied is not None:
         return denied
+    if task_id is not None:
+        return retired_task_selection()
 
     tenant_id = request.state.tenant_id
     user = request.state.web_user
@@ -697,11 +444,7 @@ async def workspace_panel(
             except Exception:
                 pass
 
-    context_key = None
-    if task_id:
-        context_key = f"agent_task:{task_id}"
-    elif resolved_context:
-        context_key = str(resolved_context.get("ref") or "")
+    context_key = str(resolved_context.get("ref") or "") if resolved_context else None
 
     materials: list[dict] = []
     if resolved_context:
@@ -739,64 +482,6 @@ async def workspace_panel(
             "runs": runs,
             "materials": materials,
             "can_view_results": can_view_results,
-        },
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-@router.post("/tasks/{task_id}/cancel")
-async def workspace_cancel_task_run(request: Request, task_id: int):
-    """Cancel an active task or delegated research run in the existing Job run history."""
-    denied = workspace_denied(request)
-    if denied is not None:
-        return denied
-    if not perms_can(request, "agenttask", "update"):
-        return JSONResponse({"error": "Недостаточно прав для отмены запуска"}, status_code=403)
-    if task_id <= 0:
-        return JSONResponse({"error": "Задача недоступна"}, status_code=404)
-
-    try:
-        definition = await selected_task(request, task_id)
-    except PermissionError:
-        return JSONResponse({"error": "Доступ к задаче изменился"}, status_code=403)
-    if definition is None:
-        return JSONResponse({"error": "Задача недоступна"}, status_code=404)
-
-    from app.core.tenant_context import tenant_scope
-    from app.models import Job
-
-    with tenant_scope(request.state.tenant_id):
-        job = (
-            await Job.objects.filter(
-                tenant_id=request.state.tenant_id,
-                agent_task_id=task_id,
-            )
-            .order_by(Job.id.desc())
-            .first()
-        )
-        if job is None or getattr(job, "status", None) not in {"pending", "running"}:
-            return JSONResponse(
-                {
-                    "task_id": task_id,
-                    "cancelled": False,
-                    "status": getattr(job, "status", "unavailable") if job is not None else "unavailable",
-                },
-                status_code=409,
-                headers={"Cache-Control": "no-store"},
-            )
-        new_result = dict(job.result) if isinstance(getattr(job, "result", None), dict) else {}
-        if isinstance(new_result.get("pipeline"), dict) and isinstance(new_result["pipeline"].get("delegation"), dict):
-            new_result["pipeline"] = dict(new_result["pipeline"])
-            new_result["pipeline"]["delegation"] = dict(new_result["pipeline"]["delegation"])
-            new_result["pipeline"]["delegation"]["state"] = "cancelled"
-        await Job.objects.update(job.id, status="cancelled", result=new_result)
-
-    return JSONResponse(
-        {
-            "task_id": task_id,
-            "job_id": job.id,
-            "cancelled": True,
-            "status": "cancelled",
         },
         headers={"Cache-Control": "no-store"},
     )

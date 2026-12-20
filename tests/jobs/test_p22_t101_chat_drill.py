@@ -5,7 +5,7 @@ import pytest
 from app.core.config import settings
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.tasks import PlannerUnavailable
-from app.services.task_chat import task_chat_service
+from app.services.task_chat import TaskChatDenied, task_chat_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.workspace.task_hub import task_cards_by_ids
 from app.web.chat import _conversation_task_id
@@ -26,8 +26,9 @@ async def test_chat_and_run_identity_survive_schedule_removal(workspace):
         assert {row["task_id"] for row in before} == {task.id, other.id}
         assert not any(row["saved"] for row in before)
         assert _conversation_task_id(f"task:{task.id}") == task.id
-        assert _conversation_task_id(str(task.id)) is None
-        assert _conversation_task_id(f"agent_task:{task.id}") is None
+        for stale in (str(task.id), f"agent_task:{task.id}"):
+            with pytest.raises(TaskChatDenied):
+                _conversation_task_id(stale)
 
     async with without_schedules(seal=True):
         with workspace.scope():

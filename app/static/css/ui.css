@@ -643,8 +643,14 @@ input:disabled + .sc-choice-circle { opacity: .6; }
     font-size: .75rem;
     font-weight: 500;
     line-height: 1.35;
-    white-space: nowrap;
+    box-sizing: border-box;
+    min-width: 0;
     max-width: 100%;
+}
+.ui-status-chip > span {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .ui-status-chip svg {
     width: .8rem;

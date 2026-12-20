@@ -169,4 +169,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 125. [P22-T125](../audit/p22/p22-t125.md) — DONE 2026-12-20. Canonical task numbers and private draft setup link. Accepted `8df0497e`, integrated `697b5586`.
 126. [P22-T126 — Empty-section service panel audit fixes](../audit/p22/p22-t126.md). **DONE** (2026-12-20; accepted `7c140692`, integrated `8451bf58`, [#722](https://github.com/Starck43/social-media-ai/pull/722)).
 127. [P22-T127 — Readable saved answers and task-scoped downloads](../tasks/p22-t127.md).
-128. [P22-T128 — Save the chat model without reloading the conversation](../tasks/p22-t128.md).
+128. [P22-T128 — Save the chat model without reloading the conversation](../audit/p22/p22-t128.md). **DONE** (2026-12-20; accepted `01f41e86`, integrated `ff5275b5`, [#724](https://github.com/Starck43/social-media-ai/pull/724)).

@@ -943,6 +943,15 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         scenario, or a source-based task (collect/analyze) with no active source
         to operate on, is skipped, so the queue is not formed for it.
         """
+        from app.core.config import settings
+
+        if settings.DB_SCHEMA == "t12_drill":
+            from app.core.database import async_session_maker
+            from app.tasks.maintenance import check_guards
+
+            async with async_session_maker() as db:
+                if not await check_guards(db):
+                    return []
         now = now or datetime.now(timezone.utc)
         due = await self.filter(is_active=True, next_run_at__lte=now).prefetch_related("sources", "agent_scenario")
         if not due:

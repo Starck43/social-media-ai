@@ -8,6 +8,8 @@ import pytest
 from app.admin.views import AgentTaskAdmin
 from app.models import AgentScenario, Source
 
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+
 
 class _TenantRow:
     id = 1
@@ -89,7 +91,7 @@ async def test_a_non_numeric_workspace_does_not_crash(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_an_active_collect_task_saves_through_the_real_form(monkeypatch):
+async def test_an_active_collect_task_saves_through_the_real_form(workspace):
     """The full save path against the database, which is where the error showed.
 
     The unit tests above pin the value handed to the filter; this one goes
@@ -102,7 +104,9 @@ async def test_an_active_collect_task_saves_through_the_real_form(monkeypatch):
 
     with tenant_scope(bypass=True):
         tenant = await Tenant.objects.create(
-            name=f"admin-form-{secrets.token_hex(4)}", slug=f"af-{secrets.token_hex(4)}"
+            name=f"admin-form-{secrets.token_hex(4)}",
+            slug=f"af-{secrets.token_hex(4)}",
+            plan_holder_user_id=workspace.user.id,
         )
         platform = await Platform.objects.filter(is_active=True).first()
         source = await Source.objects.create(

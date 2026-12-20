@@ -264,8 +264,8 @@ function chatApp() {
             },
             async selectWorkspaceTask(id) {
                 if (this.pending || this.awaitingConfirmation) return;
-                this.clearWorkspaceTask();
                 if (this.isEmbedded || typeof id !== 'string' || !/^task:[1-9][0-9]*$/.test(id)) return;
+                this.clearWorkspaceTask();
                 await this.selectConversation(id);
             },
             clearWorkspaceTask() {

@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
-from jinja2 import ChoiceLoader, DictLoader, Environment
+from jinja2 import ChoiceLoader, DictLoader
 
 from app.web.deps import templates
 from app.web.nav import NAV_ITEMS
 
 
 def test_chat_entry_explains_task_inputs_and_surfaces_ready_sections():
-    env = Environment(
+    env = templates.env.overlay(
         loader=ChoiceLoader(
             [
                 DictLoader(
@@ -26,6 +27,7 @@ def test_chat_entry_explains_task_inputs_and_surfaces_ready_sections():
     )
     permitted = tuple(item for item in NAV_ITEMS if item.key in {"sources", "scenarios", "tasks", "digests"})
     html = env.get_template("web/chat.html").render(
+        request=SimpleNamespace(query_params={}),
         messages=[],
         csrf="fixture",
         is_owner=True,
@@ -58,7 +60,7 @@ def test_chat_entry_explains_task_inputs_and_surfaces_ready_sections():
 
 
 def test_chat_workspace_surfaces_only_permission_filtered_sections():
-    env = Environment(
+    env = templates.env.overlay(
         loader=ChoiceLoader(
             [
                 DictLoader(
@@ -75,6 +77,7 @@ def test_chat_workspace_surfaces_only_permission_filtered_sections():
     # workspace membership. A denied section therefore cannot be surfaced here.
     allowed = tuple(item for item in NAV_ITEMS if item.key in {"sources", "tasks"})
     html = env.get_template("web/chat.html").render(
+        request=SimpleNamespace(query_params={}),
         messages=[],
         csrf="fixture",
         is_owner=False,

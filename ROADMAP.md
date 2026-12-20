@@ -39,6 +39,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 ### Priority P2
 
 - [P22-T133](docs/tasks/p22-t133.md) First-step view for a verified empty Today workspace — **IN_PROGRESS** · Astra · `Sentinel_8bec39eb0aa48191bc5d879681df4398` · `P2` · `C3`
+- [P22-T134](docs/tasks/p22-t134.md) Compact per-result copy and export actions — **IN_PROGRESS** · Astra · `Sentinel_391f6eaff6f8819183cb8394887bdf58` · `P2` · `C3`
 
 - [P22-T131](docs/tasks/p22-t131.md) Reuse confirmed monitoring result action forms without changing behavior — **IN_PROGRESS** · Astra · [prior scope split](https://github.com/Starck43/social-media-ai/pull/723#issuecomment-7877450907) · `P2` · `C2`
 

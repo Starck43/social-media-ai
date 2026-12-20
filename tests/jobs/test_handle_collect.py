@@ -11,8 +11,9 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Job, Source, Tenant
+from app.models import AgentTask, Job, Source
 from app.types import SourceType
+from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_web_form import _activate_selected_sources, _replace_task_sources
 from tests.shared.platform_catalog import shared_platform
 
@@ -24,24 +25,20 @@ async def platform():
 
 
 @pytest.fixture
-async def sources(platform):
+async def sources(platform, personal_world):  # noqa: F811
     # Capability receipts outlive jobs. Own their workspace for the whole test.
-    tenant = await Tenant.objects.create(name="Collect fixture", slug=f"collect-{uuid.uuid4().hex}", plan="business")
-    try:
-        with tenant_scope(tenant.id):
-            items = []
-            for name in ("alpha", "beta", "skipme"):
-                source = await Source.objects.create(
-                    platform_id=platform.id,
-                    name=name,
-                    source_type=SourceType.CHANNEL.name,
-                    external_id=name,
-                    is_active=True,
-                )
-                items.append(source)
-            yield items
-    finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+    with tenant_scope(personal_world.tenants[0].id):
+        items = []
+        for name in ("alpha", "beta", "skipme"):
+            source = await Source.objects.create(
+                platform_id=platform.id,
+                name=name,
+                source_type=SourceType.CHANNEL.name,
+                external_id=name,
+                is_active=True,
+            )
+            items.append(source)
+        yield items
 
 
 async def _run_collect(task):

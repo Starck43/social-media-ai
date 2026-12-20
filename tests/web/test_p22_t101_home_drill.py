@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from bs4 import BeautifulSoup
@@ -14,7 +14,8 @@ from app.core.database import async_engine, async_session_maker
 from app.core.hashing import get_password_hash
 from app.main import create_application
 from app.models import User
-from app.models.planner import TaskTrigger
+from app.models.planner import Task, TaskTrigger
+from app.web.dashboard import _offers, _recent_tasks
 from tests.shared.maintenance_storage import without_schedules
 from tests.web.test_p22_t132_feed_db import _record, _task
 
@@ -29,13 +30,14 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
     actor = workspace.user
     task = await _task(workspace, 0, "Synthetic daily schedule")
     await _record(task, actor, completions=[], scheduled=True)
+    now = datetime.now(timezone.utc)
     password = "disposable-t101-home-check"
     async with async_session_maker() as db, db.begin():
         await db.execute(update(User).where(User.id == actor.id).values(hashed_password=get_password_hash(password)))
         await db.execute(
             update(TaskTrigger)
             .where(TaskTrigger.tenant_id == tenant.id, TaskTrigger.task_id == task.id)
-            .values(enabled=True, next_due_at=datetime.now(timezone.utc))
+            .values(enabled=True, next_due_at=now)
         )
     with monkeypatch.context() as patch:
         patch.setattr(settings, "ENVIRONMENT", "development")
@@ -54,6 +56,8 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
         assert selected.status_code in {302, 303}
 
         async def probe():
+            with workspace.scope():
+                assert await _recent_tasks(tenant.id) == [{"id": task.id, "next_run_at": now}]
             legacy = []
 
             def trace(conn, cursor, statement, parameters, context, many):
@@ -85,3 +89,46 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
             during = await probe()
         after = await probe()
         assert [before, during, after] == [(200, 200, 200, 1, True, 0)] * 3
+
+
+async def test_upcoming_schedules_filter_before_the_limit(workspace):
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("requires private socket-only T85 cluster")
+    tenant, other = workspace.tenants
+    now = datetime.now(timezone.utc)
+    tasks = [await _task(workspace, 0, f"Synthetic schedule {i}") for i in range(9)]
+    for task in tasks:
+        await _record(task, workspace.user, completions=[], scheduled=True)
+    async with async_session_maker() as db, db.begin():
+        for i, task in enumerate(tasks[1:], 1):
+            await db.execute(
+                update(TaskTrigger)
+                .where(TaskTrigger.tenant_id == tenant.id, TaskTrigger.task_id == task.id)
+                .values(enabled=True, next_due_at=now + timedelta(minutes=i))
+            )
+        for task, updates in zip(
+            tasks[1:5],
+            [
+                {"paused_at": now, "paused_by_user_id": workspace.user.id},
+                {"status": "done", "completed_at": now},
+                {"visibility": "private", "owner_user_id": workspace.other_user.id, "assignee_id": None},
+                {"due_at": now},
+            ],
+        ):
+            await db.execute(update(Task).where(Task.tenant_id == tenant.id, Task.id == task.id).values(**updates))
+    with workspace.scope():
+        assert [item["id"] for item in await _recent_tasks(tenant.id)] == [t.id for t in tasks[5:8]]
+        assert await _recent_tasks(other.id) == []
+    with workspace.scope(1):
+        assert await _recent_tasks(tenant.id) == []
+        assert await _recent_tasks(other.id) == []
+    with workspace.scope(grants=set()):
+        assert await _recent_tasks(tenant.id) == []
+
+
+async def test_dashboard_schedule_gate_uses_canonical_permission():
+    from types import SimpleNamespace
+
+    for resource, expected in (("agenttask", False), ("plannertask", True)):
+        perms = SimpleNamespace(can=lambda model, action: model == resource and action == "view")
+        assert _offers(perms)["tasks"] is expected

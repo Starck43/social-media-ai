@@ -82,6 +82,7 @@
 
         let activeLauncher = toggleBtn;
         let dockPending = false;
+        const todayDock = dock.getAttribute('data-dock-default-section') === 'dashboard';
         const chipEl = dock.querySelector('[data-dock-context-chip]');
         const chipTypeEl = dock.querySelector('[data-dock-chip-type]');
         const chipTitleEl = dock.querySelector('[data-dock-chip-title]');
@@ -259,7 +260,7 @@
             const liveDraft = readLiveDraftProvider();
             const source = trigger?.hasAttribute('data-context-id')
                 ? trigger
-                : document.querySelector('[data-object-context], [data-evidence-trigger][data-evidence-context-id]');
+                : (todayDock ? null : document.querySelector('[data-object-context], [data-evidence-trigger][data-evidence-context-id]'));
             const defaultSuggestions = (liveDraft && Array.isArray(liveDraft.suggestions) && liveDraft.suggestions.length)
                 ? liveDraft.suggestions
                 : ((pageData && Array.isArray(pageData.suggestions) && pageData.suggestions.length)
@@ -406,7 +407,15 @@
             if (suggestionBtn && dock.contains(suggestionBtn)) {
                 event.preventDefault();
                 const prompt = suggestionBtn.getAttribute('data-prompt') || suggestionBtn.textContent || '';
-                if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+                if (todayDock) {
+                    // On Today a quick question is a draft, not an instruction to run anything.
+                    if (!inputEl || dockPending || (boundaryInput?.value || 'cloud') !== 'cloud') return;
+                    if (!inputEl.value.split('\n').includes(prompt)) {
+                        inputEl.value += (inputEl.value && !inputEl.value.endsWith('\n') ? '\n' : '') + prompt;
+                        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    inputEl.focus();
+                } else if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
                     submitDockAjax(prompt);
                 } else if (inputEl) {
                     inputEl.value = prompt;

@@ -9,6 +9,7 @@ from .task import PlannerTask
 from .task_decision import TaskDecision, TaskDecisionLink
 from .task_effect_receipt import TaskEffectReceipt
 from .task_run import TaskRun, TaskTrigger
+from .today_result_read import today_result_reads, today_task_dispositions
 
 __all__ = [
     "PlannerTask",
@@ -26,6 +27,8 @@ __all__ = [
     "TaskEffectReceipt",
     "TaskRun",
     "TaskTrigger",
+    "today_result_reads",
+    "today_task_dispositions",
     "PlannerEventRun",
     "PlannerEventSettings",
     "PlannerEventClaim",

@@ -265,3 +265,40 @@ async def test_invalid_archived_receipt_does_not_restore_the_old_reader(history,
         alias.details = {**alias.details, "retained_result": receipt}
     assert (await tasks.task_get(old.id)).get("code") == "task_not_found"
     assert (await tasks.task_result(old.id)).get("code") == "task_not_found"
+
+
+async def test_pruned_receipt_cannot_substitute_an_unrelated_live_job(history):
+    old, _, (_, _, foreign) = history
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, old.id)
+        row.launch_job_id = foreign.id
+    assert (await tasks.task_result(old.id, job_id=foreign.id)).get("code") == "task_not_found"
+
+
+async def test_legacy_definition_rechecks_plan_and_role_before_projecting(history, workspace):
+    old, _, _ = history
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, old.id)
+        row.payload = {
+            "task_plan": {
+                "version": 1,
+                "goal": "Find recent public updates",
+                "platforms": ["vk"],
+                "source_scope": "selected",
+                "source_ids": [7],
+                "collection": {"limit": 20, "queries": ["public update"]},
+                "window": {"type": "rolling", "days": 14},
+                "trigger": {"type": "once"},
+            },
+            "diagnostic": "PRIVATE",
+        }
+    definition = await tasks.task_get(old.id)
+    assert definition["plan_status"] == "scope_changed" and definition["plan"] is None
+    assert "PRIVATE" not in str(definition)
+    with workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW)})):
+        assert (await tasks.task_get(old.id))["code"] == "task_not_found"
+    with workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW), ("plannertask", ActionType.VIEW)})):
+        limited = await tasks.task_result(old.id)
+        assert limited["task"]["plan_status"] == "source_access_required"
+        assert limited["counts"] == {"items": 5} and limited["analyses"] == []
+        assert "PRIVATE" not in str(limited)

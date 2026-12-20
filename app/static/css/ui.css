@@ -213,6 +213,7 @@ html.dark .ui-tone { background:transparent; }
 }
 
 .ui-inline-form-row {
+    --ui-inline-control-min-height: 44px;
     display: flex;
     flex-wrap: wrap;
     align-items: stretch;
@@ -221,6 +222,17 @@ html.dark .ui-tone { background:transparent; }
 .ui-inline-form-row > * {
     min-width: 0;
 }
+/* Only these inline actions override the shell's generic button/select floor. */
+.ui-shell .ui-inline-form-row > :is(.ui-button, .ui-control:not(textarea)),
+.ui-shell .ui-inline-form-row > label > :is(select.ui-control, input.ui-control) {
+    min-height: var(--ui-inline-control-min-height);
+}
+@media (min-width: 768px) {
+    .ui-inline-form-row {
+        --ui-inline-control-min-height: 38px;
+    }
+}
+
 .ui-inline-form-row .shell-popover[data-popover-select],
 .ui-inline-form-row .shell-popover[data-popover-select] [data-popover-trigger] {
     height: 100%;

@@ -68,3 +68,25 @@ async def test_jobs_alone_cannot_authorize_source_removal(drill, workspace, vk_s
                 with pytest.raises(SourceDeleteScopeError):
                     await delete_source(db, source_id=vk_sources[0], tenant_id=tenant)
                 assert await db.get(Source, vk_sources[0]) is not None
+
+
+async def test_pending_collection_holds_source(drill, workspace, vk_sources):
+    from app.models.scheduling.job import Job
+    from tests.jobs.test_p22_t12_system_schedules import NOW
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True):
+            async with async_session_maker() as db:
+                db.add(
+                    Job(
+                        tenant_id=tenant,
+                        job_type="collect",
+                        status="pending",
+                        run_at=NOW,
+                        payload={"task_plan": {"source_scope": "selected"}, "source_ids": [vk_sources[0]]},
+                    )
+                )
+                await db.flush()
+                result = await delete_source(db, source_id=vk_sources[0], tenant_id=tenant)
+                assert result.hold == "source_in_job"

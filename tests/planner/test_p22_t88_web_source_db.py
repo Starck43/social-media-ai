@@ -10,12 +10,14 @@ import pytest
 from bs4 import BeautifulSoup
 from docx import Document
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from app.agent.toolset import work_tasks as tool
 from app.core.database import async_session_maker
 from app.core.pii import decrypt_pii
 from app.jobs.dispatcher import _execute_claimed
 from app.main import create_application
+from app.models import WorkspaceRole
 from app.models.managers.job_manager import JobManager
 from app.models.managers.tenant_manager import TenantUserManager
 from app.models.planner import TaskRun
@@ -157,10 +159,26 @@ async def _assert_export_follows_membership(app, workspace, task_id, run_id, bri
     transport = ASGITransport(app=app)
 
     async with AsyncClient(transport=transport, base_url="http://testserver") as member:
-        # A regular viewer with a persisted active membership initially sees this workspace-visible task.
         member.cookies.set("session", session_cookie(workspace.other_user, tenant_id), domain="testserver.local")
+        # The task subpage requires scheduling.task.view; the viewer preset lacks it.
+        viewer = await member.get(route)
+        assert viewer.status_code == 403
+        assert brief["summary"] not in viewer.text
+
+        manager = TenantUserManager()
+        members = await manager.web_memberships(workspace.other_user.id)
+        binding = next(m for m in members if m.tenant_id == tenant_id)
+        async with async_session_maker() as session:
+            manager_role_id = await session.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "manager"))
+        assert manager_role_id is not None
+        # The ordinary owner action selects the smallest existing role with
+        # scheduling.task.view, source view and analysis result view.
+        with workspace.scope():
+            assert await manager.change_member_role(
+                tenant_id=tenant_id, membership_id=binding.id, role_id=manager_role_id
+            )
         page = await member.get(route)
-        assert page.status_code == 200
+        assert page.status_code == 200, page.text
         link = BeautifulSoup(page.text, "html.parser").select_one('a[download][href$="/docx"]')
         assert link is not None
         href = link["href"]
@@ -172,9 +190,6 @@ async def _assert_export_follows_membership(app, workspace, task_id, run_id, bri
         text = "\n".join(p.text for p in Document(BytesIO(downloaded.content)).paragraphs)
         assert brief["summary"] in text and source_url in text
 
-        manager = TenantUserManager()
-        members = await manager.web_memberships(workspace.other_user.id)
-        binding = next(m for m in members if m.tenant_id == tenant_id)
         with workspace.scope():
             assert await manager.disable_web_member(tenant_id=tenant_id, membership_id=binding.id)
         assert not any(m.tenant_id == tenant_id for m in await manager.web_memberships(workspace.other_user.id))

@@ -177,3 +177,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 133. [P22-T133 — First-step view for a verified empty Today workspace](../tasks/p22-t133.md).
 134. [P22-T134 — Compact actions for a saved result](../audit/p22/p22-t134.md). **DONE** (2026-12-21; accepted `e50e9d09`, integrated `1ebf7647`, [#736](https://github.com/Starck43/social-media-ai/pull/736)).
 135. [P22-T135 — Task scenario and contextual operations panel](../tasks/p22-t135.md).
+136. [P22-T136 — Shared style regressions after #737](../tasks/p22-t136.md).

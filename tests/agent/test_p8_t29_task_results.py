@@ -7,7 +7,7 @@ import pytest
 
 from app.core.permissions import PermissionDeniedError, permission_scope
 from app.core.tenant_context import tenant_scope
-from app.services.task_results import task_result
+from app.services.task_results import _result_for_schedule, task_result
 from app.types import ActionType
 
 __source_only__ = True
@@ -97,10 +97,10 @@ async def test_task_result_permission_denial_happens_before_any_query(monkeypatc
 
 
 async def test_task_view_without_analytics_rights_gets_status_and_counts_only(monkeypatch):
-    _models(monkeypatch)
+    task_get = _models(monkeypatch)
     user = SimpleNamespace(id=7, is_active=True)
     with tenant_scope(2), permission_scope(user, member_grants=frozenset({("agenttask", ActionType.VIEW)})):
-        result = await task_result(4)
+        result = await _result_for_schedule(await task_get(id=4))
     assert result["job_status"] == "done"
     assert result["counts"] == {"items": 2, "analyzed": 1}
     assert result["progress"] == {"phase": "collection", "total": 2, "completed": 1, "updated_at": None}
@@ -109,11 +109,11 @@ async def test_task_view_without_analytics_rights_gets_status_and_counts_only(mo
 
 
 async def test_permitted_results_include_summary_links_but_no_raw_diagnostics(monkeypatch):
-    _models(monkeypatch)
+    task_get = _models(monkeypatch)
     user = SimpleNamespace(id=7, is_active=True)
     grants = frozenset((name, ActionType.VIEW) for name in ("agenttask", "source", "aianalytics"))
     with tenant_scope(2), permission_scope(user, member_grants=grants):
-        result = await task_result(4, limit=1)
+        result = await _result_for_schedule(await task_get(id=4), limit=1)
     assert result["analyses"] == [
         {"id": 10, "title": "Research", "summary": "A matching request", "url": "/analytics/10"}
     ]

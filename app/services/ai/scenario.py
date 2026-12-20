@@ -248,6 +248,53 @@ class ScenarioPromptBuilder:
         return "; ".join(instructions) if instructions else "General analysis"
 
 
+async def _legacy_scenario_storage(session) -> bool:
+    """Only the private contraction drill may omit schedule references."""
+    from app.core.config import settings
+
+    if settings.DB_SCHEMA != "t12_drill":
+        return True
+    from sqlalchemy import text
+
+    from app.tasks.maintenance import check_guards
+
+    if await check_guards(session):
+        return True
+    # A parked FK still applies ON DELETE SET NULL. Hold its validated seal
+    # through commit so a scenario deletion cannot silently detach a schedule.
+    if await session.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")):
+        await session.execute(text("LOCK TABLE t101_hold.agent_tasks IN ACCESS SHARE MODE"))
+        if not await session.scalar(text("""
+            SELECT EXISTS (SELECT FROM pg_constraint
+              WHERE conrelid = 't101_hold.agent_tasks'::regclass AND conname = 't101_no_scenario'
+                AND contype = 'c' AND convalidated AND pg_get_expr(conbin, conrelid) = '(agent_scenario_id IS NULL)')
+        """)):
+            raise RuntimeError("scenario guard missing")
+    elif await session.scalar(text("""
+        SELECT EXISTS (SELECT FROM pg_constraint
+          WHERE confrelid = 't12_drill.agent_scenarios'::regclass AND conname = 'fk_agent_tasks_agent_scenario')
+    """)):
+        # A renamed parking schema is not evidence of physical removal.
+        raise RuntimeError("scenario guard missing")
+    return False
+
+
+async def active_scenario_schedules(tenant_id: int, scenario_id: int | None):
+    """Historical usage for callers with the separate schedule view grant."""
+    from app.core.database import async_session_maker
+    from app.models import AgentTask
+
+    async with async_session_maker() as session:
+        if not await _legacy_scenario_storage(session):
+            return []
+        qs = AgentTask.objects.filter(session=session, tenant_id=tenant_id, is_active=True)
+        if scenario_id is not None:
+            qs = qs.filter(agent_scenario_id=scenario_id)
+        else:
+            qs = qs.filter(agent_scenario_id__isnull=False)
+        return await qs.order_by(AgentTask.name, AgentTask.id)
+
+
 class ScenarioService:
     """Service for managing bot scenarios, and their application to sources."""
 
@@ -518,15 +565,14 @@ class ScenarioService:
                             trigger.revision = new_revision
                     paused_canonical += 1
 
-            legacy_tasks = list(
-                (
-                    await session.scalars(
-                        select(AgentTask)
-                        .where(AgentTask.tenant_id == sc_tenant_id, AgentTask.agent_scenario_id == scenario.id)
-                        .with_for_update()
-                    )
-                ).all()
-            )
+            legacy_tasks = []
+            if await _legacy_scenario_storage(session):
+                query = (
+                    select(AgentTask)
+                    .where(AgentTask.tenant_id == sc_tenant_id, AgentTask.agent_scenario_id == scenario.id)
+                    .with_for_update()
+                )
+                legacy_tasks = (await session.scalars(query)).all()
             paused_legacy = 0
             for legacy in legacy_tasks:
                 legacy.agent_scenario_id = None

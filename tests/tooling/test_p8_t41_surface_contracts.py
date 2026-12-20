@@ -49,9 +49,9 @@ class SurfaceSeamTests(unittest.TestCase):
                 {"resolve_task_plan_create", "project_task_plan_create"},
             ),
             (
-                "app/admin/view_modules/operations.py",
+                "tests/shared/legacy_admin_form.py",
                 "on_model_change",
-                "AgentTaskAdmin",
+                "HistoricalTaskForm",
                 {"resolve_task_plan_create", "project_task_plan_create"},
             ),
         )

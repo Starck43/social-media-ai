@@ -471,7 +471,7 @@ async def test_handle_digest_wires_sources_and_scenario(monkeypatch):
     from app.jobs.handlers import handle_digest
     from app.models import AgentScenario, AgentTask, Platform, Source
     from app.types import SourceType
-    from app.web.tasks import _replace_task_sources
+    from tests.shared.legacy_web_form import _replace_task_sources
 
     platform = await shared_platform("vk")
     source = await Source.objects.create(

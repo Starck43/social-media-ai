@@ -14,6 +14,7 @@ from app.services.task_creation import prepare_task_plan_create
 from app.services.task_plans import parse_task_plan, prepare_task_plan_update, task_plan_block
 from cli import main as cli_main
 from cli.commands import tasks as task_commands
+from tests.shared import legacy_cli_writers
 
 __source_only__ = True
 
@@ -65,9 +66,10 @@ def test_cli_add_transports_full_v2_plan_to_creation_and_preserves_projection(mo
         captured.update(values)
         return SimpleNamespace(id=10, tenant_id=21, name=values["name"], job_type=values["job_type"], is_active=False)
 
-    monkeypatch.setattr(task_commands, "_add_task", capture_add)
+    monkeypatch.setattr(legacy_cli_writers, "_run_task_platform", asyncio.run)
+    monkeypatch.setattr(legacy_cli_writers, "_add_task", capture_add)
     result = CliRunner().invoke(
-        cli_main.app,
+        legacy_cli_writers.historical_add_cli(),
         [
             "task",
             "add",

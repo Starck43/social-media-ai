@@ -8,13 +8,13 @@ from pydantic import ValidationError
 __source_only__ = True
 
 
-def test_launch_argument_schema_is_the_agent_tool_schema() -> None:
+def test_legacy_launch_schema_is_not_an_agent_write_command() -> None:
     from app.agent.tools import get_tool
-    from app.agent.toolset import tasks as _task_tools  # register the tool below
     from app.services.task_contracts import TaskLaunchArguments
 
-    assert _task_tools.task_execute_once is get_tool("task_execute_once").handler
-    assert get_tool("task_execute_once").parameters == TaskLaunchArguments.model_json_schema()
+    assert get_tool("task_execute_once") is None
+    job_type = TaskLaunchArguments.model_json_schema()["properties"]["job_type"]
+    assert job_type["enum"] == ["collect", "analyze"] and job_type["default"] == "analyze"
     assert set(TaskLaunchArguments.model_json_schema()["properties"]) == {"request_id", "plan", "job_type"}
     assert TaskLaunchArguments.model_json_schema()["required"] == ["request_id", "plan"]
 

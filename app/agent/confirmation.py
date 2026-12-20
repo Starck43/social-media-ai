@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 from uuid import uuid4
 
-from app.agent.identity import RuntimeIdentity, session_matches_conversation
+from app.agent.identity import RuntimeIdentity, session_matches_conversation, task_conversation_owner
 from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id
 
@@ -54,6 +54,37 @@ def _arguments(args: Any) -> bool:
     return isinstance(args, dict) and all(isinstance(key, str) for key in args) and _canonical(args) is not None
 
 
+# Retired names remain only for refusing stale requests.
+LEGACY_SCHEDULE_WRITES = frozenset({"task_add", "task_execute_once", "task_update", "task_remove", "task_pause"})
+
+
+def conversation_task_id(session: Any) -> str | None:
+    """Only a server-selected web session identifies a card. Prompt text cannot select it."""
+    chat_id = getattr(session, "chat_id", None)
+    if getattr(session, "channel", None) == "web" and task_conversation_owner(chat_id) is not None:
+        return chat_id.split(":")[1]
+    return None
+
+
+def task_command_refusal(session: Any, spec: Any, args: dict) -> str | None:
+    """Check both model calls and persisted approvals, including those staged before an upgrade."""
+    if spec.name in LEGACY_SCHEDULE_WRITES:
+        return "Изменение старого расписания недоступно. Откройте карточку задачи и проверьте её текущую версию."
+    task_id = conversation_task_id(session)
+    if task_id is None:
+        return None
+    if spec.name == "work_task_create":
+        return "В чате карточки можно изменить или запустить только эту задачу. Для другой откройте основной чат."
+    if spec.confirm and spec.name.startswith("work_task_"):
+        target = args.get("task_id")
+        if type(target) is not int or target < 1 or str(target) != task_id:
+            return "Откройте чат нужной карточки и подготовьте действие заново."
+        revision = args.get("expected_revision")
+        if spec.name == "work_task_run" and (type(revision) is not int or revision < 1):
+            return "Сначала проверьте опубликованную версию плана в карточке и повторите запрос на запуск."
+    return None
+
+
 def make_pending_intent(
     identity: RuntimeIdentity,
     session: Any,
@@ -71,6 +102,7 @@ def make_pending_intent(
         or not isinstance(spec.required_permission, str)
         or not spec.required_permission
         or not _arguments(args)
+        or task_command_refusal(session, spec, args) is not None
         or not isinstance(call_id, str)
         or not call_id
         or tool_contract(spec) is None
@@ -151,6 +183,8 @@ def pending_rejection(
         return "tool_changed"
     if not _arguments(pending.get("args")) or pending.get("arguments_digest") != _digest(pending["args"]):
         return "arguments_changed"
+    if task_command_refusal(session, spec, pending["args"]) is not None:
+        return "task_context_changed"
     if not isinstance(pending.get("tool_call_id"), str) or not pending["tool_call_id"]:
         return "unbound_intent"
     return None

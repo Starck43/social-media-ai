@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from datetime import datetime, time, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -63,6 +64,7 @@ from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.types import PlatformType, SourceType
 from app.utils.crypto import encrypt_secret
+from scripts.p22_t99_paid_analysis import AnalysisAttempt, reconcile_analysis
 from tests.support.schema_guard import require_isolated_schema
 
 DRILL = "t99_settlement_drill"
@@ -89,6 +91,7 @@ async def world(monkeypatch):
 
     observed = []
     calls = []
+    attempts = []
 
     async def refuse_collection(*args, **kwargs):
         pytest.fail("Cached accounting must not collect from a provider")
@@ -100,6 +103,25 @@ async def world(monkeypatch):
             calls.append("post")
             assert url == "https://t99-rehearsal.invalid/v1/chat/completions"
             assert not observed, "No additional simulated transport is permitted"
+            # Pin the sole committed dispatch before losing the response.
+            async with async_session_maker() as session:
+                dispatch = (await session.scalars(select(PersonalLLMDispatch).filter_by(tenant_id=tenant.id))).one()
+                run = (
+                    await session.scalars(select(TaskRun).filter_by(tenant_id=tenant.id, job_id=dispatch.job_id))
+                ).one()
+                assert run.status == "running"
+                attempts.append(
+                    AnalysisAttempt(
+                        tenant.id,
+                        run.task_id,
+                        run.revision,
+                        run.id,
+                        dispatch.job_id,
+                        dispatch.payer_user_id,
+                        dispatch.account_id,
+                        dispatch.dispatch_id,
+                    )
+                )
             # The simulator owns this final evidence; its first response is lost.
             observed.append(
                 {
@@ -259,6 +281,7 @@ async def world(monkeypatch):
         scope=scope,
         observed=observed,
         calls=calls,
+        attempts=attempts,
     )
 
 
@@ -308,7 +331,7 @@ async def _rows(session, world, job_id):
     return receipt, personal, reservation, state, day
 
 
-async def test_canonical_unknown_and_exact_late_personal_observation_settle_original_day_once(world):
+async def _pending_response(world):
     task, ref = await _plan(world)
     with world.scope():
         admitted = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="test")
@@ -359,11 +382,57 @@ async def test_canonical_unknown_and_exact_late_personal_observation_settle_orig
         assert await LLMOutcomeEvent.objects.record_event(event) is True
         assert await LLMOutcomeEvent.objects.record_event(event) is False
 
+        (attempt,) = world.attempts
+        assert attempt == AnalysisAttempt(
+            world.tenant, task.id, ref.revision, admitted.run_id, job.id, world.user, world.account, receipt.dispatch_id
+        )
+    return task, ref, admitted, job, attempt, event, reservation
+
+
+async def test_conflicting_stored_responses_hold_original_reservation(world):
+    _, _, _, job, attempt, first, reservation = await _pending_response(world)
+    async with async_session_maker() as session:
+        receipt, *_ = await _rows(session, world, job.id)
+        record = {name: getattr(receipt, name) for name in RECEIPT_FIELDS}
+    second = build_outcome_event(
+        record,
+        event_id=uuid4().hex,
+        observed_at=datetime.now(timezone.utc),
+        event_kind="reconciliation",
+        dispatch_state="response_received",
+        outcome="succeeded",
+        accounting_envelope={**world.observed[0], "accounting_cost_usd": "0.0011"},
+    )
+    with world.scope():
+        assert await LLMOutcomeEvent.objects.record_event(second)
+        for event in (first, second):
+            with pytest.raises(PermissionError, match="analysis_reconciliation_unavailable"):
+                await reconcile_analysis(attempt, event_id=event["event_id"])
+    async with async_session_maker() as session:
+        _, _, _, state, day = await _rows(session, world, job.id)
+        assert state.status == "reserved" and day.reserved_usd == reservation.ceiling_usd
+        assert day.settled_usd == 0 and len(world.calls) == 1
+        assert not await session.scalar(
+            select(PersonalLLMLedgerEntry).filter_by(dispatch_id=attempt.dispatch_id, entry_kind="settlement")
+        )
+
+
+@pytest.mark.parametrize("guarded", [False, True], ids=["ordinary", "current-authority"])
+async def test_canonical_unknown_and_exact_late_personal_observation_settle_original_day_once(world, guarded):
+    task, ref, admitted, job, attempt, event, reservation = await _pending_response(world)
+    with world.scope():
+        if guarded:
+            await _deny_inexact_or_revoked(world, attempt, event["event_id"])
+
         async def observe():
+            if guarded:
+                return await reconcile_analysis(attempt, event_id=event["event_id"])
             return await observe_personal_outcome(tenant_id=world.tenant, event_id=event["event_id"])
 
         assert sorted(await asyncio.gather(observe(), observe())) == [False, True]
         assert await observe() is False
+        replay = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="test")
+        assert replay.replayed and (replay.run_id, replay.job_id) == (admitted.run_id, job.id)
     assert len(world.observed) == len(world.calls) == 1 and await JobManager.claim_job(job.id) is None
     async with async_session_maker() as session:
         receipt, personal, reservation, state, day = await _rows(session, world, job.id)
@@ -396,3 +465,31 @@ async def test_canonical_admission_without_current_personal_consent_does_not_dis
     async with async_session_maker() as session:
         assert not (await session.scalars(select(TaskRun).filter_by(task_id=task.id))).all()
         assert not (await session.scalars(select(PersonalLLMDispatch).filter_by(tenant_id=world.tenant))).all()
+
+
+async def _deny_inexact_or_revoked(world, attempt, event_id):
+    for name in ("tenant_id", "revision", "run_id", "job_id", "payer_id", "account_id", "dispatch_id"):
+        value = uuid4().hex if name == "dispatch_id" else getattr(attempt, name) + 1
+        with pytest.raises(PermissionError, match="analysis_reconciliation_unavailable"):
+            await reconcile_analysis(replace(attempt, **{name: value}), event_id=event_id)
+    with pytest.raises(PermissionError, match="analysis_reconciliation_unavailable"):
+        await reconcile_analysis(attempt, event_id=uuid4().hex)
+
+    for model, filters, reason in (
+        (TenantUser, dict(tenant_id=world.tenant, user_id=world.user), "planner_denied"),
+        (PersonalBillingAccount, dict(id=world.account), "payer_unavailable"),
+        (Source, dict(id=world.source), "resource_unavailable"),
+    ):
+        async with async_session_maker() as session, session.begin():
+            row = (await session.scalars(select(model).filter_by(**filters))).one()
+            row.is_active = False
+        with pytest.raises((PermissionError, ExecutionPlanError), match=reason):
+            await reconcile_analysis(attempt, event_id=event_id)
+        async with async_session_maker() as session, session.begin():
+            row = (await session.scalars(select(model).filter_by(**filters))).one()
+            row.is_active = True
+            _, _, reservation, state, day = await _rows(session, world, attempt.job_id)
+            assert state.status == "reserved" and day.reserved_usd == reservation.ceiling_usd
+            assert day.settled_usd == 0 and not await session.scalar(
+                select(PersonalLLMLedgerEntry).filter_by(event_id=event_id)
+            )

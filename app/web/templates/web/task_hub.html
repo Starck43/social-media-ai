@@ -1,11 +1,13 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon %}
+{% from "web/_macros.html" import empty_state_card %}
 {% from "web/_pickers.html" import work_picker %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 
 {% block title %}Задачи — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
 
-{% block page_actions %}{% include "web/_task_hub_actions.html" %}{% endblock %}
+{% block page_actions %}{% include "web/_task_hub_actions.html" %}{% if not page['items'] and 'decisions' not in (active_filters | default(page.get('filters', []) if page is mapping else [])) and not (tracker | default(none) and (tracker.page or tracker.issue)) %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
@@ -76,6 +78,37 @@
     {% include "web/_task_hub_decisions.html" %}
     {% if proposals | default(none) %}{% include "web/_task_proposals.html" %}{% endif %}
 
+    {% set _tasks_welcome_empty = (not page['items'] and not _filter_decisions and not (tracker | default(none) and (tracker.page or tracker.issue))) %}
+    {% if _tasks_welcome_empty %}
+    <div class="empty-services-layout" data-empty-services-layout>
+        <div class="empty-services-main">
+            {{ empty_state_card(
+                "В команде пока нет общих задач" if _scope == 'team' else "Задач пока нет",
+                eyebrow="Первый шаг · Задачи",
+                hint="Создайте задачу — она появится у всей команды. Подключите нужные сервисы, чтобы агент помогал с выполнением." if _scope == 'team' else "Начните с названия — остальное можно добавить позже. Подключите источники и календари, чтобы поручать агенту сбор и анализ.",
+                cta_label="Новая задача" if (can_create | default(false)) else "",
+                cta_href="/web/tasks/new",
+                cta_attrs={"data-unified-task-editor": ""},
+                mobile_services_label="Подключить сервисы",
+                steps=(
+                    ("Подключите источники", "Добавьте соцсети, почту, диски или календарь в панели сервисов."),
+                    ("Создайте задачу", "Опишите цель — агент соберёт данные и подготовит план."),
+                    ("Контролируйте результат", "Просматривайте итоги запусков и согласовывайте действия."),
+                ),
+                welcome=true,
+                art="tasks",
+                attrs={"data-task-hub-empty": ""},
+            ) }}
+        </div>
+        {{ services_sidebar(
+            section_services|default([]),
+            connector_states|default({}),
+            title=services_panel_title|default('Сервисы для задач'),
+            hint=services_panel_hint|default('Подключите источники данных и календари, чтобы поручать агенту сбор и анализ.'),
+            fallback_platforms=('vk', 'telegram', 'email', 'yandex_disk', 'google_calendar', 'yandex_calendar'),
+        ) }}
+    </div>
+    {% else %}
     <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">
         <h2 id="task-list-title">{{ icon('tasks') }}<span>{% if _scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}</span><span class="ui-count">{{ page['items']|length }}</span></h2>
         <p class="task-hub-note"></p>
@@ -92,32 +125,12 @@
         {% endif %}
         {% elif not (tracker | default(none) and (tracker.page or tracker.issue)) %}
         <div class="task-hub-empty" role="status" data-task-hub-empty>
-            <svg class="task-hub-empty-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
-                <circle class="task-hub-empty-halo" cx="60" cy="60" r="47"/>
-                <rect class="task-hub-empty-card task-hub-empty-card--back" x="43" y="23" width="47" height="61" rx="10"/>
-                <rect class="task-hub-empty-card" x="30" y="31" width="54" height="64" rx="10"/>
-                <circle class="task-hub-empty-dot" cx="42" cy="47" r="4.5"/>
-                <path class="task-hub-empty-line" d="M51 47h21"/>
-                <circle class="task-hub-empty-dot" cx="42" cy="61" r="4.5"/>
-                <path class="task-hub-empty-line" d="M51 61h14"/>
-                <circle class="task-hub-empty-dot" cx="42" cy="75" r="4.5"/>
-                <path class="task-hub-empty-line" d="M51 75h18"/>
-                <circle class="task-hub-empty-badge" cx="82" cy="85" r="14"/>
-                <path class="task-hub-empty-check" d="m75.5 85 4.4 4.4 8.6-9"/>
-            </svg>
-            {% if _filter_decisions %}
             <p class="task-hub-empty-title">Нет задач, которые ждут решения по этим фильтрам</p>
             <a class="ui-button" href="/web/tasks?scope={{ _scope }}">Сбросить фильтры</a>
-            {% else %}
-            <p class="task-hub-empty-title">{% if _scope == 'team' %}В команде пока нет общих задач{% else %}Задач пока нет{% endif %}</p>
-            <p class="task-hub-empty-hint">{% if _scope == 'team' %}Создайте задачу — она появится у всей команды.{% else %}Начните с названия — остальное можно добавить позже.{% endif %}</p>
-            {% if can_create | default(false) %}
-            <a class="ui-button ui-button-primary" href="/web/tasks/new" data-unified-task-editor>{{ icon('plus') }}<span>Новая задача</span></a>
-            {% endif %}
-            {% endif %}
         </div>
         {% endif %}
     </section>
+    {% endif %}
 </div>
 {% if page['items']|selectattr('delegable')|list %}
 {% set task_chat_list = true %}

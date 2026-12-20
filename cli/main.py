@@ -17,21 +17,9 @@ from .commands import (
     roles,
     scenarios,
     sources,
-    tasks,
     work_tasks,
 )
-from .commands.tasks import (
-    _add_task,
-    _check_task_sources,
-    _remove_task,
-    _run_platform,
-    _run_task,
-    _set_task_sources,
-    _split_ints,
-    _split_names,
-    _split_phrases,
-    task_app,
-)
+from .commands.tasks import _run_platform, task_app
 
 app = typer.Typer(
     name="AI Assistant operator CLI",

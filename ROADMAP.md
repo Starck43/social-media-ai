@@ -17,12 +17,11 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P22-T85](docs/tasks/p22-t85.md) Retire AgentTask after T98–101 and private custody proof — **IN_PROGRESS** · Astra · `Sentinel_578510a59f648191bb49cec0eaae261a` · `P0` · `C5`
-- [P22-T99](docs/tasks/p22-t99.md) Native effects and history after T98 closes — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a28b21-2b31-7ac3-81e4-48c7afc75b23) · `P0` · `C5`
-- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity, inventory only — **IN_PROGRESS** · Astra · `Sentinel_8012d9d0aba88191815c5c1bd9a400ac` · `P0` · `C5`
-- [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **TODO** · unassigned · — · `P0` · `C5`
+- [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a28b21-2b31-7ac3-81e4-48c7afc75b23) · `P0` · `C5`
 - [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Astra · `Sentinel_9385f3090ec081919a038cc2bbfd8f51` · `P0` · `C5`
 
 ### Priority P1
+
 
 
 
@@ -39,6 +38,18 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
+- [P22-T133](docs/tasks/p22-t133.md) First-step view for a verified empty Today workspace — **IN_PROGRESS** · Astra · `Sentinel_8bec39eb0aa48191bc5d879681df4398` · `P2` · `C3`
+- [P22-T135](docs/tasks/p22-t135.md) Task scenario and contextual operations panel — **IN_PROGRESS** · Astra · `Sentinel_1dce4d55cca481918e2a69a7f5069277` · `P2` · `C4`
+- [P22-T136](docs/tasks/p22-t136.md) Shared style regressions after #737 — **IN_PROGRESS** · Astra · `Sentinel_35dceca0863481918eee259894ac4882` · `P2` · `C3`
+
+- [P22-T131](docs/tasks/p22-t131.md) Reuse confirmed monitoring result action forms without changing behavior — **IN_PROGRESS** · Astra · [prior scope split](https://github.com/Starck43/social-media-ai/pull/723#issuecomment-7877450907) · `P2` · `C2`
+
+
+
+
+
+
+
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`
 - [P22-T94-F7](docs/tasks/p22-t94-f7.md) Cases comparison workspace and version-bound approvals — **TODO** · unassigned · `Sentinel_6999dc58f5848191b0f31a4577335ad5` · `P2` · `C4`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
@@ -54,6 +65,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ## Questions
 
+
 ### Priority P3
 
 - [Q-19](docs/tasks/q-19.md) Verify native mounts, ACLs, packaged parsers and real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`
@@ -65,12 +77,15 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
+* [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — Owner and task-coauthor digest delivery needs a separate recipient/source authorization design and verification. Existing delivery and activation are unchanged.
+
+* [P22-T120](docs/audit/p22/p22-t120.md) — Investigate worker failures #33 (`unexpected_error`) and #34 (`value_error`). The authorized retry #35 finished with partial coverage and a truncated analysis. Check output completeness and missing job attribution in the web analysis attempt journal. No automatic replay.
+
 * [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors after P22-T105, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 
 * [P22-T117](docs/audit/p22/p22-t117.md) — Wire quota alerts when a producer is available.
 
 * [P22-T109](docs/audit/p22/p22-t109.md) — verify live OAuth and usage only on authorized accounts before rollout.
-* [P22-T86](docs/audit/p22/p22-t86.md) — reconcile two operation manifest failures at next T07 parity change.
 * [P22-T108](docs/audit/p22/p22-t108.md) — check collector write support, Telegram redirect and VK callback on connector changes. Live consent and cloud reads unverified.
 * [P22-T94](docs/archive/tasks/p22-t94.md#registered-follow-ups) — [F2 foundation accepted](docs/audit/p22/p22-t94-f2.md); F7 comparison UI and approvals; F5 digest chat context coordinated with T98.
 * [P22-T15](docs/audit/p22/p22-t15.md#non-blocking-follow-ups) — revisit tenant guard, same-window reminder re-arm and inbox timing on commitment changes.
@@ -82,6 +97,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Owner or provider gates
 
+* [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review under T85.
 * [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — separate owner approval before a real schedule switch; verify 0185 before startup, one eligible schedule and coordinated drain. Keep flags OFF until approved.
 * [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
 * [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.

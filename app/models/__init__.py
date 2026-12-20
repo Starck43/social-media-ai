@@ -105,6 +105,7 @@ from .planner import (
     TaskSourceLink,
 )
 from .scheduling import AgentTask, Job
+from .scheduling.maintenance import MaintenanceConsent, MaintenanceSchedule
 from .tenancy import (
     EntitlementUsage,
     ServicePlanBackfillResolution,
@@ -235,6 +236,8 @@ __all__ = [
     "LLMTokenAllowanceReservation",
     # Task runner / jobs
     "AgentTask",
+    "MaintenanceConsent",
+    "MaintenanceSchedule",
     "Job",
     "DigestRun",
     # Agent runtime

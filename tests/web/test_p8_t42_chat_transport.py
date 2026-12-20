@@ -5,7 +5,8 @@ from __future__ import annotations
 from types import ModuleType, SimpleNamespace
 
 import pytest
-from fastapi import APIRouter, Request
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from tests.source_import_isolation import load_isolated_source
 
@@ -30,8 +31,7 @@ def _request():
     )
 
 
-def _load_chat(monkeypatch, *, permitted=True, confirmation_pending=False):
-    seen = []
+def _load_chat(*, confirmation_pending=False):
     turns = []
 
     async def handle_web_message(text, *, tenant_id, user_id, role_id=None, role_codename=None, **kwargs):
@@ -44,20 +44,6 @@ def _load_chat(monkeypatch, *, permitted=True, confirmation_pending=False):
     async def transcript(_user_id):
         return []
 
-    def workspace_denied(request):
-        seen.append("workspace-check")
-        return (
-            None
-            if permitted
-            else __import__("fastapi.responses", fromlist=["JSONResponse"]).JSONResponse(
-                {"error": "Выбранная задача больше недоступна. Снимите выбор."}, status_code=403
-            )
-        )
-
-    async def selected_task(request, task_id):
-        seen.append(("selected", request.state.tenant_id, task_id))
-        return {"id": task_id, "name": "Research"} if permitted else None
-
     deps = _module(
         "app.web.deps",
         add_flash=lambda *args: None,
@@ -66,12 +52,6 @@ def _load_chat(monkeypatch, *, permitted=True, confirmation_pending=False):
         render_section_denied=lambda *args, **kwargs: None,
     )
     nav = _module("app.web.nav", section_of=lambda _path: None)
-    workspace = _module(
-        "app.web.chat_workspace",
-        router=APIRouter(prefix="/workspace"),
-        selected_task=selected_task,
-        workspace_denied=workspace_denied,
-    )
 
     async def web_session_id(_user_id):
         return None
@@ -88,53 +68,55 @@ def _load_chat(monkeypatch, *, permitted=True, confirmation_pending=False):
         imports={
             "app.web.deps": deps,
             "app.web.nav": nav,
-            "app.web.chat_workspace": workspace,
             "app.agent.runtime": runtime,
         },
     )
     module._confirmation_pending = confirmation
     module._transcript = transcript
     module._display_transcript = lambda _items: []
-    return module, seen, turns
+    return module, turns
 
 
-async def test_selected_task_is_revalidated_and_carried_into_shared_turn(monkeypatch):
-    module, checks, turns = _load_chat(monkeypatch)
+@pytest.mark.parametrize("conversation", ["main", "task:9"])
+def test_retired_selection_is_rejected_before_binding_or_confirmation(conversation):
+    module, turns = _load_chat(confirmation_pending=True)
+    app = FastAPI()
+    app.include_router(module.router, prefix="/web")
 
-    response = await module.chat_send(_request(), text="Покажи результат", token="csrf", task_id=31)
+    @app.middleware("http")
+    async def add_actor(request, call_next):
+        request.scope["state"] = vars(_request().state)
+        return await call_next(request)
 
-    assert response.status_code == 200
-    assert checks == ["workspace-check", ("selected", 12, 31)]
-    assert turns == [("[Контекст: задача #31]\nПокажи результат", 12, 7, None, None)]
+    async def forbidden(*args, **kwargs):
+        pytest.fail("A numeric selector must not allocate or open a conversation")
 
-
-async def test_inaccessible_selected_task_never_reaches_agent(monkeypatch):
-    module, checks, turns = _load_chat(monkeypatch, permitted=False)
-
-    response = await module.chat_send(_request(), text="Покажи результат", token="csrf", task_id=31)
-
-    assert response.status_code == 403
-    assert checks == ["workspace-check"]
+    module._scope_for = forbidden
+    response = TestClient(app).post(
+        "/web/chat",
+        headers={"accept": "application/json"},
+        data={"text": "да", "_csrf": "csrf", "task_id": 31, "conversation": conversation},
+    )
+    assert response.status_code == 410
+    assert response.json()["code"] == "task_selection_retired"
     assert turns == []
 
 
-async def test_confirmation_reply_keeps_existing_confirmation_protocol(monkeypatch):
-    module, checks, turns = _load_chat(monkeypatch, confirmation_pending=True)
+@pytest.mark.parametrize(
+    "selector", ["31", "agent_task:31", "task:0", "task:01", "task:²", "task:2147483648", "task:" + "9" * 5000]
+)
+async def test_invalid_conversation_never_reaches_main_chat(selector):
+    module, turns = _load_chat()
+    response = await module.chat_send(_request(), text="да", token="csrf", conversation=selector)
+    assert response.status_code == 403
+    assert turns == []
 
-    response = await module.chat_send(_request(), text="да", token="csrf", task_id=31)
 
+async def test_task_confirmation_reply_keeps_existing_confirmation_protocol():
+    module, turns = _load_chat(confirmation_pending=True)
+    await _bind_task_scope(module)
+    response = await module.chat_send(_request(), text="да", token="csrf", conversation="task:9")
     assert response.status_code == 200
-    assert checks == []
-    assert turns == [("да", 12, 7, None, None)]
-
-
-async def test_confirmation_can_finish_after_selected_task_access_is_revoked(monkeypatch):
-    module, checks, turns = _load_chat(monkeypatch, permitted=False, confirmation_pending=True)
-
-    response = await module.chat_send(_request(), text="да", token="csrf", task_id=31)
-
-    assert response.status_code == 200
-    assert checks == []
     assert turns == [("да", 12, 7, None, None)]
 
 
@@ -164,9 +146,9 @@ async def _bind_task_scope(module):
     module._tabs = tabs
 
 
-async def test_clear_command_reaches_the_runtime_unwrapped_in_a_task_conversation(monkeypatch):
+async def test_clear_command_reaches_the_runtime_unwrapped_in_a_task_conversation():
     """The clear button posts `/stop`; the task topic must not turn it into a prompt."""
-    module, _, turns = _load_chat(monkeypatch)
+    module, turns = _load_chat()
     await _bind_task_scope(module)
 
     response = await module.chat_send(_request(), text="/stop", token="csrf", conversation="task:9")
@@ -175,8 +157,8 @@ async def test_clear_command_reaches_the_runtime_unwrapped_in_a_task_conversatio
     assert turns == [("/stop", 12, 7, None, None)]
 
 
-async def test_task_question_keeps_its_server_resolved_topic(monkeypatch):
-    module, _, turns = _load_chat(monkeypatch)
+async def test_task_question_keeps_its_server_resolved_topic():
+    module, turns = _load_chat()
     await _bind_task_scope(module)
 
     response = await module.chat_send(_request(), text="Покажи результат", token="csrf", conversation="task:9")

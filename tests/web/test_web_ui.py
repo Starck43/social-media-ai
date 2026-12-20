@@ -15,9 +15,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import PlatformScopeMiddleware, current_tenant_id, is_bypass, tenant_scope
-from app.main import create_application
 from app.models import AgentTask, Job, PersonalBillingAccount, User
 from app.models.managers.tenant_manager import TenantInviteManager, TenantUserManager, tenants
+from tests.shared.legacy_task_adapters import historical_web_app
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -27,7 +27,7 @@ def _name(prefix: str) -> str:
 
 
 async def _client() -> AsyncClient:
-    app = create_application()
+    app = historical_web_app()
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
@@ -525,7 +525,7 @@ async def test_run_now_on_once_completes_task(client: AsyncClient) -> None:
         try:
             csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/tasks",
+                "/web/fixture-tasks",
                 data={
                     "name": name,
                     "job_type": "collect",
@@ -591,7 +591,7 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
     runs in the request itself and is never observable as `pending`.
     """
     from app.tasks.cron import next_run_at as compute_next
-    from app.web.tasks import run_task_now
+    from tests.shared.legacy_web_launch import run_task_now
 
     async with await _client() as c:
         user, tenant_id = await _register(c, "RunNow Recurring")
@@ -675,7 +675,7 @@ async def test_a_direct_run_job_is_never_claimable_by_the_worker(client: AsyncCl
     worker sees it as pending work and duplicates the side effects.
     """
     from app.models.managers.job_manager import JobManager
-    from app.web.tasks import run_task_now
+    from tests.shared.legacy_web_launch import run_task_now
 
     async with await _client() as c:
         user, tenant_id = await _register(c, "RunNow Claim")

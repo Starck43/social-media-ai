@@ -30,12 +30,13 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy import delete, select
 
+from app.core.database import async_session_maker
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, CollectionLaneRun, Platform, Source
+from app.models import AgentTask, CollectionLaneRun, Platform, PlatformRole, Source, Tenant, User
 from app.models.managers.agent_task_manager import AgentTaskManager
-from app.models.managers.tenant_manager import tenants
 from app.services.collection.intent import CollectionIntent, parse_collection_intent
 from app.services.collection.population import PopulationError, resolve_population
 from app.types import SourceType
@@ -274,7 +275,7 @@ async def test_a_provider_that_cannot_search_is_not_called(monkeypatch) -> None:
     client = _client()
 
     with pytest.raises(PopulationError) as exc:
-        await _resolve(_task(), _intent(), platform="telegram")
+        await _resolve(_task(), _intent(), platform="max")
 
     assert exc.value.code == "population_search_unsupported"
     client.search_groups.assert_not_awaited()
@@ -305,9 +306,27 @@ async def test_a_dry_run_reports_what_would_be_created(monkeypatch) -> None:
 
 @pytest.fixture
 async def workspace():
-    tenant = await tenants.create(name="Population", slug=f"population{secrets.token_hex(4)}")
-    yield tenant
-    await tenants.delete_by_id(tenant.id)
+    slug = f"population{secrets.token_hex(4)}"
+    async with async_session_maker() as session, session.begin():
+        role_id = (await session.execute(select(PlatformRole.id).where(PlatformRole.codename == "user"))).scalar_one()
+        holder = User(
+            username=slug,
+            email=f"{slug}@example.invalid",
+            hashed_password="synthetic-not-a-password",
+            role_id=role_id,
+            is_active=True,
+        )
+        session.add(holder)
+        await session.flush()
+        tenant = Tenant(name="Population", slug=slug, plan_holder_user_id=holder.id)
+        session.add(tenant)
+        await session.flush()
+    try:
+        yield tenant
+    finally:
+        async with async_session_maker() as session, session.begin():
+            await session.execute(delete(Tenant).where(Tenant.id == tenant.id))
+            await session.execute(delete(User).where(User.id == holder.id))
 
 
 @pytest.fixture

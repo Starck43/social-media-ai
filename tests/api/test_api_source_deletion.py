@@ -20,11 +20,11 @@ from app.models import AgentTask
 from app.models.managers.agent_task_manager import AgentTaskManager
 from tests.api.test_api_permissions import (  # noqa: F401 — shared API harness
     _auth_headers,
-    _client,
     _drop,
     _platform_value,
     _register_owner,
 )
+from tests.shared.legacy_task_adapters import historical_api_client
 
 
 async def _make_source(client, headers, name: str = "Read by a task") -> int:
@@ -51,7 +51,7 @@ async def _links(tenant_id: int, task_id: int) -> list[int]:
 @pytest.mark.tenancy
 async def test_delete_source_reports_the_active_reader_then_the_paused_last_source() -> None:
     """The refusal follows the task state; only a surplus link may be deleted."""
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner, tenant_id = await _register_owner(client, "SrcDelActive")
         headers = await _auth_headers(client, owner.username)
         source_id = None
@@ -62,7 +62,7 @@ async def test_delete_source_reports_the_active_reader_then_the_paused_last_sour
 
             # An active collect task names the source as its explicit scope.
             task = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": f"api-reader-{secrets.token_hex(3)}",
                     "cron_expr": "0 9 * * *",
@@ -91,7 +91,7 @@ async def test_delete_source_reports_the_active_reader_then_the_paused_last_sour
 
             # Once the task is paused the same delete is still refused: it is
             # now the task's only explicit source, and resuming must not widen it.
-            paused = await client.patch(f"/api/v1/tasks/{task_id}/pause", json={}, headers=headers)
+            paused = await client.patch(f"/api/v1/fixture-tasks/{task_id}/pause", json={}, headers=headers)
             assert paused.status_code == 200, paused.text
             assert paused.json()["is_active"] is False
 
@@ -110,14 +110,14 @@ async def test_delete_source_reports_the_active_reader_then_the_paused_last_sour
             # PATCH replaces the selection. Check replacement first, then
             # supply both IDs to exercise removal of a surplus explicit link.
             replaced = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"source_ids": [second_id]},
                 headers=headers,
             )
             assert replaced.status_code == 200, replaced.text
             assert await _links(tenant_id, task_id) == [second_id]
             added = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"source_ids": [source_id, second_id]},
                 headers=headers,
             )
@@ -135,7 +135,7 @@ async def test_delete_source_reports_the_active_reader_then_the_paused_last_sour
             assert row is not None and row.is_active is False
         finally:
             if task_id is not None:
-                await client.delete(f"/api/v1/tasks/{task_id}", headers=headers)
+                await client.delete(f"/api/v1/fixture-tasks/{task_id}", headers=headers)
             for leftover in (source_id, second_id):
                 if leftover is not None:
                     await client.delete(f"/api/v1/sources/{leftover}", headers=headers)

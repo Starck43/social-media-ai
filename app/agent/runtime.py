@@ -19,10 +19,13 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.agent.confirmation import (
+    LEGACY_SCHEDULE_WRITES,
     confirmed_dispatch_scope,
+    conversation_task_id,
     make_pending_intent,
     pending_actor_matches,
     pending_rejection,
+    task_command_refusal,
 )
 from app.agent.identity import (
     RuntimeIdentity,
@@ -303,6 +306,8 @@ _WORK_TASK_ERRORS_BY_MESSAGE = {
 
 def _work_task_done_line(name: str, result: dict) -> str:
     receipt = _WORK_TASK_RECEIPTS.get(name, "действие по задаче выполнено")
+    if name == "work_task_publish" and isinstance(result.get("run"), dict):
+        receipt = "план выполнения сохранён, запуск запрошен"
     title = result.get("title")
     if name in {"work_task_create", "work_task_edit"} and isinstance(title, str) and title.strip():
         return f"Готово · {receipt}: «{title.strip()}»"
@@ -506,6 +511,15 @@ def _human_work_task_edit(args: dict) -> str:
     return f"обновить задачу №{args.get('task_id')} ({detail})"
 
 
+def _human_work_task_publish(args: dict) -> str:
+    action = f"сохранить план выполнения задачи №{args.get('task_id')}"
+    if isinstance(args.get("plan"), dict) and args["plan"].get("pay_with_own_account") is True:
+        action += " с оплатой со своего аккаунта"
+    if args.get("launch_request_key") is not None:
+        action += f" и сразу запустить задачу №{args.get('task_id')}"
+    return action
+
+
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
     from app.services.collection.source_delete_review import review_message
@@ -514,14 +528,7 @@ def _human_confirmation(name: str, args: dict) -> str:
         "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
         "work_task_edit": lambda a: _human_work_task_edit(a),
         "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
-        "work_task_publish": lambda a: (
-            f"сохранить план выполнения задачи №{a.get('task_id')}"
-            + (
-                " с оплатой со своего аккаунта"
-                if isinstance(a.get("plan"), dict) and a["plan"].get("pay_with_own_account") is True
-                else ""
-            )
-        ),
+        "work_task_publish": _human_work_task_publish,
         "work_task_schedule": lambda a: (
             f"{'включить' if a.get('enabled') is True else 'отключить'} расписание задачи №{a.get('task_id')} "
             f"для версии плана №{a.get('revision')}"
@@ -1226,6 +1233,26 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
     return allowed
 
 
+def _conversation_tools(session: Any, specs: list[dict]) -> list[dict]:
+    """Narrow the model's view without changing registry contracts or other conversations."""
+    if conversation_task_id(session) is None:
+        return specs
+    visible = []
+    for schema in specs:
+        function = schema["function"]
+        if function["name"] == "work_task_create":
+            continue
+        if function["name"] == "work_task_run":
+            from copy import deepcopy
+
+            schema = deepcopy(schema)
+            required = schema["function"]["parameters"]["required"]
+            if "expected_revision" not in required:
+                required.append("expected_revision")
+        visible.append(schema)
+    return visible
+
+
 async def _dispatch_or_stage(
     session: Any,
     name: str,
@@ -1234,11 +1261,17 @@ async def _dispatch_or_stage(
     identity: RuntimeIdentity,
 ) -> tuple[str, bool]:
     """Fresh identity and declared rights for every tool, before any effect."""
+    if name in LEGACY_SCHEDULE_WRITES:
+        return "Команда больше не доступна. Откройте карточку задачи и проверьте её текущую версию.", True
     spec = TOOL_REGISTRY.get(name)
     if spec is None:
         return f"Unknown tool: {name}", False
     if not isinstance(args, dict) or any(not isinstance(key, str) for key in args):
         return "Некорректные аргументы инструмента.", False
+    if getattr(session, "channel", None) == "web":
+        refusal = task_command_refusal(session, spec, args)
+        if refusal:
+            return refusal, True
     fresh = await refresh_runtime_identity(identity)
     if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
         return "Доступ изменился. Инструмент не выполнен.", True
@@ -1317,6 +1350,8 @@ async def _run_tool_loop(
     function (the caller already wrote it to the transcript) — it is how a
     confirmed tool's «Выполнено: …» survives a resumed plan.
     """
+    if getattr(session, "channel", None) == "web":
+        specs = _conversation_tools(session, specs)
     reply: Optional[str] = seed_reply
     for _iteration in range(max(1, settings.AGENT_MAX_ITERATIONS)):
         fresh = await refresh_runtime_identity(identity)

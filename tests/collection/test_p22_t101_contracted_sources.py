@@ -1,0 +1,106 @@
+"""Private, single-transaction source reads and reviewed deletions across physical DROP."""
+
+import pytest
+from sqlalchemy import select, text, update
+
+from app.core.database import async_session_maker
+from app.models import Source
+from app.services.collection.source_delete_review import reviewed_source_delete
+from app.services.collection.source_deletion import (
+    SourceDeleteScopeError,
+    current_source_reader_keys,
+    verified_source_contraction,
+)
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.task_execution_plans import execution_plan_service
+from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+from tests.shared.maintenance_storage import contract_schedules
+
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+_SEAL = "ALTER TABLE t12_drill.agent_task_sources ADD CONSTRAINT t101_no_links CHECK (false)"
+
+
+async def test_physical_readers_and_reviewed_removal(drill, workspace, vk_sources):
+    own, foreign = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Synthetic retained source reader"))
+        await execution_plan_service.publish(task.id, task.version, _vk_collect(own))
+        async with async_session_maker() as db:
+
+            async def compare():
+                keys = await current_source_reader_keys(db, tenant, [own, foreign])
+                assert (await db.execute(select(keys))).all() == [(own, task.id)]
+                blocked = await reviewed_source_delete(db, source_id=own, tenant_id=tenant)
+                assert blocked.in_task_plan and blocked.plan_count == 1
+                assert await reviewed_source_delete(db, source_id=foreign, tenant_id=tenant) is None
+
+            await compare()
+            point = await db.begin_nested()
+            await db.execute(text(_SEAL))
+            async with verified_source_contraction(db):
+                await contract_schedules(db)
+                await compare()
+            with pytest.raises(SourceDeleteScopeError):
+                await current_source_reader_keys(db, tenant, [own])
+            await point.rollback()
+            await compare()
+
+
+async def test_confirmation_and_reversal(drill, workspace, vk_sources):
+    source_id = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db:
+
+            async def review(token=None):
+                return await reviewed_source_delete(db, tenant_id=tenant, source_id=source_id, confirmation=token)
+
+            before = await review()
+            point = await db.begin_nested()
+            await db.execute(text(_SEAL))
+            async with verified_source_contraction(db):
+                await contract_schedules(db)
+                assert (await review()).matches(before.sign())
+                await db.execute(update(Source).where(Source.id == source_id).values(name="Changed synthetic source"))
+                assert (await review(before.sign())).reason == "source_delete_review_required"
+                fresh = await review()
+                assert (await review(fresh.sign())).source_id == source_id
+                assert await db.get(Source, source_id) is None
+                await point.rollback()
+                assert (await review()).matches(before.sign())
+                # A fresh contraction in the same session cannot inherit the released proof.
+                retry = await db.begin_nested()
+                await contract_schedules(db)
+                with pytest.raises(SourceDeleteScopeError):
+                    await review(before.sign())
+                assert await db.get(Source, source_id) is not None
+                await retry.rollback()
+
+
+@pytest.mark.parametrize("seal", [None, _SEAL + " NOT VALID", _SEAL.replace("false", "true")])
+async def test_missing_or_wrong_link_seal_stops_before_drop(drill, workspace, seal):
+    async with async_session_maker() as db:
+        point = await db.begin_nested()
+        if seal:
+            await db.execute(text(seal))
+        with pytest.raises(SourceDeleteScopeError):
+            async with verified_source_contraction(db):
+                pytest.fail("unverified links")
+        await point.rollback()
+
+
+async def test_owner_seal_cannot_be_removed_after_drop(drill, workspace, vk_sources):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            await db.execute(text(_SEAL))
+            async with verified_source_contraction(db):
+                await contract_schedules(db)
+                await db.execute(text("ALTER TABLE t12_drill.sources DROP CONSTRAINT t101_no_owner"))
+                with pytest.raises(SourceDeleteScopeError):
+                    await reviewed_source_delete(db, tenant_id=tenant, source_id=vk_sources[0])
+            await point.rollback()

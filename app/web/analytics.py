@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from typing import Any
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -367,10 +368,17 @@ async def analytics_page(request: Request):
             return_to=_analytics_origin(request, days_key),
         )
 
+    service_ctx: dict[str, Any] = {}
+    if not data.get("kpis", {}).get("total_analyses") and not data.get("chains"):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "analytics")
+
     return render(
         request,
         "web/analytics.html",
         section="analytics",
+        **service_ctx,
         analytics=data,
         days=days_key,
         periods=PERIODS,

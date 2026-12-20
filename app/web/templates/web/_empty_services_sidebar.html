@@ -1,0 +1,95 @@
+{% from "web/_icons.html" import icon, brand_icon %}
+{% from "web/_source_service.html" import indicator %}
+
+{% set _DEFAULT_SPECS = {
+    'vk': {'platform': 'vk', 'title': 'ВКонтакте'},
+    'telegram': {'platform': 'telegram', 'title': 'Telegram'},
+    'email': {'platform': 'email', 'title': 'Почта IMAP/SMTP'},
+    'onec': {'platform': 'onec', 'title': '1С (OData)'},
+    'yandex_disk': {'platform': 'yandex_disk', 'title': 'Яндекс.Диск'},
+    'mailru_cloud': {'platform': 'mailru_cloud', 'title': 'Облако Mail.ru'},
+    'google_calendar': {'platform': 'google_calendar', 'title': 'Google Calendar'},
+    'yandex_calendar': {'platform': 'yandex_calendar', 'title': 'Яндекс Календарь'},
+    'slack': {'platform': 'slack', 'title': 'Slack'},
+} %}
+
+{% macro service_buttons(services, states, can_connect, empty_section=False) -%}
+<div class="source-services"{% if empty_section %} data-empty-services-list{% endif %}>
+    {% for spec in services %}
+    {% set state = (states or {}).get(spec.platform) or 'unknown' %}
+    {% if not can_connect and state in ('add', 'renew', 'saved') %}{% set state = 'unavailable' %}{% endif %}
+    {% set actionable = can_connect and state in ('add', 'renew', 'saved', 'connected') %}
+    {% if actionable %}
+    <button type="button" class="ui-button ui-button-quiet source-connector"
+            data-dialog-open="source-connect-dialog"
+            data-source-connect="{{ spec.platform }}"
+            data-connect-title="{{ spec.title }}">
+    {% else %}
+    <span class="source-connector">
+    {% endif %}
+        {% if spec.platform in ('vk', 'telegram', 'slack') %}{{ brand_icon(spec.platform, spec.title, decorative=true) }}
+        {% else %}{{ icon({'email':'source', 'onec':'database', 'google_calendar':'calendar', 'yandex_calendar':'calendar-check'}.get(spec.platform, 'folder')) }}{% endif %}
+        <span data-service-title>{{ spec.title }}</span>
+        {{ indicator(spec.platform, state) }}
+    {% if actionable %}</button>{% else %}</span>{% endif %}
+    {% else %}
+        <p class="text-sm ui-muted">Нет доступных сервисов для источников.</p>
+    {% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro services_panel_toggle(panel_id="section-services-panel") -%}
+<button type="button" class="ui-button ui-button-quiet ui-button-icon empty-services-toggle"
+        data-services-panel-toggle
+        aria-controls="{{ panel_id }}" aria-expanded="true"
+        aria-label="Свернуть панель сервисов" title="Свернуть панель сервисов">{{ icon('panel-right') }}</button>
+{%- endmacro %}
+
+{% macro services_sidebar(services=(), states=None, title="Подключить сервисы", hint="", fallback_platforms=(), panel_id="section-services-panel", settings_href="/web/settings?tab=connections", can_connect=true) -%}
+{% set _ns = namespace(items=[]) %}
+{% if services %}
+    {% set _ns.items = services %}
+{% elif fallback_platforms %}
+    {% for plat in fallback_platforms %}
+        {% if plat in _DEFAULT_SPECS %}
+            {% set _ns.items = _ns.items + [_DEFAULT_SPECS[plat]] %}
+        {% endif %}
+    {% endfor %}
+{% endif %}
+{% if _ns.items %}
+{% set description = hint if can_connect else 'Только просмотр. Подключать каналы может участник с соответствующими правами.' %}
+<aside id="{{ panel_id }}" class="empty-services-panel ui-panel-motion" data-services-panel aria-labelledby="{{ panel_id }}-title">
+    <div class="empty-services-inner">
+        <div class="empty-services-heading">
+            <h2 id="{{ panel_id }}-title" class="text-sm font-semibold">{{ title }}</h2>
+            {% if description %}<p class="empty-services-hint">{{ description }}</p>{% endif %}
+        </div>
+        <div class="empty-services-body">
+            {{ service_buttons(_ns.items, states, can_connect, empty_section=true) }}
+        </div>
+        {% if can_connect %}<div class="empty-services-footer">
+            <a class="empty-services-all-link" href="{{ settings_href }}">
+                <span>Все подключения</span>
+                {{ icon('arrow-right') }}
+            </a>
+        </div>{% endif %}
+    </div>
+</aside>
+<dialog id="empty-services-dialog" class="shell-right-panel empty-services-dialog" data-empty-services-dialog data-dialog-handoff aria-labelledby="empty-services-dialog-title">
+    <div class="shell-dialog-heading flex items-center justify-between pb-2 mb-3 border-b">
+        <h2 id="empty-services-dialog-title" class="text-sm font-semibold">{{ title }}</h2>
+        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть панель сервисов">{{ icon('close') }}</button>
+    </div>
+    {% if description %}<p class="empty-services-hint mb-3">{{ description }}</p>{% endif %}
+    <div class="empty-services-body">
+        {{ service_buttons(_ns.items, states, can_connect, empty_section=true) }}
+    </div>
+    {% if can_connect %}<div class="empty-services-footer">
+        <a class="empty-services-all-link" href="{{ settings_href }}">
+            <span>Все подключения в настройках</span>
+            {{ icon('arrow-right') }}
+        </a>
+    </div>{% endif %}
+</dialog>
+{% endif %}
+{%- endmacro %}

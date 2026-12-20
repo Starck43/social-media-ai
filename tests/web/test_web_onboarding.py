@@ -1,10 +1,7 @@
 """Onboarding and navigation for a workspace that starts empty (docs/platform/API.md).
 
-A fresh sign-up lands on an empty dashboard, which is where the product used to
-lose people: the only hint was a flash message. `/onboarding` turns that
-into a two-step checklist whose forms POST to the *existing* create endpoints
-with `next=/onboarding`, so there is one implementation of "create" and the
-wizard cannot drift from the list pages.
+The source step posts directly. Task setup links to the unified editor.
+The legacy schedule form sends the browser to a fresh editor without saving.
 
 The navigation half pins the two invariants the old template violated: sections
 live as data (`app/web/nav.py`, not a tuple literal in the HTML), and the
@@ -13,7 +10,7 @@ mobile bar never contains a `#` placeholder — it has no room for a roadmap.
 `tests/conftest.py` forces `is_bypass()` for every test, so reads inside the
 ASGI stack see *all* workspaces: what a checklist step decides cannot be
 asserted by planting rows here. The tests therefore pin the rule the page
-implements — a step that is not done carries a form, a step that is done does
+implements — a step that is not done carries an action, a step that is done does
 not — and let the create endpoints be covered by what they write to the DB.
 """
 
@@ -31,7 +28,6 @@ from app.models import AgentTask, Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.types import JobType, PlatformRoleType, WorkspaceRoleType
 from app.web.nav import MOBILE_NAV_ITEMS, NAV_ITEMS
-from app.web.onboarding import SCHEDULE_PRESETS
 from app.web.task_forms import TARGET_FIELD_DEFS, _collection_edit
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 
@@ -39,9 +35,9 @@ CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав для этого действия"
 DONE = "готово"
 TODO = "не сделано"
-# Both wizard forms carry this hidden field; its presence is how a test tells
+# The source form carries this hidden field; its presence is how a test tells
 # "the member got the form" from "the member got the read-only note".
-WIZARD_MARKER = 'name="next" value="/onboarding"'
+WIZARD_MARKER = 'name="next" value="/web/onboarding"'
 # The control class as it was written out by hand, 80 times across the
 # templates. One macro (`_macros.control`) owns it now; a template that spells
 # it out again has reintroduced the drift that macro removed.
@@ -167,7 +163,6 @@ def _render(name: str, **extra) -> str:
         # The wizard: a workspace that has neither yet.
         "has_source": False,
         "has_task": False,
-        "presets": SCHEDULE_PRESETS,
     }
     context.update(extra)
     return templates.get_template(name).render(**context)
@@ -285,7 +280,9 @@ async def test_owner_gets_a_form_for_every_step_that_is_not_done() -> None:
             page = await client.get("/onboarding")
             assert page.status_code == 200
             assert "Начало работы" in page.text
-            assert page.text.count(WIZARD_MARKER) == page.text.count(TODO)
+            assert page.text.count(WIZARD_MARKER) + page.text.count(
+                'href="/web/tasks/new" class="ui-button ui-button-soft mt-4"'
+            ) == page.text.count(TODO)
             assert page.text.count(DONE) + page.text.count(TODO) == 2, "two steps"
         finally:
             await _drop(user, tenant_id)
@@ -321,14 +318,13 @@ async def test_wizard_creates_a_source_and_returns_to_the_wizard() -> None:
             source_id = source.id
 
             # The step reads as done for everyone the wizard is shown to: the
-            # source form is gone, the schedule form legitimately keeps its
-            # return-to-wizard marker until a schedule exists.
+            # source form is gone and task creation uses the canonical editor.
             page = await client.get("/onboarding")
             assert DONE in page.text
             assert 'action="/sources"' not in page.text, "the completed source step has no form"
-            assert page.text.count(WIZARD_MARKER) == page.text.count(TODO)
-            # With bypass, another workspace's task may make the schedule step
-            # done as well; its form is checked independently by _render().
+            assert page.text.count(WIZARD_MARKER) + page.text.count(
+                'href="/web/tasks/new" class="ui-button ui-button-soft mt-4"'
+            ) == page.text.count(TODO)
         finally:
             if source_id is not None:
                 with tenant_scope(bypass=True):
@@ -336,47 +332,26 @@ async def test_wizard_creates_a_source_and_returns_to_the_wizard() -> None:
             await _drop(user, tenant_id)
 
 
-async def test_wizard_creates_a_schedule() -> None:
+async def test_legacy_schedule_post_opens_editor_without_creating() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "OnbTask")
-        # A unified social-analysis task needs an active scenario in the
-        # workspace (the same rule the tasks page enforces).
-        from app.models import AgentScenario
-
-        with tenant_scope(bypass=True):
-            scenario = await AgentScenario.objects.create(
-                name=_name("onb-scenario"), analysis_types=["sentiment"], is_active=True, tenant_id=tenant_id
-            )
         name = _name("wizard-task")
-        task_id = None
         try:
             token = await _csrf(client, "/onboarding")
             resp = await client.post(
                 "/tasks",
                 data={
                     "name": name,
-                    "job_type": "analyze",
-                    "scenario_id": str(scenario.id),
-                    "cron_custom": "0 9 * * *",
+                    "job_type": "collect",
+                    "cron_custom": "@once",
                     "next": "/onboarding",
-                    "start_date": "2026-09-01",
                     "_csrf": token,
                 },
             )
-            assert resp.status_code == 200
-            assert resp.url.path == "/onboarding"
-            assert "создана" in resp.text
-
+            assert resp.status_code == 200 and resp.url.path == "/web/tasks/new"
             with tenant_scope(bypass=True):
-                task = await AgentTask.objects.filter(name=name).first()
-            assert task is not None
-            task_id = task.id
+                assert await AgentTask.objects.filter(name=name).first() is None
         finally:
-            if task_id is not None:
-                with tenant_scope(bypass=True):
-                    await AgentTask.objects.delete(id=task_id)
-            with tenant_scope(bypass=True):
-                await AgentScenario.objects.delete(id=scenario.id)
             await _drop(user, tenant_id)
 
 
@@ -395,6 +370,7 @@ async def test_read_only_member_gets_no_wizard_form_and_cannot_create() -> None:
 
             page = await m.get("/onboarding")
             assert page.status_code == 200
+            assert 'href="/web/tasks/new"' not in page.text
             assert WIZARD_MARKER not in page.text, "a read-only member must not get the wizard forms"
 
             # The hidden form is not the check: a crafted POST is refused, and

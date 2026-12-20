@@ -7,7 +7,9 @@ request.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 
@@ -15,6 +17,8 @@ from app.models.analysis.ai_analytics import AIAnalytics
 from app.models.collection.source import Source
 
 from .deps import render, tenant_filter_context
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -221,65 +225,40 @@ def _merge_result_feed(analyses: list[dict], digests: list[dict]) -> list[dict]:
     )[:5]
 
 
-async def _recent_tasks(
-    tenant_id: int | None,
-    is_superuser: bool = False,
-    filter_tenant_id: int | None = None,
-    *,
-    show_sources: bool = True,
-):
-    """Fetch the next three schedules that remain effectively runnable.
+async def _recent_tasks(tenant_id: int | None) -> list[dict]:
+    """Only visible schedule metadata is needed for the home content check."""
+    from sqlalchemy import and_, select
 
-    Source based schedules are excluded before querying source state when the
-    caller lacks source.view. The manager applies all other effective activity
-    rules in SQL before its limit, so paused or stale rows cannot crowd out the
-    actual next runs.
-    """
-    if tenant_id is None:
+    from app.core.database import async_session_maker
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.models.planner import Task, TaskTrigger
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.task_run_triggers import exhausted_schedule
+    from app.services.workspace.task_queries import OPEN_STATUSES
+    from app.types import ActionType
+
+    if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
         return []
-
-    from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    now = datetime.now(timezone.utc)
-    with tenant_scope(tenant_id):
-        tasks = await AgentTaskManager().upcoming_effective(now=now, include_source_based=show_sources, limit=3)
-    return [
-        {
-            "id": task.id,
-            "name": task.name,
-            "next_run_at": task.next_run_at,
-            "is_due": task.next_run_at <= now,
-            "last_status": task.last_status,
-        }
-        for task in tasks
-    ]
-
-
-async def _effective_active_ids(recent_tasks) -> set[int]:
-    """Task ids among `recent_tasks` that are effectively active.
-
-    Groups the (possibly multi-tenant, superuser) batch by workspace so the
-    "all active sources" fallback is resolved against the right tenant.
-    """
-    if not recent_tasks:
-        return set()
-    from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    mgr = AgentTaskManager()
-    by_tenant: dict[int, list] = {}
-    for t in recent_tasks:
-        by_tenant.setdefault(t.tenant_id, []).append(t)
-
-    effective: set[int] = set()
-    for tid, tasks in by_tenant.items():
-        with tenant_scope(tid):
-            active = await mgr.get_workspace_active_source_ids()
-        for t in tasks:
-            if mgr._task_effectively_active(t, active):
-                effective.add(t.id)
-    return effective
+    async with async_session_maker() as session, session.begin():
+        try:
+            _, actor_id, role = await task_service.action_actor(session, ActionType.VIEW, member_channel="web")
+        except PermissionError:
+            return []
+        rows = await session.execute(
+            select(Task.id, TaskTrigger.next_due_at)
+            .join(TaskTrigger, and_(TaskTrigger.tenant_id == Task.tenant_id, TaskTrigger.task_id == Task.id))
+            .where(
+                Task.tenant_id == tenant_id,
+                task_service.visibility(actor_id, role),
+                Task.status.in_(OPEN_STATUSES),
+                Task.paused_at.is_(None),
+                TaskTrigger.enabled.is_(True),
+                ~exhausted_schedule(),
+            )
+            .order_by(TaskTrigger.next_due_at, Task.id)
+            .limit(3)
+        )
+        return [{"id": task_id, "next_run_at": due} for task_id, due in rows]
 
 
 # A path of "" is rejected by FastAPI when the router is included, so the index
@@ -347,7 +326,7 @@ def _offers(perms) -> dict[str, bool]:
         "sources": can("source", "view"),
         "add_source": can("source", "view", "create"),
         "add_scenario": can("agentscenario", "view", "create"),
-        "tasks": can("agenttask", "view"),
+        "tasks": can("plannertask", "view"),
         "add_task": can("plannertask", "view", "create"),
         "digests": can("digestrun", "view"),
         "analytics": can("aianalytics", "view"),
@@ -436,6 +415,20 @@ async def _today_projection_for_request(
         session=session if isinstance(session, dict) else None,
     )
     repository = getattr(getattr(request, "state", None), "today_repository", None)
+    state_unknown = False
+    if user_id and tenant_id and repository is None:
+        # Canonical task state is durable. A session entry from an older build must
+        # not override it or silently reappear after an expiry, restore or revocation.
+        actor_states = {k: v for k, v in actor_states.items() if not k.startswith("plan:task:")}
+        try:
+            from app.services.workspace.today_task_state import read_task_states
+
+            actor_states.update(await read_task_states(user_id, tenant_id))
+        except PermissionError:
+            pass
+        except Exception:
+            logger.warning("Today task states unavailable", exc_info=True)
+            state_unknown = True
     tenant_obj = getattr(getattr(request, "state", None), "tenant", None)
     tz_name = (
         getattr(tenant_obj, "timezone", None)
@@ -453,7 +446,7 @@ async def _today_projection_for_request(
         tz=tz_name,
     )
     snapshot = await projection.snapshot(merged_results=recent_results)
-    return {"today": snapshot}
+    return {"today": snapshot, "task_state_unknown": state_unknown}
 
 
 async def _recent_runs_24h(offer: dict) -> list[dict]:
@@ -518,20 +511,30 @@ async def dashboard(request: Request):
 
     perms = getattr(request.state, "web_perms", None)
     offer = _offers(perms)
-    analyses = (
-        await _recent_results(filter_tenant_id if is_superuser else tenant_id, is_superuser, offer["sources"])
-        if offer["analytics"]
-        else []
-    )
-    digests = (
-        await _recent_digests(filter_tenant_id if is_superuser else tenant_id, is_superuser) if offer["digests"] else []
-    )
-    recent_results = _merge_result_feed(analyses, digests)
-    recent_tasks = (
-        await _recent_tasks(tenant_id, is_superuser, filter_tenant_id, show_sources=offer["sources"])
-        if offer["tasks"]
-        else []
-    )
+    # The personal feed checks actual result readership per actor and workspace.
+    # Do not mix unbounded legacy analytics with a false rolling-24-hour heading.
+    recent_results = []
+    feed_older = str((getattr(request, "query_params", None) or {}).get("older") or "") == "1"
+    personal_feed = {"items": [], "status": "unavailable", "window_label": "", "has_older": False}
+    other_priority = {"items": [], "partial": False}
+    if user is not None and tenant_id is not None:
+        try:
+            from app.services.workspace.today_agenda import other_workspace_priorities
+
+            other_priority = await other_workspace_priorities(request)
+        except PermissionError:
+            pass
+        except Exception:
+            other_priority["partial"] = True
+            logger.warning("Other workspace priorities unavailable", exc_info=True)
+        try:
+            from app.services.workspace.today_feed import personal_fresh_feed
+
+            personal_feed = await personal_fresh_feed(request, older=feed_older)
+        except Exception:
+            logger.warning("Today personal feed unavailable", exc_info=True)
+
+    recent_tasks = await _recent_tasks(tenant_id) if offer["tasks"] else []
     recent_runs_24h = await _recent_runs_24h(offer)
 
     pipeline = await _pipeline(filter_tenant_id if is_superuser else tenant_id, is_superuser, offer)
@@ -563,6 +566,10 @@ async def dashboard(request: Request):
         or "Europe/Moscow"
     )
     today_dock = build_today_dock_context(extra_context.get("today"), recent_runs_24h)
+    if next_step:
+        from app.web.section_services import section_service_context
+
+        extra_context.update(await section_service_context(request, "dashboard"))
 
     return render(
         request,
@@ -571,7 +578,6 @@ async def dashboard(request: Request):
         recent_results=recent_results,
         recent_runs_24h=recent_runs_24h,
         recent_tasks=recent_tasks,
-        source_schedule_status_unknown=bool(offer["tasks"] and not offer["sources"]),
         pipeline=pipeline,
         is_superuser=is_superuser,
         tenants=tenants,
@@ -579,19 +585,38 @@ async def dashboard(request: Request):
         offer=offer,
         next_step=next_step,
         can_open_chat=bool(getattr(perms, "can_open_chat", False)),
-        home_has_content=_home_has_content(extra_context.get("today"), recent_results, recent_tasks, pipeline),
+        home_has_content=bool(personal_feed.get("items"))
+        or _home_has_content(extra_context.get("today"), recent_results, recent_tasks, pipeline),
         today_date_label=_format_russian_date(tz_name),
         today_dock=today_dock,
+        personal_feed=personal_feed,
+        other_priority=other_priority,
+        feed_older=feed_older,
         **extra_context,
     )
+
+
+def _today_return(form):
+    """Keep view options when using the canonical authenticated home route."""
+    from fastapi.responses import RedirectResponse
+
+    from app.services.workspace.today import normalize_scope
+
+    query = {"scope": normalize_scope(str(form.get("scope") or ""))}
+    for key in ("show_dismissed", "older"):
+        if form.get(key) == "1":
+            query[key] = "1"
+    return RedirectResponse("/web/?" + urlencode(query), status_code=303, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/today/item-state")
 async def today_item_state(request: Request):
     """Per-actor seen/snooze/dismiss state for Today items without copying module rows."""
-    from fastapi.responses import JSONResponse, RedirectResponse
+    from fastapi.responses import JSONResponse
+    from sqlalchemy.exc import SQLAlchemyError
 
-    from app.services.workspace.today import normalize_scope, record_actor_item_state
+    from app.services.planner.tasks import PlannerUnavailable
+    from app.services.workspace.today import record_actor_item_state
     from app.web.deps import ensure_csrf
 
     user = getattr(request.state, "web_user", None)
@@ -606,25 +631,95 @@ async def today_item_state(request: Request):
 
     item_key = str(form.get("item_key") or "").strip()
     operation = str(form.get("operation") or "").strip().lower()
-    scope = normalize_scope(str(form.get("scope") or "mine"))
     raw_snooze = str(form.get("snooze_minutes") or "240").strip()
     snooze_minutes = int(raw_snooze) if raw_snooze.isdecimal() else 240
 
     try:
-        entry = record_actor_item_state(
-            getattr(user, "id", None),
-            tenant_id,
-            item_key,
-            operation,
-            snooze_minutes=snooze_minutes,
-            session=getattr(request, "session", None) if isinstance(getattr(request, "session", None), dict) else None,
-        )
+        from app.services.workspace.today_task_state import canonical_key, update_task_state
+
+        task_id = canonical_key(item_key, tenant_id)
+        if task_id is not None:
+            entry = await update_task_state(user.id, tenant_id, task_id, operation, minutes=snooze_minutes)
+        else:
+            entry = record_actor_item_state(
+                getattr(user, "id", None),
+                tenant_id,
+                item_key,
+                operation,
+                snooze_minutes=snooze_minutes,
+                session=(
+                    getattr(request, "session", None) if isinstance(getattr(request, "session", None), dict) else None
+                ),
+            )
     except PermissionError:
         return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
     except ValueError:
         return JSONResponse({"ok": False, "error": "invalid_item_state"}, status_code=422)
 
+    except PlannerUnavailable:
+        return JSONResponse({"ok": False, "error": "unavailable"}, status_code=404)
+    except (SQLAlchemyError, ImportError):
+        return JSONResponse({"ok": False, "error": "storage_unavailable"}, status_code=503)
+
     accept = (request.headers.get("accept") or "").lower()
     if "application/json" in accept or request.headers.get("x-requested-with") == "XMLHttpRequest":
         return JSONResponse({"ok": True, "item_state": entry}, headers={"Cache-Control": "no-store"})
-    return RedirectResponse(f"/?view=today&scope={scope}", status_code=303)
+    return _today_return(form)
+
+
+@router.post("/today/results/{workspace_id}/{run_id}/seen")
+async def today_result_seen(request: Request, workspace_id: int, run_id: int):
+    """A POST explicitly marks just one accessible terminal run for this viewer."""
+    from fastapi.responses import JSONResponse
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.web.deps import ensure_csrf
+
+    form = await request.form()
+    user = getattr(request.state, "web_user", None)
+    if user is None or not getattr(user, "is_active", False) or not ensure_csrf(request, str(form.get("_csrf") or "")):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    if not (0 < workspace_id < 2**63 and 0 < run_id < 2**63):
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    try:
+        from app.services.workspace.today_feed import mark_result_seen
+
+        saved = await mark_result_seen(request, workspace_id, run_id)
+    except (SQLAlchemyError, ImportError):
+        return JSONResponse({"error": "storage_unavailable"}, status_code=503)
+    if not saved:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return _today_return(form)
+
+
+@router.post("/today/tasks/{workspace_id}/{task_id}/open")
+async def today_open_other_task(request: Request, workspace_id: int, task_id: int):
+    """Only this explicit POST can switch an active workspace from a task link."""
+    from fastapi.responses import JSONResponse, RedirectResponse
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.services.workspace.today_agenda import may_open_task
+    from app.web.deps import ensure_csrf
+
+    form = await request.form()
+    user = getattr(request.state, "web_user", None)
+    if user is None or not getattr(user, "is_active", False) or not ensure_csrf(request, str(form.get("_csrf") or "")):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    if not (0 < workspace_id < 2**63 and 0 < task_id < 2**63):
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    result_id = None
+    if form.get("destination") == "results":
+        raw = str(form.get("run_id") or "")
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or not 0 < int(raw) < 2**31:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        result_id = int(raw)
+    try:
+        allowed = await may_open_task(request, workspace_id, task_id, result_id=result_id)
+    except (SQLAlchemyError, ImportError):
+        return JSONResponse({"error": "storage_unavailable"}, status_code=503)
+    if not allowed:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    request.session["app_tenant_id"] = workspace_id
+    # Only allow these two fixed, re-authorizing project routes. No redirect input or automatic POST.
+    suffix = "/results" if result_id is not None else ""
+    return RedirectResponse(f"/web/tasks/{task_id}{suffix}", status_code=303, headers={"Cache-Control": "no-store"})

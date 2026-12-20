@@ -116,7 +116,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 82. [P22-T82 — Operator job queue in SQLAdmin](../audit/p22/p22-t82.md) — **DONE 2026-12-14**. Accepted `f665f61d`, merged `b61ea79b`. Retired the user Jobs queue and moved redacted diagnostics and protected per-job controls into SQLAdmin.
 83. [P22-T83 — Embedded task chat layout and message deletion](../audit/p22/p22-t83.md) — **DONE 2026-12-14**. Accepted `179259bc`, merged `f4ca180d`. Aligned the embedded chat and verified confirmed message deletion stays within the selected conversation.
 84. [P22-T84 — Personal VK history and cross-account verification](../tasks/p22-t84.md). Owner deferred live checks until method access and explicit consent.
-85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96 synthetic evidence](../audit/p22/p22-t96.md) · [T97](../audit/p22/p22-t97.md) · [T98](../audit/p22/p22-t98.md) · [T99](../tasks/p22-t99.md) · [T100](../tasks/p22-t100.md) · [T101](../tasks/p22-t101.md). Operational private VK custody stays gated on [T105](../tasks/p22-t105.md).
+85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96 synthetic evidence](../audit/p22/p22-t96.md) · [T97](../audit/p22/p22-t97.md) · [T98](../audit/p22/p22-t98.md) · [T99](../audit/p22/p22-t99.md) · [T100](../audit/p22/p22-t100.md) · [T101](../tasks/p22-t101.md). Operational private VK custody stays gated on [T105](../tasks/p22-t105.md).
 
 ## Non-social task kinds
 
@@ -125,7 +125,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 86. [P22-T86 — Typed task kinds and source eligibility](../audit/p22/p22-t86.md). **DONE** (2026-12-14).
 87. [P22-T87 — Provider-ready public web discovery (O-5 off by default)](../audit/p22/p22-t87.md). **DONE** (2026-12-14).
 88. [P22-T88 — Web research as a selectable task source](../audit/p22/p22-t88.md). **DONE** (accepted `e4c29de5`, [#644](https://github.com/Starck43/social-media-ai/pull/644)).
-89. [P22-T89 — Read-only messenger and mail history intake](../audit/p22/p22-t89.md). **DONE** (accepted `9f010fcf`, [#645](https://github.com/Starck43/social-media-ai/pull/645)).
+89. [P22-T89 — Read-only messenger and mail history intake](../audit/p22/p22-t89.md). **DONE** (accepted `9f010fcf`, [#645](https://github.com/Starck43/social-media-ai/pull/645)). Bounded metadata via injected readers; no default live readers.
 90. [P22-T90 — Channel-aware correspondence timeline and task context](../audit/p22/p22-t90.md). **DONE** (2026-12-15, `655776a4`). Depends on T86, T89.
 91. [P22-T91 — Built-in document operations on permitted inputs](../audit/p22/p22-t91.md). **DONE** (2026-12-15, `944aa29f`).
 92. [P22-T92 — Documents, Files and Knowledge task entry points](../audit/p22/p22-t92.md). **DONE** (2026-12-15, `9181c7a2`). Depends on T86, T91.
@@ -142,13 +142,13 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 97. [P22-T97 — Independent maintenance identity and bounded dispatch](../audit/p22/p22-t97.md). **DONE** (2026-12-16 MSK, accepted `cfefb2dc`, merged `b260b945`). Numbered 0177–0178, bounded maintenance checks and claim-bound payer consent; no production rollout.
 98. [P22-T98](../audit/p22/p22-t98.md) — Subscription schedules and signed morning briefs. **DONE** (2026-12-17 MSK, accepted `f726a19f`, merged `923474ce`). Scheduled code only; rollout remains OFF and T98-F7 is separate.
     - [P22-T98-F7](../tasks/p22-t98-f7.md) — Native manual digest delivery and retained receipt boundaries after T98.
-99. [P22-T99](../tasks/p22-t99.md) — Native effects after T98.
-100. [P22-T100](../tasks/p22-t100.md) — Canonical commands and Web parity.
+99. [P22-T99 — Native effects and authorized action history](../audit/p22/p22-t99.md) — **DONE 2026-12-19** (accepted `583d3244`, integrated `fe945e06`). Isolated trigger, settlement and reversal evidence. Live transition remains with T85.
+100. [P22-T100 — Canonical commands and Web parity](../audit/p22/p22-t100.md) — **DONE 2026-12-20** (104fdc93). Retired schedule writes and launches at the old entry points. T85 and T101 retain operational and storage migration.
 101. [P22-T101](../tasks/p22-t101.md) — Remove superseded storage after comparison and cutover.
 102. [P22-T102 — Source catalog, checks and agent entry points](../audit/p22/p22-t102.md). **DONE** (2026-12-15, `01e86bd1`). Sources lives under Agent. Settings owns credentials.
 103. [P22-T103 — Source detail overview and shared editor controls](../audit/p22/p22-t103.md). **DONE** (2026-12-15, `99fe33a3`). The page and dialog show collection readiness, access and task links and share the editor controls.
 104. [P22-T104 — Source catalog and detail UI polish, actions menu, dependent settings, and desktop sidebar](../audit/p22/p22-t104.md). **DONE** (2026-12-15, `3be041df`). Catalog filter pills, transparent tables/settings, «Действия» menu, consistent modal open, fail-closed/legacy-safe dependent field validation, inline «Активен» switch, and full-height desktop right sidebar.
-105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). [#715](https://github.com/Starck43/social-media-ai/pull/715) verified saved SEARCH anchors, schedule revision pins and retained history on synthetic data only. T105 is still open; operational transfer requires separate approval and T85 evidence.
+105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Isolated development only: [#715](https://github.com/Starck43/social-media-ai/pull/715) verified synthetic saved SEARCH bindings, revision pins and retained history; [#733](https://github.com/Starck43/social-media-ai/pull/733) verified preview and HOLD while a prior run was unresolved. Neither transferred custody or activated VK. The private custody contract remains unresolved for the affected T101 retirement path; [#734](https://github.com/Starck43/social-media-ai/pull/734) is a docs-only draft proposal. Operational transfer requires separate approval and T85 evidence.
 106. [P22-T106 — VK deployment callback and password defaults](../audit/p22/p22-t106.md). **DONE** (2026-12-16, `07e62acd`). Derive callbacks from the public URL and resolve the documented password minimum per environment.
 107. [P22-T107 — Deployment settings cleanup](../audit/p22/p22-t107.md). **DONE** (2026-12-16, `b0320e05`). Removed nine inactive settings and honored shorter production access token lifetimes.
 108. [P22-T108 — In-place source connections and usage](../audit/p22/p22-t108.md). **DONE** (2026-12-16, `b2aa6825`, merge `8bc0be91`). Six service dialogs, separate VK sandbox, task usage badges and bounded diagnostics.
@@ -162,3 +162,19 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 116. [P22-T116](../audit/p22/p22-t116.md) — DONE 2026-12-16. Chat status and uniform icon actions at `fb5f5150`.
 117. [P22-T117](../audit/p22/p22-t117.md) — DONE 2026-12-16. Personal notifications, category preferences and scoped acknowledgement at `e6c8b6b6`, integrated `fe4c5adb`.
 118. [P22-T118](../audit/p22/p22-t118.md) — DONE 2026-12-16. Preference constraint compatibility at `9b84731f`, merged `b8a90517`. Local public and test_schema verified at 0183.
+119. [P22-T119](../audit/p22/p22-t119.md) — DONE 2026-12-19. Actor-owned Telegram discovery, bounded collection and staging; accepted `daacd1f9`, integrated `75a2ae81`. Synthetic evidence only; no activation.
+120. [P22-T120](../audit/p22/p22-t120.md) — DONE 2026-12-20. One confirmation for paid publication and immediate launch. Accepted `82e64e64`, integrated `1eddb4e2`. Worker outcome tracked separately in ROADMAP.
+
+124. [P22-T124 — Responsive shared model picker](../audit/p22/p22-t124.md). **DONE** (2026-12-20; accepted `87ae4433`, integrated `21275140`, [#719](https://github.com/Starck43/social-media-ai/pull/719)).
+125. [P22-T125](../audit/p22/p22-t125.md) — DONE 2026-12-20. Canonical task numbers and private draft setup link. Accepted `8df0497e`, integrated `697b5586`.
+126. [P22-T126 — Empty-section service panel audit fixes](../audit/p22/p22-t126.md). **DONE** (2026-12-20; accepted `7c140692`, integrated `8451bf58`, [#722](https://github.com/Starck43/social-media-ai/pull/722)).
+127. [P22-T127 — Readable saved answers and task-scoped downloads](../audit/p22/p22-t127.md). **DONE** (2026-12-20; accepted `535d0667`, integrated `e43129cf`, [#723](https://github.com/Starck43/social-media-ai/pull/723)). Selected-result deletion is separate and was not delivered.
+128. [P22-T128 — Save the chat model without reloading the conversation](../audit/p22/p22-t128.md). **DONE** (2026-12-20; accepted `01f41e86`, integrated `ff5275b5`, [#724](https://github.com/Starck43/social-media-ai/pull/724)).
+129. [P22-T129 — Clarify digest destinations and surface source connectors](../audit/p22/p22-t129.md). **DONE** (2026-12-20; UI only, accepted `25d5c9dc`, integrated `951e505e`, [#728](https://github.com/Starck43/social-media-ai/pull/728)).
+130. [P22-T130 — Evidence drawer and inline controls](../audit/p22/p22-t130.md). **DONE** (2026-12-20; accepted `ce822c6c`, integrated `071362cf`, [#727](https://github.com/Starck43/social-media-ai/pull/727)).
+131. [P22-T131 — Shared monitoring result confirmation](../tasks/p22-t131.md).
+132. [P22-T132 — Personal Today briefing and actionable dashboard](../audit/p22/p22-t132.md). **DONE** (2026-12-21; accepted `a0c80144`, integrated `1e587bdc`, [#732](https://github.com/Starck43/social-media-ai/pull/732)).
+133. [P22-T133 — First-step view for a verified empty Today workspace](../tasks/p22-t133.md).
+134. [P22-T134 — Compact actions for a saved result](../audit/p22/p22-t134.md). **DONE** (2026-12-21; accepted `e50e9d09`, integrated `1ebf7647`, [#736](https://github.com/Starck43/social-media-ai/pull/736)).
+135. [P22-T135 — Task scenario and contextual operations panel](../tasks/p22-t135.md).
+136. [P22-T136 — Shared style regressions after #737](../tasks/p22-t136.md).

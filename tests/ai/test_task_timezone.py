@@ -155,7 +155,7 @@ async def test_default_tasks_are_bootstrapped_in_the_workspace_zone(client: Asyn
     user, tenant_id = await _register_workspace(client, "TzBoot", WORKSPACE_TZ)
     try:
         from app.core.database import async_session_maker
-        from app.models.scheduling.agent_task import MaintenanceSchedule
+        from app.models.scheduling.maintenance import MaintenanceSchedule
         from app.tasks.bootstrap import ensure_default_tasks
 
         with tenant_scope(tenant_id):

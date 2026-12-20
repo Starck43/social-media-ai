@@ -18,7 +18,7 @@
     box-sizing: border-box;
     padding: clamp(1.1rem, 2.5vw, 1.65rem);
     border: 1px solid var(--color-border);
-    border-radius: 1rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
 }
 
@@ -95,7 +95,7 @@
     width: 100%;
     min-height: 42px;
     margin-top: .35rem;
-    border-radius: .75rem;
+    border-radius: var(--ui-radius-card);
     font-weight: 400;
 }
 
@@ -215,7 +215,7 @@
     flex-wrap: wrap;
     gap: .35rem;
     padding: .3rem;
-    border-radius: .85rem;
+    border-radius: var(--ui-radius-card);
     border: 1px solid var(--color-border);
     background: color-mix(in srgb, var(--color-surface-secondary) 70%, var(--color-surface));
     width: fit-content;
@@ -228,7 +228,7 @@
     gap: .4rem;
     padding: .45rem .85rem;
     border: 1px solid transparent;
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-control);
     background: transparent;
     color: var(--color-text-secondary);
     font-size: .8125rem;
@@ -278,7 +278,7 @@
     min-width: 0;
     padding: .1rem .3rem;
     border: 0;
-    border-radius: .35rem;
+    border-radius: var(--ui-radius-badge);
     background: transparent;
     color: var(--ui-accent);
     font-size: .75rem;
@@ -299,7 +299,7 @@
 .task-drawer-summary-box {
     margin-top: 1rem;
     padding: .95rem 1.05rem;
-    border-radius: .9rem;
+    border-radius: var(--ui-radius-card);
     border: 1px solid var(--color-border);
 }
 
@@ -419,7 +419,7 @@
     align-items: flex-start;
     gap: .65rem;
     padding: .8rem 1rem;
-    border-radius: .85rem;
+    border-radius: var(--ui-radius-card);
     border: 1px solid color-mix(in srgb, var(--ui-accent) 32%, var(--color-border));
     background: color-mix(in srgb, var(--ui-accent-soft) 65%, var(--color-surface));
     font-size: .8125rem;
@@ -450,7 +450,7 @@
     display: grid;
     gap: .65rem;
     padding: 1.1rem;
-    border-radius: .9rem;
+    border-radius: var(--ui-radius-card);
     border: 1px solid var(--color-border);
     background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
 }
@@ -471,7 +471,7 @@
 
 .task-editor-item {
     padding: .65rem .75rem;
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-control);
     border: 1px solid var(--color-border);
     background: var(--color-surface-secondary);
 }
@@ -492,7 +492,7 @@
 
 .task-editor-error {
     margin-bottom: .75rem;
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-control);
 }
 
 .task-editor .task-editor-danger:hover {
@@ -539,7 +539,7 @@
     padding: .65rem .85rem;
     min-height: 44px;
     border: 1px solid var(--color-border);
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-control);
     cursor: pointer;
 }
 
@@ -739,7 +739,7 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--detail .task-e
     gap: .75rem;
     padding: .75rem .9rem;
     border: 1px solid var(--ui-accent);
-    border-radius: .75rem;
+    border-radius: var(--ui-radius-card);
     background: var(--ui-accent-soft);
     color: var(--color-text);
 }
@@ -778,7 +778,7 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor-agent > iframe 
 
 dialog.task-editor-dialog {
     width: min(100%, 40rem);
-    border-radius: 14px 0 0 14px;
+    border-radius: var(--ui-radius-card) 0 0 var(--ui-radius-card);
     box-shadow: -12px 0 40px rgb(2 6 23 / .45);
 }
 
@@ -795,7 +795,7 @@ dialog.task-editor-dialog.task-editor-dialog--centered {
     max-height: calc(100dvh - 2rem);
     margin: auto;
     border: 1px solid var(--color-border);
-    border-radius: 16px;
+    border-radius: var(--ui-radius-card);
     background: var(--color-bg);
     box-shadow: 0 24px 60px rgb(2 6 23 / .45);
     overflow: hidden;
@@ -864,7 +864,7 @@ dialog.task-editor-dialog::backdrop {
     gap: .75rem;
     padding: .95rem 1.05rem;
     border: 1px solid var(--color-border);
-    border-radius: .9rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
 }
 
@@ -884,7 +884,7 @@ dialog.task-editor-dialog::backdrop {
     display: grid;
     gap: .3rem;
     padding: .75rem .85rem;
-    border-radius: .75rem;
+    border-radius: var(--ui-radius-card);
     border: 1px solid color-mix(in srgb, var(--color-warning) 35%, var(--color-border));
     background: color-mix(in srgb, var(--color-warning) 8%, var(--color-surface));
 }
@@ -911,7 +911,7 @@ dialog.task-editor-dialog::backdrop {
     padding: .45rem .6rem;
     min-height: 42px;
     border: 1px solid var(--color-border);
-    border-radius: .75rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
 }
 
@@ -997,7 +997,7 @@ dialog.task-editor-dialog::backdrop {
     margin-top: 1rem;
     padding: .85rem 1rem;
     border: 1px solid var(--color-border);
-    border-radius: .75rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--color-text) 2%, var(--color-surface));
 }
 
@@ -1028,7 +1028,7 @@ dialog.task-editor-dialog::backdrop {
     align-items: center;
     gap: .4rem;
     padding: .3rem .65rem;
-    border-radius: .5rem;
+    border-radius: var(--ui-radius-control);
     font-size: .8125rem;
     font-weight: 600;
     border: 1px solid color-mix(in srgb, var(--color-cyan-600) 45%, var(--color-border));
@@ -1056,7 +1056,7 @@ dialog.task-editor-dialog::backdrop {
     margin: 0;
     padding: .9rem 1rem;
     border: 1px solid var(--color-border);
-    border-radius: .75rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--color-text) 2%, var(--color-surface));
     display: grid;
     gap: .75rem;
@@ -1085,7 +1085,7 @@ dialog.task-editor-dialog::backdrop {
     font-size: .75rem;
     line-height: 1.2;
     padding: .15rem .45rem;
-    border-radius: .4rem;
+    border-radius: var(--ui-radius-badge);
     border: 1px solid var(--color-border);
     background: var(--color-surface);
     color: var(--color-text-secondary);
@@ -1102,7 +1102,7 @@ dialog.task-editor-dialog::backdrop {
     height: 1.75rem;
     padding: 0;
     border: 1px solid var(--color-border);
-    border-radius: .4rem;
+    border-radius: var(--ui-radius-badge);
     background: transparent;
     color: var(--color-text-secondary);
     cursor: pointer;
@@ -1153,7 +1153,7 @@ dialog.task-editor-dialog::backdrop {
     align-items: center;
     gap: .4rem;
     padding: .35rem .65rem;
-    border-radius: .55rem;
+    border-radius: var(--ui-radius-control);
     border: 1px solid var(--color-border);
     background: var(--color-surface);
     font-size: .8125rem;
@@ -1257,7 +1257,7 @@ dialog.task-editor-dialog::backdrop {
 .task-editor-notice {
     margin: 0 0 .9rem;
     padding: .6rem .85rem;
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-control);
     border: 1px solid color-mix(in srgb, var(--ui-accent, var(--color-cyan-600)) 25%, var(--color-border));
     background: color-mix(in srgb, var(--ui-accent, var(--color-cyan-600)) 6%, var(--color-surface));
     color: var(--color-text);
@@ -1374,7 +1374,7 @@ dialog.task-editor-dialog::backdrop {
     align-items: flex-start;
     margin: 0;
     padding: .85rem 1rem;
-    border-radius: .75rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     transition: border-color .15s ease, background-color .15s ease;
 }
@@ -1457,7 +1457,7 @@ dialog.task-editor-dialog::backdrop {
 
 /* Bounded run history shares progress bars across both application themes. */
 .task-run-history { display:grid; gap:1rem; margin:0; padding:0; list-style:none; }
-.task-run-card { padding:1rem; border:1px solid var(--border-color, #64748b40); border-radius:var(--app-radius, .75rem); }
+.task-run-card { padding:1rem; border:1px solid var(--border-color, #64748b40); border-radius:var(--ui-radius-card); }
 .task-run-card-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.5rem; font-size:.875rem; }
 .task-run-card-heading time { opacity:.7; font-size:.75rem; }
 .task-run-history-toggle { margin-top: .75rem; }
@@ -1474,7 +1474,7 @@ dialog.task-editor-dialog::backdrop {
     display: grid;
     gap: .4rem;
     padding: .75rem .9rem;
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-control);
     border: 1px solid var(--border-color, #64748b40);
     background: var(--surface-subtle, rgba(148, 163, 184, .08));
 }
@@ -1494,7 +1494,7 @@ dialog.task-editor-dialog::backdrop {
     gap: .75rem;
     padding: .9rem;
     border: 1px solid var(--border-color, #64748b40);
-    border-radius: .75rem;
+    border-radius: var(--ui-radius-card);
     background: var(--surface-card, transparent);
 }
 .task-setup-choice-body {
@@ -1512,7 +1512,7 @@ dialog.task-editor-dialog::backdrop {
     min-height: 2rem;
     margin: 0;
     border: 0;
-    border-radius: .4rem;
+    border-radius: var(--ui-radius-badge);
     min-width: 0;
     flex-wrap: wrap;
     gap: .25rem .4rem;
@@ -1544,7 +1544,7 @@ dialog.task-editor-dialog::backdrop {
     gap: .75rem;
     padding: .75rem 1rem;
     border: 1px solid color-mix(in srgb, var(--ui-accent) 30%, var(--color-border));
-    border-radius: .85rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--ui-accent-soft) 45%, var(--color-surface));
 }
 
@@ -1592,7 +1592,7 @@ dialog.task-editor-dialog::backdrop {
     min-height: 2.5rem;
     padding: .35rem .55rem;
     border: none;
-    border-radius: .6rem;
+    border-radius: var(--ui-radius-control);
     background: transparent;
     color: var(--color-text-secondary);
     cursor: pointer;
@@ -1734,7 +1734,7 @@ html:has(.task-instructions-layer:modal),
     color: var(--color-text);
     background: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: 1rem;
+    border-radius: var(--ui-radius-card);
     overscroll-behavior: contain;
 }
 .task-workspace-dialog::backdrop { background: rgb(2 6 23 / .6); }
@@ -1780,7 +1780,7 @@ html:has(.task-instructions-layer:modal),
     gap: .45rem;
     padding: .55rem .65rem;
     border: 1px solid color-mix(in srgb, var(--ui-accent) 28%, var(--color-border));
-    border-radius: .7rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--ui-accent-soft) 35%, var(--color-surface));
 }
 
@@ -1971,7 +1971,7 @@ html:has(.task-instructions-layer:modal),
     gap: .55rem;
     padding: .5rem .65rem;
     border: 1px solid var(--color-border);
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-control);
     cursor: pointer;
     background: var(--color-surface);
 }
@@ -2008,7 +2008,7 @@ html:has(.task-instructions-layer:modal),
     gap: .35rem;
     padding: .45rem .55rem;
     border: 1px solid var(--color-border);
-    border-radius: .6rem;
+    border-radius: var(--ui-radius-control);
     margin-top: .25rem;
 }
 

@@ -6,11 +6,15 @@ the retired excluded_users key has no reader (docs/connectors/COLLECTION.md#task
 """
 
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 
-from app.models import AgentTask, Platform, Source
+from app.core.tenant_context import tenant_scope
+from app.models import AgentTask, Job, Source
 from app.types import SourceType
+from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
+from tests.shared.legacy_web_form import _activate_selected_sources, _replace_task_sources
 from tests.shared.platform_catalog import shared_platform
 
 
@@ -21,20 +25,47 @@ async def platform():
 
 
 @pytest.fixture
-async def sources(platform):
-    items = []
-    for name in ("alpha", "beta", "skipme"):
-        s = await Source.objects.create(
-            platform_id=platform.id,
-            name=name,
-            source_type=SourceType.CHANNEL.name,
-            external_id=name,
-            is_active=True,
-        )
-        items.append(s)
-    yield items
-    for s in items:
-        await Source.objects.delete_by_id(s.id)
+async def sources(platform, personal_world):  # noqa: F811
+    # Capability receipts outlive jobs. Own their workspace for the whole test.
+    with tenant_scope(personal_world.tenants[0].id):
+        items = []
+        for name in ("alpha", "beta", "skipme"):
+            source = await Source.objects.create(
+                platform_id=platform.id,
+                name=name,
+                source_type=SourceType.CHANNEL.name,
+                external_id=name,
+                is_active=True,
+            )
+            items.append(source)
+        yield items
+
+
+async def _run_collect(task):
+    from app.jobs.handlers import handle_collect
+
+    now = datetime.now(timezone.utc)
+    job = await Job.objects.create(
+        job_type="collect",
+        agent_task_id=task.id,
+        status="running",
+        payload={},
+        run_at=now,
+        started_at=now,
+        attempts=1,
+    )
+    return await handle_collect({"agent_task_id": task.id, "job_id": job.id})
+
+
+async def test_historical_form_activates_only_selected_sources(sources):
+    selected, other = sources[:2]
+    for source in (selected, other):
+        await Source.objects.update_by_id(source.id, is_active=False)
+
+    await _activate_selected_sources(selected.tenant_id, [selected.id])
+
+    assert (await Source.objects.get(id=selected.id)).is_active
+    assert not (await Source.objects.get(id=other.id)).is_active
 
 
 def _fake_result(content_count=3):
@@ -43,9 +74,6 @@ def _fake_result(content_count=3):
 
 async def test_handle_collect_uses_m2m_sources(platform, sources, monkeypatch):
     """Sources come from the task's m2m set, not every active source."""
-    from app.jobs.handlers import handle_collect
-    from app.web.tasks import _replace_task_sources
-
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
@@ -69,13 +97,14 @@ async def test_handle_collect_uses_m2m_sources(platform, sources, monkeypatch):
             selection_scope=None,
             task_id=None,
             collection_context=None,
+            seen_items=None,
         ):
             called.append(source.id)
             return _fake_result()
 
         monkeypatch.setattr("app.services.monitoring.collector.ContentCollector.collect_from_source", fake_collect)
 
-        stats = await handle_collect({"agent_task_id": task.id})
+        stats = await _run_collect(task)
         assert called == [sources[0].id]
         assert stats["sources"] == 1
         assert stats["items"] == 3
@@ -125,8 +154,6 @@ async def test_the_collect_notification_admits_an_unmeasured_counter(platform, s
 
 async def test_handle_collect_passes_lane_evidence_per_source(platform, sources, monkeypatch):
     """Comment and candidate evidence reach the per-source report unchanged."""
-    from app.jobs.handlers import handle_collect
-
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
@@ -135,8 +162,6 @@ async def test_handle_collect_passes_lane_evidence_per_source(platform, sources,
         is_active=True,
     )
     try:
-        from app.web.tasks import _replace_task_sources
-
         await _replace_task_sources(task.id, [sources[0].id], task.tenant_id)
 
         comments = {"posts": 1, "fetched": 3, "limit_reached": False, "warnings": [], "errors": 0, "error_codes": []}
@@ -155,7 +180,7 @@ async def test_handle_collect_passes_lane_evidence_per_source(platform, sources,
 
         monkeypatch.setattr("app.services.monitoring.collector.ContentCollector.collect_from_source", fake_collect)
 
-        stats = await handle_collect({"agent_task_id": task.id})
+        stats = await _run_collect(task)
 
         row = stats["per_source"][0]
         assert row["comments"] == comments
@@ -173,8 +198,6 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
     source page has to answer. `per_source` keeps the breakdown, and a failing
     source is recorded too (as an error) rather than vanishing from the report.
     """
-    from app.jobs.handlers import handle_collect
-
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
@@ -183,8 +206,6 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
         is_active=True,
     )
     try:
-        from app.web.tasks import _replace_task_sources
-
         await _replace_task_sources(task.id, [sources[0].id, sources[1].id], task.tenant_id)
 
         async def fake_collect(
@@ -198,6 +219,7 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
             selection_scope=None,
             task_id=None,
             collection_context=None,
+            seen_items=None,
         ):
             if source.id == sources[1].id:
                 raise RuntimeError("токен истёк")
@@ -205,7 +227,7 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
 
         monkeypatch.setattr("app.services.monitoring.collector.ContentCollector.collect_from_source", fake_collect)
 
-        stats = await handle_collect({"agent_task_id": task.id})
+        stats = await _run_collect(task)
 
         by_id = {row["source_id"]: row for row in stats["per_source"]}
         assert set(by_id) == {sources[0].id, sources[1].id}
@@ -223,8 +245,6 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
 
 async def test_handle_collect_reports_an_empty_source_as_empty(platform, sources, monkeypatch):
     """A source that yielded nothing is still an outcome worth recording."""
-    from app.jobs.handlers import handle_collect
-
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
@@ -233,8 +253,6 @@ async def test_handle_collect_reports_an_empty_source_as_empty(platform, sources
         is_active=True,
     )
     try:
-        from app.web.tasks import _replace_task_sources
-
         await _replace_task_sources(task.id, [sources[0].id], task.tenant_id)
 
         async def fake_collect(
@@ -248,12 +266,13 @@ async def test_handle_collect_reports_an_empty_source_as_empty(platform, sources
             selection_scope=None,
             task_id=None,
             collection_context=None,
+            seen_items=None,
         ):
             return None
 
         monkeypatch.setattr("app.services.monitoring.collector.ContentCollector.collect_from_source", fake_collect)
 
-        stats = await handle_collect({"agent_task_id": task.id})
+        stats = await _run_collect(task)
 
         assert stats["empty"] == 1
         assert stats["per_source"][0]["outcome"] == "empty"
@@ -268,8 +287,6 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
     The field was removed from algorithms/forms/CLI together with
     blacklist/whitelist; a leftover payload key must not silently skip sources.
     """
-    from app.jobs.handlers import handle_collect
-
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
@@ -278,8 +295,6 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
         is_active=True,
     )
     try:
-        from app.web.tasks import _replace_task_sources
-
         await _replace_task_sources(task.id, [s.id for s in sources], task.tenant_id)
 
         called = []
@@ -295,13 +310,14 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
             selection_scope=None,
             task_id=None,
             collection_context=None,
+            seen_items=None,
         ):
             called.append(source.id)
             return _fake_result()
 
         monkeypatch.setattr("app.services.monitoring.collector.ContentCollector.collect_from_source", fake_collect)
 
-        stats = await handle_collect({"agent_task_id": task.id})
+        stats = await _run_collect(task)
         assert called == [s.id for s in sources]
         assert stats["excluded"] == 0
         assert stats["sources"] == len(sources)
@@ -311,9 +327,6 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
 
 async def test_handle_collect_passes_task_collection_context(platform, sources, monkeypatch):
     """The parsed intent and provider capabilities reach the collector."""
-    from app.jobs.handlers import handle_collect
-    from app.web.tasks import _replace_task_sources
-
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
@@ -343,13 +356,14 @@ async def test_handle_collect_passes_task_collection_context(platform, sources, 
             selection_scope=None,
             task_id=None,
             collection_context=None,
+            seen_items=None,
         ):
             captured["context"] = collection_context
             return _fake_result()
 
         monkeypatch.setattr("app.services.monitoring.collector.ContentCollector.collect_from_source", fake_collect)
 
-        stats = await handle_collect({"agent_task_id": task.id})
+        stats = await _run_collect(task)
 
         context = captured["context"]
         assert context.platform == "vk"
@@ -362,16 +376,25 @@ async def test_handle_collect_passes_task_collection_context(platform, sources, 
         await AgentTask.objects.delete_by_id(task.id)
 
 
-async def test_handle_collect_rejects_a_malformed_collection_block(platform, sources, monkeypatch):
-    """A bad collection config is a source error, not a guessed post-only run."""
-    from app.jobs.handlers import handle_collect
-    from app.web.tasks import _replace_task_sources
+@pytest.mark.parametrize("invalid_at", ["admission", "source"])
+async def test_handle_collect_rejects_a_malformed_collection_block(platform, sources, monkeypatch, invalid_at):
+    """Reject bad intent before discovery and report any later per-source parse failure."""
+    from app.services.collection.context import build_collection_context
+    from app.services.collection.intent import CollectionIntentError
+
+    invalid = {"collection": {"limit": 0}}
+    if invalid_at == "source":
+        # Simulate malformed input at the source boundary after valid admission.
+        def invalid_context(payload, **kwargs):
+            return build_collection_context(invalid, **kwargs)
+
+        monkeypatch.setattr("app.services.collection.context.build_collection_context", invalid_context)
 
     task = await AgentTask.objects.create(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
         cron_expr="@once",
-        payload={"collection": {"limit": 0}},
+        payload=invalid if invalid_at == "admission" else {},
         is_active=True,
     )
     try:
@@ -383,7 +406,13 @@ async def test_handle_collect_rejects_a_malformed_collection_block(platform, sou
 
         monkeypatch.setattr("app.services.monitoring.collector.ContentCollector.collect_from_source", fake_collect)
 
-        stats = await handle_collect({"agent_task_id": task.id})
+        if invalid_at == "admission":
+            with pytest.raises(CollectionIntentError, match="^collection_limit_out_of_range$"):
+                await _run_collect(task)
+            assert called == []
+            return
+
+        stats = await _run_collect(task)
 
         assert called == []
         assert stats["error"] == 1

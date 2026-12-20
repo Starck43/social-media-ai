@@ -258,6 +258,7 @@
         const scope = section.querySelector("[data-vk-expand]");
         const expand = scope?.querySelector("input");
         const city = fields.querySelector("[data-vk-city-box], [data-inline-vk-city]");
+        const tgDiscovery = fields.querySelector("[data-telegram-discovery]");
         const pageSize = 6;
         let limit = pageSize;
         function syncSources() {
@@ -289,26 +290,46 @@
                 more.hidden = matches <= limit;
             }
             const vk = active.has("vk");
+            const tg = active.has("telegram");
+            const hasDiscovery = vk || tg;
             const implicit = !selected && !fields.querySelector('input[type="hidden"][name="source_ids"]') &&
                 !fields.querySelector('[name="usernames"]').value.trim();
             if (expand) {
-                scope.hidden = !vk || implicit || anchor;
+                scope.hidden = !hasDiscovery || implicit || anchor;
                 expand.disabled = scope.hidden;
-                if (!vk || anchor) expand.checked = false;
+                if (!hasDiscovery || anchor) expand.checked = false;
+                const toggleLabel = scope.querySelector(".ui-toggle-label, label > span:not([aria-hidden])");
+                if (toggleLabel) {
+                    toggleLabel.textContent = tg && !vk
+                        ? "Также искать за пределами выбранных каналов и групп Telegram"
+                        : vk && !tg
+                          ? "Также искать за пределами выбранных страниц VK"
+                          : "Также искать за пределами выбранных источников";
+                }
             }
-            const broad = vk && (anchor || implicit || expand?.checked);
+            const broad = hasDiscovery && (anchor || implicit || expand?.checked);
+            const broadVk = vk && (anchor || implicit || expand?.checked);
             if (city) {
-                city.hidden = !broad;
-                for (const el of city.querySelectorAll("input")) el.disabled = !broad;
+                city.hidden = !broadVk;
+                for (const el of city.querySelectorAll("input")) el.disabled = !broadVk;
+            }
+            if (tgDiscovery) {
+                tgDiscovery.hidden = !tg;
             }
             const kinds = [...section.querySelectorAll('[name="source_types"]')];
             for (const el of kinds) el.disabled = !broad;
             let hint = "Фразы отбирают публикации выбранных источников. Без фраз собираются все доступные публикации.";
             if (broad) {
-                hint = "Введите фразы для поиска по доступным публикациям ВКонтакте. Нужен личный доступ VK.";
+                if (tg && !vk) {
+                    hint = "Введите фразы для поиска по открытым каналам, группам и сообщениям Telegram. Нужен подключённый аккаунт Telegram в пространстве.";
+                } else if (vk && tg) {
+                    hint = "Введите фразы для поиска по доступным публикациям ВКонтакте и Telegram. Нужны подключённые аккаунты в пространстве.";
+                } else {
+                    hint = "Введите фразы для поиска по доступным публикациям ВКонтакте. Нужен личный доступ VK.";
+                }
                 if ((selected && !anchor) || selected > 1) hint += " В выбранных источниках те же фразы служат фильтром.";
                 if (kinds.length && kinds.every(el => el.value === "user")) hint += " Поиск профилей ограничен людьми.";
-                if (kinds.length && kinds.every(el => el.value !== "user")) hint += " Поиск профилей ограничен сообществами.";
+                if (kinds.length && kinds.every(el => el.value !== "user")) hint += " Поиск профилей ограничен сообществами и каналами.";
             }
             section.querySelector("[data-scope-hint]").textContent = hint;
         }

@@ -123,8 +123,9 @@ async def available_operations(session, job) -> tuple[str, ...]:
     from app.core.tenant_context import current_tenant_id
     from app.models.audit.action_audit_event import ActionAuditEvent
     from app.models.planner.task_run import TaskRun
-    from app.models.scheduling.agent_task import AgentTask, MaintenanceSchedule
+    from app.models.scheduling.agent_task import AgentTask
     from app.models.scheduling.job import Job
+    from app.models.scheduling.maintenance import MaintenanceSchedule
 
     if job is None or job.tenant_id != current_tenant_id():
         return ()

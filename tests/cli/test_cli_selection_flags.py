@@ -20,6 +20,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "cli" / "commands" / "tasks.py"
+LEGACY = ROOT / "tests/shared/legacy_cli_writers.py"
 COLLECT = ROOT / "cli" / "commands" / "collect.py"
 WRITER_MODULE = ROOT / "app" / "models" / "managers" / "task_inputs.py"
 
@@ -50,7 +51,7 @@ def _option_flags(function):
 
 @pytest.fixture(scope="module")
 def main_tree():
-    return _tree(MAIN)
+    return ast.Module(body=[*_tree(MAIN).body, *_tree(LEGACY).body], type_ignores=[])
 
 
 @pytest.fixture(scope="module")
@@ -83,7 +84,7 @@ class TestTaskCommandsAcceptTracked:
 
 
 class TestMonitoredFlagIsGone:
-    @pytest.mark.parametrize("path", [MAIN, COLLECT], ids=["main", "collect"])
+    @pytest.mark.parametrize("path", [MAIN, LEGACY, COLLECT], ids=["main", "legacy", "collect"])
     def test_no_monitored_option_or_key_anywhere(self, path):
         """Ни флага `--monitored`, ни ключа payload `monitored_users`.
 
@@ -131,7 +132,7 @@ class TestSelectionGoesThroughTheSingleWriter:
 
     def test_tracked_option_is_declared_as_a_string_list_input(self):
         """`--tracked` принимает строку-список, как `--keywords`, не CSV-файл."""
-        for path in (MAIN, COLLECT):
+        for path in (MAIN, LEGACY, COLLECT):
             tree = _tree(path)
             for function in _functions(tree).values():
                 for arg, default in zip(
@@ -174,7 +175,7 @@ class TestDryRunFlagPresent:
 
 
 class TestExcludedFlagsAreGone:
-    @pytest.mark.parametrize("path", [MAIN, COLLECT], ids=["main", "collect"])
+    @pytest.mark.parametrize("path", [MAIN, LEGACY, COLLECT], ids=["main", "legacy", "collect"])
     def test_no_excluded_option_or_key_anywhere(self, path):
         locations = [
             f"{number}: {line.strip()[:80]}"

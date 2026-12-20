@@ -186,8 +186,10 @@ async def _scenario_usage_map(
     request: Request, *, only_scenario_id: int | None = None
 ) -> dict[int, list[dict[str, Any]]]:
     """Return active (non-closed) tasks linked to scenarios in this workspace."""
+    from app.core.tenant_context import current_tenant_id, is_bypass
+
     tenant_id = getattr(request.state, "tenant_id", None)
-    if tenant_id is None:
+    if tenant_id is None or is_bypass() or tenant_id != current_tenant_id():
         return {}
 
     can_planner = perms_can(request, "plannertask", "view")
@@ -286,14 +288,9 @@ async def _scenario_usage_map(
             logger.warning("Could not query canonical task usage for scenarios", exc_info=True)
 
     if can_legacy:
-        from app.models import AgentTask
+        from app.services.ai.scenario import active_scenario_schedules
 
-        qs = AgentTask.objects.filter(tenant_id=tenant_id, is_active=True)
-        if only_scenario_id is not None:
-            qs = qs.filter(agent_scenario_id=only_scenario_id)
-        else:
-            qs = qs.filter(agent_scenario_id__isnull=False)
-        for legacy in await qs.order_by(AgentTask.name, AgentTask.id):
+        for legacy in await active_scenario_schedules(tenant_id, only_scenario_id):
             sid = getattr(legacy, "agent_scenario_id", None)
             if not sid:
                 continue
@@ -438,10 +435,17 @@ async def scenarios_list(request: Request):
         for tt in ScenarioTaskType.ordered()
         if grouped_items[tt.value]
     ]
+    service_ctx: dict = {}
+    if not (rows or templates):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "scenarios")
+
     return render(
         request,
         "web/scenarios.html",
         section="scenarios",
+        **service_ctx,
         scenario_groups=scenario_groups,
         has_scenarios=bool(rows or templates),
         my_count=len(rows),

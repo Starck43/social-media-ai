@@ -30,14 +30,18 @@ from app.schemas.work_tasks import (
     EditorDraftSaved,
     LegacyTarget,
     PlanDraft,
+    PlanHistory,
     PlanPreview,
     PlanPublication,
+    PlanRestored,
+    PlanRollback,
     PublishedPlan,
     ReopenChoice,
     ReopenConfirmation,
     RunReceipt,
     RunReceiptPage,
     RunWindowPage,
+    ScenarioSync,
     ScheduleOutcome,
     ScheduleRequest,
     TaskPauseRequest,
@@ -89,7 +93,9 @@ async def invoke(operation):
         raise HTTPException(409) from None
     except PermissionError:
         raise HTTPException(403) from None
-    except ExecutionPlanError:
+    except ExecutionPlanError as error:
+        if str(error) == "workspace_task_limit":
+            raise HTTPException(422, detail="workspace_task_limit") from None
         raise HTTPException(422) from None
     except ValueError:
         raise HTTPException(422) from None
@@ -206,6 +212,38 @@ async def save_editor_draft(request: EditorDraft, task_id: int = Path(gt=0)):
     return EditorDraftSaved(task_id=task_id, version=request.expected_version, saved=True)
 
 
+@router.get("/{task_id}/plan/revisions", response_model=PlanHistory)
+async def plan_revisions(task_id: int = Path(gt=0), limit: int = Query(20, ge=1, le=50)):
+    """Read revision summaries and scenario drift without plan bodies."""
+    revisions = await invoke(execution_plan_service.list_revisions(task_id, limit=limit))
+    drift = await invoke(execution_plan_service.get_task_scenario_drift(task_id))
+    return {"task_id": task_id, "revisions": revisions, "drift": drift}
+
+
+@router.post(
+    "/{task_id}/plan/sync-scenario",
+    response_model=ScenarioSync,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def sync_scenario(request: WorkTaskVersion, task_id: int = Path(gt=0)):
+    return await invoke(execution_plan_service.sync_task_scenario(task_id, expected_version=request.expected_version))
+
+
+@router.post(
+    "/{task_id}/plan/rollback",
+    response_model=PlanRestored,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def rollback_revision(request: PlanRollback, task_id: int = Path(gt=0)):
+    """Append a revision restoring the selected plan without rewriting history."""
+    return await invoke(
+        execution_plan_service.rollback_revision(
+            task_id, request.target_revision, expected_version=request.expected_version
+        )
+    )
+
+
 @router.get("/{task_id}/plan", response_model=TaskPlanOut)
 async def get_plan(task_id: int = Path(gt=0), revision: int | None = Query(None, gt=0)):
     return await invoke(execution_plan_service.get_plan(task_id, revision=revision))
@@ -234,13 +272,42 @@ async def preview_plan(request: PlanDraft, task_id: int = Path(gt=0)):
 @router.post(
     "/{task_id}/plan/publish",
     response_model=PublishedPlan,
+    response_model_exclude_none=True,
     dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
 )
 async def publish_plan(request: PlanPublication, task_id: int = Path(gt=0)):
-    return await invoke(
-        execution_plan_service.publish(
-            task_id, request.expected_version, json.dumps(request.plan), require_runnable=True
+    raw = json.dumps(request.plan)
+    if request.launch_request_key is None:
+        published = await invoke(
+            execution_plan_service.publish(task_id, request.expected_version, raw, require_runnable=True)
         )
+        return PublishedPlan(
+            task_id=published.task_id,
+            revision=published.revision,
+            task_version=published.task_version,
+        )
+    publication = await _admission(
+        task_run_service.publish_and_admit_manual(
+            task_id,
+            expected_version=request.expected_version,
+            raw_json=raw,
+            request_key=request.launch_request_key,
+        )
+    )
+    run = publication.run
+    return PublishedPlan(
+        task_id=publication.task_id,
+        revision=publication.revision,
+        task_version=publication.task_version,
+        run=RunReceipt(
+            run_id=run.run_id,
+            task_id=run.task_id,
+            revision=run.revision,
+            job_id=run.job_id,
+            status=run.status,
+            result=run.result,
+            replayed=run.replayed,
+        ),
     )
 
 

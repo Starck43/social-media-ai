@@ -1,4 +1,18 @@
 (() => {
+    // Delegated: partial results may be replaced after the modal opens.
+    document.addEventListener("click", async event => {
+        const button = event.target.closest("[data-answer-copy]");
+        if (!button) return;
+        const tools = button.closest(".task-answer-tools");
+        const text = tools.querySelector("[data-answer-text]").content.textContent;
+        const feedback = tools.querySelector("[data-answer-feedback]");
+        try {
+            await navigator.clipboard.writeText(text);
+            feedback.textContent = "Ответ скопирован";
+        } catch {
+            feedback.textContent = "Буфер обмена недоступен. Выделите текст ответа и скопируйте вручную.";
+        }
+    });
     const modal = document.querySelector("[data-task-results-modal]");
     const modalBody = modal ? modal.querySelector("[data-task-results-modal-body]") : null;
     const modalTitle = modal ? modal.querySelector("[data-task-results-modal-title]") : null;
@@ -206,6 +220,7 @@
             }
             const html = await response.text();
             container.innerHTML = html;
+            container.dispatchEvent(new Event('shell:popover-mount', { bubbles: true }));
             initPostsPagers(container);
             if (typeof onLoaded === "function") {
                 onLoaded();

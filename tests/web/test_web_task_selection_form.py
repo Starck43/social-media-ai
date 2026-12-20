@@ -41,7 +41,7 @@ def _text(path):
 
 
 def _task_route_form_fields():
-    return _form_fields(WEB / "task_routes.py") | _form_fields(WEB / "task_create_routes.py")
+    return _form_fields(WEB / "task_routes.py") | _form_fields(ROOT / "tests/shared/legacy_web_writer.py")
 
 
 class TestTaskFormUsesSelection:
@@ -60,7 +60,7 @@ class TestTaskFormUsesSelection:
 
     def test_edit_context_exposes_tracked_users_not_monitored(self):
         """Страница редактирования показывает сохранённый отбор задачи."""
-        source = _text(WEB / "task_routes.py") + _text(WEB / "task_create_routes.py")
+        source = _text(WEB / "task_routes.py") + _text(ROOT / "tests/shared/legacy_web_writer.py")
         assert "monitored_users" not in source
         edit_payload = next(
             node

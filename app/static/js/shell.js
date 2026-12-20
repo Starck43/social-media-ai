@@ -50,7 +50,9 @@
         const usable = el => Boolean(el && !el.disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length);
         // One option list for both entry and movement: only select options that
         // are visible, enabled and in the focus order (never hidden/inert ones).
-        const selectOptions = panel => Array.from(panel.querySelectorAll('[data-popover-option]'))
+        const selectOptions = panel => Array.from(panel.querySelectorAll(
+            panel.parentElement?.hasAttribute('data-popover-commands') ? '[role="menuitem"]' : '[data-popover-option]'
+        ))
             .filter(option => option.tabIndex >= 0 && usable(option));
         // Keyboard navigation shared by popover-select option lists; Tab and
         // Escape keep their native/overlay meaning. The trigger has its own
@@ -131,7 +133,7 @@
                     clearTimeout(timer);
                     document.querySelectorAll('[data-shell-popover]').forEach(other => { if (other !== popover) closePopover(other); });
                     panel.hidden = false;
-                    if (popover.matches('[data-popover-select], [data-member-picker]')) {
+                    if (popover.matches('[data-popover-select], [data-member-picker], [data-popover-commands]')) {
                         // Keep option lists inside both the viewport and a scrolling dialog.
                         const rect = trigger.getBoundingClientRect();
                         const dialog = popover.closest('dialog:modal, [role="dialog"]')?.getBoundingClientRect();
@@ -146,9 +148,11 @@
                     }
                     trigger.setAttribute('aria-expanded', 'true');
                 };
-                trigger.addEventListener('click', () => {
-                    if (panel.hidden) open();
-                    else if (openedByHover) openedByHover = false;
+                trigger.addEventListener('click', event => {
+                    if (panel.hidden) {
+                        open();
+                        if (!event.detail && popover.hasAttribute('data-popover-commands')) selectOptions(panel)[0]?.focus();
+                    } else if (openedByHover) openedByHover = false;
                     else closePopover(popover);
                 });
                 trigger.addEventListener('keydown', event => {
@@ -158,7 +162,7 @@
                     // stopping it here keeps one key press to one focus move.
                     event.stopPropagation();
                     if (panel.hidden) open();
-                    if (popover.hasAttribute('data-popover-select')) {
+                    if (popover.matches('[data-popover-select], [data-popover-commands]')) {
                         const options = selectOptions(panel);
                         const selected = options.find(option => option.getAttribute('aria-selected') === 'true');
                         const target = event.key === 'ArrowDown'
@@ -180,7 +184,7 @@
                         } else closePopover(popover, true);
                         return;
                     }
-                    if (panel.hidden || !popover.hasAttribute('data-popover-select')) return;
+                    if (panel.hidden || !popover.matches('[data-popover-select], [data-popover-commands]')) return;
                     if (event.target === trigger || event.target === search) return;
                     moveOptions(event, panel);
                 });
@@ -210,6 +214,10 @@
                 // Popover-select options (model pickers, selectors): delegated on `panel`
                 // so dynamically filtered/rebuilt option lists stay interactive without re-init.
                 panel.addEventListener('click', event => {
+                    if (popover.hasAttribute('data-popover-commands') && event.target.closest?.('[role="menuitem"]')) {
+                        closePopover(popover, true); // Keep the selected link's native action.
+                        return;
+                    }
                     const option = event.target.closest?.('[data-popover-option]');
                     if (!option || !panel.contains(option)) return;
                     const value = option.dataset.popoverOption || '';
@@ -352,7 +360,9 @@
             document.querySelectorAll('[data-dialog-open]').forEach(trigger => {
                 if (trigger.dataset.dialogOpen === dialog.id) trigger.setAttribute('aria-expanded', 'false');
             });
-            restoreFocus(dialog, dialog.shellLauncher);
+            if (!dialog.shellHandingOff) restoreFocus(dialog, dialog.shellReturnFocus || dialog.shellLauncher);
+            dialog.shellHandingOff = false;
+            dialog.shellReturnFocus = null;
         };
         // The open attribute is authoritative even if a reused native dialog's
         // queued close event has not arrived. Both paths perform cleanup once.
@@ -383,7 +393,13 @@
         });
         function openDialog(dialog, launcher = document.activeElement) {
             if (!dialog || dialog.open) return;
+            const previous = launcher?.closest('dialog[open][data-dialog-handoff]');
             dialog.shellLauncher = launcher || document.activeElement;
+            dialog.shellReturnFocus = previous?.shellReturnFocus || previous?.shellLauncher;
+            if (previous && previous !== dialog) {
+                previous.shellHandingOff = true;
+                previous.close();
+            }
             dialog.showModal();
             notifyOpened(dialog);
         }

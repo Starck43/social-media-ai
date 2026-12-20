@@ -10,7 +10,7 @@
     min-height: 36px;
     padding: 6px 10px;
     border: 1px solid var(--color-border);
-    border-radius: 10px;
+    border-radius: var(--ui-radius-control);
     background: var(--color-surface);
     color: var(--color-text-secondary);
     font-size: 12px;
@@ -52,7 +52,6 @@
     cursor: default;
 }
 .chat-model-popover {
-    container-type: inline-size;
     position: absolute;
     z-index: 40;
     bottom: calc(100% + 8px);
@@ -64,7 +63,7 @@
     max-height: min(70vh, 520px);
     padding: 8px;
     border: 1px solid var(--color-border);
-    border-radius: 14px;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     box-shadow: 0 18px 48px rgb(2 6 23 / .28);
 }
@@ -87,7 +86,7 @@
     margin-bottom: 6px;
     padding: 8px 10px;
     border: 1px solid var(--color-border);
-    border-radius: 10px;
+    border-radius: var(--ui-radius-control);
     background: var(--color-surface);
 }
 .chat-model-search .ui-icon {
@@ -126,7 +125,7 @@
     width: 100%;
     padding: 8px 10px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--ui-radius-control);
     background: transparent;
     color: inherit;
     font: inherit;
@@ -134,7 +133,8 @@
     cursor: pointer;
 }
 .chat-model-option:hover,
-.chat-model-option:focus-visible {
+.chat-model-option:focus-visible,
+.chat-model-option.is-previewing:not(.is-current) {
     background: var(--color-surface-secondary);
 }
 .chat-model-option.is-current {
@@ -245,7 +245,7 @@
 .chat-effort button {
     background: transparent;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--ui-radius-control);
     padding: 8px 10px;
     text-align: left;
     cursor: pointer;
@@ -268,15 +268,88 @@
 .picker-scenario .chat-model-trigger-label { max-width: none; flex: 1; }
 .picker-scenario .chat-model-popover { top: calc(100% + 4px); bottom: auto; left: 0; }
 .picker-scenario .chat-model-picker-body { grid-template-columns: minmax(0, 1fr); }
-@container (max-width: 460px) {
-    .chat-model-picker-body:has(.chat-model-detail) {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: minmax(100px, 2fr) minmax(110px, 3fr);
-        height: min(62dvh, 480px);
-    }
-    .chat-model-detail {
-        border-left: none;
-        border-top: 1px solid var(--color-border);
-        padding: 10px;
-    }
+.chat-model-option-chevron {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    color: var(--color-text-secondary);
+}
+.chat-model-option-chevron .ui-icon {
+    width: 14px;
+    height: 14px;
+    transform: rotate(-90deg);
+}
+.chat-model-detail-nav {
+    display: none;
+    margin: -4px -6px 10px;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--color-border);
+}
+.chat-model-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 6px 10px 6px 6px;
+    border: 0;
+    border-radius: var(--ui-radius-control);
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+}
+.chat-model-back:hover,
+.chat-model-back:focus-visible {
+    background: var(--color-surface-secondary);
+}
+.chat-model-back-chevron {
+    width: 15px;
+    height: 15px;
+    transform: rotate(90deg);
+    color: var(--color-text-secondary);
+}
+/* Keep option rows in place when a hover preview changes the detail height. */
+.chat-model-picker[data-picker-layout="split"] .chat-model-picker-body {
+    height: min(55vh, 360px);
+}
+
+/* Sequential two-step picker on touch screens and narrow containers */
+.chat-model-picker[data-picker-layout="stepped"] .chat-model-popover {
+    width: min(380px, 100%);
+}
+.chat-model-picker[data-picker-layout="stepped"] .chat-model-picker-body:has(.chat-model-detail) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    height: auto;
+}
+.chat-model-picker[data-picker-layout="stepped"] .chat-model-option-chevron {
+    display: inline-flex;
+}
+.chat-model-picker[data-picker-layout="stepped"] {
+    --model-picker-row-min-height: 44px;
+}
+.chat-model-picker :is(.chat-model-option, .chat-effort button) {
+    min-height: var(--model-picker-row-min-height, auto);
+}
+.chat-model-picker[data-picker-layout="stepped"]:not([data-step="detail"]) .chat-model-detail {
+    display: none;
+}
+.chat-model-picker[data-picker-layout="stepped"][data-step="detail"] .chat-model-picker-list {
+    display: none;
+}
+.chat-model-picker[data-picker-layout="stepped"][data-step="detail"] .chat-model-detail {
+    display: block;
+    border-left: none;
+    border-top: none;
+    padding: 4px 6px 6px;
+}
+.chat-model-picker[data-picker-layout="stepped"][data-step="detail"] .chat-model-detail-nav {
+    display: flex;
+    align-items: center;
+}
+@media (hover: none), (pointer: coarse) {
+    .chat-model-picker { --model-picker-row-min-height: 44px; }
 }

@@ -18,7 +18,10 @@ from app.services.task_run_operations import StepOutput, date_window
 async def _read_sources(session, context, step, inputs, resources, *, derived=None):
     from app.services.collection.context import build_collection_context, platform_name
     from app.services.monitoring.collector import ContentCollector
+    from app.services.social.connector_authorizations import AuthorizationUnavailable
+    from app.services.social.credentials import AuthorizationRequired
     from app.services.social.platform_config import PlatformConfigurationError
+    from app.services.social.rate_limit import SourceRateLimited
     from app.services.social.vk_client import VKSelectedRequestError
     from app.services.social.vk_connections import VKConnectionDenied
     from app.services.social.vk_task_access import vk_task_access_scope
@@ -69,7 +72,15 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             if window is not None:
                 start, end = date_window(window, context.effective_at)
                 payload["collection"]["date_window"] = {"start": start.isoformat(), "end": end.isoformat()}
-            collection = build_collection_context(payload, platform=platform_name(source), source_id=source.id)
+            tg = selection.telegram_grant
+            collection = build_collection_context(
+                payload,
+                platform=platform_name(source),
+                source_id=source.id,
+                telegram_scope=(
+                    (context.tenant_id, context.principal_id, tg.grant_id, tg.authorization_revision) if tg else None
+                ),
+            )
             if collection.intent.discovery.queries and selection_scope is None and collection.intent.queries:
                 selection_scope = SelectionScope(
                     keywords=collection.intent.queries, match=collection.intent.queries_match
@@ -94,7 +105,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             start, end = collection.intent.date_window
             if start is not None and end is not None:
                 params["cli_dates"] = {"start_date": start.isoformat(), "end_date": end.isoformat()}
-                if collection.platform == "vk" and collection.intent.discovery.queries:
+                if collection.platform in ("vk", "telegram") and collection.intent.discovery.queries:
                     params["force_refresh"] = True
             collector_source.params = params
             try:
@@ -108,7 +119,14 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                         report_empty=True,
                         **({"derived_feed": True} if derived is not None else {}),
                     )
-            except (VKConnectionDenied, VKSelectedRequestError, PlatformConfigurationError) as error:
+            except (
+                VKConnectionDenied,
+                VKSelectedRequestError,
+                PlatformConfigurationError,
+                AuthorizationRequired,
+                AuthorizationUnavailable,
+                SourceRateLimited,
+            ) as error:
                 from app.services.task_run_worker import _bounded_step_error
 
                 raise TaskStepUnavailable(f"social_collection_unavailable:{_bounded_step_error(error)}") from None
@@ -131,11 +149,13 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 coverage.append({"source_id": source.id, "lane": "vk_public_content", "status": "unavailable"})
             comments = result.get("comments")
             if (
-                collection.platform == "vk"
+                collection.platform in ("vk", "telegram")
                 and collection.includes_comments
                 and ((comments is None and result.get("parent_count", 0)) or (comments and comments.get("errors")))
             ):
-                coverage.append({"source_id": source.id, "lane": "vk_comments", "status": "unavailable"})
+                coverage.append(
+                    {"source_id": source.id, "lane": f"{collection.platform}_comments", "status": "unavailable"}
+                )
         query = select(CollectedItem).where(
             CollectedItem.tenant_id == context.tenant_id,
             CollectedItem.source_id == source.id,
@@ -164,7 +184,8 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
         if rehearsal is not None:
             from hashlib import sha256
 
-            from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT, cached_keyword_matches
+            from app.services.task_run_effect_claim import rehearsal_targets
+            from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT
             from app.services.task_run_worker import TaskRunStopped
 
             bounded = func.left(CollectedItem.text, MAX_EFFECT_PREVIEW_TEXT + 1)
@@ -172,7 +193,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             items = [{"id": item_id, "text": body or ""} for item_id, body in rows]
             if any(len(item["text"]) > MAX_EFFECT_PREVIEW_TEXT for item in items):
                 raise TaskRunStopped("task_step_unavailable")
-            matching = await cached_keyword_matches(rehearsal, items)
+            matching = await rehearsal_targets(context, source.id, items)
             targets = [(source.id, item["id"], sha256(item["text"].encode()).hexdigest()) for item in matching[:2]]
             return StepOutput(targets, len(targets))
         if preview is not None:
@@ -467,13 +488,27 @@ async def read_posts(session, context, step, inputs, resources):
                 }
             )
     if step.operation == "social.collect":
+        from app.services.collection.task_telegram_discovery import collect_telegram_discovery
         from app.services.collection.task_vk_discovery import collect_vk_discovery
 
-        discovered = await collect_vk_discovery(session, context, step, inputs, resources, read=_read_sources)
-        if discovered is not None:
-            coverage.extend(discovered.coverage)
-            for ref, position in zip(discovered.references, discovered.output, strict=True):
-                if position not in output:
-                    output.append(position)
-                    references.append(ref)
+        vk_resources = tuple(resource for resource in resources if resource.selection.vk_access is not None)
+        tg_resources = tuple(resource for resource in resources if resource.selection.telegram_grant is not None)
+        discovery_batches = []
+        if vk_resources or not tg_resources:
+            discovery_batches.append(
+                await collect_vk_discovery(
+                    session, context, step, inputs, vk_resources or resources, read=_read_sources
+                )
+            )
+        if tg_resources:
+            discovery_batches.append(
+                await collect_telegram_discovery(session, context, step, inputs, tg_resources, read=_read_sources)
+            )
+        for discovered in discovery_batches:
+            if discovered is not None:
+                coverage.extend(discovered.coverage)
+                for ref, position in zip(discovered.references, discovered.output, strict=True):
+                    if position not in output:
+                        output.append(position)
+                        references.append(ref)
     return StepOutput(output, len(output), references=tuple(references), coverage=tuple(coverage))

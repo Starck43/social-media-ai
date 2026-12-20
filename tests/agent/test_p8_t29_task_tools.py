@@ -23,22 +23,21 @@ def _module(monkeypatch, name: str, **attributes):
     return module
 
 
-def test_execute_once_is_unconfirmed_while_recurring_and_external_actions_stay_confirmed() -> None:
+def test_task_writes_use_confirmed_card_commands_and_external_actions_stay_confirmed() -> None:
     from app.agent.tools import get_tool
-    from app.agent.toolset import reports, tasks
+    from app.agent.toolset import reports, work_tasks
 
-    assert get_tool("task_execute_once").handler is tasks.task_execute_once
-    assert get_tool("task_execute_once").confirm is False
-    assert get_tool("task_add").confirm is True
+    assert get_tool("task_execute_once") is None and get_tool("task_add") is None
+    assert get_tool("work_task_run").handler is work_tasks.work_task_run
+    assert get_tool("work_task_run").confirm
+    assert get_tool("work_task_publish").confirm
+    assert get_tool("work_task_create").confirm
     assert get_tool("digest_send_now").handler is reports.digest_send_now
     assert get_tool("digest_send_now").confirm is True
-    job_type = get_tool("task_execute_once").parameters["properties"]["job_type"]
-    assert job_type["enum"] == ["collect", "analyze"]
-    assert job_type["default"] == "analyze"
 
 
 async def test_execute_once_delegates_fixed_job_and_request_key(monkeypatch) -> None:
-    from app.agent.toolset import tasks
+    from tests.shared import legacy_agent_writers as tasks
 
     calls = []
 
@@ -46,7 +45,7 @@ async def test_execute_once_delegates_fixed_job_and_request_key(monkeypatch) -> 
         calls.append((plan, request_id, job_type))
         return {"status": "queued", "task_id": 31, "job_id": 41}
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=launch)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=launch)
     plan = {"trigger": {"type": "once"}, "source_scope": "selected"}
 
     result = await tasks.task_execute_once("request-123", plan)
@@ -61,7 +60,7 @@ async def test_execute_once_delegates_fixed_job_and_request_key(monkeypatch) -> 
 
 
 async def test_execute_once_rejects_missing_and_extra_arguments_before_launch(monkeypatch) -> None:
-    from app.agent.toolset import tasks
+    from tests.shared import legacy_agent_writers as tasks
 
     calls = []
 
@@ -69,7 +68,7 @@ async def test_execute_once_rejects_missing_and_extra_arguments_before_launch(mo
         calls.append(True)
         return {"status": "queued"}
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=launch)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=launch)
 
     assert await tasks.task_execute_once() == {
         "error": "The task launch request is invalid.",
@@ -83,12 +82,12 @@ async def test_execute_once_rejects_missing_and_extra_arguments_before_launch(mo
 
 
 async def test_execute_once_surfaces_a_replayed_request(monkeypatch) -> None:
-    from app.agent.toolset import tasks
+    from tests.shared import legacy_agent_writers as tasks
 
     async def replay(plan, *, request_id, job_type):
         return {"status": "replayed", "task_id": 31, "job_id": 41}
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=replay)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=replay)
     assert await tasks.task_execute_once("request-123", {"trigger": {"type": "once"}}) == {
         "status": "replayed",
         "task_id": 31,
@@ -97,8 +96,8 @@ async def test_execute_once_surfaces_a_replayed_request(monkeypatch) -> None:
 
 
 async def test_execute_once_rejects_a_recurring_trigger_through_shared_guard(monkeypatch) -> None:
-    from app.agent.toolset import tasks
     from app.services.task_contracts import TaskLaunchError
+    from tests.shared import legacy_agent_writers as tasks
 
     async def launch(plan, *, request_id, job_type):
         assert job_type == "analyze"
@@ -106,7 +105,7 @@ async def test_execute_once_rejects_a_recurring_trigger_through_shared_guard(mon
             raise TaskLaunchError("schedule_confirmation_required")
         return {"status": "queued"}
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=launch)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=launch)
     result = await tasks.task_execute_once("request-123", {"trigger": {"type": "schedule", "cron": "0 9 * * *"}})
     assert result == {
         "error": "Recurring tasks require explicit schedule confirmation.",
@@ -115,15 +114,15 @@ async def test_execute_once_rejects_a_recurring_trigger_through_shared_guard(mon
 
 
 async def test_execute_once_maps_plan_validation_to_a_bounded_error_code(monkeypatch) -> None:
-    from app.agent.toolset import tasks
     from app.services.task_plans import TaskPlanError
+    from tests.shared import legacy_agent_writers as tasks
 
     marker = "provider secret must not escape"
 
     async def launch(*_args, **_kwargs):
         raise TaskPlanError(marker)
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=launch)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=launch)
 
     assert await tasks.task_execute_once("request-123", {"trigger": {"type": "once"}}) == {
         "error": "Invalid task plan (task_plan_invalid).",
@@ -132,15 +131,15 @@ async def test_execute_once_maps_plan_validation_to_a_bounded_error_code(monkeyp
 
 
 async def test_execute_once_hides_known_and_unknown_external_error_text(monkeypatch) -> None:
-    from app.agent.toolset import tasks
     from app.services.task_contracts import TaskLaunchError
+    from tests.shared import legacy_agent_writers as tasks
 
     marker = "provider credential detail"
 
     async def known(*_args, **_kwargs):
         raise TaskLaunchError("request_id_conflict", cause=RuntimeError(marker))
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=known)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=known)
     known_result = await tasks.task_execute_once("request-123", {"trigger": {"type": "once"}})
     assert known_result == {
         "error": "request_id was already used for different task conditions",
@@ -151,7 +150,7 @@ async def test_execute_once_hides_known_and_unknown_external_error_text(monkeypa
     async def unknown(*_args, **_kwargs):
         raise RuntimeError(marker)
 
-    _module(monkeypatch, "app.services.task_launch", launch_social_task=unknown)
+    _module(monkeypatch, "tests.shared.legacy_task_launch", launch_social_task=unknown)
     unknown_result = await tasks.task_execute_once("request-123", {"trigger": {"type": "once"}})
     assert unknown_result == {
         "error": "The launch result is unconfirmed; inspect the task before retrying.",
@@ -421,14 +420,18 @@ async def test_source_add_persists_only_allowed_platform_params(monkeypatch) -> 
 
 def test_scenario_warning_names_missing_task_instruction_and_target() -> None:
     from app.agent.toolset.scenarios import _prompt_warnings
+    from app.services.ai.scenario_builder import ScenarioDraft
 
-    draft = SimpleNamespace(
+    draft = ScenarioDraft(
+        name="Social review",
         base_prompt="Review posts in {text}",
+        scope={"prompt_variables": []},
         summary_prompt="",
         media_overrides={},
         analysis_types=["brand_mentions"],
     )
 
+    assert "payload_instruction" not in draft.prompt_variables
     warnings = _prompt_warnings(draft)
 
     assert any("payload_instruction" in warning for warning in warnings)
@@ -437,8 +440,10 @@ def test_scenario_warning_names_missing_task_instruction_and_target() -> None:
 
 def test_scenario_with_payload_instruction_has_no_missing_target_warning() -> None:
     from app.agent.toolset.scenarios import _prompt_warnings
+    from app.services.ai.scenario_builder import ScenarioDraft
 
-    draft = SimpleNamespace(
+    draft = ScenarioDraft(
+        name="Social review",
         base_prompt="Use {payload_instruction} with {text}",
         summary_prompt="",
         media_overrides={},
@@ -446,3 +451,12 @@ def test_scenario_with_payload_instruction_has_no_missing_target_warning() -> No
     )
 
     assert _prompt_warnings(draft) == []
+
+
+def test_social_default_instruction_needs_no_missing_instruction_warning() -> None:
+    from app.agent.toolset.scenarios import _prompt_warnings
+    from app.services.ai.scenario_builder import ScenarioDraft
+
+    draft = ScenarioDraft(name="Default selection", base_prompt="Review posts in {text}", analysis_types=["sentiment"])
+    assert "payload_instruction" in draft.prompt_variables
+    assert not any("payload_instruction" in warning for warning in _prompt_warnings(draft))

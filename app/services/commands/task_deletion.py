@@ -12,9 +12,10 @@ from app.core.database import with_db_session
 from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR, OPERATOR_CANCELLED_ERROR
 from app.models import Job, Source
 from app.models.notifications.digest_subscription import DigestSubscription
-from app.models.planner import Task, TaskBackfillRecord, TaskRun, TaskTrigger
+from app.models.planner import LegacyTaskId, Task, TaskBackfillRecord, TaskRun, TaskTrigger
 from app.models.scheduling.agent_task import AgentTask
 from app.services.planner.canonical_tasks import task_service
+from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.services.planner.tasks import PlannerConflict
 from app.services.task_run_admission import _digest
 from app.services.workspace.task_result_deletion import reclaim_task_artifacts
@@ -191,6 +192,27 @@ async def _hard_delete_task_tree(
     session, tenant_id: int, rows: list[Task], jobs: list[Job], runs: list[TaskRun], now
 ) -> int:
     ids = [row.id for row in rows]
+    # Deleting the card cascades to its aliases. Keep the transferred schedule
+    # fenced even after its read target disappears. Do not wait on a writer
+    # holding the alias before the card (the reverse of our lock order).
+    transferred = await session.scalars(
+        select(LegacyTaskId)
+        .where(
+            LegacyTaskId.tenant_id == tenant_id,
+            LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+            LegacyTaskId.task_id.in_(ids),
+            LegacyTaskId.details["execution_owner"].as_string() == "task_trigger",
+        )
+        .with_for_update(nowait=True)
+        .execution_options(populate_existing=True)
+    )
+    for alias in transferred:
+        alias.task_id = None
+        alias.resolution = "unresolved"
+        alias.resolution_reason = "canonical_deleted"
+        alias.details = {**alias.details, "deleted": True}
+    await session.flush()
+
     uncertain = _stop_runs(jobs, runs, now)
     await _detach_surviving_tasks(session, tenant_id, ids)
 

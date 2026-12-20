@@ -281,6 +281,60 @@ class TaskChatService:
         binding = await _binding_for(task_id)
         return _task_scope(action, binding.session_id if binding is not None else None)
 
+    async def _panel_actor(self, session, user_id):
+        identity = await task_service.action_actor(session, ActionType.VIEW, member_channel="web")
+        if identity[1] != user_id or not await _ai_chat_available(session):
+            raise PermissionError("task_chat_denied")
+        return identity
+
+    @with_db_session
+    async def picker_page(self, user_id, *, search, offset, limit, session=None):
+        """Scan one visible window. Encrypted titles cannot be searched with SQL LIKE."""
+        tenant, actor, role = await self._panel_actor(session, user_id)
+        ids = list(
+            await session.scalars(
+                select(Task.id)
+                .where(Task.tenant_id == tenant, task_service.visibility(actor, role), Task.status.in_(OPEN_STATUSES))
+                .order_by(Task.id.desc())
+                .offset(offset)
+                .limit(limit + 1)
+            )
+        )
+        needle = search.strip().casefold()
+        items = []
+        for task_id in ids[:limit]:
+            action = await _open_task_chat(session, task_id)
+            if action.available and needle in action.title.casefold():
+                items.append({"id": f"task:{task_id}", "name": action.title[:160]})
+        return items, len(ids) > limit
+
+    @with_db_session
+    async def recent_runs(self, user_id, *, session=None):
+        """Show only a visible task title and its newest run. No legacy job controls."""
+        from sqlalchemy import func
+
+        from app.models.planner.task_run import TaskRun
+
+        tenant, actor, role = await self._panel_actor(session, user_id)
+        latest = (
+            select(func.max(TaskRun.id).label("run_id"))
+            .where(TaskRun.tenant_id == tenant)
+            .group_by(TaskRun.task_id)
+            .subquery()
+        )
+        rows = await session.execute(
+            select(Task.id, Task.title_encrypted, TaskRun.id, TaskRun.status)
+            .join(TaskRun, and_(TaskRun.tenant_id == Task.tenant_id, TaskRun.task_id == Task.id))
+            .join(latest, latest.c.run_id == TaskRun.id)
+            .where(Task.tenant_id == tenant, task_service.visibility(actor, role))
+            .order_by(TaskRun.id.desc())
+            .limit(5)
+        )
+        return [
+            {"id": f"run:{run}", "name": title[:160], "status": status, "task_url": f"/web/tasks/{task}"}
+            for task, title, run, status in rows
+        ]
+
     @with_db_session
     async def list_task_conversations(
         self, *, limit: int = 20, before: int | None = None, session: AsyncSession | None = None

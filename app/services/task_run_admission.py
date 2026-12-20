@@ -13,10 +13,12 @@ from sqlalchemy import select
 from app.core.access_catalog import workspace_grants
 from app.core.database import with_db_session
 from app.core.permissions import get_current_user, has_permission, permission_scope
-from app.core.pii import encrypt_pii
+from app.core.pii import PIIError, decrypt_pii, encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import Job, User
 from app.models.planner import Task, TaskRun, TaskTrigger
+from app.models.planner.execution_plan import TaskPlanRevision
+from app.services.execution_plan_contracts import parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.types import ActionType
@@ -42,6 +44,14 @@ class TaskRunReceipt:
     status: str
     result: dict | None
     replayed: bool
+
+
+@dataclass(frozen=True)
+class TaskPublicationReceipt:
+    task_id: int
+    revision: int
+    task_version: int
+    run: TaskRunReceipt
 
 
 _STEP_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -116,6 +126,17 @@ def _receipt(run: TaskRun, *, replayed: bool = False) -> TaskRunReceipt:
 
 def _digest(*values) -> str:
     return sha256(json.dumps(values, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _plan_digest(plan) -> str:
+    encoded = json.dumps(
+        plan.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    )
+    return sha256(encoded.encode()).hexdigest()
+
+
+def _request_key_digest(request_key: str) -> str:
+    return _digest(request_key)
 
 
 async def authorize_task_run(session, task_id: int, *, lock: bool = False, member_channel: str | None = None) -> Task:
@@ -197,12 +218,28 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         if task.paused_at is None and task.status != "in_progress":
             task.status = "in_progress"
             task.version += 1
+        job_payload = {}
+        telegram_source_ids = sorted(
+            {
+                resource.selection.resource_id
+                for resource in admitted.resources
+                if resource.capability_id == "telegram.session.read"
+            }
+        )
+        if telegram_source_ids:
+            from app.services.social.telegram_queue_selection import _snapshot_queue_bindings
+
+            job_payload = await _snapshot_queue_bindings(
+                session,
+                {"source_ids": telegram_source_ids},
+                task.tenant_id,
+            )
         job = Job(
             tenant_id=task.tenant_id,
             task_run_id=run.id,
             job_type=CANONICAL_JOB_TYPE,
             run_at=effective_at,
-            payload={},
+            payload=job_payload,
             initiated_by_user_id=principal_id,
             max_attempts=MAX_RUN_ATTEMPTS,
         )
@@ -281,6 +318,122 @@ async def _supersede_waiting(session, task, run_id):
 
 
 class TaskRunService:
+    @with_db_session
+    async def publish_and_admit_manual(
+        self,
+        task_id: int,
+        *,
+        expected_version: int,
+        raw_json: str,
+        request_key: str,
+        session=None,
+    ) -> TaskPublicationReceipt:
+        """Save one plan revision and immediately admit its manual run atomically.
+
+        The caller's one confirmation covers both effects. A commit failure rolls
+        back the revision, bindings, version bump, run and job together; a replay
+        of the same actor-bound key verifies the saved request and returns it.
+        """
+        if (
+            not isinstance(request_key, str)
+            or not 1 <= len(request_key) <= 128
+            or not request_key.strip()
+            or not request_key.isprintable()
+        ):
+            raise TaskRunAdmissionError("invalid_request_key")
+        if type(expected_version) is not int or expected_version <= 0:
+            raise TaskRunAdmissionError("invalid_revision")
+
+        task = await authorize_task_run(session, task_id, lock=True)
+        plan = parse_execution_plan(raw_json)
+        plan_digest = _plan_digest(plan)
+        actor_id = get_current_user().id
+        key = _request_key_digest(request_key)
+        existing = await session.scalar(
+            select(TaskRun).where(
+                TaskRun.tenant_id == task.tenant_id,
+                TaskRun.manual_actor_id == actor_id,
+                TaskRun.request_key == key,
+            )
+        )
+        if existing is not None:
+            return await self._replay_publication(
+                session,
+                task,
+                existing,
+                key=key,
+                expected_version=expected_version,
+                plan_digest=plan_digest,
+            )
+        reference = await execution_plan_service.publish(
+            task_id,
+            expected_version,
+            raw_json,
+            session=session,
+            require_runnable=True,
+            revision_meta={
+                "launch_request_key_digest": key,
+                "launch_expected_version": expected_version,
+                "launch_plan_digest": plan_digest,
+                "launch_task_version": expected_version + 1,
+            },
+        )
+        receipt = await self.admit_manual(
+            task_id,
+            expected_revision=reference.revision,
+            request_key=request_key,
+            session=session,
+        )
+        return TaskPublicationReceipt(
+            task_id=reference.task_id,
+            revision=reference.revision,
+            task_version=reference.task_version,
+            run=receipt,
+        )
+
+    async def _replay_publication(
+        self,
+        session,
+        task: Task,
+        existing: TaskRun,
+        *,
+        key: str,
+        expected_version: int,
+        plan_digest: str,
+    ) -> TaskPublicationReceipt:
+        if task.status in {"done", "cancelled"}:
+            raise TaskRunAdmissionError("task_closed")
+        stored = await session.scalar(
+            select(TaskPlanRevision).where(
+                TaskPlanRevision.tenant_id == task.tenant_id,
+                TaskPlanRevision.task_id == task.id,
+                TaskPlanRevision.revision == existing.revision,
+            )
+        )
+        if stored is None or existing.fingerprint != _digest(task.id, existing.revision):
+            raise TaskRunAdmissionError("request_key_conflict")
+        try:
+            definition = json.loads(decrypt_pii(stored.definition_encrypted))
+        except (PIIError, TypeError, ValueError):
+            raise TaskRunAdmissionError("request_key_conflict") from None
+        meta = definition.get("revision_meta") if isinstance(definition, dict) else None
+        published_version = meta.get("launch_task_version") if isinstance(meta, dict) else None
+        if (
+            not isinstance(meta, dict)
+            or meta.get("launch_request_key_digest") != key
+            or meta.get("launch_expected_version") != expected_version
+            or meta.get("launch_plan_digest") != plan_digest
+            or type(published_version) is not int
+            or published_version <= 0
+        ):
+            raise TaskRunAdmissionError("request_key_conflict")
+        return TaskPublicationReceipt(
+            task_id=task.id,
+            revision=existing.revision,
+            task_version=published_version,
+            run=_receipt(existing, replayed=True),
+        )
+
     @with_db_session
     async def admit_manual(
         self, task_id: int, *, expected_revision: int, request_key: str, replace_run_id: int | None = None, session=None

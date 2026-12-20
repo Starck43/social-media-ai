@@ -20,6 +20,7 @@ from app.services.planner.legacy_migration import compatibility_writer
 from app.services.user.auth import get_authenticated_user
 from app.web import task_routes, task_surface
 from scripts.rehearse_task_fence import _check_target
+from tests.shared import legacy_agent_writers
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -146,13 +147,17 @@ async def test_mutations_and_results_stay_in_the_reviewed_namespace(workspace):
                 assert (await client.get(old + "/result")).status_code == 403
                 assert (await client.delete(old)).status_code == 403
             assert not (await AgentTask.objects.get(id=schedule.id)).is_active
-            assert (await client.patch(old + "/pause?resume=true")).status_code == 200
+            stale = await client.patch(old + "/pause?resume=true")
+            assert stale.status_code == 409 and stale.json()["detail"]["code"] == "legacy_write_retired"
+            assert not (await AgentTask.objects.get(id=schedule.id)).is_active
+            # Retained manager behavior still matters for reversal, independent of HTTP retirement.
+            await AgentTask.objects.update_by_id(schedule.id, is_active=True)
             assert (await AgentTask.objects.get(id=schedule.id)).is_active
             projected = await work_tasks.work_task_get(mirror.id)
             refusal = await work_tasks.work_task_pause(mirror.id, projected["version"], "Legacy schedule")
             assert refusal["code"] == "work_task_stale"
             assert (await AgentTask.objects.get(id=schedule.id)).is_active
-            assert (await tasks.task_pause(name))["status"] == "paused"
+            assert (await legacy_agent_writers.task_pause(name))["status"] == "paused"
             assert not (await AgentTask.objects.get(id=schedule.id)).is_active
             assert (await task_service.get(card.id)).version == card.version
             result = await tasks.task_result(schedule.id)

@@ -22,7 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from fastapi import APIRouter, HTTPException
+from fastapi import HTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from tests.shared.template_shell import shell_perms
@@ -47,9 +47,7 @@ def _build_jinja_env() -> Environment:
     return env
 
 
-def _load_chat_workspace_module(
-    *, rows=(), config=None, result=None, resolved_ctx=None, task_view=True, can_results=True
-):
+def _load_chat_workspace_module(resolved_ctx):
     calls = []
     active_tenant = {"id": None}
 
@@ -62,18 +60,6 @@ def _load_chat_workspace_module(
         finally:
             active_tenant["id"] = prev
 
-    async def task_configuration(task_id):
-        calls.append(("configuration", task_id, active_tenant["id"]))
-        if callable(config):
-            return await config(task_id)
-        return config
-
-    async def task_result(task_id, *, limit):
-        calls.append(("result", task_id, limit, active_tenant["id"]))
-        if callable(result):
-            return await result(task_id, limit=limit)
-        return result
-
     async def resolve_context(context_type, context_id, boundary):
         calls.append(("resolve_context", context_type, context_id, boundary, active_tenant["id"]))
         if callable(resolved_ctx):
@@ -82,48 +68,11 @@ def _load_chat_workspace_module(
             raise HTTPException(404, "Контекст недоступен")
         return resolved_ctx
 
-    class _Query:
-        def __init__(self, items):
-            self.items = list(items)
-
-        def filter(self, *a, **kw):
-            return self
-
-        def order_by(self, *a):
-            return self
-
-        def offset(self, n):
-            return self
-
-        def limit(self, n):
-            async def _run():
-                return self.items[:n]
-
-            return _run()
-
-    def perms_can(_req, model, _action):
-        if model == "agenttask":
-            return task_view
-        if model in {"source", "aianalytics"}:
-            return can_results
-        return True
-
     deps = types.ModuleType("app.web.deps")
-    deps.perms_can = perms_can
+    deps.perms_can = lambda *_: False
 
     tenant_mod = types.ModuleType("app.core.tenant_context")
     tenant_mod.tenant_scope = tenant_scope
-
-    models_mod = types.ModuleType("app.models")
-    models_mod.AgentTask = NS(
-        objects=NS(filter=lambda **kw: _Query(rows)),
-        id=NS(desc=lambda: None),
-        name=NS(ilike=lambda *a, **kw: None),
-    )
-
-    results_mod = types.ModuleType("app.services.task_results")
-    results_mod.task_configuration = task_configuration
-    results_mod.task_result = task_result
 
     kw_mod = types.ModuleType("app.services.knowledge.workspace")
     kw_mod.resolve_context = resolve_context
@@ -134,15 +83,13 @@ def _load_chat_workspace_module(
         imports={
             "app.web.deps": deps,
             "app.core.tenant_context": tenant_mod,
-            "app.models": models_mod,
-            "app.services.task_results": results_mod,
             "app.services.knowledge.workspace": kw_mod,
         },
     )
     return module, calls
 
 
-def _load_chat_module(*, resolve_fn=None, selected_task_fn=None, confirmation_pending=False):
+def _load_chat_module(*, resolve_fn=None, confirmation_pending=False):
     turns = []
 
     async def handle_web_message(text, *, tenant_id, user_id, role_id=None, role_codename=None, **kw):
@@ -174,11 +121,6 @@ def _load_chat_module(*, resolve_fn=None, selected_task_fn=None, confirmation_pe
     deps.ensure_csrf = lambda req, tok: tok == "valid-csrf"
     deps.render_section_denied = lambda req, sec: NS(status_code=403)
 
-    ws_mod = types.ModuleType("app.web.chat_workspace")
-    ws_mod.router = APIRouter(prefix="/workspace")
-    ws_mod.workspace_denied = lambda req: None
-    ws_mod.selected_task = selected_task_fn or (lambda req, tid: {"id": tid, "name": f"Task {tid}"})
-
     nav_mod = types.ModuleType("app.web.nav")
     nav_mod.section_of = lambda p: "chat"
 
@@ -206,7 +148,6 @@ def _load_chat_module(*, resolve_fn=None, selected_task_fn=None, confirmation_pe
         ROOT / "app/web/chat.py",
         imports={
             "app.web.deps": deps,
-            "app.web.chat_workspace": ws_mod,
             "app.web.nav": nav_mod,
             "app.agent.runtime": runtime_mod,
             "app.services.chat_attachments": att_mod,
@@ -583,42 +524,23 @@ async def test_chip_removal_clears_session_context_and_allows_normal_send():
 @pytest.mark.asyncio
 async def test_inline_cards_refresh_from_owning_services_and_strip_credentials():
     """Typed inline cards link to authoritative records, refresh on open, and strip secrets/raw payloads."""
-    state = {
-        "config": {
-            "id": 55,
-            "name": "Мониторинг упоминаний",
-            "job_type": "analyze",
-            "plan_status": "available",
-            "plan": {
-                "goal": "Найти отзывы клиентов",
-                "platforms": ["telegram"],
-                "source_scope": "selected",
-                "source_ids": [1, 2],
-                "window": {"type": "rolling", "days": 3},
-                "trigger": {"type": "once"},
-                "pipeline": {"stages": ["collect", "analyze"]},
-                "collection": {"limit": 30, "private_metadata": "SECRET_META"},
-                "vk_access": {"credential_id": 777, "access_token": "vk_secret_token"},
-                "raw_payload": {"internal": "dump"},
-            },
-            "provider_payload": "MUST_NOT_LEAK",
-        },
-        "result": {
-            "job_status": "running",
-            "coverage": "partial_or_bounded",
-            "progress": {"phase": "collect", "total": 10, "completed": 4, "updated_at": "12:00", "raw": "HIDDEN"},
-            "analyses": [{"id": 88, "title": "Отчёт #88", "raw_error": "HIDDEN_ERR"}],
-            "raw_error": "STACK_TRACE_SECRET",
-        },
-    }
+    allowed = True
 
-    async def get_config(_tid):
-        return state["config"]
+    async def resolve(kind, cid, boundary):
+        if not allowed:
+            raise HTTPException(404, "Контекст недоступен")
+        return {
+            "type": kind,
+            "id": cid,
+            "boundary": boundary,
+            "title": "Отчёт",
+            "source_ref": "document:9",
+            "raw_error": "SECRET",
+            "credential_id": 42,
+            "provider_payload": {"access_token": "TOKEN"},
+        }
 
-    async def get_result(_tid, *, limit):
-        return state["result"]
-
-    ws_mod, _ = _load_chat_workspace_module(config=get_config, result=get_result)
+    ws_mod, calls = _load_chat_workspace_module(resolve)
     req = NS(
         state=NS(
             web_user=NS(id=7),
@@ -627,50 +549,35 @@ async def test_inline_cards_refresh_from_owning_services_and_strip_credentials()
         )
     )
 
-    resp = await ws_mod.workspace_cards(req, task_id=55, context_type=None, context_id=None, boundary=None)
+    params = dict(task_id=None, context_type="document", context_id="9", boundary="cloud")
+    resp = await ws_mod.workspace_cards(req, **params)
     assert resp.status_code == 200
-    raw_json = resp.body.decode("utf-8")
-    data = json.loads(raw_json)
-    card_types = [c["card_type"] for c in data["cards"]]
-    assert card_types == ["plan_preview", "progress", "result"]
-    for card in data["cards"]:
-        assert card["authoritative_url"] == "/web/tasks/legacy/agent/55"
-        assert card["authoritative_ref"] == "agent_task:55"
-        for action in card.get("actions", []):
-            assert action["kind"] in {"link", "draft"}
+    (card,) = json.loads(resp.body)["cards"]
+    assert card["card_type"] == "draft"
+    assert card["authoritative_url"] == "/documents/9"
+    assert card["authoritative_ref"] == "document:9"
+    assert all(action["kind"] == "link" for action in card["actions"])
+    assert calls == [("resolve_context", "document", "9", "cloud", 12)]
 
-    for forbidden in (
-        "SECRET_META",
-        "vk_secret_token",
-        "credential_id",
-        "MUST_NOT_LEAK",
-        "HIDDEN",
-        "STACK_TRACE_SECRET",
-    ):
-        assert forbidden not in raw_json
-
-    # Simulate stale card refresh after access to task is revoked
-    state["config"] = None
-    stale_resp = await ws_mod.workspace_cards(req, task_id=55, context_type=None, context_id=None, boundary=None)
+    allowed = False
+    stale_resp = await ws_mod.workspace_cards(req, **params)
     assert stale_resp.status_code == 404
     assert json.loads(stale_resp.body)["cards"] == []
+    allowed = True
 
     # Verify /workspace/panel returns all 4 tabs and filters out forbidden keys
-    panel_resp = await ws_mod.workspace_panel(
-        req,
-        task_id=55,
-        context_type="document",
-        context_id="9",
-        boundary="cloud",
-    )
+    panel_resp = await ws_mod.workspace_panel(req, **params)
+    for response in (resp, panel_resp):
+        for forbidden in (b"SECRET", b"TOKEN", b"credential_id", b"provider_payload"):
+            assert forbidden not in response.body
     assert panel_resp.status_code == 200
     panel_body = json.loads(panel_resp.body)
     assert panel_body["tabs"] == ["context", "decisions", "runs", "materials"]
 
 
 @pytest.mark.asyncio
-async def test_resolve_context_supports_contact_and_task_with_permission_checks(monkeypatch):
-    """Verify resolve_context in app/services/knowledge/workspace.py supports contact and task safely."""
+async def test_contact_permission_checks_and_retired_task_context(monkeypatch):
+    """A historical task selector is never reinterpreted as a current task."""
     from app.services.knowledge import workspace as kw_ws
 
     monkeypatch.setattr(kw_ws, "current_tenant_id", lambda: 15)
@@ -684,7 +591,7 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
 
     with pytest.raises(HTTPException) as exc_task:
         await kw_ws.resolve_context("task", "20", "cloud")
-    assert exc_task.value.status_code == 404
+    assert exc_task.value.status_code == 410
 
     # 2) Allowed when permission is granted
     monkeypatch.setattr(kw_ws, "has_permission", lambda user, perm, act: True)
@@ -712,25 +619,9 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
     assert resolved_contact["href"] == "/contacts/10"
     assert "СЕКРЕТНАЯ ЗАМЕТКА" not in json.dumps(resolved_contact, ensure_ascii=False)
 
-    import app.services.task_results as task_results_mod
-
-    async def fake_task_cfg(tid):
-        if tid != 20:
-            return None
-        return {
-            "id": 20,
-            "name": "Анализ рынка",
-            "job_type": "analyze",
-            "plan_status": "available",
-            "plan": {"goal": "Собрать тренды за неделю"},
-        }
-
-    monkeypatch.setattr(task_results_mod, "task_configuration", fake_task_cfg)
-    resolved_task = await kw_ws.resolve_context("task", "20", "cloud")
-    assert resolved_task["type"] == "task"
-    assert resolved_task["title"] == "Анализ рынка"
-    assert resolved_task["href"] == "/web/tasks/legacy/agent/20"
-    assert resolved_task["excerpt"] == "Собрать тренды за неделю"
+    with pytest.raises(HTTPException) as exc_task:
+        await kw_ws.resolve_context("task", "20", "cloud")
+    assert exc_task.value.status_code == 410
 
 
 def test_360px_layout_and_keyboard_escape_contracts_in_assets():
@@ -785,3 +676,37 @@ def test_efforts_only_in_model_details_default_first_and_restore_selection():
     assert 'value="11:low" aria-pressed="true"' in template.render(**args).split("data-chat-model-detail")[1]
     model["efforts"] = {}
     assert 'class="chat-effort"' not in template.render(**args)
+
+
+def test_model_picker_renders_stepped_touch_navigation_and_effort_markers():
+    template = _build_jinja_env().get_template("web/chat.html")
+    args = _chat_page_context(
+        chat_model={"id": 20, "is_auto": False, "effort": None, "label": "Mercury 3"},
+        chat_model_choices=[
+            {
+                "id": 10,
+                "name": "DeepSeek 4.1 Flash",
+                "label": "DeepSeek 4.1 Flash",
+                "model_id": "deepseek-v4.1-flash",
+                "provider_name": "ZRO",
+                "efforts": {"none": "Без размышлений", "low": "Низкая", "high": "Высокая"},
+                "analyze": ["text", "image"],
+            },
+            {
+                "id": 20,
+                "name": "Mercury 3",
+                "label": "Mercury 3",
+                "model_id": "mercury-3",
+                "provider_name": "ZRO",
+                "efforts": {},
+                "analyze": ["text"],
+            },
+        ],
+        can_select_chat_model=True,
+    )
+    html = template.render(**args)
+    assert "data-chat-model-back" in html
+    assert 'data-has-efforts="true"' in html
+    assert 'data-has-efforts="false"' in html
+    assert 'class="chat-model-option-chevron"' in html
+    assert 'value="10:high" aria-pressed="false"' in html

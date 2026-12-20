@@ -1,0 +1,77 @@
+"""Preserve scoped historical links without exposing legacy creation services."""
+
+from datetime import datetime, timezone
+
+import pytest
+from sqlalchemy import select
+
+from app.core.database import async_session_maker
+from app.models import AgentTask, Job
+from app.services import task_creation, task_preparation
+from app.services.planner.legacy_migration import project_legacy_task
+from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+from app.services.workspace import task_surface
+from tests.shared import legacy_assignment
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = pytest.mark.tenancy
+
+
+def test_legacy_persistence_is_absent_and_plan_exports_keep_identity():
+    writers = {"create_linked_assignment", "persist_task_create", "create_task_with_sources"}
+    for module in (task_creation, task_surface):
+        assert writers.isdisjoint(vars(module)), (module.__name__, writers.intersection(vars(module)))
+    retired = {
+        "_result",
+        "result_preview",
+        "apply_result",
+        "linked_planner",
+        "quick_create",
+        "REFERENCE_KEY",
+        "AgentTask",
+    }
+    assert retired.isdisjoint(vars(task_surface))
+    for name in (
+        "TaskPlanCreate",
+        "TaskPlanCreateConflict",
+        "prepare_task_plan_create",
+        "project_task_plan_create",
+        "resolve_task_plan_create",
+    ):
+        assert getattr(task_creation, name) is getattr(task_preparation, name)
+
+
+@pytest.mark.asyncio
+async def test_historical_assignment_shares_card_and_keeps_result_scoped(workspace):
+    tenant_id = workspace.tenants[0].id
+    with workspace.scope():
+        planner = await legacy_assignment.quick_create("Historical assignment")
+        values = dict(name="Old collection", cron_expr="@once", job_type="collect", is_active=False)
+        args = dict(tenant_id=tenant_id, planner_id=planner.id, task_values=values, source_ids=[])
+        with pytest.raises(PlannerConflict, match="planner_changed"):
+            await legacy_assignment.create_linked_assignment(**args, expected_version=planner.version + 1)
+        agent = await legacy_assignment.create_linked_assignment(**args, expected_version=planner.version)
+        assert agent.payload["planner_reference"] == {"tenant_id": tenant_id, "task_id": planner.id}
+        assert (await legacy_assignment.linked_planner(agent))["task"].id == planner.id
+        card = await project_legacy_task(tenant_id, "planner", planner.id)
+        assert (await project_legacy_task(tenant_id, "agent", agent.id)).id == card.id
+        async with async_session_maker() as db, db.begin():
+            assert (await db.scalars(select(AgentTask.id).filter_by(tenant_id=tenant_id))).all() == [agent.id]
+            job = Job(
+                tenant_id=tenant_id,
+                agent_task_id=agent.id,
+                job_type="collect",
+                status="done",
+                run_at=datetime.now(timezone.utc),
+                result={"collected": 2},
+            )
+            db.add(job)
+            await db.flush()
+        preview = await legacy_assignment.result_preview(agent.id, job.id)
+        assert preview["task"].id == planner.id
+    with workspace.scope(index=1):
+        with pytest.raises(PlannerUnavailable):
+            await project_legacy_task(workspace.tenants[1].id, "agent", agent.id)
+        assert await legacy_assignment.linked_planner(agent) == {"status": "unavailable"}
+        with pytest.raises(PlannerUnavailable, match="result_unavailable"):
+            await legacy_assignment.result_preview(agent.id, job.id)

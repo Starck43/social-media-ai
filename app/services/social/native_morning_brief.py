@@ -297,6 +297,10 @@ async def save_settings(
         await brief_writer.configuration(db, tenant_id, user_id, revoke_native=not enabled, requested=schedule)
         if enabled:
             await _require_no_legacy(db, tenant_id, user_id, inspect_history=True)
+            if row is None or not row.enabled:
+                from app.services.tenancy.limits import require_schedule_capacity
+
+                await require_schedule_capacity(db, tenant_id)
         if row is None:
             _require(enabled, "native_brief_settings_unavailable")
             row = MorningBriefSettings(tenant_id=tenant_id, user_id=user_id)

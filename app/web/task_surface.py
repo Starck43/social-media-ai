@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import PositiveInt
 
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -251,11 +252,21 @@ async def task_hub(
         from app.web.tracker_tasks import list_context
 
         tracker = await list_context(request, status)
+    service_ctx: dict = {}
+    if (
+        not page.get("items")
+        and "decisions" not in active_filters
+        and not (tracker and (tracker.get("page") or tracker.get("issue")))
+    ):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "tasks")
     response = render(
         request,
         "web/task_hub.html",
         tracker=tracker,
         section="tasks",
+        **service_ctx,
         page=page,
         active_filters=page.get("filters", active_filters),
         boundary=boundary,
@@ -1247,6 +1258,7 @@ async def task_hub_vk_cities(
 @router.get("/tasks/discovery")
 async def task_hub_discovery(
     request: Request,
+    platform: Literal["vk", "telegram"] = Query("vk"),
     source_id: int | None = Query(None, gt=0),
     queries: str = Query(max_length=10050),
     queries_match: str = Query("any"),
@@ -1261,22 +1273,28 @@ async def task_hub_discovery(
 
     if not _can(request, "plannertask"):
         raise HTTPException(403, "forbidden")
+    active_platform = platform if isinstance(platform, str) and platform in {"vk", "telegram"} else "vk"
     resolved_kinds = kinds if isinstance(kinds, list) else None
     if resolved_kinds is None and isinstance(source_types, list) and source_types:
         resolved_kinds = discovery_kinds_from_source_types(source_types)
     resolved_limit = limit if isinstance(limit, int) else 10
     try:
-        if resolved_kinds is None and resolved_limit == 10:
+        if resolved_kinds is None and resolved_limit == 10 and active_platform == "vk":
             result = await editor_discovery(source_id, queries, queries_match, city.strip(), city_id)
         else:
+            kwargs = {
+                "kinds": resolved_kinds,
+                "limit": resolved_limit,
+            }
+            if active_platform != "vk":
+                kwargs["platform"] = active_platform
             result = await editor_discovery(
                 source_id,
                 queries,
                 queries_match,
                 city.strip(),
                 city_id,
-                kinds=resolved_kinds,
-                limit=resolved_limit,
+                **kwargs,
             )
     except PermissionError:
         raise HTTPException(403, "Источник недоступен") from None
@@ -1290,7 +1308,8 @@ async def task_hub_discovery(
 @router.get("/tasks/discovery/sandbox")
 async def task_discovery_sandbox(
     request: Request,
-    source_id: int | None = Query(None, gt=0),
+    platform: Literal["vk", "telegram"] = Query("vk"),
+    source_id: PositiveInt | Literal[""] | None = Query(None),
     queries: str = Query("", max_length=10050),
     queries_match: Literal["any", "all"] = Query("any"),
     city: str = Query("", max_length=120),
@@ -1300,11 +1319,16 @@ async def task_discovery_sandbox(
     run: str = Query(""),
 ):
     from app.services.collection.population import PopulationError
-    from app.web.task_editor import DEFAULT_DISCOVERY_KINDS, editor_discovery, sandbox_vk_sources
+    from app.web.task_editor import DEFAULT_DISCOVERY_KINDS, editor_discovery, sandbox_sources, sandbox_vk_sources
 
     if not _can(request, "plannertask") or not has_permission(get_current_user(), "source", ActionType.VIEW):
         raise HTTPException(403, "forbidden")
-    clean_city = city.strip()
+    # Native GET forms submit the enabled “Auto” option as source_id=.
+    # Only this exact blank means no selection; explicit IDs stay positive integers.
+    source_id = None if source_id == "" else source_id
+    active_platform = platform if isinstance(platform, str) and platform in {"vk", "telegram"} else "vk"
+    clean_city = "" if active_platform == "telegram" else city.strip()
+    effective_city_id = None if active_platform == "telegram" else city_id
     should_run = bool(run == "1" or queries.strip())
     if should_run:
         selected_kinds = list(kinds) if (run == "1" or kinds) else list(DEFAULT_DISCOVERY_KINDS)
@@ -1314,7 +1338,10 @@ async def task_discovery_sandbox(
     refusal = None
     result = None
     try:
-        vk_sources = await sandbox_vk_sources(source_id=source_id)
+        if active_platform == "vk":
+            vk_sources = await sandbox_vk_sources(source_id=source_id)
+        else:
+            vk_sources = await sandbox_sources(source_id=source_id, platform=active_platform)
     except PermissionError:
         raise HTTPException(403, "Источник недоступен") from None
     except PopulationError as exc:
@@ -1324,15 +1351,20 @@ async def task_discovery_sandbox(
 
     if should_run:
         try:
+            ed_kwargs = {
+                "kinds": selected_kinds,
+                "limit": limit,
+                "split_commas": True,
+            }
+            if active_platform != "vk":
+                ed_kwargs["platform"] = active_platform
             result = await editor_discovery(
                 source_id,
                 queries,
                 queries_match,
                 clean_city,
-                city_id,
-                kinds=selected_kinds,
-                limit=limit,
-                split_commas=True,
+                effective_city_id,
+                **ed_kwargs,
             )
         except PermissionError:
             raise HTTPException(403, "Источник недоступен") from None
@@ -1354,13 +1386,14 @@ async def task_discovery_sandbox(
         request,
         "web/task_discovery_sandbox.html",
         section="tasks",
+        active_platform=active_platform,
         vk_sources=vk_sources,
         source_id=source_id,
         queries=queries,
         normalized_queries=normalized_queries,
         queries_match=queries_match,
         city=clean_city,
-        city_id=result.get("city_id") if result else city_id,
+        city_id=result.get("city_id") if result else effective_city_id,
         selected_kinds=selected_kinds,
         limit=limit,
         result=result,
@@ -1424,7 +1457,7 @@ async def task_calendar(
 ):
     if (year is None) != (month is None):
         raise HTTPException(422, "Year and month must be supplied together")
-    if before_agent is not None:
+    if any(value is not None for value in (before_agent, after_agent_at, after_agent_id)):
         raise HTTPException(422, "Agent calendar cursors are not supported")
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import calendar_view
@@ -1432,21 +1465,13 @@ async def task_calendar(
 
     # The workspace's own zone is the only time source; the page takes no client-supplied timezone.
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
-    try:
-        data = await calendar_view(
-            timezone_name=timezone_name,
-            year=year,
-            month=month,
-            before_planner=before_planner,
-            before_event=before_event,
-            before_agent=before_agent,
-            after_agent_at=after_agent_at,
-            after_agent_id=after_agent_id,
-        )
-    except ValueError as exc:
-        if str(exc) == "invalid_agent_cursor":
-            raise HTTPException(422, "Invalid agent calendar cursor") from None
-        raise
+    data = await calendar_view(
+        timezone_name=timezone_name,
+        year=year,
+        month=month,
+        before_planner=before_planner,
+        before_event=before_event,
+    )
     task_ids = [
         item["canonical_task_id"]
         for provider in data.get("providers", [])
@@ -1459,7 +1484,7 @@ async def task_calendar(
     if task_ids:
         filtered_providers = []
         for provider in data.get("providers", []):
-            if provider.get("kind") in ("planner", "agent") and provider.get("status") == "available":
+            if provider.get("kind") == "planner" and provider.get("status") == "available":
                 items = [
                     item
                     for item in provider.get("items", [])
@@ -1537,12 +1562,26 @@ def _apply_sandbox_prefill(values: dict, selected: list, options: dict, params) 
         values["usernames"] = usernames_raw[:2000]
     unmatched_candidates: list[str] = []
     for token in raw_candidates:
-        matched_id = _match_vk_source_id(token, options.get("sources", []))
+        if platform == "telegram":
+            clean_tok = token.strip().lstrip("@").casefold()
+            matched_id = next(
+                (
+                    src["id"]
+                    for src in options.get("sources", [])
+                    if src.get("platform") == "telegram"
+                    and str(src.get("external_id", "")).strip().lstrip("@").casefold() == clean_tok
+                ),
+                None,
+            )
+        else:
+            matched_id = _match_vk_source_id(token, options.get("sources", []))
         if matched_id is not None:
             if matched_id not in selected:
                 selected.append(matched_id)
         elif token not in unmatched_candidates:
             unmatched_candidates.append(token)
+    if platform == "telegram" and unmatched_candidates and not values.get("usernames"):
+        values["usernames"] = "\n".join(unmatched_candidates)[:2000]
     if params.get("search_everywhere") == "yes" or (values.get("queries") and (values.get("city_id") or not selected)):
         values["search_everywhere"] = "yes"
     return has_payload, unmatched_candidates
@@ -1870,6 +1909,8 @@ async def task_quick_create_post(
 def _editor_error_step(error, form) -> str:
     """Return the most relevant automation wizard step to re-open on validation error."""
     code = str(error)
+    if code == "workspace_task_limit":
+        return "schedule"
     if form and form.get("task_type") == "web":
         return "web"
     if code == "mail_connection_required" or (form and form.get("task_type") == "mail"):
@@ -1883,6 +1924,7 @@ def _editor_error_step(error, form) -> str:
         "task_plan_platform_unsupported",
         "username_source_missing",
         "discovery_needs_phrases",
+        "telegram_grant_required",
         "invalid_queries",
         "population_city_ambiguous",
         "population_city_invalid",
@@ -1924,6 +1966,10 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "population_city_invalid": "Выберите город из результатов текущего поиска.",
         "population_city_unknown": "Город не найден. Проверьте название.",
         "population_search_unsupported": "Платформа или выбранный тип поиска не поддерживается.",
+        "telegram_grant_required": (
+            "Для сбора и поиска в Telegram подключите Telegram-аккаунт в разделе "
+            "«Настройки → Telegram в пространстве» и повторите сохранение."
+        ),
         "population_auth_required": (
             "Для поиска людей и сообществ нужен личный аккаунт VK. "
             "Подключите его («Подключить или обновить доступ к VK» ниже) и повторите сохранение."
@@ -1934,6 +1980,7 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "invalid_execution_plan": "Проверьте источники, период сбора и расписание.",
         "payer_consent_required": "Для анализа нужно разрешение на оплату из вашего аккаунта.",
         "payer_unavailable": "Подключите личный платёжный аккаунт, чтобы запускать анализ.",
+        "workspace_task_limit": "Достигнут лимит расписаний. Приостановите другое расписание или смените тариф.",
         "invalid_digest": "Для дайджеста выберите сценарий анализа.",
         "collaborators_require_shared_visibility": (
             "Чтобы добавить соисполнителей, выберите видимость «Команде» или «Всем в пространстве»."
@@ -2021,6 +2068,48 @@ async def task_hub_results(
         section="tasks",
         is_partial=(partial == 1),
         **payload,
+    )
+
+
+@router.get("/tasks/{task_id:int}/results/export/{kind}/{run_id:int}/{item_id:int}/{fingerprint}/{fmt}")
+async def task_result_download(
+    task_id: int,
+    kind: Literal["web", "analysis", "digest"],
+    run_id: int,
+    item_id: int,
+    fingerprint: str = Path(pattern=r"^[0-9a-f]{64}$"),
+    fmt: Literal["docx", "pdf", "xlsx", "csv"] = Path(),
+):
+    from fastapi.responses import Response
+    from starlette.concurrency import run_in_threadpool
+
+    from app.services.workspace.task_results_view import task_results_payload
+    from app.web.result_answers import export, find_answer
+
+    try:
+        payload = await task_results_payload(task_id)
+    except PermissionError:
+        raise HTTPException(403, "Task results unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Task unavailable") from None
+
+    answer = find_answer(payload, kind, run_id, item_id, fingerprint)
+    if not answer or fmt not in answer.formats:
+        raise HTTPException(404, "Answer unavailable")
+    try:
+        data, mime = await run_in_threadpool(export, answer, fmt, run_id)
+    except (ImportError, OSError):
+        raise HTTPException(503, "Export unavailable") from None
+    except ValueError:
+        raise HTTPException(422, "Answer cannot be exported") from None
+    return Response(
+        data,
+        media_type=mime,
+        headers={
+            "Content-Disposition": f'attachment; filename="task-{task_id}-{kind}-{run_id}-{item_id}.{fmt}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

@@ -142,6 +142,8 @@ def on_version_apply(
         "0186",
         # Private synthetic effect receipts are not generic CRUD resources.
         "0187",
+        # Private personal dashboard state does not reconcile the access catalog.
+        "0188",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

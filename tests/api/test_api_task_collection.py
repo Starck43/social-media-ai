@@ -11,10 +11,10 @@ import secrets
 
 from tests.api.test_api_permissions import (  # noqa: F401 — shared API harness
     _auth_headers,
-    _client,
     _drop,
     _register_owner,
 )
+from tests.shared.legacy_task_adapters import historical_api_client
 
 
 def _collection(**overrides) -> dict:
@@ -32,13 +32,13 @@ def _collection(**overrides) -> dict:
 
 
 async def test_create_stores_the_canonical_collection_block() -> None:
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner, tenant_id = await _register_owner(client, "ApiCollectCreate")
         headers = await _auth_headers(client, owner.username)
         name = f"api-collection-{secrets.token_hex(3)}"
         try:
             response = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": name,
                     "cron_expr": "@once",
@@ -65,13 +65,13 @@ async def test_create_stores_the_canonical_collection_block() -> None:
 
 
 async def test_patch_keeps_updates_and_clears_the_block() -> None:
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner, tenant_id = await _register_owner(client, "ApiCollectPatch")
         headers = await _auth_headers(client, owner.username)
         name = f"api-collection-{secrets.token_hex(3)}"
         try:
             created = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": name,
                     "cron_expr": "@once",
@@ -85,7 +85,7 @@ async def test_patch_keeps_updates_and_clears_the_block() -> None:
 
             # Updating a non-payload field keeps the stored block.
             updated = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"tracked_users": ["vk:1"]},
                 headers=headers,
             )
@@ -95,7 +95,7 @@ async def test_patch_keeps_updates_and_clears_the_block() -> None:
 
             # Replacing the rest of the payload keeps the task-owned block too.
             payload_update = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"payload": {"period": "day"}},
                 headers=headers,
             )
@@ -105,7 +105,7 @@ async def test_patch_keeps_updates_and_clears_the_block() -> None:
 
             # A new block replaces it, validated through the same parser.
             replaced = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"collection": _collection(limit=300)},
                 headers=headers,
             )
@@ -114,7 +114,7 @@ async def test_patch_keeps_updates_and_clears_the_block() -> None:
 
             # Explicit null clears it; omitting the field would have kept it.
             cleared = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"collection": None},
                 headers=headers,
             )
@@ -125,13 +125,13 @@ async def test_patch_keeps_updates_and_clears_the_block() -> None:
 
 
 async def test_malformed_collection_is_a_400_and_does_not_mutate() -> None:
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner, tenant_id = await _register_owner(client, "ApiCollectInvalid")
         headers = await _auth_headers(client, owner.username)
         name = f"api-collection-{secrets.token_hex(3)}"
         try:
             created = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": name,
                     "cron_expr": "@once",
@@ -144,7 +144,7 @@ async def test_malformed_collection_is_a_400_and_does_not_mutate() -> None:
             task_id = created.json()["id"]
 
             response = await client.patch(
-                f"/api/v1/tasks/{task_id}",
+                f"/api/v1/fixture-tasks/{task_id}",
                 json={"collection": {"limit": 0}},
                 headers=headers,
             )
@@ -158,13 +158,13 @@ async def test_malformed_collection_is_a_400_and_does_not_mutate() -> None:
 
 
 async def test_job_types_without_collection_drop_the_block() -> None:
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner, tenant_id = await _register_owner(client, "ApiCollectDigest")
         headers = await _auth_headers(client, owner.username)
         name = f"api-collection-{secrets.token_hex(3)}"
         try:
             response = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": name,
                     "cron_expr": "@once",

@@ -14,8 +14,8 @@ Owner decision of 2026-12-14 supersedes the earlier freeze-only endpoint. Retire
 | Sources | sources, task_bindings | [T96 synthetic evidence](../audit/p22/p22-t96.md) separates use, private ownership and credential consent. Deleting a card preserves shared sources and deactivates orphan private lanes without publishing them. |
 | Operations | maintenance_schedules | [T97](../audit/p22/p22-t97.md) replaces schedule aliases with scoped IDs and verified payer authority. Bound idle work and expose last check and next due in admin. |
 | Delivery | digest_subscriptions, digest_subscription_batches, morning_brief_settings | [T98](../audit/p22/p22-t98.md) owns next due and delivery evidence separately from task execution. Enforce one batch per period and one signed brief per recipient and occurrence. |
-| Effects and costs | action, delivery, audit and billing ledgers | [T99](../tasks/p22-t99.md) preserves principal, explicit consent, stable guard keys and immutable receipts across retries. |
-| Entry points | canonical commands and read models | [T100](../tasks/p22-t100.md) requires equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../tasks/p22-t101.md) removes obsolete writers and storage after verified migration. |
+| Effects and costs | action, delivery, audit and billing ledgers | [T99](../audit/p22/p22-t99.md) verifies principal, explicit consent, stable guard keys and immutable receipts across retries in isolation. T85 gates operational transfer. |
+| Entry points | canonical commands and read models | [T100](../audit/p22/p22-t100.md) verifies equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../tasks/p22-t101.md) removes obsolete writers and storage after verified migration. |
 
 ## Resources and execution
 
@@ -118,6 +118,10 @@ connection plus an object filter.** One `Binding` contract, different selections
 
 The canonical `Task` never changes identity when automation is attached: publication bumps
 `Task.version` and adds a revision under the same `task_id` (`publish`, `task_execution_plans.py:271`).
+`work_task_publish` with `launch_request_key` couples that publication with manual run admission
+in one transaction and one confirmed action: the gate names payment when applicable, saving and
+launch; a replay returns the same revision and run, and a conflict leaves no new revision or run.
+Publishing without the key still only saves the revision; scheduling remains `work_task_schedule`.
 
 ## Typed parameters
 
@@ -242,13 +246,20 @@ alternative and is the second decision below.
 
 ### The legacy create route
 
-`POST /web/tasks` (also mounted at `/tasks`) remains the 67-field compatibility writer.
-The old `/app/tasks` prefix returns a 301 redirect. Send forms directly to the mounted
-route. Schedule links use `/web/tasks/legacy/agent/{id}` so an unrelated canonical
-card with the same number is never selected by a new schedule link.
-The new editor creates a canonical `Task`
-and publishes a revision, and it never creates a parallel `AgentTask` row for the same work. The
-route's retirement remains with P22-T85, after parity and single-dispatch verification.
+The owner retired legacy schedule writes after client and approval inventory.
+An authorized, CSRF-checked POST to `/web/tasks` or `/tasks` returns 303 to
+`/web/tasks/new` with a notice. No form data is forwarded or saved. Review
+the plan in the editor before scheduling or running it.
+
+Legacy v1 creation, execution and mutations return 409 with v2 guidance.
+For an existing schedule, read `/api/v2/tasks/legacy/agent/{legacy_id}`
+first. Stop if resolution fails. Never substitute a schedule ID. Review
+the current card version and plan revision for scheduling. Deletion requires
+a fresh preview and confirmation. Do not replay an old launch as a new intent.
+CLI writers use `worktasks` with an explicit workspace member. An operator
+does not inherit that identity. Old links and result, preview and digest
+receipt access remain subject to their existing grants. T85 owns operational
+reversal and storage retirement.
 
 ## Adding a new source: five pieces
 

@@ -25,7 +25,6 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.integrations.catalog import PROVIDERS, WORKSPACE_PROVIDER_IDS
-from app.services.task_contracts import agent_task_url
 
 logger = logging.getLogger(__name__)
 
@@ -480,37 +479,103 @@ class TodayRepository:
             .limit(limit * 2)
         )
 
-    async def planner_tasks(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
+    async def planner_tasks(
+        self, workspace_id: int, limit: int = PROVIDER_LIMIT, *, view=None, now=None, tz=None
+    ) -> list[Any]:
         from types import SimpleNamespace
 
-        from sqlalchemy import select
+        from sqlalchemy import DateTime, and_, case, cast, exists, func, or_, select
 
         from app.core.database import async_session_maker
         from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.models.planner import Task
+        from app.models.planner import Task, TaskTrigger
+        from app.models.planner.today_result_read import today_task_dispositions as state
         from app.services.planner.canonical_tasks import task_service
-        from app.services.workspace.task_queries import default_task_visibility
+        from app.services.workspace.task_queries import day_bounds
+        from app.services.workspace.today_agenda import PRIORITIES, decorate_tasks
         from app.types import ActionType
 
         if is_bypass() or current_tenant_id() != workspace_id:
             raise PermissionError("planner_scope_denied")
-        page_limit = min(limit * 3, 100)
+        now = now or _utc_now()
+        day, start, end = day_bounds(tz, now=now)
         async with async_session_maker() as session, session.begin():
-            identity = await task_service.action_actor(session, ActionType.VIEW)
+            identity = await task_service.action_actor(session, ActionType.VIEW, member_channel="web")
+            trigger = select(TaskTrigger.id).where(
+                TaskTrigger.tenant_id == workspace_id, TaskTrigger.task_id == Task.id
+            )
+            any_schedule = or_(Task.recurrence.is_not(None), Task.recurrence_source != "planner", exists(trigger))
+            late = or_(Task.due_at < now, Task.due_date < day)
+            late = func.coalesce(late, False)
+            overdue = and_(~any_schedule, late)
+            today_due = or_(
+                Task.due_date == day,
+                and_(Task.due_at >= start, Task.due_at < end),
+                exists(
+                    trigger.where(
+                        TaskTrigger.enabled.is_(True), TaskTrigger.next_due_at >= start, TaskTrigger.next_due_at < end
+                    )
+                ),
+            )
+            today_due = func.coalesce(today_due, False)
+            marked = select(state.c.task_id).where(
+                state.c.tenant_id == workspace_id, state.c.user_id == identity[1], state.c.task_id == Task.id
+            )
+            snooze = or_(Task.paused_at.is_not(None), exists(marked.where(state.c.snoozed_until > now)))
+            hidden = exists(marked.where(state.c.dismissed.is_(True)))
             query = select(Task).where(
                 Task.tenant_id == workspace_id,
                 task_service.visibility(identity[1], identity[2]),
-                default_task_visibility(),
+                Task.status.in_(("todo", "in_progress")),
+                or_(
+                    ~exists(trigger), exists(trigger.where(TaskTrigger.enabled.is_(True))), Task.paused_at.is_not(None)
+                ),
+                ~(and_(exists(trigger), Task.recurrence.is_(None), late)),
             )
-            rows = []
-            for statuses in (("todo", "in_progress"), ("done",)):
-                rows.extend(
-                    await session.scalars(
-                        query.where(Task.status.in_(statuses)).order_by(Task.id.desc()).limit(page_limit)
-                    )
-                )
-            items = await task_service.project_for_actor(rows, session, identity)
-        return [SimpleNamespace(tenant_id=workspace_id, canonical_task=True, **task.model_dump()) for task in items]
+            if view == "mine":
+                query = task_service.filter_list(query, identity, "mine")
+            # Use one deadline axis (all-day lasts until the next local midnight).
+            deadline = func.coalesce(
+                Task.due_at, func.timezone(tz or "UTC", cast(Task.due_date, DateTime) + timedelta(days=1))
+            )
+            query = query.order_by(
+                case({key: v[0] for key, v in PRIORITIES.items()}, value=Task.priority, else_=4),
+                deadline.asc().nulls_last(),
+                Task.id,
+            )
+            rows = {}
+            for category in (
+                and_(~hidden, ~snooze, overdue),
+                and_(~hidden, ~snooze, ~overdue, today_due),
+                and_(~hidden, ~snooze, ~overdue, ~today_due),
+                and_(~hidden, snooze),
+                hidden,
+            ):
+                rows.update((r.id, r) for r in await session.scalars(query.where(category).limit(min(limit * 2, 100))))
+            # Keep ordinary tasks closed today discoverable without crowding any open bucket.
+            # A completed recurring series disappears from the agenda, not from unread run history.
+            closed = select(Task).where(
+                Task.tenant_id == workspace_id,
+                task_service.visibility(identity[1], identity[2]),
+                Task.status == "done",
+                Task.completed_at >= start,
+                Task.completed_at < end,
+                ~any_schedule,
+            )
+            closed = task_service.filter_list(closed, identity, "mine").order_by(Task.completed_at.desc(), Task.id)
+            rows.update((r.id, r) for r in await session.scalars(closed.limit(limit)))
+            extras = await decorate_tasks(session, list(rows.values()), identity, now=now)
+            items = await task_service.project_for_actor(list(rows.values()), session, identity)
+        return [
+            SimpleNamespace(
+                tenant_id=workspace_id,
+                canonical_task=True,
+                scope_matched=view == "mine",
+                **item.model_dump(),
+                **extras[item.id],
+            )
+            for item in items
+        ]
 
     async def planner_schedule(self, task_id: int):
         from app.services.planner.canonical_tasks import task_service
@@ -525,16 +590,6 @@ class TodayRepository:
             .filter(tenant_id=workspace_id)
             .order_by(KnowledgeSnippet.id.desc())
             .limit(limit * 2)
-        )
-
-    async def upcoming_agent_tasks(self, workspace_id: int, show_sources: bool = False, limit: int = 3) -> list[Any]:
-        from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.models.managers.agent_task_manager import AgentTaskManager
-
-        if is_bypass() or current_tenant_id() != workspace_id:
-            raise PermissionError("agent_task_scope_denied")
-        return await AgentTaskManager().upcoming_effective(
-            now=datetime.now(timezone.utc), include_source_based=show_sources, limit=limit
         )
 
     async def contact_standings(self, workspace_id, ids):
@@ -733,6 +788,45 @@ class TodayRepository:
         }
 
 
+_CONNECT_DIALOG_PLATFORMS = frozenset(
+    {
+        "vk",
+        "telegram",
+        "email",
+        "yandex_disk",
+        "mailru_cloud",
+        "onec",
+        "google_calendar",
+        "yandex_calendar",
+        "slack",
+    }
+)
+
+
+def _connect_platform_for_workspace(prov: str, plat: str, spec: Any | None = None) -> str | None:
+    if (
+        prov in WORKSPACE_PROVIDER_IDS
+        or prov == "email"
+        or (spec is not None and getattr(spec, "platform", None) == "email")
+        or plat == "email"
+    ):
+        return "email"
+    if prov in _CONNECT_DIALOG_PLATFORMS:
+        return prov
+    if plat in _CONNECT_DIALOG_PLATFORMS:
+        return plat
+    return None
+
+
+def _workspace_connection_issue_summary(c_state: str, err_code: str | None) -> str:
+    code = str(err_code or "").strip().lower()
+    if c_state == "reauth" or "reauth" in code or "expired" in code or "revoked" in code or "token" in code:
+        return "Токен устарел или доступ отозван — переподключите сервис в один клик."
+    if c_state in {"error", "failed", "invalid"} or code:
+        return "Подключение не отвечает — проверьте и обновите доступ."
+    return "Требуется повторная проверка подключения."
+
+
 class TodayProjection:
     """Read-time «Сегодня» aggregator with isolated, bounded, permission-checked providers."""
 
@@ -850,7 +944,7 @@ class TodayProjection:
             joined = ", ".join(parts)
             payload["headline"] = joined[0].upper() + joined[1:] + "."
         else:
-            payload["headline"] = str(brief_data.get("summary") or "Срочных событий за время вашего отсутствия нет.")
+            payload["headline"] = str(brief_data.get("summary") or "По проверенным данным срочных событий не обнаружено.")
         notices = brief_data.get("notices")
         payload["notices"] = (
             [str(row) for row in notices if isinstance(row, str)][:3] if isinstance(notices, list) else []
@@ -1071,8 +1165,8 @@ class TodayProjection:
         if self.workspace_id is None or self.user_id is None:
             return section
         can_planner = _can(self.perms, "plannertask", "view") or _can(self.perms, "planner.task", "view")
-        can_tasks = _can(self.perms, "agenttask", "view") or _can(self.perms, "scheduling.task", "view")
-        if not can_planner and not can_tasks:
+        can_followups = _can(self.perms, "agenttask", "view") or _can(self.perms, "scheduling.task", "view")
+        if not can_planner and not can_followups:
             section.status = "denied"
             section.reason = "Для вашей роли просмотр плана и запусков не разрешён."
             return section
@@ -1085,14 +1179,19 @@ class TodayProjection:
 
         if can_planner:
             try:
-                for ptask in await self.repo.planner_tasks(self.workspace_id, limit=PROVIDER_LIMIT):
+                planner_kwargs = (
+                    dict(view=self.scope, now=self.now, tz=self.tz_name)
+                    if isinstance(self.repo, TodayRepository)
+                    else {}
+                )
+                for ptask in await self.repo.planner_tasks(self.workspace_id, limit=PROVIDER_LIMIT, **planner_kwargs):
                     if getattr(ptask, "tenant_id", None) != self.workspace_id or not _positive_int(
                         getattr(ptask, "id", None)
                     ):
                         continue
                     owner_id = getattr(ptask, "owner_user_id", None)
                     assignee_id = getattr(ptask, "assignee_id", None)
-                    is_own = self.user_id in {owner_id, assignee_id}
+                    is_own = getattr(ptask, "scope_matched", False) or self.user_id in {owner_id, assignee_id}
                     if not is_own and (self.scope == "mine" or not is_mgr):
                         continue
                     status = str(getattr(ptask, "status", "todo")).lower()
@@ -1132,15 +1231,35 @@ class TodayProjection:
                     )
                     due_at_local = _to_local_dt(due_at, local_now.tzinfo) if isinstance(due_at, datetime) else None
                     due_day = due_d or (due_at_local.date() if due_at_local is not None else None)
-                    if not is_done and not source_unavail and (due_day is None or due_day > today_date):
+                    from app.services.workspace.today_agenda import describe
+
+                    agenda = describe(ptask, schedule, local_now)
+                    if agenda is None and (
+                        not is_done or getattr(ptask, "recurrence", None) or getattr(ptask, "trigger_exists", False)
+                    ):
                         continue
-                    is_overdue = not is_done and due_day is not None and due_day < today_date
+                    is_overdue = bool(agenda and agenda["agenda_bucket"] == "overdue")
+                    next_run = _to_local_dt(getattr(ptask, "trigger_next", None), local_now.tzinfo)
+                    scheduled_today = (
+                        getattr(ptask, "trigger_enabled", False)
+                        and next_run is not None
+                        and next_run.date() == today_date
+                    )
                     if is_done:
                         time_label = completed_dt.strftime("%H:%M") if completed_dt is not None else "—"
+                        summary = "✓ Закрыта сегодня"
+                    elif is_overdue:
+                        time_label = due_at_local.strftime("%H:%M") if due_day == today_date and due_at_local else "—"
+                        summary = f"Просрочено · {due_day.strftime('%d.%m')}"
                     elif due_day == today_date and due_at_local is not None:
                         time_label = due_at_local.strftime("%H:%M")
+                        summary = "Срок задачи"
+                    elif scheduled_today:
+                        time_label = next_run.strftime("%H:%M")
+                        summary = f"По расписанию · запуск в {time_label}"
                     else:
                         time_label = "—"
+                        summary = "Срок задачи"
                     title = str(
                         getattr(ptask, "title_encrypted", None)
                         or getattr(ptask, "title", None)
@@ -1149,16 +1268,19 @@ class TodayProjection:
                     items.append(
                         {
                             "item_key": f"plan:{'task' if getattr(ptask, 'canonical_task', False) else 'planner'}:{self.workspace_id}:{ptask.id}",
+                            **(
+                                agenda
+                                or {
+                                    "canonical": bool(getattr(ptask, "canonical_task", False)),
+                                    "completed_sort": completed_dt.timestamp() if completed_dt else 0,
+                                }
+                            ),
                             "kind": "planner_task",
                             "id": ptask.id,
                             "title": title,
                             "time_label": time_label,
                             "is_done": is_done,
-                            "summary": (
-                                "✓ Закрыта сегодня"
-                                if is_done
-                                else (f"Просрочено · {due_day.strftime('%d.%m')}" if is_overdue else "Срок задачи")
-                            ),
+                            "summary": summary,
                             "status_label": (
                                 "Закрыта сегодня"
                                 if is_done
@@ -1174,8 +1296,14 @@ class TodayProjection:
                                 if getattr(ptask, "canonical_task", False)
                                 else f"/planner/{ptask.id}/edit"
                             ),
-                            "chat_url": "/chat",
-                            "created_at": _iso_or_empty(due_at or due_d),
+                            "chat_url": (
+                                f"/web/chat?conversation=task:{ptask.id}"
+                                if getattr(ptask, "canonical_task", False)
+                                and not is_done
+                                and getattr(self.perms, "can_open_chat", False)
+                                else "/chat"
+                            ),
+                            "created_at": _iso_or_empty(due_at or due_d or next_run),
                             "stale_or_unavailable": source_unavail,
                             "marker_label": "Внешний источник повторения недоступен" if source_unavail else "",
                         }
@@ -1219,7 +1347,7 @@ class TodayProjection:
                 except Exception:
                     logger.warning("Today calendar_events provider failed", exc_info=True)
 
-        if can_tasks:
+        if can_followups:
             try:
                 from app.services.communications.followups import followup_evidence_url
 
@@ -1260,73 +1388,28 @@ class TodayProjection:
                 errors.append("followups")
                 logger.warning("Today followups provider failed", exc_info=True)
 
-            try:
-                show_sources = _can(self.perms, "source", "view") or _can(self.perms, "collection.source", "view")
-                for atask in await self.repo.upcoming_agent_tasks(
-                    self.workspace_id, show_sources=show_sources, limit=3
-                ):
-                    tid = atask.get("id") if isinstance(atask, dict) else getattr(atask, "id", None)
-                    if not _positive_int(tid):
-                        continue
-                    t_tenant = (
-                        atask.get("tenant_id", self.workspace_id)
-                        if isinstance(atask, dict)
-                        else getattr(atask, "tenant_id", self.workspace_id)
-                    )
-                    if t_tenant != self.workspace_id:
-                        continue
-                    name = str(
-                        (atask.get("name") if isinstance(atask, dict) else getattr(atask, "name", ""))
-                        or f"Запуск #{tid}"
-                    )[:120]
-                    next_run = (
-                        atask.get("next_run_at") if isinstance(atask, dict) else getattr(atask, "next_run_at", None)
-                    )
-                    next_run_local = (
-                        _to_local_dt(next_run, local_now.tzinfo) if isinstance(next_run, datetime) else None
-                    )
-                    is_due = (
-                        bool(atask.get("is_due"))
-                        if isinstance(atask, dict)
-                        else (isinstance(next_run, datetime) and next_run.tzinfo is not None and next_run <= self.now)
-                    )
-                    if not is_due and (next_run_local is None or next_run_local.date() > today_date):
-                        continue
-                    run_time = next_run_local.strftime("%H:%M") if next_run_local is not None else "—"
-                    items.append(
-                        {
-                            "item_key": f"plan:agenttask:{self.workspace_id}:{tid}",
-                            "kind": "agent_task",
-                            "id": tid,
-                            "title": name,
-                            "time_label": run_time,
-                            "is_done": False,
-                            "summary": (
-                                "По расписанию · ожидает запуска" if is_due else f"По расписанию · запуск в {run_time}"
-                            ),
-                            "status_label": "Ожидает запуска" if is_due else "По расписанию",
-                            "action_label": "Открыть →",
-                            "href": agent_task_url(tid),
-                            "chat_url": "/chat?"
-                            + urlencode({"context_type": "task", "context_id": str(tid), "boundary": "cloud"}),
-                            "created_at": _iso_or_empty(next_run),
-                            "stale_or_unavailable": False,
-                            "marker_label": "",
-                        }
-                    )
-            except Exception:
-                errors.append("agent_tasks")
-                logger.warning("Today upcoming_agent_tasks provider failed", exc_info=True)
+        from app.services.workspace.today_agenda import pack_agenda
 
-        items.sort(
-            key=lambda row: (
-                bool(row.get("is_done")),
-                (row.get("time_label") in (None, "", "—")),
-                str(row.get("time_label") or "99:99"),
+        # Legacy callers of today_plan keep its time-limited contract. New agenda includes
+        # open upcoming/no-deadline tasks and separates personal snoozes from completed work.
+        section.meta = {
+            "agenda": pack_agenda(items, self.actor_states, include_hidden=self.include_dismissed),
+            "has_dismissed": any(
+                self.actor_states.get(i.get("item_key"), {}).get("state") == "dismissed" for i in items
+            ),
+        }
+        plan_items = [
+            i for i in items if i.get("agenda_bucket", "today") in {"today", "overdue"} or i.get("stale_or_unavailable")
+        ]
+        plan_items.sort(
+            key=lambda r: (
+                bool(r.get("is_done")),
+                r.get("time_label") in (None, "", "—"),
+                r.get("time_label") or "99:99",
             )
         )
-        section.items, section.hidden_count = self._apply_actor_state(items)
-        if errors and not section.items:
+        section.items, section.hidden_count = self._apply_actor_state(plan_items)
+        if errors and not (section.items or any(section.meta["agenda"].values())):
             section.status = "unavailable"
             section.reason = "Не удалось загрузить план на сегодня."
         elif errors:
@@ -1525,7 +1608,7 @@ class TodayProjection:
         items: list[dict[str, Any]] = []
         errors: list[str] = []
 
-        # 1. Social & personal connections needing setup/reauthorization
+        # 1. Configured personal connections that stopped working or need reauthorization
         has_live_overview = hasattr(self.repo, "personal_connections_overview")
         try:
             platform_labels = {"vk": "ВКонтакте", "telegram": "Telegram"}
@@ -1539,58 +1622,53 @@ class TodayProjection:
                 state = getattr(status, "state", None)
                 if plat not in platform_labels:
                     continue
-                if state in {"connected", "renewal_unverified"}:
+                # Show only already-configured connections that expired or need renewal.
+                if state not in {"reauth", "renewable", "renewal_unverified"}:
                     continue
                 if not has_live_overview and (
-                    state not in {"reauth", "missing"}
-                    or not getattr(status, "needs_action", False)
-                    or not getattr(status, "can_connect", False)
+                    not getattr(status, "needs_action", False) or not getattr(status, "can_connect", False)
                 ):
                     continue
                 label = platform_labels[plat]
+                can_connect = bool(getattr(status, "can_connect", True))
                 if state == "reauth":
-                    title = f"{label} · требуется повторный вход"
-                    summary = "Срок авторизации истёк. Войдите повторно, чтобы возобновить сбор сообщений."
+                    title = f"{label} · токен истёк"
+                    summary = "Срок авторизации истёк. Войдите повторно в один клик, чтобы возобновить сбор."
                     status_label = "Переавторизация"
                     action_label = "Войти повторно"
-                    action_icon = "refresh"
-                elif state == "runtime_disabled":
-                    title = f"{label} · личный сбор выключен"
-                    summary = getattr(status, "detail", "") or (
-                        "Подключите доступ или разрешённые источники пространства в разделе подключений."
-                    )
-                    status_label = "Отключено"
-                    action_label = "Настроить"
-                    action_icon = ""
                 else:
-                    title = f"{label} · не подключён"
+                    title = f"{label} · требуется обновление доступа"
                     summary = getattr(status, "detail", "") or (
-                        "Соцсеть не подключена. Добавьте подключение в настройках для сбора данных."
+                        "Доступ нужно подтвердить повторно, чтобы сервис продолжал работать без сбоев."
                     )
-                    status_label = "Не подключено"
-                    action_label = "Подключить"
-                    action_icon = ""
+                    status_label = "Обновить доступ"
+                    action_label = "Переподключить"
                 items.append(
                     {
                         "item_key": f"attention:personal_conn:{self.workspace_id}:{self.user_id}:{plat}:{state}",
                         "kind": "personal_connection",
+                        "platform": plat,
+                        "connect_platform": plat if can_connect else "",
+                        "connect_state": "renew" if can_connect else "",
+                        "connect_title": label,
+                        "service_label": label,
                         "title": title,
                         "summary": summary,
                         "status_label": status_label,
                         "action_label": action_label,
-                        "action_icon": action_icon,
+                        "action_icon": "refresh",
                         "href": "/settings?tab=connections",
                         "chat_url": "/chat",
                         "created_at": "",
-                        "stale_or_unavailable": state == "reauth",
-                        "marker_label": "Требуется повторный вход" if state == "reauth" else "Требует подключения",
+                        "stale_or_unavailable": True,
+                        "marker_label": "Требуется повторный вход",
                     }
                 )
         except Exception:
             errors.append("personal_connections")
             logger.warning("Today personal_connections provider failed", exc_info=True)
 
-        # 2. Workspace connections needing attention (and missing mail in live workspaces)
+        # 2. Configured workspace connections that currently fail or require reauthorization
         can_ws_conn = (
             _is_manager_role(self.perms)
             or _can(self.perms, "source", "view")
@@ -1598,7 +1676,6 @@ class TodayProjection:
         )
         if can_ws_conn:
             try:
-                has_mail_conn = False
                 for conn in await self.repo.workspace_connections(self.workspace_id, limit=PROVIDER_LIMIT):
                     if getattr(conn, "tenant_id", None) != self.workspace_id or not _positive_int(
                         getattr(conn, "id", None)
@@ -1607,54 +1684,38 @@ class TodayProjection:
                     prov = str(getattr(conn, "provider_id", None) or getattr(conn, "provider_code", None) or "").lower()
                     plat = str(getattr(conn, "platform", None) or "").lower()
                     spec = PROVIDERS.get(prov)
-                    if (
-                        prov in WORKSPACE_PROVIDER_IDS
-                        or prov == "email"
-                        or (spec is not None and spec.platform == "email")
-                        or plat == "email"
-                    ):
-                        has_mail_conn = True
                     c_state = str(getattr(conn, "state", "verified") or "verified").lower()
                     err_code = getattr(conn, "last_error_code", None)
                     if c_state == "verified" and not err_code:
                         continue
                     label = str(
                         getattr(conn, "display_name", None)
+                        or getattr(conn, "label", None)
+                        or (getattr(spec, "label", None) if spec is not None else None)
                         or getattr(conn, "provider_code", None)
                         or f"Подключение #{conn.id}"
                     )[:100]
+                    connect_plat = _connect_platform_for_workspace(prov, plat, spec)
                     items.append(
                         {
                             "item_key": f"attention:ws_conn:{self.workspace_id}:{conn.id}",
                             "kind": "workspace_connection",
                             "id": conn.id,
-                            "title": f"Подключение «{label}» требует проверки",
-                            "summary": f"Состояние: {c_state}" + (f" ({err_code})" if err_code else ""),
+                            "platform": connect_plat or prov or plat,
+                            "connect_platform": connect_plat or "",
+                            "connect_state": "renew" if connect_plat else "",
+                            "connect_title": label,
+                            "service_label": label,
+                            "title": f"{label} · требуется переподключение",
+                            "summary": _workspace_connection_issue_summary(c_state, err_code),
                             "status_label": "Сбой подключения",
-                            "action_label": "Проверить",
+                            "action_label": "Переподключить" if connect_plat else "Проверить",
                             "action_icon": "refresh",
                             "href": "/settings?tab=connections",
                             "chat_url": "/chat",
                             "created_at": _iso_or_empty(getattr(conn, "updated_at", None)),
                             "stale_or_unavailable": True,
                             "marker_label": "Интеграция недоступна",
-                        }
-                    )
-                if has_live_overview and not has_mail_conn:
-                    items.append(
-                        {
-                            "item_key": f"attention:ws_mail_missing:{self.workspace_id}",
-                            "kind": "workspace_connection",
-                            "title": "Почта · не подключена",
-                            "summary": "Рабочая почта или разрешённые папки не подключены. Добавьте подключение в настройках.",
-                            "status_label": "Не подключено",
-                            "action_label": "Подключить почту",
-                            "action_icon": "",
-                            "href": "/settings?tab=connections#conn-ws-email",
-                            "chat_url": "/chat",
-                            "created_at": "",
-                            "stale_or_unavailable": False,
-                            "marker_label": "Почта не подключена",
                         }
                     )
             except Exception:

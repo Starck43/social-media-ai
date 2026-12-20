@@ -39,14 +39,19 @@ def is_confirmation_gate(test, op, value):
 class SurfaceSeamTests(unittest.TestCase):
     def test_all_five_writers_retain_shared_plan_preparation(self):
         cases = (
-            ("app/api/v1/endpoints/tasks.py", "create_task", None, {"prepare_task_plan_create"}),
-            ("app/web/task_create_routes.py", "task_create", None, {"prepare_task_plan_create"}),
-            ("cli/commands/tasks.py", "task_add", None, {"prepare_task_plan_create"}),
-            ("app/agent/toolset/tasks.py", "task_add", None, {"resolve_task_plan_create", "project_task_plan_create"}),
+            ("tests/shared/legacy_api_writers.py", "create_task", None, {"prepare_task_plan_create"}),
+            ("tests/shared/legacy_web_writer.py", "task_create", None, {"prepare_task_plan_create"}),
+            ("tests/shared/legacy_cli_writers.py", "task_add", None, {"prepare_task_plan_create"}),
             (
-                "app/admin/view_modules/operations.py",
+                "tests/shared/legacy_agent_writers.py",
+                "task_add",
+                None,
+                {"resolve_task_plan_create", "project_task_plan_create"},
+            ),
+            (
+                "tests/shared/legacy_admin_form.py",
                 "on_model_change",
-                "AgentTaskAdmin",
+                "HistoricalTaskForm",
                 {"resolve_task_plan_create", "project_task_plan_create"},
             ),
         )
@@ -56,8 +61,8 @@ class SurfaceSeamTests(unittest.TestCase):
 
     def test_api_and_chat_run_delegate_to_one_launch_contract_with_request_identity(self):
         cases = (
-            ("app/api/v1/endpoints/tasks.py", "run_task_plan"),
-            ("app/agent/toolset/tasks.py", "task_execute_once"),
+            ("tests/shared/legacy_api_writers.py", "run_task_plan"),
+            ("tests/shared/legacy_agent_writers.py", "task_execute_once"),
         )
         for path, name in cases:
             with self.subTest(path=path):
@@ -85,7 +90,12 @@ class SurfaceSeamTests(unittest.TestCase):
     def test_cli_operator_and_explicit_tenant_boundaries_are_retained(self):
         path = "cli/commands/tasks.py"
         self.assertIn("_require_operator_context", calls(function(path, "_task_operator_boundary")))
-        for name in ("_run_task", "task_update", "task_digest_send_cmd"):
+        for name in ("_run_task", "task_update", "task_digest_send_cmd", "_retired_write"):
+            path = (
+                "tests/shared/legacy_cli_writers.py"
+                if name in {"_run_task", "task_update"}
+                else "cli/commands/tasks.py"
+            )
             with self.subTest(name=name):
                 self.assertIn("_require_explicit_tenant", calls(function(path, name)))
 

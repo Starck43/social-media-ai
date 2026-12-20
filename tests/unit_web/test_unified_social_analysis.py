@@ -8,9 +8,9 @@ from app.web.tasks import (
     _normalize_web_job_type,
     _payload_from_form,
     _run_outcome,
-    _unified_analysis_scenario_block,
     _web_job_type_choices,
 )
+from tests.shared.legacy_web_form import _unified_analysis_scenario_block
 
 
 def test_web_hides_collection_type_and_normalizes_legacy_submission():

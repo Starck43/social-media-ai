@@ -381,15 +381,15 @@ async def test_invalid_list_bounds_return_422_without_running_list_queries(monke
 async def test_task_admission_429_has_retry_hint_and_safe_detail(monkeypatch) -> None:
     from fastapi import HTTPException
 
-    from app.api.v1.endpoints.tasks import run_task_plan
     from app.services.task_contracts import TaskLaunchError
+    from tests.shared.legacy_api_writers import run_task_plan
 
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     async def reject_active_limit(*_args, **_kwargs):
         raise TaskLaunchError("actor_task_limit", cause=RuntimeError("private SQL detail"))
 
-    monkeypatch.setattr("app.services.task_launch.launch_social_task", reject_active_limit)
+    monkeypatch.setattr("tests.shared.legacy_task_launch.launch_social_task", reject_active_limit)
     request = TaskPlanRunRequest(
         request_id="p11t08-quota-01",
         task_plan={"source_scope": "all", "trigger": {"type": "once"}},

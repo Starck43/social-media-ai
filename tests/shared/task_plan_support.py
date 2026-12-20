@@ -157,8 +157,13 @@ def adapter_update(surface, payload, changes):
         # while this helper deliberately skips CLI module initialization.
         "cli.commands.task_output": NS(task_print=lambda *_args, **_kwargs: None),
     }
+
+    class LegacyExecutionTransferred(Exception):
+        pass
+
     if surface == "api":
         namespace = {
+            "LegacyExecutionTransferred": LegacyExecutionTransferred,
             "router": NS(patch=lambda *a, **kw: lambda f: f),
             "Depends": lambda *a: None,
             "require_model_perm": lambda *a: None,
@@ -177,17 +182,19 @@ def adapter_update(surface, payload, changes):
             "_task_response": lambda task: task,
         }
         module = source_functions(
-            "app/api/v1/endpoints/tasks.py", ["update_task", "_web_api_payload"], imports, namespace
+            "tests/shared/legacy_api_writers.py", ["update_task", "_web_api_payload"], imports, namespace
         )
         request = NS(model_fields_set=set(changes), model_dump=lambda **kw: dict(changes))
         asyncio.run(module.update_task(7, request, _user=NS(id=5)))
     elif surface == "chat":
         namespace = {
+            "LegacyExecutionTransferred": LegacyExecutionTransferred,
+            "agent_task_url": source_functions("app/services/task_contracts.py", ["agent_task_url"], {}).agent_task_url,
             "tool": lambda **kw: lambda f: f,
             "_MAX_PG_INTEGER": 2_147_483_647,
             "_get_job_types": lambda: ("collect", "analyze", "digest", "prune", "learn", "reflect"),
         }
-        module = source_functions("app/agent/toolset/tasks.py", ["task_update"], imports, namespace)
+        module = source_functions("tests/shared/legacy_agent_writers.py", ["task_update"], imports, namespace)
         aliases = {"cron_expr": "cron", "agent_scenario_id": "scenario_id"}
         response = asyncio.run(module.task_update("Research", **{aliases.get(k, k): v for k, v in changes.items()}))
         if "error" in response:
@@ -209,7 +216,7 @@ def adapter_update(surface, payload, changes):
             "_split_ints": lambda text: [int(x) for x in text.split(",") if x],
             "_check_task_sources": AsyncMock(),
         }
-        module = source_functions("cli/commands/tasks.py", ["task_update"], imports, namespace, package="cli.commands")
+        module = source_functions("tests/shared/legacy_cli_writers.py", ["task_update"], imports, namespace)
         import inspect
         import json
 

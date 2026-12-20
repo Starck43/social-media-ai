@@ -1,5 +1,7 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import popover_select %}
+{% from "web/_macros.html" import empty_state_card, popover_select %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
+{% from "web/_ui_components.html" import disclosure, status_chip %}
 
 {% set _can_view_sources = can_view_sources | default(true) %}
 {% set _can_create_task = can_create_task | default(perms.can('plannertask', 'create') if (perms is defined and perms) else false) %}
@@ -20,6 +22,7 @@
 {% if _can_view_tasks %}<a href="/web/tasks" class="ui-control">Задачи</a>{% endif %}
 {% if _can_view_scenarios %}<a href="/web/scenarios" class="ui-control">Сценарии</a>{% endif %}
 <a href="/web/settings?tab=connections" class="ui-control">Подключения</a>
+{% if not evidence_rows %}{{ services_panel_toggle() }}{% endif %}
 {% endblock %}
 {% block right_panel %}
 <div class="space-y-3 text-sm">
@@ -48,20 +51,10 @@
         "summary": "Авторизованные записи по закупкам (" ~ (evidence_rows | length) ~ "), связанные задачи и переходы к результатам."
     } | tojson }}</script>
 
-    <form method="get" class="ui-card space-y-3">
-        <label for="evidence-boundary-trigger" class="block text-sm font-medium">Какие записи показать</label>
-        <div class="flex flex-wrap items-end gap-3">
-            <div class="min-w-0 w-full sm:w-80">
-                {{ popover_select('boundary', 'evidence-boundary', [
-                    ('cloud', 'Облачные', ''),
-                    ('company', 'Корпоративные и облачные', ''),
-                    ('local_only', 'Все доступные, включая локальные', '')
-                ], current=boundary, allow_empty=false, label='Какие записи показать') }}
-            </div>
-            <button type="submit" class="ui-control">Показать</button>
-        </div>
-        <p class="text-xs ui-muted">Доступные записи зависят от ваших прав. Выбор фильтра не меняет место обработки данных.</p>
-    </form>
+    {% if evidence_rows %}
+    {% set boundary_filter_hint = "Доступные записи зависят от ваших прав. Выбор фильтра не меняет место обработки данных." %}
+    {% include "web/_evidence_boundary_filter.html" %}
+    {% endif %}
 
     <div class="space-y-4" data-evidence-catalog>
         {% for row in evidence_rows %}
@@ -186,22 +179,65 @@
             </section>
         </article>
         {% else %}
-        <section class="ui-card space-y-3" data-evidence-empty>
-            <h2 class="text-sm font-semibold">Нет доступных сохранённых записей по закупкам</h2>
-            {% if not _can_view_sources %}
-            <p class="text-xs ui-muted" data-case-sources-denied>
-                Записи закупок недоступны: у вашей роли нет права просмотра источников (collection.source.view).
-            </p>
-            {% else %}
-            <p class="text-xs ui-muted">
-                Нет записей, подходящих под выбранный фильтр границы данных, или у вас нет доступа к их источникам.
-            </p>
-            {% endif %}
-            <div class="flex flex-wrap gap-3" data-evidence-empty-actions>
-                <a href="/web/settings?tab=connections" class="ui-control inline-flex items-center">Подключить источник</a>
-                <a href="/web/sources" class="ui-control inline-flex items-center">Управление источниками</a>
+        <div class="empty-services-layout" data-empty-services-layout>
+            <div class="empty-services-main">
+                <section class="ui-empty-card ui-empty-card--welcome" data-evidence-empty role="status">
+                    <svg class="ui-empty-card-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+                        <circle class="ui-empty-card-halo" cx="60" cy="60" r="47"/>
+                        <rect class="ui-empty-card-sheet ui-empty-card-sheet--back" x="44" y="24" width="46" height="58" rx="10"/>
+                        <rect class="ui-empty-card-sheet" x="28" y="34" width="58" height="54" rx="10"/>
+                        <path class="ui-empty-card-line" d="M47 34v-5a4 4 0 0 1 4-4h12a4 4 0 0 1 4 4v5M38 54h38M38 66h24"/>
+                        <circle class="ui-empty-card-badge" cx="84" cy="84" r="14"/>
+                        <path class="ui-empty-card-accent-stroke" d="m78 84 4.2 4.2 8.2-8.4"/>
+                    </svg>
+                    <p class="ui-empty-card-eyebrow">Первый шаг · Закупки</p>
+                    <h2 class="ui-empty-card-title">Нет доступных сохранённых записей по закупкам</h2>
+                    {% if not _can_view_sources %}
+                    <p class="ui-empty-card-hint" data-case-sources-denied>
+                        Записи закупок недоступны: у вашей роли нет права просмотра источников (collection.source.view).
+                    </p>
+                    {% else %}
+                    <p class="ui-empty-card-hint">
+                        Подключите почту, облачные диски или 1С в панели сервисов — здесь появятся предложения поставщиков, связанные документы и задачи по каждой закупке.
+                    </p>
+                    {% endif %}
+                    <div class="ui-empty-card-actions flex-wrap" data-evidence-empty-actions>
+                        <a href="/web/settings?tab=connections" class="ui-button ui-button-primary">Подключить источник</a>
+                        <a href="/web/sources" class="ui-button ui-button-soft">Управление источниками</a>
+                        <button type="button" class="ui-button ui-button-soft empty-services-mobile-trigger" data-empty-services-open data-dialog-open="empty-services-dialog">Подключить сервисы</button>
+                    </div>
+                    <ol class="ui-welcome-steps" aria-label="Первые шаги">
+                        <li class="ui-welcome-step">
+                            <span class="ui-welcome-step-num" aria-hidden="true">01</span>
+                            <span class="ui-welcome-step-title">Подключите источники</span>
+                            <span class="ui-welcome-step-desc">Добавьте почту, облачные папки или 1С в панели сервисов.</span>
+                        </li>
+                        <li class="ui-welcome-step">
+                            <span class="ui-welcome-step-num" aria-hidden="true">02</span>
+                            <span class="ui-welcome-step-title">Соберите предложения</span>
+                            <span class="ui-welcome-step-desc">Коммерческие предложения и сметы сохранятся с привязкой к документам.</span>
+                        </li>
+                        <li class="ui-welcome-step">
+                            <span class="ui-welcome-step-num" aria-hidden="true">03</span>
+                            <span class="ui-welcome-step-title">Зафиксируйте шаги</span>
+                            <span class="ui-welcome-step-desc">Создавайте задачи и проверяйте первоисточник по каждой позиции.</span>
+                        </li>
+                    </ol>
+                </section>
+                {% call disclosure("Параметры области записей", data_attrs={"data-empty-secondary-options": true}, extra_class="mt-4") %}
+                    {% set boundary_filter_embedded = true %}
+                    {% set boundary_filter_hint = "Доступные записи зависят от ваших прав. Выбор фильтра не меняет место обработки данных." %}
+                    {% include "web/_evidence_boundary_filter.html" %}
+                {% endcall %}
             </div>
-        </section>
+            {{ services_sidebar(
+                section_services|default([]),
+                connector_states|default({}),
+                title=services_panel_title|default('Сервисы для закупок'),
+                hint=services_panel_hint|default('Подключите почту, облачные диски и 1С для сбора коммерческих предложений и смет.'),
+                fallback_platforms=('email', 'yandex_disk', 'mailru_cloud', 'onec'),
+            ) }}
+        </div>
         {% endfor %}
     </div>
 
@@ -212,9 +248,7 @@
             <li class="flex flex-col gap-0.5 border-b border-slate-200 dark:border-slate-800 pb-2 last:border-b-0 last:pb-0" data-case-capability="{{ cap.key }}" data-case-capability-status="{{ cap.status }}">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="font-medium">{{ cap.label }}</span>
-                    <span class="rounded px-1.5 py-0.5 text-[11px] font-medium {% if cap.status == 'ready' %}bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200{% else %}bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200{% endif %}">
-                        {{ 'Доступно' if cap.status == 'ready' else 'Пока недоступно' }}
-                    </span>
+                    {{ status_chip('Доступно' if cap.status == 'ready' else 'Пока недоступно', tone='success' if cap.status == 'ready' else 'warning') }}
                 </div>
                 <p class="ui-muted">{{ cap.detail }}</p>
             </li>

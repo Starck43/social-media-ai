@@ -33,6 +33,9 @@ API_ROUTES = {
     "resolve_legacy": ("GET", "/tasks/legacy/{namespace}/{legacy_id}"),
     "run_window": ("GET", "/tasks/run-window"),
     "plan_get": ("GET", "/tasks/{task_id}/plan"),
+    "revisions": ("GET", "/tasks/{task_id}/plan/revisions"),
+    "sync_scenario": ("POST", "/tasks/{task_id}/plan/sync-scenario"),
+    "rollback_revision": ("POST", "/tasks/{task_id}/plan/rollback"),
     "read_results": ("GET", "/tasks/{task_id}/results"),
     "pause": ("POST", "/tasks/{task_id}/pause"),
     "cancel_run": ("POST", "/tasks/{task_id}/runs/{run_id}/cancel"),
@@ -65,6 +68,9 @@ CLI_COMMANDS = {
     "resolve_legacy": "resolve",
     "run_window": "run-window",
     "plan_get": "plan",
+    "revisions": "revisions",
+    "sync_scenario": "sync-scenario",
+    "rollback_revision": "rollback-revision",
     "read_results": "task-results",
     "pause": "pause",
     "cancel_run": "cancel-run",
@@ -97,6 +103,9 @@ TOOLS = {
     "resolve_legacy": "work_task_resolve_legacy",
     "run_window": "work_task_run_window",
     "plan_get": "work_task_plan_get",
+    "revisions": "work_task_revisions",
+    "sync_scenario": "work_task_sync_scenario",
+    "rollback_revision": "work_task_rollback_revision",
     "read_results": "work_task_read_results",
     "pause": "work_task_pause",
     "cancel_run": "work_task_cancel_run",
@@ -130,6 +139,8 @@ def test_write_tools_ask_for_confirmation_and_reads_do_not():
         "work_task_edit",
         "work_task_editor_draft",
         "work_task_publish",
+        "work_task_sync_scenario",
+        "work_task_rollback_revision",
         "work_task_complete",
         "work_task_delete",
         "work_task_run",
@@ -174,3 +185,10 @@ def test_closure_confirmation_routes_carry_the_documented_payload():
     # request model has to carry it or a reactivation preview is unconfirmable.
     assert {"confirmation", "reactivate_schedule"} <= set(reopen.model_fields)
     assert reopen.model_fields["reactivate_schedule"].default is False
+
+
+def test_revision_mutations_require_the_reviewed_card_version():
+    for name in ("work_task_sync_scenario", "work_task_rollback_revision"):
+        schema = TOOL_REGISTRY[name].parameters
+        assert "expected_version" in schema["required"]
+        assert schema["properties"]["expected_version"] == {"type": "integer", "minimum": 1}

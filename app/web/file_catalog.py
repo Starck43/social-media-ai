@@ -118,11 +118,18 @@ async def file_catalog_page(
         if lifecycle_filter is not None:
             params["lifecycle"] = lifecycle_filter
         next_url = "/knowledge/files?" + urlencode(params)
+    service_ctx: dict = {}
+    if not mounts:
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "files")
     return _render_catalog(
         request,
         "web/file_catalog.html",
+        section="files",
         mounts=mounts,
         selected=selected,
+        **service_ctx,
         files=result["items"],
         q=q,
         lifecycle=lifecycle_filter or "",

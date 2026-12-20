@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 
 from app.services.workspace import task_surface as surface
+from tests.shared import legacy_assignment
 
 __source_only__ = True
 
@@ -70,15 +71,12 @@ async def test_calendar_filters_each_kind_by_its_own_permission(monkeypatch):
     calendar = NS(events_range=AsyncMock())
     monkeypatch.setattr(surface, "planner_service", planner)
     monkeypatch.setattr(surface, "calendar_service", calendar)
-    agent_page = AsyncMock(return_value=([], True))
-    monkeypatch.setattr(surface, "_agent_page", agent_page)
 
     result = await surface.calendar_view(timezone_name="UTC")
 
-    assert [provider["status"] for provider in result["providers"]] == ["denied", "denied", "available"]
+    assert [provider["status"] for provider in result["providers"]] == ["denied", "denied"]
     planner.calendar_range.assert_not_awaited()
     calendar.events_range.assert_not_awaited()
-    agent_page.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -91,7 +89,6 @@ async def test_unavailable_calendar_is_not_projected_as_empty(monkeypatch, state
     calendar = NS(events_range=AsyncMock(return_value={"state": state, "items": None, "complete": False}))
     monkeypatch.setattr(surface, "planner_service", planner)
     monkeypatch.setattr(surface, "calendar_service", calendar)
-    monkeypatch.setattr(surface, "_agent_page", AsyncMock(return_value=([], True)))
 
     result = await surface.calendar_view()
 
@@ -110,7 +107,6 @@ async def test_calendar_source_exception_discards_partial_provider_items(monkeyp
     calendar = NS(events_range=AsyncMock(side_effect=RuntimeError("provider down")))
     monkeypatch.setattr(surface, "planner_service", planner)
     monkeypatch.setattr(surface, "calendar_service", calendar)
-    monkeypatch.setattr(surface, "_agent_page", AsyncMock(return_value=([], True)))
 
     result = await surface.calendar_view()
 
@@ -141,9 +137,6 @@ async def test_calendar_keeps_only_owned_planner_items_and_preserves_independent
     ]
     planner_list = AsyncMock(return_value={"items": planner_items, "next_before_id": 11})
     calendar_events = AsyncMock(return_value={"state": "available", "items": [], "next_before_id": 22})
-    agent_page = AsyncMock(
-        return_value=([NS(id=7, name="Run", next_run_at=datetime(2026, 11, 1, 5, 30, tzinfo=timezone.utc))], True)
-    )
     monkeypatch.setattr(surface, "has_permission", FakePermission({"plannertask", "agenttask"}))
     monkeypatch.setattr(surface, "get_current_user", lambda: object())
     monkeypatch.setattr(surface, "async_session_maker", FakeSession)
@@ -153,7 +146,6 @@ async def test_calendar_keeps_only_owned_planner_items_and_preserves_independent
         "calendar_service",
         NS(events_range=AsyncMock(return_value={"state": "range_unavailable"}), events=calendar_events),
     )
-    monkeypatch.setattr(surface, "_agent_page", agent_page)
 
     result = await surface.calendar_view(
         timezone_name="America/New_York", year=2026, month=11, before_planner=10, before_event=20
@@ -162,24 +154,24 @@ async def test_calendar_keeps_only_owned_planner_items_and_preserves_independent
     planner = next(row for row in result["providers"] if row["kind"] == "planner")
     assert [item["key"] for item in planner["items"]] == ["planner:1"]
     assert planner["items"][0]["when"] == "2026-11-01T01:30-05:00"
-    assert len({item["key"] for row in result["providers"] for item in row["items"]}) == 2
+    assert len({item["key"] for row in result["providers"] for item in row["items"]}) == 1
     assert [planner_list.await_args.kwargs["before_id"], calendar_events.await_args.kwargs["before_id"]] == [10, 20]
-    assert agent_page.await_args.args[1] == datetime(2026, 11, 1, 4, tzinfo=timezone.utc)
-    assert [row["next_before_id"] for row in result["providers"]] == [11, 22, None]
+    assert planner_list.await_args.kwargs["start_utc"] == datetime(2026, 11, 1, 4, tzinfo=timezone.utc)
+    assert [row["next_before_id"] for row in result["providers"]] == [11, 22]
 
 
 @pytest.mark.asyncio
 async def test_linked_assignment_stores_only_scoped_reference_and_rejects_stale_task(monkeypatch):
     session = FakeSession()
-    monkeypatch.setattr(surface, "async_session_maker", lambda: session)
-    monkeypatch.setattr(surface, "actor_identity", AsyncMock(return_value=(4, 8, "member")))
+    monkeypatch.setattr(legacy_assignment, "async_session_maker", lambda: session)
+    monkeypatch.setattr(legacy_assignment, "actor_identity", AsyncMock(return_value=(4, 8, "member")))
     monkeypatch.setattr(surface.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
     monkeypatch.setattr(surface.planner_service, "_task", AsyncMock(return_value=NS(id=12, version=3)))
     persisted = AsyncMock(return_value=NS(id=90))
-    monkeypatch.setattr(surface, "persist_task_create", persisted)
+    monkeypatch.setattr(legacy_assignment, "persist_task_create", persisted)
     task_values = {"name": "Research", "payload": {"goal": "Find sources"}}
 
-    await surface.create_linked_assignment(
+    await legacy_assignment.create_linked_assignment(
         task_values=task_values, source_ids=[], tenant_id=4, planner_id=12, expected_version=3
     )
 
@@ -189,7 +181,7 @@ async def test_linked_assignment_stores_only_scoped_reference_and_rejects_stale_
 
     surface.planner_service._task.return_value.version = 4
     with pytest.raises(surface.PlannerConflict):
-        await surface.create_linked_assignment(
+        await legacy_assignment.create_linked_assignment(
             task_values=task_values, source_ids=[], tenant_id=4, planner_id=12, expected_version=3
         )
     assert persisted.await_count == 1
@@ -198,9 +190,9 @@ async def test_linked_assignment_stores_only_scoped_reference_and_rejects_stale_
 @pytest.mark.asyncio
 async def test_linked_assignment_rejects_invalid_reference_before_writing(monkeypatch):
     persisted = AsyncMock()
-    monkeypatch.setattr(surface, "persist_task_create", persisted)
+    monkeypatch.setattr(legacy_assignment, "persist_task_create", persisted)
     with pytest.raises(ValueError, match="invalid_planner_reference"):
-        await surface.create_linked_assignment(
+        await legacy_assignment.create_linked_assignment(
             task_values={}, source_ids=[], tenant_id=4, planner_id=0, expected_version=1
         )
     persisted.assert_not_awaited()
@@ -210,22 +202,22 @@ async def test_linked_assignment_rejects_invalid_reference_before_writing(monkey
 @pytest.mark.parametrize("missing", ["agent", "job", "planner"])
 async def test_result_preview_fails_closed_when_either_linked_record_is_missing(monkeypatch, missing):
     session = FakeSession()
-    monkeypatch.setattr(surface, "async_session_maker", lambda: session)
-    monkeypatch.setattr(surface.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
-    monkeypatch.setattr(surface, "actor_identity", AsyncMock())
+    monkeypatch.setattr(legacy_assignment, "async_session_maker", lambda: session)
+    monkeypatch.setattr(legacy_assignment.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
+    monkeypatch.setattr(legacy_assignment, "actor_identity", AsyncMock())
     agent = None if missing == "agent" else NS(payload={"planner_reference": {"tenant_id": 4, "task_id": 12}})
     job = None if missing == "job" else NS(id=9)
     session.scalar = AsyncMock(side_effect=[agent, job])
     planner_task = (
-        AsyncMock(side_effect=surface.PlannerUnavailable("invisible"))
+        AsyncMock(side_effect=legacy_assignment.PlannerUnavailable("invisible"))
         if missing == "planner"
         else AsyncMock(return_value=NS(id=12))
     )
-    monkeypatch.setattr(surface.planner_service, "_task", planner_task)
-    monkeypatch.setattr(surface.planner_service, "get", AsyncMock(return_value=NS(id=12)))
+    monkeypatch.setattr(legacy_assignment.planner_service, "_task", planner_task)
+    monkeypatch.setattr(legacy_assignment.planner_service, "get", AsyncMock(return_value=NS(id=12)))
 
-    with pytest.raises(surface.PlannerUnavailable):
-        await surface._result(session, 90, 9)
+    with pytest.raises(legacy_assignment.PlannerUnavailable):
+        await legacy_assignment._result(session, 90, 9)
 
 
 @pytest.mark.asyncio
@@ -240,14 +232,14 @@ async def test_result_preview_checks_tenant_and_job_task_status_in_query(monkeyp
         return NS(id=9)
 
     session.scalar = scalar
-    monkeypatch.setattr(surface.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
-    monkeypatch.setattr(surface, "actor_identity", AsyncMock())
-    monkeypatch.setattr(surface.planner_service, "_task", AsyncMock(return_value=NS(id=12)))
+    monkeypatch.setattr(legacy_assignment.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
+    monkeypatch.setattr(legacy_assignment, "actor_identity", AsyncMock())
+    monkeypatch.setattr(legacy_assignment.planner_service, "_task", AsyncMock(return_value=NS(id=12)))
     task = NS(id=12, title="Plan")
     planner_get = AsyncMock(return_value=task)
-    monkeypatch.setattr(surface.planner_service, "get", planner_get)
+    monkeypatch.setattr(legacy_assignment.planner_service, "get", planner_get)
 
-    assert await surface._result(session, 90, 9) is task
+    assert await legacy_assignment._result(session, 90, 9) is task
     assert "agent_tasks.tenant_id = 4" in statements[0]
     assert "agent_tasks.id = 90" in statements[0]
     assert "jobs.tenant_id = 4" in statements[1]
@@ -260,33 +252,33 @@ async def test_result_preview_checks_tenant_and_job_task_status_in_query(monkeyp
 @pytest.mark.asyncio
 async def test_result_application_requires_explicit_confirmation_and_current_version(monkeypatch):
     session = FakeSession()
-    monkeypatch.setattr(surface, "async_session_maker", lambda: session)
+    monkeypatch.setattr(legacy_assignment, "async_session_maker", lambda: session)
     task = NS(id=12, version=3, status="todo", description="Existing")
-    monkeypatch.setattr(surface, "_result", AsyncMock(return_value=task))
+    monkeypatch.setattr(legacy_assignment, "_result", AsyncMock(return_value=task))
     planner_update = AsyncMock(return_value="updated")
-    monkeypatch.setattr(surface.planner_service, "update", planner_update)
+    monkeypatch.setattr(legacy_assignment.planner_service, "update", planner_update)
     planner_complete = AsyncMock(return_value=NS(task="completed"))
-    monkeypatch.setattr(surface.planner_service, "complete", planner_complete)
+    monkeypatch.setattr(legacy_assignment.planner_service, "complete", planner_complete)
 
     with pytest.raises(ValueError, match="invalid_result_decision"):
-        await surface.apply_result(90, 9, 3, operation="ignore")
+        await legacy_assignment.apply_result(90, 9, 3, operation="ignore")
     with pytest.raises(ValueError, match="annotation_required"):
-        await surface.apply_result(90, 9, 3, operation="annotate", annotation="  ")
-    monkeypatch.setattr(surface, "_result", AsyncMock(return_value=NS(**{**task.__dict__, "version": 4})))
-    with pytest.raises(surface.PlannerConflict):
-        await surface.apply_result(90, 9, 3, operation="complete")
+        await legacy_assignment.apply_result(90, 9, 3, operation="annotate", annotation="  ")
+    monkeypatch.setattr(legacy_assignment, "_result", AsyncMock(return_value=NS(**{**task.__dict__, "version": 4})))
+    with pytest.raises(legacy_assignment.PlannerConflict):
+        await legacy_assignment.apply_result(90, 9, 3, operation="complete")
     planner_update.assert_not_awaited()
     planner_complete.assert_not_awaited()
 
-    monkeypatch.setattr(surface, "_result", AsyncMock(return_value=task))
-    updated = await surface.apply_result(90, 9, 3, operation="annotate", annotation=" Reviewed ")
+    monkeypatch.setattr(legacy_assignment, "_result", AsyncMock(return_value=task))
+    updated = await legacy_assignment.apply_result(90, 9, 3, operation="annotate", annotation=" Reviewed ")
     assert updated == "updated"
     request = planner_update.await_args.args[1]
-    assert request.description == "Existing\n\nReviewed\n/tasks/90 (Job #9)"
+    assert request.description == "Existing\n\nReviewed\n/web/tasks/legacy/agent/90 (Job #9)"
     assert request.scope == "occurrence"
 
-    monkeypatch.setattr(surface, "_result", AsyncMock(return_value=task))
-    completed = await surface.apply_result(90, 9, 3, operation="complete")
+    monkeypatch.setattr(legacy_assignment, "_result", AsyncMock(return_value=task))
+    completed = await legacy_assignment.apply_result(90, 9, 3, operation="complete")
     assert completed == "completed"
     planner_complete.assert_awaited_once_with(12, 3, session=session)
 
@@ -294,18 +286,18 @@ async def test_result_application_requires_explicit_confirmation_and_current_ver
 @pytest.mark.asyncio
 async def test_quick_create_validates_origin_through_owner_before_planner_write(monkeypatch):
     session = FakeSession()
-    monkeypatch.setattr(surface, "async_session_maker", lambda: session)
-    monkeypatch.setattr(surface.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
+    monkeypatch.setattr(legacy_assignment, "async_session_maker", lambda: session)
+    monkeypatch.setattr(legacy_assignment.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
     origin = AsyncMock(return_value={"kind": "document", "id": 6, "href": "/documents/manage/6?boundary=cloud"})
-    monkeypatch.setattr(surface, "quick_origin", origin)
+    monkeypatch.setattr(legacy_assignment, "quick_origin", origin)
     create = AsyncMock(return_value="created")
-    monkeypatch.setattr(surface.planner_service, "create", create)
+    monkeypatch.setattr(legacy_assignment.planner_service, "create", create)
 
-    result = await surface.quick_create("Call supplier", "Ask about delivery", origin="document", origin_id=6)
+    result = await legacy_assignment.quick_create("Call supplier", "Ask about delivery", origin="document", origin_id=6)
 
     assert result == "created"
     request = create.await_args.args[0]
-    assert isinstance(request, surface.TaskCreate)
+    assert isinstance(request, legacy_assignment.TaskCreate)
     assert request.description == "Ask about delivery\n\n/documents/manage/6?boundary=cloud"
     origin.assert_awaited_once_with(origin="document", origin_id=6, boundary="cloud", thread_id=None, session=session)
 
@@ -475,7 +467,7 @@ async def test_actor_identity_fails_closed_for_revoked_user_membership_or_role(
 async def test_linked_assignment_locks_workspace_before_reading_planner(monkeypatch):
     session = FakeSession()
     calls = []
-    monkeypatch.setattr(surface, "async_session_maker", lambda: session)
+    monkeypatch.setattr(legacy_assignment, "async_session_maker", lambda: session)
 
     async def actor(_session, resource, action=surface.ActionType.VIEW, *, write_lock=False):
         calls.append(("identity", resource, action, write_lock))
@@ -485,11 +477,11 @@ async def test_linked_assignment_locks_workspace_before_reading_planner(monkeypa
         calls.append(("planner", planner_id, lock))
         return NS(id=planner_id, version=3)
 
-    monkeypatch.setattr(surface, "actor_identity", actor)
+    monkeypatch.setattr(legacy_assignment, "actor_identity", actor)
     monkeypatch.setattr(surface.planner_service, "_task", task)
-    monkeypatch.setattr(surface, "persist_task_create", AsyncMock(return_value=NS(id=90)))
+    monkeypatch.setattr(legacy_assignment, "persist_task_create", AsyncMock(return_value=NS(id=90)))
 
-    await surface.create_linked_assignment(
+    await legacy_assignment.create_linked_assignment(
         task_values={}, source_ids=[], tenant_id=4, planner_id=12, expected_version=3
     )
 
@@ -535,18 +527,18 @@ def test_calendar_caldav_projection_reads_master_event_without_expanding_recurre
 async def test_linked_planner_hides_foreign_deleted_or_inaccessible_references(
     monkeypatch, agent_tenant, reference, permitted, lookup_result
 ):
-    monkeypatch.setattr(surface, "current_tenant_id", lambda: 4)
-    monkeypatch.setattr(surface, "get_current_user", lambda: object())
-    monkeypatch.setattr(surface, "has_permission", lambda *_args: permitted)
+    monkeypatch.setattr(legacy_assignment, "current_tenant_id", lambda: 4)
+    monkeypatch.setattr(legacy_assignment, "get_current_user", lambda: object())
+    monkeypatch.setattr(legacy_assignment, "has_permission", lambda *_args: permitted)
     lookup = (
-        AsyncMock(side_effect=surface.PlannerUnavailable("opaque"))
+        AsyncMock(side_effect=legacy_assignment.PlannerUnavailable("opaque"))
         if lookup_result is None
         else AsyncMock(return_value=lookup_result)
     )
-    monkeypatch.setattr(surface.planner_service, "get", lookup)
+    monkeypatch.setattr(legacy_assignment.planner_service, "get", lookup)
     agent = NS(tenant_id=agent_tenant, payload={"planner_reference": reference})
 
-    result = await surface.linked_planner(agent)
+    result = await legacy_assignment.linked_planner(agent)
 
     assert result == {"status": "unavailable"}
     if permitted and agent_tenant == 4 and reference["tenant_id"] == 4:
@@ -559,16 +551,16 @@ async def test_linked_planner_hides_foreign_deleted_or_inaccessible_references(
 async def test_linked_planner_returns_live_task_only_after_permission_check(monkeypatch):
     task = NS(id=12, title="Current title")
     lookup = AsyncMock(return_value=task)
-    monkeypatch.setattr(surface, "current_tenant_id", lambda: 4)
-    monkeypatch.setattr(surface, "get_current_user", lambda: object())
+    monkeypatch.setattr(legacy_assignment, "current_tenant_id", lambda: 4)
+    monkeypatch.setattr(legacy_assignment, "get_current_user", lambda: object())
     monkeypatch.setattr(
-        surface,
+        legacy_assignment,
         "has_permission",
-        lambda _actor, resource, action: (resource, action) == ("plannertask", surface.ActionType.VIEW),
+        lambda _actor, resource, action: (resource, action) == ("plannertask", legacy_assignment.ActionType.VIEW),
     )
-    monkeypatch.setattr(surface.planner_service, "get", lookup)
+    monkeypatch.setattr(legacy_assignment.planner_service, "get", lookup)
 
-    result = await surface.linked_planner(
+    result = await legacy_assignment.linked_planner(
         NS(tenant_id=4, payload={"planner_reference": {"tenant_id": 4, "task_id": 12}})
     )
 
@@ -578,7 +570,7 @@ async def test_linked_planner_returns_live_task_only_after_permission_check(monk
 
 @pytest.mark.asyncio
 async def test_linked_planner_legacy_unlinked_agent_task_has_no_copy():
-    assert await surface.linked_planner(NS(tenant_id=4, payload={})) is None
+    assert await legacy_assignment.linked_planner(NS(tenant_id=4, payload={})) is None
 
 
 @pytest_asyncio.fixture
@@ -697,24 +689,10 @@ async def test_calendar_local_inventory_is_not_month_grid(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_calendar_agent_next_cursor_is_month_scoped_and_propagated(monkeypatch):
-    monkeypatch.setattr(surface, "has_permission", FakePermission({"agenttask"}))
-    monkeypatch.setattr(surface, "get_current_user", lambda: object())
-    monkeypatch.setattr(surface, "async_session_maker", FakeSession)
-    at = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
-    page = AsyncMock(return_value=([NS(id=77, name="Schedule", next_run_at=at)], False))
-    monkeypatch.setattr(surface, "_agent_page", page)
-    result = await surface.calendar_view(year=2026, month=11, timezone_name="UTC")
-    agent = result["providers"][2]
-    assert (agent["next_agent_at"], agent["next_agent_id"]) == (at.isoformat(), 77)
-    await surface.calendar_view(
-        year=2026, month=11, timezone_name="UTC", after_agent_at=at.isoformat(), after_agent_id=77
-    )
-    assert page.await_args.args[3] == (at, 77)
-    with pytest.raises(ValueError, match="invalid_agent_cursor"):
-        await surface.calendar_view(year=2026, month=10, after_agent_at=at.isoformat(), after_agent_id=77)
-    with pytest.raises(ValueError, match="invalid_agent_cursor"):
-        await surface.calendar_view(year=2026, month=11, after_agent_at=at.isoformat())
+async def test_calendar_rejects_retired_cursors(task_surface_client):
+    for params in ({"before_agent": 2}, {"after_agent_at": "2026-11-01T00:00:00Z"}, {"after_agent_id": 7}):
+        response = await task_surface_client.client.get("/tasks/calendar", params=params)
+        assert response.status_code == 422
 
 
 @pytest.mark.asyncio

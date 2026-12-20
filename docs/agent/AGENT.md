@@ -50,7 +50,8 @@ parity test fails when a surface gains an operation the others lack. Reads:
 `work_task_close_preview`, `work_task_reopen_preview`, `work_task_decision_preview`,
 `work_task_resolve_legacy`. Confirmed writes: `work_task_create`, `work_task_edit`
 (full `UpdateTask` + `TaskReschedule` fields), `work_task_editor_draft`,
-`work_task_publish` (`ExecutionPlan` v1), `work_task_pause`, `work_task_schedule`,
+`work_task_publish` (`ExecutionPlan` v1; optional `launch_request_key`
+saves and immediately launches in one confirmed action), `work_task_pause`, `work_task_schedule`,
 `work_task_complete`, `work_task_close`, `work_task_reopen`, `work_task_delete`,
 `work_task_delete_results`, `work_task_run`, `work_task_cancel_run`, `work_task_decide`.
 Each is gated on `planner.task.view|create|update|delete` (and `aianalytics` /
@@ -65,7 +66,14 @@ agent can run follow-up custom analysis on collected posts without touching raw
 ORM models. A refusal becomes `{"error", "code"}` (`work_task_unavailable`,
 `work_task_denied`, `work_task_stale`, `work_task_invalid_request`) instead of a raw
 exception. `work_task_run` requires `request_key`: the same key and revision replays
-the first receipt, a different revision under that key is refused. For social media
+the first receipt, a different revision under that key is refused. `work_task_publish`
+with `launch_request_key` saves one plan revision and admits its manual run in one
+transaction under one confirmation: that gate names payment when the plan uses the
+owner's account, saving and immediate launch; a replay with the same actor, key,
+expected version and plan returns the same plan revision and run receipt, while any
+mismatch is refused without creating another revision, run or job. Omitting the key
+keeps publication-only behaviour, and enabling a schedule remains `work_task_schedule`.
+For social media
 posts exceeding `MAX_MEDIA_SAMPLE_URLS` (6), single-post sampled coverage issues an
 `AnalyzedContentReceipt` once all sampled URLs succeed and records `media_sampled`,
 `media_urls_analyzed` and `media_urls_total` metadata instead of repeating analysis on
@@ -254,7 +262,17 @@ run). Автоматическая эволюция промптов **не пр
 Main and task chats share the same per-attempt limit. The runtime rebuilds a private checkpoint from the authorized transcript on each read. Up to eight earlier user/assistant excerpts precede the recent turns. This lossy summary is untrusted history and is never saved as a message or used for authorization. Pending confirmations stay in session state. Each provider attempt fits the original request to the smaller of the configured ceiling and the known model window. It retains the current user turn with all its tool rounds or stops before dispatch. Transcript paging is independent.
 
 P22 adds a global entry at `/chat` and private task conversations for user delegation and setup assistance on open tasks. The right sidebar selects the session rendered on the main page. Reuse `agent_sessions` and `agent_messages.session_id`; resolve the authorized user/workspace/session before loading history, pending confirmation or model context. [Task chat contract](../product/UNIVERSAL_TASKS.md#task-conversations)
-The progressive task editor hands unfinished settings to the same conversation. `work_task_get` returns the actor's `editor_draft`; `work_task_editor_draft` saves those settings without publishing or restoring payment consent. Core fields use `work_task_edit` and the current version. Publication uses preview/publish. Always reuse the task ID supplied by the conversation; report saved only after a successful tool result.
+The progressive task editor hands unfinished settings to the same conversation. `work_task_get` returns the actor's `editor_draft`; `work_task_editor_draft` saves those settings without publishing or restoring payment consent. Core fields use `work_task_edit` and the current version. Publication uses preview/publish.
+An explicit request to run analysis needs no special payment wording or separate
+price warning. Preserve the user's spending restrictions and the standard action
+confirmation. Check recent runs before a repeat. A status question triggers a
+read only. For an unchanged published plan, read the current revision and use
+`work_task_run` with `expected_revision` for a requested new launch.
+For a new or revised paid plan with an immediate launch, the task chat prepares
+`pay_with_own_account=true`, previews, and calls `work_task_publish` with
+`launch_request_key` so one standard confirmation covers payment, saving and launch; no
+separate prose payment ask or `work_task_run` follows. Always reuse the task ID supplied by
+the conversation; report saved only after a successful tool result.
 
 
 `/app/chat` использует тот же runtime (`handle_web_message`), что и Telegram/MAX.

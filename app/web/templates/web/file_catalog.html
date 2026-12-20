@@ -1,10 +1,12 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import control, icon %}
+{% from "web/_macros.html" import control, empty_state_card, icon %}
+{% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Файлы подключённых папок — AI Assistant{% endblock %}
 {% block page_heading %}Файлы подключённых папок{% endblock %}
 {% block page_actions %}
 <a href="/web/knowledge" class="ui-control">← К базе знаний</a>
 <a href="/web/documents" class="ui-control">Документы и версии</a>
+{% if not mounts %}{{ services_panel_toggle() }}{% endif %}
 {% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/file_catalog.css') }}">
@@ -77,11 +79,34 @@
         </nav>
     </section>
     {% else %}
-    <section class="ui-card file-catalog-empty" data-file-catalog-empty>
-        <h2>Нет доступных подключённых папок</h2>
-        <p>Здесь появятся записи из ваших личных подключений. Отключённые папки и папки других участников не показываются.</p>
-        <a href="/web/settings?tab=connections" class="ui-control">К настройкам подключений</a>
-    </section>
+    <div class="empty-services-layout" data-empty-services-layout>
+        <div class="empty-services-main">
+            {{ empty_state_card(
+                "Нет доступных подключённых папок",
+                eyebrow="Первый шаг · Файлы",
+                hint="Подключите Яндекс.Диск или Облако Mail.ru в панели сервисов — здесь появится каталог ваших папок и файлов. Оригиналы остаются в облаке.",
+                cta_label="К настройкам подключений",
+                cta_href="/web/settings?tab=connections",
+                cta_icon="",
+                mobile_services_label="Подключить диски",
+                steps=(
+                    ("Подключите облачный диск", "Выберите Яндекс.Диск или Облако Mail.ru в панели сервисов."),
+                    ("Выберите нужные папки", "Откройте доступ только к тем директориям, с которыми работаете."),
+                    ("Ищите и подключайте к задачам", "Находите документы по имени и передавайте их агенту."),
+                ),
+                welcome=true,
+                art="documents",
+                attrs={"data-file-catalog-empty": ""},
+            ) }}
+        </div>
+        {{ services_sidebar(
+            section_services|default([]),
+            connector_states|default({}),
+            title=services_panel_title|default('Облачные диски'),
+            hint=services_panel_hint|default('Подключите Яндекс.Диск или Облако Mail.ru, чтобы просматривать папки и файлы.'),
+            fallback_platforms=('yandex_disk', 'mailru_cloud'),
+        ) }}
+    </div>
     {% endif %}
 </div>
 {% endblock %}

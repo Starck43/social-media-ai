@@ -14,7 +14,8 @@ from app.models import AgentAction, AgentTask, CollectedItem, DigestRun, DigestS
 from app.models.billing.billing import TaskBillingPayer
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
-from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
+from app.models.scheduling.agent_task import agent_task_sources
+from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, eligible_payer
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS

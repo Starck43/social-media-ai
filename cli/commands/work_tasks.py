@@ -168,6 +168,47 @@ def plan_cmd(
     _run(lambda: tool.work_task_plan_get(task_id, revision=revision))
 
 
+@app.command("revisions")
+def revisions_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    limit: int = typer.Option(20, "--limit", min=1, max=50),
+):
+    """Read plan revision summaries and scenario drift."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_revisions(task_id, limit=limit))
+
+
+@app.command("sync-scenario")
+def sync_scenario_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    expected_version: int = typer.Option(..., "--version", min=1),
+):
+    """Publish the current scenario in place of the reviewed task methodology."""
+    from app.agent.toolset import work_tasks as tool
+    from app.services.task_execution_plans import execution_plan_service
+
+    # Use the service's scenario origin. The chat handler records an agent edit.
+    _run(lambda: tool._call(execution_plan_service.sync_task_scenario(task_id, expected_version=expected_version)))
+
+
+@app.command("rollback-revision")
+def rollback_revision_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    target_revision: int = typer.Option(..., "--target-revision", min=1),
+    expected_version: int = typer.Option(..., "--version", min=1),
+):
+    """Append a new revision from an earlier plan, keeping all existing revisions."""
+    from app.agent.toolset import work_tasks as tool
+    from app.services.task_execution_plans import execution_plan_service
+
+    _run(
+        lambda: tool._call(
+            execution_plan_service.rollback_revision(task_id, target_revision, expected_version=expected_version)
+        )
+    )
+
+
 @app.command("task-results")
 def task_results_cmd(
     task_id: int = typer.Argument(..., min=1),
@@ -261,8 +302,11 @@ def publish_cmd(
     task_id: int = typer.Argument(..., min=1),
     plan_file: str = typer.Option(..., "--plan", help="Path to a JSON execution plan"),
     expected_version: int = typer.Option(..., "--version", min=1),
+    launch_request_key: str | None = typer.Option(
+        None, "--launch-request-key", help="Save and immediately launch with this stable key"
+    ),
 ):
-    """Publish a plan version without launching it."""
+    """Publish a plan version, optionally saving and launching it in one step."""
     from pathlib import Path
 
     from app.agent.toolset import work_tasks as tool
@@ -272,7 +316,10 @@ def publish_cmd(
     except (OSError, ValueError):
         console.print_json(json.dumps({"error": "Plan must be readable JSON", "code": "invalid_arguments"}))
         raise typer.Exit(EXIT_USAGE) from None
-    _run(lambda: tool.work_task_publish(task_id, expected_version, plan))
+    if launch_request_key is None:
+        _run(lambda: tool.work_task_publish(task_id, expected_version, plan))
+    else:
+        _run(lambda: tool.work_task_publish(task_id, expected_version, plan, launch_request_key=launch_request_key))
 
 
 @app.command("complete")

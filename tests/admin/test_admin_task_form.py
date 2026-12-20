@@ -1,4 +1,4 @@
-"""The admin task form must not send a string tenant_id into an integer column."""
+"""Historical form comparisons and live read-only admin formatters."""
 
 import secrets
 from types import SimpleNamespace
@@ -7,6 +7,9 @@ import pytest
 
 from app.admin.views import AgentTaskAdmin
 from app.models import AgentScenario, Source
+from tests.shared.legacy_admin_form import HistoricalTaskForm
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 
 
 class _TenantRow:
@@ -48,7 +51,7 @@ async def test_string_workspace_from_the_form_is_coerced_to_int(monkeypatch):
     failed with a ProgrammingError, so the operator saw an opaque error instead
     of the task being saved and the guard never reached its real job.
     """
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     captured = _capture_filter(monkeypatch, [(1,)])
 
     model = SimpleNamespace(is_active=False, job_type="analyze", cron_expr="", next_run_at=None)
@@ -62,7 +65,7 @@ async def test_string_workspace_from_the_form_is_coerced_to_int(monkeypatch):
 @pytest.mark.asyncio
 async def test_an_object_workspace_still_works(monkeypatch):
     """A related-object workspace (the normal form path) keeps working."""
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     captured = _capture_filter(monkeypatch, [(1,)])
 
     model = SimpleNamespace(is_active=False, job_type="analyze", cron_expr="", next_run_at=None)
@@ -76,7 +79,7 @@ async def test_an_object_workspace_still_works(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_non_numeric_workspace_does_not_crash(monkeypatch):
     """A garbage value must not reach SQL as a tenant filter."""
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     _capture_filter(monkeypatch, [])
 
     model = SimpleNamespace(is_active=False, job_type="analyze", cron_expr="", next_run_at=None)
@@ -89,7 +92,7 @@ async def test_a_non_numeric_workspace_does_not_crash(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_an_active_collect_task_saves_through_the_real_form(monkeypatch):
+async def test_an_active_collect_task_saves_through_the_real_form(workspace):
     """The full save path against the database, which is where the error showed.
 
     The unit tests above pin the value handed to the filter; this one goes
@@ -102,7 +105,9 @@ async def test_an_active_collect_task_saves_through_the_real_form(monkeypatch):
 
     with tenant_scope(bypass=True):
         tenant = await Tenant.objects.create(
-            name=f"admin-form-{secrets.token_hex(4)}", slug=f"af-{secrets.token_hex(4)}"
+            name=f"admin-form-{secrets.token_hex(4)}",
+            slug=f"af-{secrets.token_hex(4)}",
+            plan_holder_user_id=workspace.user.id,
         )
         platform = await Platform.objects.filter(is_active=True).first()
         source = await Source.objects.create(
@@ -116,7 +121,7 @@ async def test_an_active_collect_task_saves_through_the_real_form(monkeypatch):
         )
     task_id = None
     try:
-        admin = AgentTaskAdmin()
+        admin = HistoricalTaskForm()
         with tenant_scope(bypass=True):
             task = await AgentTask.objects.create(
                 tenant_id=tenant.id,
@@ -174,7 +179,7 @@ async def test_missing_target_params_reach_the_admin_toast(monkeypatch):
 
     session: dict = {}
     request = SimpleNamespace(session=session)
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     model = SimpleNamespace(is_active=False, job_type="analyze", cron_expr="", next_run_at=None)
 
     await admin.on_model_change(
@@ -208,7 +213,7 @@ async def test_new_admin_task_plan_is_canonical_and_waits_for_workspace_payer():
     }
     model = SimpleNamespace(is_active=False, job_type="collect", cron_expr="@once", next_run_at=None)
 
-    await AgentTaskAdmin().on_model_change(data, model, is_created=True)
+    await HistoricalTaskForm().on_model_change(data, model, is_created=True)
 
     assert data["is_active"] is False
     assert data["payload"]["task_plan"]["source_scope"] == "discovery"
@@ -218,14 +223,12 @@ async def test_new_admin_task_plan_is_canonical_and_waits_for_workspace_payer():
 
 
 def test_task_admin_documents_the_collection_block_and_dry_run() -> None:
-    from app.admin.views import AgentTaskAdmin
-
-    description = AgentTaskAdmin.form_args["payload"]["description"]
+    description = HistoricalTaskForm.form_args["payload"]["description"]
     for key in ("collection", "content_types", "engagement_types", "city", "candidates", "date_window"):
         assert key in description, key
     assert "типы контента задаёт сценарий" not in description
-    assert AgentTaskAdmin.form_args["dry_run"]["label"] == "Тестовый прогон (dry-run)"
-    assert AgentTaskAdmin.form_widget_args["payload"]["rows"] >= 6
+    assert HistoricalTaskForm.form_args["dry_run"]["label"] == "Тестовый прогон (dry-run)"
+    assert HistoricalTaskForm.form_widget_args["payload"]["rows"] >= 6
     assert "dry_run" in AgentTaskAdmin.column_list
     assert AgentTaskAdmin.column_formatters["dry_run"](SimpleNamespace(dry_run=True), None) == "Да"
     assert AgentTaskAdmin.column_formatters["dry_run"](SimpleNamespace(dry_run=False), None) == "Нет"
@@ -252,7 +255,7 @@ async def test_a_non_object_payload_is_rejected_before_any_source_query(monkeypa
     otherwise an invalid save still performs a workspace query and the operator
     learns nothing about the payload.
     """
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     captured = _capture_filter(monkeypatch, [(1,)])
     model = SimpleNamespace(is_active=True, job_type="collect", cron_expr="", next_run_at=None)
 
@@ -269,7 +272,7 @@ async def test_a_non_object_payload_is_rejected_before_any_source_query(monkeypa
 @pytest.mark.asyncio
 async def test_a_malformed_collection_limit_is_rejected_before_any_source_query(monkeypatch):
     """A bad `collection.limit` fails the save with the shared bounded message."""
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     captured = _capture_filter(monkeypatch, [(1,)])
     model = SimpleNamespace(is_active=True, job_type="analyze", cron_expr="", next_run_at=None)
 
@@ -294,7 +297,7 @@ async def test_a_malformed_collection_limit_is_rejected_before_any_source_query(
 @pytest.mark.asyncio
 async def test_a_missing_form_payload_is_canonicalised_from_the_stored_one():
     """When the form omits the field, the stored payload is validated, not trusted."""
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     model = SimpleNamespace(
         is_active=False,
         job_type="collect",
@@ -323,7 +326,7 @@ async def test_a_missing_form_payload_is_canonicalised_from_the_stored_one():
 @pytest.mark.asyncio
 async def test_canonicalisation_preserves_unrelated_top_level_keys():
     """Only the collection block is rewritten; the rest of the task payload stays."""
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     model = SimpleNamespace(is_active=False, job_type="collect", cron_expr="", next_run_at=None, payload={})
     data = {
         "is_active": False,
@@ -353,7 +356,7 @@ async def test_a_non_collect_job_drops_the_collection_block_without_parsing_it()
     collection set must drop the block instead of rejecting the save over
     configuration it will never read.
     """
-    admin = AgentTaskAdmin()
+    admin = HistoricalTaskForm()
     model = SimpleNamespace(is_active=False, job_type="digest", cron_expr="", next_run_at=None)
     data = {
         "is_active": False,

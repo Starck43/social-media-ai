@@ -17,7 +17,7 @@ import json as json_mod
 import logging
 import re
 from datetime import timezone
-from typing import Any
+from typing import Annotated, Any
 
 from dateutil import parser as dateutil_parser
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -30,8 +30,8 @@ from app.services.task_chat import (
     task_chat_actor_id,
     task_chat_service,
 )
+from app.web.chat_workspace import retired_task_selection
 from app.web.chat_workspace import router as workspace_router
-from app.web.chat_workspace import selected_task, workspace_denied
 from app.web.deps import add_flash, ensure_csrf, render, render_section_denied
 from app.web.nav import section_of
 
@@ -55,14 +55,15 @@ def _chat_path(request: Request) -> str:
 
 
 def _conversation_task_id(value: str | None) -> int | None:
-    """Parse the `task:<id>` conversation selector. Anything else is the main chat."""
-    if not isinstance(value, str):
+    """Only an omitted selector or explicit main names the general chat."""
+    if value in (None, "", "main"):
         return None
-    prefix, _, rest = value.strip().partition(":")
-    if prefix != "task" or not rest.isdigit():
-        return None
-    task_id = int(rest)
-    return task_id if task_id > 0 else None
+    if not isinstance(value, str) or not re.fullmatch(r"task:[1-9][0-9]{0,9}", value):
+        raise TaskChatDenied("conversation_unavailable")
+    task_id = int(value[5:])
+    if task_id > 2**31 - 1:
+        raise TaskChatDenied("conversation_unavailable")
+    return task_id
 
 
 def _conversation_value(scope: ChatScope | None) -> str:
@@ -590,8 +591,17 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
     """Model badge for the chat heading: explicit choice or the automatic default."""
     tenant = getattr(getattr(request, "state", None), "tenant", None)
     selected = getattr(tenant, "agent_model_id", None) if tenant is not None else None
-    label = str(policy.get("model_display_name") or policy.get("model_name") or "")
-    effective = next((item for item in options or [] if item["id"] == policy.get("model_id")), None)
+    options_list = options or []
+    selected_opt = (
+        next((item for item in options_list if item["id"] == selected), None) if selected is not None else None
+    )
+    effective = selected_opt or next((item for item in options_list if item["id"] == policy.get("model_id")), None)
+    effective_id = effective["id"] if effective else policy.get("model_id")
+    label = (
+        str(effective.get("name") or effective.get("label") or "")
+        if selected_opt is not None and policy.get("model_id") != selected
+        else str(policy.get("model_display_name") or policy.get("model_name") or "")
+    )
     effort = getattr(tenant, "agent_reasoning_effort", None) if selected else None
     efforts = effective.get("efforts", {}) if effective and effective["id"] == selected else {}
     return {
@@ -599,7 +609,7 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
         "is_auto": selected is None,
         "effort": effort if effort in efforts else None,
         "effort_label": efforts.get(effort),
-        "id": policy.get("model_id"),
+        "id": effective_id,
         "analyze": list(effective["analyze"]) if effective else [],
     }
 
@@ -626,15 +636,23 @@ async def chat_model_update(
     Changing a workspace-wide choice requires workspace management permission.
     """
     target = chat_return_target(conversation, embedded)
+    headers = getattr(request, "headers", {})
+    is_ajax = headers.get("x-requested-with") == "XMLHttpRequest" or "application/json" in headers.get("accept", "")
+
+    def failure(message: str, status_code: int):
+        if is_ajax:
+            return JSONResponse({"error": message}, status_code=status_code, headers={"Cache-Control": "no-store"})
+        add_flash(request, "error", message)
+        return RedirectResponse(target, status_code=303)
+
     tenant_id = getattr(request.state, "tenant_id", None)
     perms = getattr(request.state, "web_perms", None)
     can_manage = getattr(perms, "can_manage_workspace", None)
-    if tenant_id is None or can_manage is None or not can_manage(tenant_id):
-        add_flash(request, "error", "Недостаточно прав для смены модели чата")
-        return RedirectResponse(target, status_code=303)
+    user = getattr(request.state, "web_user", None)
+    if user is None or tenant_id is None or can_manage is None or not can_manage(tenant_id):
+        return failure("Недостаточно прав для смены модели чата", 403)
     if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(target, status_code=303)
+        return failure("Сессия истекла, попробуйте ещё раз", 403)
     try:
         from app.services.ai.chat_reasoning import supported_efforts
 
@@ -642,19 +660,31 @@ async def chat_model_update(
         selected_id = int(raw_id) if raw_id.strip() else None
         from app.services.ai.personal_catalog import validate_chat_model
 
-        selected = await validate_chat_model(
-            user_id=request.state.web_user.id, tenant_id=tenant_id, model_id=selected_id
-        )
+        selected = await validate_chat_model(user_id=user.id, tenant_id=tenant_id, model_id=selected_id)
         if separator and (selected is None or effort not in supported_efforts(selected)):
             raise ValueError("Unsupported reasoning effort")
     except (ValueError, PermissionError):
-        add_flash(request, "error", "Модель недоступна для пользователя или пространства")
-        return RedirectResponse(target, status_code=303)
+        return failure("Модель недоступна для пользователя или пространства", 422)
     from app.models.managers.tenant_manager import tenants
 
-    await tenants.update_by_id(
-        tenant_id, agent_model_id=selected.id if selected is not None else None, agent_reasoning_effort=effort or None
-    )
+    saved_id = selected.id if selected is not None else None
+    updated = await tenants.update_by_id(tenant_id, agent_model_id=saved_id, agent_reasoning_effort=effort or None)
+    if updated is None:
+        return failure("Рабочее пространство недоступно", 409)
+    if is_ajax:
+        from app.services.chat_attachments import resolve_workspace_attachment_policy
+
+        policy = await resolve_workspace_attachment_policy(tenant_id=tenant_id, user_id=user.id, tenant_obj=updated)
+        policy_data = policy.to_public_dict()
+        return JSONResponse(
+            {
+                "model_id": saved_id,
+                "effort": effort or None,
+                "label": (getattr(selected, "name", None) if selected else None) or policy_data["model_display_name"],
+                "attachment_policy": policy_data,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
     add_flash(request, "success", "Модель чата обновлена")
     return RedirectResponse(target, status_code=303)
 
@@ -779,13 +809,13 @@ async def chat_send(
     request: Request,
     text: str = Form(""),
     token: str = Form("", alias="_csrf"),
-    task_id: int | None = Form(None),
+    task_id: Annotated[int | None, Form()] = None,
     attachment_ids: str | None = Form(None),
     confirm_large: str | None = Form(None),
     context_type: str | None = Form(None),
     context_id: str | None = Form(None),
     boundary: str | None = Form(None),
-    conversation: str = Form(""),
+    conversation: Annotated[str, Form()] = "",
     draft_context: str | None = Form(None),
 ):
     """Run one agent turn and show the answer on the same page.
@@ -814,6 +844,12 @@ async def chat_send(
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
         return RedirectResponse("/chat", status_code=302)
     user, tenant_id = actor
+
+    if task_id is not None:
+        if is_ajax:
+            return retired_task_selection()
+        add_flash(request, "error", "Выберите задачу заново в чате.")
+        return RedirectResponse("/web/chat", status_code=303)
 
     session_store = getattr(request, "session", None)
     saved_context = (session_store.get("evidence_context") if isinstance(session_store, dict) else None) or {}
@@ -872,11 +908,7 @@ async def chat_send(
         add_flash(request, "error", message)
         return RedirectResponse(_chat_path(request), status_code=303)
 
-    resolved_task_id = task_id if type(task_id) is int else None
-    # A task conversation carries its own server-resolved topic: the submitted
-    # task id cannot establish or replace it.
     if scope.is_task:
-        resolved_task_id = None
         # A slash command (/stop clears the dialog, /help, ...) is handled by the
         # runtime by its first token; wrapping it in the task topic would turn
         # it into an ordinary model prompt.
@@ -896,29 +928,23 @@ async def chat_send(
                 + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови "
                 + "work_task_edit (scope='occurrence', expected_version из work_task_get), чтобы задать "
                 + "понятные title и description, и сохрани параметры через work_task_editor_draft. "
-                + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно "
-                + "сохранено в задаче. Не показывай служебные имена инструментов и коды статусов "
-                + "(todo, in_progress): говори по-русски о результате. "
-                + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют "
-                + "отдельных разрешений.]\n"
+                + "После work_task_edit / work_task_editor_draft / work_task_publish (включая вызов с "
+                + "launch_request_key, который сразу запускает задачу) прямо сообщи, что именно "
+                + "сохранено в задаче и, если запуск запрошен, что он запрошен. Не показывай служебные "
+                + "имена инструментов и коды статусов (todo, in_progress): говори по-русски о результате. "
+                + "Не создавай дубликат через work_task_create; подключения требуют отдельного разрешения. "
+                + "При запросе запуска не требуй слов «с оплатой» и не предупреждай о цене модели. "
+                + "Если план уже опубликован и не меняется, не публикуй план повторно. Проверь work_task_runs "
+                + "и work_task_plan_get. По запросу на запуск вызови work_task_run с expected_revision. "
+                + "Следующие инструкции относятся к публикации нового или изменённого плана. "
+                + "Для платного анализа не задавай отдельный прозаический вопрос про оплату: проверь план с "
+                + "pay_with_own_account=true. Для немедленного выполнения, в том числе платного анализа, "
+                + "вызови work_task_publish с launch_request_key: одна стандартная кнопка подтверждает "
+                + "оплату, сохранение и запуск. Не дублируй запуск через work_task_run после "
+                + "подтверждённого work_task_publish с launch_request_key и не проси подтвердить "
+                + "сохранение плана ещё раз.]\n"
                 + text
             )
-    # An explicit selection is context, never authority. Validate it again at
-    # send time; keep confirmation replies unchanged for the shared runtime gate.
-    if resolved_task_id is not None and not await _confirmation_pending(scope.session_id):
-        denied = workspace_denied(request)
-        if denied is not None:
-            return denied
-        try:
-            definition = await selected_task(request, resolved_task_id) if resolved_task_id > 0 else None
-        except PermissionError:
-            definition = None
-        if definition is None:
-            if is_ajax:
-                return JSONResponse({"error": "Выбранная задача больше недоступна. Снимите выбор."}, status_code=403)
-            add_flash(request, "error", "Выбранная задача недоступна")
-            return RedirectResponse("/chat", status_code=303)
-        text = f"[Контекст: задача #{resolved_task_id}]\n{text}"
 
     turn_attachments: list[dict] = []
     if parsed_att_ids:
@@ -1101,18 +1127,16 @@ async def older_chat(request: Request, conversation: str, kind: str, anchor: int
     denied = _chat_denied(request, True)
     if denied is not None:
         return denied
-    if conversation != "main" and (
-        not conversation.startswith("task:")
-        or not conversation[5:].isascii()
-        or not conversation[5:].isdigit()
-        or len(conversation) > 24
-        or not 0 < int(conversation[5:]) < 2**63
-    ):
+    try:
+        task_id = _conversation_task_id(conversation)
+    except TaskChatDenied:
+        raise HTTPException(400) from None
+    if not conversation:
         raise HTTPException(400)
     if kind not in ("tasks", "messages") or not 0 < anchor < 2**63:
         raise HTTPException(400)
     try:
-        scope = await task_chat_service.conversation(_conversation_task_id(conversation))
+        scope = await task_chat_service.conversation(task_id)
         sid = scope.session_id if kind == "messages" else None
         if token != _page_token(request, kind, anchor, sid):
             raise HTTPException(403)
@@ -1153,7 +1177,7 @@ async def chat_message_delete(
     request: Request,
     message_id: int,
     token: str = Form("", alias="_csrf"),
-    conversation: str = Form(""),
+    conversation: Annotated[str, Form()] = "",
 ):
     """Delete a single message from the transcript."""
     is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest" or "application/json" in (
@@ -1181,8 +1205,6 @@ async def chat_message_delete(
 
     # A malformed selection must never silently become a main-chat deletion.
     try:
-        if conversation and conversation != "main" and not re.fullmatch(r"task:[1-9][0-9]{0,17}", conversation):
-            raise TaskChatDenied()
         scope = await _scope_for(conversation, allocate=False)
     except TaskChatDenied:
         if is_ajax:

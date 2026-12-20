@@ -1,0 +1,143 @@
+"""T101 private maintenance rehearsal with real admission and synthetic outcomes."""
+
+import asyncio
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+
+from app.core.database import async_session_maker
+from app.jobs.claim_outcomes import JobClaim
+from app.models import AgentTask, Job, MaintenanceSchedule
+from app.models.audit.action_audit_event import ActionAuditEvent
+from app.models.managers.job_manager import JobManager
+from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
+from app.tasks.cron import next_run_at
+from app.tasks.maintenance import check_guards, previous_job, tick_maintenance
+from app.tasks.runner import tick_tenant
+from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
+from tests.shared.maintenance_storage import without_schedules
+
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+async def test_native_bootstrap_after_exclusive_switch(drill, workspace):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            counts = await asyncio.gather(ensure_default_tasks(tenant), ensure_default_tasks(tenant))
+            assert sorted(counts) == [0, len(DEFAULT_TASKS)]
+            async with async_session_maker() as db:
+                rows = (
+                    await db.scalars(select(MaintenanceSchedule).where(MaintenanceSchedule.tenant_id == tenant))
+                ).all()
+                assert {row.name for row in rows} == DEFAULT_TASKS.keys()
+                assert all(row.legacy_id is None for row in rows)
+            assert await tick_tenant(tenant, NOW, ZONE) == {"due": 0, "failed": 0, "enqueued": 0}
+            with pytest.raises(DBAPIError, match="t101_jobs_without_schedules"):
+                async with async_session_maker() as db, db.begin():
+                    db.add(
+                        Job(
+                            tenant_id=tenant,
+                            agent_task_id=123,
+                            job_type="calendar.sync",
+                            payload={},
+                            status="pending",
+                            run_at=NOW,
+                        )
+                    )
+        assert await ensure_default_tasks(tenant) == 0
+        async with async_session_maker() as db:
+            assert await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == tenant)) is None
+
+
+@pytest.mark.parametrize("bad_check", ["CHECK (agent_task_id IS NULL) NOT VALID", "CHECK (true)"])
+async def test_partial_switch_never_authorizes_bootstrap(drill, workspace, bad_check):
+    with workspace.scope():
+        async with without_schedules():
+            async with async_session_maker() as db:
+                await db.execute(
+                    text(f"ALTER TABLE t12_drill.jobs ADD CONSTRAINT t101_jobs_without_schedules {bad_check}")
+                )
+                with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                    await check_guards(db)
+                await db.rollback()
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await ensure_default_tasks(workspace.tenants[0].id)
+
+
+async def test_legacy_receipt_and_next_occurrence_survive_reversal(drill, workspace):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        async with async_session_maker() as db, db.begin():
+            cursor = await _transferred(db, task)
+            old = Job(
+                tenant_id=tenant,
+                job_type="planner.events.daily",
+                payload={},
+                status="done",
+                run_at=NOW - timedelta(days=1),
+            )
+            db.add(old)
+            await db.flush()
+            await ActionAuditEvent.objects.record_success(
+                session=db,
+                actor_kind="scheduler",
+                actor_id="scheduler",
+                action="scheduling.task_admit",
+                resource_kind="agent_task",
+                resource_id=task,
+                job_id=old.id,
+            )
+            cursor.legacy_receipt = True
+            cursor.last_job_id = old.id
+            cursor.last_run_at = old.run_at
+        async with without_schedules(alias=(tenant, task), seal=True):
+            assert await ensure_default_tasks(tenant) == len(DEFAULT_TASKS) - 1
+            async with async_session_maker() as db:
+                assert (await previous_job(db, await _transferred(db, task))).id == old.id
+            passes = await asyncio.gather(tick_maintenance(tenant, NOW, ZONE), tick_maintenance(tenant, NOW, ZONE))
+            assert sum(row["failed"] for row in passes) == 0
+            assert sum(row["enqueued"] for row in passes) == 1
+            async with async_session_maker() as db:
+                cursor = await _transferred(db, task)
+                new = await previous_job(db, cursor, full_history=True)
+                assert new.id != old.id and new.agent_task_id is None and not cursor.legacy_receipt
+                assert cursor.next_run_at == next_run_at(DEFAULT_TASKS[cursor.name][0], ZONE, after=NOW)
+            manager = JobManager()
+            claimed = await manager.claim_job(new.id, now=NOW)
+            await manager.mark_done(new.id, {"synthetic": True}, claim=JobClaim.capture(claimed))
+        assert await ensure_default_tasks(tenant) == 0
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 0
+        async with async_session_maker() as db:
+            current = await _transferred(db, task)
+            assert current.next_run_at == cursor.next_run_at
+            assert (await previous_job(db, current, full_history=True)).id == new.id
+            assert (await db.get(Job, old.id)).status == "done"
+        await _move(tenant, task, rollback=True)
+        async with async_session_maker() as db:
+            restored = await db.get(AgentTask, task)
+            assert restored.is_active and restored.next_run_at == cursor.next_run_at
+            assert (await db.get(Job, new.id)).result == {"synthetic": True}
+        assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 0
+
+
+async def test_missing_legacy_job_cannot_be_treated_as_first_occurrence(drill, workspace):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        async with async_session_maker() as db, db.begin():
+            cursor = await _transferred(db, task)
+            cursor.legacy_receipt = True
+        assert await tick_maintenance(tenant, NOW, ZONE) == {"due": 1, "failed": 1, "enqueued": 0}
+        with pytest.raises(RuntimeError, match="settled transferred alias"):
+            async with without_schedules(alias=(tenant, task), seal=True):
+                pytest.fail("Unresolved receipt crossed the switch")
+        async with async_session_maker() as db:
+            assert (await _transferred(db, task)).next_run_at == NOW
+            assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None

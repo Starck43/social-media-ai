@@ -1,0 +1,155 @@
+"""Reversibly park only reviewed synthetic schedules on the T85 private cluster."""
+
+from contextlib import asynccontextmanager
+
+import pytest
+from sqlalchemy import text
+
+from app.core.database import async_session_maker
+from app.tasks.maintenance import check_guards
+from scripts.rehearse_task_fence import _check_target
+from scripts.transfer_system_schedule import inspect_schedule
+
+
+@asynccontextmanager
+async def without_schedules(
+    *, alias: tuple[int, int] | None = None, seal: bool = False, sources: bool = False, scenarios: bool = False
+):
+    # Keep FK targets intact for rollback. No CASCADE and no replacing a
+    # backup. PostgreSQL moves owned sequences and indexes with each table.
+    async with async_session_maker() as db, db.begin():
+        await _check_target(db)
+        await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await check_guards(db)
+        await db.execute(text("CREATE SCHEMA t101_hold"))
+        await db.execute(
+            text("LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources IN ACCESS EXCLUSIVE MODE")
+        )
+        if alias is None:
+            if await db.scalar(text("SELECT EXISTS (SELECT FROM t12_drill.agent_tasks)")):
+                raise RuntimeError("Expected an empty disposable legacy store")
+        else:
+            tenant, task = alias
+            if await db.scalar(text("SELECT count(*) FROM t12_drill.agent_tasks")) != 1:
+                raise RuntimeError("Expected one reviewed alias")
+            state = await inspect_schedule(db, tenant, task)
+            if state["owner"] != "maintenance" or not state["eligible"] or state["busy"]:
+                raise RuntimeError("Expected a settled transferred alias")
+        if scenarios:
+            if not seal:
+                raise ValueError("Scenario drill requires sealed jobs")
+            await db.execute(
+                text(
+                    "ALTER TABLE t12_drill.agent_tasks ADD CONSTRAINT t101_no_scenario CHECK (agent_scenario_id IS NULL)"
+                )
+            )
+        if sources:
+            if not seal:
+                raise ValueError("Source drill requires sealed jobs")
+            await db.execute(
+                text("ALTER TABLE t12_drill.sources ADD CONSTRAINT t101_no_owner CHECK (owner_task_id IS NULL)")
+            )
+            await db.execute(
+                text("ALTER TABLE t12_drill.agent_task_sources ADD CONSTRAINT t101_no_links CHECK (false)")
+            )
+        if seal:
+            await db.execute(
+                text(
+                    "ALTER TABLE t12_drill.jobs ADD CONSTRAINT t101_jobs_without_schedules CHECK (agent_task_id IS NULL)"
+                )
+            )
+        await db.execute(text("ALTER TABLE t12_drill.agent_task_sources SET SCHEMA t101_hold"))
+        await db.execute(text("ALTER TABLE t12_drill.agent_tasks SET SCHEMA t101_hold"))
+    try:
+        async with async_session_maker() as db:
+            if seal:
+                assert await check_guards(db) is False
+            else:
+                with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                    await check_guards(db)
+            for name in ("agent_tasks", "agent_task_sources"):
+                assert await db.scalar(text("SELECT to_regclass(:name) IS NULL"), {"name": f"t12_drill.{name}"})
+        yield
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await _check_target(db)
+            await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+            await db.execute(text("ALTER TABLE t101_hold.agent_tasks SET SCHEMA t12_drill"))
+            await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
+            if scenarios:
+                await db.execute(text("ALTER TABLE t12_drill.agent_tasks DROP CONSTRAINT t101_no_scenario"))
+            if sources:
+                await db.execute(text("ALTER TABLE t12_drill.agent_task_sources DROP CONSTRAINT t101_no_links"))
+                await db.execute(text("ALTER TABLE t12_drill.sources DROP CONSTRAINT t101_no_owner"))
+            if seal:
+                await db.execute(text("ALTER TABLE t12_drill.jobs DROP CONSTRAINT t101_jobs_without_schedules"))
+            await db.execute(text("DROP SCHEMA t101_hold"))
+            await check_guards(db)
+
+
+# Drop only these reviewed constraints. Unexpected dependencies must abort RESTRICT.
+_REFERENCES = (
+    ("jobs", "agent_task_id", "fk_jobs_agent_task", "t101_jobs_without_schedules"),
+    ("sources", "owner_task_id", "fk_sources_owner_task_id", "t101_no_owner"),
+    ("bot_actions", "agent_task_id", "fk_bot_actions_agent_task_id", "t101_no_action"),
+    ("digest_runs", "agent_task_id", "fk_digest_runs_agent_task", "t101_no_run"),
+    ("digest_subscriptions", "schedule_id", "digest_subscriptions_schedule_id_fkey", "t101_no_subscription"),
+)
+
+
+async def contract_schedules(db):
+    """Physical removal inside a rollback-only private savepoint."""
+    if not db.in_nested_transaction():
+        raise RuntimeError("Expected private savepoint")
+    await _check_target(db)
+    await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+    await db.execute(
+        text(
+            "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
+            "t12_drill.maintenance_schedules IN ACCESS EXCLUSIVE MODE"
+        )
+    )
+    assert await check_guards(db) is True
+    for table in ("agent_tasks", "agent_task_sources", "maintenance_schedules"):
+        if await db.scalar(text(f"SELECT EXISTS (SELECT FROM t12_drill.{table})")):
+            raise RuntimeError("Expected empty synthetic schedules and links")
+    for table, column, fk, seal in _REFERENCES:
+        await db.execute(
+            text(f"ALTER TABLE t12_drill.{table} ADD CONSTRAINT {seal} CHECK ({column} IS NULL), DROP CONSTRAINT {fk}")
+        )
+
+    # BEFORE checks run before CHECK constraints. Reject stale requests before
+    # the existing validators would dereference a missing table (42P01).
+    await db.execute(text("""
+        CREATE FUNCTION t12_drill.t101_refuse_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';
+        END $$"""))
+    for table, events, condition in (
+        ("sources", "INSERT OR UPDATE OF owner_task_id", "WHEN (NEW.owner_task_id IS NOT NULL)"),
+        ("task_billing_payers", "INSERT", ""),
+        ("llm_dispatch_receipts", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
+        ("personal_llm_dispatches", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
+    ):
+        await db.execute(
+            text(
+                f"CREATE TRIGGER a_t101_retired BEFORE {events} ON t12_drill.{table} "
+                f"FOR EACH ROW {condition} EXECUTE FUNCTION t12_drill.t101_refuse_legacy()"
+            )
+        )
+    await db.execute(text("""
+        CREATE FUNCTION t12_drill.t101_check_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT FROM t12_drill.llm_dispatch_receipts
+                       WHERE dispatch_id = NEW.dispatch_id AND tenant_id = NEW.tenant_id
+                         AND agent_task_id IS NOT NULL) THEN
+                RAISE EXCEPTION 'Retired schedule receipt' USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END $$"""))
+    await db.execute(text("""
+        CREATE TRIGGER b_t101_receipt BEFORE INSERT ON t12_drill.personal_llm_dispatches
+        FOR EACH ROW EXECUTE FUNCTION t12_drill.t101_check_receipt()"""))
+    await db.execute(text("DROP TABLE t12_drill.agent_task_sources RESTRICT"))
+    await db.execute(text("DROP TABLE t12_drill.agent_tasks RESTRICT"))
+    assert await check_guards(db) is False

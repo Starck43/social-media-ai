@@ -322,8 +322,11 @@ By default the supervisor and worker run the subscription through its legacy
 `AgentTask(job_type="digest.subscription")` schedule. [T98](../audit/p22/p22-t98.md#working-rollout-still-gated)
 added a separately gated native path for one confirmed scheduled subscription
 with a verified personal payer and recipient. Its switches default off. No live
-cutover or send was part of acceptance; [native manual delivery](../tasks/p22-t98-f7.md)
-is a separate follow-up.
+cutover or send was part of acceptance. Any separately approved startup of code
+that includes T98 requires the `0185` schema change even with the switches off:
+the ORM reads the new schema. `0185` is this feature's prerequisite, not the
+current target head; verify the actual release's migration chain. [T98-F7: native
+manual delivery and receipt retention](../tasks/p22-t98-f7.md) remains TODO.
 
 Presets fire at 09:00 daily, Monday weekly, or the first day of each month, in the
 workspace timezone. P22-T56 owns the subscription control center in `/digests`;

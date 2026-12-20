@@ -690,19 +690,21 @@
                 </div>
             {# ── channels ────────────────────────────────────────────────────── #}
             {% elif tab == 'channels' and settings_manage %}
-                <section class="mt-6 ui-card" aria-label="Чаты для дайджестов">
-                    <h3 class="font-semibold">{{ tenant.name }} · Чаты для дайджестов</h3>
+                <section class="mt-6 ui-card settings-digest-targets" aria-labelledby="settings-digest-targets-title">
+                    <h3 id="settings-digest-targets-title" class="font-semibold">{{ tenant.name }} · Чаты для дайджестов</h3>
                     {% if channels %}
-                    <p class="mt-2 text-sm ui-muted">Включите нужные чаты и сохраните выбор отдельно для каждого. Сообщения увидят все участники чата.</p>
+                    <p class="mt-2 text-sm ui-muted">Включите нужные чаты и сохраните выбор отдельно для каждого. Это адреса доставки пространства: права владельца и соавторов на задачу сами по себе не ограничивают получателей в мессенджере.</p>
                     {% endif %}
                     {% for ch in channels %}
-                    <article class="settings-channel">
+                    <article class="settings-channel" aria-labelledby="digest-kind-{{ ch.id }} digest-address-{{ ch.id }}">
                         <div class="min-w-0">
-                            <h3 class="font-medium break-words">{{ {'telegram':'Telegram','max':'MAX'}.get(ch.channel, ch.channel) }} · {{ {'private':'Личный чат','group':'Группа','supergroup':'Супергруппа','channel':'Канал'}.get(ch.kind, 'Чат') }}</h3>
-                            <p class="mt-1 text-sm ui-muted break-words">ID чата {{ ch.chat_id }}</p>
+                            <h4 id="digest-kind-{{ ch.id }}" class="font-medium break-words">{{ {'telegram':'Telegram','max':'MAX'}.get(ch.channel, ch.channel) }} · {{ {'private':'Личный чат','group':'Группа','supergroup':'Супергруппа','channel':'Канал'}.get(ch.kind, 'Чат') }}</h4>
+                            <p id="digest-address-{{ ch.id }}" class="mt-1 text-sm ui-muted break-words">ID чата {{ ch.chat_id }} в мессенджере</p>
+                            <p class="mt-1 text-sm ui-muted">{{ 'Получатель — аккаунт этого личного чата.' if ch.kind == 'private' else 'Сообщение увидят все, у кого есть доступ к этому чату или каналу.' }}</p>
                         </div>
                         {% if ch.is_active %}
-                        <form method="post" action="/web/settings/channels/{{ ch.id }}" class="settings-inline-form items-center">
+                        <form method="post" action="/web/settings/channels/{{ ch.id }}" class="settings-inline-form items-center"
+                              aria-labelledby="digest-kind-{{ ch.id }} digest-address-{{ ch.id }}">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             {{ switch_toggle("is_digest_target", "Отправлять сюда", checked=ch.is_digest_target) }}
                             <button class="ui-button ui-button-soft">Сохранить</button>

@@ -32,7 +32,7 @@ pytestmark = pytest.mark.tenancy
 
 
 @pytest.fixture
-async def plan_ws():
+async def plan_ws(plan_arrange_user):
     """A throwaway workspace factory that always cleans up.
 
     `async with plan_ws("starter") as tenant:` builds a workspace on that tier
@@ -46,7 +46,10 @@ async def plan_ws():
     @contextlib.asynccontextmanager
     async def make(plan: str, **columns):
         slug = f"plan-{secrets.token_hex(6)}"
-        tenant = await Tenant.objects.create(name="Plan WS", slug=slug, plan=plan, **columns)
+        # 0155 requires a real holder. Membership and permissions remain explicit in each test.
+        tenant = await Tenant.objects.create(
+            name="Plan WS", slug=slug, plan=plan, plan_holder_user_id=plan_arrange_user.id, **columns
+        )
         created.append(tenant.id)
         yield tenant
 

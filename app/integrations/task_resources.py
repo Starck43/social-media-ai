@@ -67,6 +67,11 @@ class ResourceSelection:
         return pin.selection if isinstance(pin, VKCredentialPin) else None
 
     @property
+    def telegram_grant(self) -> TelegramGrantPin | None:
+        pin = self.credential_pin
+        return pin if isinstance(pin, TelegramGrantPin) else None
+
+    @property
     def workspace_account(self) -> WorkspaceAccountPin | None:
         pin = self.credential_pin
         return pin if isinstance(pin, WorkspaceAccountPin) else None

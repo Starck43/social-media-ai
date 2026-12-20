@@ -14,13 +14,19 @@ from app.agent.tools import tool
     required_permission="scheduling.job.view",
 )
 async def system_status() -> dict[str, Any]:
-    from app.models import AgentTask, Job
+    from app.core.tenant_context import TenantContextError, current_tenant_id
+    from app.models import Job
+    from app.services.tenancy.limits import enabled_schedule_count
     from app.services.tenancy.resolver import current_daily_cost_limit, daily_cost_today
+
+    tenant_id = current_tenant_id()
+    if tenant_id is None:
+        raise TenantContextError("System status requires a selected workspace")
+    active_schedules = await enabled_schedule_count(tenant_id)
 
     pending = await Job.objects.filter(status="pending").count()
     running = await Job.objects.filter(status="running").count()
     failed = await Job.objects.filter(status="failed").count()
-    active_schedules = await AgentTask.objects.filter(is_active=True).count()
 
     daily_cost = await daily_cost_today()
     cap = await current_daily_cost_limit()

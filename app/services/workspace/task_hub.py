@@ -277,6 +277,12 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
         ],
     )
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
+    from app.services.task_editor_drafts import setup_draft_affordances
+
+    # _task_scenarios keys include collect-only and unreadable saved revisions.
+    drafts, chat_available = await setup_draft_affordances(
+        session, identity, rows, planned_ids=scenarios, editable_ids=editable
+    )
     commitment_ids: set[int] = set()
     if ids:
         from app.services.workspace.task_queries import approved_commitment
@@ -298,6 +304,8 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
             "schedule_enabled": triggers.get(item.id, {}).get("schedule_enabled", False),
             "schedule_label": triggers.get(item.id, {}).get("schedule_label", ""),
             "delegable": item.id in delegable,
+            "setup_draft": item.id in drafts,
+            "can_resume_setup": item.id in drafts and chat_available,
             "editable": item.id in editable,
             "is_commitment": item.id in commitment_ids,
             "has_scenario": scenarios.get(item.id, {}).get("has_scenario", False),
@@ -822,6 +830,7 @@ async def run_history(task_id):
     """The polling endpoint and initial card use exactly the same task visibility gate."""
     from app.core.config import settings
     from app.models import Job
+    from app.services.task_run_results import visible_effect_decision
     from app.web.task_progress import canonical_run_progress
 
     async with async_session_maker() as session, session.begin():
@@ -856,6 +865,8 @@ async def run_history(task_id):
             receipt = canonical_run_progress(run, jobs.get(run.job_id))
             receipt["task_id"] = row.id
             receipt["can_cancel"] = can_cancel and run.status in {"pending", "running"}
+            if decision := await visible_effect_decision(session, run, identity):
+                receipt["effect_decision"] = decision
             receipts.append(receipt)
         return receipts
 

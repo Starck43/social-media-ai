@@ -6,9 +6,10 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from app.api.v1.endpoints.tasks import get_task_entitlements, preview_task_plan, run_task_plan
+from app.api.v1.endpoints.tasks import get_task_entitlements, preview_task_plan
 from app.schemas.task import TaskPlanPreviewRequest, TaskPlanRunRequest
 from app.services.tenancy.entitlements import EntitlementDecision, EntitlementDenied
+from tests.shared.legacy_api_writers import run_task_plan
 
 __source_only__ = True
 
@@ -79,7 +80,7 @@ async def test_plan_preview_preserves_required_keys_and_denial_reasons(monkeypat
 async def test_launch_denial_is_a_403_with_the_canonical_decision(monkeypatch):
     decision = _denied_decision()
     launch = AsyncMock(side_effect=EntitlementDenied(decision))
-    monkeypatch.setattr("app.services.task_launch.launch_social_task", launch)
+    monkeypatch.setattr("tests.shared.legacy_task_launch.launch_social_task", launch)
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     with pytest.raises(HTTPException) as raised:

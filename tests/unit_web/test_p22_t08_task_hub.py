@@ -244,10 +244,6 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     assert card["receipts"][0]["run_id"] == 4
 
 
-def test_agent_card_link_preserves_the_legacy_surface_without_a_visible_mapping():
-    assert surface._agent_card_href(5, {}) == "/web/tasks/legacy/agent/5"
-
-
 @pytest.mark.asyncio
 async def test_calendar_marks_deadline_run_and_event_items(monkeypatch):
     from datetime import date, datetime, timezone
@@ -264,9 +260,7 @@ async def test_calendar_marks_deadline_run_and_event_items(monkeypatch):
             params = query.compile().params
             namespace = params["legacy_namespace_1"]
             mapping_queries.append((namespace, params["legacy_id_1"], params["tenant_id_1"]))
-            # Even when legacy planner and agent IDs coincide, the identities
-            # live in separate namespaces and can refer to different tasks.
-            return Rows([(1, 42 if namespace == "planner" else 108)])
+            return Rows([(1, 42)])
 
     monkeypatch.setattr(surface, "async_session_maker", CalendarSession)
     monkeypatch.setattr(surface.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))
@@ -304,24 +298,21 @@ async def test_calendar_marks_deadline_run_and_event_items(monkeypatch):
             )
         ),
     )
-    agent = NS(
-        id=1,
-        name="Сбор",
-        job_type="collect",
-        next_run_at=datetime(2026, 11, 3, 10, tzinfo=timezone.utc),
-        payload={"planner_reference": {"tenant_id": 4, "task_id": 1}},
-    )
-    monkeypatch.setattr(surface, "_agent_page", AsyncMock(return_value=([agent], True)))
+    monkeypatch.setattr(surface, "actor_identity", AsyncMock(return_value=(4, 8, "member")))
+    monkeypatch.setattr("app.services.workspace.task_queries.canonical_deadlines_in_range", AsyncMock(return_value=[]))
+    pending = {"task_id": 108, "title": "Сбор", "next_due_at": datetime(2026, 11, 3, 10, tzinfo=timezone.utc)}
+    monkeypatch.setattr("app.services.workspace.task_queries.scheduled_in_range", AsyncMock(return_value=[pending]))
 
     result = await surface.calendar_view(timezone_name="UTC", year=2026, month=11)
 
     kinds = {provider["kind"]: provider["items"][0] for provider in result["providers"]}
     assert kinds["planner"]["kind_label"] == "Срок"
     assert kinds["event"]["kind_label"] == "Событие"
-    assert kinds["agent"]["kind_label"] == "Запуск"
+    run = result["providers"][0]["items"][1]
+    assert run["kind_label"] == "Запуск"
     assert kinds["planner"]["href"] == "/tasks/42"
-    assert kinds["agent"]["href"] == "/tasks/108"
-    assert mapping_queries == [("planner", [1], 4), ("agent", [1], 4)]
+    assert run["href"] == "/tasks/108"
+    assert mapping_queries == [("planner", [1], 4)]
 
 
 @pytest_asyncio.fixture

@@ -1,0 +1,36 @@
+{# Shared reusable UI component macros.
+   Documented in docs/product/UI_STYLE_GUIDE.md#shared-components.
+   Uses only canonical theme/ui CSS classes (no hardcoded dark-only Tailwind colors). #}
+{% from "web/_macros.html" import icon %}
+
+{% macro status_chip(label, tone='accent', icon_name=none, title='', extra_class='', data_attrs=none) -%}
+<span class="ui-status-chip ui-status-chip--{{ tone }}{% if extra_class %} {{ extra_class }}{% endif %}"{% if title %} title="{{ title }}"{% endif %}{% if data_attrs %}{% for k, v in data_attrs.items() %}{% if v is sameas true %} {{ k }}{% else %} {{ k }}="{{ v }}"{% endif %}{% endfor %}{% endif %}>
+    {%- if icon_name %}{{ icon(icon_name) }}{% endif -%}
+    <span>{{ label }}</span>
+</span>
+{%- endmacro %}
+
+{% macro disclosure(summary, open=false, data_attrs=none, extra_class='') -%}
+<details class="ui-disclosure{% if extra_class %} {{ extra_class }}{% endif %}"{% if open %} open{% endif %}{% if data_attrs %}{% for k, v in data_attrs.items() %}{% if v is sameas true %} {{ k }}{% else %} {{ k }}="{{ v }}"{% endif %}{% endfor %}{% endif %}>
+    <summary class="ui-disclosure-summary">
+        <span>{{ summary }}</span>
+        <svg class="ui-disclosure-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </summary>
+    <div class="ui-disclosure-body">
+        {{ caller() }}
+    </div>
+</details>
+{%- endmacro %}
+
+{% macro section_banner(title, subtitle='', badge_label='', badge_tone='accent', extra_class='') -%}
+<section class="ui-card{% if extra_class %} {{ extra_class }}{% endif %}">
+    <div class="ui-section-banner-head">
+        <div>
+            <h2 class="text-sm font-semibold">{{ title }}</h2>
+            {% if subtitle %}<p class="mt-1 text-xs ui-muted">{{ subtitle }}</p>{% endif %}
+        </div>
+        {% if badge_label %}{{ status_chip(badge_label, tone=badge_tone) }}{% endif %}
+    </div>
+    {% if caller is defined %}{{ caller() }}{% endif %}
+</section>
+{%- endmacro %}

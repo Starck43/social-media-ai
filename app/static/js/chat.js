@@ -28,13 +28,7 @@ function chatApp() {
             workspaceNextOffset: null,
             workspaceListLoading: false,
             workspaceListError: '',
-            workspaceTask: null,
-            workspaceTaskId: null,
-            workspaceTaskLoading: false,
-            workspaceTaskError: '',
-            workspaceCheckedAt: '',
             workspaceListRequest: 0,
-            workspaceTaskRequest: 0,
             // P22-T14: the selected conversation. The client only names it; the
             // server decides whether it exists and what its transcript is.
             conversation: window.__chatConversation || {value: 'main', title: 'Основной чат', available: true},
@@ -47,6 +41,8 @@ function chatApp() {
             sendToken: 0,
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
             attachmentPolicy: window.__chatAttachmentPolicy || null,
+            modelSaving: false,
+            modelUnsynced: false,
             attachments: [],
             attachmentUploading: false,
             attachmentSeq: 0,
@@ -215,7 +211,6 @@ function chatApp() {
                 this.modalError = '';
                 const launcher = this._modalLauncher;
                 this.$nextTick(() => (launcher?.isConnected && launcher.getClientRects().length ? launcher : this.$refs.input)?.focus());
-                if (this.workspaceTaskId) this.refreshWorkspaceTask();
                 this.loadWorkspaceTasks(this.workspaceOffset);
             },
             draftAction(text) {
@@ -239,7 +234,7 @@ function chatApp() {
                 return data;
             },
             async loadWorkspaceTasks(offset = 0) {
-                if (!document.querySelector('[data-chat-task-picker]')) return;
+                if (this.isEmbedded || !document.querySelector('[data-chat-task-picker]')) return;
                 const request = ++this.workspaceListRequest;
                 this.workspaceListLoading = true;
                 this.workspaceListError = '';
@@ -254,7 +249,6 @@ function chatApp() {
                 } catch (error) {
                     if (request === this.workspaceListRequest) {
                         this.workspaceListError = error.status === 403 ? 'Доступ к задачам изменился.' : 'Не удалось загрузить задачи. Повторите попытку.';
-                        if (error.status === 403) this.clearWorkspaceTask();
                     }
                 } finally {
                     if (request === this.workspaceListRequest) this.workspaceListLoading = false;
@@ -262,45 +256,8 @@ function chatApp() {
             },
             async selectWorkspaceTask(id) {
                 if (this.pending || this.awaitingConfirmation) return;
-                this.clearWorkspaceTask();
-                this.workspaceTaskId = Number(id);
-                await this.refreshWorkspaceTask();
-            },
-            clearWorkspaceTask() {
-                if (this.pending || this.awaitingConfirmation) return;
-                ++this.workspaceTaskRequest;
-                this.workspaceTaskId = null;
-                this.workspaceTask = null;
-                this.workspaceTaskError = '';
-                this.workspaceCheckedAt = '';
-                this.workspaceTaskLoading = false;
-                this.syncCardsFromState();
-            },
-            async refreshWorkspaceTask() {
-                if (!this.workspaceTaskId) return;
-                const id = this.workspaceTaskId;
-                const request = ++this.workspaceTaskRequest;
-                this.workspaceTaskLoading = true;
-                this.workspaceTaskError = '';
-                // Do not keep stale plan/results visible after access changes.
-                this.workspaceTask = null;
-                this.workspaceCheckedAt = '';
-                this.syncCardsFromState();
-                try {
-                    const data = await this.workspaceRead('/web/chat/workspace/tasks/' + id);
-                    if (request !== this.workspaceTaskRequest || id !== this.workspaceTaskId) return;
-                    this.workspaceTask = data;
-                    this.workspaceCheckedAt = new Date().toLocaleTimeString('ru-RU');
-                    this.workspaceCardsError = '';
-                    this.syncCardsFromState();
-                } catch (error) {
-                    if (request === this.workspaceTaskRequest) {
-                        this.workspaceTaskError = [403, 404].includes(error.status) ? 'Задача больше недоступна. Снимите выбор или выберите другую.' : 'Не удалось обновить задачу. Повторите попытку.';
-                        this.syncCardsFromState();
-                    }
-                } finally {
-                    if (request === this.workspaceTaskRequest) this.workspaceTaskLoading = false;
-                }
+                if (this.isEmbedded || typeof id !== 'string' || !/^task:[1-9][0-9]*$/.test(id)) return;
+                await this.selectConversation(id);
             },
             handleWorkspaceTabKey(event) {
                 const tabs = Array.from(event.currentTarget.querySelectorAll('[data-workspace-tab]'));
@@ -335,7 +292,6 @@ function chatApp() {
                 this.panelData = { decisions: [], runs: [], materials: [] };
                 try {
                     const params = new URLSearchParams();
-                    if (this.workspaceTaskId) params.set('task_id', String(this.workspaceTaskId));
                     if (this.evidenceContext) {
                         params.set('context_type', this.evidenceContext.type || '');
                         params.set('context_id', String(this.evidenceContext.context_id || this.evidenceContext.id || ''));
@@ -359,50 +315,6 @@ function chatApp() {
             },
             syncCardsFromState() {
                 const cards = [];
-                if (this.workspaceTask) {
-                    const snap = this.workspaceTask;
-                    const taskUrl = snap.task_url || '/web/tasks';
-                    cards.push({
-                        id: 'plan_preview:task:' + snap.id,
-                        card_type: 'plan_preview',
-                        title: 'План задачи: ' + snap.name,
-                        status: snap.plan_status || 'unavailable',
-                        summary: snap.plan?.goal || 'План задачи',
-                        authoritative_ref: 'agent_task:' + snap.id,
-                        authoritative_url: taskUrl,
-                        actions: [
-                            { kind: 'link', label: 'Открыть страницу задачи', href: taskUrl },
-                        ],
-                    });
-                    if (snap.latest) {
-                        if (['pending', 'running'].includes(snap.latest.status) || snap.latest.progress) {
-                            cards.push({
-                                id: 'progress:task:' + snap.id,
-                                card_type: 'progress',
-                                title: 'Выполнение: ' + snap.name,
-                                status: snap.latest.status || 'running',
-                                progress: snap.latest.progress || null,
-                                authoritative_ref: 'agent_task:' + snap.id,
-                                authoritative_url: taskUrl,
-                                actions: [
-                                    { kind: 'link', label: 'Управление запуском', href: taskUrl },
-                                ],
-                            });
-                        }
-                        cards.push({
-                            id: 'result:task:' + snap.id,
-                            card_type: 'result',
-                            title: 'Результат: ' + snap.name,
-                            status: snap.latest.status || 'unknown',
-                            limitations: snap.latest.coverage === 'partial_or_bounded' ? 'Охват ограничен параметрами запуска; полнота данных не подтверждена.' : '',
-                            authoritative_ref: 'agent_task:' + snap.id,
-                            authoritative_url: taskUrl,
-                            actions: [
-                                { kind: 'link', label: 'Открыть результаты', href: taskUrl },
-                            ],
-                        });
-                    }
-                }
                 if (this.evidenceContext) {
                     const ctx = this.evidenceContext;
                     const kind = ctx.type || ctx.context_type || 'knowledge';
@@ -430,7 +342,6 @@ function chatApp() {
                 this.workspaceCardsError = '';
                 try {
                     const params = new URLSearchParams();
-                    if (this.workspaceTaskId) params.set('task_id', String(this.workspaceTaskId));
                     if (this.evidenceContext) {
                         params.set('context_type', this.evidenceContext.type || '');
                         params.set('context_id', String(this.evidenceContext.context_id || this.evidenceContext.id || ''));
@@ -528,25 +439,72 @@ function chatApp() {
                     unknown: 'Неизвестно',
                 })[status] || status || '';
             },
-            workspaceContextBlocked() {
-                return Boolean(!this.awaitingConfirmation && this.workspaceTaskId &&
-                    (this.workspaceTaskLoading || this.workspaceTaskError));
-            },
-            workspacePlanNotice(status) {
-                return ({legacy: 'Для этой задачи нет сохранённого плана.', source_access_required: 'Для просмотра плана нужен доступ к источникам.', scenario_access_required: 'Для просмотра плана нужен доступ к сценарию.', scope_changed: 'Источники изменились. Проверьте план задачи.', source_unavailable: 'Один из источников недоступен.'})[status] || 'План недоступен. Откройте подробности задачи.';
-            },
-            workspaceWindow(window) {
-                if (!window) return 'Период не указан';
-                return window.type === 'rolling' ? 'Последние ' + window.days + ' дн.' : (window.start || 'С начала') + ' — ' + (window.end || 'по текущую дату');
-            },
             workspaceRunStatus(status) {
                 return ({pending: 'В очереди', running: 'Выполняется', done: 'Обработка завершена — проверьте результат и охват', failed: 'Завершилось с ошибкой', cancelled: 'Отменено', unavailable: 'Сведения о запуске недоступны'})[status] || 'Состояние не подтверждено';
             },
             visibleMessages(items) {
                 return items.filter(m => ['user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content.trim());
             },
+            async saveChatModel(event) {
+                const submitter = event.submitter;
+                if (!submitter || this.modelSaving) return;
+                if (this.pending || this.attachmentUploading) {
+                    this.notice = 'Дождитесь завершения текущей операции перед сменой модели.';
+                    return;
+                }
+                const form = event.currentTarget;
+                const body = new FormData(form);
+                body.set(submitter.name, submitter.value);
+                const picker = submitter.closest('[data-chat-model-picker]');
+                this.modelSaving = true;
+                this.notice = '';
+                try {
+                    const response = await fetch(form.action, {
+                        method: 'POST',
+                        headers: {Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+                        redirect: 'error',
+                        body,
+                    });
+                    const data = await response.json();
+                    if (!response.ok && [403, 409, 422].includes(response.status) && data.error) {
+                        this.notice = data.error;
+                        return;
+                    }
+                    if (!response.ok || !data.attachment_policy || !Object.hasOwn(data, 'model_id')) {
+                        throw new Error('Model preference response not confirmed');
+                    }
+                    if (this.attachmentPolicy?.model_id !== data.attachment_policy.model_id) {
+                        for (const att of this.attachments) att.confirmed = false;
+                    }
+                    this.attachmentPolicy = data.attachment_policy;
+                    this.modelUnsynced = false;
+                    const headline = document.querySelector('[data-chat-model]');
+                    if (headline && data.label) {
+                        const auto = data.model_id === null ? headline.dataset.autoSuffix : '';
+                        headline.textContent = headline.dataset.labelPrefix + data.label + auto;
+                    }
+                    picker?.dispatchEvent(new CustomEvent('model-picker:saved', {detail: data, bubbles: true}));
+                } catch (_) {
+                    // The response may have been lost after the write; stay safe until a fresh save.
+                    this.modelUnsynced = true;
+                    this.notice = 'Не удалось подтвердить сохранение модели. Выберите модель ещё раз. Черновик и вложения сохранены.';
+                } finally {
+                    this.modelSaving = false;
+                }
+            },
+            attachmentModelIssue() {
+                const ready = this.readyAttachments();
+                if (!this.attachmentPolicy?.image_supported && ready.some(att => att.kind === 'image')) {
+                    return 'Модель не поддерживает прикреплённые фото. Выберите модель с поддержкой фото или уберите их из сообщения.';
+                }
+                const limit = this.attachmentPolicy?.max_turn_attachment_tokens;
+                if (limit && ready.reduce((total, att) => total + (Number(att.estimated_tokens) || 0), 0) > limit) {
+                    return 'Вложения превышают лимит модели. Выберите модель с большим контекстом или уберите часть файлов.';
+                }
+                return '';
+            },
             attachmentEnabled() {
-                return Boolean(this.attachmentPolicy && this.attachmentPolicy.enabled);
+                return !this.modelSaving && !this.modelUnsynced && Boolean(this.attachmentPolicy?.enabled);
             },
             attachmentAcceptAttr() {
                 if (!this.attachmentPolicy) return '';
@@ -650,7 +608,10 @@ function chatApp() {
                 const ready = this.readyAttachments();
                 if (!ready.length) return false;
                 if (ready.some((a) => a.requires_confirmation && !a.confirmed)) return true;
-                const threshold = this.attachmentPolicy?.confirm_token_threshold || 1500;
+                const policy = this.attachmentPolicy;
+                const ratio = policy?.limits?.confirm_model_ratio;
+                const modelThreshold = ratio && policy?.model_max_tokens ? Math.ceil(ratio * policy.model_max_tokens) : Infinity;
+                const threshold = Math.min(policy?.confirm_token_threshold || 1500, modelThreshold);
                 const totalTokens = ready.reduce((acc, a) => acc + (Number(a.estimated_tokens) || 0), 0);
                 return totalTokens >= threshold && !ready.every((a) => a.confirmed);
             },
@@ -701,9 +662,6 @@ function chatApp() {
                     const formData = new FormData();
                     formData.append('_csrf', this.csrf);
                     formData.append('file', file);
-                    if (this.workspaceTaskId) {
-                        formData.append('task_id', String(this.workspaceTaskId));
-                    }
                     const response = await fetch('/web/chat/attachments', {
                         method: 'POST',
                         headers: {
@@ -726,6 +684,7 @@ function chatApp() {
                     }
                     const srv = data.attachment;
                     entry.id = srv.id;
+                    entry.kind = srv.kind;
                     entry.filename = srv.filename || entry.filename;
                     entry.summary_label = srv.summary_label || '';
                     entry.estimated_tokens = Number(srv.estimated_tokens) || 0;
@@ -1092,7 +1051,13 @@ function chatApp() {
                         : 'В этом разговоре отправка недоступна: выберите другой разговор.'
                     return
                 }
-                if ((!rawText && !readyAtts.length) || this.pending || this.workspaceContextBlocked()) return
+                if (this.modelSaving || this.modelUnsynced) return
+                const attachmentIssue = this.attachmentModelIssue()
+                if (attachmentIssue) {
+                    this.notice = attachmentIssue
+                    return
+                }
+                if ((!rawText && !readyAtts.length) || this.pending || this.conversationLoading) return
                 if (this.attachmentUploading) {
                     this.notice = 'Дождитесь завершения проверки и загрузки вложений.'
                     return
@@ -1122,7 +1087,6 @@ function chatApp() {
 
                 this.notice = ''
                 this.draftNotice = '';
-                const selectedId = this.workspaceTaskId;
                 const activeContext = this.evidenceContext;
                 const sendToken = ++this.sendToken;
                 const stillCurrent = () => sendToken === this.sendToken;
@@ -1161,7 +1125,6 @@ ${text}`
                             '_csrf': this.csrf,
                             'text': text,
                             'conversation': this.conversationParam(),
-                            ...(selectedId ? {task_id: selectedId} : {}),
                             ...(activeContext ? {context_type: activeContext.type, context_id: activeContext.context_id, boundary: activeContext.boundary} : {}),
                             ...(attachmentIds ? {attachment_ids: attachmentIds} : {}),
                             ...(confirmLarge ? {confirm_large: confirmLarge} : {}),
@@ -1255,7 +1218,6 @@ ${text}`
                         this.abortController = null
                         this.stopThinking()
                     }
-                    if (this.workspaceTaskId) this.refreshWorkspaceTask();
                 }
             },
 
@@ -1283,7 +1245,6 @@ ${text}`
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                     this.attachments = [];
                     this.pending = false;
-                    if (this.conversation.kind !== 'task') this.clearWorkspaceTask();
                     if (data.warning) this.notice = data.warning
                     this.$nextTick(() => this.scrollToBottom())
                 } catch (err) {
@@ -1361,6 +1322,11 @@ ${text}`
                 const chat = this.$refs.messages?.getBoundingClientRect();
                 if (chat && this.$refs.scrollButton) {
                     this.$refs.scrollButton.style.left = (chat.left + chat.width / 2) + 'px';
+                    // The embedded transcript scrolls independently. Its shortcut
+                    // must sit over the transcript, not cover the model trigger.
+                    if (this.isEmbedded) {
+                        this.$refs.scrollButton.style.bottom = Math.max(16, window.innerHeight - chat.bottom + 12) + 'px';
+                    }
                 }
             },
 

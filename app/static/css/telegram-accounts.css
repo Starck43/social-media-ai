@@ -63,7 +63,7 @@ body.ui-shell {
   gap: 6px;
   min-height: 40px;
   padding: 6px 10px;
-  border-radius: var(--cn-radius-sm, 8px);
+  border-radius: var(--ui-radius-control);
   color: var(--color-text-secondary, #475569);
   font-size: 0.875rem;
   font-weight: 500;
@@ -90,7 +90,7 @@ body.ui-shell {
   gap: 6px;
   min-height: 40px;
   padding: 8px 14px;
-  border-radius: var(--cn-radius-sm, 8px);
+  border-radius: var(--ui-radius-control);
   border: 1px solid var(--color-border-strong, #cbd5e1);
   background: var(--color-surface, #ffffff);
   color: var(--color-text, #0f172a);
@@ -145,7 +145,7 @@ html.dark .tg-btn--primary:hover {
   align-items: flex-start;
   gap: 12px;
   padding: 12px 14px;
-  border-radius: var(--cn-radius, 12px);
+  border-radius: var(--ui-radius-card);
   border: 1px solid var(--color-border, #e2e8f0);
   background: var(--color-surface-secondary, #f1f5f9);
 }
@@ -157,7 +157,7 @@ html.dark .tg-btn--primary:hover {
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-control);
   background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e8f0);
   color: var(--ui-accent, #0e7490);
@@ -183,7 +183,7 @@ html.dark .tg-btn--primary:hover {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: var(--cn-radius, 12px);
+  border-radius: var(--ui-radius-card);
   border: 1px solid #fda4af;
   background: #fff1f2;
   color: #9f1239;
@@ -250,7 +250,7 @@ html.dark .telegram-accounts-error {
   gap: 8px;
   padding: 36px 20px;
   border: 1px dashed var(--color-border-strong, #cbd5e1);
-  border-radius: var(--cn-radius, 12px);
+  border-radius: var(--ui-radius-card);
   background: var(--color-surface, #ffffff);
 }
 
@@ -269,7 +269,7 @@ html.dark .telegram-accounts-error {
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--ui-radius-card);
   background: var(--ui-accent-soft, #ecfeff);
   color: var(--ui-accent, #0e7490);
 }
@@ -293,7 +293,7 @@ html.dark .telegram-accounts-error {
   display: grid;
   min-width: 0;
   border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: var(--cn-radius, 12px);
+  border-radius: var(--ui-radius-card);
   background: var(--color-surface, #ffffff);
   overflow: hidden;
   transition: border-color 140ms ease;
@@ -334,7 +334,7 @@ html.dark .telegram-accounts-error {
   width: 38px;
   height: 38px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: var(--ui-radius-control);
   background: var(--color-surface-secondary, #f1f5f9);
   color: var(--ui-accent, #0e7490);
 }
@@ -434,7 +434,7 @@ html.dark .tg-action-bar--danger {
   flex-shrink: 0;
   min-height: 38px;
   padding: 7px 14px;
-  border-radius: var(--cn-radius-sm, 8px);
+  border-radius: var(--ui-radius-control);
   font: inherit;
   font-size: 0.8125rem;
   font-weight: 600;
@@ -486,7 +486,7 @@ html.dark .telegram-account-allow-button:hover {
 .tg-source-list {
   display: grid;
   border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: var(--cn-radius, 12px);
+  border-radius: var(--ui-radius-card);
   background: var(--color-surface, #ffffff);
   overflow: hidden;
 }
@@ -558,7 +558,7 @@ html.dark .telegram-account-allow-button:hover {
   color: var(--color-text, #0f172a);
   background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border-strong, #cbd5e1);
-  border-radius: var(--cn-radius-sm, 8px);
+  border-radius: var(--ui-radius-control);
 }
 
 html.dark .telegram-account-select {

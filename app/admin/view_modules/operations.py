@@ -8,30 +8,22 @@ from app.admin import job_controls
 
 from ._shared import (
     ActionType,
-    AgentScenario,
     AgentTask,
     Any,
     BaseAdmin,
     BotAction,
     BotActionStatus,
-    FilteredSelectMultipleField,
     HTTPException,
     Job,
-    JobType,
     RedirectResponse,
     Request,
     Select,
     SelectField,
-    Source,
-    Tenant,
     action,
     cron_to_human,
-    datetime,
     expose,
     logger,
     logging,
-    timedelta,
-    timezone,
     validators,
 )
 
@@ -164,12 +156,21 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
     category = "Задачи и операции"
     category_icon = "fa fa-cogs"
 
-    # Legacy AgentTask CRUD bypasses canonical task plans, preview, permissions
-    # and confirmed deletion. Keep read-only list/details and explicit run_now
-    # until T12 cutover; block generic create/edit/delete routes and callers.
+    # Historical schedules are read-only. Old run-now links only redirect
+    # or explain the refusal to an authenticated operator.
     can_create = False
     can_edit = False
     can_delete = False
+
+    def get_form_columns(self) -> list[str]:
+        # SQLAdmin treats an empty form_columns setting as all model fields.
+        return []
+
+    async def scaffold_form(self, rules: list[str] | None = None):
+        raise HTTPException(status_code=403, detail="admin_legacy_task_write_disabled")
+
+    async def on_model_change(self, data: dict, model: Any, is_created: bool, request=None) -> None:
+        raise HTTPException(status_code=403, detail="admin_legacy_task_write_disabled")
 
     async def insert_model(self, request: Request, data: dict) -> Any:
         raise HTTPException(status_code=403, detail="admin_legacy_task_write_disabled")
@@ -180,7 +181,7 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
     async def delete_model(self, request: Request, pk: Any) -> None:
         raise HTTPException(status_code=403, detail="admin_legacy_task_write_disabled")
 
-    # Запуск задачи ставит job в очередь — это изменение, а не просмотр.
+    # Retain the original permission requirement even for a stale form.
     action_permissions = {"run-now": ActionType.UPDATE}
 
     inline_columns = ["id", "name", "job_type", "is_active", "next_run_at", "last_status"]
@@ -223,99 +224,6 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         **BaseAdmin.column_labels,
     )
 
-    form_columns = [
-        "tenant",
-        "name",
-        "job_type",
-        "cron_expr",
-        "sources",
-        "agent_scenario",
-        "payload",
-        "is_active",
-        # Trigger/action configuration lives here, not on the scenario: it
-        # describes what this run does with its own analyses.
-        "trigger_type",
-        "trigger_config",
-        "action_type",
-        "rate_limit_per_hour",
-        "cooldown_seconds",
-        "dry_run",
-    ]
-
-    form_overrides = {
-        "sources": FilteredSelectMultipleField,
-        "is_active": SelectField,
-        "job_type": SelectField,
-        **BaseAdmin.form_overrides,
-    }
-
-    form_widget_args = {
-        "name": {"placeholder": "Например: my-collection"},
-        "cron_expr": {"placeholder": "0 * * * *"},
-        "payload": {"rows": 8, "placeholder": '{"period": "day", "collection": {"content_types": ["posts"]}}'},
-        "trigger_config": {
-            "rows": 5,
-            "placeholder": '{\n  "keywords": ["жалоба", "проблема"],\n  "mode": "any"\n}',
-        },
-    }
-
-    form_args = {
-        "tenant": {
-            "label": "Рабочее пространство",
-            "description": "Владелец задачи: выберите Ваше рабочее пространство из списка",
-        },
-        "name": {
-            "label": "Название",
-            "description": "Уникальное системное имя задачи, например daily-digest или my-collection",
-        },
-        "job_type": {
-            "label": "Тип задачи",
-            "description": "Вид операции: сбор данных, отправка дайджеста, анализ или рефлексия",
-            "choices": JobType.choices(),
-            "coerce": str,
-        },
-        "cron_expr": {
-            "label": "Cron-выражение",
-            "description": "Расписание из 5 полей: минута час день месяц день-недели (например, '0 * * * *')",
-        },
-        "sources": {
-            "label": "Источники",
-            "description": "Источники, над которыми работает задача. Пусто — все активные источники",
-        },
-        "agent_scenario": {
-            "label": "Сценарий бота",
-            "description": "Сценарий анализа и реакции; пусто — используется сценарий по умолчанию",
-        },
-        "payload": {
-            "label": "Параметры",
-            "description": (
-                'JSON задачи, например {"period": "day"}. VK: task_plan.vk_access = '
-                '{"mode":"api"} либо {"mode":"user","credential_id":ID}. '
-                "Режим, аккаунт, scopes, срок и матрица методов: "
-                "/admin/agent-task/vk-connections?tenant_id=ID (только свои подключения). "
-                "Сбор (job_type=analyze): collection — "
-                "content_types (posts|comments), engagement_types (likes|reposts), limit, queries, "
-                "city {name, mode}, discovery {people, communities, queries}, comments "
-                "{max_per_post, total}, candidates {limit, confirm}, date_window {start, end}. "
-                "Выборка (docs/connectors/COLLECTION.md#task-selection-contract): tracked_users — авторы из источников задачи, "
-                "чьи записи анализируются (пусто — записи самих источников); keywords_list + "
-                "keywords_match (any|all) — фразы, которые должны быть в записи. Что и где собирать, "
-                "задаёт задача; сценарий отвечает за методику анализа"
-            ),
-        },
-        "dry_run": {
-            "label": "Тестовый прогон (dry-run)",
-            "description": "Задача отрабатывает без записи собранных данных и без вызова модели",
-        },
-        "is_active": {
-            "label": "Активна",
-            "choices": [(True, "Да"), (False, "Нет")],
-            "coerce": lambda x: x == "True" if isinstance(x, str) else bool(x),
-            "description": "Выключенная задача не запускается планировщиком",
-        },
-        **BaseAdmin.form_args,
-    }
-
     column_formatters = {
         # next_run_at / last_run_at inherit the shared DD.MM.YYYY HH:MM formatter
         "last_status": lambda m, a: m.last_status or "—",
@@ -326,197 +234,6 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         **BaseAdmin.column_formatters,
     }
 
-    async def on_model_change(self, data: dict, model: Any, is_created: bool, request=None) -> None:
-        """Schedule a task saved through the admin form.
-
-        The admin form omits `next_run_at`, so a task created/edited here would
-        otherwise never become due. Compute it from the cron expression so
-        admin-created tasks actually fire (a @once task is scheduled ~1 min out).
-        """
-        from app.services.collection.intent import CollectionIntentError, collection_error_message
-        from app.services.task_creation import project_task_plan_create, resolve_task_plan_create
-        from app.services.task_plans import apply_task_plan, parse_task_plan, validate_vk_access_retained
-
-        job_type = data.get("job_type") or getattr(model, "job_type", "") or ""
-        try:
-            payload = self._prepare_collection_payload(data, model, job_type)
-            if "task_plan" in payload:
-                plan_raw = payload["task_plan"]
-                if is_created:
-                    creation = resolve_task_plan_create(plan_raw)
-                    self._validate_task_plan_fields(data, model, creation.plan)
-                    payload = project_task_plan_create(payload, creation, job_type=job_type).payload
-                else:
-                    plan = parse_task_plan(plan_raw)
-                    self._validate_task_plan_fields(data, model, plan)
-                    payload = apply_task_plan(payload, plan_raw, job_type=job_type)
-            validate_vk_access_retained(getattr(model, "payload", None), payload, job_type=job_type)
-            data["payload"] = payload
-        except CollectionIntentError as exc:
-            raise ValueError(collection_error_message(str(exc))) from None
-        except ValueError as exc:
-            raise ValueError(str(exc)) from None
-        active = self._hold_new_task_plan_for_owner_activation(data, model, is_created, request)
-        tenant_id = self._task_tenant_id(data, model)
-        await self._validate_active_task_sources(data, active, job_type, tenant_id)
-        await self._warn_about_missing_scenario_targets(data, model, request)
-        await self._schedule_next_task_run(data, model, tenant_id)
-        await super().on_model_change(data, model, is_created, request)
-
-    @staticmethod
-    def _prepare_collection_payload(data: dict, model: Any, job_type: str) -> dict:
-        """Validate the form's JSON object and canonicalize collection fields."""
-        from collections.abc import Mapping
-
-        from app.services.collection.intent import apply_collection
-
-        raw_payload = data["payload"] if "payload" in data else getattr(model, "payload", None)
-        if raw_payload is None:
-            raw_payload = {}
-        if not isinstance(raw_payload, Mapping):
-            raise ValueError('Параметры задачи: нужен JSON-объект, например {"period": "day"}')
-        return apply_collection(dict(raw_payload), raw_payload.get("collection"), job_type=job_type)
-
-    @staticmethod
-    def _validate_task_plan_fields(data: dict, model: Any, plan: Any) -> None:
-        """Keep form schedule, selected sources and scenario consistent with the plan."""
-        from app.services.task_plans import TaskPlanError
-
-        planned_cron = "@once" if plan.trigger.type == "once" else plan.trigger.cron
-        cron_value = data.get("cron_expr") or getattr(model, "cron_expr", None)
-        if cron_value != planned_cron:
-            raise TaskPlanError("cron_expr must match task_plan.trigger")
-        raw_sources = data.get("sources")
-        if plan.source_scope == "selected" and raw_sources is not None:
-            linked_ids = sorted(getattr(source, "id", source) for source in raw_sources)
-            if linked_ids != sorted(plan.source_ids):
-                raise TaskPlanError("Admin source selection must match task_plan.source_scope")
-        raw_scenario = data.get("agent_scenario")
-        selected_scenario = getattr(raw_scenario, "id", raw_scenario)
-        if selected_scenario is not None and selected_scenario != plan.scenario_id:
-            raise TaskPlanError("Admin scenario must match task_plan.scenario_id")
-        if plan.source_scope != "selected":
-            data["sources"] = []
-
-    @staticmethod
-    def _hold_new_task_plan_for_owner_activation(data: dict, model: Any, is_created: bool, request: Any) -> bool:
-        """Keep a newly-authored paid plan inactive until its workspace owner activates it."""
-        from collections.abc import Mapping
-
-        active = data.get("is_active", getattr(model, "is_active", False))
-        if is_created and isinstance(data.get("payload"), Mapping) and "task_plan" in data["payload"]:
-            active = False
-            data["is_active"] = False
-            if request is not None and getattr(request, "session", None) is not None:
-                request.session["admin_message"] = {
-                    "type": "warning",
-                    "message": "Новая задача сохранена неактивной: владелец пространства должен настроить оплату и активировать её.",
-                }
-        return active
-
-    @staticmethod
-    def _task_tenant_id(data: dict, model: Any) -> int | None:
-        """Normalize the form's tenant value before comparing it to source IDs."""
-        tenant_val = data.get("tenant") or getattr(model, "tenant_id", None)
-        tenant_id = tenant_val.id if hasattr(tenant_val, "id") else tenant_val
-        if tenant_id is not None:
-            try:
-                tenant_id = int(tenant_id)
-            except (TypeError, ValueError):
-                tenant_id = None
-        return tenant_id
-
-    @staticmethod
-    async def _validate_active_task_sources(data: dict, active: bool, job_type: str, tenant_id: int | None) -> None:
-        # Guard: an active source-based task (collect/analyze) needs at least one
-        # active source to operate on. Empty links fall back to "all active
-        # sources", so the check is on the workspace, mirroring the web rule.
-        from app.core.tenant_context import tenant_scope
-        from app.models import Source
-        from app.models.managers.agent_task_manager import AgentTaskManager
-
-        if active and AgentTaskManager.requires_sources(job_type):
-            submitted = data.get("sources") or []
-            submitted_ids = [int(v) if isinstance(v, (int, str)) else getattr(v, "id", None) for v in submitted]
-            submitted_ids = [i for i in submitted_ids if i is not None]
-            with tenant_scope(bypass=True):
-                if submitted_ids:
-                    has_active = (
-                        await Source.objects.filter(Source.id.in_(submitted_ids), tenant_id=tenant_id, is_active=True)
-                        .values(Source.id)
-                        .rows()
-                    )
-                else:
-                    has_active = (
-                        await Source.objects.filter(tenant_id=tenant_id, is_active=True).values(Source.id).rows()
-                    )
-            if not has_active:
-                raise ValueError(
-                    "Задача типа «сбор данных»/«анализ» не может быть активной без активного источника: "
-                    "выберите хотя бы один источник или снимите флаг «Активна»"
-                )
-
-    @staticmethod
-    async def _warn_about_missing_scenario_targets(data: dict, model: Any, request: Any) -> None:
-        # Guard: missing target params for the scenario's analysis types.
-        # Non-blocking warning: a task is still valid without them, but analysis
-        # will have nothing specific to look for.
-        from app.core.tenant_context import tenant_scope
-
-        scenario_id_val = data.get("agent_scenario") or getattr(model, "agent_scenario_id", None)
-        if scenario_id_val is not None:
-            scenario_pk = (
-                int(scenario_id_val)
-                if isinstance(scenario_id_val, (int, str))
-                else getattr(scenario_id_val, "id", None)
-            )
-            if scenario_pk and request is not None:
-                with tenant_scope(bypass=True):
-                    scenario = await AgentScenario.objects.filter(id=scenario_pk).first()
-                if scenario and scenario.analysis_types:
-                    from app.services.ai.param_registry import missing_target_params
-
-                    task_payload = data.get("payload") or {}
-                    missing = missing_target_params(scenario.analysis_types, task_payload)
-                    if missing:
-                        msg = (
-                            "⚠️ Для сценария «"
-                            + (scenario.name or str(scenario_pk))
-                            + "» укажите в параметрах задачи: "
-                            + ", ".join(missing)
-                        )
-                        # Starlette's Session is dict-like and has no `flash()`
-                        # (that is Flask) — the save used to die here with
-                        # AttributeError. The admin layout renders this key as a toast.
-                        session = getattr(request, "session", None)
-                        if session is not None:
-                            session["admin_message"] = {"type": "warning", "message": msg}
-
-    @staticmethod
-    async def _schedule_next_task_run(data: dict, model: Any, tenant_id: int | None) -> None:
-        cron_expr = (data.get("cron_expr") or getattr(model, "cron_expr", "") or "").strip()
-        if cron_expr and getattr(model, "next_run_at", None) is None:
-            if cron_expr == "@once":
-                data["next_run_at"] = datetime.now(timezone.utc) + timedelta(minutes=1)
-            else:
-                from app.core.tenant_context import tenant_scope
-                from app.models import Tenant
-                from app.tasks.cron import next_run_at as compute_next
-                from app.tasks.cron import resolve_tz
-
-                # The workspace's own zone, same rule as the web form and the
-                # runner; a task scheduled here in the global zone would move by
-                # the offset between the two on its first fire.
-                with tenant_scope(bypass=True):
-                    tenant = await Tenant.objects.get(id=tenant_id) if tenant_id else None
-                from app.services.task_plans import task_plan_timezone
-
-                task_plan = (data.get("payload") or {}).get("task_plan")
-                data["next_run_at"] = compute_next(
-                    cron_expr,
-                    task_plan_timezone(task_plan, resolve_tz(tenant)),
-                )
-
     def list_query(self, request: Request) -> Select:
         return AgentTask.objects.prefetch_related("sources", "agent_scenario").filter().to_select()
 
@@ -524,48 +241,14 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         pk = int(request.path_params["pk"])
         return AgentTask.objects.prefetch_related("sources", "agent_scenario").filter(id=pk).to_select()
 
-    @action(
-        name="run_now",
-        label="Выполнить сейчас",
-        add_in_list=True,
-        add_in_detail=True,
-    )
+    @action(name="run-now", add_in_list=False, add_in_detail=False, include_in_schema=False)
     async def run_now_action(self, request: Request):
-        """Render the confirmation step; only the CSRF-checked POST runs the task."""
-        from app.admin.actions import render_action_confirmation
-        from app.core.tenant_context import current_tenant_id, tenant_scope
-
-        pks = request.query_params.get("pks", "")
-        if not pks:
-            return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
-        task_id = int(pks.split(",")[0])
-
-        admin_user = self.get_admin_user(request)
-        if admin_user is None or not getattr(admin_user, "is_active", False):
-            raise HTTPException(status_code=403, detail="Доступ запрещён: оператор не аутентифицирован")
-
-        # The same scoped read the executor performs, so the page names the task
-        # only when the actor may actually see it.
-        with tenant_scope(current_tenant_id(), bypass=bool(getattr(admin_user, "is_superuser", False))):
-            task = await AgentTask.objects.get(id=task_id)
-        if task is None:
-            return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
-
-        return await render_action_confirmation(
-            self,
-            request,
-            title="Выполнить задачу сейчас",
-            message=(
-                f"Задача «{task.name}» будет поставлена в очередь немедленно. "
-                "Действие изменяет состояние и может списать токены провайдера."
-            ),
-            submit_label="Выполнить сейчас",
-            cancel_url=request.url_for("admin:list", identity=self.identity),
-        )
+        """Old bookmarks never offer a confirmation for an obsolete command."""
+        return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
 
     @expose("/action/run-now", methods=["POST"])
     async def run_now_submit(self, request: Request):
-        """Execute the confirmed run; the only state-changing entry point."""
+        """Verify stale forms, but never consume them as a new launch intent."""
         from app.admin.actions import verified_action_form
 
         form = await verified_action_form(request)
@@ -575,16 +258,9 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         return await self._run_task_now(request, int(pks.split(",")[0]))
 
     async def _run_task_now(self, request: Request, task_id: int):
-        """Run the selected task's job immediately; completes a @once task."""
+        """Limit any guidance to a schedule the authenticated actor can see."""
         from app.core.tenant_context import current_tenant_id, tenant_scope
-        from app.jobs.dispatcher import run_task_directly
 
-        # The manual Job admission boundary (`_admit_task_run`) credits the
-        # actor from the ambient permission_scope user into the Job row
-        # (`initiated_by_user_id`). That identity comes only from the session
-        # the admin authorization backend put on `request.state.admin_user` —
-        # never from query/path/body or the task payload. Fail closed when the
-        # trusted operator is absent or inactive.
         admin_user = self.get_admin_user(request)
         if admin_user is None or not getattr(admin_user, "is_active", False):
             raise HTTPException(status_code=403, detail="Доступ запрещён: оператор не аутентифицирован")
@@ -595,17 +271,10 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         with tenant_scope(current_tenant_id(), bypass=bool(getattr(admin_user, "is_superuser", False))):
             task = await AgentTask.objects.get(id=task_id)
         if task:
-            from app.core.permissions import permission_scope
-
-            with permission_scope(admin_user):
-                outcome = await run_task_directly(task)
-            if outcome and outcome.get("status") == "failed":
-                request.session["admin_message"] = {
-                    "type": "error",
-                    "message": f"Задача «{task.name}» не выполнена: {outcome.get('error') or '?'}",
-                }
-            else:
-                request.session["admin_message"] = {"type": "success", "message": f"Задача «{task.name}» выполнена"}
+            request.session["admin_message"] = {
+                "type": "error",
+                "message": "Запуск по старому расписанию отключён. Откройте «Операции с задачами» и проверьте версию плана.",
+            }
         return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
 
 

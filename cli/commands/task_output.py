@@ -31,7 +31,7 @@ _SECRET_VALUE = re.compile(
 _ERRORS = {
     1: ("command_failed", "Command failed; diagnostic details are omitted."),
     2: ("invalid_usage", "Invalid command usage."),
-    3: ("target_unresolved", "The requested workspace or task could not be resolved."),
+    3: ("target_unresolved", "Target unresolved or legacy write retired. Use worktasks as a workspace member."),
     4: ("operator_required", "An authenticated active platform admin context is required."),
 }
 

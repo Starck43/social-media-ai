@@ -177,10 +177,19 @@ async def communications_page(
             logger.warning("Failed to load communications page data", exc_info=True)
             inbox_load_error = True
 
+    service_ctx: dict[str, Any] = {}
+    if (tab == "inbox" and not inbox_threads and not inbox_filter_active and not inbox_load_error) or (
+        tab == "outbox" and not evidence_rows
+    ):
+        from app.web.section_services import section_service_context
+
+        service_ctx = await section_service_context(request, "communications")
+
     return render(
         request,
         "web/communications.html",
         section="communications",
+        **service_ctx,
         evidence_rows=evidence_rows,
         boundary=boundary,
         active_tab=tab,

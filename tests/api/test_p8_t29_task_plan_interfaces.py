@@ -10,10 +10,11 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.v1.endpoints.tasks import get_task_result, preview_task_plan, run_task_plan
+from app.api.v1.endpoints.tasks import get_task_result, preview_task_plan
 from app.jobs.source_activity import SourceJobBusy
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.schemas.task import TaskPlanPreviewRequest, TaskPlanRunRequest
+from tests.shared.legacy_api_writers import run_task_plan
 
 __source_only__ = True
 
@@ -110,9 +111,9 @@ async def test_one_off_plan_forwards_request_id_and_returns_launch_receipt(monke
             "task_url": "/tasks/17",
         }
 
-    fake_module = types.ModuleType("app.services.task_launch")
+    fake_module = types.ModuleType("tests.shared.legacy_task_launch")
     fake_module.launch_social_task = launch
-    monkeypatch.setitem(sys.modules, "app.services.task_launch", fake_module)
+    monkeypatch.setitem(sys.modules, "tests.shared.legacy_task_launch", fake_module)
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     response = await run_task_plan(
@@ -135,7 +136,7 @@ async def test_one_off_plan_forwards_request_id_and_returns_launch_receipt(monke
     ],
 )
 async def test_one_off_plan_maps_launch_rejections_to_http(failure, status_code, monkeypatch) -> None:
-    from app.services.task_launch import TaskLaunchError
+    from app.services.task_contracts import TaskLaunchError
 
     if failure == "request_invalid":
         failure = TaskLaunchError("request_invalid")
@@ -143,9 +144,9 @@ async def test_one_off_plan_maps_launch_rejections_to_http(failure, status_code,
     async def launch(*_args, **_kwargs):
         raise failure
 
-    fake_module = types.ModuleType("app.services.task_launch")
+    fake_module = types.ModuleType("tests.shared.legacy_task_launch")
     fake_module.launch_social_task = launch
-    monkeypatch.setitem(sys.modules, "app.services.task_launch", fake_module)
+    monkeypatch.setitem(sys.modules, "tests.shared.legacy_task_launch", fake_module)
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     with pytest.raises(HTTPException) as raised:
@@ -158,16 +159,16 @@ async def test_one_off_plan_maps_launch_rejections_to_http(failure, status_code,
 
 
 async def test_one_off_plan_maps_typed_error_to_fixed_safe_http_detail(monkeypatch) -> None:
-    from app.services.task_launch import TaskLaunchError
+    from app.services.task_contracts import TaskLaunchError
 
     marker = "provider secret must not escape"
 
     async def launch(*_args, **_kwargs):
         raise TaskLaunchError("source_busy", cause=RuntimeError(marker))
 
-    fake_module = types.ModuleType("app.services.task_launch")
+    fake_module = types.ModuleType("tests.shared.legacy_task_launch")
     fake_module.launch_social_task = launch
-    monkeypatch.setitem(sys.modules, "app.services.task_launch", fake_module)
+    monkeypatch.setitem(sys.modules, "tests.shared.legacy_task_launch", fake_module)
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     with pytest.raises(HTTPException) as raised:
@@ -187,9 +188,9 @@ async def test_one_off_plan_keeps_unknown_launch_failures_unconfirmed(monkeypatc
     async def launch(*_args, **_kwargs):
         raise RuntimeError(marker)
 
-    fake_module = types.ModuleType("app.services.task_launch")
+    fake_module = types.ModuleType("tests.shared.legacy_task_launch")
     fake_module.launch_social_task = launch
-    monkeypatch.setitem(sys.modules, "app.services.task_launch", fake_module)
+    monkeypatch.setitem(sys.modules, "tests.shared.legacy_task_launch", fake_module)
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     with pytest.raises(HTTPException) as raised:
@@ -209,9 +210,9 @@ async def test_one_off_plan_does_not_echo_unclassified_value_errors(monkeypatch)
     async def launch(*_args, **_kwargs):
         raise ValueError(marker)
 
-    fake_module = types.ModuleType("app.services.task_launch")
+    fake_module = types.ModuleType("tests.shared.legacy_task_launch")
     fake_module.launch_social_task = launch
-    monkeypatch.setitem(sys.modules, "app.services.task_launch", fake_module)
+    monkeypatch.setitem(sys.modules, "tests.shared.legacy_task_launch", fake_module)
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     with pytest.raises(HTTPException) as raised:
@@ -233,9 +234,9 @@ async def test_one_off_plan_maps_task_plan_error_using_its_bounded_code(monkeypa
     async def launch(*_args, **_kwargs):
         raise TaskPlanError(marker)
 
-    fake_module = types.ModuleType("app.services.task_launch")
+    fake_module = types.ModuleType("tests.shared.legacy_task_launch")
     fake_module.launch_social_task = launch
-    monkeypatch.setitem(sys.modules, "app.services.task_launch", fake_module)
+    monkeypatch.setitem(sys.modules, "tests.shared.legacy_task_launch", fake_module)
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 
     with pytest.raises(HTTPException) as raised:

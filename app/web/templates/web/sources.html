@@ -1,10 +1,8 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon, brand_icon %}
+{% from "web/_macros.html" import empty_state_card %}
 {% set has_source_launcher = true %}
 {% set panel_title = "Сервисы источников" %}
-{# A Telegram bot source still belongs to Telegram even without a personal credential. #}
-{% set active_services = sources|default([])|selectattr('is_active')|map(attribute='platform.platform_type.db_value')|unique|list %}
-{% set used_services = connectors|default([])|rejectattr('platform', 'in', ('bitrix24', 'local_gateway'))|selectattr('platform', 'in', active_services)|list %}
 {% set hide_context_panel_trigger = true %}
 {% set hide_panel_handoff = true %}
 {% block title %}Источники{% endblock %}
@@ -66,7 +64,17 @@
             {% include "web/_sources_table.html" %}
         </section>
         {% else %}
-        <p class="ui-muted text-sm">Источники создаются мастером настройки задачи.</p>
+        {{ empty_state_card(
+            "Источников пока нет",
+            hint="Источники создаются мастером настройки задачи. Подключите нужный сервис или создайте первую задачу.",
+            cta_label="Создать задачу" if (perms and perms.can('plannertask', 'create')) else "",
+            cta_href="/web/tasks/new",
+            cta_attrs={"data-unified-task-editor": "", "data-unified-task-title": "Новая задача"},
+            secondary_label="Подключить сервис",
+            secondary_attrs={"data-dialog-open": "context-panel"},
+            art="sources",
+            attrs={"data-sources-empty-card": ""},
+        ) }}
         {% endif %}
         {% if resources|default([]) %}
         <section data-source-section>

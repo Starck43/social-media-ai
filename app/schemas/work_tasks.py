@@ -209,12 +209,14 @@ class PlanDraft(BusinessSchema):
 
 class PlanPublication(PlanDraft):
     expected_version: StrictInt = Field(gt=0)
+    launch_request_key: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PublishedPlan(BusinessSchema):
     task_id: StrictInt = Field(gt=0)
     revision: StrictInt = Field(gt=0)
     task_version: StrictInt = Field(gt=0)
+    run: RunReceipt | None = None
 
 
 class EditorDraft(BusinessSchema):
@@ -377,6 +379,33 @@ class TaskPlanOut(BusinessSchema):
     published_at: str | None = Field(default=None, max_length=64)
     plan: dict | None = None
     scenarios: list[dict] = Field(default_factory=list)
+
+
+class PlanHistory(BusinessSchema):
+    task_id: StrictInt = Field(gt=0)
+    revisions: list[dict] = Field(max_length=50)
+    drift: dict | None
+
+
+class PlanRollback(TaskVersion):
+    target_revision: StrictInt = Field(gt=0)
+
+
+class PlanRestored(BusinessSchema):
+    task_id: StrictInt = Field(gt=0)
+    task_version: StrictInt = Field(gt=0)
+    revision: StrictInt = Field(gt=0)
+    rolled_back_from: StrictInt = Field(gt=0)
+
+
+class ScenarioSync(BusinessSchema):
+    status: Literal["synced", "unchanged"]
+    task_id: StrictInt = Field(gt=0)
+    task_version: StrictInt = Field(gt=0)
+    revision: StrictInt = Field(gt=0)
+    scenario_id: StrictInt = Field(gt=0)
+    title: str | None = None
+    diff_tags: list[str]
 
 
 class TaskResultsDataOut(BusinessSchema):

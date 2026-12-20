@@ -34,6 +34,7 @@ Base = declarative_base()
 
 class Tenant(Base):
     __tablename__ = "fixture_tenants"
+    plan_holder_user_id = Column(Integer)
     id = Column(Integer, primary_key=True)
 
 
@@ -49,6 +50,7 @@ class Source(Base):
     tenant_id = Column(Integer)
     is_active = Column(Boolean, default=True)
     owner_task_id = Column(Integer)
+    lane_private = Column(Boolean, nullable=False, default=False)
     platform_id = Column(ForeignKey("fixture_platforms.id"))
     platform = relationship(Platform)
 
@@ -321,7 +323,7 @@ class Fixture:
                     raise fixture.create_error
                 return job
 
-        config = NS(settings=NS(JOB_MAX_ATTEMPTS=3, SCHEDULER_TIMEZONE="UTC"))
+        config = NS(settings=NS(JOB_MAX_ATTEMPTS=3, SCHEDULER_TIMEZONE="UTC", USER_SERVICE_PLANS_ENABLED=False))
 
         async def required_capabilities(_session, _payload, *, sources=None):
             tenant_id = TENANT.get()
@@ -419,7 +421,7 @@ class Fixture:
         self.source(3, tenant=8)
 
     def source(self, id, tenant=7, active=True):
-        source = Source(id=id, tenant_id=tenant, is_active=active)
+        source = Source(id=id, tenant_id=tenant, is_active=active, lane_private=False)
         self.sources[id] = source
         return source
 
@@ -665,7 +667,7 @@ async def test_web_queue_reports_existing_job_without_claiming_it():
     # at application boundaries are replaced; execute/claim is not invoked.
     import ast
 
-    tree = ast.parse((ROOT / "app/web/task_use_cases.py").read_text())
+    tree = ast.parse((ROOT / "tests/shared/legacy_web_launch.py").read_text())
     function = next(
         node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "queue_task_now"
     )
@@ -719,14 +721,21 @@ async def test_busy_api_run_returns_conflict_without_running_existing_job():
 
     from fastapi import HTTPException
 
-    tree = ast.parse((ROOT / "app/api/v1/endpoints/tasks.py").read_text())
+    tree = ast.parse((ROOT / "tests/shared/legacy_api_writers.py").read_text())
     function = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "run_task")
     function.decorator_list = []
     function.args.defaults = [ast.Constant(None) for _ in function.args.defaults]
     function.body = [node for node in function.body if not isinstance(node, ast.ImportFrom)]
+
+    # The source-only loader removes imports. Keep the earlier transferred
+    # exception distinct from SourceJobBusy so the real 409 branch runs.
+    class LegacyExecutionTransferred(Exception):
+        pass
+
     run = AsyncMock()
     scope = {
         "HTTPException": HTTPException,
+        "LegacyExecutionTransferred": LegacyExecutionTransferred,
         "SourceJobBusy": activity.SourceJobBusy,
         "AgentTask": NS(objects=NS(get=AsyncMock(return_value=NS(payload={})))),
         "enqueue_task_run": AsyncMock(side_effect=activity.SourceJobBusy(NS(id=9, status="running"))),

@@ -12,7 +12,8 @@ from app.core.tenant_context import tenant_scope
 from app.models import LegacyTaskId
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.planner.canonical_task import Task
-from tests.api.test_api_permissions import _auth_headers, _client, _drop, _platform_value, _register_owner
+from tests.api.test_api_permissions import _auth_headers, _drop, _platform_value, _register_owner
+from tests.shared.legacy_task_adapters import historical_api_client
 
 
 def _plan(*, scope: str, source_ids: list[int], trigger: dict, collection: dict | None = None) -> dict:
@@ -58,7 +59,7 @@ async def test_task_and_source_links_rollback_as_one_unit(monkeypatch, fail_afte
 
     monkeypatch.setattr(AgentTaskManager, "set_sources", fail_during_link_write)
 
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner = None
         tenant_id = None
         source_id = None
@@ -68,7 +69,7 @@ async def test_task_and_source_links_rollback_as_one_unit(monkeypatch, fail_afte
             source_id = await _create_source(client, headers)
             name = f"p11-t05-rollback-{secrets.token_hex(4)}"
             response = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": name,
                     "job_type": "collect",
@@ -94,7 +95,7 @@ async def test_task_and_source_links_rollback_as_one_unit(monkeypatch, fail_afte
 @pytest.mark.tenancy
 async def test_task_create_scopes_and_triggers_persist_through_uow() -> None:
     """Selected, all-source and discovery scopes preserve their link semantics."""
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner = None
         tenant_id = None
         source_id = None
@@ -123,7 +124,7 @@ async def test_task_create_scopes_and_triggers_persist_through_uow() -> None:
             for label, scope, plan_source_ids, trigger, expected_links in cases:
                 name = f"p11-t05-{label}-{secrets.token_hex(3)}"
                 response = await client.post(
-                    "/api/v1/tasks",
+                    "/api/v1/fixture-tasks",
                     json={
                         "name": name,
                         "job_type": "collect",
@@ -147,7 +148,7 @@ async def test_task_create_scopes_and_triggers_persist_through_uow() -> None:
             if owner is not None:
                 headers = await _auth_headers(client, owner.username)
                 for task_id in created_ids:
-                    await client.delete(f"/api/v1/tasks/{task_id}", headers=headers)
+                    await client.delete(f"/api/v1/fixture-tasks/{task_id}", headers=headers)
                 if source_id is not None:
                     await client.delete(f"/api/v1/sources/{source_id}", headers=headers)
             await _drop(owner, tenant_id)
@@ -172,9 +173,9 @@ async def test_duplicate_concurrent_creates_commit_one_task() -> None:
 
     from sqlalchemy.exc import IntegrityError
 
-    from app.services.task_creation import create_task_with_sources
+    from tests.shared.legacy_task_creation import create_task_with_sources
 
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner = None
         tenant_id = None
         source_id = None
@@ -205,7 +206,7 @@ async def test_duplicate_concurrent_creates_commit_one_task() -> None:
                     with tenant_scope(tenant_id):
                         matches = await AgentTaskManager().filter(name=name).all()
                     for task in matches:
-                        await client.delete(f"/api/v1/tasks/{task.id}", headers=headers)
+                        await client.delete(f"/api/v1/fixture-tasks/{task.id}", headers=headers)
                 if source_id is not None:
                     await client.delete(f"/api/v1/sources/{source_id}", headers=headers)
             await _drop(owner, tenant_id)
@@ -214,7 +215,7 @@ async def test_duplicate_concurrent_creates_commit_one_task() -> None:
 @pytest.mark.tenancy
 async def test_ordinary_api_create_writes_scoped_alias_and_rolls_back_mapping(monkeypatch) -> None:
     """The ordinary agent-create path owns its canonical write atomically."""
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner = None
         tenant_id = None
         source_id = None
@@ -223,7 +224,7 @@ async def test_ordinary_api_create_writes_scoped_alias_and_rolls_back_mapping(mo
             owner, tenant_id = await _register_owner(client, "P22T06Create")
             headers = await _auth_headers(client, owner.username)
             response = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": f"p22-t06-create-{secrets.token_hex(3)}",
                     "cron_expr": "@once",
@@ -272,7 +273,7 @@ async def test_ordinary_api_create_writes_scoped_alias_and_rolls_back_mapping(mo
             monkeypatch.setattr(AgentTaskManager, "set_sources", fail_after_task_write)
             rollback_name = f"p22-t06-rollback-{secrets.token_hex(3)}"
             response = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": rollback_name,
                     "cron_expr": "@once",
@@ -297,7 +298,7 @@ async def test_ordinary_api_create_writes_scoped_alias_and_rolls_back_mapping(mo
             if owner is not None:
                 headers = await _auth_headers(client, owner.username)
                 if created_id is not None:
-                    await client.delete(f"/api/v1/tasks/{created_id}", headers=headers)
+                    await client.delete(f"/api/v1/fixture-tasks/{created_id}", headers=headers)
                 if source_id is not None:
                     await client.delete(f"/api/v1/sources/{source_id}", headers=headers)
             await _drop(owner, tenant_id)
@@ -307,9 +308,9 @@ async def test_ordinary_api_create_writes_scoped_alias_and_rolls_back_mapping(mo
 async def test_foreign_workspace_source_rolls_back_task_and_same_name_is_tenant_scoped() -> None:
     """A foreign source cannot cross tenant scope; task names remain tenant local."""
     from app.core.permissions import permission_scope
-    from app.services.task_creation import create_task_with_sources
+    from tests.shared.legacy_task_creation import create_task_with_sources
 
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner_a = owner_b = None
         tenant_a = tenant_b = None
         source_b = None
@@ -349,11 +350,11 @@ async def test_foreign_workspace_source_rolls_back_task_and_same_name_is_tenant_
             if owner_a is not None:
                 headers_a = await _auth_headers(client, owner_a.username)
                 if task_a is not None:
-                    await client.delete(f"/api/v1/tasks/{task_a.id}", headers=headers_a)
+                    await client.delete(f"/api/v1/fixture-tasks/{task_a.id}", headers=headers_a)
             if owner_b is not None:
                 headers_b = await _auth_headers(client, owner_b.username)
                 if task_b is not None:
-                    await client.delete(f"/api/v1/tasks/{task_b.id}", headers=headers_b)
+                    await client.delete(f"/api/v1/fixture-tasks/{task_b.id}", headers=headers_b)
                 if source_b is not None:
                     await client.delete(f"/api/v1/sources/{source_b}", headers=headers_b)
             await _drop(owner_a, tenant_a)
@@ -368,11 +369,11 @@ async def test_legacy_oneoff_rolls_back_source_failure_and_keeps_inactive_task_o
 
     from sqlalchemy import select
 
-    from app.api.v1.endpoints.tasks import run_task_oneoff
     from app.core.database import async_session_maker
     from app.models import AgentTask
+    from tests.shared.legacy_api_writers import run_task_oneoff
 
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner = None
         tenant_id = None
         source_id = None
@@ -427,7 +428,7 @@ async def test_legacy_oneoff_rolls_back_source_failure_and_keeps_inactive_task_o
                 headers = await _auth_headers(client, owner.username)
                 current = await tenant_tasks() if tenant_id is not None else {}
                 for task_id in set(current) - baseline_ids:
-                    await client.delete(f"/api/v1/tasks/{task_id}", headers=headers)
+                    await client.delete(f"/api/v1/fixture-tasks/{task_id}", headers=headers)
                 if source_id is not None:
                     await client.delete(f"/api/v1/sources/{source_id}", headers=headers)
             await _drop(owner, tenant_id)
@@ -440,7 +441,7 @@ async def test_payer_consent_failure_keeps_committed_plan_inactive(monkeypatch) 
     from app.models import AgentTask
     from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner = None
         tenant_id = None
         task_id = None
@@ -453,7 +454,7 @@ async def test_payer_consent_failure_keeps_committed_plan_inactive(monkeypatch) 
             )
             name = f"p11-t05-payer-{secrets.token_hex(4)}"
             response = await client.post(
-                "/api/v1/tasks",
+                "/api/v1/fixture-tasks",
                 json={
                     "name": name,
                     "job_type": "collect",
@@ -476,7 +477,7 @@ async def test_payer_consent_failure_keeps_committed_plan_inactive(monkeypatch) 
         finally:
             if task_id is not None and owner is not None:
                 headers = await _auth_headers(client, owner.username)
-                await client.delete(f"/api/v1/tasks/{task_id}", headers=headers)
+                await client.delete(f"/api/v1/fixture-tasks/{task_id}", headers=headers)
             await _drop(owner, tenant_id)
 
 
@@ -484,7 +485,7 @@ async def test_persist_task_create_requires_caller_owned_transaction() -> None:
     """The explicit-session primitive refuses work without an active UoW."""
     from types import SimpleNamespace
 
-    from app.services.task_creation import persist_task_create
+    from tests.shared.legacy_task_creation import persist_task_create
 
     session = SimpleNamespace(in_transaction=lambda: False)
     with pytest.raises(RuntimeError, match="active transaction"):
@@ -494,9 +495,9 @@ async def test_persist_task_create_requires_caller_owned_transaction() -> None:
 async def test_legacy_cli_create_rolls_back_task_when_source_link_write_fails(monkeypatch) -> None:
     """The CLI legacy create path keeps task and source association in one transaction."""
     from app.models import AgentTask
-    from cli.main import _add_task
+    from tests.shared.legacy_cli_writers import _add_task
 
-    async with await _client() as client:
+    async with await historical_api_client() as client:
         owner = None
         tenant_id = None
         source_id = None

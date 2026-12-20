@@ -742,7 +742,14 @@ body[data-shell-section="chat"] .chat-window {
 
 /* The same selector component is used in pages and lazy invitation dialogs. */
 .shell-popover[data-popover-select] { min-width: 0; }
-.shell-popover[data-popover-select] [data-popover-trigger] { min-height: 44px; }
+.shell-popover[data-popover-select] [data-popover-trigger] { min-height: 44px; border-radius: var(--ui-radius-control, .5rem); }
+@media (min-width: 768px) {
+    .shell-popover[data-popover-select] [data-popover-trigger] {
+        min-height: 38px;
+        height: 38px;
+        padding-block: 0;
+    }
+}
 .shell-popover[data-popover-select] [data-popover-label] { min-width: 0; overflow-wrap: anywhere; }
 .shell-popover[data-popover-select] .shell-popover-panel { width: 100%; max-height: min(320px, 50dvh); }
 .shell-popover[data-popover-select] .shell-theme-check { flex-shrink: 0; }

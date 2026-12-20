@@ -533,3 +533,59 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
         playwright_sync.expect(launcher).to_be_focused()
         assert page.evaluate("document.body.style.overflow") == "auto"
         browser.close()
+
+
+def test_documents_knowledge_cases_empty_declutter_and_localized_availability() -> None:
+    sample_sources = [
+        SimpleNamespace(source_type="document_version", label="Версии документов", status="available", reason="Готово."),
+        SimpleNamespace(source_type="file_catalog", label="Файлы папок", status="disabled", reason="Отключено флагом."),
+        SimpleNamespace(source_type="private_file_results", label="Приватные результаты", status="unavailable", reason="Не активировано."),
+        SimpleNamespace(source_type="restricted", label="Закрытый источник", status="denied", reason="Нет прав."),
+    ]
+    for page_name in ("documents", "knowledge", "cases"):
+        extra = {"boundary": "cloud", "evidence_rows": [], "source_types": sample_sources}
+        if page_name == "knowledge":
+            extra["q"] = ""
+        html = _render_template(f"web/{page_name}.html", section=page_name, **extra)
+        dom = BeautifulSoup(html, "html.parser")
+        # Welcome card renders directly; secondary boundary filter & availability stay tucked inside closed disclosure
+        disclosure = dom.select_one("details[data-empty-secondary-options]")
+        assert disclosure is not None, f"{page_name} missing collapsed secondary options"
+        assert not disclosure.has_attr("open"), f"{page_name} secondary options should be closed by default when empty"
+        assert disclosure.select_one("[data-popover-select]") is not None
+        assert disclosure.select_one('label[for="evidence-boundary-trigger"]') is not None
+        assert html.index("data-evidence-empty") < html.index("data-empty-secondary-options")
+
+        if page_name in ("documents", "knowledge"):
+            assert "Сохранённые версии документов" not in html
+            sources_box = disclosure.select_one("[data-p22-t92-sources]")
+            assert sources_box is not None
+            assert "облачная" in sources_box.get_text()
+            assert "(граница: cloud)" not in html
+            # Machine status attributes preserved; visible labels localized to Russian
+            assert sources_box.select_one('[data-source-type="document_version"][data-source-status="available"]')
+            assert sources_box.select_one('[data-source-type="file_catalog"][data-source-status="disabled"]')
+            assert sources_box.select_one('[data-source-type="private_file_results"][data-source-status="unavailable"]')
+            assert sources_box.select_one('[data-source-type="restricted"][data-source-status="denied"]')
+            for ru_label in ("Доступно", "Отключено", "Недоступно", "Нет доступа"):
+                assert ru_label in sources_box.get_text()
+            for raw_en in (">available<", ">disabled<", ">unavailable<", ">denied<"):
+                assert raw_en not in str(sources_box)
+            # Availability items are borderless (no slate border utility classes)
+            items = sources_box.select(".ui-source-availability-item")
+            assert len(items) == 4
+            for item in items:
+                assert "border" not in (item.get("class") or [])
+
+
+def test_unified_radius_and_control_height_rules_in_css() -> None:
+    ui_css = (ROOT / "app/static/css/ui.css").read_text(encoding="utf-8")
+    shell_css = (ROOT / "app/static/css/shell.css").read_text(encoding="utf-8")
+    assert "--ui-radius-card: .75rem;" in ui_css
+    assert "--ui-radius-control: .5rem;" in ui_css
+    assert ".ui-control:not(textarea)" in ui_css
+    assert "height: 38px;" in ui_css
+    assert ".ui-inline-form-row" in ui_css
+    assert ".ui-source-availability-item" in ui_css
+    assert "border: 0;" in ui_css
+    assert "min-height: 38px;" in shell_css

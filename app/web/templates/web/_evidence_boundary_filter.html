@@ -1,0 +1,16 @@
+{% from "web/_macros.html" import popover_select %}
+<form method="get" class="{% if boundary_filter_embedded|default(false) %}space-y-3{% else %}ui-card space-y-3{% endif %}">
+    {% if q is defined %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+    <label for="evidence-boundary-trigger" class="block text-sm font-medium">Какие записи показать</label>
+    <div class="ui-inline-form-row">
+        <div class="min-w-0 w-full sm:w-80">
+            {{ popover_select('boundary', 'evidence-boundary', [
+                ('cloud', 'Облачные', ''),
+                ('company', 'Корпоративные и облачные', ''),
+                ('local_only', 'Все доступные, включая локальные', '')
+            ], current=boundary, allow_empty=false, label='Какие записи показать') }}
+        </div>
+        <button type="submit" class="ui-control">Показать</button>
+    </div>
+    <p class="text-xs ui-muted">{{ boundary_filter_hint|default('Доступные записи зависят от ваших прав. Выбор не меняет место обработки данных.') }}</p>
+</form>

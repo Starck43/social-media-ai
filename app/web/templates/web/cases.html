@@ -50,20 +50,10 @@
         "summary": "Авторизованные записи по закупкам (" ~ (evidence_rows | length) ~ "), связанные задачи и переходы к результатам."
     } | tojson }}</script>
 
-    <form method="get" class="ui-card space-y-3">
-        <label for="evidence-boundary-trigger" class="block text-sm font-medium">Какие записи показать</label>
-        <div class="flex flex-wrap items-end gap-3">
-            <div class="min-w-0 w-full sm:w-80">
-                {{ popover_select('boundary', 'evidence-boundary', [
-                    ('cloud', 'Облачные', ''),
-                    ('company', 'Корпоративные и облачные', ''),
-                    ('local_only', 'Все доступные, включая локальные', '')
-                ], current=boundary, allow_empty=false, label='Какие записи показать') }}
-            </div>
-            <button type="submit" class="ui-control">Показать</button>
-        </div>
-        <p class="text-xs ui-muted">Доступные записи зависят от ваших прав. Выбор фильтра не меняет место обработки данных.</p>
-    </form>
+    {% if evidence_rows %}
+    {% set boundary_filter_hint = "Доступные записи зависят от ваших прав. Выбор фильтра не меняет место обработки данных." %}
+    {% include "web/_evidence_boundary_filter.html" %}
+    {% endif %}
 
     <div class="space-y-4" data-evidence-catalog>
         {% for row in evidence_rows %}
@@ -233,6 +223,17 @@
                         </li>
                     </ol>
                 </section>
+                <details class="ui-disclosure mt-4" data-empty-secondary-options>
+                    <summary class="ui-disclosure-summary">
+                        <span>Параметры области записей</span>
+                        <svg class="ui-disclosure-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </summary>
+                    <div class="ui-disclosure-body">
+                        {% set boundary_filter_embedded = true %}
+                        {% set boundary_filter_hint = "Доступные записи зависят от ваших прав. Выбор фильтра не меняет место обработки данных." %}
+                        {% include "web/_evidence_boundary_filter.html" %}
+                    </div>
+                </details>
             </div>
             {{ services_sidebar(
                 section_services|default([]),

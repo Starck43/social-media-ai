@@ -37,6 +37,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
+- [P22-T131](docs/tasks/p22-t131.md) Reuse confirmed monitoring result action forms without changing behavior — **IN_PROGRESS** · Astra · [prior scope split](https://github.com/Starck43/social-media-ai/pull/723#issuecomment-7877450907) · `P2` · `C2`
+
 - [P22-T129](docs/tasks/p22-t129.md) Clarify digest destinations and surface source connectors — **IN_PROGRESS** · Astra · `feat/p22-t129-source-digest-ui` · `Sentinel_f19cac85aac081918b31bb19b890d824` · `P2` · `C3`
 
 

@@ -69,3 +69,16 @@ def test_web_facade_excludes_retired_launch_helpers():
     for name in ("run_task_now", "queue_task_now"):
         assert not hasattr(tasks, name)
         assert name not in tasks.__all__
+
+
+def test_retired_form_writes_and_activation_checks_are_absent():
+    for module in (task_forms, tasks):
+        for name in (
+            "_replace_task_sources",
+            "_activate_selected_sources",
+            "_can_activate",
+            "_unified_analysis_scenario_block",
+            "_duplicate_name",
+        ):
+            assert not hasattr(module, name)
+            assert name not in module.__all__

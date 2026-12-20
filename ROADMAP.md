@@ -39,7 +39,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 ### Priority P2
 
 - [P22-T133](docs/tasks/p22-t133.md) First-step view for a verified empty Today workspace — **IN_PROGRESS** · Astra · `Sentinel_8bec39eb0aa48191bc5d879681df4398` · `P2` · `C3`
-- [P22-T135](docs/tasks/p22-t135.md) Task scenario and contextual operations panel — **IN_PROGRESS** · Astra · `Sentinel_1dce4d55cca481918e2a69a7f5069277` · `P2` · `C4`
 - [P22-T136](docs/tasks/p22-t136.md) Shared style regressions after #737 — **IN_PROGRESS** · Astra · `Sentinel_35dceca0863481918eee259894ac4882` · `P2` · `C3`
 
 - [P22-T131](docs/tasks/p22-t131.md) Reuse confirmed monitoring result action forms without changing behavior — **IN_PROGRESS** · Astra · [prior scope split](https://github.com/Starck43/social-media-ai/pull/723#issuecomment-7877450907) · `P2` · `C2`

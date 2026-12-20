@@ -5,8 +5,6 @@ from __future__ import annotations
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
-from app.services.task_contracts import agent_task_url
-
 from .deps import perms_can
 
 router = APIRouter(prefix="/workspace")
@@ -126,7 +124,6 @@ def build_context_cards(scoped_context: dict | None) -> list[dict]:
         "analytics": f"/web/analytics/{ctx_id}",
         "followup": followup_evidence_url(boundary, ctx_id),
         "knowledge": "/knowledge",
-        "task": scoped_context.get("href") or agent_task_url(scoped_context.get("id")),
     }
     auth_url = route_map.get(kind, "/knowledge")
     card_type = "draft" if kind in {"document", "communication"} else "result"

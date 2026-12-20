@@ -228,3 +228,45 @@ async def test_agent_status_has_no_global_schedule_fallback(drill, workspace, vk
     for bypass in (True, False):
         with tenant_scope(bypass=bypass), pytest.raises(TenantContextError):
             await system_status()
+
+
+async def test_today_uses_one_visible_trigger_across_restoration(drill, workspace, vk_sources):
+    from app.services.workspace.today import TodayProjection, TodayRepository
+
+    with workspace.scope():
+        trigger = await task_trigger_service.configure(**await _scheduled(vk_sources[0]))
+
+    perms = SimpleNamespace(can=lambda model, action: model in {"plannertask", "agenttask"}, can_open_chat=True)
+    repo = TodayRepository()
+    repo.today_calendar_events = None  # No provider I/O.
+
+    async def plan(index=0):
+        with workspace.scope(index):
+            today = TodayProjection(
+                workspace_id=workspace.tenants[index].id,
+                user_id=workspace.user.id,
+                perms=perms,
+                now=trigger.next_due_at,
+                tz="UTC",
+                repository=repo,
+            )
+            section = await today.build_today_plan_section()
+            assert not section.reason
+            return section
+
+    before = await plan()
+    (item,) = before.items
+    assert item["item_key"] == f"plan:task:{workspace.tenants[0].id}:{trigger.task_id}"
+    assert item["title"] == "Synthetic schedule"
+    assert item["time_label"] == trigger.next_due_at.strftime("%H:%M")
+    assert item["chat_url"] == f"/web/chat?conversation=task:{trigger.task_id}"
+    assert len(before.meta["agenda"]["today"]) == 1
+    async with without_schedules(seal=True):
+        assert (await plan()).items == before.items
+        assert not (await plan(1)).items
+    assert (await plan()).items == before.items
+    with workspace.scope():
+        await task_service.pause(trigger.task_id, trigger.task_version, "Today check")
+    paused = await plan()
+    assert not paused.items
+    assert [row["id"] for row in paused.meta["agenda"]["snoozed"]] == [trigger.task_id]

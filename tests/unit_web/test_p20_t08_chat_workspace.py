@@ -576,8 +576,8 @@ async def test_inline_cards_refresh_from_owning_services_and_strip_credentials()
 
 
 @pytest.mark.asyncio
-async def test_resolve_context_supports_contact_and_task_with_permission_checks(monkeypatch):
-    """Verify resolve_context in app/services/knowledge/workspace.py supports contact and task safely."""
+async def test_contact_permission_checks_and_retired_task_context(monkeypatch):
+    """A historical task selector is never reinterpreted as a current task."""
     from app.services.knowledge import workspace as kw_ws
 
     monkeypatch.setattr(kw_ws, "current_tenant_id", lambda: 15)
@@ -591,7 +591,7 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
 
     with pytest.raises(HTTPException) as exc_task:
         await kw_ws.resolve_context("task", "20", "cloud")
-    assert exc_task.value.status_code == 404
+    assert exc_task.value.status_code == 410
 
     # 2) Allowed when permission is granted
     monkeypatch.setattr(kw_ws, "has_permission", lambda user, perm, act: True)
@@ -619,25 +619,9 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
     assert resolved_contact["href"] == "/contacts/10"
     assert "СЕКРЕТНАЯ ЗАМЕТКА" not in json.dumps(resolved_contact, ensure_ascii=False)
 
-    import app.services.task_results as task_results_mod
-
-    async def fake_task_cfg(tid):
-        if tid != 20:
-            return None
-        return {
-            "id": 20,
-            "name": "Анализ рынка",
-            "job_type": "analyze",
-            "plan_status": "available",
-            "plan": {"goal": "Собрать тренды за неделю"},
-        }
-
-    monkeypatch.setattr(task_results_mod, "task_configuration", fake_task_cfg)
-    resolved_task = await kw_ws.resolve_context("task", "20", "cloud")
-    assert resolved_task["type"] == "task"
-    assert resolved_task["title"] == "Анализ рынка"
-    assert resolved_task["href"] == "/web/tasks/legacy/agent/20"
-    assert resolved_task["excerpt"] == "Собрать тренды за неделю"
+    with pytest.raises(HTTPException) as exc_task:
+        await kw_ws.resolve_context("task", "20", "cloud")
+    assert exc_task.value.status_code == 410
 
 
 def test_360px_layout_and_keyboard_escape_contracts_in_assets():

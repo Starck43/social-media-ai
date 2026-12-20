@@ -125,12 +125,6 @@ class FakeTodayRepository:
             return await val(workspace_id, limit)
         return val
 
-    async def upcoming_agent_tasks(self, workspace_id: int, show_sources: bool = False, limit: int = 3):
-        val = self.data.get("upcoming_agent_tasks", [])
-        if callable(val):
-            return await val(workspace_id, show_sources, limit)
-        return val
-
     async def unread_threads(self, workspace_id: int, limit: int = PROVIDER_LIMIT):
         val = self.data.get("unread_threads", [])
         if callable(val):
@@ -743,7 +737,7 @@ async def test_today_is_always_the_entry_page():
 
 @pytest.mark.asyncio
 async def test_brief_followups_upcoming_tasks_workspace_conns_and_digest_attention():
-    """Cover brief item rendering, followups, upcoming agent tasks, workspace connections, and digest deliveries."""
+    """Cover brief item rendering, followups, scheduled tasks, workspace connections, and digest deliveries."""
     now = datetime(2026, 11, 7, 12, 0, tzinfo=timezone.utc)
     repo = FakeTodayRepository(
         brief={
@@ -766,15 +760,17 @@ async def test_brief_followups_upcoming_tasks_workspace_conns_and_digest_attenti
                 created_at=now,
             ),
         ],
-        upcoming_agent_tasks=[
-            {"id": 61, "tenant_id": 7, "name": "Ежедневный сбор ВК", "is_due": True, "next_run_at": now},
-            {
-                "id": 62,
-                "tenant_id": 7,
-                "name": "Дайджест Telegram",
-                "is_due": False,
-                "next_run_at": now + timedelta(hours=2),
-            },
+        planner_tasks=[
+            NS(
+                id=61,
+                tenant_id=7,
+                owner_user_id=10,
+                title="Ежедневный сбор ВК",
+                canonical_task=True,
+                trigger_exists=True,
+                trigger_enabled=True,
+                trigger_next=now,
+            ),
         ],
         workspace_connections=[
             NS(
@@ -810,7 +806,11 @@ async def test_brief_followups_upcoming_tasks_workspace_conns_and_digest_attenti
     plan_kinds = [i["kind"] for i in snap["by_key"]["today_plan"]["items"]]
     followup = next(item for item in snap["by_key"]["today_plan"]["items"] if item["kind"] == "followup")
     assert followup["href"] == "/knowledge/followups?boundary=cloud#evidence-followup-51"
-    assert "agent_task" in plan_kinds
+    assert "agent_task" not in plan_kinds
+    task, = [item for item in snap["by_key"]["today_plan"]["items"] if item["kind"] == "planner_task"]
+    assert task["item_key"] == "plan:task:7:61"
+    assert task["chat_url"] == "/web/chat?conversation=task:61"
+    assert task["href"] == "/web/tasks/61"
 
     att_items = snap["by_key"]["attention"]["items"]
     att_kinds = [i["kind"] for i in att_items]
@@ -846,7 +846,6 @@ async def test_partial_provider_errors_keep_surviving_items_in_same_section():
                 created_at=now,
             ),
         ],
-        upcoming_agent_tasks=fail_Async,
         personal_connections=fail_Async,
         workspace_connections=fail_Async,
         digest_runs=fail_Async,

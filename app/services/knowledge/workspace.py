@@ -9,7 +9,6 @@ from app.core.tenant_context import current_tenant_id
 from app.models import DocumentRevision, KnowledgeDocument, KnowledgeSnippet, UnifiedMessage
 from app.models.managers.knowledge_manager import BOUNDARIES
 from app.services.knowledge.documents import STATUS_LABELS
-from app.services.task_contracts import agent_task_url
 from app.types import ActionType
 
 CONTEXT_TYPES = {
@@ -19,7 +18,6 @@ CONTEXT_TYPES = {
     "followup",
     "case",
     "contact",
-    "task",
     "scenario",
     "analytics",
 }
@@ -297,60 +295,6 @@ async def _resolve_scenario_context(object_id: int, boundary: str) -> dict | Non
     }
 
 
-async def _resolve_task_context(object_id: int, boundary: str) -> dict | None:
-    """Resolve an AgentTask for chat handoff (`context_type='task'`, P20-T08)."""
-    tenant_id = current_tenant_id()
-    if tenant_id is None:
-        return None
-    user = get_current_user()
-    if not has_permission(user, "agenttask", ActionType.VIEW):
-        return None
-    try:
-        from app.services.task_results import task_configuration
-
-        definition = await task_configuration(object_id)
-    except PermissionError:
-        return None
-    if definition is None or definition.get("job_type") not in {"collect", "analyze"}:
-        return None
-
-    task_boundary = definition.get("data_boundary") or boundary
-    if task_boundary not in BOUNDARIES.get(boundary, ()):
-        return None
-
-    task_id = int(definition["id"])
-    title = (definition.get("name") or f"Задача #{task_id}")[:160]
-    plan_status = definition.get("plan_status") or "unavailable"
-    plan = definition.get("plan") if plan_status == "available" and isinstance(definition.get("plan"), dict) else None
-    goal = (plan.get("goal") if plan else None) or title
-    excerpt = str(goal)[:400]
-    source_ref = f"task:{task_id}"
-    citation_anchor = f"task:{task_id}"
-    return {
-        "id": task_id,
-        "context_type": "task",
-        "title": title,
-        "source_ref": source_ref,
-        "href": agent_task_url(task_id),
-        "citation_anchor": citation_anchor,
-        "data_boundary": task_boundary,
-        "acl_scope": "agenttask.view",
-        "revision_hash": f"plan:{plan_status}",
-        "excerpt": excerpt,
-        "snippet": excerpt,
-        "extraction_limit_note": "" if plan_status == "available" else f"Статус плана: {plan_status}",
-        "context_id": str(task_id),
-        "chat_url": "/chat?"
-        + urlencode(
-            {
-                "context_type": "task",
-                "context_id": str(task_id),
-                "boundary": task_boundary,
-            }
-        ),
-    }
-
-
 async def snippet_rows(context_type="knowledge", boundary="cloud", query=""):
     rows = await KnowledgeSnippet.objects.visible(boundary, context_type=context_type).order_by(
         KnowledgeSnippet.id.desc()
@@ -391,6 +335,9 @@ async def document_rows(boundary="cloud"):
 
 async def resolve_context(context_type, context_id, boundary):
     """URL/form data are selectors only; never trust client title, ref or boundary."""
+    if context_type == "task":
+        # Old evidence IDs name schedules, not the conversation with the same number.
+        raise HTTPException(410, "Откройте задачу заново и выберите её чат.")
     if context_type not in CONTEXT_TYPES or boundary not in {"local_only", "company", "cloud"}:
         raise HTTPException(400, "Некорректный контекст или граница данных")
     try:
@@ -405,8 +352,6 @@ async def resolve_context(context_type, context_id, boundary):
         row = evidence_dict(doc, context_type="document", revision=revision) if doc else None
     elif context_type == "contact":
         row = await _resolve_contact_context(object_id, boundary)
-    elif context_type == "task":
-        row = await _resolve_task_context(object_id, boundary)
     elif context_type == "analytics":
         from app.core.database import async_session_maker
 

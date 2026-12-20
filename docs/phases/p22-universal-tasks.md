@@ -168,7 +168,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 124. [P22-T124 — Responsive shared model picker](../audit/p22/p22-t124.md). **DONE** (2026-12-20; accepted `87ae4433`, integrated `21275140`, [#719](https://github.com/Starck43/social-media-ai/pull/719)).
 125. [P22-T125](../audit/p22/p22-t125.md) — DONE 2026-12-20. Canonical task numbers and private draft setup link. Accepted `8df0497e`, integrated `697b5586`.
 126. [P22-T126 — Empty-section service panel audit fixes](../audit/p22/p22-t126.md). **DONE** (2026-12-20; accepted `7c140692`, integrated `8451bf58`, [#722](https://github.com/Starck43/social-media-ai/pull/722)).
-127. [P22-T127 — Readable saved answers and task-scoped downloads](../tasks/p22-t127.md).
+127. [P22-T127 — Readable saved answers and task-scoped downloads](../audit/p22/p22-t127.md). **DONE** (2026-12-20; accepted `535d0667`, integrated `e43129cf`, [#723](https://github.com/Starck43/social-media-ai/pull/723)). Selected-result deletion is separate and was not delivered.
 128. [P22-T128 — Save the chat model without reloading the conversation](../audit/p22/p22-t128.md). **DONE** (2026-12-20; accepted `01f41e86`, integrated `ff5275b5`, [#724](https://github.com/Starck43/social-media-ai/pull/724)).
 129. [P22-T129 — Clarify digest destinations and surface source connectors](../tasks/p22-t129.md).
 130. [P22-T130 — Evidence drawer and inline controls](../tasks/p22-t130.md).

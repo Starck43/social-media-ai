@@ -42,7 +42,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P22-T130](docs/tasks/p22-t130.md) Restore empty evidence drawer and aligned form actions after #725 — **IN_PROGRESS** · Astra · [#725](https://github.com/Starck43/social-media-ai/pull/725) · `P2` · `C2`
 
 
-- [P22-T127](docs/tasks/p22-t127.md) Render and export saved task answers — **IN_PROGRESS** · Astra · `Sentinel_c060596403e88191bd2920c75faa4a3a` · `P2` · `C3`
 
 
 

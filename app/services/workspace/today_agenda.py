@@ -276,9 +276,12 @@ async def other_workspace_priorities(request, *, now=None):
                 scheduled = exists(
                     select(TaskTrigger.id).where(TaskTrigger.tenant_id == wid, TaskTrigger.task_id == Task.id)
                 )
-                q = select(
-                    Task.id, Task.title_encrypted, Task.priority, Task.due_at, Task.due_date, late.label("late")
-                ).where(
+                # Keep the same instant (the following local midnight for an all-day task)
+                # for both per-workspace selection and the final cross-workspace sort.
+                deadline = func.coalesce(
+                    Task.due_at, func.timezone(tz or "UTC", cast(Task.due_date, DateTime) + timedelta(days=1))
+                ).label("deadline")
+                q = select(Task.id, Task.title_encrypted, Task.priority, deadline, late.label("late")).where(
                     Task.tenant_id == wid,
                     task_service.visibility(identity[1], identity[2]),
                     Task.status.in_(("todo", "in_progress")),
@@ -292,14 +295,10 @@ async def other_workspace_priorities(request, *, now=None):
                 q = task_service.filter_list(q, identity, "mine").order_by(
                     late.desc(),
                     case({k: v[0] for k, v in PRIORITIES.items()}, value=Task.priority, else_=4),
-                    func.coalesce(
-                        Task.due_at, func.timezone(tz or "UTC", cast(Task.due_date, DateTime) + timedelta(days=1))
-                    )
-                    .asc()
-                    .nulls_last(),
+                    deadline.asc().nulls_last(),
                     Task.id,
                 )
-                for tid, title, priority, at, dt, is_late in (await session.execute(q.limit(3))).all():
+                for tid, title, priority, due, is_late in (await session.execute(q.limit(3))).all():
                     out.append(
                         {
                             "workspace_id": wid,
@@ -308,14 +307,23 @@ async def other_workspace_priorities(request, *, now=None):
                             "title": str(title or f"Задача #{tid}")[:140],
                             "late": bool(is_late),
                             "rank": PRIORITIES.get(priority, (4, ""))[0],
-                            "due_order": at.isoformat() if at else dt.isoformat() if dt else "9999",
+                            "due_order": due,
                         }
                     )
         except PermissionError:
             continue
         except Exception:
             partial = True
-    out.sort(key=lambda x: (not x["late"], x["rank"], x["due_order"], x["workspace_id"], x["task_id"]))
+    out.sort(
+        key=lambda x: (
+            not x["late"],
+            x["rank"],
+            x["due_order"] is None,
+            x["due_order"],
+            x["workspace_id"],
+            x["task_id"],
+        )
+    )
     return {"items": out[:5], "partial": partial}
 
 

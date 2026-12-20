@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.hashing import get_password_hash
 from app.main import create_application
-from app.models import AgentScenario, TenantUser, User
+from app.models import AgentScenario, Tenant, TenantUser, User
 from app.models.planner import Task, TaskTrigger, today_task_dispositions
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
@@ -91,6 +91,56 @@ async def submit_from_page(page, button, path):
     r = await response.value
     assert r.status == 303, (path, r.status)
     return urlsplit(r.headers["location"])
+
+
+async def test_other_workspaces_order_timed_and_all_day_by_effective_deadline(workspace):
+    from app.services.workspace.today_agenda import other_workspace_priorities
+    from tests.web.test_p22_t132_feed_db import _request
+
+    require_isolated_schema()
+    home, timed_space = workspace.tenants
+    user = workspace.user
+    tag = f"{home.slug}-rank"
+    async with async_session_maker() as db, db.begin():
+        day_space = Tenant(name=tag, slug=tag, timezone="Europe/Kirov", plan_holder_user_id=user.id)
+        db.add(day_space)
+        await db.flush()
+        role = await db.scalar(
+            select(TenantUser.role_id).where(TenantUser.tenant_id == home.id, TenantUser.user_id == user.id)
+        )
+        db.add(
+            TenantUser(
+                tenant_id=day_space.id,
+                user_id=user.id,
+                channel="web",
+                external_user_id=str(user.id),
+                role_id=role,
+                is_active=True,
+            )
+        )
+    workspace.tenants.append(day_space)  # Shared fixture owns teardown of the extra workspace.
+    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    with workspace.scope(1):
+        earlier = await task_service.create(
+            CreateTask(title="Timed before midnight in Kirov", priority="high", due_at=now.replace(hour=20, minute=30))
+        )
+        later = await task_service.create(
+            CreateTask(title="Timed after midnight in Kirov", priority="high", due_at=now.replace(hour=21, minute=30))
+        )
+        undated = await task_service.create(CreateTask(title="No deadline", priority="high"))
+    with workspace.scope(2):
+        day = await task_service.create(
+            CreateTask(title="All day in Kirov", priority="high", due_date=now.date(), timezone="Europe/Kirov")
+        )
+    with workspace.scope():
+        result = await other_workspace_priorities(_request(user, home.id), now=now)
+    assert not result["partial"]
+    assert [(row["workspace_id"], row["task_id"]) for row in result["items"]] == [
+        (timed_space.id, earlier.id),
+        (day_space.id, day.id),  # Dec 21 00:00 +03 is Dec 20 21:00 UTC.
+        (timed_space.id, later.id),
+        (timed_space.id, undated.id),
+    ]
 
 
 async def test_signed_browser_two_workspaces_dialog_persistence_revocation(workspace, monkeypatch):

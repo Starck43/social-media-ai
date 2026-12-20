@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 
 from app.agent.toolset import tasks
 from app.api.v1.endpoints import tasks as api
@@ -15,11 +15,12 @@ from app.core.database import async_session_maker
 from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id
 from app.models import AgentTask, Job, TenantUser
-from app.models.planner import LegacyTaskId, Task
+from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import _agent_fingerprint, compatibility_writer
 from app.services.user.auth import get_authenticated_user
 from app.tasks.maintenance import check_guards
+from app.types import ActionType
 from scripts.rehearse_task_fence import _check_target
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -207,3 +208,60 @@ async def test_old_row_cannot_bypass_current_visibility(history, workspace, cond
             )
     assert (await tasks.task_result(old.id, job_id=first.id)).get("code") == "task_not_found"
     assert (await tasks.task_get(old.id)).get("code") == "task_not_found"
+
+
+async def test_no_alias_keeps_issued_history_without_native_permissions(history, workspace):
+    old, mirror, (first, _, _) = history
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(LegacyTaskId).where(LegacyTaskId.task_id == mirror.id))
+        row = await db.get(AgentTask, old.id)
+        row.payload = {"task_plan": {"source_scope": "all", "version": 1}, "diagnostic": "PRIVATE"}
+    with workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW)})):
+        result = await tasks.task_result(old.id, job_id=first.id)
+        assert result["counts"] == {"items": 3} and result["analyses"] == []
+        assert "PRIVATE" not in str(result)
+        assert result["task"] == await tasks.task_get(old.id)
+        assert result["task"]["plan"] is None
+
+
+async def test_native_run_job_with_conflicting_schedule_id_is_not_an_old_result(history, workspace):
+    old, mirror, (_, latest, _) = history
+    async with async_session_maker() as db, db.begin():
+        db.add(TaskPlanRevision(tenant_id=old.tenant_id, task_id=mirror.id, revision=1, definition_encrypted="fixture"))
+        await db.flush()
+        run = TaskRun(
+            tenant_id=old.tenant_id,
+            task_id=mirror.id,
+            revision=1,
+            manual_actor_id=workspace.user.id,
+            request_key="history",
+            fingerprint="fixture",
+            effective_at=datetime.now(timezone.utc),
+            status="done",
+            admitted_inputs_encrypted="fixture",
+        )
+        db.add(run)
+        await db.flush()
+        mixed = Job(
+            tenant_id=old.tenant_id,
+            agent_task_id=old.id,
+            task_run_id=run.id,
+            job_type="task.execute",
+            status="done",
+            run_at=run.effective_at,
+            result={"items": 41},
+        )
+        db.add(mixed)
+        await db.flush()
+    assert (await tasks.task_result(old.id, job_id=mixed.id)).get("code") == "task_not_found"
+    assert (await tasks.task_result(old.id))["job_id"] == latest.id
+
+
+@pytest.mark.parametrize("receipt", [None, {"last_status": "ok", "launch_job_id": True}])
+async def test_invalid_archived_receipt_does_not_restore_the_old_reader(history, receipt):
+    old, mirror, _ = history
+    async with async_session_maker() as db, db.begin():
+        alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+        alias.details = {**alias.details, "retained_result": receipt}
+    assert (await tasks.task_get(old.id)).get("code") == "task_not_found"
+    assert (await tasks.task_result(old.id)).get("code") == "task_not_found"

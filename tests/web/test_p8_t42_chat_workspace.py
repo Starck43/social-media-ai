@@ -32,7 +32,7 @@ def _request(*, user=SimpleNamespace(id=7), tenant_id=12, can_chat=True, task_vi
     )
 
 
-def _load_workspace(monkeypatch, *, rows=(), config=None, result=None, calls=None):
+def _load_workspace(monkeypatch, *, rows=(), calls=None):
     calls = calls if calls is not None else []
     active_tenant = {"id": None}
 
@@ -45,14 +45,6 @@ def _load_workspace(monkeypatch, *, rows=(), config=None, result=None, calls=Non
         finally:
             active_tenant["id"] = previous
 
-    async def task_configuration(task_id):
-        calls.append(("configuration", task_id, active_tenant["id"]))
-        return config
-
-    async def task_result(task_id, *, limit):
-        calls.append(("result", task_id, limit, active_tenant["id"]))
-        return result
-
     async def picker_page(user_id, *, search, offset, limit):
         calls.append(("page", active_tenant["id"], user_id, search, offset, limit))
         page = rows[offset : offset + limit]
@@ -61,11 +53,6 @@ def _load_workspace(monkeypatch, *, rows=(), config=None, result=None, calls=Non
     deps = _module("app.web.deps", perms_can=lambda request, model, action: request._task_view)
     tenant = _module("app.core.tenant_context", tenant_scope=tenant_scope)
     chat = _module("app.services.task_chat", task_chat_service=SimpleNamespace(picker_page=picker_page))
-    results = _module(
-        "app.services.task_results",
-        task_configuration=task_configuration,
-        task_result=task_result,
-    )
     module = load_isolated_source(
         "app.web._p8_t42_chat_workspace_under_test",
         "app/web/chat_workspace.py",
@@ -73,7 +60,6 @@ def _load_workspace(monkeypatch, *, rows=(), config=None, result=None, calls=Non
             "app.web.deps": deps,
             "app.core.tenant_context": tenant,
             "app.services.task_chat": chat,
-            "app.services.task_results": results,
         },
     )
     return module, calls, active_tenant
@@ -143,131 +129,23 @@ def test_fastapi_rejects_out_of_range_picker_offset_before_query(monkeypatch):
     assert calls == []
 
 
-async def test_selected_task_uses_canonical_readers_and_projects_safe_snapshot(monkeypatch):
-    definition = {
-        "id": 44,
-        "name": "Research task",
-        "job_type": "analyze",
-        "plan_status": "available",
-        "plan": {
-            "goal": "Research market",
-            "platforms": ["vk"],
-            "source_scope": "selected",
-            "source_ids": [3, 4],
-            "window": {"type": "rolling", "days": 7},
-            "trigger": {"type": "once"},
-            "pipeline": {"stages": ["collect", "analyze"]},
-            "collection": {"limit": 50, "private_metadata": "must not leak"},
-            "vk_access": {"credential_id": 99},
-            "sensitive_payload": "must not leak",
-        },
-        "provider_payload": "must not leak",
-    }
-    result = {
-        "job_status": "done",
-        "coverage": "partial_or_bounded",
-        "progress": {"phase": "done", "total": 5, "completed": 4, "updated_at": "now", "raw": "hidden"},
-        "analyses": [
-            {"id": 9, "title": "Summary", "content": "private"},
-            {"id": 10, "title": "Second", "content": "private"},
-        ],
-        "raw_error": "hidden",
-    }
-    module, calls, _ = _load_workspace(monkeypatch, config=definition, result=result)
-
-    response = await module.workspace_task(_request(), task_id=44)
-
-    assert response.status_code == 200
-    body = json.loads(response.body)
-    assert body["task_url"] == "/web/tasks/legacy/agent/44"
-    assert body["plan"] == {
-        "goal": "Research market",
-        "platforms": ["vk"],
-        "source_scope": "selected",
-        "source_count": 2,
-        "window": {"type": "rolling", "days": 7},
-        "trigger": {"type": "once"},
-        "stages": ["collect", "analyze"],
-        "limit": 50,
-    }
-    assert body["latest"]["progress"] == {
-        "phase": "done",
-        "total": 5,
-        "completed": 4,
-        "updated_at": "now",
-    }
-    assert body["latest"]["analyses"] == [
-        {"title": "Summary", "url": "/analytics/9"},
-        {"title": "Second", "url": "/analytics/10"},
-    ]
-    assert all(
-        value not in response.body.decode() for value in ("must not leak", "private", "raw_error", "credential_id")
-    )
-    assert ("configuration", 44, 12) in calls
-    assert ("result", 44, 3, 12) in calls
-
-
-async def test_selected_task_hides_analysis_links_without_source_and_analysis_rights(monkeypatch):
-    definition = {"id": 44, "name": "Research task", "job_type": "analyze", "plan_status": "legacy"}
-    result = {"job_status": "done", "analyses": [{"id": 9, "title": "Private"}]}
-    module, _, _ = _load_workspace(monkeypatch, config=definition, result=result)
-    request = _request()
-    permitted = {"agenttask"}
-    module.perms_can = lambda _request, model, _action: model in permitted
-
-    response = await module.workspace_task(request, task_id=44)
-
-    assert response.status_code == 200
-    body = json.loads(response.body)
-    assert body["latest"]["status"] == "done"
-    assert body["latest"]["analyses"] == []
-
-
-async def test_missing_or_foreign_task_is_not_disclosed(monkeypatch):
-    module, calls, _ = _load_workspace(monkeypatch, config=None)
-
-    response = await module.workspace_task(_request(), task_id=999)
-
-    assert response.status_code == 404
-    assert json.loads(response.body) == {"error": "Задача недоступна"}
-    assert calls == [("configuration", 999, 12)]
-
-
-async def test_non_social_task_is_not_selected_or_read_for_results(monkeypatch):
-    module, calls, _ = _load_workspace(
-        monkeypatch,
-        config={"id": 999, "name": "Retention", "job_type": "prune", "plan_status": "legacy"},
-    )
-
-    response = await module.workspace_task(_request(), task_id=999)
-
-    assert response.status_code == 404
-    assert json.loads(response.body) == {"error": "Задача недоступна"}
-    assert calls == [("configuration", 999, 12)]
-
-
-async def test_invalid_selected_id_does_not_query_task_configuration(monkeypatch):
+def test_retired_snapshot_and_last_job_cancel_routes_are_not_mounted(monkeypatch):
     module, calls, _ = _load_workspace(monkeypatch)
-
-    response = await module.workspace_task(_request(), task_id=0)
-
-    assert response.status_code == 404
+    app = FastAPI()
+    app.include_router(module.router, prefix="/web/chat")
+    client = TestClient(app)
+    assert client.get("/web/chat/workspace/tasks/44").status_code == 404
+    assert client.post("/web/chat/workspace/tasks/44/cancel").status_code == 404
     assert calls == []
 
 
-async def test_plan_unavailable_state_does_not_forward_restricted_plan(monkeypatch):
-    definition = {
-        "id": 44,
-        "name": "Research task",
-        "job_type": "analyze",
-        "plan_status": "source_access_required",
-        "plan": {"goal": "secret", "source_ids": [1]},
-    }
-    module, _, _ = _load_workspace(monkeypatch, config=definition, result=None)
-
-    response = await module.workspace_task(_request(), task_id=44)
-
-    assert response.status_code == 200
-    body = json.loads(response.body)
-    assert body["plan"] is None
-    assert "secret" not in response.body.decode()
+@pytest.mark.parametrize("endpoint", ["cards", "panel"])
+@pytest.mark.parametrize("can_chat, status", [(True, 410), (False, 403)])
+async def test_retired_selection_cannot_read_cards_or_prioritize_a_decision(monkeypatch, endpoint, can_chat, status):
+    module, calls, _ = _load_workspace(monkeypatch)
+    read = getattr(module, f"workspace_{endpoint}")
+    response = await read(_request(can_chat=can_chat), task_id=44, context_type=None, context_id=None, boundary=None)
+    assert response.status_code == status
+    assert response.headers.get("cache-control") == "no-store" or status == 403
+    assert not {"runs", "materials", "cards", "decisions"}.intersection(json.loads(response.body))
+    assert calls == []

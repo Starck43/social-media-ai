@@ -93,12 +93,12 @@
     {% endif %}
 
     {% if start_here_only|default(false) %}
-    <div class="space-y-5" data-today-onboarding-only>
+    <div class="space-y-5" data-today-onboarding-only data-workspace-id="{{ today.workspace_id }}">
         {{ empty_state_card(
             "С чего начать",
             hint="Создайте задачу или подключите первый источник. Когда появятся результаты, они будут видны здесь.",
-            cta_label="Создать задачу",
-            cta_href="/web/tasks/new",
+            cta_label="Создать задачу" if offer.tasks else "Открыть задачи",
+            cta_href="/web/tasks/new" if offer.tasks else "/web/tasks",
             secondary_label="Подключить источник",
             secondary_href="/web/sources",
             attrs={"data-home-next-step": ""},
@@ -113,6 +113,8 @@
                 {% include "web/_today_fresh_results.html" %}
             {% endif %}
         </section>
+        {% elif other.get('partial') %}
+        <p class="today-row-meta" role="status">Не удалось проверить все другие пространства.</p>
         {% endif %}
     </div>
     {% elif today is defined and today %}
@@ -133,7 +135,7 @@
                     Команда
                 </a>
             </div>
-            {% if today.include_dismissed or total_hidden > 0 or (today.by_key.get('today_plan') or {}).get('meta', {}).get('has_dismissed') %}
+            {% if today.include_dismissed or total_hidden > 0 or ((today.by_key.get('today_plan') or {}).get('meta') or {}).get('has_dismissed') %}
             <div class="text-xs">
                 {% if today.include_dismissed %}
                 <a href="/web/?scope={{ today.scope }}" data-today-toggle-dismissed class="today-toolbar-link">Не показывать скрытые</a>

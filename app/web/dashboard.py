@@ -697,7 +697,15 @@ async def dashboard(request: Request):
     )
     today_dock = build_today_dock_context(today, recent_runs_24h)
     if start_here_only:
-        today_dock.update(summary="С чего начать в этом пространстве", suggestions=[])
+        today_dock.update(
+            summary="С чего начать в этом пространстве",
+            suggestions=[
+                {
+                    "label": "Помоги начать",
+                    "prompt": "Помоги выбрать первую задачу и источник для этого пространства. Ничего не запускай.",
+                }
+            ],
+        )
     elif next_step:
         from app.web.section_services import section_service_context
 

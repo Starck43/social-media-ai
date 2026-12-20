@@ -7,13 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from test_p20_t07_today_home import ALL_RIGHTS, FakePerms, FakeTodayRepository, _render_dashboard
 
 from app.services.workspace.today import (
     TodayProjection,
     build_today_dock_context,
     clear_today_state_for_tests,
 )
+
+from tests.unit_web.test_p20_t07_today_home import ALL_RIGHTS, FakePerms, FakeTodayRepository, _render_dashboard
 
 __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,22 +81,26 @@ async def test_today_plan_excludes_undated_and_future_tasks_and_includes_calenda
                 title_encrypted="Будущая задача",
                 recurrence_source="planner",
             ),
-        ],
-        upcoming_agent_tasks=[
-            {
-                "id": 11,
-                "tenant_id": 7,
-                "name": "Запуск сегодня",
-                "is_due": False,
-                "next_run_at": datetime(2026, 12, 2, 15, 0, tzinfo=timezone(timedelta(hours=3))),
-            },
-            {
-                "id": 12,
-                "tenant_id": 7,
-                "name": "Запуск через неделю",
-                "is_due": False,
-                "next_run_at": datetime(2026, 12, 9, 9, 0, tzinfo=timezone(timedelta(hours=3))),
-            },
+            NS(
+                id=11,
+                tenant_id=7,
+                owner_user_id=10,
+                title="Запуск сегодня",
+                canonical_task=True,
+                trigger_exists=True,
+                trigger_enabled=True,
+                trigger_next=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
+            ),
+            NS(
+                id=12,
+                tenant_id=7,
+                owner_user_id=10,
+                title="Запуск через неделю",
+                canonical_task=True,
+                trigger_exists=True,
+                trigger_enabled=True,
+                trigger_next=datetime(2026, 12, 9, 6, 0, tzinfo=timezone.utc),
+            ),
         ],
     )
     perms = FakePerms(ALL_RIGHTS, is_owner=True, workspace_role="OWNER")

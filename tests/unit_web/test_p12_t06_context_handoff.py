@@ -14,7 +14,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from fastapi import APIRouter
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from tests.shared.evidence_fixtures import workspace_double
@@ -47,11 +46,6 @@ def _load_chat_web(fake_render=None):
     fake_deps.ensure_csrf = lambda req, token: True
     fake_deps.render_section_denied = lambda req, sec: NS(status_code=403)
 
-    fake_workspace = types.ModuleType("app.web.chat_workspace")
-    fake_workspace.router = APIRouter()
-    fake_workspace.selected_task = lambda req, tid: None
-    fake_workspace.workspace_denied = lambda req: None
-
     fake_nav = types.ModuleType("app.web.nav")
     fake_nav.section_of = lambda path: "chat"
 
@@ -72,7 +66,6 @@ def _load_chat_web(fake_render=None):
         ROOT / "app/web/chat.py",
         {
             "app.web.deps": fake_deps,
-            "app.web.chat_workspace": fake_workspace,
             "app.web.nav": fake_nav,
             "app.agent.runtime": fake_runtime,
             "app.services.chat_attachments": fake_att,

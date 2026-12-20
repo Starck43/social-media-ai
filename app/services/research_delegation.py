@@ -1123,10 +1123,8 @@ def project_delegated_run_for_workspace(
     task_id: int,
     task_name: str,
     result: Mapping[str, Any] | None,
-    *,
-    can_cancel: bool = False,
 ) -> dict[str, Any] | None:
-    """Project delegated specialist steps from existing run history for Chat «В работе» tab & cards."""
+    """Historical jobs have no authority to cancel a canonical task run."""
     if not isinstance(result, Mapping):
         return None
     pipeline = result.get("pipeline")
@@ -1218,7 +1216,6 @@ def project_delegated_run_for_workspace(
             )
 
     overall_state = str(delegation.get("state") or result.get("job_status") or "running")
-    is_active = overall_state in {"running", "started", "pending"}
     return {
         "task_id": task_id,
         "name": str(task_name)[:160],
@@ -1228,8 +1225,8 @@ def project_delegated_run_for_workspace(
         "total_steps": len(STEP_ORDER)
         + int(int(delegation.get("workflow_version") or 1) == DELEGATION_WORKFLOW_VERSION_WEB),
         "steps": projected_steps,
-        "can_cancel": bool(can_cancel and is_active),
-        "cancel_url": f"/chat/workspace/tasks/{task_id}/cancel" if (can_cancel and is_active) else None,
+        "can_cancel": False,
+        "cancel_url": None,
         "task_url": agent_task_url(task_id),
     }
 

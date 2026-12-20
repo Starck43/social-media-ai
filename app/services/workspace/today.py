@@ -25,7 +25,6 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.integrations.catalog import PROVIDERS, WORKSPACE_PROVIDER_IDS
-from app.services.task_contracts import agent_task_url
 
 logger = logging.getLogger(__name__)
 
@@ -591,16 +590,6 @@ class TodayRepository:
             .filter(tenant_id=workspace_id)
             .order_by(KnowledgeSnippet.id.desc())
             .limit(limit * 2)
-        )
-
-    async def upcoming_agent_tasks(self, workspace_id: int, show_sources: bool = False, limit: int = 3) -> list[Any]:
-        from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.models.managers.agent_task_manager import AgentTaskManager
-
-        if is_bypass() or current_tenant_id() != workspace_id:
-            raise PermissionError("agent_task_scope_denied")
-        return await AgentTaskManager().upcoming_effective(
-            now=datetime.now(timezone.utc), include_source_based=show_sources, limit=limit
         )
 
     async def contact_standings(self, workspace_id, ids):
@@ -1176,8 +1165,8 @@ class TodayProjection:
         if self.workspace_id is None or self.user_id is None:
             return section
         can_planner = _can(self.perms, "plannertask", "view") or _can(self.perms, "planner.task", "view")
-        can_tasks = _can(self.perms, "agenttask", "view") or _can(self.perms, "scheduling.task", "view")
-        if not can_planner and not can_tasks:
+        can_followups = _can(self.perms, "agenttask", "view") or _can(self.perms, "scheduling.task", "view")
+        if not can_planner and not can_followups:
             section.status = "denied"
             section.reason = "Для вашей роли просмотр плана и запусков не разрешён."
             return section
@@ -1250,12 +1239,27 @@ class TodayProjection:
                     ):
                         continue
                     is_overdue = bool(agenda and agenda["agenda_bucket"] == "overdue")
+                    next_run = _to_local_dt(getattr(ptask, "trigger_next", None), local_now.tzinfo)
+                    scheduled_today = (
+                        getattr(ptask, "trigger_enabled", False)
+                        and next_run is not None
+                        and next_run.date() == today_date
+                    )
                     if is_done:
                         time_label = completed_dt.strftime("%H:%M") if completed_dt is not None else "—"
+                        summary = "✓ Закрыта сегодня"
+                    elif is_overdue:
+                        time_label = due_at_local.strftime("%H:%M") if due_day == today_date and due_at_local else "—"
+                        summary = f"Просрочено · {due_day.strftime('%d.%m')}"
                     elif due_day == today_date and due_at_local is not None:
                         time_label = due_at_local.strftime("%H:%M")
+                        summary = "Срок задачи"
+                    elif scheduled_today:
+                        time_label = next_run.strftime("%H:%M")
+                        summary = f"По расписанию · запуск в {time_label}"
                     else:
                         time_label = "—"
+                        summary = "Срок задачи"
                     title = str(
                         getattr(ptask, "title_encrypted", None)
                         or getattr(ptask, "title", None)
@@ -1276,11 +1280,7 @@ class TodayProjection:
                             "title": title,
                             "time_label": time_label,
                             "is_done": is_done,
-                            "summary": (
-                                "✓ Закрыта сегодня"
-                                if is_done
-                                else (f"Просрочено · {due_day.strftime('%d.%m')}" if is_overdue else "Срок задачи")
-                            ),
+                            "summary": summary,
                             "status_label": (
                                 "Закрыта сегодня"
                                 if is_done
@@ -1296,8 +1296,14 @@ class TodayProjection:
                                 if getattr(ptask, "canonical_task", False)
                                 else f"/planner/{ptask.id}/edit"
                             ),
-                            "chat_url": "/chat",
-                            "created_at": _iso_or_empty(due_at or due_d),
+                            "chat_url": (
+                                f"/web/chat?conversation=task:{ptask.id}"
+                                if getattr(ptask, "canonical_task", False)
+                                and not is_done
+                                and getattr(self.perms, "can_open_chat", False)
+                                else "/chat"
+                            ),
+                            "created_at": _iso_or_empty(due_at or due_d or next_run),
                             "stale_or_unavailable": source_unavail,
                             "marker_label": "Внешний источник повторения недоступен" if source_unavail else "",
                         }
@@ -1341,7 +1347,7 @@ class TodayProjection:
                 except Exception:
                     logger.warning("Today calendar_events provider failed", exc_info=True)
 
-        if can_tasks:
+        if can_followups:
             try:
                 from app.services.communications.followups import followup_evidence_url
 
@@ -1381,64 +1387,6 @@ class TodayProjection:
             except Exception:
                 errors.append("followups")
                 logger.warning("Today followups provider failed", exc_info=True)
-
-            try:
-                show_sources = _can(self.perms, "source", "view") or _can(self.perms, "collection.source", "view")
-                for atask in await self.repo.upcoming_agent_tasks(
-                    self.workspace_id, show_sources=show_sources, limit=3
-                ):
-                    tid = atask.get("id") if isinstance(atask, dict) else getattr(atask, "id", None)
-                    if not _positive_int(tid):
-                        continue
-                    t_tenant = (
-                        atask.get("tenant_id", self.workspace_id)
-                        if isinstance(atask, dict)
-                        else getattr(atask, "tenant_id", self.workspace_id)
-                    )
-                    if t_tenant != self.workspace_id:
-                        continue
-                    name = str(
-                        (atask.get("name") if isinstance(atask, dict) else getattr(atask, "name", ""))
-                        or f"Запуск #{tid}"
-                    )[:120]
-                    next_run = (
-                        atask.get("next_run_at") if isinstance(atask, dict) else getattr(atask, "next_run_at", None)
-                    )
-                    next_run_local = (
-                        _to_local_dt(next_run, local_now.tzinfo) if isinstance(next_run, datetime) else None
-                    )
-                    is_due = (
-                        bool(atask.get("is_due"))
-                        if isinstance(atask, dict)
-                        else (isinstance(next_run, datetime) and next_run.tzinfo is not None and next_run <= self.now)
-                    )
-                    if not is_due and (next_run_local is None or next_run_local.date() > today_date):
-                        continue
-                    run_time = next_run_local.strftime("%H:%M") if next_run_local is not None else "—"
-                    items.append(
-                        {
-                            "item_key": f"plan:agenttask:{self.workspace_id}:{tid}",
-                            "kind": "agent_task",
-                            "id": tid,
-                            "title": name,
-                            "time_label": run_time,
-                            "is_done": False,
-                            "summary": (
-                                "По расписанию · ожидает запуска" if is_due else f"По расписанию · запуск в {run_time}"
-                            ),
-                            "status_label": "Ожидает запуска" if is_due else "По расписанию",
-                            "action_label": "Открыть →",
-                            "href": agent_task_url(tid),
-                            "chat_url": "/chat?"
-                            + urlencode({"context_type": "task", "context_id": str(tid), "boundary": "cloud"}),
-                            "created_at": _iso_or_empty(next_run),
-                            "stale_or_unavailable": False,
-                            "marker_label": "",
-                        }
-                    )
-            except Exception:
-                errors.append("agent_tasks")
-                logger.warning("Today upcoming_agent_tasks provider failed", exc_info=True)
 
         from app.services.workspace.today_agenda import pack_agenda
 

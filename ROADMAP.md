@@ -37,6 +37,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
+- [P22-T129](docs/tasks/p22-t129.md) Clarify digest destinations and surface source connectors — **IN_PROGRESS** · Astra · `feat/p22-t129-source-digest-ui` · `Sentinel_f19cac85aac081918b31bb19b890d824` · `P2` · `C3`
+
 
 - [P22-T127](docs/tasks/p22-t127.md) Render and export saved task answers — **IN_PROGRESS** · Astra · `Sentinel_c060596403e88191bd2920c75faa4a3a` · `P2` · `C3`
 

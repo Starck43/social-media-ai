@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time, timezone
+from datetime import datetime, time, timezone
+from zoneinfo import ZoneInfo
 
 PRIORITIES = {"critical": (0, "Критический"), "high": (1, "Высокий"), "medium": (2, "Обычный"), "low": (3, "Низкий")}
 RUN_STATES = {
@@ -47,6 +48,8 @@ def describe(row, schedule, now):
         and not getattr(row, "trigger_enabled", False)
     ):
         return None
+    if getattr(row, "series_exhausted", False):
+        return None
     if cron and not recurrence and late:
         return None
     if recurrence:
@@ -82,7 +85,7 @@ def describe(row, schedule, now):
         "priority_label": label,
         "priority_rank": rank,
         "deadline_label": deadline,
-        "deadline_sort": deadline_at.timestamp() if deadline_at else float("inf"),
+        "deadline_sort": deadline_at.timestamp() if deadline_at else 253402300799,
         "recurring": recurring,
         "last_run_label": last or "Запусков пока нет",
         "last_run_exists": last is not None,
@@ -95,7 +98,7 @@ def describe(row, schedule, now):
     }
 
 
-def pack_agenda(items, states, limit=5):
+def pack_agenda(items, states, limit=5, include_hidden=False):
     """One row per source item, explicit snooze separate from close and read."""
     groups = {key: [] for key in ("today", "overdue", "current", "snoozed")}
     for item in items:
@@ -104,6 +107,8 @@ def pack_agenda(items, states, limit=5):
         key = item.get("item_key")
         state = states.get(key, {}).get("state")
         if state == "dismissed":
+            if include_hidden:
+                groups.setdefault("dismissed", []).append({**item, "actor_state": state})
             continue
         bucket = "snoozed" if state == "snoozed" else item.get("agenda_bucket", "today")
         if bucket not in groups:
@@ -113,7 +118,7 @@ def pack_agenda(items, states, limit=5):
         rows.sort(
             key=lambda r: (
                 r.get("priority_rank", 4),
-                r.get("deadline_sort", float("inf")),
+                r.get("deadline_sort", 253402300799),
                 r.get("time_label") or "99:99",
                 r.get("id", 0),
             )
@@ -122,7 +127,7 @@ def pack_agenda(items, states, limit=5):
     return groups
 
 
-async def decorate_tasks(session, rows, identity):
+async def decorate_tasks(session, rows, identity, *, now):
     """Batch metadata only for already authorized canonical tasks; no artifact bodies."""
     from sqlalchemy import func, select
 
@@ -150,7 +155,7 @@ async def decorate_tasks(session, rows, identity):
             TaskRun.task_id,
             TaskRun.status,
             func.row_number()
-            .over(partition_by=TaskRun.task_id, order_by=(TaskRun.effective_at.desc(), TaskRun.id.desc()))
+            .over(partition_by=TaskRun.task_id, order_by=(TaskRun.created_at.desc(), TaskRun.id.desc()))
             .label("n"),
         )
         .where(TaskRun.tenant_id == tenant_id, TaskRun.task_id.in_(task_ids))
@@ -179,7 +184,7 @@ async def decorate_tasks(session, rows, identity):
             # It does not reserve budget, generate an answer, launch or schedule a run.
             try:
                 chat = await task_chat_service.open_task_chat(row.id, session=session)
-                if chat.available:
+                if chat.available and chat.delegation:
                     pinned = await execution_plan_service.get_plan(row.id, session=session)
                     if pinned.get("plan"):
                         preview = await execution_plan_service.preview(
@@ -188,7 +193,23 @@ async def decorate_tasks(session, rows, identity):
                         delegable = preview.get("runnable") is True and bool(preview.get("operations"))
             except (ValueError, PermissionError, LookupError):
                 pass
+        exhausted = False
+        if row.recurrence and row.recurrence_source == "planner":
+            past = (
+                row.due_at < now
+                if row.due_at is not None
+                else row.due_date and row.due_date < now.astimezone(ZoneInfo(row.timezone)).date()
+            )
+            if past:
+                try:
+                    # Exactly the canonical series clock (COUNT, UNTIL, DST and original anchor).
+                    # Merely determining the successor cannot create or complete an occurrence.
+                    _, following = task_service.following_occurrence(row, now)
+                    exhausted = following is None
+                except (ValueError, TypeError):
+                    pass
         details[row.id] = dict(
+            series_exhausted=exhausted,
             trigger_exists=trigger is not None,
             trigger_enabled=bool(trigger and trigger.enabled),
             trigger_next=trigger.next_due_at if trigger else None,
@@ -198,3 +219,112 @@ async def decorate_tasks(session, rows, identity):
             delegable=delegable,
         )
     return details
+
+
+async def other_workspace_priorities(request, *, now=None):
+    """No workspace switch, source bodies or agent call. Return a few permitted deadlines."""
+    from sqlalchemy import case, exists, or_, select
+
+    from app.core.database import async_session_maker
+    from app.models import Tenant
+    from app.models.planner import Task, TaskTrigger
+    from app.models.planner.today_result_read import today_task_dispositions as state
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.workspace.task_queries import day_bounds
+    from app.services.workspace.today_feed import personal_workspace_member, personal_workspaces
+
+    now = now or datetime.now(timezone.utc)
+    spaces, truncated = await personal_workspaces(request)
+    partial = bool(truncated)
+    out = []
+    for wid, name in spaces:
+        if wid == getattr(request.state, "tenant_id", None):
+            continue
+        try:
+            async with (
+                async_session_maker() as session,
+                session.begin(),
+                personal_workspace_member(session, request, wid) as identity,
+            ):
+                tz = await session.scalar(select(Tenant.timezone).where(Tenant.id == wid))
+                day, _, _ = day_bounds(tz or "UTC", now=now)
+                late = or_(Task.due_at < now, Task.due_date < day)
+                snoozed = exists(
+                    select(state.c.task_id).where(
+                        state.c.tenant_id == wid,
+                        state.c.user_id == identity[1],
+                        state.c.task_id == Task.id,
+                        or_(state.c.dismissed.is_(True), state.c.snoozed_until > now),
+                    )
+                )
+                # Recurring/trigger-backed tasks must never be qualified as overdue.
+                # The full recurring schedule stays in its own workspace agenda.
+                scheduled = exists(
+                    select(TaskTrigger.id).where(TaskTrigger.tenant_id == wid, TaskTrigger.task_id == Task.id)
+                )
+                q = select(
+                    Task.id, Task.title_encrypted, Task.priority, Task.due_at, Task.due_date, late.label("late")
+                ).where(
+                    Task.tenant_id == wid,
+                    task_service.visibility(identity[1], identity[2]),
+                    Task.status.in_(("todo", "in_progress")),
+                    Task.paused_at.is_(None),
+                    Task.recurrence.is_(None),
+                    Task.recurrence_source == "planner",
+                    ~scheduled,
+                    ~snoozed,
+                    or_(late, Task.priority.in_(("high", "critical"))),
+                )
+                q = task_service.filter_list(q, identity, "mine").order_by(
+                    late.desc(),
+                    case({k: v[0] for k, v in PRIORITIES.items()}, value=Task.priority, else_=4),
+                    Task.due_at.asc().nulls_last(),
+                    Task.due_date.asc().nulls_last(),
+                    Task.id,
+                )
+                for tid, title, priority, at, dt, is_late in (await session.execute(q.limit(3))).all():
+                    out.append(
+                        {
+                            "workspace_id": wid,
+                            "workspace_label": name,
+                            "task_id": tid,
+                            "title": str(title or f"Задача #{tid}")[:140],
+                            "late": bool(is_late),
+                            "rank": PRIORITIES.get(priority, (4, ""))[0],
+                            "due_order": at.isoformat() if at else dt.isoformat() if dt else "9999",
+                        }
+                    )
+        except PermissionError:
+            continue
+        except Exception:
+            partial = True
+    out.sort(key=lambda x: (not x["late"], x["rank"], x["due_order"], x["workspace_id"], x["task_id"]))
+    return {"items": out[:5], "partial": partial}
+
+
+async def may_open_task(request, workspace_id, task_id):
+    """Re-read membership + task visibility immediately before explicit navigation."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models.planner import Task
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.workspace.today_feed import personal_workspace_member
+
+    try:
+        async with (
+            async_session_maker() as session,
+            session.begin(),
+            personal_workspace_member(session, request, workspace_id) as identity,
+        ):
+            return bool(
+                await session.scalar(
+                    select(Task.id).where(
+                        Task.tenant_id == workspace_id,
+                        Task.id == task_id,
+                        task_service.visibility(identity[1], identity[2]),
+                    )
+                )
+            )
+    except PermissionError:
+        return False

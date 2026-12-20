@@ -485,13 +485,14 @@ class TodayRepository:
     ) -> list[Any]:
         from types import SimpleNamespace
 
-        from sqlalchemy import case, select
+        from sqlalchemy import DateTime, and_, case, cast, exists, func, or_, select
 
         from app.core.database import async_session_maker
         from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.models.planner import Task
+        from app.models.planner import Task, TaskTrigger
+        from app.models.planner.today_result_read import today_task_dispositions as state
         from app.services.planner.canonical_tasks import task_service
-        from app.services.workspace.task_queries import day_bounds, predicates
+        from app.services.workspace.task_queries import day_bounds
         from app.services.workspace.today_agenda import PRIORITIES, decorate_tasks
         from app.types import ActionType
 
@@ -499,26 +500,60 @@ class TodayRepository:
             raise PermissionError("planner_scope_denied")
         now = now or _utc_now()
         day, start, end = day_bounds(tz, now=now)
-        where = dict(today=day, start_utc=start, end_utc=end, now=now)
         async with async_session_maker() as session, session.begin():
             identity = await task_service.action_actor(session, ActionType.VIEW, member_channel="web")
+            trigger = select(TaskTrigger.id).where(
+                TaskTrigger.tenant_id == workspace_id, TaskTrigger.task_id == Task.id
+            )
+            any_schedule = or_(Task.recurrence.is_not(None), Task.recurrence_source != "planner", exists(trigger))
+            late = or_(Task.due_at < now, Task.due_date < day)
+            late = func.coalesce(late, False)
+            overdue = and_(~any_schedule, late)
+            today_due = or_(
+                Task.due_date == day,
+                and_(Task.due_at >= start, Task.due_at < end),
+                exists(
+                    trigger.where(
+                        TaskTrigger.enabled.is_(True), TaskTrigger.next_due_at >= start, TaskTrigger.next_due_at < end
+                    )
+                ),
+            )
+            today_due = func.coalesce(today_due, False)
+            marked = select(state.c.task_id).where(
+                state.c.tenant_id == workspace_id, state.c.user_id == identity[1], state.c.task_id == Task.id
+            )
+            snooze = or_(Task.paused_at.is_not(None), exists(marked.where(state.c.snoozed_until > now)))
+            hidden = exists(marked.where(state.c.dismissed.is_(True)))
             query = select(Task).where(
-                Task.tenant_id == workspace_id, task_service.visibility(identity[1], identity[2])
+                Task.tenant_id == workspace_id,
+                task_service.visibility(identity[1], identity[2]),
+                Task.status.in_(("todo", "in_progress")),
+                or_(
+                    ~exists(trigger), exists(trigger.where(TaskTrigger.enabled.is_(True))), Task.paused_at.is_not(None)
+                ),
+                ~(and_(exists(trigger), Task.recurrence.is_(None), late)),
             )
             if view == "mine":
                 query = task_service.filter_list(query, identity, "mine")
+            # Use one deadline axis (all-day lasts until the next local midnight).
+            deadline = func.coalesce(
+                Task.due_at, func.timezone(tz or "UTC", cast(Task.due_date, DateTime) + timedelta(days=1))
+            )
             query = query.order_by(
                 case({key: v[0] for key, v in PRIORITIES.items()}, value=Task.priority, else_=4),
-                Task.due_date.asc().nulls_last(),
-                Task.due_at.asc().nulls_last(),
+                deadline.asc().nulls_last(),
                 Task.id,
             )
             rows = {}
-            # Limit *each* category only after visibility, scope, priority and deadline ordering.
-            for filters in (("overdue",), ("today",), ("scheduled",), ()):
-                page = query.where(Task.status.in_(("todo", "in_progress")), *predicates(filters, **where))
-                rows.update((r.id, r) for r in await session.scalars(page.limit(min(limit * 3, 100))))
-            extras = await decorate_tasks(session, list(rows.values()), identity)
+            for category in (
+                and_(~hidden, ~snooze, overdue),
+                and_(~hidden, ~snooze, ~overdue, today_due),
+                and_(~hidden, ~snooze, ~overdue, ~today_due),
+                and_(~hidden, snooze),
+                hidden,
+            ):
+                rows.update((r.id, r) for r in await session.scalars(query.where(category).limit(min(limit * 2, 100))))
+            extras = await decorate_tasks(session, list(rows.values()), identity, now=now)
             items = await task_service.project_for_actor(list(rows.values()), session, identity)
         return [
             SimpleNamespace(
@@ -1391,13 +1426,24 @@ class TodayProjection:
 
         # Legacy callers of today_plan keep its time-limited contract. New agenda includes
         # open upcoming/no-deadline tasks and separates personal snoozes from completed work.
-        section.meta = {"agenda": pack_agenda(items, self.actor_states)}
-        plan_items = [i for i in items if i.get("agenda_bucket", "today") in {"today", "overdue"}]
+        section.meta = {
+            "agenda": pack_agenda(items, self.actor_states, include_hidden=self.include_dismissed),
+            "has_dismissed": any(
+                self.actor_states.get(i.get("item_key"), {}).get("state") == "dismissed" for i in items
+            ),
+        }
+        plan_items = [
+            i for i in items if i.get("agenda_bucket", "today") in {"today", "overdue"} or i.get("stale_or_unavailable")
+        ]
         plan_items.sort(
-            key=lambda r: (bool(r.get("is_done")), r.get("priority_rank", 4), r.get("time_label") or "99:99")
+            key=lambda r: (
+                bool(r.get("is_done")),
+                r.get("time_label") in (None, "", "—"),
+                r.get("time_label") or "99:99",
+            )
         )
         section.items, section.hidden_count = self._apply_actor_state(plan_items)
-        if errors and not section.items:
+        if errors and not (section.items or any(section.meta["agenda"].values())):
             section.status = "unavailable"
             section.reason = "Не удалось загрузить план на сегодня."
         elif errors:

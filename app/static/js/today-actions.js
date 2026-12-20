@@ -56,6 +56,7 @@
     form.querySelector('[type=submit]').disabled = false;
     form.querySelector('[role=status]').textContent = '';
     dialog.querySelector('[data-today-complete-label]').textContent = trigger.dataset.taskLabel || '';
+    dialog.querySelector('[data-today-recurring-note]').hidden = trigger.dataset.recurring !== '1';
     dialog.showModal();
   });
 

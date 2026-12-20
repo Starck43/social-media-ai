@@ -535,8 +535,38 @@ dialog.shell-right-panel {
 	z-index: 30;
 }
 
-.chat-dock-launcher > button {
-	min-height: 44px;
+.chat-dock-launcher .chat-dock-toggle {
+	box-sizing: border-box;
+	min-inline-size: 44px;
+	block-size: 44px;
+	gap: 0;
+	padding: 0 11px;
+	border-radius: 999px;
+	box-shadow: 0 2px 8px var(--color-border);
+}
+
+.chat-dock-toggle .ui-icon { width: 20px; height: 20px; }
+
+.chat-dock-toggle-label {
+	overflow: hidden;
+	max-inline-size: 0;
+	opacity: 0;
+	white-space: nowrap;
+	transition: max-inline-size 160ms ease, margin-inline-start 160ms ease, opacity 120ms ease;
+}
+
+.chat-dock-toggle:focus-visible .chat-dock-toggle-label {
+	max-inline-size: 12em;
+	margin-inline-start: .5rem;
+	opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-dock-toggle:hover .chat-dock-toggle-label {
+		max-inline-size: 12em;
+		margin-inline-start: .5rem;
+		opacity: 1;
+	}
 }
 
 .shell-icon-button.shell-bell {
@@ -862,10 +892,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:
 .shell-nav-group { padding-inline:12px; }
 .shell-sidebar .shell-icon-button { border-radius:12px; }
 
-/* --- Control heights (≥768px). Kept at the very end of shell.css so this
-   block stays after .chat-dock-launcher > button { min-height: 44px } and
-   .ui-notification-panel :is(button) { min-height: 44px } (same 0-1-1
-   specificity): from 768px up 36px must keep winning. --- */
+/* Compact desktop controls; the floating dock keeps its explicit 44px target. */
 
 @media (min-width: 768px) {
     .ui-shell button,

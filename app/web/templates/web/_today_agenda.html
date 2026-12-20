@@ -13,31 +13,31 @@
     {% if rows %}<ul class="today-list">
         {% for item in rows %}
         <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row">
-            {% if item.can_complete and item.task_version %}
+            {% if item.get('can_complete') and item.get('task_version') %}
             <button type="button" class="today-complete-trigger" data-today-complete="{{ item.id }}"
-                    data-task-version="{{ item.task_version }}" data-task-label="{{ item.title }}"
+                    data-task-version="{{ item.get('task_version') }}" data-task-label="{{ item.title }}" data-recurring="{{ 1 if item.get('recurring') else 0 }}"
                     aria-label="Закрыть задачу #{{ item.id }}: {{ item.title }}" aria-haspopup="dialog"></button>
             {% else %}
-            <span class="today-agenda-marker" aria-hidden="true">{{ icon('clock' if item.recurring else 'calendar', 'today-action-icon') }}</span>
+            <span class="today-agenda-marker" aria-hidden="true">{{ icon('clock' if item.get('recurring') else 'calendar', 'today-action-icon') }}</span>
             {% endif %}
             <div class="today-row-body">
-                <a class="today-row-title" href="{{ item.href }}">{% if item.canonical %}#{{ item.id }} · {% endif %}{{ item.title }}</a>
+                <a class="today-row-title" href="{{ item.href }}">{% if item.get('canonical') %}#{{ item.id }} · {% endif %}{{ item.title }}</a>
                 <p class="today-row-meta">
-                {% if item.canonical %}
+                {% if item.get('canonical') %}
                     {% if bucket == 'overdue' %}<strong class="today-late">Просрочено</strong> · {% endif %}
                     {% if item.deadline_label %}<span>Срок: {{ item.deadline_label }}</span> · {% endif %}
                     <span>{{ item.priority_label }} приоритет</span>
-                    {% if item.recurring %}<span class="today-repeats">{{ icon('refresh', 'today-action-icon') }} По расписанию</span>{% endif %}
-                {% else %}{{ item.time_label|default('') }}{% if item.summary %} · {{ item.summary }}{% endif %}{% endif %}
+                    {% if item.get('recurring') %}<span class="today-repeats">{{ icon('refresh', 'today-action-icon') }} По расписанию</span>{% endif %}
+                {% else %}{{ item.time_label|default('') }}{% if item.get('summary') %} · {{ item.get('summary') }}{% endif %}{% endif %}
                 </p>
-                {% if item.recurring %}
-                <p class="today-row-meta">{% if item.last_run_exists %}Последний запуск: {% endif %}{{ item.last_run_label }}{% if item.next_run_label %} · Следующий: {{ item.next_run_label }}{% endif %}</p>
+                {% if item.get('recurring') %}
+                <p class="today-row-meta">{% if item.get('last_run_exists') %}Последний запуск: {% endif %}{{ item.last_run_label }}{% if item.get('next_run_label') %} · Следующий: {{ item.get('next_run_label') }}{% endif %}</p>
                 {% endif %}
-                {% if item.stale_or_unavailable and item.marker_label %}<span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ item.marker_label }}</span>{% endif %}
-                {% if item.actor_state %}<span data-today-actor-state="{{ item.actor_state }}" class="today-inline-badge">{{ {'seen':'Просмотрено','snoozed':'Отложено','dismissed':'Скрыто'}.get(item.actor_state, '') }}</span>{% endif %}
+                {% if item.get('stale_or_unavailable') and item.get('marker_label') %}<span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ item.get('marker_label') }}</span>{% endif %}
+                {% if item.get('actor_state') %}<span data-today-actor-state="{{ item.get('actor_state') }}" class="today-inline-badge">{{ {'seen':'Просмотрено','snoozed':'Отложено','dismissed':'Скрыто'}.get(item.get('actor_state'), '') }}</span>{% endif %}
                 <div class="today-row-actions">
-                    {% if item.canonical %}{{ result_link(item) }}{% endif %}
-                    {% if item.can_delegate %}<a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}?tab=agent" data-today-delegate>Поручить агенту</a>{% endif %}
+                    {% if item.get('canonical') %}{{ result_link(item) }}{% endif %}
+                    {% if item.get('can_delegate') %}<a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}?tab=agent" data-today-delegate>Поручить агенту</a>{% endif %}
                     {{ controls(item, today, csrf) }}
                 </div>
             </div>

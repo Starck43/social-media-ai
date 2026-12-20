@@ -1,16 +1,17 @@
-{% if user and tenant and request.query_params.get('embedded') != '1' and section != 'chat' and (not perms or perms.can_open_chat) %}
+{% if user and tenant and request.query_params.get('embedded') != '1' and section != 'chat' and perms and perms.can_open_chat %}
 <div class="chat-dock-launcher z-30" data-chat-dock-container>
     <button
         type="button"
         id="chat-dock-toggle"
         data-chat-dock-toggle
+        aria-haspopup="dialog"
         aria-controls="chat-dock-drawer"
         aria-expanded="false"
         aria-label="Спросить агента"
-        class="inline-flex items-center gap-2 rounded-full bg-cyan-600 hover:bg-cyan-500 text-white px-4 py-2.5 text-xs font-semibold shadow-lg transition-colors focus:outline-none focus:ring-2 focus:ring-cyan-400"
+        class="ui-button ui-button-soft chat-dock-toggle"
     >
         {{ icon('chat') }}
-        <span>Спросить агента</span>
+        <span class="chat-dock-toggle-label" aria-hidden="true">Спросить агента</span>
     </button>
 </div>
 
@@ -75,7 +76,7 @@
         </div>
 
         <div class="space-y-1.5" data-dock-suggestions-wrap hidden>
-            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Актуальные вопросы по странице</p>
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400">{% if section == 'dashboard' %}Добавить вопрос в черновик{% else %}Актуальные вопросы по странице{% endif %}</p>
             <div class="chat-dock-suggestions" data-dock-suggestions role="group" aria-label="Актуальные вопросы по странице"></div>
         </div>
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 
@@ -625,14 +626,27 @@ async def dashboard(request: Request):
     )
 
 
+def _today_return(form):
+    """Keep view options when using the canonical authenticated home route."""
+    from fastapi.responses import RedirectResponse
+
+    from app.services.workspace.today import normalize_scope
+
+    query = {"scope": normalize_scope(str(form.get("scope") or ""))}
+    for key in ("show_dismissed", "older"):
+        if form.get(key) == "1":
+            query[key] = "1"
+    return RedirectResponse("/web/?" + urlencode(query), status_code=303, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/today/item-state")
 async def today_item_state(request: Request):
     """Per-actor seen/snooze/dismiss state for Today items without copying module rows."""
-    from fastapi.responses import JSONResponse, RedirectResponse
+    from fastapi.responses import JSONResponse
     from sqlalchemy.exc import SQLAlchemyError
 
     from app.services.planner.tasks import PlannerUnavailable
-    from app.services.workspace.today import normalize_scope, record_actor_item_state
+    from app.services.workspace.today import record_actor_item_state
     from app.web.deps import ensure_csrf
 
     user = getattr(request.state, "web_user", None)
@@ -647,7 +661,6 @@ async def today_item_state(request: Request):
 
     item_key = str(form.get("item_key") or "").strip()
     operation = str(form.get("operation") or "").strip().lower()
-    scope = normalize_scope(str(form.get("scope") or "mine"))
     raw_snooze = str(form.get("snooze_minutes") or "240").strip()
     snooze_minutes = int(raw_snooze) if raw_snooze.isdecimal() else 240
 
@@ -681,13 +694,13 @@ async def today_item_state(request: Request):
     accept = (request.headers.get("accept") or "").lower()
     if "application/json" in accept or request.headers.get("x-requested-with") == "XMLHttpRequest":
         return JSONResponse({"ok": True, "item_state": entry}, headers={"Cache-Control": "no-store"})
-    return RedirectResponse(f"/?view=today&scope={scope}", status_code=303)
+    return _today_return(form)
 
 
 @router.post("/today/results/{workspace_id}/{run_id}/seen")
 async def today_result_seen(request: Request, workspace_id: int, run_id: int):
     """A POST explicitly marks just one accessible terminal run for this viewer."""
-    from fastapi.responses import JSONResponse, RedirectResponse
+    from fastapi.responses import JSONResponse
     from sqlalchemy.exc import SQLAlchemyError
 
     from app.web.deps import ensure_csrf
@@ -706,9 +719,7 @@ async def today_result_seen(request: Request, workspace_id: int, run_id: int):
         return JSONResponse({"error": "storage_unavailable"}, status_code=503)
     if not saved:
         return JSONResponse({"error": "not_found"}, status_code=404)
-    return RedirectResponse(
-        "/web/?older=1" if form.get("older") == "1" else "/web/", status_code=303, headers={"Cache-Control": "no-store"}
-    )
+    return _today_return(form)
 
 
 @router.post("/today/tasks/{workspace_id}/{task_id}/open")

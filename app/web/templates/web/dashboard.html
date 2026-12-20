@@ -27,25 +27,30 @@
 {% block page_actions %}{% if today_date_label | default('') %}<span class="today-header-date">{{ today_date_label }}</span>{% endif %}{% if next_step|default(none) %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block content %}
 {% from "web/_today_agenda.html" import agenda_list with context %}
+{% macro today_view_inputs(today) -%}
+    <input type="hidden" name="scope" value="{{ today.scope }}">
+    {% if today.include_dismissed %}<input type="hidden" name="show_dismissed" value="1">{% endif %}
+    {% if feed_older|default(false) %}<input type="hidden" name="older" value="1">{% endif %}
+{%- endmacro %}
 {% macro render_item_state_controls(item, today, csrf) %}
 {% if item.actor_state in ('dismissed', 'snoozed') %}
 <form method="post" action="/web/today/item-state" class="inline-flex">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="item_key" value="{{ item.item_key }}">
-    <input type="hidden" name="scope" value="{{ today.scope }}">
+    {{ today_view_inputs(today) }}
     <button type="submit" name="operation" value="restore" class="ui-button ui-button-small ui-button-quiet" aria-label="Вернуть: {{ item.title }}" title="Вернуть">{{ icon('arrow', 'today-action-icon') }}<span>Вернуть</span></button>
 </form>
 {% else %}
 <form method="post" action="/web/today/item-state" class="inline-flex">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="item_key" value="{{ item.item_key }}">
-    <input type="hidden" name="scope" value="{{ today.scope }}">
+    {{ today_view_inputs(today) }}
     <button type="submit" name="operation" value="snooze" class="ui-button ui-button-small ui-button-quiet" aria-label="Отложить: {{ item.title }}" title="Отложить на 4 часа">{{ icon('clock', 'today-action-icon') }}</button>
 </form>
 <form method="post" action="/web/today/item-state" class="inline-flex">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="item_key" value="{{ item.item_key }}">
-    <input type="hidden" name="scope" value="{{ today.scope }}">
+    {{ today_view_inputs(today) }}
     <button type="submit" name="operation" value="dismiss" class="ui-button ui-button-icon ui-button-quiet today-delete-button" aria-label="Скрыть: {{ item.title }}" title="Скрыть">{{ icon('close') }}</button>
 </form>
 {% endif %}
@@ -82,13 +87,13 @@
     <div data-today-workspace data-workspace-id="{{ today.workspace_id or '' }}" data-user-id="{{ today.user_id or '' }}" class="space-y-5">
         <div data-today-toolbar class="ui-filter-panel flex flex-wrap items-center justify-between gap-3">
             <div class="ui-segments" data-today-scope-switch role="group" aria-label="Охват страницы Сегодня">
-                <a href="/?view=today&amp;scope=mine{% if today.include_dismissed %}&amp;show_dismissed=1{% endif %}"
+                <a href="/web/?scope=mine{% if today.include_dismissed %}&amp;show_dismissed=1{% endif %}"
                    data-today-scope="mine"
                    {% if today.scope == 'mine' %}aria-current="true"{% endif %}
                    class="ui-segment {% if today.scope == 'mine' %}font-semibold{% endif %}">
                     Моё
                 </a>
-                <a href="/?view=today&amp;scope=team{% if today.include_dismissed %}&amp;show_dismissed=1{% endif %}"
+                <a href="/web/?scope=team{% if today.include_dismissed %}&amp;show_dismissed=1{% endif %}"
                    data-today-scope="team"
                    {% if today.scope == 'team' %}aria-current="true"{% endif %}
                    class="ui-segment {% if today.scope == 'team' %}font-semibold{% endif %}">
@@ -98,9 +103,9 @@
             {% if today.include_dismissed or total_hidden > 0 or (today.by_key.get('today_plan') or {}).get('meta', {}).get('has_dismissed') %}
             <div class="text-xs">
                 {% if today.include_dismissed %}
-                <a href="/?view=today&amp;scope={{ today.scope }}" data-today-toggle-dismissed class="today-toolbar-link">Не показывать скрытые</a>
+                <a href="/web/?scope={{ today.scope }}" data-today-toggle-dismissed class="today-toolbar-link">Не показывать скрытые</a>
                 {% else %}
-                <a href="/?view=today&amp;scope={{ today.scope }}&amp;show_dismissed=1" data-today-toggle-dismissed class="today-toolbar-link">Показать скрытые</a>
+                <a href="/web/?scope={{ today.scope }}&amp;show_dismissed=1" data-today-toggle-dismissed class="today-toolbar-link">Показать скрытые</a>
                 {% endif %}
             </div>
             {% endif %}

@@ -495,7 +495,7 @@ async def test_persist_task_create_requires_caller_owned_transaction() -> None:
 async def test_legacy_cli_create_rolls_back_task_when_source_link_write_fails(monkeypatch) -> None:
     """The CLI legacy create path keeps task and source association in one transaction."""
     from app.models import AgentTask
-    from cli.main import _add_task
+    from tests.shared.legacy_cli_writers import _add_task
 
     async with await historical_api_client() as client:
         owner = None

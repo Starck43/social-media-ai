@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import re
+import socket
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import uvicorn
 from bs4 import BeautifulSoup
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.hashing import get_password_hash
 from app.main import create_application
 from app.models import AgentScenario, TenantUser, User
-from app.models.planner import Task, TaskTrigger
+from app.models.planner import Task, TaskTrigger, today_task_dispositions
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from tests.jobs.test_p22_t03_execution_plan_db import workspace  # noqa: F401
@@ -25,18 +30,53 @@ from tests.support.schema_guard import require_isolated_schema
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-async def login(client, user, password):
-    client.cookies.clear()  # real fresh signed session, not a GET /login by an already authenticated visitor
-    login_page = await client.get("/web/login")
-    csrf = BeautifulSoup(login_page.text, "html.parser").select_one('input[name="_csrf"]')["value"]
-    response = await client.post("/web/login", data={"username": user.username, "password": password, "_csrf": csrf})
-    assert response.status_code in {302, 303}
-    landing = await client.get("/web/")
-    assert landing.status_code == 200
-    return BeautifulSoup(landing.text, "html.parser").select_one('input[name="_csrf"]')["value"]
+@asynccontextmanager
+async def local_http(app):
+    # Native form redirects are not delivered to Playwright route.fulfill handlers.
+    # Use a real, private loopback listener only in the disposable test environment.
+    # Disabling lifespan prevents worker, scheduler or provider startup.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        address, port = listener.getsockname()
+        server = uvicorn.Server(uvicorn.Config(app, lifespan="off", access_log=False, log_config=None))
+        running = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(10):
+                while not server.started:
+                    if running.done():
+                        await running
+                        raise RuntimeError("private test HTTP server exited before accepting requests")
+                    await asyncio.sleep(0.02)
+            yield f"http://{address}:{port}"
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(running, timeout=10)
 
 
-async def test_signed_browser_two_workspaces_dialog_persistence_revocation(workspace):
+async def login(context, user, password):
+    await context.clear_cookies()
+    client = context.request
+    login_page = await client.get("/web/login", max_redirects=0)
+    assert login_page.status == 200
+    csrf = BeautifulSoup(await login_page.text(), "html.parser").select_one('input[name="_csrf"]')["value"]
+    response = await client.post(
+        "/web/login", form={"username": user.username, "password": password, "_csrf": csrf}, max_redirects=0
+    )
+    assert response.status in {302, 303}
+    landing = await client.get("/web/", max_redirects=0)
+    assert landing.status == 200
+    return BeautifulSoup(await landing.text(), "html.parser").select_one('input[name="_csrf"]')["value"]
+
+
+async def submit_from_page(page, button, path):
+    async with page.expect_response(lambda r: r.request.method == "POST" and urlsplit(r.url).path == path) as response:
+        await button.click()
+    r = await response.value
+    assert r.status == 303, (path, r.status)
+    return urlsplit(r.headers["location"])
+
+
+async def test_signed_browser_two_workspaces_dialog_persistence_revocation(workspace, monkeypatch):
     from playwright.async_api import async_playwright, expect
 
     from tests.tasks.test_p22_t71_web_contracts import web_plan
@@ -115,46 +155,31 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
             .where(User.id.in_([user.id, workspace.other_user.id]))
             .values(hashed_password=get_password_hash(pw))
         )
-    app = create_application()
-    base = "https://today.invalid"
-    async with AsyncClient(transport=ASGITransport(app=app), base_url=base, follow_redirects=False) as client:
-        await login(client, user, pw)
-        page0 = await client.get("/web/")
-        assert page0.status_code == 200
-        selector = BeautifulSoup(page0.text, "html.parser")
-        csrf = selector.select_one('input[name="_csrf"]')["value"]
-        selected = await client.post("/web/workspaces/select", data={"_csrf": csrf, "tenant_id": t1.id})
-        assert selected.status_code in {302, 303}
+    # Use signed SessionMiddleware cookies on the test-only HTTP listener.
+    # This setting only applies while the test application assembles its middleware.
+    with monkeypatch.context() as m:
+        m.setattr(settings, "ENVIRONMENT", "development")
+        app = create_application()
+    async with local_http(app) as base:
         reqs = []
-
-        async def bridge(route):
-            req = route.request
-            parts = urlsplit(req.url)
-            # All same-origin requests, not selected helpers, go into the real application.
-            if parts.netloc != "today.invalid":
-                await route.abort()
-                return
-            path = parts.path + ("?" + parts.query if parts.query else "")
-            # The authenticated AsyncClient owns its signed session, including mutations and redirects.
-            headers = {
-                k: v
-                for k, v in (await req.all_headers()).items()
-                if k.lower() not in {"host", "cookie", "content-length", "accept-encoding"}
-            }
-            response = await client.request(req.method, path, headers=headers, content=req.post_data_buffer)
-            reqs.append((req.method, parts.path, response.status_code))
-            rh = {
-                k: v
-                for k, v in response.headers.items()
-                if k.lower() not in {"set-cookie", "content-length", "content-encoding", "transfer-encoding"}
-            }
-            await route.fulfill(status=response.status_code, headers=rh, body=response.content)
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
-            pg = await browser.new_page(viewport={"width": 1440, "height": 900})
+            context = await browser.new_context(
+                base_url=base, viewport={"width": 1440, "height": 900}, service_workers="block"
+            )
+            pg = await context.new_page()
+            # Block all browser fetches except the fixture listener; do not fulfill
+            # or intercept its same-origin 303/GET hops as simulated network responses.
+            await context.route(re.compile(r"^(?!" + re.escape(base) + r"(?:/|$))"), lambda route: route.abort())
+            pg.on("response", lambda r: reqs.append((r.request.method, urlsplit(r.url).path, r.status)))
+            client = context.request
             try:
-                await pg.route("**/*", bridge)
+                csrf = await login(context, user, pw)
+                selected = await client.post(
+                    "/web/workspaces/select", form={"_csrf": csrf, "tenant_id": t1.id}, max_redirects=0
+                )
+                assert selected.status in {302, 303}
                 await pg.goto(base + "/web/")
                 await expect(pg.locator("[data-today-workspace]")).to_have_attribute("data-workspace-id", str(t1.id))
                 await expect(
@@ -188,8 +213,50 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                         assert await pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
                 await pg.set_viewport_size({"width": 1440, "height": 900})
                 assert not [(m, path) for m, path, _ in reqs if m == "POST"]
+                foreign_result_path = f"/web/today/tasks/{t2.id}/{other.id}/open"
+                wrong_run = await client.post(
+                    foreign_result_path, form={"_csrf": csrf, "destination": "results", "run_id": r1}, max_redirects=0
+                )
+                assert wrong_run.status == 404
+                location = await submit_from_page(
+                    pg,
+                    pg.locator(f'[data-fresh-run="{r2}"]').get_by_role(
+                        "button", name="Все результаты задачи", exact=False
+                    ),
+                    foreign_result_path,
+                )
+                assert location.path == f"/web/tasks/{other.id}/results"
+                await expect(pg.locator(f'[data-task-results-view][data-results-task-id="{other.id}"]')).to_be_visible()
+                selected_again = await client.post(
+                    "/web/workspaces/select", form={"_csrf": csrf, "tenant_id": t1.id}, max_redirects=0
+                )
+                assert selected_again.status in {302, 303}
+                await pg.goto("/web/?scope=team&show_dismissed=1")
                 row = pg.locator(f'[data-today-item="plan:task:{t1.id}:{paused.id}"]')
-                await row.locator("button[value=snooze]").click()
+                async with pg.expect_response(
+                    lambda r: r.request.method == "GET"
+                    and urlsplit(r.url).path == "/web/"
+                    and parse_qs(urlsplit(r.url).query).get("show_dismissed") == ["1"]
+                ) as followed:
+                    location = await submit_from_page(pg, row.locator("button[value=snooze]"), "/web/today/item-state")
+                assert location.path == "/web/"
+                assert parse_qs(location.query) == {"scope": ["team"], "show_dismissed": ["1"]}
+                assert (await followed.value).status == 200
+                async with async_session_maker() as db:
+                    state = today_task_dispositions.c
+                    saved = (
+                        await db.execute(
+                            select(state.snoozed_until, state.dismissed, state.seen_at).where(
+                                state.tenant_id == t1.id, state.user_id == user.id, state.task_id == paused.id
+                            )
+                        )
+                    ).one()
+                    assert (
+                        datetime.now(timezone.utc)
+                        < saved.snoozed_until
+                        <= datetime.now(timezone.utc) + timedelta(hours=4)
+                    )
+                    assert saved.dismissed is False and saved.seen_at is None
                 await expect(
                     pg.locator(f'[data-agenda-group="snoozed"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
                 ).to_be_visible()
@@ -208,7 +275,21 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 await expect(old_row).to_be_visible()
                 await expect(new_row).to_be_visible()
                 assert not [(m, path) for m, path, _ in reqs if m == "POST" and path.endswith("/seen")]
-                await old_row.get_by_role("button", name=f"Пометить запуск #{r1} просмотренным").click()
+                async with pg.expect_response(
+                    lambda r: r.request.method == "GET"
+                    and urlsplit(r.url).path == "/web/"
+                    and parse_qs(urlsplit(r.url).query).get("scope") == ["team"]
+                ) as followed:
+                    location = await submit_from_page(
+                        pg,
+                        old_row.get_by_role("button", name=f"Пометить запуск #{r1} просмотренным"),
+                        f"/web/today/results/{t1.id}/{r1}/seen",
+                    )
+                assert location.path == "/web/" and parse_qs(location.query) == {
+                    "scope": ["team"],
+                    "show_dismissed": ["1"],
+                }
+                assert (await followed.value).status == 200
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
                 await expect(new_row).to_be_visible()
                 async with async_session_maker() as db:
@@ -216,9 +297,11 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                         await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == ontime.id))
                         == "todo"
                     )
-                csrf = await login(client, user, pw)
-                selected_again = await client.post("/web/workspaces/select", data={"_csrf": csrf, "tenant_id": t1.id})
-                assert selected_again.status_code in {302, 303}
+                csrf = await login(context, user, pw)
+                selected_again = await client.post(
+                    "/web/workspaces/select", form={"_csrf": csrf, "tenant_id": t1.id}, max_redirects=0
+                )
+                assert selected_again.status in {302, 303}
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
                 await expect(
@@ -229,7 +312,11 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 await pg.locator("#today-complete-dialog").get_by_role("button", name="Отмена").click()
                 await expect(ctl).to_be_visible()
                 await ctl.click()
-                await pg.locator("#today-complete-dialog").get_by_role("button", name="Закрыть задачу").click()
+                await submit_from_page(
+                    pg,
+                    pg.locator("#today-complete-dialog").get_by_role("button", name="Закрыть задачу"),
+                    f"/web/tasks/{due.id}/complete",
+                )
                 await expect(ctl).to_have_count(0)
                 await pg.locator(".today-completed > summary").click()
                 await expect(
@@ -261,20 +348,24 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                     pg.locator(f'a[data-today-delegate][href="/web/tasks/{ready.id}?tab=agent"]')
                 ).to_have_count(0)
                 assert other.title not in (await pg.content()) and foreign.title not in (await pg.content())
-                after = await client.post(f"/web/today/tasks/{t2.id}/{foreign.id}/open", data={"_csrf": csrf})
-                assert after.status_code == 404
+                after = await client.post(
+                    f"/web/today/tasks/{t2.id}/{foreign.id}/open", form={"_csrf": csrf}, max_redirects=0
+                )
+                assert after.status == 404
                 # Invalid CSRF cannot close the task. Reader cannot perform the stale owner's mutation.
                 assert (
                     await client.post(
-                        f"/web/tasks/{paused.id}/complete", data={"expected_version": 1, "_csrf": "invalid"}
+                        f"/web/tasks/{paused.id}/complete",
+                        form={"expected_version": 1, "_csrf": "invalid"},
+                        max_redirects=0,
                     )
-                ).status_code == 403
-                csrf = await login(client, workspace.other_user, pw)
+                ).status == 403
+                csrf = await login(context, workspace.other_user, pw)
                 await pg.reload()
                 await expect(pg.locator(f'[data-today-complete="{paused.id}"]')).to_have_count(0)
                 denied = await client.post(
-                    f"/web/tasks/{paused.id}/complete", data={"expected_version": 1, "_csrf": csrf}
+                    f"/web/tasks/{paused.id}/complete", form={"expected_version": 1, "_csrf": csrf}, max_redirects=0
                 )
-                assert denied.status_code in {403, 404}
+                assert denied.status in {403, 404}
             finally:
                 await browser.close()

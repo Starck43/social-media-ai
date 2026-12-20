@@ -23,7 +23,7 @@
                     <button class="ui-button ui-button-small ui-button-quiet">Все результаты задачи в «{{ r.workspace_label }}»</button>
                 </form>{% endif %}
                 <form method="post" action="/web/today/results/{{ r.workspace_id }}/{{ r.run_id }}/seen">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="older" value="{{ '1' if feed_older|default(false) else '0' }}">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">{{ today_view_inputs(today) }}
                     <button class="ui-button ui-button-small ui-button-quiet" aria-label="Пометить запуск #{{ r.run_id }} просмотренным">{{ icon('check','today-action-icon') }} Просмотрено</button>
                 </form>
             </div>

@@ -41,7 +41,7 @@ class SurfaceSeamTests(unittest.TestCase):
         cases = (
             ("tests/shared/legacy_api_writers.py", "create_task", None, {"prepare_task_plan_create"}),
             ("tests/shared/legacy_web_writer.py", "task_create", None, {"prepare_task_plan_create"}),
-            ("cli/commands/tasks.py", "task_add", None, {"prepare_task_plan_create"}),
+            ("tests/shared/legacy_cli_writers.py", "task_add", None, {"prepare_task_plan_create"}),
             (
                 "tests/shared/legacy_agent_writers.py",
                 "task_add",
@@ -90,7 +90,12 @@ class SurfaceSeamTests(unittest.TestCase):
     def test_cli_operator_and_explicit_tenant_boundaries_are_retained(self):
         path = "cli/commands/tasks.py"
         self.assertIn("_require_operator_context", calls(function(path, "_task_operator_boundary")))
-        for name in ("_run_task", "task_update", "task_digest_send_cmd"):
+        for name in ("_run_task", "task_update", "task_digest_send_cmd", "_retired_write"):
+            path = (
+                "tests/shared/legacy_cli_writers.py"
+                if name in {"_run_task", "task_update"}
+                else "cli/commands/tasks.py"
+            )
             with self.subTest(name=name):
                 self.assertIn("_require_explicit_tenant", calls(function(path, name)))
 

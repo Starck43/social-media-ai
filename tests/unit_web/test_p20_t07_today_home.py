@@ -710,6 +710,13 @@ async def test_today_item_state_endpoint_enforces_csrf_and_auth():
         assert resp.status_code == 200
         assert get_actor_item_states(10, 7, session=req.session)["decision:action:7:9"]["state"] == "dismissed"
 
+        # Real HTML form returns directly to /web/; the legacy root drops all query options.
+        req.headers = {"accept": "text/html"}
+        form_data.update(scope="team", show_dismissed="1", older="1")
+        html_response = await today_item_state(req)
+        assert html_response.status_code == 303
+        assert html_response.headers["location"] == "/web/?scope=team&show_dismissed=1&older=1"
+
         # Bad CSRF -> 403
         form_data["_csrf"] = "bad"
         resp_bad = await today_item_state(req)

@@ -1,5 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import control %}
+{% from "web/_ui_components.html" import status_chip %}
 
 {% block title %}Веб-ресёрч и разбор сайтов — AI Assistant{% endblock %}
 {% block page_heading %}Веб-ресёрч и чтение публичных страниц{% endblock %}
@@ -14,17 +15,13 @@
     <div class="ui-card space-y-2">
         <h2 class="font-semibold">Движок и безопасность</h2>
         <div class="flex flex-wrap items-center gap-2">
-            <span class="inline-flex items-center text-xs px-2 py-0.5 rounded font-medium bg-cyan-950/80 text-cyan-300 border border-cyan-700/50">
-                {{ status.label }}
-            </span>
+            {{ status_chip(status.label, tone="accent") }}
             {% if status.chromium_default_active %}
-            <span class="inline-flex items-center text-xs px-2 py-0.5 rounded font-medium bg-emerald-950/80 text-emerald-300 border border-emerald-700/50">
-                Chromium default под капотом
-            </span>
+            {{ status_chip("Chromium default под капотом", tone="success") }}
             {% endif %}
         </div>
         <p class="text-xs ui-muted">{{ status.note }}</p>
-        <div class="pt-2 border-t border-slate-800 text-xs space-y-1">
+        <div class="pt-2 ui-divider-t text-xs space-y-1">
             <div>Лимит запросов сегодня: <strong>{{ status.budget.daily_remaining }}</strong> из {{ status.budget.daily_quota }}</div>
             <div>Макс. страниц за запуск: <strong>{{ status.budget.max_fetches_per_run }}</strong></div>
         </div>
@@ -55,14 +52,14 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3" data-p20-web-research="presets">
             {% for item in presets %}
             <a href="/web/knowledge/research?preset={{ item.key }}&q={{ query|urlencode }}&url={{ target_url|urlencode }}"
-               class="p-3 rounded border text-left transition {{ 'border-cyan-500 bg-cyan-950/30' if active_preset == item.key else 'border-slate-800 hover:border-slate-700' }}">
+               class="ui-preset-card{% if active_preset == item.key %} ui-preset-card--active{% endif %}">
                 <div class="text-xs font-semibold">{{ item.title }}</div>
                 <div class="mt-1 text-xs ui-muted">{{ item.description }}</div>
             </a>
             {% endfor %}
         </div>
 
-        <form method="post" action="/web/knowledge/research" class="space-y-3 pt-2 border-t border-slate-800">
+        <form method="post" action="/web/knowledge/research" class="space-y-3 pt-2 ui-divider-t">
             <input type="hidden" name="csrf_token" value="{{ csrf }}">
             <input type="hidden" name="preset" value="{{ active_preset }}">
 
@@ -100,34 +97,28 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-sm font-semibold">Результат: {{ run_result.preset_title }}</h2>
             <div class="flex flex-wrap items-center gap-2 text-xs">
-                <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-200">
-                    Провайдер: {{ run_result.provider_used }}
-                </span>
+                {{ status_chip("Провайдер: " ~ run_result.provider_used, tone="muted") }}
                 {% if run_result.is_stub %}
-                <span class="px-2 py-0.5 rounded bg-amber-950/90 text-amber-300 border border-amber-700/60" data-p20-stub-badge="true">
-                    ТЕСТОВАЯ ЗАГЛУШКА O-5 — НЕ ЖИВОЙ ИСТОЧНИК
-                </span>
+                {{ status_chip("ТЕСТОВАЯ ЗАГЛУШКА O-5 — НЕ ЖИВОЙ ИСТОЧНИК", tone="warning", data_attrs={"data-p20-stub-badge": "true"}) }}
                 {% else %}
-                <span class="px-2 py-0.5 rounded bg-emerald-950/90 text-emerald-300 border border-emerald-700/60">
-                    Покрытие цитатами: {{ (run_result.citation_coverage * 100)|round(0)|int }}%
-                </span>
+                {{ status_chip("Покрытие цитатами: " ~ ((run_result.citation_coverage * 100)|round(0)|int) ~ "%", tone="success") }}
                 {% endif %}
             </div>
         </div>
 
         {% if run_result.is_stub and run_result.stub_warning %}
-        <div class="p-3 rounded border border-amber-700/60 bg-amber-950/40 text-xs text-amber-200" role="alert">
+        <div class="ui-callout ui-callout--warning" role="alert">
             {{ run_result.stub_warning }}
         </div>
         {% endif %}
 
-        <div class="p-3 rounded bg-slate-900/70 border border-slate-800 text-xs whitespace-pre-wrap">{{ run_result.summary_text }}</div>
+        <div class="p-3 ui-surface-subtle text-xs whitespace-pre-wrap">{{ run_result.summary_text }}</div>
 
         {% if run_result.pages %}
         <div class="space-y-3">
             <h3 class="text-xs font-semibold uppercase tracking-wider ui-muted">Проверенные снимки публичных страниц</h3>
             {% for page in run_result.pages %}
-            <article class="p-3 rounded border border-slate-800 space-y-2">
+            <article class="p-3 ui-surface-subtle space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="font-medium text-sm">{{ page.title }}</div>
                     <code class="text-xs ui-muted">{{ page.content_hash[:24] }}…</code>
@@ -136,7 +127,7 @@
                     URL: {{ page.canonical_url }} · Статус: {{ page.status_code }} · Размер: {{ page.byte_length }} байт
                 </div>
                 {% if page.prompt_injection_detected %}
-                <div class="text-xs text-amber-300">
+                <div class="text-xs text-amber-700 dark:text-amber-300">
                     ⚠️ Обнаружены и нейтрализованы подозрительные инструкции во внешнем тексте: {{ page.injection_markers|join(", ") }}
                 </div>
                 {% endif %}
@@ -148,16 +139,16 @@
 
         {% if run_result.refusals %}
         <div class="space-y-2">
-            <h3 class="text-xs font-semibold uppercase tracking-wider text-rose-300">Отклонённые адреса</h3>
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-300">Отклонённые адреса</h3>
             {% for ref in run_result.refusals %}
-            <div class="p-2 rounded border border-rose-800/60 bg-rose-950/30 text-xs text-rose-200">
+            <div class="ui-callout ui-callout--danger">
                 <strong>{{ ref.url }}</strong> — {{ ref.message }} (<code>{{ ref.code }}</code>)
             </div>
             {% endfor %}
         </div>
         {% endif %}
 
-        <div class="pt-3 border-t border-slate-800 flex flex-wrap gap-2">
+        <div class="pt-3 ui-divider-t flex flex-wrap gap-2">
             {% for act in run_result.recommended_actions %}
             <a href="{{ act.href }}" class="ui-control text-xs">{{ act.label }}</a>
             {% endfor %}
@@ -170,7 +161,7 @@
         <h2 class="text-sm font-semibold">Сохранённые снимки страниц текущего пространства</h2>
         <div class="space-y-2">
             {% for snap in saved_snapshots %}
-            <div class="p-3 rounded border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="p-3 ui-surface-subtle flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                     <div class="font-medium">{{ snap.title }}</div>
                     <div class="ui-muted">{{ snap.source_ref }} · <code>{{ snap.revision_hash[:24] }}…</code></div>

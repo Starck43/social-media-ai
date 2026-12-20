@@ -59,7 +59,7 @@ body[data-shell-section="scenarios"] .shell-content {
     gap: 0.75rem 1rem;
     padding: 0.65rem 0.9rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.875rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
 }
 
@@ -82,7 +82,7 @@ body[data-shell-section="scenarios"] .shell-content {
     min-height: 36px;
     padding: 0.25rem 0.7rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
     background: var(--color-bg);
     color: var(--color-text-secondary);
     transition: border-color 140ms ease;
@@ -158,7 +158,7 @@ body[data-shell-section="scenarios"] .shell-content {
     gap: 0.65rem;
     padding: 0.8rem 1rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.75rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     transition: border-color 140ms ease, background-color 140ms ease;
 }
@@ -280,7 +280,7 @@ body[data-shell-section="scenarios"] .shell-content {
     min-height: 34px;
     padding: 0.38rem 0.65rem;
     border: 0;
-    border-radius: 0.45rem;
+    border-radius: var(--ui-radius-control);
     background: transparent;
     color: var(--color-text);
     font-size: 0.8125rem;
@@ -397,7 +397,7 @@ html.dark .scenario-actions-picker .scenario-actions-menu :is(a, button).scenari
     padding: 0.55rem 0.75rem;
     border-left: 2px solid var(--color-border-strong);
     background: color-mix(in srgb, var(--color-surface-secondary) 55%, transparent);
-    border-radius: 0 var(--cn-radius-sm) var(--cn-radius-sm) 0;
+    border-radius: 0 var(--ui-radius-control) var(--ui-radius-control) 0;
     font-size: 0.8125rem;
     line-height: 1.5;
     color: var(--color-text-secondary);
@@ -515,7 +515,7 @@ html:not(.dark) .sc-var-row.is-checked .sc-choice-circle {
     width: 1.75rem;
     height: 1.75rem;
     flex-shrink: 0;
-    border-radius: 0.5rem;
+    border-radius: var(--ui-radius-control);
     background: color-mix(in srgb, var(--ui-accent) 12%, var(--color-surface-secondary));
     color: var(--ui-accent);
 }
@@ -536,7 +536,7 @@ html:not(.dark) .sc-var-row.is-checked .sc-choice-circle {
     display: grid;
     gap: 1rem;
     padding: 1.25rem;
-    border-radius: 1rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
 }
 
@@ -596,7 +596,7 @@ html:not(.dark) .sc-step-num--done {
     width: 100%;
     padding: 0.8rem 0.95rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.75rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     text-align: left;
     cursor: pointer;
@@ -724,7 +724,7 @@ html:not(.dark) .sc-step-num--done {
     gap: 0.65rem;
     padding: 0.85rem 1rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.8rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--color-surface-secondary) 28%, var(--color-surface));
 }
 
@@ -899,7 +899,7 @@ html:not(.dark) .sc-preset-item.is-checked .sc-choice-circle {
     gap: 0.45rem;
     padding: 0.7rem 0.85rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.7rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
 }
 
@@ -1032,7 +1032,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
     min-height: 40px;
     padding: 0.4rem 0.75rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
     background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
 }
 
@@ -1065,7 +1065,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
     gap: 0.7rem;
     padding: 0.8rem 1rem;
     border: 1px solid color-mix(in srgb, var(--ui-accent) 34%, var(--color-border));
-    border-radius: 0.85rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--ui-accent-soft) 55%, var(--color-surface));
     font-size: 0.84rem;
     color: var(--color-text);
@@ -1100,7 +1100,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
     gap: 0.65rem;
     padding: 0.6rem 0.75rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.7rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     cursor: pointer;
     transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
@@ -1148,7 +1148,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
 
 .scenario-chip-tag {
     padding: 0.05rem 0.35rem;
-    border-radius: 0.3rem;
+    border-radius: var(--ui-radius-badge);
     background: var(--color-surface-secondary);
     font-size: 0.65rem;
     font-weight: 600;
@@ -1166,7 +1166,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
 
 .scenario-advanced {
     border: 1px solid var(--color-border);
-    border-radius: 0.85rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--color-surface-secondary) 30%, var(--color-surface));
     padding: 0.75rem 0.95rem;
 }
@@ -1215,7 +1215,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
     align-items: flex-start;
     gap: 0.65rem;
     padding: 0.6rem 0.75rem;
-    border-radius: 0.65rem;
+    border-radius: var(--ui-radius-control);
     border: 1px dashed color-mix(in srgb, var(--ui-accent) 35%, var(--color-border));
     background: color-mix(in srgb, var(--ui-accent-soft) 35%, var(--color-surface));
 }
@@ -1244,7 +1244,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
     padding: 0.3rem 0.5rem;
     min-height: 34px;
     border: 1px solid var(--color-border);
-    border-radius: 0.55rem;
+    border-radius: var(--ui-radius-control);
     background: var(--color-surface);
     color: var(--color-text);
     font-size: 0.8125rem;
@@ -1299,7 +1299,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
     align-items: flex-start;
     gap: 0.6rem;
     padding: 0.45rem 0.65rem;
-    border-radius: 0.6rem;
+    border-radius: var(--ui-radius-control);
     border: 1px solid transparent;
     cursor: pointer;
     transition: background-color 130ms ease, border-color 130ms ease;
@@ -1338,7 +1338,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
 .sc-media-toggle-card {
     padding: 0.8rem 0.95rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.75rem;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--color-surface-secondary) 35%, var(--color-surface));
 }
 
@@ -1361,7 +1361,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
     padding: 0.45rem 0.65rem;
     border-left: 2px solid #f59e0b;
     background: color-mix(in srgb, #f59e0b 8%, transparent);
-    border-radius: 0 0.4rem 0.4rem 0;
+    border-radius: 0 var(--ui-radius-badge) var(--ui-radius-badge) 0;
 }
 
 html.dark .scenario-warning-note {
@@ -1494,7 +1494,7 @@ html.dark .scenario-warning-note {
     gap: 0.15rem;
     padding: 0.5rem 0.6rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.6rem;
+    border-radius: var(--ui-radius-control);
     background: var(--color-surface);
     color: var(--color-text);
     text-decoration: none;
@@ -1537,7 +1537,7 @@ html.dark .scenario-warning-note {
         grid-row: 1;
         padding: 0.85rem 1rem;
         border: 1px solid var(--color-border);
-        border-radius: 0.85rem;
+        border-radius: var(--ui-radius-card);
         background: var(--color-surface);
     }
 
@@ -1602,7 +1602,7 @@ html.dark .scenario-warning-note {
     gap: 0.6rem;
     padding: 0.5rem 0.65rem;
     border: 1px solid var(--color-border);
-    border-radius: 0.65rem;
+    border-radius: var(--ui-radius-control);
     background: var(--color-surface);
     cursor: pointer;
     font-size: 0.8125rem;

@@ -16,7 +16,7 @@
 .llm-catalog summary::-webkit-details-marker { display: none; }
 .llm-catalog .ui-icon { width: 17px; height: 17px; }
 .llm-providers {
-  border-radius: 14px;
+  border-radius: var(--ui-radius-card);
   border: 1px solid var(--color-border);
 }
 .llm-toolbar, .llm-actions, .llm-drawer > header, .llm-row summary, .llm-key summary {
@@ -39,7 +39,7 @@
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-control);
   color: var(--color-text-secondary);
 }
 .llm-pencil:hover { color: var(--ui-accent); background: var(--ui-accent-soft); }
@@ -61,7 +61,7 @@
   gap: 16px;
   padding: 17px var(--llm-pad);
 }
-.llm-provider:first-child > summary { border-radius: 14px 14px 0 0; }
+.llm-provider:first-child > summary { border-radius: var(--ui-radius-card) var(--ui-radius-card) 0 0; }
 .llm-provider:last-child:not([open]) > summary { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
 .llm-provider[open] > summary { background: var(--color-surface-secondary); }
 .llm-monogram {
@@ -69,7 +69,7 @@
   place-items: center;
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: var(--ui-radius-control);
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
   font-size: 17px;
@@ -89,7 +89,7 @@ details[open] > summary > .llm-chevron { transform: rotate(180deg); }
 .llm-track {
   display: block;
   height: 6px;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-control);
   overflow: hidden;
   background: #e89184;
 }
@@ -113,7 +113,7 @@ details[open] > summary > .llm-chevron { transform: rotate(180deg); }
   color: var(--ui-accent);
   background: var(--ui-accent-soft);
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--ui-radius-badge);
 }
 .llm-providers > p, .llm-provider > p { padding: var(--llm-pad); }
 .llm-default-toggle {
@@ -256,7 +256,7 @@ button.llm-default-toggle:enabled:hover,
   margin-bottom: -24px;
 }
 .llm-test { padding-block: 10px; }
-.llm-confirm { width: min(400px, calc(100vw - 28px)); border-radius: 14px; margin: auto; }
+.llm-confirm { width: min(400px, calc(100vw - 28px)); border-radius: var(--ui-radius-card); margin: auto; }
 .llm-confirm::backdrop { background: rgb(2 6 23 / .5); }
 .llm-confirm .llm-actions { margin-top: 24px; }
 @container models (max-width: 590px) {

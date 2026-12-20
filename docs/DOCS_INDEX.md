@@ -11,6 +11,7 @@ for the operation, not all parents/related/history links.
 | Business modules P13–P19 (owner TZ, review, decisions) | [BUSINESS_MODULES](product/BUSINESS_MODULES.md) |
 | Non-social task kinds, connector coverage and phased delivery | [TASK_TYPE_ROLLOUT](product/TASK_TYPE_ROLLOUT.md) |
 | Workspace entry points, navigation, chat layout, surface parity | [WORKSPACE_UX](product/WORKSPACE_UX.md) |
+| Web UI styles, shared CSS layers/tokens & reusable Jinja components | [UI_STYLE_GUIDE](product/UI_STYLE_GUIDE.md#quick-router) (read only needed anchor) |
 | Universal tasks, connector ownership, decisions and migration | [UNIVERSAL_TASKS](product/UNIVERSAL_TASKS.md) → [P22 cards](phases/p22-universal-tasks.md) |
 | Future deployment modes, model routing, access clients | [PLATFORM_TOPOLOGY](product/PLATFORM_TOPOLOGY.md) |
 | Role / short task prompts | [PROMPT_EXAMPLES](process/PROMPT_EXAMPLES.md) → selected shared skill |
@@ -38,7 +39,7 @@ Top-level `docs/` holds only this router; current contracts are grouped by subje
 
 | Folder | Contents |
 | --- | --- |
-| `product/` | What the product is meant to do: [PRODUCT_PLAN](product/PRODUCT_PLAN.md), [BUSINESS_MODULES](product/BUSINESS_MODULES.md), [WORKSPACE_UX](product/WORKSPACE_UX.md), [PLATFORM_TOPOLOGY](product/PLATFORM_TOPOLOGY.md), [DESIGN](product/DESIGN.md), [BUSINESS_PRODUCTION_READINESS](product/BUSINESS_PRODUCTION_READINESS.md), [PACKAGE_BOUNDARIES](product/PACKAGE_BOUNDARIES.md). |
+| `product/` | What the product is meant to do: [PRODUCT_PLAN](product/PRODUCT_PLAN.md), [BUSINESS_MODULES](product/BUSINESS_MODULES.md), [WORKSPACE_UX](product/WORKSPACE_UX.md), [UI_STYLE_GUIDE](product/UI_STYLE_GUIDE.md), [PLATFORM_TOPOLOGY](product/PLATFORM_TOPOLOGY.md), [DESIGN](product/DESIGN.md), [BUSINESS_PRODUCTION_READINESS](product/BUSINESS_PRODUCTION_READINESS.md), [PACKAGE_BOUNDARIES](product/PACKAGE_BOUNDARIES.md). |
 | `platform/` | Core runtime, identity and interfaces: tenancy/access/entitlements/subscriptions, privacy, config, deployment, API/CLI/admin, capacity and operator inventories, workspace offboarding. |
 | `agent/` | Chat agent, tasks and queue, prompts/LLM contracts, ORM and deletion behavior. |
 | `connectors/` | External sources and authorization: collection, channels, VK application, connector accounts/config/seams, Telegram session isolation, local connector protocol. |

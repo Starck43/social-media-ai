@@ -21,11 +21,12 @@ child prompt: give the path, the exact sections and the one question. Re-read
 only what a revision changed. Record documents actually read, never suggested
 reading.
 
-**UI work only:** before changing any web form, control, model picker, dialog or
-sidebar, read the matching sections of [UI_STYLE_GUIDE](docs/product/UI_STYLE_GUIDE.md)
-and its shared component checklist. Reuse existing primitives; document a new
-shared primitive there before adding a second local implementation. Skip this
-read for non-UI tasks.
+**UI work only:** before changing any `/web` page, CSS, form, control, status
+badge, model picker, dialog or sidebar, open [UI_STYLE_GUIDE](docs/product/UI_STYLE_GUIDE.md#quick-router)
+and read only the matching anchor (`#css-layers-and-tokens`, `#shared-components`,
+`#page-css-rules-and-anti-duplication`, `#shared-component-checklist`). Reuse
+shared CSS layers and Jinja macros; document any new shared primitive there
+before adding a second local copy. Skip this read for non-UI tasks.
 
 ## Work
 

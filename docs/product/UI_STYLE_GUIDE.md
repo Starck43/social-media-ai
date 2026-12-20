@@ -1,9 +1,87 @@
 # UI Style Guide & Control System
 
-Shared design conventions for all `/web` pages (`app/static/css/ui.css`, `app/static/css/shell.css`,
-`app/web/templates/web/_pickers.html`, `app/web/templates/web/_macros.html`). Every new page or
-redesign MUST reuse these classes and patterns instead of introducing one-off buttons, native
-`<select>` controls, or custom contrast overrides.
+Canonical design system, CSS layer architecture, and reusable Jinja component
+catalog for all `/web` pages. Follow the repository's lazy-reading rule: read
+the **Quick Router** below, then jump only to the section and source file your
+change touches.
+
+## Quick Router
+
+| If you are touching… | Read section | Canonical files |
+| --- | --- | --- |
+| Radii, control heights, colors, light/dark parity | [`#css-layers-and-tokens`](#css-layers-and-tokens) | `app/static/css/theme.css`, `app/static/css/ui.css` |
+| Shared Jinja macros (chips, disclosures, banners, inputs, pickers, icons) | [`#shared-components`](#shared-components) | `app/web/templates/web/_ui_components.html`, `_macros.html`, `_pickers.html`, `_icons.html` |
+| Buttons & CTA hierarchy | [`#1-button-hierarchy`](#1-button-hierarchy) | `app/static/css/ui.css` |
+| Status badges, semantic chips, filter pills | [`#2-compact-status-pills--filter-pills`](#2-compact-status-pills--filter-pills) | `app/static/css/ui.css`, `web/_ui_components.html` |
+| Dropdowns (`popover_select`) & action menus | [`#3-custom-listbox-popover_select--command-menus`](#3-custom-listbox-popover_select--command-menus) | `app/web/templates/web/_pickers.html`, `app/static/js/shell.js` |
+| Circular radios, checkboxes, progressive choice cards | [`#4-circular-radios-checkboxes--progressive-choices`](#4-circular-radios-checkboxes--progressive-choices) | `app/static/css/ui.css`, `web/_macros.html` |
+| Model picker & reasoning effort | [`#5-model-picker-and-agent-controls`](#5-model-picker-and-agent-controls) | `web/_model_picker.html`, `app/static/css/model-picker.css` |
+| List row density & confirmation dialogs | [`#6-list-density--destructive-confirmation`](#6-list-density--destructive-confirmation) | `web/_confirm.html`, `app/static/js/ui-confirm.js` |
+| Service connector sidebars, welcome empty states, connect dialog | [`#7-in-place-reauthorization`](#7-in-place-reauthorization) | `app/static/css/ui-connectors.css`, `web/_empty_services_sidebar.html` |
+| Page-specific CSS or avoiding style drift | [`#page-css-rules-and-anti-duplication`](#page-css-rules-and-anti-duplication) | `app/static/css/<page>.css` |
+| Pre-PR verification | [`#shared-component-checklist`](#shared-component-checklist) | Both light & dark themes, desktop & mobile |
+
+## CSS Layers and Tokens
+
+`app/web/templates/web/base.html` loads shared stylesheets in a strict four-layer
+order. Every page inherits all four layers automatically:
+
+1. **`app/static/css/theme.css`** — color palette (`--color-bg`, `--color-surface`,
+   `--color-surface-secondary`, `--color-text`, `--color-text-secondary`,
+   `--color-border`, `--color-border-strong`, semantic `--color-success*`,
+   `--color-warning*`, `--color-danger*`), typography (`--cn-mono`), and
+   canonical geometry tokens.
+2. **`app/static/css/ui.css`** — reusable UI primitives: `.ui-card`, `.ui-button*`,
+   `.ui-control`, `.ui-inline-form-row`, `.ui-segments`/`.ui-segment`,
+   `.ui-pill-btn`, `.ui-badge`, `.ui-status-chip*`, `.ui-section-banner-head`,
+   `.ui-divider-t`, `.ui-surface-subtle`, `.ui-preset-card*`, `.ui-callout*`,
+   `.ui-disclosure*`, `.ui-welcome-card*`, `.ui-source-availability-*`,
+   `.sc-choice-circle`, and dialog/panel motion helpers.
+3. **`app/static/css/ui-connectors.css`** — single source of truth for
+   `.empty-services-*` right-hand collapsible sidebars, `.source-services` /
+   `.source-connector` rows, `.source-service-state` indicators,
+   `dialog.source-connect-dialog`, `.source-connect-progress`, and
+   `.source-connect-success`. Do **not** duplicate these rules in page CSS
+   (including `sources-dialog.css`).
+4. **`app/static/css/shell.css`** — navigation rail, sticky header, right drawer,
+   and shared popovers.
+5. **Page-specific CSS** (`{% block extra_head %}`) — layout and page-unique
+   components only; never re-declare global tokens or override `.ui-*` radii.
+
+### Canonical Geometry & Surface Tokens
+
+| Token | Value | Use for |
+| --- | --- | --- |
+| `--ui-radius-card` | `0.75rem` (`12px`) | Cards, modals, panels, drawers, disclosures, segmented containers (`--cn-radius` aliases this token). |
+| `--ui-radius-control` | `0.5rem` (`8px`) | Inputs, buttons, selects, tabs, connector rows, inner list tiles (`--cn-radius-sm` aliases this token). |
+| `--ui-radius-badge` | `0.375rem` (`6px`) | Status chips, read-only badges, counts, compact tags. |
+| `--ui-control-height` | `38px` | Desktop single-line `.ui-control`, `.ui-button`, `.ui-inline-form-row` controls (aligned flush in horizontal rows). |
+| `--ui-control-height-touch` | `44px` | Mobile touch targets (`@media (max-width: 767px)`). |
+| `--ui-accent` / `--ui-accent-soft` | Cyan light/dark pair | Primary CTA fill, active borders, subtle accent surfaces. |
+
+**Light & dark theme parity:** never hardcode dark-only Tailwind colors
+(`bg-cyan-950/80`, `bg-slate-900/70`, `border-slate-800`, `text-cyan-300`) in
+templates. Use `.ui-status-chip--*`, `.ui-surface-subtle`, `.ui-divider-t`,
+`.ui-preset-card`, `.ui-callout--*`, or CSS variables from `theme.css` so both
+themes stay legible with zero extra overrides.
+
+## Shared Components
+
+Reuse these templates before creating any new markup:
+
+| File | Exports / Purpose | When to use |
+| --- | --- | --- |
+| `web/_ui_components.html` | `status_chip(label, tone='accent', icon_name=none, title='', extra_class='', data_attrs=none)` | Theme-safe semantic status tags (`accent`, `success`, `warning`, `danger`, `muted`). |
+| `web/_ui_components.html` | `disclosure(summary, open=false, data_attrs=none, extra_class='')` (`{% call %}`) | Quiet collapsible secondary options (e.g. boundary filters & source matrix on empty pages). |
+| `web/_ui_components.html` | `section_banner(title, subtitle='', badge_label='', badge_tone='accent', extra_class='')` | Standard top card header with title, muted hint, optional status chip, and optional `{% call %}` body. |
+| `web/_macros.html` | `icon`, `badge`, `control`, `choice_check`, `switch_toggle`, `empty_state_card` | Core inputs, badges, circular checks, switches, and empty-state welcome cards. |
+| `web/_pickers.html` | `popover_select`, `member_picker` | Every single-choice dropdown (never raw `<select>`) and multi-member picker. |
+| `web/_icons.html` | `brand_icon(key, label)` | Localized provider/source logos (VK, Telegram, MAX, Mail, Yandex Disk, 1C, etc.). |
+| `web/_empty_services_sidebar.html` | `services_panel_toggle`, `services_sidebar`, `service_buttons` | Collapsible desktop right sidebar + mobile drawer for connecting services on empty pages. |
+| `web/_source_availability.html` | Include (`source_types`, `boundary`, `source_availability_embedded`) | Borderless localized Russian source-type availability matrix (`Доступно` / `Отключено` / `Недоступно` / `Нет доступа`). |
+| `web/_evidence_boundary_filter.html` | Include (`boundary`, `boundary_filter_embedded`) | Inline boundary selector (`Облачные` / `Локальные` / `Все`) with aligned `38px` controls. |
+| `web/_model_picker.html` | Model + reasoning picker | Shared LLM picker across chat, scenarios, tasks, and settings. |
+| `web/_confirm.html` | Shared confirmation dialog | Included once in `base.html`; driven via `data-confirm` or `await uiConfirm(...)`. |
 
 ## 1. Button Hierarchy
 
@@ -76,6 +154,28 @@ In Sources, show access beside the name and a count only for linked tasks. Descr
 collection and check recency separately. Keep one search sandbox entry. Identify the
 network inside and offer a selector when multiple providers support search. Nested
 editors retain the parent URL, filters and unsaved inputs.
+
+## Page CSS Rules and Anti-Duplication
+
+When editing or adding a page stylesheet (`app/static/css/<page>.css`):
+
+1. **No section overrides on shared primitives:** never re-style `.ui-button`,
+   `.ui-control`, `.ui-segment`, or `.ui-card` radii/heights under
+   `body[data-shell-section="..."]`.
+2. **Use radius tokens, not magic numbers:** replace raw card/control/badge
+   radii (`6px`, `8px`, `12px`, `14px`, `.65rem`, `.7rem`, `.85rem`,
+   `--cn-radius*`) with `var(--ui-radius-card)`, `var(--ui-radius-control)`, or
+   `var(--ui-radius-badge)`. Reserve `999px`/`50%` strictly for true pills and
+   circular avatars/checks.
+3. **Keep connector styles in `ui-connectors.css`:** never copy
+   `.source-services`, `.source-connector`, `.source-connect-dialog`,
+   `.source-connect-progress`, or `.source-connect-success` into page CSS.
+4. **Align inline form rows:** wrap horizontal `input`/`popover_select` + submit
+   button rows in `.ui-inline-form-row` so controls share the exact
+   `--ui-control-height` (`38px` desktop, `44px` mobile).
+5. **No hardcoded dark-only colors in Jinja templates:** prefer `status_chip`,
+   `.ui-surface-subtle`, `.ui-divider-t`, `.ui-preset-card`, and `.ui-callout--*`
+   from `ui.css` + `_ui_components.html`.
 
 ## Shared component checklist
 

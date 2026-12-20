@@ -404,11 +404,12 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 await browser.close()
 
 
-async def test_signed_task_list_today_private_setup_parity(workspace):
+async def test_signed_task_list_today_private_setup_parity(workspace, monkeypatch):
     """Same visible tasks and ordinary edit rights, two independent private drafts."""
     from types import SimpleNamespace
 
     from httpx import ASGITransport, AsyncClient
+    from playwright.async_api import async_playwright, expect
     from sqlalchemy import func
 
     from app.core.access_catalog import workspace_grants
@@ -451,7 +452,14 @@ async def test_signed_task_list_today_private_setup_parity(workspace):
         owner,
         completions=[("done", "done", datetime.now(timezone.utc) - timedelta(minutes=3))],
     )
-    app = create_application()
+    # Assemble an app with signed localhost-compatible cookies for the real Chromium click.
+    with monkeypatch.context() as m:
+        m.setattr(settings, "ENVIRONMENT", "development")
+        app = create_application()
+
+    card_path = f"/web/tasks/{private_setup.id}?tab=agent"
+    conversation = f"task:{private_setup.id}"
+    chat_path = f"/web/chat?conversation={conversation}&embedded=1"
 
     async def counts():
         async with async_session_maker() as db:
@@ -499,13 +507,60 @@ async def test_signed_task_list_today_private_setup_parity(workspace):
                 assert saved.select_one(f'a[data-task-results-open="/web/tasks/{configured.id}/results"]')
                 assert "Завершить настройку с агентом" not in saved.get_text()
             if open_setup:
-                resumed = await client.get(f"/web/tasks/{private_setup.id}?tab=agent")
+                resumed = await client.get(card_path)
                 assert resumed.status_code == 200
-                frame = BeautifulSoup(resumed.text, "html.parser").select_one("[data-hub-agent-frame][src]")
-                assert frame and frame["src"] == f"/web/chat?conversation=task:{private_setup.id}&embedded=1"
+                # An existing task renders Manage by default. The real editor JS
+                # selects ?tab=agent and sets iframe.src from the pinned URL.
+                frame = BeautifulSoup(resumed.text, "html.parser").select_one("[data-hub-agent-frame][data-src]")
+                assert frame and frame["data-src"] == chat_path
+
+    async def verify_browser_resume():
+        exchanges = []
+        async with local_http(observe_http(app, exchanges)) as base, async_playwright() as p:
+            browser = await p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+            try:
+                context = await browser.new_context(
+                    base_url=base, viewport={"width": 1440, "height": 900}, service_workers="block"
+                )
+                await context.route(re.compile(r"^(?!" + re.escape(base) + r"(?:/|$))"), lambda route: route.abort())
+                token = await login(context, owner, password)
+                selected = await context.request.post(
+                    "/web/workspaces/select", form={"tenant_id": tenant.id, "_csrf": token}, max_redirects=0
+                )
+                assert selected.status in {302, 303}
+                page = await context.new_page()
+                await page.goto("/web/?scope=team")
+                row = page.locator(f'li[data-today-item="plan:task:{tenant.id}:{private_setup.id}"]')
+                resume = row.get_by_role("link", name="Завершить настройку с агентом")
+                offset = len(exchanges)
+
+                def embedded_task_chat(response):
+                    url = urlsplit(response.url)
+                    return (
+                        response.request.method == "GET"
+                        and url.path == "/web/chat"
+                        and parse_qs(url.query) == {"conversation": [conversation], "embedded": ["1"]}
+                    )
+
+                async with page.expect_response(embedded_task_chat) as chat_loaded:
+                    await resume.click()
+                assert (await chat_loaded.value).status == 200
+                await page.wait_for_url(base + card_path)
+                selected_tab = page.locator(
+                    '[data-hub-tab-btn="agent"][aria-selected="true"], [data-hub-tab-btn="chat"][aria-selected="true"]'
+                )
+                await expect(selected_tab).to_be_visible()
+                frame = page.locator("div[data-hub-tab-pane]:not([hidden]) iframe[data-hub-agent-frame]")
+                await expect(frame).to_be_visible()
+                await expect(frame).to_have_attribute("src", chat_path)
+                await expect(frame.content_frame.locator(".chat-composer")).to_have_count(1)
+                assert not [entry for entry in exchanges[offset:] if entry[0] == "POST"]
+            finally:
+                await browser.close()
 
     before = await counts()
     await verify(owner, draft=True, can_chat=True, open_setup=True)
+    await verify_browser_resume()
     # The second actor has ordinary UPDATE and enabled chat. The card and task
     # are readable but the owner's draft is not a reason to suppress Results.
     await verify(editor, draft=False, can_chat=False)

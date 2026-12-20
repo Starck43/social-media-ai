@@ -28,13 +28,7 @@ function chatApp() {
             workspaceNextOffset: null,
             workspaceListLoading: false,
             workspaceListError: '',
-            workspaceTask: null,
-            workspaceTaskId: null,
-            workspaceTaskLoading: false,
-            workspaceTaskError: '',
-            workspaceCheckedAt: '',
             workspaceListRequest: 0,
-            workspaceTaskRequest: 0,
             // P22-T14: the selected conversation. The client only names it; the
             // server decides whether it exists and what its transcript is.
             conversation: window.__chatConversation || {value: 'main', title: 'Основной чат', available: true},
@@ -217,7 +211,6 @@ function chatApp() {
                 this.modalError = '';
                 const launcher = this._modalLauncher;
                 this.$nextTick(() => (launcher?.isConnected && launcher.getClientRects().length ? launcher : this.$refs.input)?.focus());
-                if (this.workspaceTaskId) this.refreshWorkspaceTask();
                 this.loadWorkspaceTasks(this.workspaceOffset);
             },
             draftAction(text) {
@@ -256,7 +249,6 @@ function chatApp() {
                 } catch (error) {
                     if (request === this.workspaceListRequest) {
                         this.workspaceListError = error.status === 403 ? 'Доступ к задачам изменился.' : 'Не удалось загрузить задачи. Повторите попытку.';
-                        if (error.status === 403) this.clearWorkspaceTask();
                     }
                 } finally {
                     if (request === this.workspaceListRequest) this.workspaceListLoading = false;
@@ -265,44 +257,7 @@ function chatApp() {
             async selectWorkspaceTask(id) {
                 if (this.pending || this.awaitingConfirmation) return;
                 if (this.isEmbedded || typeof id !== 'string' || !/^task:[1-9][0-9]*$/.test(id)) return;
-                this.clearWorkspaceTask();
                 await this.selectConversation(id);
-            },
-            clearWorkspaceTask() {
-                if (this.pending || this.awaitingConfirmation) return;
-                ++this.workspaceTaskRequest;
-                this.workspaceTaskId = null;
-                this.workspaceTask = null;
-                this.workspaceTaskError = '';
-                this.workspaceCheckedAt = '';
-                this.workspaceTaskLoading = false;
-                this.syncCardsFromState();
-            },
-            async refreshWorkspaceTask() {
-                if (!this.workspaceTaskId) return;
-                const id = this.workspaceTaskId;
-                const request = ++this.workspaceTaskRequest;
-                this.workspaceTaskLoading = true;
-                this.workspaceTaskError = '';
-                // Do not keep stale plan/results visible after access changes.
-                this.workspaceTask = null;
-                this.workspaceCheckedAt = '';
-                this.syncCardsFromState();
-                try {
-                    const data = await this.workspaceRead('/web/chat/workspace/tasks/' + id);
-                    if (request !== this.workspaceTaskRequest || id !== this.workspaceTaskId) return;
-                    this.workspaceTask = data;
-                    this.workspaceCheckedAt = new Date().toLocaleTimeString('ru-RU');
-                    this.workspaceCardsError = '';
-                    this.syncCardsFromState();
-                } catch (error) {
-                    if (request === this.workspaceTaskRequest) {
-                        this.workspaceTaskError = [403, 404].includes(error.status) ? 'Задача больше недоступна. Снимите выбор или выберите другую.' : 'Не удалось обновить задачу. Повторите попытку.';
-                        this.syncCardsFromState();
-                    }
-                } finally {
-                    if (request === this.workspaceTaskRequest) this.workspaceTaskLoading = false;
-                }
             },
             handleWorkspaceTabKey(event) {
                 const tabs = Array.from(event.currentTarget.querySelectorAll('[data-workspace-tab]'));
@@ -337,7 +292,6 @@ function chatApp() {
                 this.panelData = { decisions: [], runs: [], materials: [] };
                 try {
                     const params = new URLSearchParams();
-                    if (this.workspaceTaskId) params.set('task_id', String(this.workspaceTaskId));
                     if (this.evidenceContext) {
                         params.set('context_type', this.evidenceContext.type || '');
                         params.set('context_id', String(this.evidenceContext.context_id || this.evidenceContext.id || ''));
@@ -361,50 +315,6 @@ function chatApp() {
             },
             syncCardsFromState() {
                 const cards = [];
-                if (this.workspaceTask) {
-                    const snap = this.workspaceTask;
-                    const taskUrl = snap.task_url || '/web/tasks';
-                    cards.push({
-                        id: 'plan_preview:task:' + snap.id,
-                        card_type: 'plan_preview',
-                        title: 'План задачи: ' + snap.name,
-                        status: snap.plan_status || 'unavailable',
-                        summary: snap.plan?.goal || 'План задачи',
-                        authoritative_ref: 'agent_task:' + snap.id,
-                        authoritative_url: taskUrl,
-                        actions: [
-                            { kind: 'link', label: 'Открыть страницу задачи', href: taskUrl },
-                        ],
-                    });
-                    if (snap.latest) {
-                        if (['pending', 'running'].includes(snap.latest.status) || snap.latest.progress) {
-                            cards.push({
-                                id: 'progress:task:' + snap.id,
-                                card_type: 'progress',
-                                title: 'Выполнение: ' + snap.name,
-                                status: snap.latest.status || 'running',
-                                progress: snap.latest.progress || null,
-                                authoritative_ref: 'agent_task:' + snap.id,
-                                authoritative_url: taskUrl,
-                                actions: [
-                                    { kind: 'link', label: 'Управление запуском', href: taskUrl },
-                                ],
-                            });
-                        }
-                        cards.push({
-                            id: 'result:task:' + snap.id,
-                            card_type: 'result',
-                            title: 'Результат: ' + snap.name,
-                            status: snap.latest.status || 'unknown',
-                            limitations: snap.latest.coverage === 'partial_or_bounded' ? 'Охват ограничен параметрами запуска; полнота данных не подтверждена.' : '',
-                            authoritative_ref: 'agent_task:' + snap.id,
-                            authoritative_url: taskUrl,
-                            actions: [
-                                { kind: 'link', label: 'Открыть результаты', href: taskUrl },
-                            ],
-                        });
-                    }
-                }
                 if (this.evidenceContext) {
                     const ctx = this.evidenceContext;
                     const kind = ctx.type || ctx.context_type || 'knowledge';
@@ -432,7 +342,6 @@ function chatApp() {
                 this.workspaceCardsError = '';
                 try {
                     const params = new URLSearchParams();
-                    if (this.workspaceTaskId) params.set('task_id', String(this.workspaceTaskId));
                     if (this.evidenceContext) {
                         params.set('context_type', this.evidenceContext.type || '');
                         params.set('context_id', String(this.evidenceContext.context_id || this.evidenceContext.id || ''));
@@ -529,17 +438,6 @@ function chatApp() {
                     unavailable: 'Недоступно',
                     unknown: 'Неизвестно',
                 })[status] || status || '';
-            },
-            workspaceContextBlocked() {
-                return Boolean(!this.awaitingConfirmation && this.workspaceTaskId &&
-                    (this.workspaceTaskLoading || this.workspaceTaskError));
-            },
-            workspacePlanNotice(status) {
-                return ({legacy: 'Для этой задачи нет сохранённого плана.', source_access_required: 'Для просмотра плана нужен доступ к источникам.', scenario_access_required: 'Для просмотра плана нужен доступ к сценарию.', scope_changed: 'Источники изменились. Проверьте план задачи.', source_unavailable: 'Один из источников недоступен.'})[status] || 'План недоступен. Откройте подробности задачи.';
-            },
-            workspaceWindow(window) {
-                if (!window) return 'Период не указан';
-                return window.type === 'rolling' ? 'Последние ' + window.days + ' дн.' : (window.start || 'С начала') + ' — ' + (window.end || 'по текущую дату');
             },
             workspaceRunStatus(status) {
                 return ({pending: 'В очереди', running: 'Выполняется', done: 'Обработка завершена — проверьте результат и охват', failed: 'Завершилось с ошибкой', cancelled: 'Отменено', unavailable: 'Сведения о запуске недоступны'})[status] || 'Состояние не подтверждено';
@@ -764,9 +662,6 @@ function chatApp() {
                     const formData = new FormData();
                     formData.append('_csrf', this.csrf);
                     formData.append('file', file);
-                    if (this.workspaceTaskId) {
-                        formData.append('task_id', String(this.workspaceTaskId));
-                    }
                     const response = await fetch('/web/chat/attachments', {
                         method: 'POST',
                         headers: {
@@ -1162,7 +1057,7 @@ function chatApp() {
                     this.notice = attachmentIssue
                     return
                 }
-                if ((!rawText && !readyAtts.length) || this.pending || this.workspaceContextBlocked()) return
+                if ((!rawText && !readyAtts.length) || this.pending || this.conversationLoading) return
                 if (this.attachmentUploading) {
                     this.notice = 'Дождитесь завершения проверки и загрузки вложений.'
                     return
@@ -1192,7 +1087,6 @@ function chatApp() {
 
                 this.notice = ''
                 this.draftNotice = '';
-                const selectedId = this.workspaceTaskId;
                 const activeContext = this.evidenceContext;
                 const sendToken = ++this.sendToken;
                 const stillCurrent = () => sendToken === this.sendToken;
@@ -1231,7 +1125,6 @@ ${text}`
                             '_csrf': this.csrf,
                             'text': text,
                             'conversation': this.conversationParam(),
-                            ...(selectedId ? {task_id: selectedId} : {}),
                             ...(activeContext ? {context_type: activeContext.type, context_id: activeContext.context_id, boundary: activeContext.boundary} : {}),
                             ...(attachmentIds ? {attachment_ids: attachmentIds} : {}),
                             ...(confirmLarge ? {confirm_large: confirmLarge} : {}),
@@ -1325,7 +1218,6 @@ ${text}`
                         this.abortController = null
                         this.stopThinking()
                     }
-                    if (this.workspaceTaskId) this.refreshWorkspaceTask();
                 }
             },
 
@@ -1353,7 +1245,6 @@ ${text}`
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                     this.attachments = [];
                     this.pending = false;
-                    if (this.conversation.kind !== 'task') this.clearWorkspaceTask();
                     if (data.warning) this.notice = data.warning
                     this.$nextTick(() => this.scrollToBottom())
                 } catch (err) {

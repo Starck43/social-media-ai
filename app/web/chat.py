@@ -591,7 +591,9 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
     tenant = getattr(getattr(request, "state", None), "tenant", None)
     selected = getattr(tenant, "agent_model_id", None) if tenant is not None else None
     options_list = options or []
-    selected_opt = next((item for item in options_list if item["id"] == selected), None) if selected is not None else None
+    selected_opt = (
+        next((item for item in options_list if item["id"] == selected), None) if selected is not None else None
+    )
     effective = selected_opt or next((item for item in options_list if item["id"] == policy.get("model_id")), None)
     effective_id = effective["id"] if effective else policy.get("model_id")
     label = (
@@ -633,15 +635,23 @@ async def chat_model_update(
     Changing a workspace-wide choice requires workspace management permission.
     """
     target = chat_return_target(conversation, embedded)
+    headers = getattr(request, "headers", {})
+    is_ajax = headers.get("x-requested-with") == "XMLHttpRequest" or "application/json" in headers.get("accept", "")
+
+    def failure(message: str, status_code: int):
+        if is_ajax:
+            return JSONResponse({"error": message}, status_code=status_code, headers={"Cache-Control": "no-store"})
+        add_flash(request, "error", message)
+        return RedirectResponse(target, status_code=303)
+
     tenant_id = getattr(request.state, "tenant_id", None)
     perms = getattr(request.state, "web_perms", None)
     can_manage = getattr(perms, "can_manage_workspace", None)
-    if tenant_id is None or can_manage is None or not can_manage(tenant_id):
-        add_flash(request, "error", "Недостаточно прав для смены модели чата")
-        return RedirectResponse(target, status_code=303)
+    user = getattr(request.state, "web_user", None)
+    if user is None or tenant_id is None or can_manage is None or not can_manage(tenant_id):
+        return failure("Недостаточно прав для смены модели чата", 403)
     if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(target, status_code=303)
+        return failure("Сессия истекла, попробуйте ещё раз", 403)
     try:
         from app.services.ai.chat_reasoning import supported_efforts
 
@@ -649,19 +659,31 @@ async def chat_model_update(
         selected_id = int(raw_id) if raw_id.strip() else None
         from app.services.ai.personal_catalog import validate_chat_model
 
-        selected = await validate_chat_model(
-            user_id=request.state.web_user.id, tenant_id=tenant_id, model_id=selected_id
-        )
+        selected = await validate_chat_model(user_id=user.id, tenant_id=tenant_id, model_id=selected_id)
         if separator and (selected is None or effort not in supported_efforts(selected)):
             raise ValueError("Unsupported reasoning effort")
     except (ValueError, PermissionError):
-        add_flash(request, "error", "Модель недоступна для пользователя или пространства")
-        return RedirectResponse(target, status_code=303)
+        return failure("Модель недоступна для пользователя или пространства", 422)
     from app.models.managers.tenant_manager import tenants
 
-    await tenants.update_by_id(
-        tenant_id, agent_model_id=selected.id if selected is not None else None, agent_reasoning_effort=effort or None
-    )
+    saved_id = selected.id if selected is not None else None
+    updated = await tenants.update_by_id(tenant_id, agent_model_id=saved_id, agent_reasoning_effort=effort or None)
+    if updated is None:
+        return failure("Рабочее пространство недоступно", 409)
+    if is_ajax:
+        from app.services.chat_attachments import resolve_workspace_attachment_policy
+
+        policy = await resolve_workspace_attachment_policy(tenant_id=tenant_id, user_id=user.id, tenant_obj=updated)
+        policy_data = policy.to_public_dict()
+        return JSONResponse(
+            {
+                "model_id": saved_id,
+                "effort": effort or None,
+                "label": (getattr(selected, "name", None) if selected else None) or policy_data["model_display_name"],
+                "attachment_policy": policy_data,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
     add_flash(request, "success", "Модель чата обновлена")
     return RedirectResponse(target, status_code=303)
 

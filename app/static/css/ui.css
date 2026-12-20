@@ -1,5 +1,5 @@
 /* Small shared components. Existing slate/cyan tokens remain the design language. */
-.ui-shell { --ui-accent: #0e7490; --ui-accent-soft: #ecfeff; color: var(--color-text); background: var(--color-bg); }
+.ui-shell { --ui-accent: #0e7490; --ui-accent-soft: #ecfeff; --ui-radius-card: .75rem; --ui-radius-control: .5rem; --ui-radius-badge: .375rem; color: var(--color-text); background: var(--color-bg); }
 html.dark .ui-shell { --ui-accent: #67e8f9; --ui-accent-soft: #083344; }
 .ui-card { min-width: 0; border: 1px solid var(--color-border); border-radius: .75rem; padding: 1.25rem; }
 .ui-card-link { display: block; color: inherit; transition: border-color 150ms ease, background-color 150ms ease; }
@@ -170,45 +170,73 @@ html.dark .ui-tone { background:transparent; }
 /* --- Shared components (ui-*): folded from the console overlay (P20-T14 stage 5) --- */
 
 .ui-card {
-    border-radius: var(--cn-radius-sm);
-    padding: 1rem;
+    border-radius: var(--ui-radius-card);
+    padding: 1.125rem;
 }
 
 .ui-segments {
     padding: 3px;
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
 }
 
 .ui-segment {
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-badge);
 }
 
 .ui-control {
-    border-radius: var(--cn-radius-sm);
+    box-sizing: border-box;
+    border-radius: var(--ui-radius-control);
+    line-height: 1.35;
+}
+
+.ui-button {
+    box-sizing: border-box;
+    border-radius: var(--ui-radius-control);
 }
 
 @media (min-width: 768px) {
     .ui-segment {
-        min-height: 36px;
-        padding: .4rem .65rem;
+        min-height: 38px;
+        padding: .4375rem .7rem;
     }
 
-    .ui-control {
-        min-height: 36px;
+    .ui-control:not(textarea) {
+        min-height: 38px;
+        height: 38px;
+        padding-block: 0;
     }
+
+    .ui-button {
+        min-height: 38px;
+        padding: .4375rem .75rem;
+    }
+}
+
+.ui-inline-form-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: .625rem;
+}
+.ui-inline-form-row > * {
+    min-width: 0;
+}
+.ui-inline-form-row .shell-popover[data-popover-select],
+.ui-inline-form-row .shell-popover[data-popover-select] [data-popover-trigger] {
+    height: 100%;
 }
 
 .ui-count {
     font-family: var(--cn-mono);
     font-size: .6875rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-badge);
     padding: 0 .375rem;
 }
 
 .ui-badge {
     border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-badge);
     font-weight: 600;
 }
 
@@ -221,12 +249,15 @@ html.dark .ui-tone { background:transparent; }
     font-size: .75rem;
 }
 
-/* --- Shape lock: one radius family inside the shell. Specificity beats
-   Tailwind utilities regardless of their injection order; rounded-full
-   (avatars, pills) untouched. --- */
+/* --- Shape lock: two coherent radius tiers inside the shell (cards 12px,
+   controls 8px). Specificity beats Tailwind utilities regardless of their
+   injection order; rounded-full (avatars, pills) untouched. --- */
 
-.ui-shell :is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl) {
-    border-radius: var(--cn-radius);
+.ui-shell :is(.rounded-md, .rounded-lg) {
+    border-radius: var(--ui-radius-control);
+}
+.ui-shell :is(.rounded-xl, .rounded-2xl) {
+    border-radius: var(--ui-radius-card);
 }
 
 /* --- Instrument table headers --- */
@@ -348,7 +379,7 @@ input:disabled + .sc-choice-circle { opacity: .6; }
     gap: .35rem;
     padding: 2.5rem 1.25rem 2.75rem;
     text-align: center;
-    border-radius: 1rem;
+    border-radius: var(--ui-radius-card);
     border: 1px solid var(--color-border);
     background: var(--color-surface);
 }
@@ -560,12 +591,18 @@ input:disabled + .sc-choice-circle { opacity: .6; }
         overflow-y: auto;
         padding: 1rem;
         border: 1px solid var(--color-border);
-        border-radius: 14px;
+        border-radius: var(--ui-radius-card);
         background: var(--color-surface);
     }
     .ui-shell .empty-services-toggle {
         display: inline-flex;
-        min-height: 40px;
+        align-items: center;
+        justify-content: center;
+        min-height: 38px;
+        height: 38px;
+        width: 38px;
+        padding: 0;
+        border-radius: var(--ui-radius-control);
     }
     .ui-shell .empty-services-toggle[aria-expanded="true"] {
         border-color: var(--ui-accent);
@@ -598,7 +635,7 @@ input:disabled + .sc-choice-circle { opacity: .6; }
     flex-wrap: nowrap;
     gap: .7rem;
     border: 1px solid transparent;
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-control);
     background: transparent;
     color: var(--color-text);
 }
@@ -698,4 +735,117 @@ dialog.source-connect-dialog {
     padding: .75rem 0;
     color: var(--color-text-secondary);
     font-size: .875rem;
+}
+
+/* Quiet collapsed disclosure for secondary options on empty first-step pages */
+.ui-disclosure {
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-card);
+    background: var(--color-surface);
+}
+.ui-disclosure-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .75rem 1.125rem;
+    font-size: .8125rem;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+    transition: color 150ms ease;
+}
+.ui-disclosure-summary::-webkit-details-marker {
+    display: none;
+}
+.ui-disclosure-summary:hover {
+    color: var(--color-text);
+}
+.ui-disclosure-chevron {
+    width: .95rem;
+    height: .95rem;
+    flex-shrink: 0;
+    color: var(--color-text-secondary);
+    transition: transform 160ms ease;
+}
+.ui-disclosure[open] > .ui-disclosure-summary {
+    color: var(--color-text);
+    border-bottom: 1px solid var(--color-border);
+}
+.ui-disclosure[open] > .ui-disclosure-summary .ui-disclosure-chevron {
+    transform: rotate(180deg);
+}
+.ui-disclosure-body {
+    padding: 1.125rem;
+    display: grid;
+    gap: 1.25rem;
+}
+
+/* Borderless source-type availability matrix (documents & knowledge) */
+.ui-source-availability-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .75rem 1.5rem;
+}
+@media (min-width: 768px) {
+    .ui-source-availability-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+.ui-source-availability-item {
+    display: grid;
+    align-content: start;
+    gap: .25rem;
+    padding: .65rem .75rem;
+    border: 0;
+    border-radius: var(--ui-radius-control);
+    background: color-mix(in srgb, var(--color-surface-secondary) 55%, transparent);
+    font-size: .75rem;
+    line-height: 1.45;
+}
+.ui-source-availability-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+.ui-source-availability-title {
+    font-size: .8125rem;
+    font-weight: 500;
+    color: var(--color-text);
+}
+.ui-source-status {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    flex-shrink: 0;
+    padding: .15rem .45rem;
+    border-radius: var(--ui-radius-badge);
+    font-size: .72rem;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.ui-source-status svg {
+    width: .8rem;
+    height: .8rem;
+    flex-shrink: 0;
+}
+.ui-source-status--available {
+    color: var(--color-success);
+    background: var(--color-success-bg);
+}
+.ui-source-status--disabled {
+    color: var(--color-text-secondary);
+    background: var(--color-surface-secondary);
+}
+.ui-source-status--unavailable {
+    color: var(--color-warning);
+    background: var(--color-warning-bg);
+}
+.ui-source-status--denied {
+    color: var(--color-danger);
+    background: var(--color-danger-bg);
 }

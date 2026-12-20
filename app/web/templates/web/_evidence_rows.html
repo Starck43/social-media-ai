@@ -1,20 +1,5 @@
 {% if show_boundary_filter | default(true) %}
-{% from "web/_macros.html" import popover_select %}
-<form method="get" class="ui-card space-y-3">
-    {% if q is defined %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
-    <label for="evidence-boundary-trigger" class="block text-sm font-medium">Какие записи показать</label>
-    <div class="flex flex-wrap items-end gap-3">
-        <div class="min-w-0 w-full sm:w-80">
-            {{ popover_select('boundary', 'evidence-boundary', [
-                ('cloud', 'Облачные', ''),
-                ('company', 'Корпоративные и облачные', ''),
-                ('local_only', 'Все доступные, включая локальные', '')
-            ], current=boundary, allow_empty=false, label='Какие записи показать') }}
-        </div>
-        <button type="submit" class="ui-control">Показать</button>
-    </div>
-    <p class="text-xs ui-muted">Доступные записи зависят от ваших прав. Выбор не меняет место обработки данных.</p>
-</form>
+{% include "web/_evidence_boundary_filter.html" %}
 {% endif %}
 <div class="space-y-4" data-evidence-catalog>
     {% for row in evidence_rows %}
@@ -55,7 +40,7 @@
             <a href="/web/settings?tab=connections" class="ui-button ui-button-primary">Подключить источник</a>
             <a href="/web/sources" class="ui-button ui-button-soft">Управление источниками</a>
             {% if evidence_mobile_services|default('') %}
-            <button type="button" class="ui-button ui-button-soft empty-services-mobile-trigger" data-empty-services-open data-dialog-open="empty-services-dialog">{{ evidence_mobile_services }}</button>
+            <button type="button" class="ui-button ui-button-soft empty-services-mobile-trigger" data-empty-services-open>{{ evidence_mobile_services }}</button>
             {% endif %}
         </div>
         {% if evidence_welcome_steps|default(()) %}

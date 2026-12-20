@@ -4,51 +4,73 @@
 {% block page_heading %}Документы и версии{% endblock %}
 {% block page_actions %}
 <a href="/web/documents/manage?boundary={{ boundary }}" class="ui-control">Управление документами</a>
-{% if file_catalog_enabled|default(false) and boundary == 'cloud' %}
-<a href="/web/knowledge/files" class="ui-control">Файлы подключённых папок</a>
-{% endif %}
 <a href="/web/knowledge" class="ui-control">← К базе знаний</a>
 <a href="/web/cases" class="ui-control">Предложения</a>
-{% if not evidence_rows and not entry_result|default(none) %}{{ services_panel_toggle() }}{% endif %}
+{% if not evidence_rows and not entry_result|default(none) and not entry_error|default(none) %}{{ services_panel_toggle() }}{% endif %}
 {% endblock %}
 {% block right_panel %}
 <div class="space-y-3 text-sm">
-    <h2 class="font-semibold">О версиях документов</h2>
-    <p class="text-xs ui-muted">Изменение текста отменяет прежнее одобрение. Одобрение в приложении не является квалифицированной электронной подписью.</p>
-    <p class="text-xs ui-muted">Задачи привязываются к конкретной версии документа по авторизованному идентификатору; открепление задачи сохраняет исходный документ.</p>
+    <h2 class="font-semibold">Источник документа</h2>
+    <p class="text-xs ui-muted">Проверьте ревизию, источник и доступность документа перед переходом в чат или задачу.</p>
 </div>
     {% include "web/_evidence_details.html" %}
 {% endblock %}
 {% block content %}
+{% set _docs_empty = (not evidence_rows and not entry_result|default(none) and not entry_error|default(none)) %}
 <div class="space-y-6" data-p12-documents="documents-catalog">
+    {% if _docs_empty %}
+    {% set evidence_welcome = true %}
+    {% set show_boundary_filter = false %}
+    {% set evidence_empty_eyebrow = "Первый шаг · Документы и версии" %}
+    {% set evidence_empty_title = "Документов пока нет" %}
+    {% set evidence_empty_hint = "Подключите облачные диски, почту или 1С в панели сервисов — здесь появятся версии документов с проверкой правок, историей и точными цитатами." %}
+    {% set evidence_mobile_services = "Подключить хранилища" %}
+    {% set evidence_welcome_steps = (
+        ("Подключите хранилища", "Добавьте Яндекс.Диск, Облако Mail.ru, почту или 1С в панели сервисов."),
+        ("Сохраните версии", "Загрузите или синхронизируйте документы в рабочее пространство."),
+        ("Сравнивайте и ссылайтесь", "Отслеживайте изменения между ревизиями и создавайте задачи."),
+    ) %}
+    <div class="empty-services-layout" data-empty-services-layout>
+        <div class="empty-services-main space-y-4">
+            {% include "web/_evidence_rows.html" %}
+            <details class="ui-disclosure" data-empty-secondary-options>
+                <summary class="ui-disclosure-summary">
+                    <span>Параметры области{% if source_types|default([]) %} и доступность источников{% endif %}</span>
+                    <svg class="ui-disclosure-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </summary>
+                <div class="ui-disclosure-body">
+                    {% set boundary_filter_embedded = true %}
+                    {% include "web/_evidence_boundary_filter.html" %}
+                    {% if source_types|default([]) %}
+                    {% set source_availability_embedded = true %}
+                    {% set source_availability_hint = "Недоступные и отключённые источники показаны явно; байты файлов и спящие провайдеры не запрашиваются." %}
+                    {% include "web/_source_availability.html" %}
+                    {% endif %}
+                </div>
+            </details>
+        </div>
+        {{ services_sidebar(
+            section_services|default([]),
+            connector_states|default({}),
+            title=services_panel_title|default('Хранилища документов'),
+            hint=services_panel_hint|default('Подключите облачные диски, почту или 1С, чтобы сверять версии и работать с цитатами.'),
+            fallback_platforms=('yandex_disk', 'mailru_cloud', 'email', 'onec'),
+        ) }}
+    </div>
+    {% else %}
     <section class="ui-card">
         <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
                 <h2 class="text-sm font-semibold">Сохранённые версии документов</h2>
                 <p class="mt-1 text-xs ui-muted">Просматривайте доступные версии и их источники. Нестандартные условия требуют отдельной проверки.</p>
             </div>
-            <span class="inline-flex items-center text-xs px-2 py-0.5 rounded font-medium bg-cyan-950/80 text-cyan-300 border border-cyan-700/50">Сохранённые записи</span>
+            <span class="ui-badge bg-cyan-950/80 text-cyan-300 border-cyan-700/50 text-xs">Сохранённые записи</span>
         </div>
     </section>
 
-    {% if source_types %}
-    <section class="ui-card space-y-3" data-p22-t92-sources>
-        <div>
-            <h2 class="text-sm font-semibold">Доступность типов источников (граница: {{ boundary }})</h2>
-            <p class="mt-1 text-xs ui-muted">Недоступные и отключённые источники показаны явно; байты файлов и спящие провайдеры не запрашиваются.</p>
-        </div>
-        <div class="grid gap-2 md:grid-cols-2">
-            {% for src in source_types %}
-            <div class="rounded border border-slate-700/60 p-3 text-xs space-y-1" data-source-type="{{ src.source_type }}" data-source-status="{{ src.status }}">
-                <div class="flex items-center justify-between gap-2">
-                    <span class="font-medium">{{ src.label }}</span>
-                    <span class="px-2 py-0.5 rounded border border-slate-600/70">{{ src.status }}</span>
-                </div>
-                <p class="ui-muted">{{ src.reason }}</p>
-            </div>
-            {% endfor %}
-        </div>
-    </section>
+    {% if source_types|default([]) %}
+    {% set source_availability_hint = "Недоступные и отключённые источники показаны явно; байты файлов и спящие провайдеры не запрашиваются." %}
+    {% include "web/_source_availability.html" %}
     {% endif %}
 
     {% if entry_error %}
@@ -66,11 +88,11 @@
         {% if entry_result.warning %}
         <p class="text-xs ui-muted">{{ entry_result.warning }}</p>
         {% endif %}
-        <pre class="whitespace-pre-wrap rounded bg-slate-900/70 p-3 text-xs">{{ entry_result.derivative_text }}</pre>
+        <pre class="whitespace-pre-wrap rounded-lg bg-slate-900/70 p-3 text-xs">{{ entry_result.derivative_text }}</pre>
         <div class="space-y-1 text-xs">
             <h3 class="font-semibold">Источники и цитаты</h3>
             {% for cit in entry_result.citations %}
-            <div class="rounded border border-slate-700/50 p-2" data-citation-kind="{{ cit.kind }}" data-citation-id="{{ cit.resource_id }}">
+            <div class="rounded-lg bg-slate-900/40 p-2" data-citation-kind="{{ cit.kind }}" data-citation-id="{{ cit.resource_id }}">
                 <span class="font-medium">{{ cit.title }}</span>
                 <span class="ui-muted"> · {{ cit.source_ref }}{% if cit.citation_anchor %} · {{ cit.citation_anchor }}{% endif %} · {{ cit.revision_hash }}</span>
             </div>
@@ -102,8 +124,8 @@
                 </label>
                 {% endfor %}
             </div>
-            <div class="flex flex-wrap items-center gap-3 text-xs">
-                <label class="flex items-center gap-1">
+            <div class="ui-inline-form-row items-center text-xs">
+                <label class="flex items-center gap-1.5">
                     <span>Операция:</span>
                     <select name="operation" class="ui-control">
                         <option value="convert_to_text">Markdown → обычный текст</option>
@@ -112,7 +134,7 @@
                         <option value="cite_metadata">Собрать ссылки и цитаты</option>
                     </select>
                 </label>
-                <label class="flex items-center gap-1">
+                <label class="flex items-center gap-1.5">
                     <span>Формат:</span>
                     <select name="source_format" class="ui-control">
                         <option value="markdown">markdown</option>
@@ -120,7 +142,7 @@
                     </select>
                 </label>
                 {% if can_create_task|default(false) %}
-                <label class="flex items-center gap-1">
+                <label class="flex items-center gap-1.5">
                     <input type="checkbox" name="create_task" value="1">
                     <span>Создать каноническую задачу</span>
                 </label>
@@ -132,30 +154,6 @@
     </section>
     {% endif %}
 
-    {% if not evidence_rows and not entry_result|default(none) %}
-    {% set evidence_welcome = true %}
-    {% set evidence_empty_eyebrow = "Первый шаг · Документы и версии" %}
-    {% set evidence_empty_title = "Документов пока нет" %}
-    {% set evidence_empty_hint = "Подключите облачные диски, почту или 1С в панели сервисов — здесь появятся версии документов с проверкой правок, историей и точными цитатами." %}
-    {% set evidence_mobile_services = "Подключить хранилища" %}
-    {% set evidence_welcome_steps = (
-        ("Подключите хранилища", "Добавьте Яндекс.Диск, Облако Mail.ru, почту или 1С в панели сервисов."),
-        ("Сохраните версии", "Загрузите или синхронизируйте документы в рабочее пространство."),
-        ("Сравнивайте и ссылайтесь", "Отслеживайте изменения между ревизиями и создавайте задачи."),
-    ) %}
-    <div class="empty-services-layout" data-empty-services-layout>
-        <div class="empty-services-main space-y-6">
-            {% include "web/_evidence_rows.html" %}
-        </div>
-        {{ services_sidebar(
-            section_services|default([]),
-            connector_states|default({}),
-            title=services_panel_title|default('Хранилища документов'),
-            hint=services_panel_hint|default('Подключите облачные диски, почту или 1С, чтобы сверять версии и работать с цитатами.'),
-            fallback_platforms=('yandex_disk', 'mailru_cloud', 'email', 'onec'),
-        ) }}
-    </div>
-    {% else %}
     {% include "web/_evidence_rows.html" %}
     {% endif %}
 </div>

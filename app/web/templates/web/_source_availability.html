@@ -1,0 +1,41 @@
+{% set _boundary_labels = {
+    'cloud': 'облачная',
+    'company': 'корпоративная',
+    'local_only': 'локальная',
+} %}
+{% set _status_labels = {
+    'available': 'Доступно',
+    'disabled': 'Отключено',
+    'unavailable': 'Недоступно',
+    'denied': 'Нет доступа',
+} %}
+{% if source_types %}
+<section class="{% if source_availability_embedded|default(false) %}space-y-3{% else %}ui-card space-y-3{% endif %}" data-p22-t92-sources>
+    <div>
+        <h2 class="text-sm font-semibold">Доступность типов источников · область: {{ _boundary_labels.get(boundary, boundary) }}</h2>
+        <p class="mt-1 text-xs ui-muted">{{ source_availability_hint|default('Недоступные и отключённые источники показаны явно; байты файлов и спящие провайдеры не запрашиваются.') }}</p>
+    </div>
+    <div class="ui-source-availability-grid">
+        {% for src in source_types %}
+        <div class="ui-source-availability-item" data-source-type="{{ src.source_type }}" data-source-status="{{ src.status }}">
+            <div class="ui-source-availability-row">
+                <span class="ui-source-availability-title">{{ src.label }}</span>
+                <span class="ui-source-status ui-source-status--{{ src.status }}" title="{{ _status_labels.get(src.status, src.status) }}">
+                    {% if src.status == 'available' %}
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3.5 8.5 3 3 6-6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    {% elif src.status == 'disabled' %}
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M5.2 8h5.6" stroke-linecap="round"/></svg>
+                    {% elif src.status == 'denied' %}
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7.5" width="8" height="6" rx="1.5"/><path d="M5.75 7.5V5.75a2.25 2.25 0 0 1 4.5 0V7.5"/></svg>
+                    {% else %}
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m5.5 5.5 5 5" stroke-linecap="round"/></svg>
+                    {% endif %}
+                    <span>{{ _status_labels.get(src.status, src.status) }}</span>
+                </span>
+            </div>
+            <p class="ui-muted">{{ src.reason }}</p>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}

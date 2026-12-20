@@ -11,6 +11,7 @@ branch_labels = None
 depends_on = None
 
 TABLE = "today_result_reads"
+TASK_STATE = "today_task_dispositions"
 
 
 def upgrade():
@@ -28,13 +29,29 @@ def upgrade():
         ),
         schema=schema,
     )
+    op.create_table(
+        TASK_STATE,
+        sa.Column("tenant_id", sa.Integer(), primary_key=True),
+        sa.Column("user_id", sa.Integer(), sa.ForeignKey(f"{schema}.users.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column("task_id", sa.Integer(), primary_key=True),
+        sa.Column("snoozed_until", sa.DateTime(timezone=True)),
+        sa.Column("dismissed", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("seen_at", sa.DateTime(timezone=True)),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "task_id"],
+            [f"{schema}.tasks.tenant_id", f"{schema}.tasks.id"],
+            ondelete="CASCADE",
+        ),
+        schema=schema,
+    )
 
 
 def downgrade():
     bind = op.get_bind()
     schema = bind.dialect.identifier_preparer.quote_schema(settings.DB_SCHEMA)
-    table = f"{schema}.{TABLE}"
-    bind.execute(sa.text(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE NOWAIT"))
-    if bind.scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {table})")):
-        raise RuntimeError("Cannot discard personal result-read markers")
+    names = [f"{schema}.{name}" for name in (TABLE, TASK_STATE)]
+    bind.execute(sa.text(f"LOCK TABLE {', '.join(names)} IN ACCESS EXCLUSIVE MODE NOWAIT"))
+    if any(bind.scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {name})")) for name in names):
+        raise RuntimeError("Cannot discard saved personal dashboard state")
+    op.drop_table(TASK_STATE, schema=settings.DB_SCHEMA)
     op.drop_table(TABLE, schema=settings.DB_SCHEMA)

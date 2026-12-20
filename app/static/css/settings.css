@@ -24,7 +24,7 @@
   min-height: 44px;
   padding: 10px 12px;
   border: 1px solid transparent;
-  border-radius: var(--cn-radius-sm);
+  border-radius: var(--ui-radius-control);
   font-size: 14px;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
@@ -260,6 +260,9 @@ html.dark .settings-page .settings-danger {
   .settings-members.ui-card {
     padding: 16px;
   }
+}
+.settings-page .settings-digest-targets {
+  border-radius: var(--ui-radius-card);
 }
 .settings-channel {
   display: flex;

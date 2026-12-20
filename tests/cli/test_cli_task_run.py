@@ -10,12 +10,12 @@ from sqlalchemy import delete, text
 from app.core.database import async_session_maker
 from app.core.permissions import has_permission, operator_permission_scope, permission_scope, service_permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import ActionAuditEvent, AgentTask, Job, Notification, Platform, Source, Tenant
+from app.models import ActionAuditEvent, AgentTask, Job, Notification, Platform, PlatformRole, Source, Tenant, User
 from app.models.managers.job_manager import JobManager
 from app.models.managers.tenant_manager import tenants
 from app.types.enums.platform_types import SourceType
-from cli.main import _add_task, _remove_task, _run_task
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_cli_writers import _add_task, _remove_task, _run_task
 
 # These tests call private task use-case helpers under the trusted operator
 # scope, then verify their explicit workspace targets and actual job effects.
@@ -100,7 +100,8 @@ async def clean_created_rows():
             Tenant: await _ids(Tenant),
             ActionAuditEvent: await _ids(ActionAuditEvent),
         }
-    yield
+    holders = []
+    yield holders
     with tenant_scope(bypass=True), operator_permission_scope():
         # Jobs can outlive tasks, and tasks can retain source references.
         created = {model: await _ids(model) - before[model] for model in (Job, AgentTask, Source, Notification, Tenant)}
@@ -128,6 +129,21 @@ async def clean_created_rows():
                     await tenants.delete_by_id(row_id)
                 else:
                     await model.objects.delete_by_id(row_id)
+        for user_id in holders:
+            await User.objects.delete_user(user_id)
+
+
+@pytest.fixture
+async def other(clean_created_rows):
+    """Give the second workspace its own 0155 holder without granting the caller membership."""
+    name = _uniq("cli-holder-")
+    with tenant_scope(bypass=True), operator_permission_scope():
+        role = await PlatformRole.objects.get(codename="user")
+        holder = await User.objects.create(
+            username=name, email=f"{name}@example.invalid", hashed_password="synthetic-only", role_id=role.id
+        )
+        clean_created_rows.append(holder.id)
+    return await tenants.create(name=_uniq("WS "), slug=_uniq("ws-"), plan_holder_user_id=holder.id)
 
 
 @pytest.fixture(autouse=True)
@@ -142,11 +158,10 @@ def stub_handlers(monkeypatch):
     monkeypatch.setattr(dispatcher, "HANDLERS", {"collect": fake_collect})
 
 
-async def test_task_run_executes_only_the_requested_job():
+async def test_task_run_executes_only_the_requested_job(other):
     """A manual run must not drain somebody else's older pending job."""
     my_task = await _make_task(None, _uniq("run-mine-"))
     await _make_source(my_task.tenant_id)
-    other = await tenants.create(name=_uniq("WS "), slug=_uniq("ws-"))
     with tenant_scope(bypass=True):
         foreign = await JobManager().enqueue(job_type="collect", payload={}, tenant_id=other.id)
 
@@ -182,8 +197,7 @@ async def test_task_run_reports_a_failing_job():
     assert exit_info.value.exit_code == 1
 
 
-async def test_task_run_uses_the_workspace_of_the_task():
-    other = await tenants.create(name=_uniq("WS "), slug=_uniq("ws-"))
+async def test_task_run_uses_the_workspace_of_the_task(other):
     # A workspace task needs something to work on: the runtime snapshots the
     # sources it would collect, and an empty workspace has none.
     await _make_source(other.id)
@@ -196,8 +210,7 @@ async def test_task_run_uses_the_workspace_of_the_task():
     assert [j.tenant_id for j in jobs] == [other.id]
 
 
-async def test_one_off_run_lands_in_the_requested_workspace():
-    other = await tenants.create(name=_uniq("WS "), slug=_uniq("ws-"))
+async def test_one_off_run_lands_in_the_requested_workspace(other):
     await _make_source(other.id)
 
     await _cli(_run_task, task=None, **{**RUN_ARGS, "tenant": other.slug})
@@ -209,9 +222,8 @@ async def test_one_off_run_lands_in_the_requested_workspace():
     assert all(not t.is_active for t in one_off)
 
 
-async def test_repeated_one_off_runs_do_not_collide():
+async def test_repeated_one_off_runs_do_not_collide(other):
     """Two one-offs in the same workspace must not violate the unique name."""
-    other = await tenants.create(name=_uniq("WS "), slug=_uniq("ws-"))
     await _make_source(other.id)
 
     for _ in range(2):
@@ -221,8 +233,7 @@ async def test_repeated_one_off_runs_do_not_collide():
         assert len(await AgentTask.objects.filter(name__startswith="one-off-collect-")) == 2
 
 
-async def test_task_add_rejects_a_foreign_source():
-    other = await tenants.create(name=_uniq("WS "), slug=_uniq("ws-"))
+async def test_task_add_rejects_a_foreign_source(other):
     foreign = await _make_source(other.id)
     name = _uniq("task-")
 
@@ -267,10 +278,9 @@ async def test_task_add_persists_target_params_in_payload():
     assert payload["keywords_list"] == ["клей"]
 
 
-async def test_task_remove_only_targets_the_selected_workspace():
+async def test_task_remove_only_targets_the_selected_workspace(other):
     name = _uniq("dup-")
     selected = await _make_task(None, name)
-    other = await tenants.create(name=_uniq("WS "), slug=_uniq("ws-"))
     foreign = await _make_task(other.id, name)
 
     with tenant_scope(bypass=True):

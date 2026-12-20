@@ -344,7 +344,7 @@ async def test_operator_oneoff_unknown_source_leaves_no_schedule(drill, workspac
     # Exercise input validation separately on the unregistered compatibility adapter.
     import typer
 
-    from cli.commands.tasks import _make_task_run_command
+    from tests.shared.legacy_cli_writers import _make_task_run_command
 
     legacy = typer.Typer()
     legacy.command()(_make_task_run_command("collect"))
@@ -392,6 +392,23 @@ async def test_installed_cli_exposes_member_commands_and_never_mutates_by_name(d
         result = await asyncio.to_thread(CliRunner().invoke, app, args)
         assert result.exit_code == EXIT_TARGET_UNRESOLVED, (result.output, result.exception)
         assert "worktasks" in json.loads(result.stdout)["error"]["message"]
+    # Even complete pre-upgrade arguments cannot create a second schedule or enqueue work.
+    old_add = [
+        "task",
+        "--operator-user",
+        str(operator.id),
+        "add",
+        "Research",
+        "@once",
+        "collect",
+        "--tenant",
+        str(tenant),
+    ]
+    refusal = await asyncio.to_thread(CliRunner().invoke, app, old_add)
+    assert refusal.exit_code == EXIT_TARGET_UNRESOLVED and "worktasks" in refusal.output
+    async with async_session_maker() as db:
+        assert (await db.scalars(select(AgentTask.id).where(AgentTask.tenant_id == tenant))).all() == [schedule.id]
+        assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))
     help_page = await asyncio.to_thread(CliRunner().invoke, app, ["worktasks", "--help"])
     assert help_page.exit_code == 0 and "schedule" in help_page.output
 

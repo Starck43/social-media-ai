@@ -23,8 +23,9 @@ def _task_source():
     return (ROOT / "cli" / "commands" / "tasks.py").read_text(encoding="utf-8")
 
 
-def _functions():
-    tree = ast.parse(_task_source())
+def _functions(*, historical=False):
+    source = (ROOT / "tests/shared/legacy_cli_writers.py").read_text() if historical else _task_source()
+    tree = ast.parse(source)
     return {node.name: node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
@@ -40,9 +41,9 @@ def test_task_group_fails_closed_without_operator_identity(monkeypatch):
     assert exc.value.exit_code == tasks.EXIT_OPERATOR_REQUIRED == 4
 
 
-@pytest.mark.parametrize("command", ["task_add", "task_update", "task_remove", "task_pause", "run"])
+@pytest.mark.parametrize("command", ["task_add", "task_update", "task_remove", "task_pause", "run", "_retired_write"])
 def test_mutating_task_commands_require_workspace_argument(command):
-    function = _functions()[command]
+    function = _functions(historical=command != "_retired_write")[command]
     parameters = function.args.args + function.args.kwonlyargs
     defaults = [None] * (len(parameters) - len(function.args.defaults)) + list(function.args.defaults)
     defaults += [None] * len(function.args.kwonlyargs)
@@ -60,9 +61,9 @@ def test_mutating_task_commands_require_workspace_argument(command):
     assert tenant_default.args[0].value is Ellipsis
 
 
-@pytest.mark.parametrize("command", ["_remove_task", "task_pause", "task_update", "_run_task"])
+@pytest.mark.parametrize("command", ["_remove_task", "task_pause", "task_update", "_run_task", "_retired_write"])
 def test_target_lookup_is_explicitly_scoped(command):
-    source = ast.unparse(_functions()[command])
+    source = ast.unparse(_functions(historical=command != "_retired_write")[command])
 
     assert "tenant_id=tenant_id" in source
     assert "_require_explicit_tenant(tenant)" in source

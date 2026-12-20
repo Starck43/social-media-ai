@@ -18,6 +18,7 @@ Invariants (`docs/product/WORKSPACE_UX.md#today-page`, `docs/tasks/p20-t07.md`):
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -842,6 +843,7 @@ class TodayProjection:
         include_dismissed: bool = False,
         now: datetime | None = None,
         tz: str | None = None,
+        personal_connection_relevance: Callable[[str], Awaitable[bool]] | None = None,
     ):
         self.workspace_id = workspace_id if _positive_int(workspace_id) else None
         self.user_id = user_id if _positive_int(user_id) else None
@@ -852,6 +854,7 @@ class TodayProjection:
         self.include_dismissed = bool(include_dismissed)
         self.now = now or _utc_now()
         self.tz_name = str(tz or "").strip() or None
+        self.personal_connection_relevance = personal_connection_relevance
 
     def _local_now(self) -> datetime:
         if not self.tz_name:
@@ -1628,6 +1631,10 @@ class TodayProjection:
                 if not has_live_overview and (
                     not getattr(status, "needs_action", False) or not getattr(status, "can_connect", False)
                 ):
+                    continue
+                # Apply workspace relevance before personal hiding and the bounded
+                # list. An unrelated status must not consume a slot or count as local work.
+                if self.personal_connection_relevance and not await self.personal_connection_relevance(plat):
                     continue
                 label = platform_labels[plat]
                 can_connect = bool(getattr(status, "can_connect", True))

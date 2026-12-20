@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from functools import partial
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.models.analysis.ai_analytics import AIAnalytics
 from app.models.collection.source import Source
@@ -338,7 +340,6 @@ def _offers(perms) -> dict[str, bool]:
 async def _needs_first_task(tenant_id: int, user) -> bool:
     """Only a confirmed absence of visible cards is evidence for onboarding."""
     from sqlalchemy import exists, select
-    from sqlalchemy.exc import SQLAlchemyError
 
     from app.core.database import async_session_maker
     from app.core.permissions import get_current_user
@@ -370,24 +371,81 @@ async def _needs_first_task(tenant_id: int, user) -> bool:
         return False
 
 
-def _home_has_content(today: dict | None, recent_results: list[dict], recent_tasks: list[dict], pipeline) -> bool:
-    """True when the home page already shows something worth reading.
+async def _workspace_personal_connection_applies(
+    platform: str, *, tenant_id: int, user, can_view_sources: bool, sources_empty: bool
+) -> bool:
+    """Require an actual selected-workspace binding before showing a personal VK warning."""
+    # Legacy Telegram vault status cannot prove a bound workspace grant.
+    # Verified workspace connection alerts use their own, independent provider.
+    if platform != "vk" or sources_empty or not can_view_sources:
+        return False
+    from sqlalchemy import and_, or_
 
-    The brief card always carries a roll-up line, so it never counts as content on
-    its own: the empty-state chat entry belongs to a workspace without results,
-    tasks or actionable items.
-    """
+    from app.core.permissions import get_current_user
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.models.collection.platform import Platform
+    from app.services.social.connections import source_connection_spec
+    from app.services.social.owner import resolve_source_owner
+    from app.types import PlatformType
+
+    actor = getattr(user, "id", None)
+    if (
+        type(actor) is not int
+        or actor <= 0
+        or is_bypass()
+        or current_tenant_id() != tenant_id
+        or getattr(get_current_user(), "id", None) != actor
+    ):
+        return False
+    owner = Source.params["token_owner"].as_string()
+    mode = Source.params["mode"].as_string()
+    source = await (
+        Source.objects.filter(
+            or_(owner == str(actor), and_(owner.is_(None), Source.owner_user_id == actor)),
+            or_(mode.is_(None), mode != "push"),
+            Source.platform.has(Platform.platform_type == PlatformType.VK),
+            tenant_id=tenant_id,
+            is_active=True,
+        )
+        .select_related("platform")
+        .first()
+    )
+    return bool(source and source_connection_spec(source) and await resolve_source_owner(source) == actor)
+
+
+def _home_has_content(today: dict | None, recent_results: list[dict], recent_tasks: list[dict], pipeline) -> bool:
+    """Keep known work, including items hidden by the current view's personal filters."""
     if recent_results or recent_tasks:
         return True
     for section in (today or {}).get("sections") or []:
-        if section.get("key") in {"brief", "recent_results"}:
+        if section.get("key") == "brief":
             continue
-        if section.get("items"):
+        if section.get("items") or section.get("hidden_count"):
             return True
-    if isinstance(pipeline, dict) and not pipeline.get("scope_all"):
-        if pipeline.get("staged") or pipeline.get("analyzed") or pipeline.get("running"):
+        if any(((section.get("meta") or {}).get("agenda") or {}).values()):
             return True
-    return False
+    return bool(
+        isinstance(pipeline, dict)
+        and not pipeline.get("scope_all")
+        and any(pipeline.get(key) for key in ("staged", "analyzed", "job_count", "running"))
+    )
+
+
+def _today_reads_complete(today: dict | None, tenant_id: int, user, task_state_unknown: bool) -> bool:
+    if (
+        not today
+        or task_state_unknown
+        or today.get("workspace_id") != tenant_id
+        or today.get("user_id") != getattr(user, "id", None)
+    ):
+        return False
+    by_key = today.get("by_key") or {}
+    for key in ("brief", "today_plan", "decisions", "awaiting_reply", "attention"):
+        section = by_key.get(key) or {}
+        status = section.get("status")
+        if status not in {"ok", "not_configured", "denied"} or (status == "ok" and section.get("reason")):
+            return False
+    return True
 
 
 async def _today_projection_for_request(
@@ -396,6 +454,8 @@ async def _today_projection_for_request(
     user,
     perms,
     recent_results: list[dict],
+    *,
+    personal_connection_relevance=None,
 ) -> dict:
     from app.services.workspace.today import (
         TodayProjection,
@@ -444,13 +504,14 @@ async def _today_projection_for_request(
         actor_states=actor_states,
         include_dismissed=show_dismissed,
         tz=tz_name,
+        personal_connection_relevance=personal_connection_relevance,
     )
     snapshot = await projection.snapshot(merged_results=recent_results)
     return {"today": snapshot, "task_state_unknown": state_unknown}
 
 
-async def _recent_runs_24h(offer: dict) -> list[dict]:
-    """Rolling 24-hour canonical task runs (P22-T18); fails closed to empty list when unavailable."""
+async def _recent_runs_24h(offer: dict) -> list[dict] | None:
+    """Return None for an unavailable permitted read, not a proven empty window."""
     if not offer.get("tasks"):
         return []
     try:
@@ -458,9 +519,12 @@ async def _recent_runs_24h(offer: dict) -> list[dict]:
 
         page = await grouped_run_window(hours=24, limit=6)
         items = page.get("items") if isinstance(page, dict) else None
-        return list(items) if isinstance(items, list) else []
+        if isinstance(items, list):
+            return items
+        logger.warning("Today canonical run window returned no valid items collection")
     except Exception:
-        return []
+        logger.warning("Today canonical run window unavailable", exc_info=True)
+    return None
 
 
 def _format_russian_date(tz_name: str) -> str:
@@ -542,8 +606,15 @@ async def dashboard(request: Request):
     # A single first-value step, never a permanent command panel. Only query a
     # model when the caller can both view and create it in the active workspace.
     next_step = None
+    sources_empty = False
     if not is_superuser and tenant_id is not None:
-        if offer["add_source"] and await Source.objects.filter(tenant_id=tenant_id).count() == 0:
+        if offer["add_source"]:
+            try:
+                count = await Source.objects.filter(tenant_id=tenant_id).count()
+                sources_empty = type(count) is int and count == 0
+            except (SQLAlchemyError, OSError):
+                logger.warning("Today could not check whether the workspace has sources", exc_info=True)
+        if sources_empty:
             next_step = {"label": "Подключите первый источник", "href": "/sources"}
         elif offer["add_task"] and await _needs_first_task(tenant_id, user):
             next_step = {"label": "Настройте первую задачу", "href": "/web/tasks"}
@@ -551,7 +622,20 @@ async def dashboard(request: Request):
     extra_context = {}
     helper = globals().get("_today_projection_for_request")
     if callable(helper):
-        outcome = await helper(request, filter_tenant_id if is_superuser else tenant_id, user, perms, recent_results)
+        outcome = await helper(
+            request,
+            filter_tenant_id if is_superuser else tenant_id,
+            user,
+            perms,
+            recent_results,
+            personal_connection_relevance=partial(
+                _workspace_personal_connection_applies,
+                tenant_id=tenant_id,
+                user=user,
+                can_view_sources=offer["sources"],
+                sources_empty=sources_empty,
+            ),
+        )
         if isinstance(outcome, dict) and "redirect" in outcome:
             return outcome["redirect"]
         if isinstance(outcome, dict):
@@ -565,8 +649,36 @@ async def dashboard(request: Request):
         or getattr(getattr(request, "state", None), "_tenant_tz", None)
         or "Europe/Moscow"
     )
-    today_dock = build_today_dock_context(extra_context.get("today"), recent_runs_24h)
-    if next_step:
+    today = extra_context.get("today")
+    local_content = _home_has_content(today, recent_results, recent_tasks, pipeline) or bool(recent_runs_24h)
+    start_here_only = (
+        sources_empty
+        and offer["add_task"]
+        and not local_content
+        and recent_runs_24h is not None
+        and personal_feed.get("status") == "ok"
+        and not any(row["workspace_id"] == tenant_id for row in personal_feed.get("items", []))
+        and _today_reads_complete(today, tenant_id, user, extra_context.get("task_state_unknown", False))
+        and await _needs_first_task(tenant_id, user)
+    )
+    today_dock = build_today_dock_context(today, recent_runs_24h)
+    open_task_create = False
+    if start_here_only:
+        from .nav import allows, section_of
+
+        # Canonical schedule visibility does not imply access to the create subpage.
+        create_section = section_of("/web/tasks/new")
+        open_task_create = create_section is None or allows(create_section, perms)
+        today_dock.update(
+            summary="С чего начать в этом пространстве",
+            suggestions=[
+                {
+                    "label": "Помоги начать",
+                    "prompt": "Помоги выбрать первую задачу и источник для этого пространства. Ничего не запускай.",
+                }
+            ],
+        )
+    elif next_step:
         from app.web.section_services import section_service_context
 
         extra_context.update(await section_service_context(request, "dashboard"))
@@ -576,7 +688,8 @@ async def dashboard(request: Request):
         "web/dashboard.html",
         section="dashboard",
         recent_results=recent_results,
-        recent_runs_24h=recent_runs_24h,
+        recent_runs_24h=recent_runs_24h or [],
+        recent_runs_unavailable=recent_runs_24h is None,
         recent_tasks=recent_tasks,
         pipeline=pipeline,
         is_superuser=is_superuser,
@@ -584,9 +697,10 @@ async def dashboard(request: Request):
         filter_tenant_id=filter_tenant_id,
         offer=offer,
         next_step=next_step,
+        start_here_only=start_here_only,
+        open_task_create=open_task_create,
         can_open_chat=bool(getattr(perms, "can_open_chat", False)),
-        home_has_content=bool(personal_feed.get("items"))
-        or _home_has_content(extra_context.get("today"), recent_results, recent_tasks, pipeline),
+        home_has_content=bool(personal_feed.get("items")) or local_content,
         today_date_label=_format_russian_date(tz_name),
         today_dock=today_dock,
         personal_feed=personal_feed,
@@ -613,7 +727,6 @@ def _today_return(form):
 async def today_item_state(request: Request):
     """Per-actor seen/snooze/dismiss state for Today items without copying module rows."""
     from fastapi.responses import JSONResponse
-    from sqlalchemy.exc import SQLAlchemyError
 
     from app.services.planner.tasks import PlannerUnavailable
     from app.services.workspace.today import record_actor_item_state
@@ -671,7 +784,6 @@ async def today_item_state(request: Request):
 async def today_result_seen(request: Request, workspace_id: int, run_id: int):
     """A POST explicitly marks just one accessible terminal run for this viewer."""
     from fastapi.responses import JSONResponse
-    from sqlalchemy.exc import SQLAlchemyError
 
     from app.web.deps import ensure_csrf
 
@@ -696,7 +808,6 @@ async def today_result_seen(request: Request, workspace_id: int, run_id: int):
 async def today_open_other_task(request: Request, workspace_id: int, task_id: int):
     """Only this explicit POST can switch an active workspace from a task link."""
     from fastapi.responses import JSONResponse, RedirectResponse
-    from sqlalchemy.exc import SQLAlchemyError
 
     from app.services.workspace.today_agenda import may_open_task
     from app.web.deps import ensure_csrf

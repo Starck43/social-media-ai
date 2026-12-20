@@ -1,0 +1,209 @@
+"""Retained v1 schedule history must not resolve a colliding native task."""
+
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import select, text, update
+
+from app.agent.toolset import tasks
+from app.api.v1.endpoints import tasks as api
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.core.permissions import get_current_user
+from app.core.tenant_context import current_tenant_id
+from app.models import AgentTask, Job, TenantUser
+from app.models.planner import LegacyTaskId, Task
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.planner.legacy_migration import _agent_fingerprint, compatibility_writer
+from app.services.user.auth import get_authenticated_user
+from app.tasks.maintenance import check_guards
+from scripts.rehearse_task_fence import _check_target
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@pytest.fixture
+async def history(workspace):
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("explicit ID collision requires private t12_drill")
+    async with async_session_maker() as db:
+        await _check_target(db)
+    with workspace.scope():
+        native = await task_service.create(CreateTask(title="Unrelated private task"))
+        async with async_session_maker() as db, db.begin():
+            old = AgentTask(
+                id=native.id,
+                tenant_id=workspace.tenants[0].id,
+                name="Retained schedule",
+                job_type="collect",
+                cron_expr="@once",
+                is_active=False,
+                last_status="ok",
+            )
+            db.add(old)
+            await db.flush()
+            mirror = await compatibility_writer.agent(db, old, owner_user_id=workspace.user.id)
+            jobs = [
+                Job(
+                    tenant_id=old.tenant_id,
+                    agent_task_id=old.id if count != 99 else None,
+                    job_type="collect",
+                    status="done",
+                    run_at=datetime.now(timezone.utc),
+                    result={"items": count, "provider_body": "PRIVATE"},
+                )
+                for count in (3, 5, 99)
+            ]
+            db.add_all(jobs)
+            await db.flush()
+        assert mirror.id != old.id
+        yield old, mirror, jobs
+
+
+@asynccontextmanager
+async def _park_history(old, mirror):
+    # A live job FK precludes the maintenance-only seal. Park FK targets
+    # by OID, preserving the ordinary guard refusal for all writers.
+    async with async_session_maker() as db, db.begin():
+        await _check_target(db)
+        assert await check_guards(db)
+        await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await db.execute(
+            text(
+                "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, t12_drill.jobs IN ACCESS EXCLUSIVE MODE"
+            )
+        )
+        row = (await db.scalars(select(AgentTask))).one()
+        assert row.id == old.id and row.tenant_id == old.tenant_id
+        assert not row.is_active and not row.payload and not row.next_run_at
+        assert not await db.scalar(text("SELECT EXISTS (SELECT FROM t12_drill.agent_task_sources)"))
+        assert not await db.scalar(select(Job.id).where(Job.status != "done"))
+        alias = (
+            await db.scalars(
+                select(LegacyTaskId)
+                .filter_by(
+                    tenant_id=row.tenant_id,
+                    legacy_namespace="agent",
+                    legacy_id=row.id,
+                )
+                .with_for_update()
+            )
+        ).one()
+        assert alias.task_id == mirror.id and alias.source_fingerprint == _agent_fingerprint(row)
+        original = alias.details
+        assert not original["attached"] and "execution_owner" not in original
+        alias.details = {
+            **original,
+            "retained_result": {"last_status": row.last_status, "launch_job_id": row.launch_job_id},
+        }
+        await db.execute(text("CREATE SCHEMA t101_hold"))
+        await db.execute(text("ALTER TABLE t12_drill.agent_task_sources SET SCHEMA t101_hold"))
+        await db.execute(text("ALTER TABLE t12_drill.agent_tasks SET SCHEMA t101_hold"))
+    try:
+        async with async_session_maker() as db:
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await check_guards(db)
+        yield
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await _check_target(db)
+            await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+            await db.execute(text("ALTER TABLE t101_hold.agent_tasks SET SCHEMA t12_drill"))
+            await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
+            await db.execute(text("DROP SCHEMA t101_hold"))
+            await db.execute(update(LegacyTaskId).where(LegacyTaskId.id == alias.id).values(details=original))
+            assert await check_guards(db)
+
+
+async def test_old_job_and_configuration_survive_parking(history, workspace):
+    old, mirror, (first, latest, unrelated) = history
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def authenticated(request, call_next):
+        request.state.api_user = get_current_user()
+        request.state.tenant_id = current_tenant_id()
+        return await call_next(request)
+
+    app.dependency_overrides[get_authenticated_user] = get_current_user
+    app.include_router(api.router, prefix="/api/v1/tasks")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+
+        async def read():
+            definition = await tasks.task_get(old.id)
+            result = await tasks.task_result(old.id, job_id=first.id)
+            assert definition["name"] == old.name and definition["id"] == old.id
+            assert definition["task_url"] == f"/web/tasks/legacy/agent/{old.id}"
+            assert result["task"] == definition and result["status"] == "ok"
+            assert result["counts"] == {"items": 3} and "PRIVATE" not in str(result)
+            assert result["job_id"] == first.id and result["task_id"] == old.id
+            assert (await tasks.task_result(old.id))["job_id"] == latest.id
+            assert (await tasks.task_result(old.id, job_id=unrelated.id))["code"] == "task_not_found"
+            response = await client.get(f"/api/v1/tasks/{old.id}/result?job_id={first.id}")
+            assert response.status_code == 200 and response.json() == result
+            return result
+
+        before = await read()
+        async with _park_history(old, mirror):
+            assert await read() == before
+        assert await read() == before
+        with workspace.scope(1):
+            assert (await tasks.task_result(old.id, job_id=first.id))["code"] == "task_not_found"
+
+
+async def test_pruned_launch_preserves_only_the_issued_id(history):
+    old, mirror, (first, _, _) = history
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, old.id)
+        row.launch_job_id = first.id
+        await db.delete(await db.get(Job, first.id))
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+    before = await tasks.task_result(old.id, job_id=first.id)
+    assert before["coverage"] == "not_available" and before["job_id"] == first.id
+    assert before["counts"] == {} and before["analyses"] == []
+    async with _park_history(old, mirror):
+        assert await tasks.task_result(old.id, job_id=first.id) == before
+    assert await tasks.task_result(old.id, job_id=first.id) == before
+
+
+@pytest.mark.parametrize("condition", ["restricted", "unresolved", "hidden", "deleted", "revoked"])
+async def test_old_row_cannot_bypass_current_visibility(history, workspace, condition):
+    old, mirror, (first, _, _) = history
+    async with async_session_maker() as db, db.begin():
+        if condition in ("restricted", "unresolved"):
+            await db.execute(
+                update(LegacyTaskId)
+                .where(LegacyTaskId.task_id == mirror.id)
+                .values(
+                    task_id=None,
+                    resolution=condition,
+                )
+            )
+        elif condition == "revoked":
+            await db.execute(
+                update(TenantUser)
+                .filter_by(
+                    tenant_id=old.tenant_id,
+                    user_id=workspace.user.id,
+                )
+                .values(role_id=workspace.viewer_role)
+            )
+        elif condition == "deleted":
+            await db.execute(update(Task).where(Task.id == mirror.id).values(deleted_at=datetime.now(timezone.utc)))
+        else:
+            await db.execute(
+                update(Task)
+                .where(Task.id == mirror.id)
+                .values(
+                    visibility="private",
+                    owner_user_id=workspace.other_user.id,
+                    assignee_id=None,
+                )
+            )
+    assert (await tasks.task_result(old.id, job_id=first.id)).get("code") == "task_not_found"
+    assert (await tasks.task_get(old.id)).get("code") == "task_not_found"

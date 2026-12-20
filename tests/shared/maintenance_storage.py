@@ -12,7 +12,7 @@ from scripts.transfer_system_schedule import inspect_schedule
 
 
 @asynccontextmanager
-async def without_schedules(*, alias: tuple[int, int] | None = None, seal: bool = False):
+async def without_schedules(*, alias: tuple[int, int] | None = None, seal: bool = False, sources: bool = False):
     # Keep FK targets intact for rollback. No CASCADE and no replacing a
     # backup. PostgreSQL moves owned sequences and indexes with each table.
     async with async_session_maker() as db, db.begin():
@@ -33,6 +33,15 @@ async def without_schedules(*, alias: tuple[int, int] | None = None, seal: bool 
             state = await inspect_schedule(db, tenant, task)
             if state["owner"] != "maintenance" or not state["eligible"] or state["busy"]:
                 raise RuntimeError("Expected a settled transferred alias")
+        if sources:
+            if not seal:
+                raise ValueError("Source drill requires sealed jobs")
+            await db.execute(
+                text("ALTER TABLE t12_drill.sources ADD CONSTRAINT t101_no_owner CHECK (owner_task_id IS NULL)")
+            )
+            await db.execute(
+                text("ALTER TABLE t12_drill.agent_task_sources ADD CONSTRAINT t101_no_links CHECK (false)")
+            )
         if seal:
             await db.execute(
                 text(
@@ -57,6 +66,9 @@ async def without_schedules(*, alias: tuple[int, int] | None = None, seal: bool 
             await db.execute(text("SET LOCAL lock_timeout = '2s'"))
             await db.execute(text("ALTER TABLE t101_hold.agent_tasks SET SCHEMA t12_drill"))
             await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
+            if sources:
+                await db.execute(text("ALTER TABLE t12_drill.agent_task_sources DROP CONSTRAINT t101_no_links"))
+                await db.execute(text("ALTER TABLE t12_drill.sources DROP CONSTRAINT t101_no_owner"))
             if seal:
                 await db.execute(text("ALTER TABLE t12_drill.jobs DROP CONSTRAINT t101_jobs_without_schedules"))
             await db.execute(text("DROP SCHEMA t101_hold"))

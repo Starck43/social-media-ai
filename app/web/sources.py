@@ -227,16 +227,20 @@ async def _delete_blockers(
         ids_by_tenant.setdefault(int(source.tenant_id), []).append(int(source.id))
 
     from app.core.database import async_session_maker
-    from app.services.collection.source_deletion import plan_source_counts
+    from app.services.collection.source_deletion import legacy_source_storage, plan_source_counts
 
     in_plan: dict[int, int] = {}
     dependencies_by_source: dict[int, list[Any]] = {}
     for tenant_id, ids in ids_by_tenant.items():
         with tenant_scope(tenant_id):
-            dependencies_by_source.update(await AgentTaskManager().delete_blockers_for_sources(ids, tenant_id))
             async with async_session_maker() as session:
+                legacy = await legacy_source_storage(session)
+                if legacy:
+                    dependencies_by_source.update(await AgentTaskManager().delete_blockers_for_sources(ids, tenant_id))
                 in_plan.update(await plan_source_counts(session, tenant_id, ids))
-                if usage is not None:
+                if usage is not None and not legacy:
+                    usage.update({key: in_plan[key] for key in ids if key in in_plan})
+                elif usage is not None:
                     from app.services.collection.source_deletion import source_usage_statement
 
                     usage.update((await session.execute(source_usage_statement(tenant_id, ids))).all())
@@ -712,6 +716,12 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     readiness_tasks = []
     effective_schedules = {}
     if can_view_legacy_tasks:
+        from app.core.database import async_session_maker
+        from app.services.collection.source_deletion import legacy_source_storage
+
+        async with async_session_maker() as session:
+            can_view_legacy_tasks = await legacy_source_storage(session)
+    if can_view_legacy_tasks:
         task_manager = AgentTaskManager()
         with tenant_scope(source.tenant_id):
             # «Связанные с источником задачи» names explicitly linked tasks.
@@ -978,7 +988,7 @@ async def _source_canonical_tasks(source_id: int):
 
     from app.core.database import async_session_maker
     from app.models.planner import TaskTrigger
-    from app.services.collection.source_deletion import source_reader_keys
+    from app.services.collection.source_deletion import current_source_reader_keys
     from app.services.planner.canonical_tasks import task_service
     from app.types import ActionType
 
@@ -988,7 +998,7 @@ async def _source_canonical_tasks(source_id: int):
         except PermissionError:
             return [], set()
         tenant_id = identity[0]
-        keys = source_reader_keys(tenant_id, [source_id])
+        keys = await current_source_reader_keys(session, tenant_id, [source_id])
         unmapped = set(await session.scalars(select(-keys.c.reader_id).where(keys.c.reader_id < 0)))
         rows = list(await session.scalars(_visible_source_tasks(keys, identity)))
         if not rows:

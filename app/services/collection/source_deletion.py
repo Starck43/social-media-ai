@@ -136,6 +136,39 @@ def _plan_dependencies(tenant_id: int, source_ids: list[int]):
     return query.union(owned)
 
 
+async def legacy_source_storage(session: AsyncSession) -> bool:
+    """Only the private reversal drill can prove both legacy link sets empty and sealed."""
+    from app.core.config import settings
+
+    if settings.DB_SCHEMA != "t12_drill":
+        return True
+    from sqlalchemy import text
+
+    from app.tasks.maintenance import check_guards
+
+    if await check_guards(session):
+        return True
+    # Hold both checks through the caller transaction, including deletion.
+    await session.execute(text("LOCK TABLE t12_drill.sources, t101_hold.agent_task_sources IN ACCESS SHARE MODE"))
+    if not await session.scalar(text("""
+        SELECT count(*) = 2 FROM pg_constraint
+        WHERE contype = 'c' AND convalidated AND
+          (conrelid, conname, pg_get_expr(conbin, conrelid)) IN (
+            ('t12_drill.sources'::regclass, 't101_no_owner', '(owner_task_id IS NULL)'),
+            ('t101_hold.agent_task_sources'::regclass, 't101_no_links', 'false')
+          )
+    """)):
+        raise SourceDeleteScopeError()
+    return False
+
+
+async def current_source_reader_keys(session: AsyncSession, tenant_id: int, source_ids: list[int]):
+    if await legacy_source_storage(session):
+        return source_reader_keys(tenant_id, source_ids)
+    plans = _plan_dependencies(tenant_id, source_ids).subquery()
+    return select(plans.c.source_id, plans.c.task_id.label("reader_id")).subquery()
+
+
 def source_reader_keys(tenant_id: int, source_ids: list[int]):
     """Internal reader keys, before task visibility checks. Deduplicate across plans, legacy task aliases and owned lanes."""
     from sqlalchemy import and_, union
@@ -230,16 +263,18 @@ async def _inspect_source(
     if source is None:
         return None
 
-    linked_ids = {
-        int(task_id)
-        for (task_id,) in (
-            await session.execute(
-                select(agent_task_sources.c.agent_task_id)
-                .where(agent_task_sources.c.source_id == source_id)
-                .order_by(agent_task_sources.c.agent_task_id)
-            )
-        ).all()
-    }
+    linked_ids = set()
+    if await legacy_source_storage(session):
+        linked_ids = {
+            int(task_id)
+            for (task_id,) in (
+                await session.execute(
+                    select(agent_task_sources.c.agent_task_id)
+                    .where(agent_task_sources.c.source_id == source_id)
+                    .order_by(agent_task_sources.c.agent_task_id)
+                )
+            ).all()
+        }
 
     # A task-owned query lane can be actively read before the next sync creates
     # its explicit m2m link. Include that owner in the same ordered lock set.

@@ -62,3 +62,9 @@ def test_retired_writers_are_absent_from_production_imports():
         "run_task_plan",
     ):
         assert not hasattr(v1, name)
+
+
+def test_web_facade_excludes_retired_launch_helpers():
+    for name in ("run_task_now", "queue_task_now"):
+        assert not hasattr(tasks, name)
+        assert name not in tasks.__all__

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import create_engine
 
-from app.models.scheduling.agent_task import MaintenanceSchedule
+from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.tasks.maintenance import SYSTEM_NAMES, due_schedules
 
 

@@ -34,6 +34,7 @@ Base = declarative_base()
 
 class Tenant(Base):
     __tablename__ = "fixture_tenants"
+    plan_holder_user_id = Column(Integer)
     id = Column(Integer, primary_key=True)
 
 
@@ -49,6 +50,7 @@ class Source(Base):
     tenant_id = Column(Integer)
     is_active = Column(Boolean, default=True)
     owner_task_id = Column(Integer)
+    lane_private = Column(Boolean, nullable=False, default=False)
     platform_id = Column(ForeignKey("fixture_platforms.id"))
     platform = relationship(Platform)
 
@@ -321,7 +323,7 @@ class Fixture:
                     raise fixture.create_error
                 return job
 
-        config = NS(settings=NS(JOB_MAX_ATTEMPTS=3, SCHEDULER_TIMEZONE="UTC"))
+        config = NS(settings=NS(JOB_MAX_ATTEMPTS=3, SCHEDULER_TIMEZONE="UTC", USER_SERVICE_PLANS_ENABLED=False))
 
         async def required_capabilities(_session, _payload, *, sources=None):
             tenant_id = TENANT.get()
@@ -419,7 +421,7 @@ class Fixture:
         self.source(3, tenant=8)
 
     def source(self, id, tenant=7, active=True):
-        source = Source(id=id, tenant_id=tenant, is_active=active)
+        source = Source(id=id, tenant_id=tenant, is_active=active, lane_private=False)
         self.sources[id] = source
         return source
 

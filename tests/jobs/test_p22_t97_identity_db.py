@@ -14,7 +14,7 @@ from app.jobs.claim_outcomes import JobClaim
 from app.models import AgentTask, Job, TenantUser
 from app.models.billing.billing import PersonalBillingAccount
 from app.models.managers.job_manager import JobManager
-from app.models.scheduling.agent_task import MaintenanceSchedule
+from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.ai.catalog_execution import run_with_job_catalog
 from app.services.billing.maintenance_payer import set_maintenance_consent
 from app.services.billing.payer import (
@@ -94,7 +94,7 @@ async def test_legacy_consent_never_authorizes_maintenance(paid, workspace):
 
 @pytest.mark.parametrize("name", ["hourly-learn", "weekly-reflect"])
 async def test_native_payer_requires_live_claim_and_unrevoked_consent(paid, workspace, name):
-    from app.models.scheduling.agent_task import MaintenanceConsent
+    from app.models.scheduling.maintenance import MaintenanceConsent
     from scripts.inspect_legacy_tasks import schedule_review
 
     tenant = workspace.tenants[0].id

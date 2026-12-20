@@ -10,10 +10,10 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.recovery_policy import outcome_unconfirmed
-from app.models import AgentTask, Job, Tenant
+from app.models import Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
-from app.models.scheduling.agent_task import MaintenanceSchedule
+from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, maintenance_owner
 from app.tasks.bootstrap import DEFAULT_TASKS
 from app.tasks.cron import next_run_at
@@ -49,7 +49,10 @@ async def has_maintenance_schedules(db):
     )
 
 
-async def check_guards(db):
+async def check_guards(db) -> bool:
+    """Return whether the legacy store is required. Missing guards always stop normal operation."""
+    # pg_trigger.tgtype encodes BEFORE/TRUNCATE (34) or BEFORE ROW
+    # INSERT (7), INSERT/UPDATE (23), UPDATE/DELETE (27).
     guards = await db.scalar(
         text("""
         SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
@@ -57,22 +60,46 @@ async def check_guards(db):
         JOIN pg_proc p ON p.oid=t.tgfoid AND p.pronamespace=n.oid
         WHERE n.nspname=:schema
         AND t.tgenabled IN ('O','A') AND current_setting('session_replication_role')='origin'
-        AND (t.tgname,c.relname,p.proname) IN (
-          ('maintenance_admission_fence','jobs','fence_maintenance_schedule'),
-          ('maintenance_legacy_fence','agent_tasks','fence_maintenance_schedule'),
-          ('maintenance_shadow_fence','agent_tasks','block_maintenance_shadow'),
-          ('maintenance_consents_validate','maintenance_consents','check_maintenance_consent'),
-          ('maintenance_consents_immutable','maintenance_consents','reject_maintenance_consents_mutation'),
-          ('maintenance_consents_no_truncate','maintenance_consents','reject_maintenance_consents_mutation'))
+        AND (t.tgname,c.relname,p.proname,t.tgtype) IN (
+          ('maintenance_admission_fence','jobs','fence_maintenance_schedule',23),
+          ('maintenance_legacy_fence','agent_tasks','fence_maintenance_schedule',27),
+          ('maintenance_shadow_fence','agent_tasks','block_maintenance_shadow',23),
+          ('maintenance_consents_validate','maintenance_consents','check_maintenance_consent',7),
+          ('maintenance_consents_immutable','maintenance_consents','reject_maintenance_consents_mutation',27),
+          ('maintenance_consents_no_truncate','maintenance_consents','reject_maintenance_consents_mutation',34))
     """),
         {"schema": settings.DB_SCHEMA},
     )
-    if guards != 6:
-        raise RuntimeError("maintenance guard missing")
+    if guards == 6:
+        return True
+    if guards == 4 and settings.DB_SCHEMA == "t12_drill" and await _isolated_maintenance_only(db):
+        return False
+    raise RuntimeError("maintenance guard missing")
+
+
+async def _isolated_maintenance_only(db) -> bool:
+    """The four surviving guards alone cannot authorize a cutover.
+
+    This proof is limited to disposable PostgreSQL. The new check blocks
+    even direct job inserts with a stale schedule ID. Never infer a switch
+    from a dropped table, a constraint name or an unvalidated check.
+    """
+    return await db.scalar(text("""
+        SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''
+          AND to_regclass('t12_drill.agent_tasks') IS NULL
+          AND to_regclass('t12_drill.agent_task_sources') IS NULL
+          AND EXISTS (
+            SELECT FROM pg_constraint
+            WHERE conrelid = to_regclass('t12_drill.jobs')
+              AND conname = 't101_jobs_without_schedules'
+              AND contype = 'c' AND convalidated
+              AND pg_get_expr(conbin, conrelid) = '(agent_task_id IS NULL)'
+          )
+        """))
 
 
 def awaiting_first_run(cursor):
-    return cursor.last_job_id is None and cursor.last_run_at is None
+    return not cursor.legacy_receipt and cursor.last_job_id is None and cursor.last_run_at is None
 
 
 async def previous_job(db, cursor, *, full_history=False, lock_claim=False):
@@ -144,8 +171,10 @@ async def _admit(tenant_id, schedule_id, expected, now, zone):
         if definition_hash(schedule.name) != schedule.definition_hash:
             raise ValueError("maintenance definition changed")
         cron, kind, payload = DEFAULT_TASKS[schedule.name]
-        await check_guards(db)
-        if schedule.legacy_id is not None:
+        legacy_storage = await check_guards(db)
+        if legacy_storage and schedule.legacy_id is not None:
+            from app.models import AgentTask
+
             alias = await db.scalar(
                 select(AgentTask.id)
                 .where(

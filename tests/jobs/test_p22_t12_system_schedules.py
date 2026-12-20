@@ -62,7 +62,7 @@ async def _seed_minute_queue(workspace, name, due):
 
 
 async def _transferred(db, task):
-    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.models.scheduling.maintenance import MaintenanceSchedule
 
     return await db.scalar(select(MaintenanceSchedule).where(MaintenanceSchedule.legacy_id == task))
 
@@ -327,7 +327,7 @@ async def test_concurrent_writer_and_mapped_alias_prevent_switch(drill, workspac
 
 async def test_bootstrap_never_arms_source_jobs_even_after_restart(drill, workspace):
     from app.models.planner import Task
-    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.models.scheduling.maintenance import MaintenanceSchedule
     from app.tasks.maintenance import SYSTEM_NAMES
 
     tenant = workspace.tenants[0].id
@@ -661,7 +661,7 @@ async def test_empty_polls_expire_but_latest_receipt_protects_next_tick(drill, w
 
 
 async def test_new_defaults_have_one_maintenance_owner_under_concurrent_startup(drill, workspace):
-    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.models.scheduling.maintenance import MaintenanceSchedule
     from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, tick_maintenance
 
     tenant, foreign = [t.id for t in workspace.tenants]

@@ -10,6 +10,8 @@ from jinja2 import Environment, StrictUndefined
 
 from app.web.deps import templates
 
+__source_only__ = True  # Template, CSS and documentation contracts; no database I/O.
+
 ROOT = Path(__file__).resolve().parents[2]
 CSS_DIR = ROOT / "app" / "static" / "css"
 TEMPLATES_DIR = ROOT / "app" / "web" / "templates"
@@ -113,7 +115,7 @@ def test_shared_ui_component_macros_render_safely_under_strict_undefined() -> No
 def test_key_pages_reuse_ui_components_without_hardcoded_dark_only_badges() -> None:
     for rel in ("documents.html", "knowledge.html", "cases.html", "web_research.html"):
         src = (TEMPLATES_DIR / "web" / rel).read_text(encoding="utf-8")
-        assert 'web/_ui_components.html' in src, f"{rel} should import shared _ui_components.html"
+        assert "web/_ui_components.html" in src, f"{rel} should import shared _ui_components.html"
         assert "bg-cyan-950/80" not in src, f"Hardcoded dark-only badge found in {rel}"
         assert "bg-emerald-950/80" not in src, f"Hardcoded dark-only badge found in {rel}"
         assert "bg-amber-950/90" not in src, f"Hardcoded dark-only badge found in {rel}"

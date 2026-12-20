@@ -9,6 +9,8 @@ import pytest
 
 from app.web.deps import templates
 
+__source_only__ = True  # Local template fixtures and intercepted assets only.
+
 STATIC = Path(__file__).resolve().parents[2] / "app" / "static"
 
 
@@ -37,6 +39,7 @@ def test_standalone_file_reader_geometry(chromium, theme, width, radius):
     )
     page = chromium.new_page(viewport={"width": width, "height": 850}, color_scheme=theme)
     try:
+
         def serve(route):
             if route.request.url == "http://fixture.test/reader":
                 route.fulfill(content_type="text/html; charset=utf-8", body=html)
@@ -72,7 +75,9 @@ def test_mobile_chip_wraps_without_clipping(chromium, theme):
         assert labels.nth(1).text_content() == long_text
         assert labels.nth(0).evaluate("e => e.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(e).lineHeight))")
         assert labels.nth(1).evaluate("e => e.offsetHeight > 2 * parseFloat(getComputedStyle(e).lineHeight)")
-        assert chips.evaluate_all("els => els.every(e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)")
+        assert chips.evaluate_all(
+            "els => els.every(e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)"
+        )
         assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     finally:
         page.close()

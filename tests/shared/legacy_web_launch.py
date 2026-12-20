@@ -1,11 +1,11 @@
-"""Task execution orchestration shared by the web routes."""
+"""Historical Web launch paths for pre-T100 dispatch comparisons."""
 
 from __future__ import annotations
 
-from .task_forms import (
+from app.web.task_forms import (
     _can_activate,
 )
-from .task_shared import (
+from app.web.task_shared import (
     AgentTask,
     AgentTaskManager,
     Any,

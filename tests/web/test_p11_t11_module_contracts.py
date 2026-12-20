@@ -3,14 +3,15 @@
 from typing import get_type_hints
 
 from app.models import AgentTask, Job
-from app.web import task_create_routes, task_forms, task_presenters, task_routes, task_use_cases, tasks
+from app.web import task_create_routes, task_forms, task_presenters, task_routes, tasks
+from tests.shared import legacy_web_launch
 
 
 def test_moved_model_annotations_resolve_for_runtime_introspection():
     """Split modules keep the names needed by typing.get_type_hints."""
     assert get_type_hints(task_presenters._job_summary)["job"] is Job
     assert get_type_hints(task_presenters._cancel_info)["job"] is Job
-    assert get_type_hints(task_use_cases.run_task_now)["task"] is AgentTask
+    assert get_type_hints(legacy_web_launch.run_task_now)["task"] is AgentTask
 
 
 def test_compatibility_facade_reexports_canonical_objects():

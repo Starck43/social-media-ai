@@ -34,9 +34,7 @@ from app.web.task_shared import (
     timedelta,
     timezone,
 )
-from app.web.task_use_cases import (
-    queue_task_now,
-)
+from tests.shared.legacy_web_launch import queue_task_now
 
 
 async def task_create(

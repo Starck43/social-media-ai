@@ -3,14 +3,14 @@
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import joinedload
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.models import AgentScenario, AgentTask, TaskPlanRevision, TenantUser
 from app.models.planner import Task, TaskTrigger
-from app.services.ai.scenario import scenario_service
+from app.services.ai.scenario import _legacy_scenario_storage, scenario_service
 from app.services.execution_plan_contracts import Binding, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
@@ -18,7 +18,7 @@ from app.services.task_run_triggers import task_trigger_service
 from app.types import ActionType
 from app.web.perms import WebPerms
 from app.web.scenarios import _scenario_usage_map
-from tests.shared.maintenance_storage import without_schedules
+from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -162,3 +162,29 @@ async def test_job_seal_alone_cannot_authorize_detaching_parked_links(workspace,
 async def test_usage_rejects_a_request_for_another_workspace(workspace, linked):
     with workspace.scope():
         assert await _scenario_usage_map(await _request(workspace, 1)) == {}
+
+
+async def test_physical_contraction_allows_orm_delete_and_rollback(drill, workspace):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        scenario = await AgentScenario.objects.create(tenant_id=tenant, name="Standalone", base_prompt="Synthetic")
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            assert not await _legacy_scenario_storage(db)
+            await db.delete(await db.get(AgentScenario, scenario.id))
+            await db.flush()
+            assert await db.get(AgentScenario, scenario.id) is None
+            await point.rollback()
+            assert await _legacy_scenario_storage(db)
+            assert await db.get(AgentScenario, scenario.id) is not None
+
+
+async def test_unrecognized_parking_schema_still_owns_scenario_fk(drill):
+    async with without_schedules(seal=True):
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            await db.execute(text("ALTER SCHEMA t101_hold RENAME TO t101_unrecognized"))
+            with pytest.raises(RuntimeError, match="scenario guard missing"):
+                await _legacy_scenario_storage(db)
+            await point.rollback()

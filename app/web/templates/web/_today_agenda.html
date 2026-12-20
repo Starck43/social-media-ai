@@ -37,7 +37,11 @@
                 {% if item.get('stale_or_unavailable') and item.get('marker_label') %}<span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ item.get('marker_label') }}</span>{% endif %}
                 {% if item.get('actor_state') %}<span data-today-actor-state="{{ item.get('actor_state') }}" class="today-inline-badge">{{ {'seen':'Просмотрено','snoozed':'Отложено','dismissed':'Скрыто'}.get(item.get('actor_state'), '') }}</span>{% endif %}
                 <div class="today-row-actions">
-                    {% if item.get('canonical') %}{{ result_link(item) }}{% endif %}
+                    {% if item.get('setup_draft') %}
+                        {% if item.get('can_resume_setup') %}
+                        <a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}?tab=agent">{{ icon('chat', 'today-action-icon') }}<span>Завершить настройку с агентом</span></a>
+                        {% else %}<span class="today-inline-badge">Не настроено</span>{% endif %}
+                    {% elif item.get('canonical') %}{{ result_link(item) }}{% endif %}
                     {% if item.get('can_delegate') %}<a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}?tab=agent" data-today-delegate>Поручить агенту</a>{% endif %}
                     {% if not item.get('is_done') %}{{ controls(item, today, csrf) }}{% endif %}
                 </div>

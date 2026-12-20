@@ -94,6 +94,8 @@ def describe(row, schedule, now):
         "task_version": getattr(row, "version", 0),
         "can_delegate": bool(getattr(row, "delegable", False) and not paused),
         "canonical": bool(getattr(row, "canonical_task", False)),
+        "setup_draft": bool(getattr(row, "setup_draft", False)),
+        "can_resume_setup": bool(getattr(row, "can_resume_setup", False)),
     }
 
 
@@ -138,6 +140,7 @@ async def decorate_tasks(session, rows, identity, *, now):
     from app.models.planner import TaskPlanRevision, TaskRun, TaskTrigger
     from app.services.planner.canonical_tasks import task_service
     from app.services.task_chat import task_chat_service
+    from app.services.task_editor_drafts import setup_draft_affordances
     from app.services.task_execution_plans import execution_plan_service, validate_plan_payer
     from app.services.task_run_worker import validate_runtime_plan
     from app.types import ActionType
@@ -177,14 +180,18 @@ async def decorate_tasks(session, rows, identity, *, now):
         ).all()
     )
     may_update = task_service.action_allowed(identity, ActionType.UPDATE)
+    editable = {
+        row.id
+        for row in rows
+        if may_update and row.status in {"todo", "in_progress"} and await task_service._can_edit(session, row, identity)
+    }
+    drafts, chat_available = await setup_draft_affordances(
+        session, identity, rows, planned_ids=plans, editable_ids=editable
+    )
     details = {}
     for row in rows:
         trigger = triggers.get(row.id)
-        can_edit = (
-            may_update
-            and row.status in {"todo", "in_progress"}
-            and await task_service._can_edit(session, row, identity)
-        )
+        can_edit = row.id in editable
         delegable = False
         if row.id in plans and can_edit and not row.paused_at:
             # Read the true published revision; a redacted display/preview is not a credential pin.
@@ -222,6 +229,8 @@ async def decorate_tasks(session, rows, identity, *, now):
             occurrence_index=row.occurrence_index,
             may_complete=can_edit,
             delegable=delegable,
+            setup_draft=row.id in drafts,
+            can_resume_setup=row.id in drafts and chat_available,
         )
     return details
 

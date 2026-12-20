@@ -402,3 +402,123 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 raise
             finally:
                 await browser.close()
+
+
+async def test_signed_task_list_today_private_setup_parity(workspace):
+    """Same visible tasks and ordinary edit rights, two independent private drafts."""
+    from types import SimpleNamespace
+
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import func
+
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import permission_scope
+    from app.core.tenant_context import tenant_scope
+    from app.models import AgentMessage, Job, WorkspaceRole
+    from app.models.planner import TaskRun
+    from app.services.task_editor_drafts import save_draft
+    from tests.web.test_p22_t132_feed_db import _record
+
+    require_isolated_schema()
+    tenant = workspace.tenants[0]
+    owner, editor = workspace.user, workspace.other_user
+    password = "only-this-disposable-draft-parity-login"
+    owner_note = "Private synthetic owner setup input"
+    editor_note = "Private synthetic editor setup input"
+    async with async_session_maker() as db, db.begin():
+        manager = await db.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "manager"))
+        assert manager is not None
+        await db.execute(
+            update(TenantUser)
+            .where(TenantUser.user_id == editor.id, TenantUser.tenant_id == tenant.id)
+            .values(role_id=manager, ai_chat_enabled=True)
+        )
+        await db.execute(
+            update(User).where(User.id.in_([owner.id, editor.id])).values(hashed_password=get_password_hash(password))
+        )
+    with workspace.scope():
+        private_setup = await task_service.create(
+            CreateTask(title="Fixture shared task, private setup", visibility="workspace", assignee_id=editor.id)
+        )
+        configured = await task_service.create(
+            CreateTask(title="Fixture already configured task", visibility="workspace", assignee_id=editor.id)
+        )
+        for task in (private_setup, configured):
+            await save_draft(task.id, task.version, {"task_type": "social", "queries": owner_note})
+    # The second task had an editor draft too, but a saved revision and a result now win.
+    await _record(
+        SimpleNamespace(tenant_id=tenant.id, id=configured.id),
+        owner,
+        completions=[("done", "done", datetime.now(timezone.utc) - timedelta(minutes=3))],
+    )
+    app = create_application()
+
+    async def counts():
+        async with async_session_maker() as db:
+            return tuple(
+                [
+                    await db.scalar(select(func.count()).select_from(model).where(model.tenant_id == tenant.id))
+                    for model in (AgentMessage, TaskRun, Job)
+                ]
+            )
+
+    async def verify(actor, *, draft, can_chat, open_setup=False):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://today-draft-fixture.invalid"
+        ) as client:
+            sign_in = await client.get("/web/login")
+            assert sign_in.status_code == 200
+            token = BeautifulSoup(sign_in.text, "html.parser").select_one('input[name="_csrf"]')["value"]
+            session = await client.post(
+                "/web/login", data={"username": actor.username, "password": password, "_csrf": token}
+            )
+            assert session.status_code in {302, 303}
+            select_space = await client.post("/web/workspaces/select", data={"tenant_id": tenant.id, "_csrf": token})
+            assert select_space.status_code in {302, 303}
+
+            for url, selector in (
+                ("/web/tasks?scope=team", 'li[data-task-row="{task}"]'),
+                ("/web/?scope=team", f'li[data-today-item="plan:task:{tenant.id}:{{task}}"]'),
+            ):
+                view = await client.get(url)
+                assert view.status_code == 200
+                assert owner_note not in view.text and editor_note not in view.text
+                dom = BeautifulSoup(view.text, "html.parser")
+                row = dom.select_one(selector.format(task=private_setup.id))
+                saved = dom.select_one(selector.format(task=configured.id))
+                assert row is not None and saved is not None
+                result = f"/web/tasks/{private_setup.id}/results"
+                resume = f"/web/tasks/{private_setup.id}?tab=agent"
+                assert bool(row.select(f'a[href="{result}"]')) is not draft
+                resume_ctas = [
+                    link
+                    for link in row.select(f'a[href="{resume}"]')
+                    if link.get_text(strip=True) == "Завершить настройку с агентом"
+                ]
+                assert len(resume_ctas) == int(can_chat)
+                assert saved.select_one(f'a[data-task-results-open="/web/tasks/{configured.id}/results"]')
+                assert "Завершить настройку с агентом" not in saved.get_text()
+            if open_setup:
+                resumed = await client.get(f"/web/tasks/{private_setup.id}?tab=agent")
+                assert resumed.status_code == 200
+                frame = BeautifulSoup(resumed.text, "html.parser").select_one("[data-hub-agent-frame][src]")
+                assert frame and frame["src"] == f"/web/chat?conversation=task:{private_setup.id}&embedded=1"
+
+    before = await counts()
+    await verify(owner, draft=True, can_chat=True, open_setup=True)
+    # The second actor has ordinary UPDATE and enabled chat. The card and task
+    # are readable but the owner's draft is not a reason to suppress Results.
+    await verify(editor, draft=False, can_chat=False)
+    assert await counts() == before
+
+    with tenant_scope(tenant.id), permission_scope(editor, member_grants=workspace_grants("manager")):
+        await save_draft(private_setup.id, private_setup.version, {"task_type": "social", "queries": editor_note})
+    async with async_session_maker() as db, db.begin():
+        await db.execute(
+            update(TenantUser)
+            .where(TenantUser.tenant_id == tenant.id, TenantUser.user_id == editor.id)
+            .values(ai_chat_enabled=False)
+        )
+    before = await counts()
+    await verify(editor, draft=True, can_chat=False)
+    assert await counts() == before

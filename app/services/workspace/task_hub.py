@@ -277,24 +277,12 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
         ],
     )
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
-    from app.services.task_chat import task_chat_service
-    from app.services.task_editor_drafts import unconfigured_draft_ids
+    from app.services.task_editor_drafts import setup_draft_affordances
 
-    # _task_scenarios has a key for every stored revision, even collect-only and
-    # unreadable plans. Missing scenario names or an empty run history are not drafts.
-    candidates = []
-    if editable and task_service.action_allowed(identity, ActionType.UPDATE):
-        candidates = [
-            row.id
-            for row in rows
-            if row.id not in scenarios
-            and row.id in editable
-            and row.status in OPEN_STATUSES
-            and row.recurrence_source == "planner"
-        ]
-    drafts = await unconfigured_draft_ids(session, identity, candidates)
-    # Candidates are already visible, open and planless. Only the workspace chat gate remains.
-    chat_available = bool(drafts) and await task_chat_service.ai_chat_available(session=session)
+    # _task_scenarios keys include collect-only and unreadable saved revisions.
+    drafts, chat_available = await setup_draft_affordances(
+        session, identity, rows, planned_ids=scenarios, editable_ids=editable
+    )
     commitment_ids: set[int] = set()
     if ids:
         from app.services.workspace.task_queries import approved_commitment

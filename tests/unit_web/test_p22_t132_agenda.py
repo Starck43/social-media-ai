@@ -73,7 +73,7 @@ def test_personal_state_is_not_task_close_or_result_read():
         canonical_key("plan:task:8:10", 7)
 
 
-def rendered(*, readonly=False):
+def rendered(*, readonly=False, draft_flags=None):
     def row(id, title, **fields):
         attrs = task(**fields)
         item = describe(attrs, attrs, NOW)
@@ -93,7 +93,7 @@ def rendered(*, readonly=False):
         }
 
     rows = [
-        row(3, "Просроченный счёт", due_date=date(2026, 12, 19)),
+        row(3, "Просроченный счёт", due_date=date(2026, 12, 19), **(draft_flags or {})),
         row(
             5,
             "Ежедневный отчёт",
@@ -185,6 +185,20 @@ def test_markup_groups_rechecked_cross_workspace_and_no_implicit_actions():
     assert not BeautifulSoup(rendered(readonly=True), "html.parser").select(
         "[data-today-complete],[data-today-delegate]"
     )
+
+
+@pytest.mark.parametrize("chat_available", [True, False])
+def test_agenda_private_setup_uses_task_chat_not_results(chat_available):
+    dom = BeautifulSoup(rendered(draft_flags={"setup_draft": True, "can_resume_setup": chat_available}), "html.parser")
+    draft = dom.select_one('[data-today-item="plan:task:7:3"]')
+    assert not draft.select('[data-task-results-open], [href$="/results"]')
+    links = draft.select('a[href="/web/tasks/3?tab=agent"]')
+    if chat_available:
+        assert len(links) == 1 and links[0].get_text(strip=True) == "Завершить настройку с агентом"
+    else:
+        assert not links and "Не настроено" in draft.get_text()
+    configured = dom.select_one('[data-today-item="plan:task:7:5"]')
+    assert configured.select_one("a[data-task-results-open]")["href"] == "/web/tasks/5/results"
 
 
 @pytest.mark.parametrize("width,theme", [(1440, "light"), (1440, "dark"), (390, "light"), (390, "dark")])

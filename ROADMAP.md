@@ -22,6 +22,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
+- [P22-T132](docs/tasks/p22-t132.md) Personal Today briefing, actionable tasks and agent handoff — **IN_PROGRESS** · Astra Max · `feat/p22-t132-today-dashboard` · `Sentinel_7bcc333e5714819185f1e92c72b2540c` · `P1` · `C5`
+
 
 
 

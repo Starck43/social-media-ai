@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.main import create_application
-from app.models.scheduling.agent_task import MaintenanceConsent, MaintenanceSchedule
+from app.models.scheduling.maintenance import MaintenanceConsent, MaintenanceSchedule
 from app.services.billing.payer import configure_current_personal_account
 from app.tasks.bootstrap import ensure_default_tasks
 from tests.shared.web_session import session_cookie

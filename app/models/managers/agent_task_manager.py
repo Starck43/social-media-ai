@@ -444,7 +444,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
         from app.tasks.maintenance import has_maintenance_schedules
 
-        from ..scheduling.agent_task import MaintenanceSchedule
+        from ..scheduling.maintenance import MaintenanceSchedule
 
         if type(task_id) is not int or task_id <= 0:
             raise ValueError("Invalid task ID")

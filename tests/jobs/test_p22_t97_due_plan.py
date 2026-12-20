@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import asyncpg
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models.scheduling.agent_task import MaintenanceSchedule
+from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.tasks.maintenance import SYSTEM_NAMES, due_schedules
 from scripts.rehearse_task_fence import _check_target
 

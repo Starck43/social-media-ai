@@ -11,7 +11,7 @@ from app.core.database import async_session_maker
 from app.jobs.dispatcher import run_job_now
 from app.models import DocumentApproval, Job
 from app.models.audit.action_audit_event import ActionAuditEvent
-from app.models.scheduling.agent_task import MaintenanceSchedule
+from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.tasks.maintenance import tick_maintenance
 from tests.jobs.test_p22_t03_execution_plan_db import _connection
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed

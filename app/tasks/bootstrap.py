@@ -4,8 +4,8 @@ from sqlalchemy import select
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import AgentTask, Tenant
-from app.models.scheduling.agent_task import MaintenanceSchedule
+from app.models import Tenant
+from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.tasks.cron import next_run_at, resolve_tz
 
 # Inspection only. Source work requires an explicit user task.
@@ -43,16 +43,20 @@ async def ensure_default_tasks(tenant_id: int) -> int:
             return 0
         if not await has_maintenance_schedules(db):
             raise RuntimeError("Install the maintenance schema before startup")
-        await check_guards(db)
-        aliases = dict(
-            (
-                await db.execute(
-                    select(AgentTask.name, AgentTask.id).where(
-                        AgentTask.tenant_id == tenant_id, AgentTask.name.in_(tuple(DEFAULT_TASKS))
+        legacy_storage = await check_guards(db)
+        aliases = {}
+        if legacy_storage:
+            from app.models import AgentTask
+
+            aliases = dict(
+                (
+                    await db.execute(
+                        select(AgentTask.name, AgentTask.id).where(
+                            AgentTask.tenant_id == tenant_id, AgentTask.name.in_(tuple(DEFAULT_TASKS))
+                        )
                     )
-                )
-            ).all()
-        )
+                ).all()
+            )
         cursors = (
             await db.scalars(
                 select(MaintenanceSchedule).where(
@@ -60,7 +64,7 @@ async def ensure_default_tasks(tenant_id: int) -> int:
                 )
             )
         ).all()
-        if any(aliases.get(row.name) != row.legacy_id for row in cursors):
+        if legacy_storage and any(aliases.get(row.name) != row.legacy_id for row in cursors):
             raise RuntimeError("Maintenance identity conflict")
         missing = DEFAULT_TASKS.keys() - aliases.keys() - {row.name for row in cursors}
         tz = resolve_tz(workspace)

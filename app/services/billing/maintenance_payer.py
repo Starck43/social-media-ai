@@ -9,7 +9,7 @@ from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import PersonalBillingAccount, Tenant, TenantUser, User, WorkspaceRole
 from app.models.managers.personal_billing_manager import POLICY_VERSION
-from app.models.scheduling.agent_task import MaintenanceConsent, MaintenanceSchedule
+from app.models.scheduling.maintenance import MaintenanceConsent, MaintenanceSchedule
 from app.types import ActionType
 
 MEMORY_NAMES = ("hourly-learn", "weekly-reflect")

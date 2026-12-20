@@ -262,8 +262,8 @@ class ActionAuditEventManager(BaseManager):
             .limit(batch_size)
         )
         if retired_schedules_only:
-            from ..scheduling.agent_task import MaintenanceSchedule
             from ..scheduling.job import Job
+            from ..scheduling.maintenance import MaintenanceSchedule
 
             # Automatic maintenance never expires a current admission or an event for a retained job.
             expired_ids = expired_ids.where(

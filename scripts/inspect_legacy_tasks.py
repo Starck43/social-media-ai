@@ -22,7 +22,8 @@ from app.models import (
     Tenant,
 )
 from app.models.planner import LegacyTaskId
-from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
+from app.models.scheduling.agent_task import agent_task_sources
+from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 

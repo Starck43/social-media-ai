@@ -334,7 +334,7 @@ async def test_workspace_admin_is_not_global_and_viewer_membership_cannot_operat
 @pytest.mark.asyncio
 @pytest.mark.tenancy
 async def test_maintenance_skips_are_visible_only_in_selected_workspace():
-    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.models.scheduling.maintenance import MaintenanceSchedule
     from app.tasks.maintenance import definition_hash, tick_maintenance
 
     now = datetime(2026, 1, 5, 6, 5, tzinfo=timezone.utc)

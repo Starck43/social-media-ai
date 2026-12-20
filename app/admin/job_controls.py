@@ -21,8 +21,8 @@ from app.jobs.operator_policy import available_operations, operator_stamp, permi
 from app.jobs.progress import read_action_snapshot, read_snapshot
 from app.jobs.queue_diagnostics import _job_has_attention, _job_requires_review, _safe_job_diagnostic, queue_signals
 from app.models.managers.job_manager import web_page_status_criteria
-from app.models.scheduling.agent_task import MaintenanceSchedule
 from app.models.scheduling.job import Job
+from app.models.scheduling.maintenance import MaintenanceSchedule
 
 OPERATIONS = {
     "replay": ("Повторить запуск", "В очередь добавится новый запуск. Возможны расходы. Исходная запись сохранится."),

@@ -35,7 +35,14 @@ async def tick_tenant(
     now = now or datetime.now(timezone.utc)
     stats = {"due": 0, "enqueued": 0, "failed": 0}
 
-    due = await tasks.get_due(now)
+    legacy_storage = True
+    if settings.DB_SCHEMA == "t12_drill":
+        from app.core.database import async_session_maker
+        from app.tasks.maintenance import check_guards
+
+        async with async_session_maker() as db:
+            legacy_storage = await check_guards(db)
+    due = await tasks.get_due(now) if legacy_storage else []
     stats["due"] = len(due)
 
     for task in due:

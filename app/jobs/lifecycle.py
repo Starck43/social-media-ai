@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models import AgentTask, Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
-from app.models.scheduling.agent_task import MaintenanceSchedule
+from app.models.scheduling.maintenance import MaintenanceSchedule
 
 logger = logging.getLogger(__name__)
 DEFAULT_SUCCESS_HOURS = 24

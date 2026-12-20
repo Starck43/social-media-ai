@@ -48,7 +48,9 @@ async def _seed(tenant, actor, task_id):
                 )
             )
             await db.flush()
-            db.add(TaskPlanBinding(**task_key, revision=revision, name="vk", kind="social_source", source_id=binding.id))
+            db.add(
+                TaskPlanBinding(**task_key, revision=revision, name="vk", kind="social_source", source_id=binding.id)
+            )
         selection = {"kind": "social_source", "resource_id": saved.id, "vk_access": {"mode": "api"}}
         run = TaskRun(
             **task_key,

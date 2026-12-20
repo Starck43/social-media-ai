@@ -100,8 +100,12 @@ function chatApp() {
                     }
                     window.addEventListener('message', (event) => {
                         if (event.origin !== window.location.origin || event.source !== window.parent ||
-                            event.data?.type !== 'task-editor-prompt' || typeof event.data.text !== 'string') return;
-                        acceptPrompt(event.data.text);
+                            typeof event.data?.text !== 'string') return;
+                        if (event.data.type === 'task-editor-prompt') acceptPrompt(event.data.text);
+                        if (event.data.type === 'task-chat:draft-question' && this.conversation?.kind === 'task' &&
+                            Number(event.data.taskId) === Number(this.conversation.task_id) && event.data.text.trim()) {
+                            this.$nextTick(() => this.draftAction(event.data.text.slice(0, 1000)));
+                        }
                     });
                 }
                 this.syncCardsFromState();

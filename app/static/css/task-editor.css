@@ -2134,3 +2134,32 @@ body[data-shell-section="tasks"]:has(.task-drawer-pane:not([hidden]) > .task-dra
 [data-sources-fieldset] .task-editor-source-item:focus-within,
 .task-editor-type-chip:focus-within { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 [data-social-search], [data-sources-fieldset] { min-width: 0; }
+
+/* The scenario and its instruction launcher share the row on wide cards. */
+.task-drawer-automation-title { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+.task-scenario-instructions { margin-inline-start: auto; }
+.task-schedule-preview[hidden],
+[data-task-context-panel][hidden], [data-task-context-tab][hidden],
+[data-task-context-toggle][hidden] { display: none !important; }
+
+.task-context-links { display: grid; gap: .35rem; }
+.task-context-links :is(a, button) {
+    display: flex;
+    gap: .55rem;
+    align-items: center;
+    min-height: 44px;
+    padding: .5rem .7rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-control);
+    color: var(--color-text);
+    font: inherit;
+    text-align: start;
+}
+.task-context-links :is(a, button):is(:hover, :focus-visible) {
+    border-color: var(--ui-accent);
+    color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+}
+.task-context-links .ui-icon { flex: 0 0 1rem; height: 1rem; }
+.task-context-suggestions { margin-block-start: .5rem; }
+.ui-shell .task-context-suggestions button { min-height: 44px; }

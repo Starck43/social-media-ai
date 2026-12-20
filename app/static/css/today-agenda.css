@@ -1,0 +1,17 @@
+.ui-home .today-brief-actions,.ui-home .today-focused-tasks,.ui-home .today-row-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem .75rem }
+.ui-home .today-brief-actions,.ui-home .today-focused-tasks {margin-top:.85rem}
+.ui-home .today-cols-rail { min-width:0; display:flex; flex-direction:column; gap:1rem }
+.ui-home .today-agenda-row { display:grid; grid-template-columns:2.5rem minmax(0,1fr); gap:.25rem .65rem; align-items:start }
+.ui-home .today-complete-trigger,.ui-home .today-agenda-marker { display:grid; min-width:2.5rem; min-height:2.5rem; place-items:center; align-self:start; color:var(--color-text-secondary) }
+.ui-home .today-complete-trigger { background:transparent; border:0; padding:0; cursor:pointer; border-radius:var(--cn-radius) }
+.ui-home .today-complete-trigger::before { content:""; width:1.2rem; height:1.2rem; border:2px solid currentColor; border-radius:50% }
+.ui-home .today-complete-trigger:hover::before,.ui-home .today-complete-trigger:focus-visible::before { content:"✓"; font-weight:700; line-height:1rem; color:var(--ui-accent) }
+.ui-home .today-repeats { display:inline-flex; align-items:center; gap:.25rem; margin-inline-start:.4rem }
+.ui-home .today-late { color:var(--color-danger) }
+.ui-home .today-row-body { min-width:0; overflow-wrap:anywhere }
+.ui-home .today-agenda-row .today-row-actions { justify-content:flex-start; margin-top:.2rem }
+.ui-home .today-brief-card h2 {font-size:clamp(1.25rem,2vw,1.7rem)}
+@media(max-width:640px){
+ .ui-home .today-complete-trigger,.ui-home .today-agenda-marker { width:44px; height:44px }
+ .ui-home .today-agenda-row { grid-template-columns:44px minmax(0,1fr) }
+}

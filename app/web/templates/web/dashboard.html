@@ -4,6 +4,9 @@
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сегодня — AI Assistant{% endblock %}
 {% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/today-agenda.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-results.css') }}">
+<script defer src="{{ static_v('js/task-results-modal.js') }}"></script>
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 <script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
 <script defer src="{{ static_v('js/source-connect.js') }}"></script>
@@ -47,6 +50,7 @@
 {% block page_context %}{% endblock %}
 {% block page_actions %}{% if today_date_label | default('') %}<span class="today-header-date">{{ today_date_label }}</span>{% endif %}{% if next_step|default(none) %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block content %}
+{% from "web/_today_agenda.html" import agenda_list with context %}
 {% macro render_item_state_controls(item, today, csrf) %}
 {% if item.actor_state in ('dismissed', 'snoozed') %}
 <form method="post" action="/web/today/item-state" class="inline-flex">
@@ -193,33 +197,30 @@
         </div>
 
         {% set brief = today.by_key.get('brief', {}).get('brief') or {} %}
-        <section data-today-section="brief" class="ui-card today-brief-card" aria-label="Пока вас не было">
+        {% set plan_sec = today.by_key.get('today_plan') or {} %}
+        {% set agenda = (plan_sec.get('meta') or {}).get('agenda') or {} %}
+        <section data-today-section="brief" class="ui-card today-brief-card" aria-label="Сводка дня">
             <div class="today-brief-body">
-                <p class="today-kicker">Сводка{% if brief.get('time_label') %} на {{ brief.time_label }}{% elif brief.generated_at %} · {{ brief.generated_at|human_dt(tz=_tz) }}{% endif %}</p>
-                <h2 class="today-brief-title">Пока вас не было</h2>
-                {% if brief.status and brief.status != 'ok' %}
-                <p role="status" class="today-brief-lead">{{ brief.reason or 'Сводка дня пока недоступна.' }}</p>
-                {% else %}
-                <p class="today-brief-lead">{{ brief.get('headline') or 'Актуальная сводка по задачам, переписке и согласованиям.' }}</p>
-                {% if brief.lines %}
-                <ul class="today-brief-lines" aria-label="Показатели сводки">
-                    {% for line in brief.lines %}
-                    <li class="today-brief-line">{{ icon(line.icon, 'today-brief-line-icon') }}<span class="today-brief-line-label">{{ line.label }}:</span><span class="today-brief-line-text">{{ line.text }}</span></li>
-                    {% endfor %}
-                </ul>
+                <p class="today-kicker">Сводка дня{% if brief.get('time_label') %} · {{ brief.time_label }}{% endif %}</p>
+                <h2 class="today-brief-title">Что требует внимания</h2>
+                {% if brief.status and brief.status != 'ok' %}<p role="status" class="today-brief-lead">{{ brief.reason or 'Сводка дня временно недоступна.' }}</p>
+                {% else %}<p class="today-brief-lead">{{ brief.get('headline') or 'Ваши доступные задачи, результаты и согласования.' }}</p>{% endif %}
+                {% if agenda.get('overdue') %}
+                <p class="today-focused-tasks"><strong>Сначала проверьте просроченные:</strong>
+                {% for r in agenda.overdue[:3] %}<a class="today-section-link" href="{{ r.href }}">{{ r.title }}</a>{% if not loop.last %}·{% endif %}{% endfor %}</p>
                 {% endif %}
-                {% if brief.warnings %}
-                <div class="today-brief-warnings">
-                    {% for warn in brief.warnings %}
-                    <a href="{{ warn.href }}" data-today-brief-warning class="today-brief-warn">{{ icon('alert', 'today-action-icon') }}<span>{{ warn.label }} →</span></a>
-                    {% endfor %}
+                {% set urgent = (agenda.get('today', []) + agenda.get('current', []))|selectattr('is_urgent')|list %}
+                {% if urgent %}<p class="today-focused-tasks"><strong>Требуют внимания в первую очередь:</strong>
+                {% for r in urgent[:3] %}<a class="today-section-link" href="{{ r.href }}">{{ r.title }}</a>{% if not loop.last %}·{% endif %}{% endfor %}</p>{% endif %}
+                {% if brief.warnings %}<div class="today-brief-warnings">{% for w in brief.warnings %}
+                    <a href="{{ w.href }}" data-today-brief-warning class="today-brief-warn">{{ icon('alert','today-action-icon') }} {{ w.label }} →</a>
+                {% endfor %}</div>{% endif %}
+                <div class="today-brief-actions">
+                {% if can_open_chat %}<a href="/web/chat" class="ui-button ui-button-primary" data-ask-agent-trigger>Перейти в чат</a>{% endif %}
+                <a href="#today-agenda" class="ui-button ui-button-quiet">Мой план на день</a>
                 </div>
-                {% endif %}
-                {% endif %}
             </div>
         </section>
-
-        {{ render_home_results() }}
 
         {% set needs_meta = (today.by_key.get('needs_action') or {}).get('meta') or {} %}
         {% set plan_sec = today.by_key.get('today_plan') %}
@@ -227,104 +228,21 @@
         {% set decision_sec = today.by_key.get('decisions') %}
         {% set attention_sec = today.by_key.get('attention') %}
 
-        <div class="today-cols">
+        <div class="today-cols" id="today-agenda">
             <div class="today-cols-main">
-                {% if plan_sec %}
-                <section data-today-section="today_plan" class="ui-card min-w-0 today-section today-section-today_plan" aria-label="{{ plan_sec.title }}">
-                    <div class="today-section-head">
-                        <h2>{{ plan_sec.title }}{% if plan_sec['items'] %} <span class="today-count" aria-label="Элементов: {{ plan_sec['items']|length }}">{{ plan_sec['items']|length }}</span>{% endif %}</h2>
-                        {{ icon('calendar', 'today-heading-icon') }}
-                    </div>
-                    {% if plan_sec.status == 'unavailable' %}
-                    <p data-today-section-unavailable="today_plan" role="status" class="mt-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-200">{{ plan_sec.reason or 'Раздел временно недоступен.' }}</p>
-                    {% elif plan_sec.status == 'denied' %}
-                    <p data-today-section-denied="today_plan" class="mt-3 text-sm ui-muted">{{ plan_sec.reason }}</p>
-                    {% elif plan_sec['items'] %}
-                    {% if plan_sec.reason %}<p role="status" class="mt-2 text-xs text-amber-700 dark:text-amber-300">{{ plan_sec.reason }}</p>{% endif %}
-                    <ul class="today-list mt-2">
-                        {% for item in plan_sec['items'] %}
-                        <li data-today-item="{{ item.item_key }}" class="today-row{% if item.get('is_done') %} today-done-row{% endif %}">
-                            <span class="today-plan-time">{{ item.get('time_label') or '—' }}</span>
-                            <div class="today-row-body">
-                                <div class="flex flex-wrap items-center gap-2">
-                                    <a href="{{ item.href }}" class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}">{{ item.title }}</a>
-                                    {% if item.stale_or_unavailable and item.marker_label %}
-                                    <span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ icon('alert', 'today-inline-badge-icon') }}<span>{{ item.marker_label }}</span></span>
-                                    {% endif %}
-                                    {% if item.actor_state %}
-                                    <span data-today-actor-state="{{ item.actor_state }}" class="today-inline-badge">{{ item.actor_state }}</span>
-                                    {% endif %}
-                                </div>
-                                {% if item.summary %}<p class="today-row-meta">{{ item.summary }}</p>{% endif %}
-                            </div>
-                            <div class="today-row-actions">
-                                <a href="{{ item.href }}" class="ui-button ui-button-small ui-button-quiet">Открыть →</a>
-                                {{ render_item_state_controls(item, today, csrf) }}
-                            </div>
-                        </li>
-                        {% endfor %}
-                    </ul>
-                    {% else %}
-                    <p data-today-section-empty="today_plan" class="mt-3 text-sm ui-muted">На сегодня задач и встреч в плане нет.</p>
-                    {% endif %}
-                </section>
-                {% endif %}
-
-                {% if reply_sec %}
-                <section data-today-section="awaiting_reply" class="ui-card min-w-0 today-section today-section-awaiting_reply" aria-label="{{ reply_sec.title }}">
-                    <div class="today-section-head">
-                        <h2>{{ reply_sec.title }}{% if reply_sec['items'] %} <span class="today-count" aria-label="Элементов: {{ reply_sec['items']|length }}">{{ reply_sec['items']|length }}</span>{% endif %}</h2>
-                        {{ icon('inbox', 'today-heading-icon') }}
-                    </div>
-                    {% if needs_meta.get('replies_status') == 'unavailable' %}
-                    <p data-today-partial="awaiting_reply" role="status" class="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-2 text-xs text-amber-900 dark:text-amber-200">{{ needs_meta.get('replies_reason') or reply_sec.reason }}</p>
-                    {% endif %}
-                    {% if reply_sec.status == 'unavailable' and not reply_sec['items'] %}
-                    <p data-today-section-unavailable="awaiting_reply" role="status" class="mt-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-200">{{ reply_sec.reason or 'Входящие диалоги временно недоступны.' }}</p>
-                    {% elif reply_sec.status == 'denied' %}
-                    <p data-today-section-denied="awaiting_reply" class="mt-3 text-sm ui-muted">{{ reply_sec.reason }}</p>
-                    {% elif reply_sec['items'] %}
-                    <ul class="today-list mt-2">
-                        {% for item in reply_sec['items'] %}
-                        <li data-today-item="{{ item.item_key }}" class="today-row">
-                            <span class="today-avatar" aria-hidden="true">{{ item.get('avatar_initials') or '?' }}</span>
-                            <div class="today-row-body">
-                                <div class="flex flex-wrap items-center gap-2">
-                                    <a href="{{ item.href }}" class="today-row-title">{{ item.get('sender_name') or item.title }}</a>
-                                    {% if item.stale_or_unavailable and item.marker_label %}
-                                    <span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ icon('alert', 'today-inline-badge-icon') }}<span>{{ item.marker_label }}</span></span>
-                                    {% endif %}
-                                </div>
-                                {% if item.summary %}<p class="today-row-meta">{{ item.summary }}</p>{% endif %}
-                            </div>
-                            <div class="today-row-actions">
-                                <button type="button"
-                                        class="ui-button ui-button-small"
-                                        data-today-reply-open
-                                        data-thread-id="{{ item.id }}"
-                                        data-inbound-id="{{ item.get('inbound_message_id') or '' }}"
-                                        data-sender="{{ item.get('sender_name') or item.title }}"
-                                        data-channel="{{ item.get('channel') or '' }}"
-                                        data-subject="{{ item.title }}"
-                                        data-inbound-text="{{ item.get('inbound_text') or '' }}"
-                                        data-thread-href="{{ item.href }}"
-                                        data-reply-url="{{ item.get('reply_url') or '/web/communications/reply' }}">
-                                    {{ icon('send', 'today-action-icon') }}<span>Ответить</span>
-                                </button>
-                                {{ render_item_state_controls(item, today, csrf) }}
-                            </div>
-                        </li>
-                        {% endfor %}
-                    </ul>
-                    {% else %}
-                    <p data-today-section-empty="awaiting_reply" class="mt-3 text-sm ui-muted">Все клиенты получили ответ.</p>
-                    {% endif %}
-                </section>
-                {% endif %}
+            {% if plan_sec and plan_sec.status in ('denied','unavailable') %}
+                <section class="ui-card today-section"><h2>План и задачи</h2><p data-today-section-{{ plan_sec.status }}="today_plan" role="status">{{ plan_sec.reason }}</p></section>
+            {% else %}
+                {% if plan_sec.reason %}<p role="status">{{ plan_sec.reason }}</p>{% endif %}
+                {{ agenda_list('today','План на сегодня',agenda.get('today',plan_sec.get('items', [])),'На сегодня задач и встреч нет.',render_item_state_controls,today,csrf) }}
+                {{ agenda_list('overdue','Просроченные',agenda.get('overdue',[]),'Просроченных разовых задач нет.',render_item_state_controls,today,csrf) }}
+                {{ agenda_list('current','Текущие дела',agenda.get('current',[]),'Других открытых задач нет.',render_item_state_controls,today,csrf) }}
+                {{ agenda_list('snoozed','Отложенные',agenda.get('snoozed',[]),'Отложенных задач нет.',render_item_state_controls,today,csrf) }}
+            {% endif %}
             </div>
-
+            <div class="today-cols-rail">
             {% if decision_sec %}
-            <section data-today-section="decisions" class="ui-card min-w-0 today-section today-section-decisions today-cols-rail" aria-label="{{ decision_sec.title }}">
+            <section data-today-section="decisions" class="ui-card min-w-0 today-section today-section-decisions" aria-label="{{ decision_sec.title }}">
                 <div class="today-section-head">
                     <h2>{{ decision_sec.title }}{% if decision_sec['items'] %} <span class="today-count" aria-label="Элементов: {{ decision_sec['items']|length }}">{{ decision_sec['items']|length }}</span>{% endif %}</h2>
                 </div>
@@ -372,6 +290,58 @@
                 {% endif %}
             </section>
             {% endif %}
+                {% if reply_sec %}
+                <section data-today-section="awaiting_reply" class="ui-card min-w-0 today-section today-section-awaiting_reply" aria-label="{{ reply_sec.title }}">
+                    <div class="today-section-head">
+                        <h2>{{ reply_sec.title }}{% if reply_sec['items'] %} <span class="today-count" aria-label="Элементов: {{ reply_sec['items']|length }}">{{ reply_sec['items']|length }}</span>{% endif %}</h2>
+                        {{ icon('inbox', 'today-heading-icon') }}
+                    </div>
+                    {% if needs_meta.get('replies_status') == 'unavailable' %}
+                    <p data-today-partial="awaiting_reply" role="status" class="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-2 text-xs text-amber-900 dark:text-amber-200">{{ needs_meta.get('replies_reason') or reply_sec.reason }}</p>
+                    {% endif %}
+                    {% if reply_sec.status == 'unavailable' and not reply_sec['items'] %}
+                    <p data-today-section-unavailable="awaiting_reply" role="status" class="mt-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-200">{{ reply_sec.reason or 'Входящие диалоги временно недоступны.' }}</p>
+                    {% elif reply_sec.status == 'denied' %}
+                    <p data-today-section-denied="awaiting_reply" class="mt-3 text-sm ui-muted">{{ reply_sec.reason }}</p>
+                    {% elif reply_sec['items'] %}
+                    <ul class="today-list mt-2">
+                        {% for item in reply_sec['items'] %}
+                        <li data-today-item="{{ item.item_key }}" class="today-row">
+                            <span class="today-avatar" aria-hidden="true">{{ item.get('avatar_initials') or '?' }}</span>
+                            <div class="today-row-body">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <a href="{{ item.href }}" class="today-row-title">{{ item.get('sender_name') or item.title }}</a>
+                                    {% if item.stale_or_unavailable and item.marker_label %}
+                                    <span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ icon('alert', 'today-inline-badge-icon') }}<span>{{ item.marker_label }}</span></span>
+                                    {% endif %}
+                                </div>
+                                {% if item.summary %}<p class="today-row-meta">{{ item.summary }}</p>{% endif %}
+                            </div>
+                            <div class="today-row-actions">
+                                <button type="button"
+                                        class="ui-button ui-button-small"
+                                        data-today-reply-open
+                                        data-thread-id="{{ item.id }}"
+                                        data-inbound-id="{{ item.get('inbound_message_id') or '' }}"
+                                        data-sender="{{ item.get('sender_name') or item.title }}"
+                                        data-channel="{{ item.get('channel') or '' }}"
+                                        data-subject="{{ item.title }}"
+                                        data-inbound-text="{{ item.get('inbound_text') or '' }}"
+                                        data-thread-href="{{ item.href }}"
+                                        data-reply-url="{{ item.get('reply_url') or '/web/communications/reply' }}">
+                                    {{ icon('send', 'today-action-icon') }}<span>Ответить</span>
+                                </button>
+                                {{ render_item_state_controls(item, today, csrf) }}
+                            </div>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% else %}
+                    <p data-today-section-empty="awaiting_reply" class="mt-3 text-sm ui-muted">Нет доступных переписок, ожидающих ответа.</p>
+                    {% endif %}
+                </section>
+                {% endif %}
+            </div>
         </div>
 
         {% if attention_sec %}
@@ -445,6 +415,19 @@
         {% endif %}
     </div>
 
+    {% include "web/_task_results_modal.html" %}
+    <dialog id="today-complete-dialog" class="today-drawer" aria-labelledby="today-complete-title">
+        <header class="today-drawer-head"><h2 id="today-complete-title">Закрыть задачу?</h2></header>
+        <div class="today-drawer-body">
+            <p>Задача <strong data-today-complete-label></strong> будет отмечена как выполненная.</p>
+            <form method="post" data-today-complete-form>
+                <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="">
+                <button type="button" class="ui-button" data-today-dialog-close autofocus>Отмена</button>
+                <button type="submit" class="ui-button ui-button-primary" disabled>Закрыть задачу</button>
+                <p role="status" data-today-complete-status></p>
+            </form>
+        </div>
+    </dialog>
     <dialog id="today-reply-drawer" class="today-drawer" aria-labelledby="today-reply-title">
         <div class="today-drawer-head">
             <h2 id="today-reply-title">Ответить</h2>

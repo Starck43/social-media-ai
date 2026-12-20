@@ -1,0 +1,48 @@
+{% from "web/_macros.html" import icon with context %}
+{% macro result_link(item, label="Результаты") -%}
+<a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}/results"
+   data-task-results-open="{{ item.href }}/results" data-task-results-title="#{{ item.id }}: {{ item.title }}"
+   data-task-results-card-href="{{ item.href }}">{{ icon("chart", "today-action-icon") }}<span>{{ label }}</span></a>
+{%- endmacro %}
+{% macro agenda_list(bucket, heading, rows, empty, controls, today, csrf) -%}
+<section data-agenda-group="{{ bucket }}" {% if bucket == 'today' %}data-today-section="today_plan"{% endif %}
+         class="ui-card min-w-0 today-section" aria-label="{{ heading }}">
+    <div class="today-section-head"><h2>{{ heading }} <span class="today-count">{{ rows|length }}</span></h2>
+        {{ icon({'overdue':'alert','today':'calendar','snoozed':'clock','current':'list'}.get(bucket, 'calendar'), 'today-heading-icon') }}
+    </div>
+    {% if rows %}<ul class="today-list">
+        {% for item in rows %}
+        <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row">
+            {% if item.can_complete and item.task_version %}
+            <button type="button" class="today-complete-trigger" data-today-complete="{{ item.id }}"
+                    data-task-version="{{ item.task_version }}" data-task-label="{{ item.title }}"
+                    aria-label="Закрыть задачу #{{ item.id }}: {{ item.title }}" aria-haspopup="dialog"></button>
+            {% else %}
+            <span class="today-agenda-marker" aria-hidden="true">{{ icon('clock' if item.recurring else 'calendar', 'today-action-icon') }}</span>
+            {% endif %}
+            <div class="today-row-body">
+                <a class="today-row-title" href="{{ item.href }}">{% if item.canonical %}#{{ item.id }} · {% endif %}{{ item.title }}</a>
+                <p class="today-row-meta">
+                {% if item.canonical %}
+                    {% if bucket == 'overdue' %}<strong class="today-late">Просрочено</strong> · {% endif %}
+                    {% if item.deadline_label %}<span>Срок: {{ item.deadline_label }}</span> · {% endif %}
+                    <span>{{ item.priority_label }} приоритет</span>
+                    {% if item.recurring %}<span class="today-repeats">{{ icon('refresh', 'today-action-icon') }} По расписанию</span>{% endif %}
+                {% else %}{{ item.time_label|default('') }}{% if item.summary %} · {{ item.summary }}{% endif %}{% endif %}
+                </p>
+                {% if item.recurring %}
+                <p class="today-row-meta">{% if item.last_run_exists %}Последний запуск: {% endif %}{{ item.last_run_label }}{% if item.next_run_label %} · Следующий: {{ item.next_run_label }}{% endif %}</p>
+                {% endif %}
+                {% if item.stale_or_unavailable and item.marker_label %}<span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ item.marker_label }}</span>{% endif %}
+                {% if item.actor_state %}<span data-today-actor-state="{{ item.actor_state }}" class="today-inline-badge">{{ {'seen':'Просмотрено','snoozed':'Отложено','dismissed':'Скрыто'}.get(item.actor_state, '') }}</span>{% endif %}
+                <div class="today-row-actions">
+                    {% if item.canonical %}{{ result_link(item) }}{% endif %}
+                    {% if item.can_delegate %}<a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}?tab=agent" data-today-delegate>Поручить агенту</a>{% endif %}
+                    {{ controls(item, today, csrf) }}
+                </div>
+            </div>
+        </li>
+        {% endfor %}
+    </ul>{% else %}<p class="today-row-meta" data-today-section-empty="{{ 'today_plan' if bucket == 'today' else bucket }}">{{ empty }}</p>{% endif %}
+</section>
+{%- endmacro %}

@@ -825,6 +825,8 @@ dialog.task-editor-dialog.task-editor-dialog--centered::backdrop {
 @media (max-width: 767px) {
     dialog.task-editor-dialog.has-task-instructions { grid-template-rows: minmax(0, 1fr); }
     dialog.task-editor-dialog.has-task-instructions > header { display: none; }
+    /* The fullscreen frame occupies the only explicit row after hiding the header. */
+    dialog.task-editor-dialog.has-task-instructions > :is(iframe, .task-editor-dialog-loader) { grid-row: 1; }
 }
 
 dialog.task-editor-dialog::backdrop {

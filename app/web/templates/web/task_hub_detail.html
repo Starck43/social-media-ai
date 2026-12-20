@@ -3,6 +3,14 @@
 {% from "web/_macros.html" import choice_check %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% from "web/_pickers.html" import popover_select, member_picker %}
+{% macro instructions_launcher(panel) %}
+{% if panel %}
+<button type="button" class="task-methodology-toggle-btn task-scenario-instructions" data-methodology-toggle
+        aria-expanded="false" aria-controls="task-methodology-sidebar">
+    {{ icon('document') }}<span>Инструкции агента · v{{ panel.current_revision }}</span>
+</button>
+{% endif %}
+{% endmacro %}
 {% set embedded_editor = embedded_editor | default(false) %}
 
 {% set refs = actions.actions | map(attribute='reference') | list %}
@@ -643,12 +651,7 @@
                             <span>{{ task.get('scenario_name') or task.get('task_type_label') or 'Автоматизация' }}</span>
                             <span class="task-hub-pill task-hub-pill--scenario">Настроено</span>
                         </div>
-                        {% if methodology_panel | default(none) %}
-                        <button type="button" class="task-methodology-toggle-btn task-scenario-instructions" data-methodology-toggle
-                                aria-expanded="false" aria-controls="task-methodology-sidebar">
-                            {{ icon('document') }}<span>Инструкции агента · v{{ methodology_panel.current_revision }}</span>
-                        </button>
-                        {% endif %}
+                        {{ instructions_launcher(methodology_panel | default(none)) }}
                     </div>
 
                     <dl class="task-editor-facts">
@@ -783,6 +786,7 @@
         {% else %}
         <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab != 'edit' %}hidden{% endif %}>
             <div class="task-drawer-summary-box">
+                {{ instructions_launcher(methodology_panel | default(none)) }}
                 {% if task.description %}
                 <p class="task-editor-description">{{ task.description }}</p>
                 {% else %}

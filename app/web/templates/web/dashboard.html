@@ -24,7 +24,7 @@
 {% endblock %}
 {% block page_heading %}Сегодня{% endblock %}
 {% block page_context %}{% endblock %}
-{% block page_actions %}{% if today_date_label | default('') %}<span class="today-header-date">{{ today_date_label }}</span>{% endif %}{% if next_step|default(none) %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
+{% block page_actions %}{% if today_date_label | default('') %}<span class="today-header-date">{{ today_date_label }}</span>{% endif %}{% if next_step|default(none) and not start_here_only|default(false) %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block content %}
 {% from "web/_today_agenda.html" import agenda_list with context %}
 {% macro today_view_inputs(today) -%}
@@ -58,6 +58,16 @@
 
 
 
+{% macro render_other_priorities(other, csrf) -%}
+    {% for r in other.get('items') or [] %}
+    <form method="post" action="/web/today/tasks/{{ r.workspace_id }}/{{ r.task_id }}/open">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="ui-button ui-button-small ui-button-quiet" title="Перейти в пространство и открыть задачу">{{ 'Просрочено' if r.late else 'Высокий приоритет' }}: {{ r.title }} · {{ r.workspace_label }} →</button>
+    </form>
+    {% endfor %}
+    {% if other.get('partial') %}<p class="today-row-meta">Показаны задачи только из проверенных пространств.</p>{% endif %}
+{%- endmacro %}
+
 {% set _dock_ctx = today_dock if today_dock is defined and today_dock else {} %}
 <div class="ui-home"
      data-object-context
@@ -82,7 +92,30 @@
     </form>
     {% endif %}
 
-    {% if today is defined and today %}
+    {% if start_here_only|default(false) %}
+    <div class="space-y-5" data-today-onboarding-only>
+        {{ empty_state_card(
+            "С чего начать",
+            hint="Создайте задачу или подключите первый источник. Когда появятся результаты, они будут видны здесь.",
+            cta_label="Создать задачу",
+            cta_href="/web/tasks/new",
+            secondary_label="Подключить источник",
+            secondary_href="/web/sources",
+            attrs={"data-home-next-step": ""},
+        ) }}
+        {% set other = other_priority|default({}) %}
+        {% set feed = personal_feed|default({}) %}
+        {% if other.get('items') or feed.get('items') or feed.get('has_older') or feed_older|default(false) %}
+        <section class="ui-card today-section" data-today-other-workspaces aria-label="В других пространствах">
+            <div class="today-section-head"><h2>В других пространствах</h2></div>
+            {{ render_other_priorities(other, csrf) }}
+            {% if feed.get('items') or feed.get('has_older') or feed_older|default(false) %}
+                {% include "web/_today_fresh_results.html" %}
+            {% endif %}
+        </section>
+        {% endif %}
+    </div>
+    {% elif today is defined and today %}
     {% set total_hidden = ((today.by_key.get('today_plan') or {}).get('hidden_count', 0) + (today.by_key.get('awaiting_reply') or {}).get('hidden_count', 0) + (today.by_key.get('decisions') or {}).get('hidden_count', 0)) %}
     <div data-today-workspace data-workspace-id="{{ today.workspace_id or '' }}" data-user-id="{{ today.user_id or '' }}" class="space-y-5">
         <div data-today-toolbar class="ui-filter-panel flex flex-wrap items-center justify-between gap-3">
@@ -135,16 +168,12 @@
                     <a href="{{ w.href }}" data-today-brief-warning class="today-brief-warn">{{ icon('alert','today-action-icon') }} {{ w.label }} →</a>
                 {% endfor %}</div>{% endif %}
                 {% set other = other_priority|default({}) %}
-                {% if other.get('items') %}
-                <div class="today-focused-tasks" aria-label="В других пространствах"><strong>В других пространствах:</strong>
-                    {% for r in other.get('items') %}
-                    <form method="post" action="/web/today/tasks/{{ r.workspace_id }}/{{ r.task_id }}/open">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <button class="ui-button ui-button-small ui-button-quiet" title="Перейти в пространство и открыть задачу">{{ 'Просрочено' if r.late else 'Высокий приоритет' }}: {{ r.title }} · {{ r.workspace_label }} →</button>
-                    </form>
-                    {% endfor %}
-                </div>{% endif %}
-                {% if other.get('partial') %}<p class="today-row-meta">Показаны задачи только из проверенных пространств.</p>{% endif %}
+                {% if other.get('items') or other.get('partial') %}
+                <div class="today-focused-tasks" aria-label="В других пространствах">
+                    {% if other.get('items') %}<strong>В других пространствах:</strong>{% endif %}
+                    {{ render_other_priorities(other, csrf) }}
+                </div>
+                {% endif %}
                 {% include "web/_today_fresh_results.html" %}
                 <div class="today-brief-actions">
                 {% if can_open_chat %}<a href="/web/chat" class="ui-button ui-button-primary" data-ask-agent-trigger>Перейти в чат</a>{% endif %}
@@ -293,6 +322,7 @@
             {% if attention_sec.status == 'unavailable' %}
             <p data-today-section-unavailable="attention" role="status" class="mt-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-200">{{ attention_sec.reason or 'Сигналы внимания временно недоступны.' }}</p>
             {% elif attention_sec['items'] %}
+            {% if attention_sec.reason %}<p class="today-row-meta" role="status">{{ attention_sec.reason }}</p>{% endif %}
             <ul class="today-connections-list mt-3">
                 {% for item in attention_sec['items'] %}
                 {% set _conn_plat = item.get('connect_platform') or '' %}
@@ -423,7 +453,7 @@
     {% endif %}
     {% if not (today | default(false)) and not next_step %}<p role="status" class="ui-muted">Не удалось загрузить сводку дня. Попробуйте обновить страницу.</p>{% endif %}
 
-    {% if next_step %}
+    {% if next_step and not start_here_only|default(false) %}
     <div class="mt-5 empty-services-layout" data-empty-services-layout>
         <div class="empty-services-main">
             {{ empty_state_card(
@@ -453,5 +483,5 @@
     </div>
     {% endif %}
 </div>
-{% include "web/_source_connect_dialog.html" %}
+{% if not start_here_only|default(false) %}{% include "web/_source_connect_dialog.html" %}{% endif %}
 {% endblock %}

@@ -176,3 +176,28 @@ async def test_both_morning_brief_writers_refuse_new_slot_at_capacity(drill, wor
         with pytest.raises(ExecutionPlanError, match="workspace_task_limit"):
             await save_settings(**args, expected_revision=0, enabled=True, inbox_consent=True)
         assert await enabled_schedule_count(tenant) == 3
+
+
+async def test_once_only_admission_does_not_spend_a_schedule_slot(drill, workspace, vk_sources, monkeypatch):
+    from app.core.config import settings
+    from app.services.task_launch import launch_social_task
+
+    tenant = workspace.tenants[0].id
+    plan = dict(
+        goal="Synthetic",
+        platforms=["vk"],
+        source_scope="selected",
+        source_ids=[vk_sources[0]],
+        collection={"content_types": ["posts"], "limit": 5},
+        trigger={"type": "once"},
+    )
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    with workspace.scope():
+        await _starter(tenant)
+        for _ in range(3):
+            await task_trigger_service.configure(**await _scheduled(vk_sources[0]))
+        launch = await launch_social_task(plan, request_id="synthetic-slot-101", job_type="collect")
+        again = await launch_social_task(plan, request_id="synthetic-slot-101", job_type="collect")
+        assert launch["status"] == "queued" and again["status"] == "replayed"
+        assert launch["job_id"] == again["job_id"]
+        assert await enabled_schedule_count(tenant) == 3

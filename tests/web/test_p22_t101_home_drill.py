@@ -12,6 +12,7 @@ from sqlalchemy import event, update
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.hashing import get_password_hash
+from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import User
 from app.models.planner import Task, TaskTrigger
@@ -119,6 +120,9 @@ async def test_upcoming_schedules_filter_before_the_limit(workspace):
     with workspace.scope():
         assert [item["id"] for item in await _recent_tasks(tenant.id)] == [t.id for t in tasks[5:8]]
         assert await _recent_tasks(other.id) == []
+        with tenant_scope(tenant.id, bypass=True):
+            assert await _recent_tasks(tenant.id) == []
+        assert len(await _recent_tasks(tenant.id)) == 3
     with workspace.scope(1):
         assert await _recent_tasks(tenant.id) == []
         assert await _recent_tasks(other.id) == []

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
 import pytest
+from bs4 import BeautifulSoup
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from starlette.datastructures import URL
 
@@ -353,8 +354,6 @@ async def test_status_read_failure_keeps_catalog_but_never_advertises_add(monkey
 
 
 def test_missing_state_is_not_a_connect_action():
-    from bs4 import BeautifulSoup
-
     panel = _env().get_template("web/_empty_services_sidebar.html").module.services_sidebar
     markup = BeautifulSoup(
         panel(services_for_section("analytics"), {"vk": "add", "email": "unavailable"}), "html.parser"
@@ -537,16 +536,18 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
 
 def test_documents_knowledge_cases_empty_declutter_and_localized_availability() -> None:
     sample_sources = [
-        SimpleNamespace(source_type="document_version", label="Версии документов", status="available", reason="Готово."),
-        SimpleNamespace(source_type="file_catalog", label="Файлы папок", status="disabled", reason="Отключено флагом."),
-        SimpleNamespace(source_type="private_file_results", label="Приватные результаты", status="unavailable", reason="Не активировано."),
-        SimpleNamespace(source_type="restricted", label="Закрытый источник", status="denied", reason="Нет прав."),
+        NS(source_type="document_version", label="Версии документов", status="available", reason="Готово."),
+        NS(source_type="file_catalog", label="Файлы папок", status="disabled", reason="Отключено флагом."),
+        NS(
+            source_type="private_file_results",
+            label="Приватные результаты",
+            status="unavailable",
+            reason="Не активировано.",
+        ),
+        NS(source_type="restricted", label="Закрытый источник", status="denied", reason="Нет прав."),
     ]
     for page_name in ("documents", "knowledge", "cases"):
-        extra = {"boundary": "cloud", "evidence_rows": [], "source_types": sample_sources}
-        if page_name == "knowledge":
-            extra["q"] = ""
-        html = _render_template(f"web/{page_name}.html", section=page_name, **extra)
+        html = _render_empty_evidence_page(page_name, sample_sources)
         dom = BeautifulSoup(html, "html.parser")
         # Welcome card renders directly; secondary boundary filter & availability stay tucked inside closed disclosure
         disclosure = dom.select_one("details[data-empty-secondary-options]")
@@ -589,3 +590,135 @@ def test_unified_radius_and_control_height_rules_in_css() -> None:
     assert ".ui-source-availability-item" in ui_css
     assert "border: 0;" in ui_css
     assert "min-height: 38px;" in shell_css
+
+
+def _render_empty_evidence_page(page_name, sources=(), real_base=False):
+    route = f"/web/{page_name}"
+    meta = section_panel_meta(page_name)
+    return (
+        _env(real_base)
+        .get_template(f"web/{page_name}.html")
+        .render(
+            request=NS(url=URL(route), query_params={}),
+            path=route,
+            user=NS(id=1, username="fixture", role=None, has_admin_access=lambda: False),
+            tenant=NS(id=7, name="Fixture"),
+            perms=NS(
+                can_open_chat=True,
+                can=lambda *a: True,
+                can_manage_workspace=lambda *a: False,
+                is_owner=True,
+                workspace_role="OWNER",
+            ),
+            section=page_name,
+            nav=[],
+            mobile_nav=[],
+            workspaces=[],
+            flashes=[],
+            csrf="fixture",
+            unread_notifications=0,
+            pending_approvals_count=0,
+            member_level=None,
+            boundary="cloud",
+            evidence_rows=[],
+            source_types=sources,
+            entry_result=None,
+            entry_error=None,
+            capability_states=[],
+            connector_states={"yandex_disk": "add"},
+            **({"q": ""} if page_name == "knowledge" else {}),
+            **meta,
+        )
+    )
+
+
+@pytest.fixture
+def evidence_browser():
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+
+        def open_page(page_name, theme):
+            path = f"/web/{page_name}"
+            html = _render_empty_evidence_page(page_name, real_base=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme=theme)
+
+            def respond(route):
+                target = urlsplit(route.request.url).path
+                asset = ROOT / "app" / target.lstrip("/")
+                if target == path:
+                    return route.fulfill(content_type="text/html", body=html)
+                if target.startswith("/static/") and asset.is_file():
+                    return route.fulfill(path=asset)
+                route.abort()
+
+            page.route("**/*", respond)
+            page.goto(f"https://app.invalid{path}")
+            return page
+
+        yield open_page, playwright.expect
+        browser.close()
+
+
+@pytest.mark.parametrize("page_name", ["documents", "knowledge"])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_empty_evidence_service_actions_open_shared_mobile_drawer(page_name, theme, evidence_browser):
+    open_page, expect = evidence_browser
+    page = open_page(page_name, theme)
+    assert page.locator("html").evaluate("el => el.style.colorScheme") == theme
+    launcher = page.locator("[data-empty-services-open]")
+    panel = page.locator("[data-services-panel]")
+    toggle = page.locator("[data-services-panel-toggle]")
+    layout = page.locator("[data-empty-services-layout]")
+    expect(launcher).to_be_hidden()
+    expect(panel).to_be_visible()
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(layout).to_have_attribute("data-panel-collapsed", "true")
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+
+    # Optional availability labels must not be announced if no sources were supplied.
+    summary = page.locator("[data-empty-secondary-options] summary")
+    expect(summary).to_have_text("Параметры области")
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(panel).to_be_hidden()
+    expect(toggle).to_be_hidden()
+    page.evaluate("document.body.style.overflow = 'auto'")
+    launcher.click()
+    drawer = page.locator("#empty-services-dialog")
+    expect(drawer).to_be_visible(timeout=1500)
+    assert drawer.evaluate("el => el.matches(':modal')")
+    expect(launcher).to_have_attribute("aria-expanded", "true")
+    assert page.evaluate("document.body.style.overflow") == "hidden"
+    page.keyboard.press("Escape")
+    expect(drawer).to_be_hidden()
+    expect(launcher).to_be_focused()
+    expect(launcher).to_have_attribute("aria-expanded", "false")
+    assert page.evaluate("document.body.style.overflow") == "auto"
+
+
+def test_evidence_inline_form_actions_have_matching_computed_heights(evidence_browser):
+    open_page, _ = evidence_browser
+    page = open_page("documents", "light")
+    disclosure = page.locator("[data-empty-secondary-options]")
+    disclosure.locator("summary").click()
+    row = disclosure.locator(".ui-inline-form-row")
+
+    # Native form controls are real; the anchor/button pair probes the same
+    # documented inline component across HTML tags, without sending a form.
+    row.evaluate(
+        """el => {
+        const link = document.createElement('a');
+        link.href = '#'; link.className = 'ui-button'; link.textContent = 'Link';
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'ui-button'; button.textContent = 'Button';
+        el.append(link, button);
+    }"""
+    )
+    controls = row.locator("[data-popover-trigger], button.ui-control, a.ui-button, button.ui-button")
+    assert controls.evaluate_all("els => els.map(el => getComputedStyle(el).minHeight)") == ["38px"] * 4
+    assert controls.evaluate_all("els => els.map(el => el.getBoundingClientRect().height)") == [38, 38, 38, 38]
+    page.set_viewport_size({"width": 390, "height": 844})
+    heights = controls.evaluate_all("els => els.map(el => el.getBoundingClientRect().height)")
+    assert len(heights) == 4 and min(heights) >= 44

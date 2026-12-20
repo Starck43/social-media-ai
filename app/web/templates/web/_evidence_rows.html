@@ -40,7 +40,7 @@
             <a href="/web/settings?tab=connections" class="ui-button ui-button-primary">Подключить источник</a>
             <a href="/web/sources" class="ui-button ui-button-soft">Управление источниками</a>
             {% if evidence_mobile_services|default('') %}
-            <button type="button" class="ui-button ui-button-soft empty-services-mobile-trigger" data-empty-services-open>{{ evidence_mobile_services }}</button>
+            <button type="button" class="ui-button ui-button-soft empty-services-mobile-trigger" data-empty-services-open data-dialog-open="empty-services-dialog">{{ evidence_mobile_services }}</button>
             {% endif %}
         </div>
         {% if evidence_welcome_steps|default(()) %}

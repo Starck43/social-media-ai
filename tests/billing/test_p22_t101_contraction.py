@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import async_session_maker
@@ -13,73 +13,10 @@ from app.models.analysis.agent_scenario import AgentScenario
 from app.models.llm.llm_dispatch_receipt import LLMDispatchReceipt
 from app.tasks.maintenance import check_guards
 from scripts.rehearse_task_fence import _check_target
+from tests.shared.maintenance_storage import contract_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
-
-# Drop only these reviewed constraints. Unexpected dependencies must abort RESTRICT.
-_REFERENCES = (
-    ("jobs", "agent_task_id", "fk_jobs_agent_task", "t101_jobs_without_schedules"),
-    ("sources", "owner_task_id", "fk_sources_owner_task_id", "t101_no_owner"),
-    ("bot_actions", "agent_task_id", "fk_bot_actions_agent_task_id", "t101_no_action"),
-    ("digest_runs", "agent_task_id", "fk_digest_runs_agent_task", "t101_no_run"),
-    ("digest_subscriptions", "schedule_id", "digest_subscriptions_schedule_id_fkey", "t101_no_subscription"),
-)
-
-
-async def _contract(db):
-    await _check_target(db)
-    await db.execute(text("SET LOCAL lock_timeout = '2s'"))
-    await db.execute(
-        text(
-            "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
-            "t12_drill.maintenance_schedules IN ACCESS EXCLUSIVE MODE"
-        )
-    )
-    assert await check_guards(db) is True
-    for table in ("agent_tasks", "agent_task_sources", "maintenance_schedules"):
-        if await db.scalar(text(f"SELECT EXISTS (SELECT FROM t12_drill.{table})")):
-            raise RuntimeError("Expected empty synthetic schedules and links")
-    for table, column, fk, seal in _REFERENCES:
-        await db.execute(
-            text(f"ALTER TABLE t12_drill.{table} ADD CONSTRAINT {seal} CHECK ({column} IS NULL), DROP CONSTRAINT {fk}")
-        )
-
-    # BEFORE checks run before CHECK constraints. Reject stale requests before
-    # the existing validators would dereference a missing table (42P01).
-    await db.execute(text("""
-        CREATE FUNCTION t12_drill.t101_refuse_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';
-        END $$"""))
-    for table, events, condition in (
-        ("sources", "INSERT OR UPDATE OF owner_task_id", "WHEN (NEW.owner_task_id IS NOT NULL)"),
-        ("task_billing_payers", "INSERT", ""),
-        ("llm_dispatch_receipts", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
-        ("personal_llm_dispatches", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
-    ):
-        await db.execute(
-            text(
-                f"CREATE TRIGGER a_t101_retired BEFORE {events} ON t12_drill.{table} "
-                f"FOR EACH ROW {condition} EXECUTE FUNCTION t12_drill.t101_refuse_legacy()"
-            )
-        )
-    await db.execute(text("""
-        CREATE FUNCTION t12_drill.t101_check_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            IF EXISTS (SELECT FROM t12_drill.llm_dispatch_receipts
-                       WHERE dispatch_id = NEW.dispatch_id AND tenant_id = NEW.tenant_id
-                         AND agent_task_id IS NOT NULL) THEN
-                RAISE EXCEPTION 'Retired schedule receipt' USING ERRCODE='23514';
-            END IF;
-            RETURN NEW;
-        END $$"""))
-    await db.execute(text("""
-        CREATE TRIGGER b_t101_receipt BEFORE INSERT ON t12_drill.personal_llm_dispatches
-        FOR EACH ROW EXECUTE FUNCTION t12_drill.t101_check_receipt()"""))
-    await db.execute(text("DROP TABLE t12_drill.agent_task_sources RESTRICT"))
-    await db.execute(text("DROP TABLE t12_drill.agent_tasks RESTRICT"))
-    assert await check_guards(db) is False
 
 
 async def _refused(db, statement, reason):
@@ -129,7 +66,7 @@ async def test_surviving_guards_and_rollback(drill, workspace, vk_sources):
         history = select(TaskBillingPayer.consent_version).where(TaskBillingPayer.agent_task_id == task_id)
         snapshot = select(LLMDispatchReceipt.agent_task_id).where(LLMDispatchReceipt.dispatch_id == old["dispatch_id"])
         savepoint = await db.begin_nested()
-        await _contract(db)
+        await contract_schedules(db)
         assert (await db.scalars(history)).all() == [1]
         assert await db.scalar(snapshot) == task_id
         stale = "Retired schedule reference"
@@ -192,8 +129,9 @@ async def test_contraction_stops_on_retained_schedule(drill, workspace):
         )
         db.add(task)
         await db.flush()
+        await db.begin_nested()
         with pytest.raises(RuntimeError, match="Expected empty synthetic schedules"):
-            await _contract(db)
+            await contract_schedules(db)
         assert await check_guards(db) is True
         assert await db.scalar(select(AgentTask.id).where(AgentTask.id == task.id)) == task.id
         await db.rollback()

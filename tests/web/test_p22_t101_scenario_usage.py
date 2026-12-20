@@ -57,6 +57,7 @@ async def linked(drill, workspace, vk_sources):
             job_type="analyze",
             bindings=(Binding(name="vk", capability="vk.posts.read", resource_id=vk_sources[0], vk_access=access),),
         )
+        plan = plan.model_copy(update={"pay_with_own_account": True})
         ref = await execution_plan_service.publish(task.id, task.version, plan.model_dump_json())
         await task_trigger_service.configure(
             task_id=task.id, revision=ref.revision, expected_version=ref.task_version, enabled=True
@@ -71,7 +72,7 @@ async def test_usage_retains_visible_task_and_rejects_stale_workspace(workspace,
         before = await _scenario_usage_map(request)
         (item,) = before[sid]
         assert item["id"] == tid and item["href"] == f"/web/tasks/{tid}" and item["can_edit"]
-        async with without_schedules(seal=True):
+        async with without_schedules(seal=True, scenarios=True):
             assert await _scenario_usage_map(request) == before
             assert await _scenario_usage_map(request, only_scenario_id=sid) == before
             assert await _scenario_usage_map(request, only_scenario_id=sid + 1) == {}
@@ -102,7 +103,7 @@ async def test_delete_preserves_original_revision_and_pauses_after_contraction(w
     with workspace.scope():
         async with async_session_maker() as db:
             original = (await db.get(TaskPlanRevision, (tenant, tid, 1))).definition_encrypted
-        async with without_schedules(seal=True):
+        async with without_schedules(seal=True, scenarios=True):
             result = await scenario_service.delete_scenario_safely(
                 sid, tenant_id=tenant, actor_user_id=workspace.user.id
             )
@@ -146,3 +147,18 @@ async def test_mixed_usage_respects_grants_and_detaches_inactive_rows_too(worksp
         for row in rows:
             stored = await AgentTask.objects.get(id=row.id)
             assert stored.agent_scenario_id is None and not stored.is_active
+
+
+async def test_job_seal_alone_cannot_authorize_detaching_parked_links(workspace, linked):
+    sid, _ = linked
+    with workspace.scope():
+        request = await _request(workspace)
+        async with without_schedules(seal=True):
+            with pytest.raises(RuntimeError, match="scenario guard missing"):
+                await scenario_service.delete_scenario_safely(sid, tenant_id=request.state.tenant_id)
+        assert sid in await _scenario_usage_map(request)
+
+
+async def test_usage_rejects_a_request_for_another_workspace(workspace, linked):
+    with workspace.scope():
+        assert await _scenario_usage_map(await _request(workspace, 1)) == {}

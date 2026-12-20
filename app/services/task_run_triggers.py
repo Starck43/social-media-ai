@@ -119,6 +119,10 @@ class TaskTriggerService:
             cutoff = schedule_cutoff(task)
             if cutoff is not None and due > cutoff:
                 raise ExecutionPlanError("schedule_deadline_elapsed")
+            if trigger is None or not trigger.enabled:
+                from app.services.tenancy.limits import require_schedule_capacity
+
+                await require_schedule_capacity(session, task.tenant_id)
             if trigger is None:
                 trigger = TaskTrigger(tenant_id=task.tenant_id, task_id=task.id)
                 session.add(trigger)

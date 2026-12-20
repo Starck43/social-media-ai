@@ -164,11 +164,92 @@ async def check_member_limit(tenant: Any) -> Optional[str]:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-async def check_task_limit(tenant: Any) -> Optional[str]:
-    """May this workspace create one more scheduled task?"""
-    from app.models.scheduling.agent_task import AgentTask
+async def enabled_schedule_count(tenant_id: int, *, session=None) -> int:
+    """Count enabled user schedules, including subscriptions on either side of handoff."""
+    from sqlalchemy import func, select
 
-    total = await AgentTask.objects.count()
+    from app.core.database import async_session_maker
+    from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
+    from app.models.notifications.digest_subscription import DigestSubscription
+    from app.models.notifications.morning_brief import MorningBriefSettings
+    from app.models.planner import TaskTrigger
+
+    if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
+        raise TenantContextError("Schedule usage requires the owning workspace")
+    if session is None:
+        async with async_session_maker() as db:
+            return await enabled_schedule_count(tenant_id, session=db)
+
+    def count(model, *conditions):
+        return (
+            select(func.count()).select_from(model).where(model.tenant_id == tenant_id, *conditions).scalar_subquery()
+        )
+
+    # Handoffs disable the alias in the same transaction that enables the
+    # native cursor. One statement keeps all counts on the same snapshot.
+    total = (
+        count(TaskTrigger, TaskTrigger.enabled)
+        + count(MorningBriefSettings, MorningBriefSettings.enabled)
+        + count(DigestSubscription, DigestSubscription.is_active, DigestSubscription.native_epoch.is_not(None))
+    )
+    if settings.DB_SCHEMA == "t12_drill":
+        from app.tasks.maintenance import check_guards
+
+        if not await check_guards(session):
+            return await session.scalar(select(total))
+    return await session.scalar(select(total + _legacy_schedule_count(tenant_id)))
+
+
+def _legacy_schedule_count(tenant_id):
+    """Compatibility reader until all recurring user writers transfer."""
+    from sqlalchemy import and_, func, or_, select
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from app.models.scheduling.agent_task import AgentTask
+    from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
+
+    # A user-provided name alone cannot exempt a custom schedule.
+    default = or_(
+        *(
+            and_(
+                AgentTask.name == name,
+                AgentTask.job_type == job,
+                AgentTask.cron_expr == cron,
+                AgentTask.payload.cast(JSONB) == payload,
+            )
+            for name, (cron, job, payload) in (DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS).items()
+        )
+    )
+    system = and_(
+        default,
+        AgentTask.agent_scenario_id.is_(None),
+        AgentTask.trigger_type.is_(None),
+        AgentTask.action_type.is_(None),
+        AgentTask.launch_key.is_(None),
+        ~AgentTask.dry_run,
+    )
+    return (
+        select(func.count(AgentTask.id))
+        .where(AgentTask.tenant_id == tenant_id, AgentTask.is_active, AgentTask.cron_expr != "@once", ~system)
+        .scalar_subquery()
+    )
+
+
+async def require_schedule_capacity(session, tenant_id: int) -> None:
+    """Called only for a net new activation under the existing workspace write lock."""
+    from app.services.execution_plan_contracts import ExecutionPlanError
+
+    tenant = await session.get(Tenant, tenant_id, populate_existing=True)
+    if tenant is None or not tenant.is_active:
+        raise PermissionError("workspace_inactive")
+    ceiling = tenant.effective_limits().get("max_tasks")
+    if ceiling is not None and await enabled_schedule_count(tenant_id, session=session) >= ceiling:
+        raise ExecutionPlanError("workspace_task_limit")
+
+
+async def check_task_limit(tenant: Any) -> Optional[str]:
+    """May this workspace enable one more scheduled task?"""
+    total = await enabled_schedule_count(tenant.id)
     reason = _over_limit(tenant, "max_tasks", total)
     if reason is not None:
         logger.info("Task blocked for tenant %s on plan %s", tenant.id, tenant.plan)
@@ -219,7 +300,6 @@ async def plan_overage(tenant_id: int, plan: str) -> list[str]:
     from app.models.analysis.agent_scenario import AgentScenario
     from app.models.collection.source import Source
     from app.models.managers.tenant_manager import TenantChannelManager, TenantUserManager, tenants
-    from app.models.scheduling.agent_task import AgentTask
 
     tenant = await tenants.get(id=tenant_id)
     if tenant is None:
@@ -234,7 +314,7 @@ async def plan_overage(tenant_id: int, plan: str) -> list[str]:
             "max_channels": await TenantChannelManager().count(),
             "max_scenarios": await AgentScenario.objects.count(),
             "max_team_members": len(await TenantUserManager().web_memberships_for_tenant(tenant_id)),
-            "max_tasks": await AgentTask.objects.count(),
+            "max_tasks": await enabled_schedule_count(tenant_id),
         }
 
     # Preview against the target plan, so the numbers come from the same

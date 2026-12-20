@@ -93,7 +93,9 @@ async def invoke(operation):
         raise HTTPException(409) from None
     except PermissionError:
         raise HTTPException(403) from None
-    except ExecutionPlanError:
+    except ExecutionPlanError as error:
+        if str(error) == "workspace_task_limit":
+            raise HTTPException(422, detail="workspace_task_limit") from None
         raise HTTPException(422) from None
     except ValueError:
         raise HTTPException(422) from None

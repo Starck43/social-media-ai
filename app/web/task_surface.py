@@ -253,7 +253,11 @@ async def task_hub(
 
         tracker = await list_context(request, status)
     service_ctx: dict = {}
-    if not page.get("items") and "decisions" not in active_filters and not (tracker and (tracker.get("page") or tracker.get("issue"))):
+    if (
+        not page.get("items")
+        and "decisions" not in active_filters
+        and not (tracker and (tracker.get("page") or tracker.get("issue")))
+    ):
         from app.web.section_services import section_service_context
 
         service_ctx = await section_service_context(request, "tasks")
@@ -1913,6 +1917,8 @@ async def task_quick_create_post(
 def _editor_error_step(error, form) -> str:
     """Return the most relevant automation wizard step to re-open on validation error."""
     code = str(error)
+    if code == "workspace_task_limit":
+        return "schedule"
     if form and form.get("task_type") == "web":
         return "web"
     if code == "mail_connection_required" or (form and form.get("task_type") == "mail"):
@@ -1982,6 +1988,7 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "invalid_execution_plan": "Проверьте источники, период сбора и расписание.",
         "payer_consent_required": "Для анализа нужно разрешение на оплату из вашего аккаунта.",
         "payer_unavailable": "Подключите личный платёжный аккаунт, чтобы запускать анализ.",
+        "workspace_task_limit": "Достигнут лимит расписаний. Приостановите другое расписание или смените тариф.",
         "invalid_digest": "Для дайджеста выберите сценарий анализа.",
         "collaborators_require_shared_visibility": (
             "Чтобы добавить соисполнителей, выберите видимость «Команде» или «Всем в пространстве»."

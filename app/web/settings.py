@@ -84,7 +84,7 @@ PLAN_ROWS: tuple[dict[str, Any], ...] = (
     {"key": "max_channels", "label": "Каналы доставки", "unit": "шт"},
     {"key": "max_scenarios", "label": "Сценарии агента", "unit": "шт"},
     {"key": "max_team_members", "label": "Участники команды", "unit": "чел"},
-    {"key": "max_tasks", "label": "Задачи по расписанию", "unit": "шт"},
+    {"key": "max_tasks", "label": "Включённые расписания", "unit": "шт"},
     {"key": "retention_days", "label": "Хранение журнала действий", "unit": "дн."},
     {"key": "allow_auto_actions", "label": "Авто-комментарии", "unit": ""},
     {"key": "allow_learning", "label": "Обучение агента", "unit": ""},
@@ -549,16 +549,17 @@ async def _plan_usage(tenant: Any, perms: Any) -> dict[str, str]:
     from app.models.analysis.agent_scenario import AgentScenario
     from app.models.collection.source import Source
     from app.models.managers.tenant_manager import TenantChannelManager, TenantUserManager
-    from app.models.scheduling.agent_task import AgentTask
+    from app.services.tenancy.limits import enabled_schedule_count
 
     counts = {}
     for key, model, model_name in (
         ("max_sources", Source, "source"),
         ("max_scenarios", AgentScenario, "agentscenario"),
-        ("max_tasks", AgentTask, "agenttask"),
     ):
         if perms.can(model_name, "view"):
             counts[key] = await model.objects.filter(tenant_id=tenant.id).count()
+    if perms.can("agenttask", "view") and perms.can("plannertask", "view"):
+        counts["max_tasks"] = await enabled_schedule_count(tenant.id)
     # Workspace capability includes team and delivery administration, not global rights.
     counts["max_channels"] = await TenantChannelManager().filter(tenant_id=tenant.id).count()
     counts["max_team_members"] = len(

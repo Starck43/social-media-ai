@@ -228,6 +228,7 @@ async def configure_schedule(
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.job_manager import JobManager
     from app.services.social import brief_writer
+    from app.services.tenancy.limits import require_schedule_capacity
 
     schedule = configure(
         tenant_id,
@@ -269,6 +270,8 @@ async def configure_schedule(
                 if existing.user_id != user_id:
                     raise ValueError("brief_schedule_task_conflict")
                 task = named
+                if not task.is_active:
+                    await require_schedule_capacity(session, tenant_id)
                 await JobManager().delete_pending_for_task(session, tenant_id=tenant_id, task_id=task.id)
                 task.cron_expr = schedule.cron_expr
                 task.payload = schedule.signed_payload(task.id)
@@ -299,6 +302,8 @@ async def configure_schedule(
                     if len(matching) != 1:
                         raise ValueError("brief_schedule_duplicate_tasks")
                     task = matching[0]
+                    if not task.is_active:
+                        await require_schedule_capacity(session, tenant_id)
                     await JobManager().delete_pending_for_task(session, tenant_id=tenant_id, task_id=task.id)
                     task.name = task_name
                     task.cron_expr = schedule.cron_expr
@@ -306,6 +311,7 @@ async def configure_schedule(
                     task.is_active = True
                     task.next_run_at = next_at
                 else:
+                    await require_schedule_capacity(session, tenant_id)
                     manager = AgentTaskManager()
                     values = await manager._apply_tenant(
                         session,

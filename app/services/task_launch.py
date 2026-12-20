@@ -105,7 +105,7 @@ async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
     raw_plan = arguments.plan
     request_id = arguments.request_id
     job_type = command.job_type
-    from sqlalchemy import func, select
+    from sqlalchemy import select
 
     from app.core.database import async_session_maker
     from app.jobs.source_activity import SourceJobBusy
@@ -154,15 +154,7 @@ async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
                     ).scalar_one_or_none()
                     if workspace is None:
                         raise PermissionError("Workspace is inactive")
-                    ceiling = workspace.effective_limits().get("max_tasks")
-                    if ceiling is not None:
-                        count = (
-                            await session.execute(
-                                select(func.count(AgentTask.id)).where(AgentTask.tenant_id == tenant.id)
-                            )
-                        ).scalar_one()
-                        if count >= ceiling:
-                            raise TaskLaunchError("workspace_task_limit")
+                    # Once-only launches consume queue capacity, never a schedule slot.
                     if plan.scenario_id is not None:
                         scenario = (
                             await session.execute(

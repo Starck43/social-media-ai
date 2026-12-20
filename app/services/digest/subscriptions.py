@@ -83,7 +83,10 @@ async def configure(session, task_id, period, *, timezone_name):
     ):
         # Pause remains safe; legacy settings must not rearm a staged alias.
         raise PermissionError("subscription_native_edit_unavailable")
+    from app.services.tenancy.limits import require_schedule_capacity
+
     if subscription is None:
+        await require_schedule_capacity(session, identity[0])
         schedule = AgentTask(
             tenant_id=identity[0],
             name=f"task-digest:{task.id}",
@@ -112,6 +115,8 @@ async def configure(session, task_id, period, *, timezone_name):
             )
             .with_for_update()
         )
+        if not schedule.is_active:
+            await require_schedule_capacity(session, identity[0])
     from app.models import Tenant
     from app.tasks.cron import resolve_tz
 

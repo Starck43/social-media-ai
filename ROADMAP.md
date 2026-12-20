@@ -39,7 +39,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 - [P22-T129](docs/tasks/p22-t129.md) Clarify digest destinations and surface source connectors — **IN_PROGRESS** · Astra · `feat/p22-t129-source-digest-ui` · `Sentinel_f19cac85aac081918b31bb19b890d824` · `P2` · `C3`
 
-- [P22-T130](docs/tasks/p22-t130.md) Restore empty evidence drawer and aligned form actions after #725 — **IN_PROGRESS** · Astra · [#725](https://github.com/Starck43/social-media-ai/pull/725) · `P2` · `C2`
 
 
 

@@ -12,15 +12,15 @@
         <li class="today-row" data-fresh-run="{{ r.run_id }}">
             <div class="today-row-body">
                 <p class="today-kicker">{{ r.workspace_label }} · {{ r.origin_label }}</p>
-                {% if r.href %}<a class="today-row-title" href="{{ r.href }}" data-task-results-open="{{ r.href }}"
-                    data-task-results-title="#{{ r.task_id }}: {{ r.title }}" data-task-results-card-href="/web/tasks/{{ r.task_id }}">#{{ r.task_id }} · {{ r.title }}</a>
-                {% else %}<strong class="today-row-title">#{{ r.task_id }} · {{ r.title }}</strong>{% endif %}
+                <strong class="today-row-title">#{{ r.task_id }} · {{ r.title }}</strong>
                 <p class="today-row-meta">Запуск #{{ r.run_id }}{% if r.finished_at %} · {{ r.finished_at|human_dt(tz=_tz) }}{% endif %}</p>
             </div>
             <div class="today-row-actions">
-                {% if not r.href %}<form method="post" action="/web/today/tasks/{{ r.workspace_id }}/{{ r.task_id }}/open">
+                {% if r.href %}<a class="ui-button ui-button-small ui-button-quiet" href="{{ r.href }}" data-task-results-open="{{ r.href }}"
+                    data-task-results-title="#{{ r.task_id }}: {{ r.title }}" data-task-results-card-href="/web/tasks/{{ r.task_id }}">Все результаты задачи</a>
+                {% else %}<form method="post" action="/web/today/tasks/{{ r.workspace_id }}/{{ r.task_id }}/open">
                     <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="destination" value="results"><input type="hidden" name="run_id" value="{{ r.run_id }}">
-                    <button class="ui-button ui-button-small ui-button-quiet">Открыть в «{{ r.workspace_label }}»</button>
+                    <button class="ui-button ui-button-small ui-button-quiet">Все результаты задачи в «{{ r.workspace_label }}»</button>
                 </form>{% endif %}
                 <form method="post" action="/web/today/results/{{ r.workspace_id }}/{{ r.run_id }}/seen">
                     <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="older" value="{{ '1' if feed_older|default(false) else '0' }}">

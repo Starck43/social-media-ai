@@ -172,7 +172,15 @@ def test_markup_groups_rechecked_cross_workspace_and_no_implicit_actions():
     assert dom.select_one('[data-agenda-group="overdue"] [data-today-item="plan:task:7:3"]')
     assert dom.select_one('[data-agenda-group="today"] [data-today-delegate]')["href"] == "/web/tasks/5?tab=agent"
     assert not dom.select('[data-fresh-run="55"] a[href*="tasks/22"]')
-    assert dom.select_one('[data-fresh-run="55"] form[action="/web/today/tasks/8/22/open"]')
+    assert (
+        "Все результаты задачи"
+        in dom.select_one('[data-fresh-run="55"] form[action="/web/today/tasks/8/22/open"]').get_text()
+    )
+    assert dom.select_one('[data-fresh-run="55"] input[name=run_id]')["value"] == "55"
+    assert any(
+        a.get_text(strip=True) == "Все результаты задачи"
+        for a in dom.select("[data-fresh-run] a[data-task-results-open]")
+    )
     assert "Замер зала" not in (dom.select_one("[data-dock-context-data]") or {}).get("text", "")
     assert not BeautifulSoup(rendered(readonly=True), "html.parser").select(
         "[data-today-complete],[data-today-delegate]"

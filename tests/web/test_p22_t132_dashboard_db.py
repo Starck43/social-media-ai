@@ -95,6 +95,11 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
     other = await _task(workspace, 1, "Fixture other workspace result")
     r1 = await _record(ontime, user, completions=[("done", "done", now - timedelta(hours=1))])
     r2 = await _record(other, user, completions=[("done", "done", now - timedelta(hours=2))], scheduled=True)
+    # Two separate, completed runs of the same now-recurring task; this is deliberately a task-wide result dialog.
+    same_task_newer = await _record(
+        ontime, user, completions=[("done", "done", now - timedelta(minutes=20))], scheduled=True
+    )
+
     ended = await _task(workspace, 0, "Fixture ended recurring series")
     ended_run = await _record(ended, user, completions=[("done", "done", now - timedelta(minutes=45))], scheduled=True)
     async with async_session_maker() as db, db.begin():
@@ -191,11 +196,26 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 # Reload and new login (new cookie) must preserve this user's snooze/unread independently.
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_be_visible()
-                await pg.locator(f'[data-fresh-run="{r1}"] a[data-task-results-open]').click()
+                old_row = pg.locator(f'[data-fresh-run="{r1}"]')
+                new_row = pg.locator(f'[data-fresh-run="{same_task_newer}"]')
+                await expect(new_row).to_be_visible()
+                await expect(old_row.get_by_role("link", name="Все результаты задачи")).to_have_attribute(
+                    "href", f"/web/tasks/{ontime.id}/results"
+                )
+                await old_row.get_by_role("link", name="Все результаты задачи").click()
                 await expect(pg.locator("#task-results-modal [data-task-results-view]")).to_be_visible()
                 await pg.keyboard.press("Escape")
-                await pg.locator(f'[data-fresh-run="{r1}"] button').last.click()
+                await expect(old_row).to_be_visible()
+                await expect(new_row).to_be_visible()
+                assert not [(m, path) for m, path, _ in reqs if m == "POST" and path.endswith("/seen")]
+                await old_row.get_by_role("button", name=f"Пометить запуск #{r1} просмотренным").click()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
+                await expect(new_row).to_be_visible()
+                async with async_session_maker() as db:
+                    assert (
+                        await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == ontime.id))
+                        == "todo"
+                    )
                 csrf = await login(client, user, pw)
                 selected_again = await client.post("/web/workspaces/select", data={"_csrf": csrf, "tenant_id": t1.id})
                 assert selected_again.status_code in {302, 303}

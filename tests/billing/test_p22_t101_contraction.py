@@ -30,7 +30,12 @@ _REFERENCES = (
 async def _contract(db):
     await _check_target(db)
     await db.execute(text("SET LOCAL lock_timeout = '2s'"))
-    await db.execute(text("LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources IN ACCESS EXCLUSIVE MODE"))
+    await db.execute(
+        text(
+            "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
+            "t12_drill.maintenance_schedules IN ACCESS EXCLUSIVE MODE"
+        )
+    )
     assert await check_guards(db) is True
     for table in ("agent_tasks", "agent_task_sources", "maintenance_schedules"):
         if await db.scalar(text(f"SELECT EXISTS (SELECT FROM t12_drill.{table})")):
@@ -140,15 +145,28 @@ async def test_surviving_guards_and_rollback(drill, workspace, vk_sources):
         dispatch = insert(PersonalLLMDispatch).values(**native, **payer)
         await _refused(db, dispatch.values(initiated_by_user_id=None), "initiator must be the payer")
         await _refused(db, dispatch.values(llm_model_row_id=2), "receipt identity")
-        await db.execute(dispatch)
+        admitted = (
+            await db.execute(
+                dispatch.returning(
+                    PersonalLLMDispatch.dispatch_id,
+                    PersonalLLMDispatch.payer_user_id,
+                    PersonalLLMDispatch.agent_task_id,
+                )
+            )
+        ).one()
+        assert tuple(admitted) == (native["dispatch_id"], user, None)
         job = insert(Job).values(tenant_id=tenant, job_type="collect", status="pending", run_at=now)
         await _refused(db, job.values(agent_task_id=task_id), "t101_jobs_without_schedules")
-        await db.execute(job)
+        assert (await db.execute(job.returning(Job.tenant_id, Job.status, Job.agent_task_id))).one() == (
+            tenant,
+            "pending",
+            None,
+        )
         source = update(Source).where(Source.id == vk_sources[0])
         await _refused(db, source.values(owner_task_id=task_id), stale)
         for stmt in (source, update(AgentScenario).where(AgentScenario.id == scenario.id)):
             await _refused(db, stmt.values(tenant_id=other), "Workspace ownership is immutable")
-        await db.execute(source.values(owner_task_id=None))
+        assert await db.scalar(source.values(owner_task_id=None).returning(Source.id)) == vk_sources[0]
         await savepoint.rollback()
         assert await check_guards(db) is True
         assert (await db.scalars(history)).all() == [1]
@@ -159,4 +177,23 @@ async def test_surviving_guards_and_rollback(drill, workspace, vk_sources):
             )
             is None
         )
+        await db.rollback()
+
+
+async def test_contraction_stops_on_retained_schedule(drill, workspace):
+    async with async_session_maker() as db:
+        await _check_target(db)
+        task = AgentTask(
+            tenant_id=workspace.tenants[0].id,
+            name="Retained",
+            cron_expr="0 8 * * *",
+            job_type="collect",
+            is_active=False,
+        )
+        db.add(task)
+        await db.flush()
+        with pytest.raises(RuntimeError, match="Expected empty synthetic schedules"):
+            await _contract(db)
+        assert await check_guards(db) is True
+        assert await db.scalar(select(AgentTask.id).where(AgentTask.id == task.id)) == task.id
         await db.rollback()

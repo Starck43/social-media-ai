@@ -2033,7 +2033,10 @@ html:has(.task-instructions-layer:modal),
         flex-direction: column;
         flex: 1 0 auto;
     }
-    .task-workspace-grid { border-top: 1px solid var(--color-border); }
+    /* The workspace divider lives on the card column, not the grid: with the
+       side panel open it stops at the panel's inline border instead of
+       crossing above the panel, and survives sidebar state changes. */
+    .task-workspace-grid > .task-drawer-shell { border-top: 1px solid var(--color-border); }
     .task-workspace-grid.has-open-sidebar {
         grid-template-columns: minmax(0, 1fr) clamp(22rem, 38%, 36rem);
         flex: 1 0 auto;
@@ -2042,7 +2045,8 @@ html:has(.task-instructions-layer:modal),
     .task-methodology-head { position: static; }
     .task-editor--detail .task-workspace-grid.has-open-sidebar .task-drawer-shell {
         min-width: 0;
-        padding-block: .65rem calc(6rem + env(safe-area-inset-bottom));
+        /* Top padding is zero: the tabs toolbar must not shift when the side panel opens or collapses. */
+        padding-block: 0 calc(6rem + env(safe-area-inset-bottom));
     }
     .task-methodology-panel {
         grid-column: 2;

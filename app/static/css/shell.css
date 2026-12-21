@@ -53,7 +53,8 @@
 .shell-page-heading {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
+	/* Top-aligned: the right-side action groups line up with the title's top edge. */
+	align-items: flex-start;
 	gap: 12px;
 	margin-bottom: 1rem;
 }
@@ -861,7 +862,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-nav-group {
 }
 
 body:is([data-shell-section="tasks"], [data-shell-section="sources"], [data-shell-section="scenarios"], [data-shell-section="analytics"]) .shell-page-title h1 {
-    font-size: clamp(1.75rem, 2.5vw, 2.25rem);
+    font-size: 1.25rem;
     font-weight: 650;
     line-height: 1.15;
     letter-spacing: -0.025em;

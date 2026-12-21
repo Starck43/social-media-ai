@@ -143,7 +143,7 @@ async def _park_history(old, mirror, *, seal=False, archive=True):
             await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
             await db.execute(text("DROP SCHEMA t101_hold"))
             if archive:
-            await db.execute(update(LegacyTaskId).where(LegacyTaskId.id == alias.id).values(details=original))
+                await db.execute(update(LegacyTaskId).where(LegacyTaskId.id == alias.id).values(details=original))
             if seal:
                 await db.execute(text("ALTER TABLE t12_drill.jobs DROP CONSTRAINT t101_jobs_without_schedules"))
             assert await check_guards(db)

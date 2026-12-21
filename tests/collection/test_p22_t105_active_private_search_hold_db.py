@@ -1,6 +1,8 @@
 """Read-only T105 admission baseline for a genuinely migrated throwaway PostgreSQL."""
 
+import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -51,14 +53,32 @@ async def _isolated_numbered_target():
     if not (root := os.environ.get("T105_APPLICATION_DRILL_ROOT")):
         pytest.skip("dedicated T105 application drill not requested")
     path = Path(root).resolve(strict=True)
-    assert path.name.startswith("t105-app-")
+    assert path.parent == Path("/tmp").resolve() and path.name.startswith("t105-app-")
+
+    # The disposable cluster owner checks data_directory on this exact socket
+    # before writing the manifest. The ordinary pytest role cannot read it.
+    manifest = path / "cluster-preflight.json"
+    assert manifest.is_file() and not manifest.is_symlink()
+    witness = json.loads(manifest.read_text(encoding="utf-8"))
+    assert set(witness) == {"data_directory", "cluster_name", "port", "started_at"}
+    assert witness["data_directory"] == str(path / "data")
+    assert re.fullmatch(r"t105_app_[0-9a-f]{32}", witness["cluster_name"])
+
     url = make_url(settings.POSTGRES_URL)
     assert url.host is None and url.password is None and url.query.get("host") == str(path / "socket")
-    assert url.database == "t105_application_fixture"
+    assert url.database == "t105_application_fixture" and url.query.get("port") == witness["port"]
     assert require_isolated_schema() == "t12_drill"
     async with async_session_maker() as db:
         await _check_target(db)
-        assert Path(await db.scalar(text("SHOW data_directory"))).resolve() == path / "data"
+        actual = (
+            await db.execute(
+                text(
+                    "SELECT current_database(), current_setting('cluster_name'), current_setting('port'), "
+                    "extract(epoch from pg_postmaster_start_time())::text"
+                )
+            )
+        ).one()
+        assert tuple(actual) == (url.database, witness["cluster_name"], witness["port"], witness["started_at"])
         assert (await db.scalars(text("SELECT version_num FROM t12_drill.alembic_version"))).all() == ["0188"]
 
 

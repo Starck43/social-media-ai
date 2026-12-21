@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import asynccontextmanager
 
 from app.jobs.claim_outcomes import JobClaim
 from app.jobs.queue_diagnostics import _job_has_attention, _job_requires_review
@@ -115,17 +116,76 @@ def permitted(operation: str) -> bool:
     )
 
 
-async def available_operations(session, job) -> tuple[str, ...]:
-    """Reused before showing an action and inside the locked manager transaction."""
-    from sqlalchemy import or_, select, text
+@asynccontextmanager
+async def verified_launch_contraction(session):
+    """Witness empty launch references only inside this disposable DROP savepoint."""
+    from sqlalchemy import text
 
     from app.core.config import settings
+    from app.tasks.maintenance import check_guards
+
+    point = session.get_nested_transaction()
+    if (
+        settings.DB_SCHEMA != "t12_drill"
+        or point is None
+        or verified_launch_contraction in session.info
+        or not await session.scalar(
+            text("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''")
+        )
+    ):
+        raise RuntimeError("private launch savepoint required")
+    await session.execute(text("LOCK TABLE t12_drill.agent_tasks IN ACCESS EXCLUSIVE MODE"))
+    if not await check_guards(session) or await session.scalar(
+        text("SELECT EXISTS (SELECT FROM t12_drill.agent_tasks)")
+    ):
+        raise RuntimeError("expected empty schedule store")
+    oid = await session.scalar(text("SELECT 't12_drill.agent_tasks'::regclass::oid"))
+    session.info[verified_launch_contraction] = (point, oid)
+    try:
+        yield
+    finally:
+        session.info.pop(verified_launch_contraction, None)
+
+
+async def _launches_excluded(session) -> bool:
+    """The jobs FK check alone says nothing about the reverse launch_job_id."""
+    from sqlalchemy import text
+
+    witness = session.info.get(verified_launch_contraction)
+    if witness is not None:
+        point, oid = witness
+        if point is session.get_nested_transaction() and point.is_active:
+            # A renamed table has the same OID. The proof applies only to DROP.
+            return not await session.scalar(text("SELECT EXISTS (SELECT FROM pg_class WHERE oid = :oid)"), {"oid": oid})
+    if not await session.scalar(text("SELECT to_regclass('t101_hold.agent_tasks') IS NOT NULL")):
+        return False
+    # Keep the validated constraint and its original FK target through commit.
+    await session.execute(text("LOCK TABLE t101_hold.agent_tasks IN ACCESS SHARE MODE"))
+    return await session.scalar(text("""
+        SELECT EXISTS (
+            SELECT FROM pg_constraint
+            WHERE conrelid = 't101_hold.agent_tasks'::regclass AND conname = 't101_no_launch'
+              AND contype = 'c' AND convalidated AND pg_get_expr(conbin, conrelid) = '(launch_job_id IS NULL)'
+        ) AND EXISTS (
+            SELECT FROM pg_constraint
+            WHERE conrelid = 't12_drill.jobs'::regclass AND conname = 'fk_jobs_agent_task'
+              AND contype = 'f' AND convalidated AND confrelid = 't101_hold.agent_tasks'::regclass
+        )
+    """))
+
+
+async def available_operations(session, job) -> tuple[str, ...]:
+    """Reused before showing an action and inside the locked manager transaction."""
+    from sqlalchemy import or_, select
+
     from app.core.tenant_context import current_tenant_id
     from app.models.audit.action_audit_event import ActionAuditEvent
-    from app.models.planner.task_run import TaskRun
-    from app.models.scheduling.agent_task import AgentTask
+    from app.models.planner import LegacyTaskId, TaskRun
     from app.models.scheduling.job import Job
     from app.models.scheduling.maintenance import MaintenanceSchedule
+    from app.services.notifications.attention import legacy_schedules_available
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+    from app.tasks.maintenance import has_maintenance_schedules
 
     if job is None or job.tenant_id != current_tenant_id():
         return ()
@@ -138,7 +198,12 @@ async def available_operations(session, job) -> tuple[str, ...]:
 
     protected = [
         related(TaskRun, TaskRun.job_id == job.id),
-        related(AgentTask, AgentTask.launch_job_id == job.id),
+        # A retained number can block a change, never grant execution rights.
+        related(
+            LegacyTaskId,
+            (LegacyTaskId.legacy_namespace == AGENT_NAMESPACE)
+            & (LegacyTaskId.details["retained_result"]["launch_job_id"].as_string() == str(job.id)),
+        ),
         related(
             ActionAuditEvent,
             (ActionAuditEvent.job_id == job.id)
@@ -146,11 +211,13 @@ async def available_operations(session, job) -> tuple[str, ...]:
             & (ActionAuditEvent.actor_kind.in_(("scheduler", "service"))),
         ),
     ]
-    # Same pre-0175 compatibility probe as the maintenance poller.
-    if await session.scalar(
-        text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
-        {"schema": settings.DB_SCHEMA},
-    ):
+    if await legacy_schedules_available(session):
+        from app.models.scheduling.agent_task import AgentTask
+
+        protected.append(related(AgentTask, AgentTask.launch_job_id == job.id))
+    elif not await _launches_excluded(session):
+        return ()
+    if await has_maintenance_schedules(session):
         protected.append(related(MaintenanceSchedule, MaintenanceSchedule.last_job_id == job.id))
     if await session.scalar(select(or_(*protected))):
         return ()

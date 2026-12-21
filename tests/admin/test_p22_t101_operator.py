@@ -11,7 +11,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
-from app.jobs.operator_policy import available_operations, operator_stamp
+from app.jobs.operator_policy import available_operations, operator_stamp, verified_launch_contraction
 from app.models import AgentTask, Job, MaintenanceSchedule, User
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.planner import LegacyTaskId
@@ -104,6 +104,10 @@ async def test_live_and_retained_launch_evidence_blocks_even_previously_signed_c
                 )
             )
             db.add_all([_receipt(tenant, history), _receipt(tenant, running)])
+        async with async_session_maker() as db, db.begin_nested():
+            with pytest.raises(RuntimeError, match="expected empty schedule store"):
+                async with verified_launch_contraction(db):
+                    pytest.fail("an issued launch was not empty")
         for job in (live, history):
             for action in ("replay", "delete"):
                 assert (await client.get(f"/admin/job/operate/{action}?pks={job.id}")).status_code == 409
@@ -173,7 +177,8 @@ async def test_parked_controls_keep_workspace_cursor_audit_and_usage_checks():
                 await db.scalar(select(ActionAuditEvent.job_id).filter_by(tenant_id=tenant, job_id=audited.id))
                 == audited.id
             )
-        assert all([await reload_job(job) for job in (local, remote, retained, cursor, audited, metered)])
+        for job in (local, remote, retained, cursor, audited, metered):
+            assert await reload_job(job) is not None
 
 
 async def test_jobs_seal_alone_or_invalid_launch_check_never_opens_operations():
@@ -183,6 +188,7 @@ async def test_jobs_seal_alone_or_invalid_launch_check_never_opens_operations():
         async with without_schedules(seal=True):
             assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 409
             with tenant_scope(tenant), permission_scope(await _operator(user), is_owner=True):
+                assert await reload_job(job) is not None
                 for condition in ("CHECK (true)", "CHECK (launch_job_id IS NULL) NOT VALID"):
                     async with async_session_maker() as db:
                         await db.execute(
@@ -231,5 +237,17 @@ async def test_physical_drop_without_prior_launch_proof_refuses_operations():
                 await contract_schedules(db)
                 assert await available_operations(db, manual) == ()
                 await point.rollback()
+                assert await available_operations(db, manual) == ("replay", "delete")
+                assert await available_operations(db, issued) == ()
+                point = await db.begin_nested()
+                async with verified_launch_contraction(db):
+                    await contract_schedules(db)
+                    assert await available_operations(db, manual) == ("replay", "delete")
+                    assert await available_operations(db, issued) == ()
+                    await point.rollback()
+                    again = await db.begin_nested()
+                    await contract_schedules(db)
+                    assert await available_operations(db, manual) == ()
+                    await again.rollback()
                 assert await available_operations(db, manual) == ("replay", "delete")
                 assert await available_operations(db, issued) == ()

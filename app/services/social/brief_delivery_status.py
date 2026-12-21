@@ -8,8 +8,9 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, MorningBriefSettings, NotificationReceipt
+from app.models import MorningBriefSettings, NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
+from app.services.notifications.attention import legacy_schedules_available
 from app.services.social.brief_history import delivered_window
 from app.services.social.brief_schedule import configure, schedule_for_task
 from app.services.social.morning_brief import require_actor
@@ -88,9 +89,15 @@ async def inbox_status(tenant_id, user_id):
 
     async with async_session_maker() as session:
         native = await session.scalar(select(MorningBriefSettings).filter_by(tenant_id=tenant_id, user_id=user_id))
-        legacy = await session.scalar(
-            select(AgentTask).filter_by(tenant_id=tenant_id, name=f"Morning social brief [{user_id}]")
-        )
+        # Check conflicting live schedules even with native settings. Issued
+        # inbox windows are verified independently of current scheduling.
+        legacy = None
+        if await legacy_schedules_available(session):
+            from app.models import AgentTask
+
+            legacy = await session.scalar(
+                select(AgentTask).filter_by(tenant_id=tenant_id, name=f"Morning social brief [{user_id}]")
+            )
     state, next_at, saved_at = _timing(tenant_id, user_id, native, legacy)
     last_at = None
     receipts = await NotificationReceipt.objects.list_for_user(

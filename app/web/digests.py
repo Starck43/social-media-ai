@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import AgentTask, DigestSubscription, DigestSubscriptionBatch, Job, Tenant, TenantChannel
+from app.models import DigestSubscription, DigestSubscriptionBatch, Job, Tenant, TenantChannel
 from app.models.notifications.digest_run import DigestRun
 from app.models.planner import Task, TaskRun
 from app.services.digest import delivery_status, subscriptions
@@ -340,6 +340,30 @@ async def _visible_analysis_ids(session, task_id, identity):
     return ids
 
 
+async def _schedule_timings(session, tenant_id, rows):
+    """An absent alias cannot prove a due time. Batch history has its own receipts."""
+    from app.services.notifications.attention import legacy_schedules_available
+
+    ids = [row.schedule_id for row in rows if row.is_active]
+    if not ids or not await legacy_schedules_available(session):
+        return {}
+
+    from app.models import AgentTask
+
+    aliases = await session.execute(
+        select(
+            AgentTask.id,
+            AgentTask.tenant_id,
+            AgentTask.job_type,
+            AgentTask.name,
+            AgentTask.cron_expr,
+            AgentTask.is_active,
+            AgentTask.next_run_at,
+        ).where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(ids))
+    )
+    return {row.id: row for row in aliases}
+
+
 async def _center_data(session, identity):
     tasks = list(
         await session.scalars(
@@ -356,14 +380,7 @@ async def _center_data(session, identity):
             .order_by(DigestSubscription.id.desc())
         )
     )
-    schedules = {
-        row.id: row
-        for row in await session.scalars(
-            select(AgentTask).where(
-                AgentTask.tenant_id == identity[0], AgentTask.id.in_([row.schedule_id for row in subscriptions_rows])
-            )
-        )
-    }
+    schedules = await _schedule_timings(session, identity[0], subscriptions_rows)
     channels = list(
         await session.scalars(
             select(TenantChannel).where(

@@ -13,7 +13,12 @@ from scripts.transfer_system_schedule import inspect_schedule
 
 @asynccontextmanager
 async def without_schedules(
-    *, alias: tuple[int, int] | None = None, seal: bool = False, sources: bool = False, scenarios: bool = False
+    *,
+    alias: tuple[int, int] | None = None,
+    seal: bool = False,
+    sources: bool = False,
+    scenarios: bool = False,
+    launches: bool = False,
 ):
     # Keep FK targets intact for rollback. No CASCADE and no replacing a
     # backup. PostgreSQL moves owned sequences and indexes with each table.
@@ -35,6 +40,12 @@ async def without_schedules(
             state = await inspect_schedule(db, tenant, task)
             if state["owner"] != "maintenance" or not state["eligible"] or state["busy"]:
                 raise RuntimeError("Expected a settled transferred alias")
+        if launches:
+            if not seal:
+                raise ValueError("Launch drill requires sealed jobs")
+            await db.execute(
+                text("ALTER TABLE t12_drill.agent_tasks ADD CONSTRAINT t101_no_launch CHECK (launch_job_id IS NULL)")
+            )
         if scenarios:
             if not seal:
                 raise ValueError("Scenario drill requires sealed jobs")
@@ -76,6 +87,8 @@ async def without_schedules(
             await db.execute(text("SET LOCAL lock_timeout = '2s'"))
             await db.execute(text("ALTER TABLE t101_hold.agent_tasks SET SCHEMA t12_drill"))
             await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
+            if launches:
+                await db.execute(text("ALTER TABLE t12_drill.agent_tasks DROP CONSTRAINT t101_no_launch"))
             if scenarios:
                 await db.execute(text("ALTER TABLE t12_drill.agent_tasks DROP CONSTRAINT t101_no_scenario"))
             if sources:

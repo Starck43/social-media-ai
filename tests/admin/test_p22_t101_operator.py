@@ -1,0 +1,194 @@
+"""Real operator confirmations and queue evidence across private schedule retirement."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import select, text, update
+from sqlalchemy.orm import joinedload
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.core.permissions import permission_scope
+from app.core.tenant_context import tenant_scope
+from app.jobs.claim_outcomes import JobClaim, OutcomeAck
+from app.jobs.operator_policy import available_operations, operator_stamp
+from app.models import AgentTask, Job, MaintenanceSchedule, User
+from app.models.audit.action_audit_event import ActionAuditEvent
+from app.models.planner import LegacyTaskId
+from app.models.tenancy.entitlement_usage import EntitlementUsage
+from app.tasks.maintenance import definition_hash
+from scripts.rehearse_task_fence import _check_target
+from tests.admin.test_p22_t82_job_controls import SECRET, confirmation, console, reload_job, seed
+from tests.shared.maintenance_storage import without_schedules
+
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@pytest.fixture(autouse=True)
+async def private_target():
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("requires private T85 storage rehearsal")
+    async with async_session_maker() as db:
+        await _check_target(db)
+
+
+async def _operator(user):
+    async with async_session_maker() as db:
+        return await db.scalar(select(User).options(joinedload(User.role)).where(User.id == user.id))
+
+
+def _receipt(tenant, job, namespace="agent"):
+    # Even unresolved history is evidence, never authority to launch or delete.
+    return LegacyTaskId(
+        tenant_id=tenant,
+        legacy_namespace=namespace,
+        legacy_id=job.id,
+        resolution="unresolved",
+        details={"source_table": "agent_tasks", "retained_result": {"last_status": "ok", "launch_job_id": job.id}},
+    )
+
+
+async def test_signed_actions_cross_the_switch_without_dispatch_or_stale_claims():
+    async with console() as (client, user, tenant):
+        parent = await seed(user, tenant, "done")
+        disposable = await seed(user, tenant, "pending")
+        active = await seed(user, tenant, "running")
+        path, fields = await confirmation(client, active, "cancel")
+        async with without_schedules(seal=True, launches=True):
+            page = await client.get(f"/admin/job/details/{parent.id}")
+            assert page.status_code == 200 and SECRET not in page.text
+            assert 'data-job-action="replay"' in page.text and 'data-job-action="delete"' in page.text
+            async with async_session_maker() as db, db.begin():
+                await db.execute(
+                    update(Job)
+                    .filter_by(id=active.id)
+                    .values(attempts=2, started_at=active.started_at + timedelta(seconds=1))
+                )
+            assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 409
+            claim = JobClaim.capture(await reload_job(active))
+            assert claim.attempts == 2
+            for job, operation in ((active, "cancel"), (disposable, "delete"), (parent, "replay")):
+                path, fields = await confirmation(client, job, operation)
+                assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 303
+            assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 409
+            with tenant_scope(tenant):
+                late = await Job.objects.mark_done(active.id, {"late": True}, claim=claim)
+                assert late.acknowledgement == OutcomeAck.CLAIM_LOST
+            assert (await client.get(f"/admin/job/operate/delete?pks={parent.id}")).status_code == 409
+
+        assert await reload_job(disposable) is None
+        assert (await reload_job(active)).error == "Cancelled by operator"
+        assert (await reload_job(parent)).payload == parent.payload
+        async with async_session_maker() as db:
+            child = (await db.scalars(select(Job).filter_by(tenant_id=tenant, status="pending"))).one()
+            assert child.payload["retry_of_job_id"] == parent.id and child.initiated_by_user_id == user.id
+            assert child.attempts == 0 and child.agent_task_id is None and child.task_run_id is None
+        assert (await client.get(f"/admin/job/operate/delete?pks={parent.id}")).status_code == 409
+
+
+async def test_live_and_retained_launch_evidence_blocks_even_previously_signed_changes():
+    async with console() as (client, user, tenant):
+        live = await seed(user, tenant, "done")
+        history = await seed(user, tenant, "done")
+        running = await seed(user, tenant, "running")
+        path, fields = await confirmation(client, history, "delete")
+        async with async_session_maker() as db, db.begin():
+            db.add(
+                AgentTask(
+                    tenant_id=tenant,
+                    name="Issued",
+                    job_type="learn",
+                    cron_expr="@once",
+                    is_active=False,
+                    launch_job_id=live.id,
+                )
+            )
+            db.add_all([_receipt(tenant, history), _receipt(tenant, running)])
+        for job in (live, history):
+            for action in ("replay", "delete"):
+                assert (await client.get(f"/admin/job/operate/{action}?pks={job.id}")).status_code == 409
+        assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 409
+        with tenant_scope(tenant), permission_scope(await _operator(user), is_owner=True):
+            assert not await Job.objects.delete_manual_receipt(
+                history.id, expected_operator_state=operator_stamp(history)
+            )
+            with pytest.raises(ValueError):
+                await Job.objects.enqueue_replay(
+                    history.id, initiated_by_user_id=user.id, expected_operator_state=operator_stamp(history)
+                )
+            assert not await Job.objects.cancel_running(
+                JobClaim.capture(running), expected_operator_state=operator_stamp(running)
+            )
+        assert (await reload_job(running)).status == "running"
+        assert (await reload_job(history)).result == history.result
+
+
+async def test_parked_controls_keep_workspace_cursor_audit_and_usage_checks():
+    async with console() as (client, user, tenant), console() as (_, other, foreign):
+        local = await seed(user, tenant, "done")
+        remote = await seed(other, foreign, "done")
+        retained = await seed(user, tenant, "done")
+        cursor = await seed(user, tenant, "done")
+        audited = await seed(user, tenant, "done")
+        metered = await seed(user, tenant, "done")
+        path, fields = await confirmation(client, metered, "delete")
+        with tenant_scope(tenant):
+            async with async_session_maker() as db, db.begin():
+                db.add_all([_receipt(tenant, retained), _receipt(tenant, local, "planner"), _receipt(foreign, local)])
+                db.add(
+                    MaintenanceSchedule(
+                        tenant_id=tenant,
+                        name="hourly-learn",
+                        definition_hash=definition_hash("hourly-learn"),
+                        enabled=False,
+                        next_run_at=datetime.now(timezone.utc),
+                        last_job_id=cursor.id,
+                    )
+                )
+                db.add(
+                    EntitlementUsage(
+                        tenant_id=tenant, job_id=metered.id, capability="synthetic", plan="business", catalog_version=1
+                    )
+                )
+                await ActionAuditEvent.objects.record_success(
+                    session=db,
+                    actor_kind="scheduler",
+                    actor_id="scheduler",
+                    action="scheduling.task_admit",
+                    resource_kind="agent_task",
+                    resource_id=audited.id,
+                    job_id=audited.id,
+                )
+        async with without_schedules(seal=True, launches=True):
+            await confirmation(client, local, "delete")
+            assert (await client.get(f"/admin/job/operate/delete?pks={remote.id}")).status_code == 404
+            for job in (retained, cursor, audited):
+                for operation in ("replay", "delete"):
+                    assert (await client.get(f"/admin/job/operate/{operation}?pks={job.id}")).status_code == 409
+            assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 409
+            await confirmation(client, metered, "replay")
+        async with async_session_maker() as db:
+            assert await db.scalar(select(EntitlementUsage.job_id).filter_by(tenant_id=tenant)) == metered.id
+            assert (
+                await db.scalar(select(ActionAuditEvent.job_id).filter_by(tenant_id=tenant, job_id=audited.id))
+                == audited.id
+            )
+        assert all([await reload_job(job) for job in (local, remote, retained, cursor, audited, metered)])
+
+
+async def test_jobs_seal_alone_or_invalid_launch_check_never_opens_operations():
+    async with console() as (client, user, tenant):
+        job = await seed(user, tenant, "done")
+        path, fields = await confirmation(client, job, "delete")
+        async with without_schedules(seal=True):
+            assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 409
+            with tenant_scope(tenant), permission_scope(await _operator(user), is_owner=True):
+                for condition in ("CHECK (true)", "CHECK (launch_job_id IS NULL) NOT VALID"):
+                    async with async_session_maker() as db:
+                        await db.execute(
+                            text(f"ALTER TABLE t101_hold.agent_tasks ADD CONSTRAINT t101_no_launch {condition}")
+                        )
+                        assert await available_operations(db, job) == ()
+                        await db.rollback()
+        assert (await reload_job(job)).status == "done"
+        await confirmation(client, job, "delete")

@@ -192,3 +192,44 @@ async def test_jobs_seal_alone_or_invalid_launch_check_never_opens_operations():
                         await db.rollback()
         assert (await reload_job(job)).status == "done"
         await confirmation(client, job, "delete")
+
+
+async def test_physical_drop_without_prior_launch_proof_refuses_operations():
+    from app.models.planner import TaskPlanRevision, TaskRun
+    from app.services.planner.canonical_tasks import CreateTask, task_service
+    from tests.shared.maintenance_storage import contract_schedules
+
+    async with console() as (_, user, tenant):
+        manual = await seed(user, tenant, "done")
+        issued = await seed(user, tenant, "done")
+        with tenant_scope(tenant), permission_scope(await _operator(user), is_owner=True):
+            task = await task_service.create(CreateTask(title="Issued run"))
+            async with async_session_maker() as db:
+                # A canonical run retains the initial job number independently of the job FK.
+                db.add(
+                    TaskPlanRevision(tenant_id=tenant, task_id=task.id, revision=1, definition_encrypted="synthetic")
+                )
+                await db.flush()
+                db.add(
+                    TaskRun(
+                        tenant_id=tenant,
+                        task_id=task.id,
+                        revision=1,
+                        manual_actor_id=user.id,
+                        request_key="issued",
+                        fingerprint="a" * 64,
+                        status="done",
+                        effective_at=issued.run_at,
+                        admitted_inputs_encrypted="synthetic",
+                        job_id=issued.id,
+                    )
+                )
+                await db.flush()
+                assert await available_operations(db, manual) == ("replay", "delete")
+                assert await available_operations(db, issued) == ()
+                point = await db.begin_nested()
+                await contract_schedules(db)
+                assert await available_operations(db, manual) == ()
+                await point.rollback()
+                assert await available_operations(db, manual) == ("replay", "delete")
+                assert await available_operations(db, issued) == ()

@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 import pytest
 from bs4 import BeautifulSoup
@@ -13,12 +13,16 @@ from playwright.sync_api import sync_playwright
 
 from app.services.ai.analysis_render import render_analysis
 from app.services.workspace import analytics_actions as actions
-from app.web.analytics import _safe_analysis_list_return
+from app.web.analytics import _safe_analysis_results_return
 from app.web.deps import templates
 
 __source_only__ = True
 STATIC = Path(__file__).resolve().parents[2] / "app/static"
 BACK = "/web/analytics?group_by=days&days=30"
+GROUP_QUERY = urlencode(
+    {"axis": "themes", "value": "План & ремонт / смета", "days": "30", "group_by_period": "week", "return_to": BACK}
+)
+GROUP_BACK = f"/web/analytics/group?{GROUP_QUERY}"
 
 
 @pytest.mark.parametrize(
@@ -27,6 +31,8 @@ BACK = "/web/analytics?group_by=days&days=30"
         ("exact", (True, True)),
         ("closed", (False, True)),
         ("busy", (True, False)),
+        ("older_revoked_sibling", (True, False)),
+        ("older_readable_sibling", (True, True)),
         ("no_delete", (True, False)),
         ("detached", None),
         ("wrong_artifact", None),
@@ -42,7 +48,9 @@ async def test_producing_task_gate(monkeypatch, case, expected):
     source = 8
     a = NS(tenant_id=4, id=16, source_id=source, producer_job_id=None if case == "detached" else 7)
     run = NS(
+        id=7,
         task_id=21,
+        status="running" if case == "busy" else "done",
         admitted_inputs_encrypted="fixture",
         result={
             "artifacts": {
@@ -61,7 +69,13 @@ async def test_producing_task_gate(monkeypatch, case, expected):
     async def transaction():
         yield
 
-    session = NS(begin=transaction, scalar=AsyncMock(side_effect=[run, 80 if case == "busy" else None]))
+    older = NS(
+        id=6,
+        status="done",
+        result={"artifacts": {"analysis": [{"kind": "analysis", "id": 12, "source_ids": [9]}]}},
+    )
+    runs = [older, run] if case.startswith("older_") else [run]
+    session = NS(begin=transaction, scalar=AsyncMock(return_value=run), scalars=AsyncMock(return_value=runs))
 
     @asynccontextmanager
     async def session_maker():
@@ -79,14 +93,18 @@ async def test_producing_task_gate(monkeypatch, case, expected):
     monkeypatch.setattr(
         actions, "_permits", lambda _i, _r, right: case != "no_delete" or right != actions.ActionType.DELETE
     )
-    monkeypatch.setattr(
-        actions, "_run_allowed_sources", AsyncMock(return_value=set() if case == "source_revoked" else {source})
-    )
+
+    async def visible_sources(_session, receipt, _identity, _cache):
+        if receipt is older:
+            return set() if case == "older_revoked_sibling" else {9}
+        return set() if case == "source_revoked" else {source}
+
+    monkeypatch.setattr(actions, "_run_allowed_sources", AsyncMock(side_effect=visible_sources))
     result = await actions.producing_task_actions(a)
     assert result == (None if expected is None else {"task_id": 21, "edit": expected[0], "delete": expected[1]})
 
 
-def detail(task_actions):
+def detail(task_actions, back=BACK):
     display = render_analysis(
         {"analysis_title": "Дизайн интерьеров и карьерные возможности " * 4, "analysis_summary": "Пример анализа."}
     )
@@ -101,8 +119,8 @@ def detail(task_actions):
         display=display,
         analysis=NS(id=16, analysis_date=None, source=NS(name="Источник")),
         platform_name="VK",
-        back_url=BACK,
-        analytics_list_return=BACK,
+        back_url=back,
+        analytics_results_return=back,
         back_label="К списку анализов",
         handoff_available=True,
         perms=NS(can=lambda *args: True, can_open_chat=False, can_manage_workspace=lambda _id: False),
@@ -111,18 +129,29 @@ def detail(task_actions):
     )
 
 
+@pytest.mark.parametrize("value", [BACK, "/analytics/?days=7", GROUP_BACK, f"/analytics/group?{GROUP_QUERY}"])
+def test_return_keeps_exact_encoded_filtered_list_or_group(value):
+    assert _safe_analysis_results_return(value) == value
+
+
 @pytest.mark.parametrize(
     "value",
     [
-        BACK,
         "//example.invalid/web/analytics",
+        "///web/analytics/group?axis=days",
+        "/analytics/16",
         "/analytics/16/delete",
+        "/web/analytics/chains",
+        "/analytics/group/delete",
+        "/web/analytics/group/%2e%2e/%2e%2e/a",
+        "/web/analytics/%67roup",
+        "/web/analytics/group#fragment",
         "/web/tasks/21",
         "https://example.invalid/web/analytics",
     ],
 )
-def test_return_only_to_filtered_analytics_list(value):
-    assert _safe_analysis_list_return(value) == (BACK if value == BACK else None)
+def test_return_refuses_detail_destructive_foreign_or_external(value):
+    assert _safe_analysis_results_return(value) is None
 
 
 def test_detached_keeps_creation_without_destructive_fallback():
@@ -136,7 +165,8 @@ def test_detached_keeps_creation_without_destructive_fallback():
 @pytest.mark.parametrize("width", [390, 1440])
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_detail_layout_edit_and_single_confirm(width, theme):
-    html = detail({"task_id": 21, "edit": True, "delete": True})
+    back = GROUP_BACK if width == 390 else BACK
+    html = detail({"task_id": 21, "edit": True, "delete": True}, back=back)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
         try:
@@ -167,7 +197,7 @@ def test_detail_layout_edit_and_single_confirm(width, theme):
             assert (
                 nav.get_by_role("link", name="Редактировать задачу №21").get_attribute("href") == "/web/tasks/21?edit=1"
             )
-            assert nav.get_by_role("link", name="К списку анализов", exact=False).get_attribute("href") == BACK
+            assert nav.get_by_role("link", name="К списку анализов", exact=False).get_attribute("href") == back
             button = nav.get_by_role("button", name="Удалить анализ из задачи")
             assert nav.evaluate("e => e.scrollWidth <= e.clientWidth")
             assert heading.evaluate("e => e.scrollWidth <= e.clientWidth")
@@ -187,7 +217,7 @@ def test_detail_layout_edit_and_single_confirm(width, theme):
                         "kind": ["analysis"],
                         "item_id": ["16"],
                         "confirm": ["yes"],
-                        "return_to": [BACK],
+                        "return_to": [back],
                     },
                 )
             ]

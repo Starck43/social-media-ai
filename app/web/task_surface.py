@@ -2730,9 +2730,9 @@ async def task_results_delete(request: Request, task_id: int = Path(gt=0)):
         return JSONResponse(counts)
     add_flash(request, "success", "Результаты задачи удалены. Общие материалы сохранены для других задач.")
     if item_id is not None and form.get("kind") == "analysis" and form.get("return_to"):
-        from app.web.analytics import _safe_analysis_list_return
+        from app.web.analytics import _safe_analysis_results_return
 
-        back = _safe_analysis_list_return(str(form["return_to"]))
+        back = _safe_analysis_results_return(str(form["return_to"]))
         if back:
             return RedirectResponse(back, status_code=303)
     return RedirectResponse(f"/web/tasks/{task_id}/results", status_code=303)

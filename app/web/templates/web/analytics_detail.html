@@ -40,7 +40,7 @@
         <input type="hidden" name="kind" value="analysis">
         <input type="hidden" name="item_id" value="{{ analysis.id }}">
         <input type="hidden" name="confirm" value="yes">
-        {% if analytics_list_return %}<input type="hidden" name="return_to" value="{{ analytics_list_return }}">{% endif %}
+        {% if analytics_results_return %}<input type="hidden" name="return_to" value="{{ analytics_results_return }}">{% endif %}
         <button type="button" onclick="if (window.uiConfirm) this.form.requestSubmit()" class="ui-button ui-button-danger-quiet">Удалить анализ из задачи</button>
     </form>
     {% endif %}

@@ -32,6 +32,15 @@ def result_references(result: dict | None):
                     yield ref
 
 
+def authorized_result_sources(ref: dict, allowed: set[int]) -> set[int] | None:
+    """Match the mutation's fail-closed source requirement for a saved result reference."""
+    raw = ref.get("source_ids")
+    if not isinstance(raw, list) or not raw or any(type(source_id) is not int for source_id in raw):
+        return None
+    sources = set(raw)
+    return sources if sources.issubset(allowed) else None
+
+
 async def _collect_shared_consumers(
     session,
     tenant_id: int,
@@ -256,13 +265,8 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
             for ref in result_references(run.result):
                 if ref.get("kind") not in kinds:
                     continue
-                sources = ref.get("source_ids")
-                if (
-                    not isinstance(sources, list)
-                    or not sources
-                    or any(type(sid) is not int for sid in sources)
-                    or not set(sources).issubset(allowed)
-                ):
+                sources = authorized_result_sources(ref, allowed)
+                if sources is None:
                     raise PermissionError("result_source_denied")
                 if item_id is None or ref["id"] == item_id:
                     targets_by_kind[ref["kind"]].add(ref["id"])

@@ -40,7 +40,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
-- [P22-T138](docs/tasks/p22-t138.md) Today dashboard layout proposal on a separate branch — **IN_PROGRESS** · Antigravity · `antigravity conversation 986b2574-dfd7-47e1-aa50-448c10301a58` · `P2` · `C2`
 
 
 

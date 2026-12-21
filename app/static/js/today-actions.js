@@ -42,11 +42,14 @@
   }
 
   // Reuse the versioned canonical completion endpoint. Opening, Escape or Cancel
-  // never submits. Only a confirmed success refreshes the current dashboard.
+  // never submits or flips the checkbox. Only a confirmed success refreshes Today.
   document.addEventListener('click', (event) => {
     const trigger = event.target.closest('[data-today-complete]');
     const dialog = document.getElementById('today-complete-dialog');
     if (!trigger || !dialog || dialog.open || !/^\d+$/.test(trigger.dataset.todayComplete)) return;
+    if (trigger.matches('input[type="checkbox"]')) {
+      event.preventDefault();
+    }
     const form = dialog.querySelector('[data-today-complete-form]');
     const version = trigger.dataset.taskVersion;
     if (!form || !/^[1-9]\d*$/.test(version)) return;
@@ -81,6 +84,12 @@
   });
 
   document.addEventListener('click', (event) => {
+    const connectWarn = event.target.closest('a.today-brief-warn[data-dialog-open]');
+    if (connectWarn) {
+      event.preventDefault();
+      return;
+    }
+
     const warnLink = event.target.closest('[data-today-brief-warning]');
     if (warnLink) {
       const target = document.getElementById('today-attention');
@@ -242,4 +251,45 @@
     }
     button.disabled = false;
   });
+
+  // Docked right sidebar for Replies & Decisions (mirrors /web/tasks/{id} docked panel).
+  const grid = document.querySelector('[data-today-workspace-grid]');
+  const sidebar = grid?.querySelector('[data-today-sidebar]');
+  const headerToggle = document.querySelector('[data-today-sidebar-toggle]');
+  const closeBtn = sidebar?.querySelector('[data-today-sidebar-close]');
+  if (grid && sidebar && sidebar.dataset.hasContent === '1') {
+    const wsId = grid.dataset.workspaceId || '0';
+    const storageKey = 'today_inbox_sidebar_' + wsId;
+    const wide = window.matchMedia('(min-width: 64rem)');
+    let desktopOpen = true;
+    try {
+      desktopOpen = localStorage.getItem(storageKey) !== 'closed';
+    } catch (_) { /* optional display preference */ }
+
+    function applySidebar(open, userAction = false) {
+      const visible = wide.matches ? open : true;
+      grid.classList.toggle('has-open-sidebar', wide.matches && open);
+      sidebar.hidden = !visible;
+      if (headerToggle) {
+        headerToggle.setAttribute('aria-expanded', String(wide.matches && open));
+        headerToggle.setAttribute('aria-label', open ? 'Свернуть боковую панель' : 'Открыть боковую панель');
+      }
+      if (userAction && wide.matches) {
+        desktopOpen = open;
+        try { localStorage.setItem(storageKey, open ? 'open' : 'closed'); } catch (_) { /* optional */ }
+        if (!open && headerToggle) headerToggle.focus();
+      }
+    }
+
+    applySidebar(desktopOpen, false);
+    headerToggle?.addEventListener('click', () => applySidebar(!desktopOpen, true));
+    closeBtn?.addEventListener('click', () => applySidebar(false, true));
+    wide.addEventListener('change', () => applySidebar(desktopOpen, false));
+
+    document.addEventListener('click', (event) => {
+      const jump = event.target.closest('[data-today-sidebar-jump]');
+      if (!jump || !wide.matches || desktopOpen) return;
+      applySidebar(true, true);
+    });
+  }
 })();

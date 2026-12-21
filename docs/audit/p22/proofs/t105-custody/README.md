@@ -28,8 +28,15 @@ even that same operator session cannot follow a successful call with a direct
 write in the open transaction.
 
 D0 is positively unused, not inferred from missing logs. Model-only witness
-rows are fixture assertions, not observations from a scheduler. Reverse at D0
-with fresh affirmative evidence; reverse at D1 only after exact D0 settlement.
+rows are fixture assertions, not observations from a scheduler. Each reverse
+decision pins the persisted forward receipt for the current tenant/source/fence;
+its stored position, not the caller's current cursor, fixes D0. Reverse at D0
+with fresh affirmative evidence for that slot; reverse at D1 only after exact
+D0 settlement whose next position equals the persisted D1. A proof of a later
+unused position is not a proof about D0. Coexisting conflicting evidence is
+HOLD; only an explicit reviewed reconciliation for the same D0 links a prior
+UNKNOWN to the selected SETTLED witness. Reconciliation is a fixture, not an
+issuer supplied by this model.
 The retained witness binds source and fence to the occurrence, next cursor and
 stable claim/Run/Job/item references. User-facing display detail may compact;
 the witness contains no credentials or content. There is no release based on
@@ -56,7 +63,7 @@ the gate and untouched state, not cleanup or real recipient access.
 On the initial Dot Cloud attempt, 17.12 started then failed to create the
 private Unix socket with `Operation not permitted`; it shut down and the
 cluster was removed. Full socket runner remains **NOT RUN** on that host. The narrower native
-single-user PostgreSQL control below recorded **38/38 PASS**, exit 0, with
+single-user PostgreSQL control below recorded **48/48 PASS**, exit 0, with
 fresh backend processes across commits/reopen and two socket-only contention
 assertions NOT RUN. It simulates SQL session identity, not login or overlapping
 sessions. The cluster was removed. Do not fall back to TCP.
@@ -67,7 +74,7 @@ Lock and actual login evidence still required independently on the final candida
 
 ## Check against real dev before integration
 
-At dev `94e797bd271c8ba7ac3a8ca06ef96f313d108092` (numbered head 0188):
+At dev `65c4eccf5bccf7d1ce6c02dc29fdff7b4b25b901` (numbered head 0188):
 
 - [0176 lifetime guard](../../../../../migrations/versions/0176_p22t96_private_lanes.py)
   and the [model check and reader predicate](../../../../../app/models/collection/source.py)
@@ -92,6 +99,6 @@ At dev `94e797bd271c8ba7ac3a8ca06ef96f313d108092` (numbered head 0188):
   clears terminal run inputs/checkpoints/result and eligible Job result/error
   without erasing all identities; the fixture clears mock display detail only.
   Require independently settled compact evidence across the real cadence.
-  T101 AC (local reader keys/visibility), remaining legacy Job FKs and T85
-  switching are independent. Neither this model nor historical #690/#715/#733
+  Integrated local T101 AC scopes source readers and results; it does not supply
+  the custody handoff. Later T101 Job FK/retention and T85 switching remain independent. Neither this model nor historical #690/#715/#733
   is evidence for eliminating them or activating a real lane.

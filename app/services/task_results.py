@@ -371,6 +371,17 @@ async def _history_subject(task_id: int):
         return await db.scalar(query)
 
 
+def _schedule_source_scope(task_id: int):
+    """Inactive shared sources keep their history. A private lane needs its exact schedule owner."""
+    from sqlalchemy import or_
+
+    from app.models import Source
+
+    return (Source.tenant_id == current_tenant_id()) & or_(
+        Source.lane_private.is_(False) & Source.owner_task_id.is_(None), Source.owner_task_id == task_id
+    )
+
+
 async def _task_definition(task: Any) -> dict[str, Any]:
     """Return an allowlisted task view and its canonical saved plan only."""
     from app.services.task_plans import TaskPlanError, read_saved_task_plan, task_plan_block
@@ -415,7 +426,9 @@ async def _task_definition(task: Any) -> dict[str, Any]:
             return result
         from app.models import Source
 
-        visible_sources = await Source.objects.filter(id__in=linked_ids, is_active=True)
+        visible_sources = await Source.objects.filter(
+            _schedule_source_scope(task.id), id__in=linked_ids, is_active=True
+        )
         if {source.id for source in visible_sources} != set(linked_ids):
             result["plan_status"] = "source_unavailable"
             return result
@@ -452,6 +465,25 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
     return await _result_for_schedule(task, job_id=job_id, limit=limit)
 
 
+async def _scope_schedule_progress(progress: dict, task_id: int) -> None:
+    """Filter the decoded snapshot, including record segments outside the current item window."""
+    from app.models import Source
+
+    metrics = progress["records"].values()
+    ids = {item["source_id"] for item in progress["items"] if 0 < item.get("source_id", 0) <= 2_147_483_647}
+    ids.update(segment["source_id"] for group in metrics for segment in group["segments"] if segment["source_id"])
+    allowed = set()
+    if ids:
+        visible = await Source.objects.filter(_schedule_source_scope(task_id), id__in=ids).values(Source.id).rows()
+        allowed = {source_id for (source_id,) in visible}
+    progress["items"] = [item for item in progress["items"] if item.get("source_id") in allowed]
+    if not any(item["state"] == "running" and item["name"] == progress["current"] for item in progress["items"]):
+        progress["current"] = None
+    for group in metrics:
+        # Zero is the aggregate for the tail beyond the segment limit.
+        group["segments"] = [s for s in group["segments"] if s["source_id"] == 0 or s["source_id"] in allowed]
+
+
 async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 5):
     """Project only the exact legacy job or an issued pruned receipt."""
     from app.models import AIAnalytics, Job
@@ -483,9 +515,8 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
     raw = job.result if isinstance(job.result, dict) else {}
     result["counts"] = outcome_counts(raw)
     actor = get_current_user()
-    can_view_research = has_permission(actor, "source", ActionType.VIEW) and has_permission(
-        actor, "aianalytics", ActionType.VIEW
-    )
+    can_view_sources = has_permission(actor, "source", ActionType.VIEW)
+    can_view_research = can_view_sources and has_permission(actor, "aianalytics", ActionType.VIEW)
     if can_view_research:
         result["pipeline"] = await task_pipeline_outcome(
             raw,
@@ -495,35 +526,46 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
 
     progress = read_snapshot(raw, getattr(job, "attempts", None))
     if progress is not None:
-        if has_permission(get_current_user(), "source", ActionType.VIEW):
+        if can_view_sources:
+            await _scope_schedule_progress(progress, task.id)
             result["progress"] = progress
         else:
             # Keep useful aggregate status while hiding source identities.
             result["progress"] = {key: progress[key] for key in ("phase", "total", "completed", "updated_at")}
     if not can_view_research:
         return result
-    ids: list[int] = []
-    sources: set[int] = set()
+    from sqlalchemy import or_, tuple_
+
+    # Pair IDs before pagination. Separate IN lists would authorize a
+    # different source's analysis whenever both sources occur in the job.
+    pairs: set[tuple[int, int]] = set()
     per_source = raw.get("per_source")
     for row in per_source[:100] if isinstance(per_source, list) else ():
-        if not isinstance(row, dict) or type(row.get("source_id")) is not int:
+        source_id = row.get("source_id") if isinstance(row, dict) else None
+        if type(source_id) is not int or not 0 < source_id <= 2_147_483_647:
             continue
-        sources.add(row["source_id"])
         candidates = row.get("analytics_ids")
         for value in candidates[:100] if isinstance(candidates, list) else ():
-            if type(value) is int and value > 0 and value not in ids:
-                ids.append(value)
-            if len(ids) >= 100:
+            if type(value) is int and 0 < value <= 2_147_483_647:
+                pairs.add((value, source_id))
+            if len(pairs) >= 100:
                 break
-        if len(ids) >= 100:
+        if len(pairs) >= 100:
             break
-    if not ids:
+    if not pairs:
         return result
     rows = await (
-        AIAnalytics.objects.filter(id__in=ids, source_id__in=list(sources)).order_by(AIAnalytics.id.desc()).limit(limit)
+        AIAnalytics.objects.filter(
+            tuple_(AIAnalytics.id, AIAnalytics.source_id).in_(pairs),
+            AIAnalytics.source.has(_schedule_source_scope(task.id)),
+            or_(AIAnalytics.producer_job_id.is_(None), AIAnalytics.producer_job_id == job.id),
+        )
+        .order_by(AIAnalytics.id.desc())
+        .limit(limit)
     )
     from app.services.ai.analysis_render import render_analysis
 
+    tenant = current_tenant_id()
     for row in rows:
         summary = row.summary_data if isinstance(row.summary_data, dict) else {}
         rendered = render_analysis(summary)
@@ -535,9 +577,20 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
             "summary": text[:2_000] if isinstance(text, str) else None,
             "url": f"/analytics/{row.id}",
         }
-        if rendered.get("original_links"):
-            entry["original_links"] = rendered["original_links"][:20]
-        if rendered.get("post_evidence"):
+        posts = rendered["post_evidence"]
+        evidence = [
+            item
+            for item in posts
+            if item.get("source_id", row.source_id) == row.source_id and item.get("tenant_id", tenant) == tenant
+        ]
+        links = rendered["original_links"]
+        if len(evidence) != len(posts):
+            # The renderer folds post URLs into original_links. On mixed
+            # provenance, keep only links proved by a matching post.
+            links = list(dict.fromkeys(item["permalink"] for item in evidence if item.get("permalink")))
+        if links:
+            entry["original_links"] = links[:20]
+        if evidence:
             entry["post_evidence"] = [
                 {
                     "external_id": item.get("external_id"),
@@ -558,13 +611,9 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
                     **({"published_at": item["published_at"]} if item.get("published_at") else {}),
                     **({"author_name": item["author_name"]} if item.get("author_name") else {}),
                     **({"metrics": item["metrics"]} if item.get("metrics") else {}),
-                    **(
-                        {"source_id": item["source_id"]}
-                        if type(item.get("source_id")) is int
-                        else ({"source_id": row.source_id} if type(getattr(row, "source_id", None)) is int else {})
-                    ),
+                    "source_id": row.source_id,
                 }
-                for item in rendered["post_evidence"][:20]
+                for item in evidence[:20]
             ]
         result["analyses"].append(entry)
     return result

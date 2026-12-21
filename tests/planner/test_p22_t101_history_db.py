@@ -465,3 +465,150 @@ async def test_inventory_distinguishes_untrusted_metadata(history):
     (entry,) = await inventory(old.tenant_id)
     assert entry["has_plan_key"] and entry["has_payload"] and entry["has_last_error"]
     assert entry["attached"] is None and "PRIVATE" not in str(entry)
+
+
+async def test_schedule_result_rechecks_source_and_analysis_identity(history, workspace, vk_sources):
+    from app.models import AIAnalytics
+    from app.types import SourceType
+
+    old, _, (first, latest, _) = history
+    shared, foreign = vk_sources
+    async with async_session_maker() as db, db.begin():
+        other = AgentTask(
+            id=old.id + 1, tenant_id=old.tenant_id, name="Other owner", job_type="collect", cron_expr="@once"
+        )
+        db.add(other)
+        await db.flush()
+        common = await db.get(Source, shared)
+        common.is_active = False  # Inactive history is still readable.
+
+        def lane(owner):
+            return Source(
+                tenant_id=old.tenant_id,
+                platform_id=common.platform_id,
+                name=f"Lane {owner}",
+                external_id=f"lane-{owner}",
+                source_type=SourceType.SEARCH,
+                owner_task_id=owner,
+                owner_user_id=workspace.user.id,
+            )
+
+        own, private = lane(old.id), lane(other.id)
+        db.add_all([own, private])
+        await db.flush()
+        row = await db.get(AgentTask, old.id)
+        row.payload = _selected_plan(own.id)
+        await db.execute(agent_task_sources.insert().values(agent_task_id=old.id, source_id=own.id))
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+
+        async def analysis(source, title, producer=None):
+            record = AIAnalytics(
+                tenant_id=old.tenant_id,
+                source_id=source,
+                producer_job_id=producer,
+                analysis_fingerprint=title,
+                summary_data={"analysis_title": title},
+            )
+            db.add(record)
+            await db.flush()
+            return record.id
+
+        retained = await analysis(shared, "Historical")
+        allowed = await analysis(own.id, "Owned", latest.id)
+        swapped = await analysis(own.id, "PRIVATE mismatched pair")
+        different = await analysis(shared, "PRIVATE other job", first.id)
+        hidden = await analysis(private.id, "PRIVATE other lane", latest.id)
+        job = await db.get(Job, latest.id)
+        job.result = {
+            "items": 5,
+            "per_source": [
+                {"source_id": shared, "analytics_ids": [retained, swapped, different]},
+                {"source_id": own.id, "analytics_ids": [allowed]},
+                {"source_id": private.id, "analytics_ids": [hidden]},
+            ],
+            "progress": {
+                "attempt": job.attempts,
+                "phase": "analysis",
+                "total": 4,
+                "completed": 1,
+                "current": "PRIVATE lane",
+                "items": [
+                    {"source_id": shared, "name": "Shared", "state": "done"},
+                    {"source_id": private.id, "name": "PRIVATE lane", "state": "running"},
+                    {"source_id": foreign, "name": "PRIVATE workspace", "state": "waiting"},
+                    {"source_id": own.id, "name": "Owned", "state": "waiting"},
+                ],
+            },
+        }
+
+    result = await tasks.task_result(old.id, job_id=latest.id, limit=2)
+    assert result["task"]["plan_status"] == "available" and result["task"]["plan"]["source_ids"] == [own.id]
+    assert result["counts"] == {"items": 5}
+    assert [r["id"] for r in result["analyses"]] == [allowed, retained]
+    assert [r["source_id"] for r in result["progress"]["items"]] == [shared, own.id]
+    assert result["progress"]["current"] is None and "PRIVATE" not in str(result)
+    with workspace.scope(1):
+        assert (await tasks.task_result(old.id, job_id=latest.id))["code"] == "task_not_found"
+
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(Source).filter_by(id=own.id).values(owner_task_id=None, is_active=False))
+    released = await tasks.task_result(old.id, job_id=latest.id)
+    assert released["task"]["plan_status"] == "source_unavailable" and released["task"]["plan"] is None
+    assert [r["id"] for r in released["analyses"]] == [retained]
+    assert [r["source_id"] for r in released["progress"]["items"]] == [shared]
+    assert "PRIVATE" not in str(released)
+    async with async_session_maker() as db:
+        assert await db.get(AIAnalytics, allowed) is not None
+        assert await db.get(AIAnalytics, hidden) is not None
+
+
+@pytest.mark.parametrize("field", ["segments", "evidence"])
+async def test_schedule_result_rechecks_nested_source_references(history, workspace, vk_sources, field):
+    from app.models import AIAnalytics
+
+    old, _, (_, latest, _) = history
+    shared, foreign = vk_sources
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, latest.id)
+        if field == "segments":
+            job.result = {
+                "progress": {
+                    "attempt": job.attempts,
+                    "total": 2,
+                    "completed": 0,
+                    "items": [],
+                    "records": {
+                        "collection": {
+                            "source_total": 2,
+                            "segments": [{"source_id": i} for i in (shared, foreign, 0)],
+                        },
+                    },
+                },
+            }
+        else:
+            record = AIAnalytics(
+                tenant_id=old.tenant_id,
+                source_id=shared,
+                summary_data={
+                    "analysis_title": "Shared evidence",
+                    "post_evidence": [
+                        {"source_id": foreign, "permalink": "https://vk.com/wall-9_1"},
+                        {"tenant_id": workspace.tenants[1].id, "permalink": "https://vk.com/wall-9_2"},
+                        {"source_id": shared, "tenant_id": old.tenant_id, "permalink": "https://vk.com/wall-1_1"},
+                    ],
+                },
+            )
+            db.add(record)
+            await db.flush()
+            job.result = {"per_source": [{"source_id": shared, "analytics_ids": [record.id]}]}
+    result = await tasks.task_result(old.id, job_id=latest.id)
+    if field == "segments":
+        metrics = result["progress"]["records"]["collection"]
+        assert metrics["source_total"] == 2
+        assert [segment["source_id"] for segment in metrics["segments"]] == [shared, 0]
+    else:
+        (entry,) = result["analyses"]
+        assert entry["original_links"] == ["https://vk.com/wall-1_1"]
+        assert [item["source_id"] for item in entry["post_evidence"]] == [shared]
+        assert "wall-9" not in str(result)

@@ -119,16 +119,23 @@ def _plan_dependencies(tenant_id: int, source_ids: list[int]):
             .exists()
         )
 
-    query = select(binding.source_id, binding.task_id).where(
-        binding.tenant_id == tenant_id,
-        binding.source_id.in_(source_ids),
-        or_(
-            ~references(TaskPlanRevision, TaskPlanRevision.revision > binding.revision),
-            references(TaskTrigger, TaskTrigger.revision == binding.revision),
-            references(
-                TaskRun, TaskRun.revision == binding.revision, TaskRun.status.in_(("pending", "running", "unknown"))
+    # The composite binding FK is deferred. Recheck the source even
+    # inside a transaction that has not yet validated both endpoints.
+    query = (
+        select(binding.source_id, binding.task_id)
+        .join(Source, Source.id == binding.source_id)
+        .where(
+            Source.tenant_id == tenant_id,
+            binding.tenant_id == tenant_id,
+            binding.source_id.in_(source_ids),
+            or_(
+                ~references(TaskPlanRevision, TaskPlanRevision.revision > binding.revision),
+                references(TaskTrigger, TaskTrigger.revision == binding.revision),
+                references(
+                    TaskRun, TaskRun.revision == binding.revision, TaskRun.status.in_(("pending", "running", "unknown"))
+                ),
             ),
-        ),
+        )
     )
     # An owner is a dependency even before its first plan; reveal only source IDs.
     owned = select(Source.id, Source.owner_card_id).where(
@@ -226,7 +233,11 @@ def source_reader_keys(tenant_id: int, source_ids: list[int]):
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
 
     links = agent_task_sources.c
-    explicit = select(links.source_id, links.agent_task_id).where(links.source_id.in_(source_ids))
+    explicit = (
+        select(links.source_id, links.agent_task_id)
+        .join(Source, Source.id == links.source_id)
+        .where(Source.tenant_id == tenant_id, links.source_id.in_(source_ids))
+    )
     owners = select(Source.id, Source.owner_task_id).where(
         Source.tenant_id == tenant_id, Source.id.in_(source_ids), Source.owner_task_id.is_not(None)
     )
@@ -361,8 +372,9 @@ async def _inspect_source(
                 await session.execute(
                     select(agent_task_sources.c.agent_task_id, func.count())
                     .join(AgentTask, AgentTask.id == agent_task_sources.c.agent_task_id)
+                    .join(Source, Source.id == agent_task_sources.c.source_id)
                     .where(agent_task_sources.c.agent_task_id.in_(linked_ids))
-                    .where(AgentTask.tenant_id == tenant_id)
+                    .where(AgentTask.tenant_id == tenant_id, Source.tenant_id == tenant_id)
                     .group_by(agent_task_sources.c.agent_task_id)
                 )
             ).all()

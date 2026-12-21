@@ -75,15 +75,22 @@ def _models(monkeypatch):
     analyses = SimpleNamespace(
         id=10, summary_data={"analysis_title": "Research", "summary": "A matching request", "provider_body": "secret"}
     )
-    analysis_filter = lambda **kwargs: Query(rows=[analyses])
+
+    def analysis_filter(*criteria):
+        assert criteria
+        return Query(rows=[analyses])
+
+    def progress_filter(*criteria, **kwargs):
+        assert criteria and kwargs["id__in"] == {37}
+        return SimpleNamespace(values=lambda column: SimpleNamespace(rows=AsyncMock(return_value=[(37,)])))
+
     field = SimpleNamespace(desc=lambda: "id descending")
     monkeypatch.setattr(app.models, "AgentTask", SimpleNamespace(objects=SimpleNamespace(get=task_get)))
     monkeypatch.setattr(
         app.models, "Job", SimpleNamespace(id=field, objects=SimpleNamespace(filter=lambda **kw: Query(first=job)))
     )
-    monkeypatch.setattr(
-        app.models, "AIAnalytics", SimpleNamespace(id=field, objects=SimpleNamespace(filter=analysis_filter))
-    )
+    monkeypatch.setattr(app.models.AIAnalytics.objects, "filter", analysis_filter)
+    monkeypatch.setattr(app.models.Source.objects, "filter", progress_filter)
     return task_get
 
 

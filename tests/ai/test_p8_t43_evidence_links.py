@@ -514,12 +514,9 @@ async def test_agent_task_result_serializes_post_and_media_links_with_cross_tena
         ),
     )
     monkeypatch.setattr(
-        app.models,
-        "AIAnalytics",
-        SimpleNamespace(
-            id=field,
-            objects=SimpleNamespace(filter=lambda **_kw: ScopedQuery(tenant_rows.get(current_tenant_id(), []))),
-        ),
+        app.models.AIAnalytics.objects,
+        "filter",
+        lambda *_criteria: ScopedQuery(tenant_rows.get(current_tenant_id(), [])),
     )
 
     user = SimpleNamespace(id=7, is_active=True)

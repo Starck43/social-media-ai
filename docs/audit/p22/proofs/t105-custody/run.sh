@@ -4,13 +4,13 @@ set -euo pipefail
 test "$#" -eq 0
 : "${PGBIN:?Provide an absolute path to installed PostgreSQL server and client binaries}"
 [[ "$PGBIN" = /* ]]
+mode="${MODEL_MODE:-socket}"
+[[ "$mode" == socket || "$mode" == single ]]
 here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 work="$(mktemp -d /tmp/p22-t105-proof.XXXXXXXX)"
 boot=model_bootstrap
 db=custody_proof
 port=56541
-mode="${MODEL_MODE:-socket}"
-[[ "$mode" == socket || "$mode" == single ]]
 clean_env=(env -i "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" "LC_ALL=C")
 ctl() { "${clean_env[@]}" "$PGBIN/pg_ctl" -D "$work/pg" "$@"; }
 cleanup() {
@@ -97,6 +97,7 @@ SELECT jsonb_build_array(
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM lane_data.decisions t),
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY decision) FROM lane_data.receipts t),
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM lane_data.evidence t),
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY unknown_id) FROM lane_data.reconciliations t),
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY tenant, source, run_ref) FROM lane_data.details t)
 );
 SQL
@@ -119,7 +120,8 @@ deny "$op" 'UPDATE lane_data.lanes SET fence=10'
 check "ordinary app, reviewer and operator cannot make ungranted writes" "$before" "$(snapshot)"
 check "foreign operator sees HOLD" HOLD "$(apply "$other" 100)"
 check "foreign operator mutation-free" "$before" "$(snapshot)"
-q "$op" -c 'BEGIN; SELECT lane_api.apply(100); ROLLBACK;' >/dev/null
+check "rollback path first applied inside its open transaction" APPLIED_PENDING_COMMIT \
+    "$(q "$op" -c 'BEGIN; SELECT lane_api.apply(100); ROLLBACK;')"
 check "rollback does not consume decision, change writer, or persist receipt" "$before" "$(snapshot)"
 
 if [[ "$mode" == socket ]]; then
@@ -201,7 +203,9 @@ check "refused decisions are not consumed" "$before" "$(snapshot)"
 q "$boot" <<'SQL'
 BEGIN;
 INSERT INTO lane_data.details VALUES (1,7,100,'synthetic settled run'), (1,7,180,'later independent control detail');
-INSERT INTO lane_data.evidence VALUES (23,1,7,3,10,11,'settled',90,100,101,102);
+INSERT INTO lane_data.evidence VALUES
+    (23,1,7,3,10,11,'settled',90,100,101,102),
+    (24,1,7,3,11,11,'unused',NULL,NULL,NULL,NULL);
 UPDATE lane_data.lanes SET cursor_slot=11 WHERE tenant=1 AND source=7;
 UPDATE lane_data.details SET payload=NULL WHERE run_ref IN (70,71,100);
 COMMIT;
@@ -217,6 +221,17 @@ check "absence of compact proof is represented by a missing witness" REVIEWED "$
 check "positive compact proof can be independently reviewed" REVIEWED "$(issue 221 false 23)"
 check "fresh review for revocation test" REVIEWED "$(issue 222 false 23)"
 check "fresh review for expiry test" REVIEWED "$(issue 223 false 23)"
+check "later unused witness is entered for refusal" REVIEWED "$(issue 224 false 24)"
+check "fresh review for superseded-forward test" REVIEWED "$(issue 225 false 23)"
+q "$boot" -c "UPDATE lane_data.decisions SET forward_ticket=100 WHERE id=225;"
+before="$(snapshot)"
+check "later unused D1 does not establish non-admission at D0" HOLD "$(apply "$op" 224)"
+check "unreconciled UNKNOWN and settlement at the same D0 hold" HOLD "$(apply "$op" 221)"
+check "wrong-position and contradictory proof refusals are mutation-free" "$before" "$(snapshot)"
+q "$boot" -c "INSERT INTO lane_data.reconciliations VALUES (21,23);"
+before="$(snapshot)"
+check "valid D0 settlement bound to a superseded forward receipt holds" HOLD "$(apply "$op" 225)"
+check "superseded forward receipt refusal is mutation-free" "$before" "$(snapshot)"
 q "$boot" -c "UPDATE lane_data.decisions SET expires_at='2001-01-01Z' WHERE id=223;
              UPDATE lane_data.lanes SET grant_current=false WHERE tenant=1 AND source=7;"
 before="$(snapshot)"
@@ -233,4 +248,7 @@ check "retained compact evidence and unrelated control unchanged by handback" '9
     "$(q "$boot" -c "SELECT concat_ws(':',claim_ref,run_ref,job_ref,item_ref,next_slot,
        (SELECT count(*) FROM lane_data.lanes WHERE source=8 AND fence=0 AND legacy_on))
        FROM lane_data.evidence WHERE id=23")"
+before="$(snapshot)"
+check "settled handback decision cannot be applied again" HOLD "$(apply "$op" 221)"
+check "settled handback replay is mutation-free" "$before" "$(snapshot)"
 printf '%s checks passed\n' "$n"

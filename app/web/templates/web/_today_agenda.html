@@ -1,4 +1,4 @@
-{% from "web/_macros.html" import icon with context %}
+{% from "web/_macros.html" import choice_check, icon with context %}
 {% from "web/_ui_components.html" import status_chip %}
 {% macro result_link(item, label="Результаты") -%}
 <a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}/results"
@@ -20,17 +20,31 @@
     {% if rows %}
     <ul class="today-list">
         {% for item in rows %}
+        {% set _item_href = (item.href ~ '?tab=manage') if (item.get('canonical') and '?' not in item.href) else item.href %}
         <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row{% if item.get('is_done') %} today-done-row{% endif %}">
-            {% if item.get('can_complete') and item.get('task_version') %}
-            <button type="button" class="today-complete-trigger" data-today-complete="{{ item.id }}"
-                    data-task-version="{{ item.get('task_version') }}" data-task-label="{{ item.title }}" data-recurring="{{ 1 if item.get('recurring') else 0 }}"
-                    aria-label="Закрыть задачу #{{ item.id }}: {{ item.title }}" aria-haspopup="dialog"></button>
+            {% if item.get('is_done') %}
+            <label class="today-check-wrap today-check-wrap--done">
+                <input type="checkbox" checked disabled aria-label="Выполнено: {{ item.title }}">
+                {{ choice_check() }}
+            </label>
+            {% elif item.get('can_complete') and item.get('task_version') %}
+            <label class="today-check-wrap" title="Отметить задачу выполненной">
+                <input type="checkbox"
+                       class="today-complete-checkbox"
+                       data-today-complete="{{ item.id }}"
+                       data-task-version="{{ item.get('task_version') }}"
+                       data-task-label="{{ item.title }}"
+                       data-recurring="{{ 1 if item.get('recurring') else 0 }}"
+                       aria-label="Закрыть задачу #{{ item.id }}: {{ item.title }}"
+                       aria-haspopup="dialog">
+                {{ choice_check() }}
+            </label>
             {% else %}
-            <span class="today-agenda-marker{% if item.get('is_done') %} today-agenda-marker--done{% endif %}" aria-hidden="true">{{ icon('check' if item.get('is_done') else 'refresh' if item.get('recurring') else 'calendar', 'today-action-icon') }}</span>
+            <span class="today-agenda-marker" aria-hidden="true">{{ icon('refresh' if item.get('recurring') else 'calendar', 'today-action-icon') }}</span>
             {% endif %}
             <div class="today-row-body">
                 <div class="today-row-head">
-                    <a class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}" href="{{ item.href }}">{% if item.get('canonical') %}<span class="today-task-id">#{{ item.id }}</span> {% endif %}{{ item.title }}</a>
+                    <a class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}" href="{{ _item_href }}">{% if item.get('canonical') %}<span class="today-task-id">#{{ item.id }}</span> {% endif %}{{ item.title }}</a>
                     {% if item.get('stale_or_unavailable') and item.get('marker_label') %}
                     {{ status_chip(item.get('marker_label'), tone='warning', icon_name='alert', data_attrs={'data-today-stale-marker': true}) }}
                     {% endif %}

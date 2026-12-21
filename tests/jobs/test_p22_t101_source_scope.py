@@ -2,6 +2,7 @@
 
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.core.database import async_session_maker
 from app.jobs.handlers import _resolve_sources
@@ -84,8 +85,14 @@ async def test_foreign_link_is_not_an_empty_selection(drill, workspace, vk_sourc
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
             task_id = await _schedule(db, workspace.tenants[0].id, "Historical invalid link")
-            await db.execute(agent_task_sources.insert().values(agent_task_id=task_id, source_id=foreign))
+            with pytest.raises(IntegrityError, match="Invalid workspace task source binding"):
+                async with db.begin_nested():
+                    await db.execute(agent_task_sources.insert().values(agent_task_id=task_id, source_id=foreign))
+            foreign_row = await db.get(Source, foreign)
+        # A stale prefetch from before the DB guard is a worker input only.
         task = await _loaded(task_id)
+        assert not task.sources
+        task.sources = [foreign_row]
         assert [s.id for s in task.sources] == [foreign]
         assert [r.id for r in await _resolve_sources(None)] == [shared]
         assert await _resolve_sources(task) == []

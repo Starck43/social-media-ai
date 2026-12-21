@@ -187,7 +187,10 @@ def _retained_schedule(alias, task):
         or details.get("is_active") is not False
         or details.get("payload_keys") != []
         or details.get("source_ids") != []
-        or details.get("next_run_at") is not None
+        or "next_run_at" not in details
+        or details["next_run_at"] is not None
+        or "agent_scenario_id" not in details
+        or details["agent_scenario_id"] is not None
         or "execution_owner" in details
         or task.recurrence_source != "legacy_agent"
         or not isinstance(details.get("job_type"), str)
@@ -204,7 +207,6 @@ def _retained_schedule(alias, task):
         if (
             not isinstance(dates, dict)
             or set(dates) != {"created_at", "last_run_at"}
-            or details.get("agent_scenario_id") is not None
             or alias.source_updated_at is None
         ):
             return None

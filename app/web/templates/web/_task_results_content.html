@@ -2,6 +2,7 @@
 {% macro metric(value, decimals=0) -%}{% if value is none %}—{% elif decimals %}{{ "%.1f"|format(value) }}{% else %}{{ "%.0f"|format(value) }}{% endif %}{%- endmacro %}
 {% from "web/_icons.html" import icon %}
 {% from "web/_result_answer.html" import answer_body, answer_tools %}
+{% from "web/_task_result_delete_form.html" import monitoring_result_delete_form, monitoring_analysis_delete %}
 <div class="task-results-view"
      data-task-results-view
      data-results-mode="{{ mode }}"
@@ -26,12 +27,9 @@
             {% set _del_label = 'Удалить сценарий и связанные данные' if mode == 'analysis' else 'Удалить собранные данные' %}
             {% set _del_confirm = 'Будут удалены выводы сценария и связанные собранные публикации этой задачи. Удалённые публикации больше не попадут в повторный сбор и анализ этой задачи. Материалы, нужные другим задачам, сохранятся для них. Восстановить удалённые данные нельзя.' if mode == 'analysis' else 'Будут удалены все собранные публикации этой задачи. Они больше не попадут в повторный сбор и анализ этой задачи. Материалы, нужные другим задачам, сохранятся для них. Восстановить удалённые данные нельзя.' %}
             {% if can_delete_results | default(false) and ((mode == 'analysis' and (conclusions or collected_items or unanalyzed_items)) or (mode == 'collection' and collected_items)) %}
-            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-results-quick-delete" data-task-results-delete data-confirm="{{ _del_confirm }}" data-confirm-title="Удалить данные задачи?" data-confirm-label="Удалить">
-                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
-                <input type="hidden" name="kind" value="{{ _del_kind }}">
-                <input type="hidden" name="confirm" value="yes">
+            {% call monitoring_result_delete_form(task.id, _del_kind, csrf | default(''), _del_confirm, 'Удалить данные задачи?') %}
                 <button type="submit" class="task-digest-toggle-link">{{ _del_label }}</button>
-            </form>
+            {% endcall %}
             <p class="task-results-hint" data-results-quick-delete-hint>
                 {% if mode == 'analysis' %}Удалит все выводы и связанные публикации; удалённые публикации больше не попадут в повторный сбор и анализ этой задачи.{% else %}Удалит собранные публикации; они больше не попадут в повторный сбор этой задачи.{% endif %}
             </p>
@@ -119,13 +117,7 @@
                         <div class="task-result-conclusion-actions">
                             {{ answer_tools(task.id, 'analysis', c, answer) }}
                             {% if _can_del_analysis %}
-                            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить этот вывод анализа? Собранные публикации сохранятся; посты без квитанции анализа попадут в следующий запуск, а уже покрытые повторно не анализируются. Восстановить удалённый вывод нельзя." data-confirm-title="Удалить вывод анализа?" data-confirm-label="Удалить">
-                                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
-                                <input type="hidden" name="kind" value="analysis">
-                                <input type="hidden" name="item_id" value="{{ c.id }}">
-                                <input type="hidden" name="confirm" value="yes">
-                                <button type="submit" class="ui-control task-result-delete-btn" aria-label="Удалить" title="Удалить вывод анализа (собранные публикации сохранятся)">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
-                            </form>
+                            {{ monitoring_analysis_delete(task.id, c.id, csrf | default('')) }}
                             {% endif %}
                         </div>
                     </header>
@@ -308,13 +300,7 @@
                                 <div class="task-result-conclusion-actions">
                             {{ answer_tools(task.id, 'analysis', c, answer) }}
                             {% if _can_del_analysis %}
-                            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить этот вывод анализа? Собранные публикации сохранятся; посты без квитанции анализа попадут в следующий запуск, а уже покрытые повторно не анализируются. Восстановить удалённый вывод нельзя." data-confirm-title="Удалить вывод анализа?" data-confirm-label="Удалить">
-                                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
-                                <input type="hidden" name="kind" value="analysis">
-                                <input type="hidden" name="item_id" value="{{ c.id }}">
-                                <input type="hidden" name="confirm" value="yes">
-                                <button type="submit" class="ui-control task-result-delete-btn" aria-label="Удалить" title="Удалить вывод анализа (собранные публикации сохранятся)">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
-                            </form>
+                            {{ monitoring_analysis_delete(task.id, c.id, csrf | default('')) }}
                             {% endif %}
                         </div>
                             </header>

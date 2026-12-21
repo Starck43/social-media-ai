@@ -300,10 +300,13 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
         assert not cb.is_checked()
         expect(cb).to_be_focused()
 
-        # Connection action button sits on a new line below lead, aligned left.
+        # Connection card stays compact, lead aligns to top, action sits on a new line aligned left.
+        row_box = page.locator('[data-today-section="attention"] .today-connection-row').first.bounding_box()
         lead_box = page.locator('[data-today-section="attention"] .today-connection-lead').first.bounding_box()
         btn_box = page.locator('[data-today-section="attention"] .today-connection-btn').first.bounding_box()
-        assert lead_box and btn_box
+        assert row_box and lead_box and btn_box
+        assert row_box["height"] < 170, f"Connection card too tall: {row_box['height']}px"
+        assert lead_box["y"] - row_box["y"] <= 20, f"Lead vertically offset: {lead_box['y'] - row_box['y']}px"
         assert btn_box["y"] >= lead_box["y"] + lead_box["height"] - 1
         assert btn_box["x"] <= lead_box["x"] + 2
 

@@ -895,19 +895,21 @@
 }
 
 .ui-home [data-today-section="attention"] li.today-connection-row {
+    display: flex;
     flex-direction: column;
     align-items: flex-start;
-    justify-content: flex-start;
-    gap: .65rem;
-    padding: .85rem 1rem;
+    justify-content: space-between;
+    gap: .6rem;
+    padding: .75rem .9rem;
     border: 1px solid var(--color-border);
     border-radius: var(--ui-radius-control);
     background: var(--color-surface);
 }
 
-.ui-home [data-today-section="attention"] .today-connection-lead {
+.ui-home [data-today-section="attention"] li.today-connection-row > .today-connection-lead {
     width: 100%;
-    flex: none;
+    flex: 0 0 auto;
+    align-items: flex-start;
 }
 
 .ui-home [data-today-section="attention"] .today-connection-actions {

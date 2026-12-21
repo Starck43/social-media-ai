@@ -172,7 +172,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 128. [P22-T128 — Save the chat model without reloading the conversation](../audit/p22/p22-t128.md). **DONE** (2026-12-20; accepted `01f41e86`, integrated `ff5275b5`, [#724](https://github.com/Starck43/social-media-ai/pull/724)).
 129. [P22-T129 — Clarify digest destinations and surface source connectors](../audit/p22/p22-t129.md). **DONE** (2026-12-20; UI only, accepted `25d5c9dc`, integrated `951e505e`, [#728](https://github.com/Starck43/social-media-ai/pull/728)).
 130. [P22-T130 — Evidence drawer and inline controls](../audit/p22/p22-t130.md). **DONE** (2026-12-20; accepted `ce822c6c`, integrated `071362cf`, [#727](https://github.com/Starck43/social-media-ai/pull/727)).
-131. [P22-T131 — Shared monitoring result confirmation](../tasks/p22-t131.md).
+131. [P22-T131 — Shared monitoring result confirmation](../archive/tasks/p22-t131.md). **DONE**. [Audit](../audit/p22/p22-t131.md).
 132. [P22-T132 — Personal Today briefing and actionable dashboard](../audit/p22/p22-t132.md). **DONE** (2026-12-21; accepted `a0c80144`, integrated `1e587bdc`, [#732](https://github.com/Starck43/social-media-ai/pull/732)).
 133. [P22-T133 — First-step view for a verified empty Today workspace](../audit/p22/p22-t133.md). **DONE** (2026-12-21; accepted `20199470`, integrated `87f9a424`, [#735](https://github.com/Starck43/social-media-ai/pull/735)).
 134. [P22-T134 — Compact actions for a saved result](../audit/p22/p22-t134.md). **DONE** (2026-12-21; accepted `e50e9d09`, integrated `1ebf7647`, [#736](https://github.com/Starck43/social-media-ai/pull/736)).

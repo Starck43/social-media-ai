@@ -73,6 +73,17 @@ class Source:
     id = Column("source_id")
     tenant_id = Column("tenant_id")
     is_active = Column("is_active")
+    owner_task_id = Column("owner_task_id")
+    lane_private = Column("lane_private")
+
+    @classmethod
+    def available_for_task_binding(cls, tenant_id):
+        return [
+            cls.tenant_id == tenant_id,
+            cls.is_active.is_(True),
+            cls.owner_task_id.is_(None),
+            cls.lane_private.is_(False),
+        ]
 
 
 class Job:
@@ -96,7 +107,8 @@ class Query:
         self.skip = None
 
     def where(self, *criteria):
-        self.criteria.extend(criteria)
+        for term in criteria:
+            self.criteria.extend(term if isinstance(term, list) else [term])
         return self
 
     def options(self, *options):
@@ -543,6 +555,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         receipt = await f.admit()
         self.assertEqual(receipt["status"], "enqueued")
         self.assertIn(("tenant_id", "eq", 31), f.queries[1].criteria)
+        self.assertIn(("lane_private", "is", False), f.queries[1].criteria)
         self.assertEqual(receipt["job"].payload["_effective_snapshot"]["scenario_id"], 23)
 
     async def test_invalid_cron_commits_failure_but_no_job(self):

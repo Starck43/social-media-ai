@@ -913,9 +913,13 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         means all active" fallback must not let one task collect through
         another task's search lane.
         """
+        from app.core.tenant_context import current_tenant_id
+
         from ..collection.source import Source
 
-        rows = await Source.objects.filter(is_active=True, owner_task_id__isnull=True).values(Source.id).rows()
+        rows = (
+            await Source.objects.filter(Source.available_for_task_binding(current_tenant_id())).values(Source.id).rows()
+        )
         return {r.id for r in rows}
 
     async def effective_active_map(
@@ -1132,7 +1136,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         active_source_ids = set(
                             (
                                 await session.execute(
-                                    select(Source.id).where(Source.tenant_id == tenant_id, Source.is_active.is_(True))
+                                    select(Source.id).where(Source.available_for_task_binding(tenant_id))
                                 )
                             )
                             .scalars()
@@ -1269,10 +1273,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                             source_rows = list(
                                 (
                                     await session.execute(
-                                        select(Source).where(
-                                            Source.tenant_id == tenant_id,
-                                            Source.is_active.is_(True),
-                                        )
+                                        select(Source).where(Source.available_for_task_binding(tenant_id))
                                     )
                                 )
                                 .scalars()
@@ -1352,16 +1353,21 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                                 if source.is_active and source.owner_task_id == row.id
                             ]
                         elif source_scope == "all":
-                            from sqlalchemy import or_
+                            from sqlalchemy import and_, or_
 
                             source_rows = list(
                                 (
                                     await session.execute(
                                         select(Source)
                                         .where(
-                                            Source.tenant_id == tenant_id,
-                                            Source.is_active.is_(True),
-                                            or_(Source.owner_task_id.is_(None), Source.owner_task_id == row.id),
+                                            or_(
+                                                Source.available_for_task_binding(tenant_id),
+                                                and_(
+                                                    Source.tenant_id == tenant_id,
+                                                    Source.is_active.is_(True),
+                                                    Source.owner_task_id == row.id,
+                                                ),
+                                            ),
                                         )
                                         .options(selectinload(Source.platform))
                                     )
@@ -1390,10 +1396,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                                 (
                                     await session.execute(
                                         select(Source)
-                                        .where(
-                                            Source.tenant_id == tenant_id,
-                                            Source.is_active.is_(True),
-                                        )
+                                        .where(Source.available_for_task_binding(tenant_id))
                                         .options(selectinload(Source.platform))
                                     )
                                 )

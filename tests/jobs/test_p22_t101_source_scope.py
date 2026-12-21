@@ -9,8 +9,10 @@ from app.jobs.handlers import _resolve_sources
 from app.models import AgentTask, CollectedItem, Job, Source
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.scheduling.agent_task import agent_task_sources
+from app.services.collection.entitlement_policy import required_capabilities
 from app.services.collection.source_deletion import current_source_reader_keys
 from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.task_plans import apply_task_plan
 from tests.jobs.test_p22_t12_system_schedules import NOW
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
 from tests.shared.maintenance_storage import without_schedules
@@ -73,6 +75,8 @@ async def test_private_only_workspace_keeps_unlinked_occurrence_pending(drill, w
             await db.execute(update(Source).filter_by(id=shared).values(is_active=False))
         manager = AgentTaskManager()
         assert await manager.get_workspace_active_source_ids() == set()
+        async with async_session_maker() as db:
+            assert await required_capabilities(db, {}) == set()
         assert await manager._admit_task_run(other, now=NOW, expected_next_run_at=NOW, scheduled=True) is None
         async with async_session_maker() as db:
             assert not await db.scalar(select(Job.id))
@@ -124,3 +128,25 @@ async def test_canonical_custody_is_a_dependency_without_generic_access(drill, w
         async with without_schedules(seal=True, sources=True):
             await compare()
         await compare()
+
+
+async def test_all_plan_preserves_only_its_own_private_source(drill, workspace, vk_sources):
+    shared, _ = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            owner = await _schedule(db, tenant, "All with owned lane")
+            other = await _schedule(db, tenant, "Excluded owner")
+            lane = await _lane(db, workspace, shared, owner_task_id=owner)
+            await _lane(db, workspace, shared, external_id="other", owner_task_id=other)
+            await db.execute(agent_task_sources.insert().values(agent_task_id=owner, source_id=lane))
+            row = await db.get(AgentTask, owner)
+            row.payload = apply_task_plan(
+                {}, {"platforms": ["vk"], "source_scope": "all", "trigger": {"type": "once"}}, job_type="collect"
+            )
+        receipt = await AgentTaskManager()._admit_task_run(owner, now=NOW)
+        assert receipt["status"] == "enqueued"
+        payload = receipt["job"].payload
+        assert set(payload["source_ids"]) == {shared, lane}
+        assert payload["_effective_snapshot"]["generated_source_ids"] == [lane]
+        assert {r.id for r in await _resolve_sources(await _loaded(owner), payload)} == {shared, lane}

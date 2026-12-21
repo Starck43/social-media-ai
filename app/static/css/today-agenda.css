@@ -251,15 +251,15 @@
 /* ── Triage Pulse Strip ─────────────────────────────────────────────────── */
 .today-pulse-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(5.75rem, 1fr));
-    gap: .5rem;
+    grid-template-columns: repeat(auto-fit, minmax(4.6rem, 1fr));
+    gap: .45rem;
 }
 
 .today-pulse-tile {
     display: flex;
     flex-direction: column;
     gap: .15rem;
-    padding: .6rem .75rem;
+    padding: .55rem .65rem;
     border-radius: var(--ui-radius-control);
     border: 1px solid var(--color-border);
     background: var(--color-surface);
@@ -864,21 +864,21 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: .35rem;
+    gap: .25rem;
 }
 
 .today-decision-actions .ui-button-small {
-    min-height: 32px;
-    padding: .25rem .6rem;
+    min-height: 30px;
+    padding: .2rem .48rem;
     font-size: .75rem;
 }
 
 .today-decision-actions .ui-button-icon {
-    width: 32px;
-    min-width: 32px;
-    height: 32px;
-    min-height: 32px;
-    padding: .25rem;
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
+    padding: .2rem;
 }
 
 /* ── Connections & Delivery Footer ──────────────────────────────────────── */

@@ -173,7 +173,7 @@ async def test_duplicate_concurrent_creates_commit_one_task() -> None:
 
     from sqlalchemy.exc import IntegrityError
 
-    from app.services.task_creation import create_task_with_sources
+    from tests.shared.legacy_task_creation import create_task_with_sources
 
     async with await historical_api_client() as client:
         owner = None
@@ -308,7 +308,7 @@ async def test_ordinary_api_create_writes_scoped_alias_and_rolls_back_mapping(mo
 async def test_foreign_workspace_source_rolls_back_task_and_same_name_is_tenant_scoped() -> None:
     """A foreign source cannot cross tenant scope; task names remain tenant local."""
     from app.core.permissions import permission_scope
-    from app.services.task_creation import create_task_with_sources
+    from tests.shared.legacy_task_creation import create_task_with_sources
 
     async with await historical_api_client() as client:
         owner_a = owner_b = None
@@ -485,7 +485,7 @@ async def test_persist_task_create_requires_caller_owned_transaction() -> None:
     """The explicit-session primitive refuses work without an active UoW."""
     from types import SimpleNamespace
 
-    from app.services.task_creation import persist_task_create
+    from tests.shared.legacy_task_creation import persist_task_create
 
     session = SimpleNamespace(in_transaction=lambda: False)
     with pytest.raises(RuntimeError, match="active transaction"):
@@ -495,7 +495,7 @@ async def test_persist_task_create_requires_caller_owned_transaction() -> None:
 async def test_legacy_cli_create_rolls_back_task_when_source_link_write_fails(monkeypatch) -> None:
     """The CLI legacy create path keeps task and source association in one transaction."""
     from app.models import AgentTask
-    from cli.main import _add_task
+    from tests.shared.legacy_cli_writers import _add_task
 
     async with await historical_api_client() as client:
         owner = None

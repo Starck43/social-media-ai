@@ -17,7 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, relationship
+from sqlalchemy.orm import Mapped, backref, relationship
 
 from ...core.config import settings
 from ...core.decorators import app_label
@@ -129,7 +129,7 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
     sources: Mapped[list["Source"]] = relationship(
         "Source",
         secondary=agent_task_sources,
-        backref="agent_tasks",
+        backref=backref("agent_tasks", passive_deletes=True),
     )
 
     if TYPE_CHECKING:

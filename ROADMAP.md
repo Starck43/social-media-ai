@@ -28,6 +28,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
+
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
 
 
@@ -37,9 +38,11 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T131](docs/tasks/p22-t131.md) Reuse confirmed monitoring result action forms without changing behavior — **IN_PROGRESS** · Astra · [prior scope split](https://github.com/Starck43/social-media-ai/pull/723#issuecomment-7877450907) · `P2` · `C2`
 
-- [P22-T129](docs/tasks/p22-t129.md) Clarify digest destinations and surface source connectors — **IN_PROGRESS** · Astra · `feat/p22-t129-source-digest-ui` · `Sentinel_f19cac85aac081918b31bb19b890d824` · `P2` · `C3`
+
+- [P22-T131](docs/tasks/p22-t131.md) Reuse confirmed monitoring result action forms without changing behavior — **IN_PROGRESS** · Astra · [prior scope split](https://github.com/Starck43/social-media-ai/pull/723#issuecomment-7877450907) · `P2` · `C2`
+- [P22-T138](docs/tasks/p22-t138.md) Today dashboard layout proposal on a separate branch — **IN_PROGRESS** · Antigravity · `antigravity conversation 986b2574-dfd7-47e1-aa50-448c10301a58` · `P2` · `C2`
+
 
 
 
@@ -72,6 +75,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 [Claim separately](docs/process/COLLABORATION.md#acceptance) before resuming. Remove only when resolved or tracked by an open item.
 
 ### Maintenance and coverage
+
+* [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — Owner and task-coauthor digest delivery needs a separate recipient/source authorization design and verification. Existing delivery and activation are unchanged.
 
 * [P22-T120](docs/audit/p22/p22-t120.md) — Investigate worker failures #33 (`unexpected_error`) and #34 (`value_error`). The authorized retry #35 finished with partial coverage and a truncated analysis. Check output completeness and missing job attribution in the web analysis attempt journal. No automatic replay.
 

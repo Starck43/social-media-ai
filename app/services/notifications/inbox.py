@@ -13,9 +13,10 @@ from app.models.notifications.notification import outcome_run_id
 from app.types import ActionType, NotificationType
 
 from .attention import ENTITY_MODELS as WORKSPACE_ENTITY_MODELS
-from .attention import positive_id, task_destination, timestamp
+from .attention import positive_id, schedule_destinations, timestamp
 
 ENTITY_MODELS = {**WORKSPACE_ENTITY_MODELS, "action": "botaction", "agentaction": "botaction", "botaction": "botaction"}
+_TASK_TYPES = {"canonical_task", "task", "agenttask"}
 _CONNECTIONS = "/web/settings?tab=connections"
 
 
@@ -98,31 +99,48 @@ class PersonalInbox:
             self._grants[tenant_id] = await manager.member_grants(membership)
         return self._grants[tenant_id]
 
-    async def _run_destinations(self, events):
-        """One visibility check per origin, including for a mixed page of old and new outcomes."""
+    async def _task_destinations(self, events):
+        """Authorize the origin once per page, keeping runs and schedule IDs separate."""
         from sqlalchemy import select
 
+        from app.core.access_catalog import workspace_grants
         from app.core.database import async_session_maker
         from app.models.planner import Task, TaskRun
         from app.services.planner.canonical_tasks import task_service
 
-        by_origin = defaultdict(dict)
+        by_origin = defaultdict(list)
         for event in events:
-            run_id = outcome_run_id(event.dedup_key)
-            if run_id and positive_id(event.related_entity_id):
-                by_origin[event.tenant_id][run_id] = event
+            if event.related_entity_type in _TASK_TYPES and positive_id(event.related_entity_id):
+                by_origin[event.tenant_id].append(event)
         destinations = {}
-        for tenant_id, requested in by_origin.items():
+        for tenant_id, batch in by_origin.items():
             grants = await self._origin_grants(tenant_id)
             if grants is None:
                 continue
             with tenant_scope(tenant_id), permission_scope(self.user, member_grants=grants):
                 async with async_session_maker() as session:
                     try:
-                        _, actor_id, role = await task_service.action_actor(
-                            session, ActionType.VIEW, member_channel="web"
-                        )
+                        identity = await task_service.action_actor(session, ActionType.VIEW, member_channel="web")
                     except PermissionError:
+                        continue
+                    _, actor_id, role = identity
+                    can_read_agent = ("agenttask", ActionType.VIEW) in workspace_grants(role) and has_permission(
+                        self.user, "agenttask", ActionType.VIEW
+                    )
+                    requested, schedules = {}, []
+                    for event in batch:
+                        if _is_run_outcome(event):
+                            run_id = outcome_run_id(event.dedup_key)
+                            if run_id:
+                                requested[run_id] = event
+                        elif can_read_agent and not (event.dedup_key or "").startswith("task-run:"):
+                            schedules.append(event)
+                    if schedules:
+                        links = await schedule_destinations(session, identity, {e.related_entity_id for e in schedules})
+                        for event in schedules:
+                            if event.related_entity_id in links:
+                                destinations[event.id] = links[event.related_entity_id]
+                    if not requested:
                         continue
                     query = (
                         select(TaskRun.id, TaskRun.task_id)
@@ -134,7 +152,7 @@ class PersonalInbox:
                             task_service.visibility(actor_id, role),
                         )
                     )
-                    if not has_permission(self.user, "agenttask", ActionType.VIEW):
+                    if not can_read_agent:
                         query = query.where(Task.recurrence_source.is_distinct_from("legacy_agent"))
                     for run_id, task_id in await session.execute(query):
                         event = requested[run_id]
@@ -143,8 +161,8 @@ class PersonalInbox:
         return destinations
 
     async def destination(self, event):
-        if _is_run_outcome(event):
-            return (await self._run_destinations([event])).get(event.id)
+        if event.related_entity_type in _TASK_TYPES:
+            return (await self._task_destinations([event])).get(event.id)
         grants = await self._origin_grants(event.tenant_id)
         if grants is None:
             return None
@@ -228,11 +246,10 @@ class PersonalInbox:
         model = ENTITY_MODELS.get(event.related_entity_type)
         if not model or not positive_id(event.related_entity_id) or (model, ActionType.VIEW) not in grants:
             return None
-        from app.models import AgentAction, AgentScenario, AgentTask, AIAnalytics, DigestRun, Platform, Source
+        from app.models import AgentAction, AgentScenario, AIAnalytics, DigestRun, Platform, Source
 
         cls, root = {
             "botaction": (AgentAction, "/actions"),
-            "agenttask": (AgentTask, "/tasks"),
             "source": (Source, "/sources"),
             "aianalytics": (AIAnalytics, "/analytics"),
             "agentscenario": (AgentScenario, "/scenarios"),
@@ -245,8 +262,6 @@ class PersonalInbox:
             target = await cls.objects.get(id=event.related_entity_id)
         if target is None or getattr(target, "tenant_id", event.tenant_id) != event.tenant_id:
             return None
-        if model == "agenttask":
-            return task_destination(target.id)
         return root if model == "digestrun" else f"{root}/{target.id}"
 
     async def history(self, page, size=50):
@@ -264,11 +279,12 @@ class PersonalInbox:
         self._memberships = None
         self._grants.clear()
         self._connections.clear()
-        run_events = [event for _, event in rows if _is_run_outcome(event)]
-        runs = await self._run_destinations(run_events) if run_events else {}
+        tasks = await self._task_destinations(event for _, event in rows)
         entries = []
         for receipt, event in rows:
-            destination = runs.get(event.id) if _is_run_outcome(event) else await self.destination(event)
+            destination = (
+                tasks.get(event.id) if event.related_entity_type in _TASK_TYPES else await self.destination(event)
+            )
             if destination is not None:
                 entries.append(InboxEntry(receipt, event, destination))
         return entries

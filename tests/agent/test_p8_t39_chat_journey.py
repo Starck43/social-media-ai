@@ -7,7 +7,7 @@ import pytest
 
 from app.core.permissions import PermissionDeniedError, permission_scope
 from app.core.tenant_context import tenant_scope
-from app.services.task_results import task_configuration
+from app.services.task_results import _task_definition, task_configuration
 from app.types import ActionType
 
 __source_only__ = True
@@ -91,7 +91,7 @@ async def test_task_configuration_returns_canonical_plan_without_raw_payload(mon
     grants = _read_grants()
 
     with tenant_scope(2), permission_scope(user, member_grants=grants):
-        result = await task_configuration(4)
+        result = await _task_definition(await app.models.AgentTask.objects.get(id=4))
 
     assert result["plan_status"] == "available"
     assert result["plan"]["goal"] == "Find recent public updates"
@@ -116,7 +116,7 @@ async def test_task_configuration_hides_stale_selected_scope(monkeypatch):
     user = SimpleNamespace(id=7, is_active=True)
 
     with tenant_scope(2), permission_scope(user, member_grants=_read_grants()):
-        result = await task_configuration(4)
+        result = await _task_definition(await app.models.AgentTask.objects.get(id=4))
 
     assert result["plan"] is None
     assert result["plan_status"] == "scope_changed"
@@ -138,7 +138,7 @@ async def test_task_configuration_hides_source_scope_without_source_view(monkeyp
             user, member_grants=frozenset({("agenttask", ActionType.VIEW), ("agentscenario", ActionType.VIEW)})
         ),
     ):
-        result = await task_configuration(4)
+        result = await _task_definition(await app.models.AgentTask.objects.get(id=4))
 
     assert result["plan"] is None
     assert result["plan_status"] == "source_access_required"

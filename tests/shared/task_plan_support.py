@@ -194,7 +194,7 @@ def adapter_update(surface, payload, changes):
             "_MAX_PG_INTEGER": 2_147_483_647,
             "_get_job_types": lambda: ("collect", "analyze", "digest", "prune", "learn", "reflect"),
         }
-        module = source_functions("app/agent/toolset/tasks.py", ["task_update"], imports, namespace)
+        module = source_functions("tests/shared/legacy_agent_writers.py", ["task_update"], imports, namespace)
         aliases = {"cron_expr": "cron", "agent_scenario_id": "scenario_id"}
         response = asyncio.run(module.task_update("Research", **{aliases.get(k, k): v for k, v in changes.items()}))
         if "error" in response:
@@ -216,7 +216,7 @@ def adapter_update(surface, payload, changes):
             "_split_ints": lambda text: [int(x) for x in text.split(",") if x],
             "_check_task_sources": AsyncMock(),
         }
-        module = source_functions("cli/commands/tasks.py", ["task_update"], imports, namespace, package="cli.commands")
+        module = source_functions("tests/shared/legacy_cli_writers.py", ["task_update"], imports, namespace)
         import inspect
         import json
 

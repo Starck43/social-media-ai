@@ -73,15 +73,19 @@ class ReminderNotifications:
 
     async def commitment_destination(self, event, user_id):
         from app.services.planner.canonical_tasks import task_service
-        from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+        from app.services.planner.tasks import PlannerUnavailable
 
-        if type(event.related_entity_id) is not int or event.related_entity_id <= 0:
+        if event.tenant_id != _scope() or type(event.related_entity_id) is not int or event.related_entity_id <= 0:
             return None
-        try:
-            await task_service.get(event.related_entity_id)
-        except (PlannerConflict, PlannerUnavailable, PermissionError):
-            return None
-        return f"/tasks/{event.related_entity_id}"
+        async with async_session_maker() as session:
+            try:
+                identity = await task_service.action_actor(session, ActionType.VIEW, member_channel="web")
+                if identity[1] != user_id:
+                    return None
+                await task_service._task(session, event.related_entity_id, identity)
+            except (PlannerUnavailable, PermissionError):
+                return None
+        return f"/web/tasks/{event.related_entity_id}"
 
     async def allowed_at(self, session, user_id, timezone, now, *, default_quiet_hours=False):
         now = _now(now)
@@ -186,6 +190,9 @@ class ReminderNotifications:
             )
         )
         event = await session.get(Notification, delivery.notification_id)
+        if event is not None and event.related_entity_type == "social_morning_brief_v2":
+            # Native signed windows authorize inbox delivery only.
+            return None
         if event is not None and event.related_entity_type == "social_morning_brief":
             return await self._brief_rights(session, delivery, event, user, tenant, member, role)
         if event is not None and event.related_entity_type == "commitment_reminder":
@@ -227,8 +234,8 @@ class ReminderNotifications:
         """Reauthorize canonical commitment task visibility and open status at dispatch time."""
         from types import SimpleNamespace
 
-        from app.models.planner import Task, TaskParticipant
-        from app.services.planner.tasks import MANAGERS
+        from app.models.planner import Task
+        from app.services.planner.canonical_tasks import task_service
 
         if (
             user is None
@@ -247,29 +254,19 @@ class ReminderNotifications:
             .where(
                 Task.tenant_id == _scope(),
                 Task.id == event.related_entity_id,
-                Task.deleted_at.is_(None),
+                task_service.visibility(delivery.user_id, role),
             )
             .with_for_update(read=True)
         )
         if task is None or task.status in {"done", "cancelled"}:
             return None
-        if delivery.user_id not in {task.owner_user_id, task.assignee_id} and role not in MANAGERS:
-            participant = await session.scalar(
-                select(TaskParticipant.user_id).where(
-                    TaskParticipant.tenant_id == _scope(),
-                    TaskParticipant.task_id == task.id,
-                    TaskParticipant.user_id == delivery.user_id,
-                )
-            )
-            if participant is None and task.visibility != "workspace":
-                return None
         return SimpleNamespace(id=task.id, timezone=task.timezone, default_quiet_hours=True)
 
     async def _brief_rights(self, session, delivery, event, user, tenant, member, role):
         """Reauthorize signed brief task and live source access at D18 dispatch."""
         from types import SimpleNamespace
 
-        from app.models import AgentTask
+        from app.services.notifications.attention import legacy_schedules_available
         from app.services.social.brief_schedule import report_window_from_message, schedule_for_task
 
         if (
@@ -284,6 +281,12 @@ class ReminderNotifications:
         now = datetime.now(UTC)
         if event.expires_at is not None and event.expires_at <= now:
             return None
+        # The signed v1 token is bound to its original schedule. A Task or
+        # historical inbox receipt cannot authorize a new external delivery.
+        if not await legacy_schedules_available(session):
+            return None
+        from app.models import AgentTask
+
         task = await session.scalar(
             select(AgentTask)
             .where(AgentTask.tenant_id == _scope(), AgentTask.id == event.related_entity_id)

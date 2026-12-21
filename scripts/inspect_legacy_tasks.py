@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 
-from sqlalchemy import func, null, select, text
+from sqlalchemy import case, func, null, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import async_session_maker
@@ -64,6 +64,17 @@ async def inventory(tenant_id):
             AgentTask.name.in_(tuple(DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS)).label("bootstrap_name"),
             AgentTask.last_run_at.is_not(None).label("has_run"),
             AgentTask.agent_scenario_id.is_not(None).label("has_scenario"),
+            # A malformed or null plan still needs review. Do not return its contents.
+            (AgentTask.payload.cast(JSONB) != {}).label("has_payload"),
+            AgentTask.payload["task_plan"].is_not(None).label("has_plan_key"),
+            AgentTask.last_error.is_not(None).label("has_last_error"),
+            case(
+                (
+                    (LegacyTaskId.resolution == "mapped")
+                    & (func.json_typeof(LegacyTaskId.details["attached"]) == "boolean"),
+                    LegacyTaskId.details["attached"].as_boolean(),
+                )
+            ).label("attached"),
             AgentTask.trigger_type.is_not(None).label("has_trigger"),
             func.coalesce(AgentTask.trigger_config.cast(JSONB).not_in([JSONB.NULL, {}]), False).label(
                 "has_trigger_config"

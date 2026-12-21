@@ -304,8 +304,8 @@ def _models(*, providers=None, models=None, model=None):
     )
 
 
-def _task_module():
-    """Load tasks.py with its module-level and function-local imports declared."""
+def _task_module(path=TASKS):
+    """Load the reader or historical writer with its module-level and function-local imports declared."""
     from contextlib import asynccontextmanager
 
     task = NS(
@@ -322,6 +322,7 @@ def _task_module():
     )
     task.id = 1
     manager = NS(
+        schedule_history=AsyncMock(return_value=[task]),
         get=AsyncMock(return_value=task),
         update_by_id=AsyncMock(),
         add_sources=AsyncMock(return_value=0),
@@ -368,13 +369,14 @@ def _task_module():
         pass
 
     module = _load(
-        TASKS,
+        path,
         imports={
             "app.agent.tools": NS(tool=lambda **kwargs: (lambda fn: fn)),
             "app.jobs.handlers": NS(HANDLERS={"digest": object()}),
             "app.core.tenant_context": NS(current_tenant_id=lambda: 7),
             "app.core.database": NS(new_session=lambda: session),
             "app.core.config": NS(settings=NS(SCHEDULER_TIMEZONE="UTC")),
+            "app.services.task_results": NS(schedule_history=manager.schedule_history),
             "app.models": NS(
                 AgentTask=NS(id=1, objects=manager),
                 Tenant=NS(objects=NS(get=AsyncMock(return_value=NS()))),
@@ -721,7 +723,7 @@ def test_llm_model_tool_enums_accept_capability_sets():
     assert not problems, "; ".join(problems)
 
 
-def test_task_list_resolves_agent_task_symbol():
+def test_task_list_resolves_schedule_history():
     module = _tree(TASKS)
     task_list = _function(module, "task_list")
     imported = set()
@@ -730,11 +732,12 @@ def test_task_list_resolves_agent_task_symbol():
             imported.update(alias.asname or alias.name for alias in node.names)
         elif isinstance(node, ast.Import):
             imported.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
-    assert "AgentTask" in ast.unparse(task_list)
-    assert "AgentTask" in imported
-    module, _, task = _task_module()
+    assert "AgentTask" not in ast.unparse(task_list)
+    assert "schedule_history" in imported
+    module, manager, task = _task_module()
     with _no_app_imports():
         rows = asyncio.run(module.task_list())
+    manager.schedule_history.assert_awaited_once_with()
     assert rows == [
         {
             "name": task.name,
@@ -789,7 +792,7 @@ def test_credential_disable_route_uses_canonical_single_segment():
     [pytest.param([17], id="replace-existing"), pytest.param([], id="explicit-clear")],
 )
 def test_task_update_source_edit_replaces_links(source_ids):
-    module, manager, task = _task_module()
+    module, manager, task = _task_module(ROOT / "tests/shared/legacy_agent_writers.py")
     with _no_app_imports():
         asyncio.run(module.task_update("fixture", source_ids=source_ids))
     manager.set_sources.assert_awaited_once_with(task.id, source_ids, session=ANY)
@@ -826,7 +829,7 @@ def test_generic_dispatcher_validates_arguments_against_declared_schema():
 
 
 def test_task_update_partial_payload_preserves_existing_targets():
-    module, manager, _ = _task_module()
+    module, manager, _ = _task_module(ROOT / "tests/shared/legacy_agent_writers.py")
     with _no_app_imports():
         asyncio.run(module.task_update("fixture", period="week"))
     updates = manager.update_by_id.await_args.kwargs
@@ -834,7 +837,7 @@ def test_task_update_partial_payload_preserves_existing_targets():
 
 
 def test_task_update_omitted_scenario_binding_is_preserved():
-    module, manager, task = _task_module()
+    module, manager, task = _task_module(ROOT / "tests/shared/legacy_agent_writers.py")
     with _no_app_imports():
         asyncio.run(module.task_update("fixture", period="week"))
     updates = manager.update_by_id.await_args.kwargs
@@ -845,7 +848,7 @@ def test_task_update_omitted_scenario_binding_is_preserved():
 
 
 def test_task_update_persists_requested_cron_expression():
-    module, manager, _ = _task_module()
+    module, manager, _ = _task_module(ROOT / "tests/shared/legacy_agent_writers.py")
     with _no_app_imports():
         asyncio.run(module.task_update("fixture", cron="0 10 * * *"))
     updates = manager.update_by_id.await_args.kwargs
@@ -854,7 +857,7 @@ def test_task_update_persists_requested_cron_expression():
 
 
 def test_task_update_explicitly_clears_scenario():
-    module, manager, task = _task_module()
+    module, manager, task = _task_module(ROOT / "tests/shared/legacy_agent_writers.py")
     with _no_app_imports():
         asyncio.run(module.task_update("fixture", clear_scenario=True))
     updates = manager.update_by_id.await_args.kwargs

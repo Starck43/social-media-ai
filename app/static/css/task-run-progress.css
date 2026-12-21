@@ -10,7 +10,7 @@
 .run-records-fill { display:block; height:100%; background:var(--source-color,#087f98); transition:width .25s; }
 .run-records-failure { position:absolute; inset:0 0 0 auto; width:6px; background:repeating-linear-gradient(135deg,#a46712 0,#a46712 2px,#ffe1a8 2px,#ffe1a8 4px); }
 .run-records-note { color:var(--run-muted); margin:8px 0 0; }
-.run-records-notice { border:1px solid #d5b36c; border-radius:8px; padding:12px 16px; background:#fff5e4; color:#815000; margin:0; }
+.run-records-notice { border:1px solid #d5b36c; border-radius: var(--ui-radius-control); padding:12px 16px; background:#fff5e4; color:#815000; margin:0; }
 .run-records-results { border-top:1px solid var(--run-line); padding-top:16px; margin:0; }
 .run-records--compact { gap:22px; }
 .task-source-item { padding:10px 0; border-bottom:1px solid var(--run-line,#d4dee8); font-size:14px; overflow-wrap:anywhere; }
@@ -38,7 +38,7 @@
 .task-source-coverage {
     margin-top: 12px;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface-secondary);
     font-size: 0.8125rem;
 }

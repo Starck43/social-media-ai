@@ -81,8 +81,8 @@ async def run_task_plan(
     from app.jobs.source_activity import SourceJobBusy
     from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
     from app.services.task_contracts import TaskLaunchArguments, TaskLaunchError
-    from app.services.task_launch import launch_social_task
     from app.services.task_plans import TaskPlanError
+    from tests.shared.legacy_task_launch import launch_social_task
 
     # One-off plans create a task receipt, so callers need both rights even
     # though the legacy task-run route only requires update.
@@ -208,7 +208,7 @@ async def create_task(
         # and any explicit source links commit together.
         from app.core.database import new_session
         from app.models.managers.agent_task_manager import AgentTaskManager
-        from app.services.task_creation import persist_task_create
+        from tests.shared.legacy_task_creation import persist_task_create
 
         session = new_session()
         try:
@@ -241,7 +241,7 @@ async def create_task(
         # which would otherwise mean every active workspace source.
         from app.core.database import new_session
         from app.models.managers.agent_task_manager import AgentTaskManager
-        from app.services.task_creation import persist_task_create
+        from tests.shared.legacy_task_creation import persist_task_create
 
         session = new_session()
         try:
@@ -512,7 +512,7 @@ async def run_task_oneoff(
         safe_payload.get("collection") if "collection" in safe_payload else None,
         job_type=job_type,
     )
-    from app.services.task_creation import create_task_with_sources
+    from tests.shared.legacy_task_creation import create_task_with_sources
 
     task = await create_task_with_sources(
         task_values={

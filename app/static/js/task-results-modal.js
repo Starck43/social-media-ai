@@ -220,6 +220,7 @@
             }
             const html = await response.text();
             container.innerHTML = html;
+            container.dispatchEvent(new Event('shell:popover-mount', { bubbles: true }));
             initPostsPagers(container);
             if (typeof onLoaded === "function") {
                 onLoaded();

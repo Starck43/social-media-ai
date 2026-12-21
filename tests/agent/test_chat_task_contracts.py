@@ -31,6 +31,7 @@ from app.core import database as database_module
 from app.core.config import settings
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.tasks import cron as cron_module
+from tests.shared import legacy_agent_writers
 
 TASK_NAME = "chat-task"
 TENANT_ID = 42
@@ -262,7 +263,7 @@ def install(monkeypatch):
     return _install
 
 
-async def test_task_list_reads_the_model_and_formats_rows(install) -> None:
+async def test_task_list_formats_rows() -> None:
     next_run = datetime(2026, 10, 22, 6, 30, tzinfo=timezone.utc)
     row = SimpleNamespace(
         id=17,
@@ -273,9 +274,7 @@ async def test_task_list_reads_the_model_and_formats_rows(install) -> None:
         next_run_at=next_run,
         last_status="ok",
     )
-    install(rows=[row])
-
-    assert await tasks.task_list() == [
+    assert tasks._schedule_rows([row]) == [
         {
             "id": 17,
             "task_url": "/web/tasks/legacy/agent/17",
@@ -304,7 +303,7 @@ def test_task_tools_keep_registration_and_confirmation_metadata() -> None:
 async def test_task_add_omits_unset_fields_and_forwards_one_session(install) -> None:
     env = install(sources=[_source(11), _source(12)])
 
-    result = await tasks.task_add(
+    result = await legacy_agent_writers.task_add(
         name="collector",
         cron="0 9 * * *",
         job_type="collect",
@@ -324,7 +323,9 @@ async def test_task_add_omits_unset_fields_and_forwards_one_session(install) -> 
 async def test_task_add_empty_source_list_is_an_explicit_replacement(install) -> None:
     env = install()
 
-    await tasks.task_add(name="collector", cron="0 9 * * *", job_type="collect", source_ids=[], start_date="2026-02-01")
+    await legacy_agent_writers.task_add(
+        name="collector", cron="0 9 * * *", job_type="collect", source_ids=[], start_date="2026-02-01"
+    )
 
     assert env.trace.calls == [{"task_id": TASK_ID, "source_ids": [], "session": env.session}]
     assert env.tasks.created[0]["session"] is env.session
@@ -334,7 +335,7 @@ async def test_task_update_omitted_fields_keep_existing_values(install) -> None:
     task = _task()
     env = install(task=task)
 
-    result = await tasks.task_update(name=TASK_NAME)
+    result = await legacy_agent_writers.task_update(name=TASK_NAME)
 
     assert result["status"] == "updated"
     update = env.tasks.updates[0]
@@ -351,12 +352,12 @@ async def test_task_update_clear_scenario_and_conflicting_id(install) -> None:
     task = _task(job_type="learn", payload={})
     env = install(task=task)
 
-    cleared = await tasks.task_update(name=TASK_NAME, clear_scenario=True)
+    cleared = await legacy_agent_writers.task_update(name=TASK_NAME, clear_scenario=True)
     assert cleared["status"] == "updated"
     assert env.tasks.updates[0]["agent_scenario_id"] is None
 
     env.tasks.updates.clear()
-    refused = await tasks.task_update(name=TASK_NAME, clear_scenario=True, scenario_id=5)
+    refused = await legacy_agent_writers.task_update(name=TASK_NAME, clear_scenario=True, scenario_id=5)
     assert refused.get("error")
     assert env.tasks.updates == []
     assert env.trace.calls == []
@@ -372,7 +373,7 @@ async def test_task_update_clear_scenario_and_conflicting_id(install) -> None:
 async def test_task_update_one_sided_bound_preserves_the_other(install, field, value, expected) -> None:
     env = install(task=_task())
 
-    await tasks.task_update(name=TASK_NAME, **{field: value})
+    await legacy_agent_writers.task_update(name=TASK_NAME, **{field: value})
 
     payload = env.tasks.updates[0]["payload"]
     assert payload["cli_dates"] == expected
@@ -384,7 +385,7 @@ async def test_task_update_saves_cron_and_next_run_together(install, monkeypatch
     monkeypatch.setattr(cron_module, "next_run_at", lambda expression, timezone_name: planned)
     env = install(task=_task(job_type="learn", payload={}))
 
-    await tasks.task_update(name=TASK_NAME, cron="0 10 * * *")
+    await legacy_agent_writers.task_update(name=TASK_NAME, cron="0 10 * * *")
 
     update = env.tasks.updates[0]
     assert update["cron_expr"] == "0 10 * * *"
@@ -394,8 +395,8 @@ async def test_task_update_saves_cron_and_next_run_together(install, monkeypatch
 async def test_task_update_replaces_sources_exactly_including_empty(install) -> None:
     env = install(task=_task(job_type="learn", payload={}), sources=[_source(11), _source(13)])
 
-    await tasks.task_update(name=TASK_NAME, source_ids=[11, 13])
-    await tasks.task_update(name=TASK_NAME, source_ids=[])
+    await legacy_agent_writers.task_update(name=TASK_NAME, source_ids=[11, 13])
+    await legacy_agent_writers.task_update(name=TASK_NAME, source_ids=[])
 
     assert [call["source_ids"] for call in env.trace.calls] == [[11, 13], []]
     assert all(call["session"] is env.session for call in env.trace.calls)
@@ -414,7 +415,7 @@ async def test_task_update_merges_after_the_task_lock(install, monkeypatch) -> N
         return task
 
     monkeypatch.setattr(AgentTaskManager, "_lock_task_for_mutation", locked_current)
-    await tasks.task_update(name=TASK_NAME, period="week")
+    await legacy_agent_writers.task_update(name=TASK_NAME, period="week")
 
     payload = env.tasks.updates[0]["payload"]
     assert payload["brands"] == ["concurrent"]
@@ -438,7 +439,7 @@ async def test_task_update_merges_after_the_task_lock(install, monkeypatch) -> N
 async def test_task_update_refuses_bad_source_ids_before_writes(install, source_ids, sources, fragment) -> None:
     env = install(task=_task(job_type="learn", payload={}), sources=sources)
 
-    result = await tasks.task_update(name=TASK_NAME, source_ids=source_ids)
+    result = await legacy_agent_writers.task_update(name=TASK_NAME, source_ids=source_ids)
 
     assert fragment in result["error"]
     assert env.tasks.updates == []
@@ -457,7 +458,7 @@ async def test_task_update_refuses_bad_source_ids_before_writes(install, source_
 async def test_task_add_refuses_bad_source_ids_before_task_write(install, source_ids, sources, fragment) -> None:
     env = install(sources=sources)
 
-    result = await tasks.task_add(
+    result = await legacy_agent_writers.task_add(
         name="collector",
         cron="0 9 * * *",
         job_type="collect",
@@ -479,7 +480,7 @@ async def test_task_add_targets_do_not_touch_the_scenario_payload(install) -> No
     )
     env = install(scenario=scenario)
 
-    result = await tasks.task_add(
+    result = await legacy_agent_writers.task_add(
         name="analyzer",
         cron="0 9 * * *",
         job_type="analyze",

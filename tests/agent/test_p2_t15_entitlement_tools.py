@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 from app.agent.toolset import tasks
 from app.services.tenancy.entitlements import EntitlementDecision, EntitlementDenied
+from tests.shared import legacy_agent_writers
 
 __source_only__ = True
 
@@ -76,7 +77,7 @@ async def test_task_plan_includes_same_workspace_decision(monkeypatch):
 async def test_execute_once_returns_bounded_structured_entitlement_denial(monkeypatch):
     decision = _decision("plan_expired")
     monkeypatch.setattr(
-        "app.services.task_launch.launch_social_task", AsyncMock(side_effect=EntitlementDenied(decision))
+        "tests.shared.legacy_task_launch.launch_social_task", AsyncMock(side_effect=EntitlementDenied(decision))
     )
     plan = {
         "goal": "Find repair requests",
@@ -85,7 +86,7 @@ async def test_execute_once_returns_bounded_structured_entitlement_denial(monkey
         "collection": {"queries": ["repair"]},
     }
 
-    result = await tasks.task_execute_once(request_id="p2-t15-request", plan=plan, job_type="collect")
+    result = await legacy_agent_writers.task_execute_once(request_id="p2-t15-request", plan=plan, job_type="collect")
 
     assert result == {
         "error": "Task launch is denied by workspace policy.",

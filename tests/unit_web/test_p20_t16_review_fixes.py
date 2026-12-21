@@ -67,7 +67,8 @@ def test_dialog_composer_keeps_one_send_or_stop_control():
     assert '@click="handleAttachClick()"' in actions
     assert '@click="sending ? stopGeneration() : sendMessage()"' in actions
     assert (
-        ':disabled="(pending && !sending) || workspaceContextBlocked() || isLocalOnlyBlocked() || conversationBlocked()"'
+        ':disabled="(pending && !sending) || (!sending && (modelSaving || modelUnsynced || attachmentModelIssue())) '
+        '|| conversationLoading || isLocalOnlyBlocked() || conversationBlocked()"'
         in actions
     )
     assert '<input type="hidden" name="_csrf" value="{{ csrf }}">' in composer

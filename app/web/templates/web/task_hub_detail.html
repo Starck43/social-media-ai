@@ -3,6 +3,14 @@
 {% from "web/_macros.html" import choice_check %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% from "web/_pickers.html" import popover_select, member_picker %}
+{% macro instructions_launcher(panel) %}
+{% if panel %}
+<button type="button" class="task-methodology-toggle-btn task-scenario-instructions" data-methodology-toggle
+        aria-expanded="false" aria-controls="task-methodology-sidebar">
+    {{ icon('document') }}<span>Инструкции агента · v{{ panel.current_revision }}</span>
+</button>
+{% endif %}
+{% endmacro %}
 {% set embedded_editor = embedded_editor | default(false) %}
 
 {% set refs = actions.actions | map(attribute='reference') | list %}
@@ -45,6 +53,20 @@
 {% set req_manage = (request is defined and request.query_params.get('tab') == 'manage') or (edit_step | default('') == 'manage') %}
 {% set req_results = (request is defined and request.query_params.get('tab') == 'results') or (edit_step | default('') == 'results') %}
 {% set default_tab = 'results' if (req_results and not is_new_assist) else ('edit' if (req_edit and not req_manage) else ('edit' if (is_new_assist and editable) else ('agent' if (is_new_assist and can_show_agent) else 'manage'))) %}
+{% set has_tab_context = not is_new_assist or editable or can_open_dialog %}
+{% set task_questions = [] %}
+{% if can_open_dialog %}
+    {% if needs_setup and editable %}
+        {% set _ = task_questions.append({'label': 'Завершить настройку', 'prompt': 'Проверь, каких настроек не хватает этой задаче, и предложи, как их заполнить. Пока ничего не сохраняй и не запускай.'}) %}
+    {% endif %}
+    {% set _ = task_questions.append({'label': 'План и шаги по задаче', 'prompt': 'Помоги составить план выполнения этой задачи с учётом её текущих настроек. Пока ничего не меняй.'}) %}
+    {% if has_configured_plan %}
+        {% set _ = task_questions.append({'label': 'Что мешает выполнению?', 'prompt': 'Проверь доступные настройки, подключения и риски выполнения этой задачи. Ничего не меняй.'}) %}
+    {% endif %}
+    {% if actions.get('latest_run') %}
+        {% set _ = task_questions.append({'label': 'Итоги и следующий шаг', 'prompt': 'Подведи итог по доступным результатам этой задачи и предложи следующий шаг. Отдели факты от предположений.'}) %}
+    {% endif %}
+{% endif %}
 {% set _emb_q = '?embedded=1' if embedded_editor else '' %}
 {% set _manage_return = '/web/tasks/' ~ task.id ~ ('?embedded=1&tab=manage' if embedded_editor else '?tab=manage') %}
 {% set _automation = automation | default({'platforms': {}, 'sources': [], 'scenarios': []}) %}
@@ -69,6 +91,8 @@
 {% if methodology_panel | default(none) or has_type_settings %}
 <link rel="stylesheet" href="{{ static_v('css/model-picker.css') }}">
 <script defer src="{{ static_v('js/model-picker.js') }}"></script>
+{% endif %}
+{% if has_tab_context or methodology_panel | default(none) or has_type_settings %}
 <script defer src="{{ static_v('js/task-methodology-sidebar.js') }}"></script>
 {% endif %}
 
@@ -76,6 +100,14 @@
 
 {% block page_actions %}
 <a class="ui-control task-editor-back" href="/web/tasks" aria-label="К списку задач">{{ icon('arrow-left') }}<span>К списку задач</span></a>
+{% endblock %}
+
+{% block heading_tools_before_notifications %}
+{% if has_tab_context %}
+<button type="button" class="shell-icon-button" data-task-context-toggle hidden
+        aria-controls="task-tab-context" aria-expanded="false"
+        aria-label="Открыть боковую панель задачи" title="Боковая панель задачи">{{ icon('panel-right') }}</button>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -105,11 +137,8 @@
         "context_id": "task:" ~ task.id,
         "boundary": "cloud",
         "summary": task.status_label ~ (" · последний запуск: " ~ run_labels.get(actions["latest_run"].status, "Статус уточняется") if actions.get("latest_run") else ""),
-        "suggestions": [
-            {"label": "План и шаги по задаче", "prompt": "Помоги составить чёткий план выполнения задачи «" ~ task.title ~ "» с учётом текущих параметров."},
-            {"label": "Что мешает выполнению?", "prompt": "Проверь ограничения, подключения и возможные риски по задаче «" ~ task.title ~ "»."},
-            {"label": "Итоги и следующий шаг", "prompt": "Подведи краткий итог по задаче «" ~ task.title ~ "» и предложи следующий шаг."}
-        ]
+        "suggestions": task_questions,
+        "task_chat_authorized": can_open_dialog
     } | tojson }}</script>
 
     {% if setup_saved | default(false) %}
@@ -185,12 +214,6 @@
                 {{ icon('sliders') }}<span>Настройки сбора</span>
             </button>
             {% endif %}
-            {% if methodology_panel | default(none) %}
-            <button type="button" class="task-methodology-toggle-btn" data-methodology-toggle
-                    aria-expanded="false" aria-controls="task-methodology-sidebar">
-                {{ icon('panel-right') }}<span>Инструкции агента · v{{ methodology_panel.current_revision }}</span>
-            </button>
-            {% endif %}
         </div>
         </div>
 
@@ -224,7 +247,7 @@
         {% if not is_new_assist %}
         <!-- TAB 1: MANAGEMENT (Управление) -->
         <div class="task-drawer-pane" id="task-editor-manage" data-hub-tab-pane="manage" {% if default_tab != 'manage' %}hidden{% endif %}>
-            <div class="task-drawer-summary-box">
+            <div class="task-drawer-summary-box" id="task-management-summary">
                 {% include "web/_task_digest_link.html" %}
                 {% if task.description %}
                 <p class="task-editor-description">{{ task.description }}</p>
@@ -501,7 +524,7 @@
                 </div>
             </div>
 
-            <div class="task-drawer-section" aria-labelledby="task-results-card" data-task-run-history="/web/tasks/{{ task.id }}/run-history">
+            <div class="task-drawer-section" id="task-management-runs" aria-labelledby="task-results-card" data-task-run-history="/web/tasks/{{ task.id }}/run-history">
                 {% include "web/_task_run_history.html" %}
             </div>
 
@@ -625,20 +648,19 @@
                     <div class="task-drawer-automation-head">
                         <div class="task-drawer-automation-title">
                             {{ icon('sparkles') }}
-                            <span>{{ task.get('scenario_name') or task.get('task_type_label') }}</span>
+                            <span>{{ task.get('scenario_name') or task.get('task_type_label') or 'Автоматизация' }}</span>
+                            <span class="task-hub-pill task-hub-pill--scenario">Настроено</span>
                         </div>
-                        <span class="task-hub-pill task-hub-pill--scenario">
-                            {% if task.trigger and task.trigger.enabled %}{{ task.trigger.get('schedule_label') or 'Расписание активно' }}
-                            {% elif task.trigger %}{{ task.trigger.get('schedule_label') or 'Расписание' }} (пауза)
-                            {% else %}Настроено{% endif %}
-                        </span>
+                        {{ instructions_launcher(methodology_panel | default(none)) }}
                     </div>
 
                     <dl class="task-editor-facts">
+                        {% if task.get('task_type_label') %}
                         <div>
                             <dt>Тип задачи</dt>
-                            <dd>{{ task.get('task_type_label') or 'Автоматизация' }}</dd>
+                            <dd>{{ task.task_type_label }}</dd>
                         </div>
+                        {% endif %}
                         {% if task.get('platform_label') %}
                         <div>
                             <dt>Платформа</dt>
@@ -691,7 +713,7 @@
                     {% if not plan_values.get('plan_readonly') %}
                     <div class="task-inline-schedule" data-inline-schedule>
                         <span class="task-editor-label">Расписание автозапуска</span>
-                        {{ legacy_schedule_block(plan_values.get('cron_expr', '@once'), plan_values.get('schedule_timezone') or task.timezone) }}
+                        {{ legacy_schedule_block(plan_values.get('cron_expr', '@once'), plan_values.get('schedule_timezone') or task.timezone, hide_manual_preview=true) }}
                     </div>
                     {% endif %}
                     {% else %}
@@ -764,6 +786,7 @@
         {% else %}
         <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab != 'edit' %}hidden{% endif %}>
             <div class="task-drawer-summary-box">
+                {{ instructions_launcher(methodology_panel | default(none)) }}
                 {% if task.description %}
                 <p class="task-editor-description">{{ task.description }}</p>
                 {% else %}
@@ -822,6 +845,9 @@
         </div>
         {% endif %}
     </section>
+    {% if has_tab_context %}
+    {% include "web/_task_tab_context.html" %}
+    {% endif %}
     {% if has_type_settings %}
     <dialog class="task-instructions-layer" aria-labelledby="task-type-title">
         <aside class="task-methodology-panel ui-side-panel" id="task-type-sidebar" data-type-sidebar hidden>

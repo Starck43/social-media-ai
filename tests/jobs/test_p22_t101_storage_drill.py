@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.jobs.dispatcher import _execute_claimed
 from app.models.managers.job_manager import JobManager
 from app.services import task_run_operations
+from app.services.task_launch import launch_published_task
 from app.services.task_run_admission import task_run_service
 from tests.jobs.test_p22_t04_run_admission_db import _publish
 from tests.shared.maintenance_storage import without_schedules
@@ -27,9 +28,7 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
         task, reference, _ = await _publish(workspace)
 
         async def admit():
-            return await task_run_service.admit_manual(
-                task.id, expected_revision=reference.revision, request_key="t101-native"
-            )
+            return await launch_published_task(task.id, expected_revision=reference.revision, request_key="t101-native")
 
         with workspace.scope():
             first, other = await asyncio.gather(admit(), admit())

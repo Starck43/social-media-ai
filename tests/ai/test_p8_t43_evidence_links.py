@@ -24,7 +24,7 @@ from app.services.monitoring.collector import _attach_parent_context
 from app.services.monitoring.ingest import normalize_channel_post
 from app.services.social.tg_client import TelegramClient
 from app.services.social.vk_client import VKClient
-from app.services.task_results import task_result
+from app.services.task_results import _result_for_schedule
 from app.types import ActionType
 from app.utils.collected_content import build_staged_rows
 
@@ -526,7 +526,7 @@ async def test_agent_task_result_serializes_post_and_media_links_with_cross_tena
     full_grants = frozenset((name, ActionType.VIEW) for name in ("agenttask", "source", "aianalytics"))
 
     with tenant_scope(2), permission_scope(user, member_grants=full_grants):
-        res_t2 = await task_result(4, limit=5)
+        res_t2 = await _result_for_schedule(await app.models.AgentTask.objects.get(id=4), limit=5)
 
     assert res_t2 is not None
     assert len(res_t2["analyses"]) == 1
@@ -550,7 +550,7 @@ async def test_agent_task_result_serializes_post_and_media_links_with_cross_tena
 
     # Foreign tenant 9 cannot read tenant 2's task or evidence links
     with tenant_scope(9), permission_scope(user, member_grants=full_grants):
-        res_t9 = await task_result(4, limit=5)
+        res_t9 = await _result_for_schedule(await app.models.AgentTask.objects.get(id=4), limit=5)
     assert res_t9 is None
 
 

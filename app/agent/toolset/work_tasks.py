@@ -37,7 +37,9 @@ async def _call(operation, *, conflict: str = "stale") -> Any:
         return _failure("not_found")
     except PlannerConflict:
         return _failure(conflict)
-    except (ExecutionPlanError, TaskRunAdmissionError):
+    except (ExecutionPlanError, TaskRunAdmissionError) as error:
+        if str(error) == "workspace_task_limit":
+            return {"error": "Pause another schedule or change the workspace plan", "code": "workspace_task_limit"}
         return _failure("invalid")
     except PermissionError:
         return _failure("denied")

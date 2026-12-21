@@ -71,7 +71,7 @@ body[data-shell-section="sources"] .shell-page-heading {
     flex-wrap: wrap;
     background: var(--color-surface-secondary);
     padding: .75rem;
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
     margin-top: .875rem;
 }
 
@@ -148,7 +148,7 @@ body[data-shell-section="sources"] .shell-page-heading {
     text-align: start;
     padding: .375rem;
     border: 0;
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
     background: transparent;
     color: var(--color-text-secondary);
     font: inherit;
@@ -177,7 +177,7 @@ body[data-shell-section="sources"] .shell-page-heading {
     margin-top: .5rem;
     font-size: .8125rem;
     background: var(--color-surface-secondary);
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
 }
 
 .sources-detail .source-breakdown ol {

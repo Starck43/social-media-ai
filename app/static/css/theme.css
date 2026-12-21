@@ -239,6 +239,13 @@ html.dark,
 */
 :root {
     --cn-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-    --cn-radius: 6px;
-    --cn-radius-sm: 4px;
+    /* Canonical shared UI geometry tokens (referenced across ui.css, ui-connectors.css, shell.css, and page CSS) */
+    --ui-radius-card: .75rem;
+    --ui-radius-control: .5rem;
+    --ui-radius-badge: .375rem;
+    --ui-control-height: 38px;
+    --ui-control-height-touch: 44px;
+    /* Legacy console radius aliases kept in sync with the unified radius scale */
+    --cn-radius: var(--ui-radius-card);
+    --cn-radius-sm: var(--ui-radius-control);
 }

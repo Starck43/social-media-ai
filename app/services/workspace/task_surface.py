@@ -1,8 +1,4 @@
-"""Read-time task hub and confirmed handoff between the two owning aggregates.
-
-Only opaque planner references live in agent payloads. No copied task/calendar
-state, provider content, automatic completion, or additional persistence schema.
-"""
+"""Task calendar, scoped creation origins and canonical task actions."""
 
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
@@ -14,19 +10,15 @@ from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import AgentTask, Job, Task, Tenant, TenantUser, User, WorkspaceRole
+from app.models import Task, Tenant, TenantUser, User, WorkspaceRole
 from app.models.planner.legacy import LegacyTaskId
 from app.services.calendar.service import calendar_service
 from app.services.planner.canonical_tasks import task_service
-from app.services.planner.contracts import TaskCreate, TaskUpdate
-from app.services.planner.legacy_migration import AGENT_NAMESPACE, PLANNER_NAMESPACE, compatibility_writer
+from app.services.planner.legacy_migration import PLANNER_NAMESPACE
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
-from app.services.task_contracts import agent_task_url
-from app.services.task_creation import persist_task_create
 from app.types import ActionType
 
 PAGE_SIZE = 50
-REFERENCE_KEY = "planner_reference"
 
 
 async def actor_identity(session, resource, action=ActionType.VIEW, *, write_lock=False):
@@ -130,34 +122,6 @@ async def _mapped_task_ids(session, namespace, legacy_ids):
         return {}
 
 
-def _agent_card_href(task_id, mapped):
-    canonical = mapped.get(task_id)
-    return f"/tasks/{canonical}" if canonical is not None else agent_task_url(task_id)
-
-
-async def _agent_page(session, start_utc, end_utc, after=None):
-    """Month schedules share the scheduler's eligibility and source visibility."""
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    identity = await actor_identity(session, "agenttask")
-    grants = workspace_grants(identity[2])
-    include_sources = ("source", ActionType.VIEW) in grants and has_permission(
-        get_current_user(), "source", ActionType.VIEW
-    )
-    page = await AgentTaskManager().upcoming_effective_range(
-        start=start_utc,
-        end=end_utc,
-        include_source_based=include_sources,
-        limit=PAGE_SIZE,
-        after=after,
-        include_prune=("job", ActionType.UPDATE) in grants,
-    )
-    rows = page["items"]
-    if ("job", ActionType.UPDATE) not in grants:
-        rows = [task for task in rows if task.job_type != "prune"]
-    return rows, page["complete"]
-
-
 async def calendar_view(
     *,
     timezone_name="UTC",
@@ -165,9 +129,6 @@ async def calendar_view(
     month=None,
     before_planner=None,
     before_event=None,
-    before_agent=None,
-    after_agent_at=None,
-    after_agent_id=None,
 ):
     zone = ZoneInfo(timezone_name)
     now = datetime.now(zone)
@@ -179,28 +140,12 @@ async def calendar_view(
     next_day = date(year + (month == 12), month % 12 + 1, 1)
     start_utc = datetime(year, month, 1, tzinfo=zone).astimezone(timezone.utc)
     end_utc = datetime(next_day.year, next_day.month, 1, tzinfo=zone).astimezone(timezone.utc)
-    if before_agent is not None:
-        raise ValueError("agent_cursor_unsupported")
-    if (after_agent_at is None) != (after_agent_id is None):
-        raise ValueError("invalid_agent_cursor")
-    agent_cursor = None
-    if after_agent_at is not None:
-        try:
-            cursor_time = datetime.fromisoformat(after_agent_at)
-            if cursor_time.tzinfo is None or cursor_time.utcoffset() is None:
-                raise ValueError
-            cursor_time = cursor_time.astimezone(timezone.utc)
-            if not start_utc <= cursor_time < end_utc or not _positive(after_agent_id):
-                raise ValueError
-            agent_cursor = (cursor_time, after_agent_id)
-        except (ValueError, TypeError, OverflowError):
-            raise ValueError("invalid_agent_cursor") from None
     cursors = {"planner": _cursor(before_planner), "event": _cursor(before_event)}
     providers = []
-    for kind, permission in (("planner", "plannertask"), ("event", "plannertask"), ("agent", "agenttask")):
+    for kind in ("planner", "event"):
         provider = {"kind": kind, "status": "denied", "items": [], "next_before_id": None}
         providers.append(provider)
-        if not has_permission(get_current_user(), permission, ActionType.VIEW):
+        if not has_permission(get_current_user(), "plannertask", ActionType.VIEW):
             continue
         try:
             async with async_session_maker() as session, session.begin():
@@ -357,29 +302,6 @@ async def calendar_view(
                                     **calendar_schedule(row["when"], zone),
                                 }
                             )
-                else:
-                    rows, provider["range_complete"] = (
-                        await _agent_page(session, start_utc, end_utc, agent_cursor)
-                        if agent_cursor
-                        else await _agent_page(session, start_utc, end_utc)
-                    )
-                    if not provider["range_complete"] and rows:
-                        provider["next_agent_at"] = rows[-1].next_run_at.astimezone(timezone.utc).isoformat()
-                        provider["next_agent_id"] = rows[-1].id
-                    mapped = await _mapped_task_ids(session, AGENT_NAMESPACE, [task.id for task in rows])
-                    for task in rows:
-                        if task.next_run_at is not None:
-                            items.append(
-                                {
-                                    "key": f"agent:{task.id}",
-                                    "title": task.name,
-                                    "kind": "run",
-                                    "kind_label": "Запуск",
-                                    "canonical_task_id": mapped.get(task.id),
-                                    "href": _agent_card_href(task.id, mapped),
-                                    **calendar_schedule(task.next_run_at, zone),
-                                }
-                            )
                 provider.update(status="available", items=list({item["key"]: item for item in items}.values()))
         except PermissionError:
             provider["status"] = "denied"
@@ -389,82 +311,6 @@ async def calendar_view(
             # Discard partial output; failures must never look like an empty source.
             provider.update(status="source_unavailable", items=[], next_before_id=None)
     return {"today": now.date().isoformat(), "year": year, "month": month, "providers": providers}
-
-
-async def create_linked_assignment(*, task_values, source_ids, tenant_id, planner_id, expected_version):
-    if not _positive(planner_id) or not _positive(expected_version):
-        raise ValueError("invalid_planner_reference")
-    async with async_session_maker() as session, session.begin():
-        # Own the workspace write lock before source admission/task locks.
-        identity = await actor_identity(session, "plannertask", write_lock=True)
-        await actor_identity(session, "agenttask", ActionType.CREATE)
-        task = await planner_service._task(session, planner_id, identity, lock=True)
-        if tenant_id != identity[0] or task.version != expected_version:
-            raise PlannerConflict("planner_changed")
-        canonical_planner = await compatibility_writer.planner(session, task)
-        payload = dict(task_values.get("payload") or {})
-        payload[REFERENCE_KEY] = {"tenant_id": identity[0], "task_id": task.id}
-        return await persist_task_create(
-            session,
-            task_values={**task_values, "payload": payload},
-            source_ids=source_ids,
-            tenant_id=tenant_id,
-            canonical_owner_id=identity[1],
-            attach_to_task_id=canonical_planner.id,
-        )
-
-
-async def _result(session, agent_id, job_id, *, write=False):
-    if not _positive(agent_id) or not _positive(job_id):
-        raise PlannerUnavailable("result_unavailable")
-    # Planner write lock first prevents a read->write workspace lock upgrade.
-    identity = await planner_service._actor(session, ActionType.UPDATE if write else ActionType.VIEW)
-    await actor_identity(session, "agenttask")
-    await actor_identity(session, "job")
-    agent = await session.scalar(
-        select(AgentTask).where(AgentTask.tenant_id == identity[0], AgentTask.id == agent_id).with_for_update(read=True)
-    )
-    job = await session.scalar(
-        select(Job)
-        .where(Job.tenant_id == identity[0], Job.id == job_id, Job.agent_task_id == agent_id, Job.status == "done")
-        .with_for_update(read=True)
-    )
-    reference = (agent.payload or {}).get(REFERENCE_KEY) if agent is not None else None
-    if (
-        job is None
-        or not isinstance(reference, dict)
-        or reference.get("tenant_id") != identity[0]
-        or not _positive(reference.get("task_id"))
-    ):
-        raise PlannerUnavailable("result_unavailable")
-    task = await planner_service._task(session, reference["task_id"], identity, lock=write)
-    return await planner_service.get(task.id, session=session)
-
-
-async def result_preview(agent_id, job_id):
-    async with async_session_maker() as session, session.begin():
-        task = await _result(session, agent_id, job_id)
-        return {"task": task, "agent_id": agent_id, "job_id": job_id}
-
-
-async def apply_result(agent_id, job_id, expected_version, *, operation, annotation=""):
-    if operation not in {"annotate", "complete"} or not _positive(expected_version):
-        raise ValueError("invalid_result_decision")
-    async with async_session_maker() as session, session.begin():
-        task = await _result(session, agent_id, job_id, write=True)
-        if task.version != expected_version or task.status in {"done", "cancelled"}:
-            raise PlannerConflict("planner_changed")
-        if operation == "complete":
-            return (await planner_service.complete(task.id, expected_version, session=session)).task
-        note = annotation.strip()
-        if not note:
-            raise ValueError("annotation_required")
-        description = f"{task.description}\n\n{note}\n{agent_task_url(agent_id)} (Job #{job_id})".strip()
-        return await planner_service.update(
-            task.id,
-            TaskUpdate(expected_version=expected_version, scope="occurrence", description=description),
-            session=session,
-        )
 
 
 async def quick_origin(
@@ -540,38 +386,6 @@ async def quick_origin(
             raise PlannerUnavailable("origin_unavailable")
         href = f"/communications?thread_id={thread_id}"
     return {"kind": origin, "id": origin_id, "href": href}
-
-
-async def quick_create(title, description="", *, origin=None, origin_id=None, boundary="cloud", thread_id=None):
-    async with async_session_maker() as session, session.begin():
-        # Lock planner first, then inspect the referenced source in the same UoW.
-        await planner_service._actor(session, ActionType.CREATE)
-        reference = await quick_origin(
-            origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id, session=session
-        )
-        if reference:
-            description = f"{description}\n\n{reference['href']}".strip()
-        return await planner_service.create(TaskCreate(title=title, description=description), session=session)
-
-
-async def linked_planner(agent):
-    """Resolve a reference under current visibility; never show stale task text."""
-    reference = (agent.payload or {}).get(REFERENCE_KEY)
-    if reference is None:
-        return None
-    if (
-        not isinstance(reference, dict)
-        or reference.get("tenant_id") != current_tenant_id()
-        or agent.tenant_id != current_tenant_id()
-        or not _positive(reference.get("task_id"))
-        or not has_permission(get_current_user(), "plannertask", ActionType.VIEW)
-    ):
-        return {"status": "unavailable"}
-    try:
-        task = await planner_service.get(reference["task_id"])
-    except (LookupError, ValueError, PermissionError):
-        return {"status": "unavailable"}
-    return {"status": "available", "task": task}
 
 
 async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):

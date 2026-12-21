@@ -41,7 +41,7 @@ select[data-filtered-select][hidden], .permission-transfer[hidden], .permission-
     position: relative; display: block; flex: 1; min-height: 0; width: 100%;
     margin: 0; padding: 0; list-style: none; gap: 0; align-content: start;
     overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; scrollbar-gutter: stable;
-    touch-action: pan-y; border: 1px solid var(--tblr-border-color); border-radius: .375rem;
+    touch-action: pan-y; border: 1px solid var(--tblr-border-color); border-radius: var(--ui-radius-badge);
     background: var(--tblr-bg-surface);
 }
 .permission-transfer .permission-transfer-list > li {
@@ -79,7 +79,7 @@ select[data-filtered-select][hidden], .permission-transfer[hidden], .permission-
 .permission-transfer-arrow-icon { font-size: 1.25rem; line-height: 1; }
 .permission-transfer-mark-count {
     position: absolute; top: -.25rem; right: -.25rem; display: grid; place-items: center;
-    min-width: 1.125rem; height: 1.125rem; padding: 0 .2rem; border-radius: 1rem;
+    min-width: 1.125rem; height: 1.125rem; padding: 0 .2rem; border-radius: var(--ui-radius-card);
     background: var(--tblr-bg-surface-secondary); color: var(--tblr-body-color);
     font-size: .6875rem; line-height: 1; font-variant-numeric: tabular-nums;
 }

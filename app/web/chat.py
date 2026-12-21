@@ -17,7 +17,7 @@ import json as json_mod
 import logging
 import re
 from datetime import timezone
-from typing import Any
+from typing import Annotated, Any
 
 from dateutil import parser as dateutil_parser
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -30,8 +30,8 @@ from app.services.task_chat import (
     task_chat_actor_id,
     task_chat_service,
 )
+from app.web.chat_workspace import retired_task_selection
 from app.web.chat_workspace import router as workspace_router
-from app.web.chat_workspace import selected_task, workspace_denied
 from app.web.deps import add_flash, ensure_csrf, render, render_section_denied
 from app.web.nav import section_of
 
@@ -55,14 +55,15 @@ def _chat_path(request: Request) -> str:
 
 
 def _conversation_task_id(value: str | None) -> int | None:
-    """Parse the `task:<id>` conversation selector. Anything else is the main chat."""
-    if not isinstance(value, str):
+    """Only an omitted selector or explicit main names the general chat."""
+    if value in (None, "", "main"):
         return None
-    prefix, _, rest = value.strip().partition(":")
-    if prefix != "task" or not rest.isdigit():
-        return None
-    task_id = int(rest)
-    return task_id if task_id > 0 else None
+    if not isinstance(value, str) or not re.fullmatch(r"task:[1-9][0-9]{0,9}", value):
+        raise TaskChatDenied("conversation_unavailable")
+    task_id = int(value[5:])
+    if task_id > 2**31 - 1:
+        raise TaskChatDenied("conversation_unavailable")
+    return task_id
 
 
 def _conversation_value(scope: ChatScope | None) -> str:
@@ -808,13 +809,13 @@ async def chat_send(
     request: Request,
     text: str = Form(""),
     token: str = Form("", alias="_csrf"),
-    task_id: int | None = Form(None),
+    task_id: Annotated[int | None, Form()] = None,
     attachment_ids: str | None = Form(None),
     confirm_large: str | None = Form(None),
     context_type: str | None = Form(None),
     context_id: str | None = Form(None),
     boundary: str | None = Form(None),
-    conversation: str = Form(""),
+    conversation: Annotated[str, Form()] = "",
     draft_context: str | None = Form(None),
 ):
     """Run one agent turn and show the answer on the same page.
@@ -843,6 +844,12 @@ async def chat_send(
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
         return RedirectResponse("/chat", status_code=302)
     user, tenant_id = actor
+
+    if task_id is not None:
+        if is_ajax:
+            return retired_task_selection()
+        add_flash(request, "error", "Выберите задачу заново в чате.")
+        return RedirectResponse("/web/chat", status_code=303)
 
     session_store = getattr(request, "session", None)
     saved_context = (session_store.get("evidence_context") if isinstance(session_store, dict) else None) or {}
@@ -901,11 +908,7 @@ async def chat_send(
         add_flash(request, "error", message)
         return RedirectResponse(_chat_path(request), status_code=303)
 
-    resolved_task_id = task_id if type(task_id) is int else None
-    # A task conversation carries its own server-resolved topic: the submitted
-    # task id cannot establish or replace it.
     if scope.is_task:
-        resolved_task_id = None
         # A slash command (/stop clears the dialog, /help, ...) is handled by the
         # runtime by its first token; wrapping it in the task topic would turn
         # it into an ordinary model prompt.
@@ -942,22 +945,6 @@ async def chat_send(
                 + "сохранение плана ещё раз.]\n"
                 + text
             )
-    # An explicit selection is context, never authority. Validate it again at
-    # send time; keep confirmation replies unchanged for the shared runtime gate.
-    if resolved_task_id is not None and not await _confirmation_pending(scope.session_id):
-        denied = workspace_denied(request)
-        if denied is not None:
-            return denied
-        try:
-            definition = await selected_task(request, resolved_task_id) if resolved_task_id > 0 else None
-        except PermissionError:
-            definition = None
-        if definition is None:
-            if is_ajax:
-                return JSONResponse({"error": "Выбранная задача больше недоступна. Снимите выбор."}, status_code=403)
-            add_flash(request, "error", "Выбранная задача недоступна")
-            return RedirectResponse("/chat", status_code=303)
-        text = f"[Контекст: задача #{resolved_task_id}]\n{text}"
 
     turn_attachments: list[dict] = []
     if parsed_att_ids:
@@ -1140,18 +1127,16 @@ async def older_chat(request: Request, conversation: str, kind: str, anchor: int
     denied = _chat_denied(request, True)
     if denied is not None:
         return denied
-    if conversation != "main" and (
-        not conversation.startswith("task:")
-        or not conversation[5:].isascii()
-        or not conversation[5:].isdigit()
-        or len(conversation) > 24
-        or not 0 < int(conversation[5:]) < 2**63
-    ):
+    try:
+        task_id = _conversation_task_id(conversation)
+    except TaskChatDenied:
+        raise HTTPException(400) from None
+    if not conversation:
         raise HTTPException(400)
     if kind not in ("tasks", "messages") or not 0 < anchor < 2**63:
         raise HTTPException(400)
     try:
-        scope = await task_chat_service.conversation(_conversation_task_id(conversation))
+        scope = await task_chat_service.conversation(task_id)
         sid = scope.session_id if kind == "messages" else None
         if token != _page_token(request, kind, anchor, sid):
             raise HTTPException(403)
@@ -1192,7 +1177,7 @@ async def chat_message_delete(
     request: Request,
     message_id: int,
     token: str = Form("", alias="_csrf"),
-    conversation: str = Form(""),
+    conversation: Annotated[str, Form()] = "",
 ):
     """Delete a single message from the transcript."""
     is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest" or "application/json" in (
@@ -1220,8 +1205,6 @@ async def chat_message_delete(
 
     # A malformed selection must never silently become a main-chat deletion.
     try:
-        if conversation and conversation != "main" and not re.fullmatch(r"task:[1-9][0-9]{0,17}", conversation):
-            raise TaskChatDenied()
         scope = await _scope_for(conversation, allocate=False)
     except TaskChatDenied:
         if is_ajax:

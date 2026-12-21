@@ -21,7 +21,7 @@ from app.services.ai.analysis_render import (
     safe_media_url,
 )
 from app.services.ai.analysis_stats import AnalysisStatsMixin
-from app.services.task_results import task_result
+from app.services.task_results import _result_for_schedule
 from app.types import ActionType
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -401,7 +401,7 @@ async def test_task_result_forwards_vk_cdn_media_and_post_metadata(monkeypatch):
     user = SimpleNamespace(id=2, is_active=True)
     grants = frozenset((name, ActionType.VIEW) for name in ("agenttask", "source", "aianalytics"))
     with tenant_scope(1), permission_scope(user, member_grants=grants):
-        res = await task_result(2112, limit=5)
+        res = await _result_for_schedule(await app.models.AgentTask.objects.get(id=2112), limit=5)
 
     ev = res["analyses"][0]["post_evidence"][0]
     assert ev["media_urls"] == [VK_SIGNED_PHOTO]

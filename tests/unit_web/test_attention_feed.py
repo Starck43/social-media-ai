@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("isolated_attention", ROOT / "app/services/notifications/attention.py")
+SPEC = importlib.util.spec_from_file_location("isolated_attention", ROOT / "tests/shared/legacy_attention.py")
 attention = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = attention
 SPEC.loader.exec_module(attention)  # inspected: only stdlib imports at module level
@@ -310,7 +310,7 @@ def test_template_unifies_connection_area_and_never_links_raw_remote_destination
 
 def orm_methods():
     """Compile the actual gateway bodies with manager/model boundaries mocked."""
-    tree = ast.parse((ROOT / "app/services/notifications/attention.py").read_text())
+    tree = ast.parse((ROOT / "tests/shared/legacy_attention.py").read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AttentionRepository")
     for node in cls.body:
         if isinstance(node, ast.AsyncFunctionDef):

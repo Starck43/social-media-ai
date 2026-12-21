@@ -4,11 +4,11 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from app.agent.toolset import tasks
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Tenant
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager
+from tests.shared import legacy_agent_writers as tasks
 
 __source_only__ = True
 

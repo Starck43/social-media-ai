@@ -9,8 +9,8 @@ from app.models import AIAnalytics, BotAction, CollectedItem, Source
 from app.models.notifications.digest_subscription import DigestSubscriptionBatch
 from app.models.planner import TaskRun
 from app.models.planner.execution_plan import TaskPlanBinding
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.ai.analysis_render import render_analysis
+from app.services.collection.source_deletion import legacy_source_storage
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.workspace.task_hub import may_edit_plan
@@ -30,6 +30,15 @@ def result_references(result: dict | None):
             for ref in references:
                 if isinstance(ref, dict) and type(ref.get("id")) is int:
                     yield ref
+
+
+def authorized_result_sources(ref: dict, allowed: set[int]) -> set[int] | None:
+    """Match the mutation's fail-closed source requirement for a saved result reference."""
+    raw = ref.get("source_ids")
+    if not isinstance(raw, list) or not raw or any(type(source_id) is not int for source_id in raw):
+        return None
+    sources = set(raw)
+    return sources if sources.issubset(allowed) else None
 
 
 async def _collect_shared_consumers(
@@ -71,11 +80,15 @@ async def _collect_shared_consumers(
                 )
             )
         )
-        shared_sources.update(
-            await session.scalars(
-                select(agent_task_sources.c.source_id).where(agent_task_sources.c.source_id.in_(source_ids))
+        # A missing table alone never proves that legacy consumers are absent.
+        if await legacy_source_storage(session):
+            from app.models.scheduling.agent_task import agent_task_sources
+
+            shared_sources.update(
+                await session.scalars(
+                    select(agent_task_sources.c.source_id).where(agent_task_sources.c.source_id.in_(source_ids))
+                )
             )
-        )
     else:
         shared_sources = set()
 
@@ -252,13 +265,8 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
             for ref in result_references(run.result):
                 if ref.get("kind") not in kinds:
                     continue
-                sources = ref.get("source_ids")
-                if (
-                    not isinstance(sources, list)
-                    or not sources
-                    or any(type(sid) is not int for sid in sources)
-                    or not set(sources).issubset(allowed)
-                ):
+                sources = authorized_result_sources(ref, allowed)
+                if sources is None:
                     raise PermissionError("result_source_denied")
                 if item_id is None or ref["id"] == item_id:
                     targets_by_kind[ref["kind"]].add(ref["id"])

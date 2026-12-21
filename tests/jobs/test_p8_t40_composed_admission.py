@@ -37,8 +37,8 @@ from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.billing.payer import configure_current_personal_account
-from app.services.task_launch import launch_social_task
 from app.services.task_plans import apply_task_plan
+from tests.shared.legacy_task_launch import launch_social_task
 from tests.support.schema_guard import require_isolated_schema
 
 # Same working-schema refusal as new task DB suites; never relax the target to public.

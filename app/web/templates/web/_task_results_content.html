@@ -59,7 +59,7 @@
 
     {% for brief in web_research | default([]) %}
     {% set answer = result_answer_view('web', brief) if brief.summary and result_answer_view is defined else none %}
-    <section class="ui-card task-results-summary" aria-label="Веб-исследование">
+    <section class="ui-card task-results-summary task-results-answer" aria-label="Веб-исследование">
         <div class="task-results-summary-main">
             <header class="task-result-conclusion-head">
                 <h2>Ответ · запуск #{{ brief.run_id }}</h2>

@@ -14,13 +14,15 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id
-from app.models import AgentTask, Job, TenantUser
+from app.models import AgentTask, Job, Source, TenantUser
 from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun
+from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import _agent_fingerprint, compatibility_writer
 from app.services.user.auth import get_authenticated_user
 from app.tasks.maintenance import check_guards
 from app.types import ActionType
+from scripts.inspect_legacy_tasks import inventory
 from scripts.rehearse_task_fence import _check_target
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -65,8 +67,39 @@ async def history(workspace):
         yield old, mirror, jobs
 
 
+async def _archive_simple(db, row, mirror):
+    assert not row.is_active and not row.payload and not row.next_run_at
+    assert not await db.scalar(text("SELECT EXISTS (SELECT FROM t12_drill.agent_task_sources)"))
+    assert not await db.scalar(select(Job.id).where(Job.status != "done"))
+    alias = (
+        await db.scalars(
+            select(LegacyTaskId)
+            .filter_by(
+                tenant_id=row.tenant_id,
+                legacy_namespace="agent",
+                legacy_id=row.id,
+            )
+            .with_for_update()
+        )
+    ).one()
+    assert alias.task_id == mirror.id and alias.source_fingerprint == _agent_fingerprint(row)
+    original = alias.details
+    assert not original["attached"] and "execution_owner" not in original
+    assert row.last_error is None and row.agent_scenario_id is None and row.payload in (None, {})
+    assert row.updated_at == alias.source_updated_at
+    alias.details = {
+        **original,
+        "retained_dates": {
+            "created_at": row.created_at.isoformat(),
+            "last_run_at": row.last_run_at.isoformat() if row.last_run_at else None,
+        },
+        "retained_result": {"last_status": row.last_status, "launch_job_id": row.launch_job_id},
+    }
+    return alias, original
+
+
 @asynccontextmanager
-async def _park_history(old, mirror, *, seal=False):
+async def _park_history(old, mirror, *, seal=False, archive=True):
     # A live job FK precludes the maintenance-only seal. Park FK targets
     # by OID, preserving the ordinary guard refusal for all writers.
     async with async_session_maker() as db, db.begin():
@@ -80,33 +113,11 @@ async def _park_history(old, mirror, *, seal=False):
         )
         row = (await db.scalars(select(AgentTask))).one()
         assert row.id == old.id and row.tenant_id == old.tenant_id
-        assert not row.is_active and not row.payload and not row.next_run_at
-        assert not await db.scalar(text("SELECT EXISTS (SELECT FROM t12_drill.agent_task_sources)"))
-        assert not await db.scalar(select(Job.id).where(Job.status != "done"))
-        alias = (
-            await db.scalars(
-                select(LegacyTaskId)
-                .filter_by(
-                    tenant_id=row.tenant_id,
-                    legacy_namespace="agent",
-                    legacy_id=row.id,
-                )
-                .with_for_update()
-            )
-        ).one()
-        assert alias.task_id == mirror.id and alias.source_fingerprint == _agent_fingerprint(row)
-        original = alias.details
-        assert not original["attached"] and "execution_owner" not in original
-        assert row.last_error is None and row.agent_scenario_id is None and row.payload in (None, {})
-        assert row.updated_at == alias.source_updated_at
-        alias.details = {
-            **original,
-            "retained_dates": {
-                "created_at": row.created_at.isoformat(),
-                "last_run_at": row.last_run_at.isoformat() if row.last_run_at else None,
-            },
-            "retained_result": {"last_status": row.last_status, "launch_job_id": row.launch_job_id},
-        }
+        if archive:
+            alias, original = await _archive_simple(db, row, mirror)
+        else:
+            assert seal and not row.is_active and row.next_run_at is None
+            assert not await db.scalar(select(Job.id))
         if seal:
             await db.execute(
                 text(
@@ -131,6 +142,7 @@ async def _park_history(old, mirror, *, seal=False):
             await db.execute(text("ALTER TABLE t101_hold.agent_tasks SET SCHEMA t12_drill"))
             await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
             await db.execute(text("DROP SCHEMA t101_hold"))
+            if archive:
             await db.execute(update(LegacyTaskId).where(LegacyTaskId.id == alias.id).values(details=original))
             if seal:
                 await db.execute(text("ALTER TABLE t12_drill.jobs DROP CONSTRAINT t101_jobs_without_schedules"))
@@ -300,23 +312,27 @@ async def test_pruned_receipt_cannot_substitute_an_unrelated_live_job(history):
     assert (await tasks.task_result(old.id, job_id=foreign.id)).get("code") == "task_not_found"
 
 
+def _selected_plan(source_id):
+    return {
+        "task_plan": {
+            "version": 1,
+            "goal": "Find recent public updates",
+            "platforms": ["vk"],
+            "source_scope": "selected",
+            "source_ids": [source_id],
+            "collection": {"limit": 20, "queries": ["public update"]},
+            "window": {"type": "rolling", "days": 14},
+            "trigger": {"type": "once"},
+        },
+        "diagnostic": "PRIVATE",
+    }
+
+
 async def test_legacy_definition_rechecks_plan_and_role_before_projecting(history, workspace):
     old, _, _ = history
     async with async_session_maker() as db, db.begin():
         row = await db.get(AgentTask, old.id)
-        row.payload = {
-            "task_plan": {
-                "version": 1,
-                "goal": "Find recent public updates",
-                "platforms": ["vk"],
-                "source_scope": "selected",
-                "source_ids": [7],
-                "collection": {"limit": 20, "queries": ["public update"]},
-                "window": {"type": "rolling", "days": 14},
-                "trigger": {"type": "once"},
-            },
-            "diagnostic": "PRIVATE",
-        }
+        row.payload = _selected_plan(7)
     definition = await tasks.task_get(old.id)
     assert definition["plan_status"] == "scope_changed" and definition["plan"] is None
     assert "PRIVATE" not in str(definition)
@@ -363,3 +379,89 @@ async def test_hidden_schedule_does_not_consume_page(history):
     assert [r["id"] for r in await tasks.task_list()] == [old.id + 1, old.id + 2]
     for offset in (0, 1):
         assert [r.id for r in await api.list_tasks(1, offset)] == [old.id + offset + 1]
+
+
+@pytest.mark.parametrize("cohort", ["saved", "attached", "unmapped"])
+async def test_unarchived_history_requires_original_storage(history, workspace, vk_sources, cohort):
+    old, mirror, jobs = history
+    source, _ = vk_sources
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
+        row = await db.get(AgentTask, old.id)
+        if cohort == "saved":
+            row.payload = _selected_plan(source)
+            await db.execute(agent_task_sources.insert().values(agent_task_id=old.id, source_id=source))
+            await db.flush()
+            await compatibility_writer.refresh_agent(db, row)
+        else:
+            await db.execute(delete(LegacyTaskId).where(LegacyTaskId.task_id == mirror.id))
+            if cohort == "attached":
+                parent = await compatibility_writer.agent(
+                    db, row, owner_user_id=workspace.user.id, attach_to_task_id=old.id
+                )
+                assert parent.id == old.id and parent.title_encrypted != old.name
+
+    async def read():
+        definition = await tasks.task_get(old.id)
+        assert definition["name"] == old.name and "PRIVATE" not in str(definition)
+        assert (await tasks.task_result(old.id))["task"] == definition
+        page = await tasks.task_list()
+        assert [r["name"] for r in page] == [old.name]
+        detail = await api.get_task(old.id)
+        assert detail.name == old.name and await api.list_tasks(1, 0) == [detail]
+        if cohort == "saved":
+            assert detail.payload == _selected_plan(source)
+            assert definition["plan_status"] == "available" and definition["plan"]["source_ids"] == [source]
+        return definition, page, detail
+
+    before = await read()
+    if cohort == "saved":
+        async with async_session_maker() as db, db.begin():
+            await db.execute(update(Source).filter_by(id=source).values(is_active=False))
+        denied = await tasks.task_get(old.id)
+        assert denied["plan_status"] == "source_unavailable" and denied["plan"] is None
+        async with async_session_maker() as db, db.begin():
+            await db.execute(update(Source).filter_by(id=source).values(is_active=True))
+    with workspace.scope(1):
+        assert (await tasks.task_get(old.id))["code"] == "task_not_found"
+    report = await inventory(old.tenant_id)
+    async with _park_history(old, mirror, seal=True, archive=False):
+        assert (await tasks.task_get(old.id))["code"] == "task_not_found"
+        assert (await tasks.task_result(old.id))["code"] == "task_not_found"
+        assert await tasks.task_list() == [] and await api.list_tasks(1, 0) == []
+        with pytest.raises(api.HTTPException) as missing:
+            await api.get_task(old.id)
+        assert missing.value.status_code == 404
+    assert await read() == before
+    assert await inventory(old.tenant_id) == report
+    (entry,) = report
+    assert entry["id"] == old.id and entry["source_links"] == int(cohort == "saved")
+    assert entry["has_plan_key"] is (cohort == "saved")
+    assert entry["has_payload"] is (cohort == "saved")
+    assert entry["attached"] is {"saved": False, "attached": True, "unmapped": None}[cohort]
+    assert old.name not in str(entry) and "PRIVATE" not in str(entry) and "public update" not in str(entry)
+
+
+@pytest.mark.parametrize("field", ["agent_scenario_id", "next_run_at"])
+async def test_incomplete_archive_cannot_establish_absence(history, field):
+    old, mirror, _ = history
+    async with _park_history(old, mirror):
+        async with async_session_maker() as db, db.begin():
+            alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+            assert alias.details[field] is None
+            alias.details = {key: value for key, value in alias.details.items() if key != field}
+        assert (await tasks.task_get(old.id)).get("code") == "task_not_found"
+        assert (await tasks.task_result(old.id)).get("code") == "task_not_found"
+
+
+async def test_inventory_distinguishes_untrusted_metadata(history):
+    old, mirror, _ = history
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, old.id)
+        row.payload = {"task_plan": None}
+        row.last_error = "PRIVATE"
+        alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+        alias.details = {"attached": "false"}
+    (entry,) = await inventory(old.tenant_id)
+    assert entry["has_plan_key"] and entry["has_payload"] and entry["has_last_error"]
+    assert entry["attached"] is None and "PRIVATE" not in str(entry)

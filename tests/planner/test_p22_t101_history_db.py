@@ -66,7 +66,7 @@ async def history(workspace):
 
 
 @asynccontextmanager
-async def _park_history(old, mirror):
+async def _park_history(old, mirror, *, seal=False):
     # A live job FK precludes the maintenance-only seal. Park FK targets
     # by OID, preserving the ordinary guard refusal for all writers.
     async with async_session_maker() as db, db.begin():
@@ -97,17 +97,32 @@ async def _park_history(old, mirror):
         assert alias.task_id == mirror.id and alias.source_fingerprint == _agent_fingerprint(row)
         original = alias.details
         assert not original["attached"] and "execution_owner" not in original
+        assert row.last_error is None and row.agent_scenario_id is None and row.payload in (None, {})
+        assert row.updated_at == alias.source_updated_at
         alias.details = {
             **original,
+            "retained_dates": {
+                "created_at": row.created_at.isoformat(),
+                "last_run_at": row.last_run_at.isoformat() if row.last_run_at else None,
+            },
             "retained_result": {"last_status": row.last_status, "launch_job_id": row.launch_job_id},
         }
+        if seal:
+            await db.execute(
+                text(
+                    "ALTER TABLE t12_drill.jobs ADD CONSTRAINT t101_jobs_without_schedules CHECK (agent_task_id IS NULL)"
+                )
+            )
         await db.execute(text("CREATE SCHEMA t101_hold"))
         await db.execute(text("ALTER TABLE t12_drill.agent_task_sources SET SCHEMA t101_hold"))
         await db.execute(text("ALTER TABLE t12_drill.agent_tasks SET SCHEMA t101_hold"))
     try:
         async with async_session_maker() as db:
-            with pytest.raises(RuntimeError, match="maintenance guard missing"):
-                await check_guards(db)
+            if seal:
+                assert not await check_guards(db)
+            else:
+                with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                    await check_guards(db)
         yield
     finally:
         async with async_session_maker() as db, db.begin():
@@ -117,6 +132,8 @@ async def _park_history(old, mirror):
             await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
             await db.execute(text("DROP SCHEMA t101_hold"))
             await db.execute(update(LegacyTaskId).where(LegacyTaskId.id == alias.id).values(details=original))
+            if seal:
+                await db.execute(text("ALTER TABLE t12_drill.jobs DROP CONSTRAINT t101_jobs_without_schedules"))
             assert await check_guards(db)
 
 
@@ -146,6 +163,9 @@ async def test_old_job_and_configuration_survive_parking(history, workspace):
             assert (await tasks.task_result(old.id, job_id=unrelated.id))["code"] == "task_not_found"
             response = await client.get(f"/api/v1/tasks/{old.id}/result?job_id={first.id}")
             assert response.status_code == 200 and response.json() == result
+            detail = await client.get(f"/api/v1/tasks/{old.id}")
+            assert detail.status_code == 200
+            assert detail.json() == api._task_response(old).model_dump(mode="json")
             return result
 
         before = await read()
@@ -208,6 +228,11 @@ async def test_old_row_cannot_bypass_current_visibility(history, workspace, cond
             )
     assert (await tasks.task_result(old.id, job_id=first.id)).get("code") == "task_not_found"
     assert (await tasks.task_get(old.id)).get("code") == "task_not_found"
+    assert await tasks.task_list() == []
+    assert await api.list_tasks(1, 0) == []
+    with pytest.raises(api.HTTPException) as denied:
+        await api.get_task(old.id)
+    assert denied.value.status_code == 404
 
 
 async def test_no_alias_keeps_issued_history_without_native_permissions(history, workspace):
@@ -302,3 +327,39 @@ async def test_legacy_definition_rechecks_plan_and_role_before_projecting(histor
         assert limited["task"]["plan_status"] == "source_access_required"
         assert limited["counts"] == {"items": 5} and limited["analyses"] == []
         assert "PRIVATE" not in str(limited)
+
+
+async def test_sealed_schedule_list_and_rollback(history, workspace):
+    old, mirror, jobs = history
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
+    before = await tasks.task_list()
+    assert [item["id"] for item in before] == [old.id]
+    assert before[0]["task_url"] == f"/web/tasks/legacy/agent/{old.id}"
+    async with _park_history(old, mirror, seal=True):
+        assert await tasks.task_list() == before
+        assert await api.list_tasks(1, 0) == [api._task_response(old)]
+        assert await api.list_tasks(1, 1) == []
+        with workspace.scope(1):
+            assert await tasks.task_list() == []
+    assert await tasks.task_list() == before
+
+
+async def test_hidden_schedule_does_not_consume_page(history):
+    old, mirror, _ = history
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(Task).where(Task.id == mirror.id).values(deleted_at=datetime.now(timezone.utc)))
+        for index in (2, 1):
+            db.add(
+                AgentTask(
+                    id=old.id + index,
+                    tenant_id=old.tenant_id,
+                    name=f"Visible {index}",
+                    job_type="collect",
+                    cron_expr="@once",
+                    is_active=False,
+                )
+            )
+    assert [r["id"] for r in await tasks.task_list()] == [old.id + 1, old.id + 2]
+    for offset in (0, 1):
+        assert [r.id for r in await api.list_tasks(1, offset)] == [old.id + offset + 1]

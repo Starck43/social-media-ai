@@ -465,6 +465,25 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
     return await _result_for_schedule(task, job_id=job_id, limit=limit)
 
 
+async def _scope_schedule_progress(progress: dict, task_id: int) -> None:
+    """Filter the decoded snapshot, including record segments outside the current item window."""
+    from app.models import Source
+
+    metrics = progress["records"].values()
+    ids = {item["source_id"] for item in progress["items"] if 0 < item.get("source_id", 0) <= 2_147_483_647}
+    ids.update(segment["source_id"] for group in metrics for segment in group["segments"] if segment["source_id"])
+    allowed = set()
+    if ids:
+        visible = await Source.objects.filter(_schedule_source_scope(task_id), id__in=ids).values(Source.id).rows()
+        allowed = {source_id for (source_id,) in visible}
+    progress["items"] = [item for item in progress["items"] if item.get("source_id") in allowed]
+    if not any(item["state"] == "running" and item["name"] == progress["current"] for item in progress["items"]):
+        progress["current"] = None
+    for group in metrics:
+        # Zero is the aggregate for the tail beyond the segment limit.
+        group["segments"] = [s for s in group["segments"] if s["source_id"] == 0 or s["source_id"] in allowed]
+
+
 async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 5):
     """Project only the exact legacy job or an issued pruned receipt."""
     from app.models import AIAnalytics, Job
@@ -508,16 +527,7 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
     progress = read_snapshot(raw, getattr(job, "attempts", None))
     if progress is not None:
         if can_view_sources:
-            from app.models import Source
-
-            ids = {item["source_id"] for item in progress["items"] if 0 < item.get("source_id", 0) <= 2_147_483_647}
-            visible = await Source.objects.filter(_schedule_source_scope(task.id), id__in=ids).values(Source.id).rows()
-            allowed = {source_id for (source_id,) in visible}
-            progress["items"] = [item for item in progress["items"] if item.get("source_id") in allowed]
-            if not any(
-                item["state"] == "running" and item["name"] == progress["current"] for item in progress["items"]
-            ):
-                progress["current"] = None
+            await _scope_schedule_progress(progress, task.id)
             result["progress"] = progress
         else:
             # Keep useful aggregate status while hiding source identities.
@@ -555,6 +565,7 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
     )
     from app.services.ai.analysis_render import render_analysis
 
+    tenant = current_tenant_id()
     for row in rows:
         summary = row.summary_data if isinstance(row.summary_data, dict) else {}
         rendered = render_analysis(summary)
@@ -566,9 +577,20 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
             "summary": text[:2_000] if isinstance(text, str) else None,
             "url": f"/analytics/{row.id}",
         }
-        if rendered.get("original_links"):
-            entry["original_links"] = rendered["original_links"][:20]
-        if rendered.get("post_evidence"):
+        posts = rendered["post_evidence"]
+        evidence = [
+            item
+            for item in posts
+            if item.get("source_id", row.source_id) == row.source_id and item.get("tenant_id", tenant) == tenant
+        ]
+        links = rendered["original_links"]
+        if len(evidence) != len(posts):
+            # The renderer folds post URLs into original_links. On mixed
+            # provenance, keep only links proved by a matching post.
+            links = list(dict.fromkeys(item["permalink"] for item in evidence if item.get("permalink")))
+        if links:
+            entry["original_links"] = links[:20]
+        if evidence:
             entry["post_evidence"] = [
                 {
                     "external_id": item.get("external_id"),
@@ -589,13 +611,9 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
                     **({"published_at": item["published_at"]} if item.get("published_at") else {}),
                     **({"author_name": item["author_name"]} if item.get("author_name") else {}),
                     **({"metrics": item["metrics"]} if item.get("metrics") else {}),
-                    **(
-                        {"source_id": item["source_id"]}
-                        if type(item.get("source_id")) is int
-                        else ({"source_id": row.source_id} if type(getattr(row, "source_id", None)) is int else {})
-                    ),
+                    "source_id": row.source_id,
                 }
-                for item in rendered["post_evidence"][:20]
+                for item in evidence[:20]
             ]
         result["analyses"].append(entry)
     return result

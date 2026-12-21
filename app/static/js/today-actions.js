@@ -84,6 +84,12 @@
   });
 
   document.addEventListener('click', (event) => {
+    const connectWarn = event.target.closest('a.today-brief-warn[data-dialog-open]');
+    if (connectWarn) {
+      event.preventDefault();
+      return;
+    }
+
     const warnLink = event.target.closest('[data-today-brief-warning]');
     if (warnLink) {
       const target = document.getElementById('today-attention');

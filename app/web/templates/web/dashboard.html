@@ -254,14 +254,14 @@
                             {% set _w_att = _w_matches[0] if _w_matches else {} %}
                             {% set _w_plat = w.get('connect_platform') or _w_att.get('connect_platform') or '' %}
                             {% if _w_plat %}
-                            <button type="button"
-                                    class="today-brief-warn"
-                                    data-dialog-open="source-connect-dialog"
-                                    data-source-connect="{{ _w_plat }}"
-                                    data-service-state="{{ _w_att.get('connect_state') or 'renew' }}"
-                                    data-connect-title="{{ _w_att.get('connect_title') or w.label }}">
+                            <a href="{{ w.href }}"
+                               class="today-brief-warn"
+                               data-dialog-open="source-connect-dialog"
+                               data-source-connect="{{ _w_plat }}"
+                               data-service-state="{{ _w_att.get('connect_state') or 'renew' }}"
+                               data-connect-title="{{ _w_att.get('connect_title') or w.label }}">
                                 {{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span>
-                            </button>
+                            </a>
                             {% else %}
                             <a href="{{ w.href }}" data-today-brief-warning class="today-brief-warn">{{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span></a>
                             {% endif %}

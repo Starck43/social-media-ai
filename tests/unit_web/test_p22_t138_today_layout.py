@@ -181,7 +181,7 @@ def test_single_primary_cta_and_theme_safe_markup():
     dom = BeautifulSoup(html, "html.parser")
 
     # Brief VK warning launches the source-connect dialog directly (like /sources sidebar).
-    vk_warn = dom.select_one('[data-today-section="brief"] button.today-brief-warn[data-source-connect="vk"]')
+    vk_warn = dom.select_one('[data-today-section="brief"] a.today-brief-warn[data-source-connect="vk"]')
     assert vk_warn is not None
     assert vk_warn["data-dialog-open"] == "source-connect-dialog"
     assert vk_warn["data-service-state"] == "renew"

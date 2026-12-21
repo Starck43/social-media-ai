@@ -32,13 +32,6 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.platform = None
         self.user = None
         self.addAsyncCleanup(self.cleanup_rows)
-        for _ in range(2):
-            self.tenants.append(
-                await Tenant.objects.create(
-                    name="Job lifecycle acceptance", slug=f"job-lifecycle-{uuid4().hex}", plan="business"
-                )
-            )
-        self.own, self.other = self.tenants
         self.platform = await Platform.objects.filter(platform_type=PlatformType.VK).first()
         if self.platform is None:
             raise RuntimeError("test schema must contain the seeded VK platform")
@@ -51,6 +44,16 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
             email=f"{uuid4().hex}@example.invalid",
             role_id=platform_user_role.id,
         )
+        for _ in range(2):
+            self.tenants.append(
+                await Tenant.objects.create(
+                    name="Job lifecycle acceptance",
+                    slug=f"job-lifecycle-{uuid4().hex}",
+                    plan="business",
+                    plan_holder_user_id=self.user.id,
+                )
+            )
+        self.own, self.other = self.tenants
         with tenant_scope(bypass=True):
             self.source = await Source.objects.create(
                 tenant_id=self.own.id,

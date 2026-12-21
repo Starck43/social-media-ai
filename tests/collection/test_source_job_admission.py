@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -292,6 +292,11 @@ class Fixture:
             def __class_getitem__(cls, name):
                 return cls
 
+            @asynccontextmanager
+            async def _get_owned_session(self, session):
+                assert session.f is fixture and session.locked == TENANT.get()
+                yield session
+
             async def _apply_tenant(self, session, values):
                 tid = TENANT.get()
                 explicit = values.get("tenant_id")
@@ -369,7 +374,12 @@ class Fixture:
             fixture.audit_events.append(event)
             return NS(**event)
 
+        async def snapshot(session, payload, tenant_id):
+            assert session.f is fixture and session.locked == tenant_id == TENANT.get()
+            return {**(payload or {}), "_telegram_source_grants": {}}
+
         self.imports = {
+            "app.services.social.telegram_queue_selection": NS(_snapshot_queue_bindings=snapshot),
             "app.core.config": config,
             "app.core.tenant_context": context,
             "app.core.database": NS(

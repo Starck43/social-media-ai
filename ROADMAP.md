@@ -38,7 +38,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T137](docs/tasks/p22-t137.md) Align analytics headings and expose exact authorized task actions — **IN_PROGRESS** · Astra · `Sentinel_957374f7ed248191afd36bfbb31185f9` · `P2` · `C3`
 
 
 - [P22-T131](docs/tasks/p22-t131.md) Reuse confirmed monitoring result action forms without changing behavior — **IN_PROGRESS** · Astra · [prior scope split](https://github.com/Starck43/social-media-ai/pull/723#issuecomment-7877450907) · `P2` · `C2`

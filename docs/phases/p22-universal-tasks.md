@@ -178,4 +178,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 134. [P22-T134 — Compact actions for a saved result](../audit/p22/p22-t134.md). **DONE** (2026-12-21; accepted `e50e9d09`, integrated `1ebf7647`, [#736](https://github.com/Starck43/social-media-ai/pull/736)).
 135. [P22-T135 — Task scenario and contextual operations panel](../audit/p22/p22-t135.md). **DONE** (2026-12-21; accepted `a36328c2`, integrated `df8e6921`, [#738](https://github.com/Starck43/social-media-ai/pull/738)).
 136. [P22-T136 — Shared style regressions after #737](../audit/p22/p22-t136.md). **DONE** (2026-12-21; accepted `8781e30c`, integrated `975c3c15`, [#739](https://github.com/Starck43/social-media-ai/pull/739)).
-137. [P22-T137 — Analytics heading hierarchy and exact task actions](../tasks/p22-t137.md). **IN_PROGRESS**.
+137. [P22-T137 — Analytics heading hierarchy and exact task actions](../archive/tasks/p22-t137.md). **DONE**. [Audit](../audit/p22/p22-t137.md).

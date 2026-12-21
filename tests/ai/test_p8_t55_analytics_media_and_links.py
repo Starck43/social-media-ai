@@ -393,11 +393,7 @@ async def test_task_result_forwards_vk_cdn_media_and_post_metadata(monkeypatch):
             ),
         ),
     )
-    monkeypatch.setattr(
-        app.models,
-        "AIAnalytics",
-        SimpleNamespace(id=field, objects=SimpleNamespace(filter=lambda **_kw: _Query([row]))),
-    )
+    monkeypatch.setattr(app.models.AIAnalytics.objects, "filter", lambda *_criteria: _Query([row]))
     user = SimpleNamespace(id=2, is_active=True)
     grants = frozenset((name, ActionType.VIEW) for name in ("agenttask", "source", "aianalytics"))
     with tenant_scope(1), permission_scope(user, member_grants=grants):

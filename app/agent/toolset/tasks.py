@@ -44,13 +44,17 @@ def _json_preview(preview: Any) -> Any:
     required_permission="scheduling.task.view",
 )
 async def task_list() -> list[dict[str, Any]]:
+    from app.services.task_results import schedule_history
+
+    return _schedule_rows(await schedule_history())
+
+
+def _schedule_rows(rows):
     from datetime import timezone
     from zoneinfo import ZoneInfo
 
     from app.core.config import settings
-    from app.models import AgentTask
 
-    rows = await AgentTask.objects.order_by(AgentTask.id)
     tz = ZoneInfo(settings.SCHEDULER_TIMEZONE)
 
     def _fmt(dt):

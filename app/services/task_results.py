@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from app.core.permissions import get_current_user, has_permission, require_permission
@@ -166,6 +167,12 @@ class _RetainedSchedule:
     launch_job_id: int | None
     is_active: bool = False
     payload: None = None
+    next_run_at: None = None
+    last_error: None = None
+    agent_scenario_id: None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    last_run_at: datetime | None = None
 
 
 def _retained_schedule(alias, task):
@@ -191,6 +198,24 @@ def _retained_schedule(alias, task):
     launch_id = receipt["launch_job_id"]
     if launch_id is not None and (type(launch_id) is not int or not 0 < launch_id <= 2_147_483_647):
         return None
+    dates = details.get("retained_dates")
+    created = last_run = None
+    if "retained_dates" in details:
+        if (
+            not isinstance(dates, dict)
+            or set(dates) != {"created_at", "last_run_at"}
+            or details.get("agent_scenario_id") is not None
+            or alias.source_updated_at is None
+        ):
+            return None
+        try:
+            created = datetime.fromisoformat(dates["created_at"])
+            if dates["last_run_at"] is not None:
+                last_run = datetime.fromisoformat(dates["last_run_at"])
+        except (ValueError, TypeError):
+            return None
+        if created.tzinfo is None or (last_run and last_run.tzinfo is None):
+            return None
     return _RetainedSchedule(
         alias.legacy_id,
         task.title_encrypted,
@@ -198,28 +223,120 @@ def _retained_schedule(alias, task):
         details["cron_expr"],
         receipt["last_status"],
         launch_id,
+        created_at=created,
+        updated_at=alias.source_updated_at,
+        last_run_at=last_run,
     )
+
+
+async def _history_actor(db):
+    from app.core.access_catalog import workspace_grants
+    from app.services.planner.canonical_tasks import task_service
+
+    try:
+        identity = await task_service._actor(db, ActionType.VIEW, member_channel="web")
+    except PermissionError:
+        return None
+    if ("agenttask", ActionType.VIEW) in workspace_grants(identity[2]):
+        return identity
+    return None
+
+
+def _mapped_history(alias):
+    return (
+        alias.resolution == "mapped"
+        and (alias.details is None or isinstance(alias.details, dict))
+        and not (alias.details or {}).get("deleted")
+    )
+
+
+async def schedule_history(*, limit=None, offset=0):
+    """Stream in issued ID order. Rejected receipts never consume a page slot."""
+    from sqlalchemy import and_, select
+    from sqlalchemy.orm import load_only
+
+    from app.core.database import new_session
+    from app.models import AgentTask
+    from app.models.planner import LegacyTaskId, Task
+    from app.services.notifications.attention import legacy_schedules_available
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+
+    async with new_session() as db:
+        identity = await _history_actor(db)
+        if not identity:
+            return []
+        tenant, actor, role = identity
+        mapped = task_service.action_allowed(identity, ActionType.VIEW)
+        scope = and_(LegacyTaskId.tenant_id == tenant, LegacyTaskId.legacy_namespace == AGENT_NAMESPACE)
+        live = await legacy_schedules_available(db)
+        if live:
+            query = (
+                select(LegacyTaskId, Task, AgentTask)
+                .select_from(AgentTask)
+                .outerjoin(LegacyTaskId, and_(scope, LegacyTaskId.legacy_id == AgentTask.id))
+                .where(AgentTask.tenant_id == tenant)
+                .order_by(AgentTask.id)
+            )
+        else:
+            if not mapped:
+                return []
+            query = select(LegacyTaskId, Task).select_from(LegacyTaskId).where(scope).order_by(LegacyTaskId.legacy_id)
+        query = query.outerjoin(
+            Task,
+            and_(
+                Task.tenant_id == tenant, Task.id == LegacyTaskId.task_id, task_service.visibility(actor, role), mapped
+            ),
+        ).options(load_only(Task.title_encrypted, Task.recurrence_source))
+        rows = await db.stream(query.execution_options(yield_per=100))
+        page = []
+        try:
+            async for row in rows:
+                alias, target = row[:2]
+                schedule = row[2] if live else None
+                if alias is not None:
+                    if target is None or not _mapped_history(alias):
+                        continue
+                    if "retained_result" in (alias.details or {}):
+                        schedule = _retained_schedule(alias, target)
+                        if not schedule or schedule.created_at is None:
+                            continue
+                if schedule is None:
+                    continue
+                if offset:
+                    offset -= 1
+                    continue
+                page.append(schedule)
+                if len(page) == limit:
+                    break
+        finally:
+            await rows.close()
+        return page
+
+
+async def schedule_detail(task_id: int):
+    schedule = await _history_subject(task_id)
+    if isinstance(schedule, _RetainedSchedule) and schedule.created_at is None:
+        return None
+    return schedule
 
 
 async def _history_subject(task_id: int):
     """Resolve a schedule ID in its original namespace, including pre-mapping receipts."""
     from sqlalchemy import select
 
-    from app.core.access_catalog import workspace_grants
     from app.core.database import new_session
     from app.models.planner import LegacyTaskId, Task
     from app.services.planner.canonical_tasks import task_service
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
 
-    if task_id > 2_147_483_647:
+    if not 0 < task_id <= 2_147_483_647:
         return None
     async with new_session() as db:
-        try:
-            tenant, actor, role = await task_service._actor(db, ActionType.VIEW, member_channel="web")
-        except PermissionError:
+        context = await _history_actor(db)
+        if not context:
             return None
-        if ("agenttask", ActionType.VIEW) not in workspace_grants(role):
-            return None
+        tenant, actor, role = context
         identity = (
             LegacyTaskId.tenant_id == tenant,
             LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
@@ -227,12 +344,7 @@ async def _history_subject(task_id: int):
         )
         alias = await db.scalar(select(LegacyTaskId).where(*identity).with_for_update(read=True))
         if alias is not None:
-            if (
-                not task_service.action_allowed((tenant, actor, role), ActionType.VIEW)
-                or alias.resolution != "mapped"
-                or (alias.details is not None and not isinstance(alias.details, dict))
-                or (alias.details or {}).get("deleted")
-            ):
+            if not task_service.action_allowed((tenant, actor, role), ActionType.VIEW) or not _mapped_history(alias):
                 return None
             target = await db.scalar(
                 select(Task).where(

@@ -9,11 +9,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import String, and_, cast, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import aliased
 
+from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import AgentTask, Job, Tenant
+from app.models import Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.scheduling.maintenance import MaintenanceSchedule
 
@@ -130,7 +132,20 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *,
         .where(MaintenanceSchedule.tenant_id == tenant_id, MaintenanceSchedule.last_job_id == Job.id)
         .exists()
     )
+    # The worker rechecks the persisted parent to authorize private source lanes.
+    # Match the replay admission key as text so malformed historical JSON is harmless.
+    replay = aliased(Job)
+    in_use = (
+        select(replay.id)
+        .where(
+            replay.tenant_id == tenant_id,
+            replay.status.in_(("pending", "running")),
+            replay.payload["retry_of_job_id"].as_string() == cast(Job.id, String),
+        )
+        .exists()
+    )
     return (
+        ~in_use,
         safe_error,
         safe_result,
         Job.tenant_id == tenant_id,
@@ -138,6 +153,50 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *,
         expired,
         ~referenced if has_cursors else True,
     )
+
+
+async def _history_policy(tenant_id: int) -> tuple[int, int] | None:
+    from app.models import AgentTask
+    from app.services.notifications.attention import legacy_schedules_available
+
+    async with async_session_maker() as db:
+        if not await legacy_schedules_available(db):
+            return None
+        payloads = await db.scalars(
+            select(AgentTask.payload)
+            .where(AgentTask.tenant_id == tenant_id, AgentTask.job_type == "prune", AgentTask.is_active.is_(True))
+            .order_by(AgentTask.updated_at.desc(), AgentTask.id.desc())
+        )
+        return next((policy for payload in payloads if (policy := retention_policy(payload))), None)
+
+
+async def _expire_batches(criteria, batch_size: int) -> int:
+    # Replay admission locks its parent before inserting the child. Skip busy
+    # parents, then recheck on a fresh READ COMMITTED snapshot while still
+    # holding the selected rows (an admission may just have committed).
+    candidates = (
+        select(Job.id)
+        .where(*criteria)
+        .order_by(Job.finished_at, Job.id)
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    )
+    total = 0
+    while True:
+        async with async_session_maker() as db, db.begin():
+            ids = (await db.scalars(candidates)).all()
+            if not ids:
+                return total
+            connection = await db.connection()
+            if await connection.get_isolation_level() != "READ COMMITTED":
+                raise RuntimeError("Job history cleanup requires READ COMMITTED isolation")
+            result = await db.execute(
+                delete(Job).where(*criteria, Job.id.in_(ids)).execution_options(synchronize_session=False)
+            )
+            count = result.rowcount
+        total += count
+        if len(ids) < batch_size or count == 0:
+            return total
 
 
 async def cleanup_terminal_job_history(
@@ -157,7 +216,6 @@ async def cleanup_terminal_job_history(
     if not is_bypass() and current_tenant_id() != tenant_id:
         raise RuntimeError("Job history cleanup cannot cross the active tenant scope")
     now = now or datetime.now(timezone.utc)
-    from app.core.database import async_session_maker
     from app.tasks.maintenance import has_maintenance_schedules
 
     async with async_session_maker() as db:
@@ -173,42 +231,16 @@ async def cleanup_terminal_job_history(
             if tenant is None:
                 continue
             with tenant_scope(tenant.id):
-                policies = list(
-                    await AgentTask.objects.filter(job_type="prune", is_active=True).order_by(
-                        AgentTask.updated_at.desc(), AgentTask.id.desc()
-                    )
-                )
-                policy = next(
-                    (retention_policy(task.payload) for task in policies if retention_policy(task.payload)), None
-                )
+                policy = await _history_policy(tenant.id)
                 for status in ("done", "failed"):
-                    cutoff = retention_cutoff(now, status, policy)
-                    while True:
-                        criteria = _retention_delete_criteria(
-                            tenant.id,
-                            status,
-                            cutoff,
-                            has_cursors=has_cursors,
-                            default_now=now if status == "done" and policy is None else None,
-                        )
-                        candidates = list(
-                            await Job.objects.filter(
-                                *criteria,
-                            )
-                            .order_by(Job.finished_at.asc())
-                            .limit(batch_size)
-                        )
-                        if not candidates:
-                            break
-                        count = await Job.objects.filter(
-                            *criteria,
-                            id__in=[job.id for job in candidates],
-                        ).delete()
-                        deleted_total += count
-                        if len(candidates) < batch_size:
-                            break
-                        if count == 0:
-                            break
+                    criteria = _retention_delete_criteria(
+                        tenant.id,
+                        status,
+                        retention_cutoff(now, status, policy),
+                        has_cursors=has_cursors,
+                        default_now=now if status == "done" and policy is None else None,
+                    )
+                    deleted_total += await _expire_batches(criteria, batch_size)
                 # Bound audit work independently of the shorter queue retention window.
                 if has_cursors:
                     try:

@@ -99,6 +99,8 @@ async def test_detached_replay_crosses_sealed_storage_once(drill, workspace, vk_
             other = await _expired(db, workspace.tenants[1].id, foreign)
         replay = await manager.enqueue_replay(parent.id, initiated_by_user_id=workspace.user.id)
         async with without_schedules(seal=True, sources=True):
+            assert await manager.source_activity(shared) == {"collect": True, "analyze": False}
+            assert await manager.source_activity(foreign) == {"collect": False, "analyze": False}
             assert await cleanup_terminal_job_history(tenant_id=tenant) == 0
             with pytest.raises(ValueError, match="уже поставлен"):
                 await manager.enqueue_replay(parent.id, initiated_by_user_id=workspace.user.id)

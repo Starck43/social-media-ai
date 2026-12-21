@@ -561,3 +561,54 @@ async def test_schedule_result_rechecks_source_and_analysis_identity(history, wo
     async with async_session_maker() as db:
         assert await db.get(AIAnalytics, allowed) is not None
         assert await db.get(AIAnalytics, hidden) is not None
+
+
+@pytest.mark.parametrize("field", ["segments", "evidence"])
+async def test_schedule_result_rechecks_nested_source_references(history, workspace, vk_sources, field):
+    from app.models import AIAnalytics
+
+    old, _, (_, latest, _) = history
+    shared, foreign = vk_sources
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, latest.id)
+        if field == "segments":
+            job.result = {
+                "progress": {
+                    "attempt": job.attempts,
+                    "total": 2,
+                    "completed": 0,
+                    "items": [],
+                    "records": {
+                        "collection": {
+                            "source_total": 2,
+                            "segments": [{"source_id": i} for i in (shared, foreign, 0)],
+                        },
+                    },
+                },
+            }
+        else:
+            record = AIAnalytics(
+                tenant_id=old.tenant_id,
+                source_id=shared,
+                summary_data={
+                    "analysis_title": "Shared evidence",
+                    "post_evidence": [
+                        {"source_id": foreign, "permalink": "https://vk.com/wall-9_1"},
+                        {"tenant_id": workspace.tenants[1].id, "permalink": "https://vk.com/wall-9_2"},
+                        {"source_id": shared, "tenant_id": old.tenant_id, "permalink": "https://vk.com/wall-1_1"},
+                    ],
+                },
+            )
+            db.add(record)
+            await db.flush()
+            job.result = {"per_source": [{"source_id": shared, "analytics_ids": [record.id]}]}
+    result = await tasks.task_result(old.id, job_id=latest.id)
+    if field == "segments":
+        metrics = result["progress"]["records"]["collection"]
+        assert metrics["source_total"] == 2
+        assert [segment["source_id"] for segment in metrics["segments"]] == [shared, 0]
+    else:
+        (entry,) = result["analyses"]
+        assert entry["original_links"] == ["https://vk.com/wall-1_1"]
+        assert [item["source_id"] for item in entry["post_evidence"]] == [shared]
+        assert "wall-9" not in str(result)

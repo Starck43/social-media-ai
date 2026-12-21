@@ -150,6 +150,14 @@ dialog.task-results-modal::backdrop {
     min-width: 0;
 }
 
+/* Web-research answers render flat on the page/modal background (same treatment as .task-result-conclusion). */
+.task-results-answer {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+}
+
 .task-results-badges {
     display: flex;
     flex-wrap: wrap;

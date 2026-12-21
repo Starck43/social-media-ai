@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.task_inputs import SOURCE_BASED_JOB_TYPES
+
+if TYPE_CHECKING:
+    from app.models import AgentTask
 
 
 class HistoricalScheduleQueries(AgentTaskManager):

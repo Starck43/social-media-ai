@@ -90,3 +90,28 @@ async def test_pending_collection_holds_source(drill, workspace, vk_sources):
                 await db.flush()
                 result = await delete_source(db, source_id=vk_sources[0], tenant_id=tenant)
                 assert result.hold == "source_in_job"
+
+
+async def test_deferred_foreign_binding_cannot_create_a_reader(drill, workspace, vk_sources):
+    from sqlalchemy import update
+
+    from app.models.planner import TaskPlanBinding
+
+    own, foreign = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Check both endpoints"))
+        await execution_plan_service.publish(task.id, task.version, _vk_collect(own))
+        async with async_session_maker() as db:
+            # The composite source FK is deferred. Never commit the contradictory row.
+            point = await db.begin_nested()
+            changed = await db.execute(
+                update(TaskPlanBinding)
+                .filter_by(task_id=task.id, tenant_id=tenant, source_id=own)
+                .values(source_id=foreign)
+            )
+            assert changed.rowcount == 1
+            keys = await current_source_reader_keys(db, tenant, [own, foreign])
+            assert (await db.execute(select(keys))).all() == []
+            await point.rollback()
+            assert (await db.execute(select(keys))).all() == [(own, task.id)]

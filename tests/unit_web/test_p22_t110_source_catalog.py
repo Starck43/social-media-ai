@@ -108,3 +108,9 @@ def test_count_once_across_owned_legacy_and_plan_links():
         for actor, expected in [(4, [100]), (5, [101]), (6, [])]:
             visible = _visible_source_tasks(keys, (7, actor, "member")).with_only_columns(Task.id)
             assert list(db.scalars(visible)) == expected
+
+        # Historical link rows have no tenant column. Check both endpoints,
+        # including missing targets, without disabling the live PostgreSQL guard.
+        run("INSERT INTO sources VALUES(13,8,NULL,NULL)")
+        run("INSERT INTO agent_task_sources VALUES(13,2),(14,2)")
+        assert db.execute(source_usage_statement(7, [13, 14])).all() == []

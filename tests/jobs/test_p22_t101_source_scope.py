@@ -150,3 +150,29 @@ async def test_all_plan_preserves_only_its_own_private_source(drill, workspace, 
         assert set(payload["source_ids"]) == {shared, lane}
         assert payload["_effective_snapshot"]["generated_source_ids"] == [lane]
         assert {r.id for r in await _resolve_sources(await _loaded(owner), payload)} == {shared, lane}
+
+
+@pytest.mark.parametrize("kind", ["collect", "analyze"])
+async def test_source_queue_keeps_transaction_and_tenant_boundaries(drill, workspace, vk_sources, kind):
+    from app.core.tenant_context import TenantContextError
+    from app.models.managers.job_manager import JobManager
+
+    tenant, other = workspace.tenants
+    manager = JobManager()
+    with workspace.scope():
+        payload = {"source_ids": [vk_sources[0]]}
+        if kind == "collect":
+            payload["_telegram_source_grants"] = {"forged": True}
+        with pytest.raises(TenantContextError):
+            await manager.enqueue(kind, payload, tenant_id=other.id)
+        committed = await manager.enqueue(kind, payload)
+        async with async_session_maker() as db:
+            job = await db.get(Job, committed.id)
+            assert job.tenant_id == tenant.id and job.payload["source_ids"] == [vk_sources[0]]
+            if kind == "collect":
+                assert job.payload["_telegram_source_grants"] == {}
+            staged = await manager.enqueue(kind, payload, session=db)
+            assert await db.get(Job, staged.id) is staged
+            await db.rollback()
+        async with async_session_maker() as db:
+            assert list(await db.scalars(select(Job.id))) == [committed.id]

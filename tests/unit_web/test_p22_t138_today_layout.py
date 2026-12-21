@@ -16,7 +16,14 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _render_state(*, include_overdue=True, include_decisions=True, include_completed=False, unavailable_sections=()):
+def _render_state(
+    *,
+    include_overdue=True,
+    include_decisions=True,
+    include_completed=False,
+    include_vk_warning=False,
+    unavailable_sections=(),
+):
     def row(task_id, title, **fields):
         attrs = task(**fields)
         item = describe(attrs, attrs, NOW)
@@ -80,13 +87,47 @@ def _render_state(*, include_overdue=True, include_decisions=True, include_compl
         else []
     )
 
+    att_items = (
+        [
+            {
+                "item_key": "conn:personal:vk",
+                "kind": "personal_connection",
+                "platform": "vk",
+                "connect_platform": "vk",
+                "connect_state": "renew",
+                "connect_title": "ВКонтакте",
+                "service_label": "ВКонтакте",
+                "title": "ВКонтакте · требуется обновление доступа",
+                "summary": "Сбор приостановлен",
+                "href": "/web/settings?tab=connections",
+                "action_label": "Войти в VK заново",
+                "action_icon": "refresh",
+                "stale_or_unavailable": True,
+                "actor_state": None,
+            }
+        ]
+        if include_vk_warning and att_status == "ok"
+        else []
+    )
+    warnings = (
+        [
+            {
+                "label": "ВКонтакте · требуется обновление доступа",
+                "href": "#today-attention",
+                "item_key": "conn:personal:vk",
+            }
+        ]
+        if include_vk_warning and att_status == "ok"
+        else []
+    )
+
     snapshot = {
         "workspace_id": 7,
         "user_id": 10,
         "scope": "mine",
         "include_dismissed": False,
         "by_key": {
-            "brief": {"status": "ok", "brief": {"status": "ok", "time_label": "11:42", "warnings": []}},
+            "brief": {"status": "ok", "brief": {"status": "ok", "time_label": "11:42", "warnings": warnings}},
             "today_plan": {
                 "status": plan_status,
                 "reason": "Не удалось загрузить план на сегодня." if plan_status != "ok" else "",
@@ -116,7 +157,7 @@ def _render_state(*, include_overdue=True, include_decisions=True, include_compl
             "attention": {
                 "status": att_status,
                 "reason": "Проверки недоступны" if att_status != "ok" else "",
-                "items": [],
+                "items": att_items,
             },
         },
     }
@@ -136,8 +177,14 @@ def test_single_primary_cta_and_theme_safe_markup():
     assert "<style>" not in template_src
     assert "Мой план на день" not in template_src
 
-    html = _render_state(include_overdue=True, include_decisions=True, include_completed=True)
+    html = _render_state(include_overdue=True, include_decisions=True, include_completed=True, include_vk_warning=True)
     dom = BeautifulSoup(html, "html.parser")
+
+    # Brief VK warning launches the source-connect dialog directly (like /sources sidebar).
+    vk_warn = dom.select_one('[data-today-section="brief"] button.today-brief-warn[data-source-connect="vk"]')
+    assert vk_warn is not None
+    assert vk_warn["data-dialog-open"] == "source-connect-dialog"
+    assert vk_warn["data-service-state"] == "renew"
 
     # Single visible solid primary CTA on screen ("Перейти в чат").
     visible_primaries = [el for el in dom.select(".ui-button-primary") if el.find_parent("dialog") is None]
@@ -197,7 +244,7 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
     from playwright.sync_api import expect, sync_playwright
 
     doc = (
-        _render_state(include_overdue=True, include_decisions=True, include_completed=True)
+        _render_state(include_overdue=True, include_decisions=True, include_completed=True, include_vk_warning=True)
         .replace(
             "<html>",
             f'<html lang="ru" data-theme="{theme}" class="{theme}"><head>'
@@ -252,6 +299,13 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
         expect(dlg).not_to_be_visible()
         assert not cb.is_checked()
         expect(cb).to_be_focused()
+
+        # Connection action button sits on a new line below lead, aligned left.
+        lead_box = page.locator('[data-today-section="attention"] .today-connection-lead').first.bounding_box()
+        btn_box = page.locator('[data-today-section="attention"] .today-connection-btn').first.bounding_box()
+        assert lead_box and btn_box
+        assert btn_box["y"] >= lead_box["y"] + lead_box["height"] - 1
+        assert btn_box["x"] <= lead_box["x"] + 2
 
         # Opening a decision card exposes primary approve CTA inside modal.
         page.locator("[data-today-decision-review]").first.click()

@@ -322,6 +322,7 @@ def _task_module(path=TASKS):
     )
     task.id = 1
     manager = NS(
+        schedule_history=AsyncMock(return_value=[task]),
         get=AsyncMock(return_value=task),
         update_by_id=AsyncMock(),
         add_sources=AsyncMock(return_value=0),
@@ -375,6 +376,7 @@ def _task_module(path=TASKS):
             "app.core.tenant_context": NS(current_tenant_id=lambda: 7),
             "app.core.database": NS(new_session=lambda: session),
             "app.core.config": NS(settings=NS(SCHEDULER_TIMEZONE="UTC")),
+            "app.services.task_results": NS(schedule_history=manager.schedule_history),
             "app.models": NS(
                 AgentTask=NS(id=1, objects=manager),
                 Tenant=NS(objects=NS(get=AsyncMock(return_value=NS()))),
@@ -721,7 +723,7 @@ def test_llm_model_tool_enums_accept_capability_sets():
     assert not problems, "; ".join(problems)
 
 
-def test_task_list_resolves_agent_task_symbol():
+def test_task_list_resolves_schedule_history():
     module = _tree(TASKS)
     task_list = _function(module, "task_list")
     imported = set()
@@ -730,11 +732,12 @@ def test_task_list_resolves_agent_task_symbol():
             imported.update(alias.asname or alias.name for alias in node.names)
         elif isinstance(node, ast.Import):
             imported.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
-    assert "AgentTask" in ast.unparse(task_list)
-    assert "AgentTask" in imported
-    module, _, task = _task_module()
+    assert "AgentTask" not in ast.unparse(task_list)
+    assert "schedule_history" in imported
+    module, manager, task = _task_module()
     with _no_app_imports():
         rows = asyncio.run(module.task_list())
+    manager.schedule_history.assert_awaited_once_with()
     assert rows == [
         {
             "name": task.name,

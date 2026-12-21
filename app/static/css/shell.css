@@ -53,7 +53,8 @@
 .shell-page-heading {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
+	/* Top-aligned: the right-side action groups line up with the title's top edge. */
+	align-items: flex-start;
 	gap: 12px;
 	margin-bottom: 1rem;
 }
@@ -108,7 +109,7 @@
 	justify-content: center;
 	min-height: 44px !important;
 	min-width: 44px !important;
-	border-radius: 8px;
+	border-radius: var(--ui-radius-control);
 	padding: 10px;
 	gap: 8px;
 }
@@ -160,7 +161,7 @@
 	min-height: 44px;
 	gap: 12px;
 	padding: 10px;
-	border-radius: 8px;
+	border-radius: var(--ui-radius-control);
 	position: relative;
 }
 
@@ -206,7 +207,7 @@
 	margin: 0;
 	border: 1px solid var(--color-border);
 	border-left: 0;
-	border-radius: 0 8px 8px 0;
+	border-radius: 0 var(--ui-radius-control) var(--ui-radius-control) 0;
 	background: var(--color-surface);
 	color: var(--color-text-secondary);
 	box-shadow: 2px 1px 6px rgb(15 23 42 / 0.06);
@@ -268,7 +269,7 @@ html.dark .shell-collapse {
 	width: min(310px, calc(100vw - 32px));
 	padding: 8px;
 	border: 1px solid var(--color-border);
-	border-radius: 12px;
+	border-radius: var(--ui-radius-card);
 	background: var(--color-surface);
 	color: var(--color-text);
 	box-shadow: 0 12px 32px #0003;
@@ -288,7 +289,7 @@ html.dark .shell-collapse {
 	text-align: left;
 	min-height: 44px;
 	padding: 8px;
-	border-radius: 6px;
+	border-radius: var(--ui-radius-badge);
 	overflow-wrap: anywhere;
 }
 
@@ -337,7 +338,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account-arrow {
 	padding: 6px 8px;
 	min-height: 36px;
 	min-width: 0;
-	border-radius: var(--cn-radius-sm);
+	border-radius: var(--ui-radius-control);
 	cursor: pointer;
 }
 
@@ -393,7 +394,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account-arrow {
 
 .shell-workspace-current {
 	padding: 8px;
-	border-radius: 6px;
+	border-radius: var(--ui-radius-badge);
 	background: var(--ui-accent-soft);
 }
 
@@ -477,7 +478,7 @@ dialog::backdrop {
 dialog.shell-dialog {
 	margin: auto;
 	width: min(760px, calc(100vw - 32px));
-	border-radius: 16px;
+	border-radius: var(--ui-radius-card);
 }
 
 .shell-dialog-heading {
@@ -535,8 +536,38 @@ dialog.shell-right-panel {
 	z-index: 30;
 }
 
-.chat-dock-launcher > button {
-	min-height: 44px;
+.chat-dock-launcher .chat-dock-toggle {
+	box-sizing: border-box;
+	min-inline-size: 44px;
+	block-size: 44px;
+	gap: 0;
+	padding: 0 11px;
+	border-radius: 999px;
+	box-shadow: 0 2px 8px var(--color-border);
+}
+
+.chat-dock-toggle .ui-icon { width: 20px; height: 20px; }
+
+.chat-dock-toggle-label {
+	overflow: hidden;
+	max-inline-size: 0;
+	opacity: 0;
+	white-space: nowrap;
+	transition: max-inline-size 160ms ease, margin-inline-start 160ms ease, opacity 120ms ease;
+}
+
+.chat-dock-toggle:focus-visible .chat-dock-toggle-label {
+	max-inline-size: 12em;
+	margin-inline-start: .5rem;
+	opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-dock-toggle:hover .chat-dock-toggle-label {
+		max-inline-size: 12em;
+		margin-inline-start: .5rem;
+		opacity: 1;
+	}
 }
 
 .shell-icon-button.shell-bell {
@@ -623,7 +654,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-daily-nav a:is(:hover,
 	left: calc(100% + 8px);
 	z-index: 50;
 	padding: 8px;
-	border-radius: 6px;
+	border-radius: var(--ui-radius-badge);
 	background: var(--color-surface);
 	color: var(--color-text);
 	border: 1px solid var(--color-border);
@@ -796,7 +827,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-nav-group {
 .shell-unavailable {
     min-height: 40px;
     padding: 8px 10px;
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
 }
 
 .shell-daily-nav > a .shell-nav-label {
@@ -810,11 +841,11 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-nav-group {
 
 .shell-icon-button,
 .shell-account-trigger {
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
 }
 
 .shell-avatar {
-    border-radius: var(--cn-radius-sm);
+    border-radius: var(--ui-radius-control);
     font-family: var(--cn-mono);
 }
 
@@ -828,6 +859,14 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-nav-group {
 .shell-page-context {
     font-family: var(--cn-mono);
     font-size: .75rem;
+}
+
+body:is([data-shell-section="tasks"], [data-shell-section="sources"], [data-shell-section="scenarios"], [data-shell-section="analytics"]) .shell-page-title h1 {
+    font-size: 1.25rem;
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    color: var(--color-text);
 }
 
 /* --- Content density --- */
@@ -846,26 +885,23 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-nav-group {
 
 .shell-popover-panel,
 dialog.shell-dialog {
-    border-radius: var(--cn-radius);
+    border-radius: var(--ui-radius-card);
 }
 
 /* Dialog mock visual language for the persistent rail and its icon controls. */
 .shell-brand { display:flex; align-items:center; gap:10px; padding:4px 10px 14px; color:var(--color-text); font:600 .9375rem var(--cn-sans, ui-sans-serif, system-ui, sans-serif); }
-.shell-brand-mark { display:grid; place-items:center; width:30px; height:30px; border-radius:10px; background:var(--ui-accent); color:var(--color-surface); }
+.shell-brand-mark { display:grid; place-items:center; width:30px; height:30px; border-radius:var(--ui-radius-control); background:var(--ui-accent); color:var(--color-surface); }
 .shell-brand-mark .ui-icon { width:16px; height:16px; }
 .shell-brand-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand { justify-content:center; padding-inline:0; }
 html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
-.shell-daily-nav > a, .shell-unavailable { gap:10px; border-radius:12px; font-size:.8625rem; }
+.shell-daily-nav > a, .shell-unavailable { gap:10px; border-radius:var(--ui-radius-card); font-size:.8625rem; }
 .shell-daily-nav > a .ui-icon, .shell-unavailable .ui-icon { width:18px; height:18px; color:currentColor; }
 .shell-daily-nav a[aria-current] { background:var(--ui-accent-soft); box-shadow:none; }
 .shell-nav-group { padding-inline:12px; }
-.shell-sidebar .shell-icon-button { border-radius:12px; }
+.shell-sidebar .shell-icon-button { border-radius:var(--ui-radius-card); }
 
-/* --- Control heights (≥768px). Kept at the very end of shell.css so this
-   block stays after .chat-dock-launcher > button { min-height: 44px } and
-   .ui-notification-panel :is(button) { min-height: 44px } (same 0-1-1
-   specificity): from 768px up 36px must keep winning. --- */
+/* Compact desktop controls; the floating dock keeps its explicit 44px target. */
 
 @media (min-width: 768px) {
     .ui-shell button,
@@ -907,7 +943,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:
 
 .chat-dock-bubble {
     padding: 8px 10px;
-    border-radius: 10px;
+    border-radius: var(--ui-radius-control);
     font-size: 12px;
     line-height: 1.45;
     white-space: pre-wrap;
@@ -1028,7 +1064,7 @@ dialog.shell-drawer {
     padding: 12px 12px max(14px, env(safe-area-inset-bottom));
     border: 0;
     border-right: 1px solid var(--color-border);
-    border-radius: 0 16px 16px 0;
+    border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
     box-shadow: 0 16px 40px rgb(2 6 23 / 0.22);
     -webkit-overflow-scrolling: touch;
 }

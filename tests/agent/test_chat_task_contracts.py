@@ -263,7 +263,7 @@ def install(monkeypatch):
     return _install
 
 
-async def test_task_list_reads_the_model_and_formats_rows(install) -> None:
+async def test_task_list_formats_rows() -> None:
     next_run = datetime(2026, 10, 22, 6, 30, tzinfo=timezone.utc)
     row = SimpleNamespace(
         id=17,
@@ -274,9 +274,7 @@ async def test_task_list_reads_the_model_and_formats_rows(install) -> None:
         next_run_at=next_run,
         last_status="ok",
     )
-    install(rows=[row])
-
-    assert await tasks.task_list() == [
+    assert tasks._schedule_rows([row]) == [
         {
             "id": 17,
             "task_url": "/web/tasks/legacy/agent/17",

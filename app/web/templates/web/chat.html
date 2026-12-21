@@ -94,11 +94,7 @@
         {% endif %}
     </p>
 
-    <div class="chat-workspace-toolbar" x-show="workspaceTaskId || evidenceContext" x-cloak>
-        <span class="chat-context-label" x-show="workspaceTaskId" x-cloak>
-            <span x-text="workspaceTask ? 'Задача: ' + workspaceTask.name : 'Задача #' + workspaceTaskId"></span>
-            <button type="button" @click="clearWorkspaceTask()" :disabled="pending || awaitingConfirmation" aria-label="Снять выбор задачи">×</button>
-        </span>
+    <div class="chat-workspace-toolbar" x-show="evidenceContext" x-cloak>
         <span class="chat-context-label" x-show="evidenceContext" x-cloak data-toolbar-context-chip>
             <span x-text="evidenceContext ? (contextTypeLabel(evidenceContext.type) + ': ' + evidenceContext.title) : ''"></span>
             <button type="button" @click="clearEvidenceContext()" :disabled="pending || awaitingConfirmation" aria-label="Снять привязанный контекст">×</button>
@@ -376,11 +372,7 @@
         </form>
         {% endif %}
         <form @submit.prevent="sendMessage()" class="chat-composer" x-ref="form">
-            <div class="chat-context-chips flex flex-wrap items-center gap-2" data-chat-context-chips aria-live="polite" x-show="workspaceTaskId || evidenceContext" x-cloak>
-                <div class="chat-context-label" x-show="workspaceTaskId" x-cloak data-context-chip data-context-type="task">
-                    <span x-text="workspaceTask ? 'Контекст сообщения: ' + workspaceTask.name : 'Контекст сообщения: задача #' + workspaceTaskId"></span>
-                    <button type="button" @click="clearWorkspaceTask()" :disabled="pending || awaitingConfirmation" aria-label="Убрать задачу из контекста сообщения">×</button>
-                </div>
+            <div class="chat-context-chips flex flex-wrap items-center gap-2" data-chat-context-chips aria-live="polite" x-show="evidenceContext" x-cloak>
                 <div class="chat-context-label" x-show="evidenceContext" x-cloak data-context-chip :data-context-type="evidenceContext?.type || 'object'">
                     <span x-text="evidenceContext ? (contextTypeLabel(evidenceContext.type) + ': ' + evidenceContext.title) : ''"></span>
                     <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300" x-text="evidenceContext?.boundary || 'cloud'"></span>
@@ -462,10 +454,10 @@
                 <button type="button" class="ui-button" data-quick-action="prepare-task" @click="draftAction(starters[2].text)" :disabled="pending || awaitingConfirmation">
                     {{ icon('document') }}<span>Подготовить задачу</span>
                 </button>
-                <button type="button" class="ui-button" data-quick-action="analyze-result" @click="draftAction(workspaceTaskId ? 'Разбери результаты выбранной задачи: ключевые выводы, ссылки на материалы, охват и ограничения. Отдели подтверждённые данные от предположений.' : 'Разбери результаты, которые мы обсуждали: ключевые выводы, ссылки, охват и ограничения. Если данных не хватает, уточни задачу.')" :disabled="pending || awaitingConfirmation">
+                <button type="button" class="ui-button" data-quick-action="analyze-result" @click="draftAction(conversation?.task_id ? 'Разбери результаты выбранной задачи: ключевые выводы, ссылки на материалы, охват и ограничения. Отдели подтверждённые данные от предположений.' : 'Разбери результаты, которые мы обсуждали: ключевые выводы, ссылки, охват и ограничения. Если данных не хватает, уточни задачу.')" :disabled="pending || awaitingConfirmation">
                     {{ icon('chart') }}<span>Разобрать результат</span>
                 </button>
-                <button type="button" class="ui-button" data-quick-action="whats-next" @click="draftAction('Предложи следующий шаг по текущему обсуждению' + (workspaceTaskId ? ' и выбранной задаче' : '') + '. Учти уже сделанное и ограничения. Объясни пользу и дождись моего решения перед действиями.')" :disabled="pending || awaitingConfirmation">
+                <button type="button" class="ui-button" data-quick-action="whats-next" @click="draftAction('Предложи следующий шаг по текущему обсуждению' + (conversation?.task_id ? ' и выбранной задаче' : '') + '. Учти уже сделанное и ограничения. Объясни пользу и дождись моего решения перед действиями.')" :disabled="pending || awaitingConfirmation">
                     {{ icon('arrow') }}<span>Что дальше?</span>
                 </button>
                 {% if perms and perms.can('source', 'view') %}
@@ -477,7 +469,7 @@
                     {{ icon('chat') }}<span>Что ты умеешь?</span>
                 </button>
                 <button type="button" class="ui-button" data-quick-action="task-status" @click="draftAction('Покажи статус и доступные результаты выбранной задачи.')"
-                        x-show="workspaceTaskId" :disabled="pending || awaitingConfirmation">
+                        x-show="conversation?.task_id" :disabled="pending || awaitingConfirmation">
                     {{ icon('list') }}<span>Статус и результаты</span>
                 </button>
             </div>
@@ -514,7 +506,7 @@
                 </div>
                 <button type="button" class="ui-button ui-button-icon chat-send" :class="sending ? 'chat-send-stop' : 'ui-button-primary'"
                         @click="sending ? stopGeneration() : sendMessage()"
-                        :disabled="(pending && !sending) || (!sending && (modelSaving || modelUnsynced || attachmentModelIssue())) || workspaceContextBlocked() || isLocalOnlyBlocked() || conversationBlocked()"
+                        :disabled="(pending && !sending) || (!sending && (modelSaving || modelUnsynced || attachmentModelIssue())) || conversationLoading || isLocalOnlyBlocked() || conversationBlocked()"
                         :aria-label="sending ? 'Остановить генерацию' : 'Отправить сообщение'"
                         :title="sending ? 'Остановить' : 'Отправить'">
                     <span x-show="!sending">{{ icon('send') }}</span>

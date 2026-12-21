@@ -207,22 +207,26 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         """
         from app.core.config import settings
 
+        fields = dict(
+            job_type=job_type,
+            agent_task_id=agent_task_id,
+            initiated_by_user_id=initiated_by_user_id,
+            run_at=run_at or datetime.now(timezone.utc),
+            max_attempts=max_attempts or settings.JOB_MAX_ATTEMPTS,
+        )
+        if job_type != "collect":
+            # BaseManager.create already owns the transaction and stamps the tenant.
+            if session is not None:
+                fields["session"] = session
+            return await self.create(tenant_id=tenant_id, payload=payload or {}, **fields)
+
+        from app.services.social.telegram_queue_selection import _snapshot_queue_bindings
+
+        # Collect additionally needs grant selection and insertion in the same transaction.
         async with self._get_owned_session(session) as owned:
             stamped = await self._apply_tenant(owned, {"tenant_id": tenant_id})
-            if job_type == "collect":
-                from app.services.social.telegram_queue_selection import _snapshot_queue_bindings
-
-                payload = await _snapshot_queue_bindings(owned, payload, stamped["tenant_id"])
-            return await self.create(
-                session=owned,
-                job_type=job_type,
-                payload=payload or {},
-                agent_task_id=agent_task_id,
-                initiated_by_user_id=initiated_by_user_id,
-                tenant_id=stamped["tenant_id"],
-                run_at=run_at or datetime.now(timezone.utc),
-                max_attempts=max_attempts or settings.JOB_MAX_ATTEMPTS,
-            )
+            payload = await _snapshot_queue_bindings(owned, payload, stamped["tenant_id"])
+            return await self.create(session=owned, tenant_id=stamped["tenant_id"], payload=payload, **fields)
 
     async def admit_source_job(
         self,

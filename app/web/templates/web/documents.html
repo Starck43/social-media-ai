@@ -1,5 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
+{% from "web/_ui_components.html" import disclosure, section_banner %}
 {% block title %}Документы и версии — AI Assistant{% endblock %}
 {% block page_heading %}Документы и версии{% endblock %}
 {% block page_actions %}
@@ -33,21 +34,16 @@
     <div class="empty-services-layout" data-empty-services-layout>
         <div class="empty-services-main space-y-4">
             {% include "web/_evidence_rows.html" %}
-            <details class="ui-disclosure" data-empty-secondary-options>
-                <summary class="ui-disclosure-summary">
-                    <span>Параметры области{% if source_types|default([]) %} и доступность источников{% endif %}</span>
-                    <svg class="ui-disclosure-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </summary>
-                <div class="ui-disclosure-body">
-                    {% set boundary_filter_embedded = true %}
-                    {% include "web/_evidence_boundary_filter.html" %}
-                    {% if source_types|default([]) %}
-                    {% set source_availability_embedded = true %}
-                    {% set source_availability_hint = "Недоступные и отключённые источники показаны явно; байты файлов и спящие провайдеры не запрашиваются." %}
-                    {% include "web/_source_availability.html" %}
-                    {% endif %}
-                </div>
-            </details>
+            {% set _secondary_summary = "Параметры области и доступность источников" if source_types|default([]) else "Параметры области" %}
+            {% call disclosure(_secondary_summary, data_attrs={"data-empty-secondary-options": true}) %}
+                {% set boundary_filter_embedded = true %}
+                {% include "web/_evidence_boundary_filter.html" %}
+                {% if source_types|default([]) %}
+                {% set source_availability_embedded = true %}
+                {% set source_availability_hint = "Недоступные и отключённые источники показаны явно; байты файлов и спящие провайдеры не запрашиваются." %}
+                {% include "web/_source_availability.html" %}
+                {% endif %}
+            {% endcall %}
         </div>
         {{ services_sidebar(
             section_services|default([]),
@@ -58,15 +54,12 @@
         ) }}
     </div>
     {% else %}
-    <section class="ui-card">
-        <div class="flex flex-wrap items-center justify-between gap-4">
-            <div>
-                <h2 class="text-sm font-semibold">Сохранённые версии документов</h2>
-                <p class="mt-1 text-xs ui-muted">Просматривайте доступные версии и их источники. Нестандартные условия требуют отдельной проверки.</p>
-            </div>
-            <span class="ui-badge bg-cyan-950/80 text-cyan-300 border-cyan-700/50 text-xs">Сохранённые записи</span>
-        </div>
-    </section>
+    {{ section_banner(
+        "Сохранённые версии документов",
+        "Просматривайте доступные версии и их источники. Нестандартные условия требуют отдельной проверки.",
+        badge_label="Сохранённые записи",
+        badge_tone="accent",
+    ) }}
 
     {% if source_types|default([]) %}
     {% set source_availability_hint = "Недоступные и отключённые источники показаны явно; байты файлов и спящие провайдеры не запрашиваются." %}
@@ -88,11 +81,11 @@
         {% if entry_result.warning %}
         <p class="text-xs ui-muted">{{ entry_result.warning }}</p>
         {% endif %}
-        <pre class="whitespace-pre-wrap rounded-lg bg-slate-900/70 p-3 text-xs">{{ entry_result.derivative_text }}</pre>
+        <pre class="whitespace-pre-wrap ui-surface-subtle p-3 text-xs">{{ entry_result.derivative_text }}</pre>
         <div class="space-y-1 text-xs">
             <h3 class="font-semibold">Источники и цитаты</h3>
             {% for cit in entry_result.citations %}
-            <div class="rounded-lg bg-slate-900/40 p-2" data-citation-kind="{{ cit.kind }}" data-citation-id="{{ cit.resource_id }}">
+            <div class="ui-surface-subtle p-2" data-citation-kind="{{ cit.kind }}" data-citation-id="{{ cit.resource_id }}">
                 <span class="font-medium">{{ cit.title }}</span>
                 <span class="ui-muted"> · {{ cit.source_ref }}{% if cit.citation_anchor %} · {{ cit.citation_anchor }}{% endif %} · {{ cit.revision_hash }}</span>
             </div>

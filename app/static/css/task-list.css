@@ -6,23 +6,6 @@ body[data-shell-section="tasks"] .shell-content {
     margin-inline: auto;
 }
 
-body[data-shell-section="tasks"] .shell-page-heading {
-}
-
-body[data-shell-section="tasks"] .shell-page-title h1 {
-    font-size: clamp(1.75rem, 2.5vw, 2.25rem);
-    font-weight: 650;
-    line-height: 1.15;
-    letter-spacing: -0.025em;
-    color: var(--color-text);
-}
-
-body[data-shell-section="tasks"] .ui-button,
-body[data-shell-section="tasks"] .ui-control,
-body[data-shell-section="tasks"] .ui-segment {
-    border-radius: .65rem;
-}
-
 .task-hub {
     display: grid;
     min-width: 0;
@@ -48,7 +31,7 @@ body[data-shell-section="tasks"] .ui-segment {
     gap: .75rem 1.25rem;
     padding: .75rem 1rem;
     border: 1px solid var(--color-border);
-    border-radius: .875rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
 }
 
@@ -123,7 +106,7 @@ body[data-shell-section="tasks"] .ui-segment {
     gap: .75rem;
     padding: .95rem 1.15rem;
     border: 1px solid var(--color-border);
-    border-radius: .875rem;
+    border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     cursor: pointer;
     transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
@@ -518,7 +501,7 @@ body[data-shell-section="tasks"] .ui-segment {
     grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     gap: .6rem .9rem;
     padding: .65rem .85rem;
-    border-radius: .7rem;
+    border-radius: var(--ui-radius-card);
     border: 1px solid var(--color-border);
     background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
 }

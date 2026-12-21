@@ -638,12 +638,6 @@ async def test_calendar_view_distinguishes_commitment_deadline_from_synced_event
             }
         ),
     )
-    monkeypatch.setattr(
-        task_surface_svc,
-        "_agent_page",
-        AsyncMock(return_value={"items": [], "range_complete": True, "next_agent_at": None, "next_agent_id": None}),
-    )
-
     with tenant_scope(1), permission_scope(user, member_grants=workspace_grants("owner")):
         data = await task_surface_svc.calendar_view(timezone_name="Europe/Moscow", year=2026, month=5)
 

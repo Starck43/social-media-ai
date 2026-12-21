@@ -9,8 +9,8 @@ def test_upcoming_query_without_source_view_does_not_reference_source_tables(mon
     # resolve and validate its approved target during collection.
     from sqlalchemy import select
 
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.scheduling.agent_task import AgentTask
+    from tests.shared.legacy_upcoming import HistoricalScheduleQueries
 
     captured = {}
 
@@ -27,7 +27,7 @@ def test_upcoming_query_without_source_view_does_not_reference_source_tables(mon
 
             return result().__await__()
 
-    manager = AgentTaskManager()
+    manager = HistoricalScheduleQueries()
 
     def capture_filter(*criteria):
         captured["criteria"] = criteria
@@ -45,3 +45,10 @@ def test_upcoming_query_without_source_view_does_not_reference_source_tables(mon
     sql = str(statement.compile(compile_kwargs={"literal_binds": True})).lower()
     assert ".sources" not in sql
     assert "agent_task_sources" not in sql
+
+
+def test_retired_schedule_queries_are_absent_from_the_runtime_manager():
+    from app.models.managers.agent_task_manager import AgentTaskManager
+
+    assert not hasattr(AgentTaskManager, "upcoming_effective")
+    assert not hasattr(AgentTaskManager, "upcoming_effective_range")

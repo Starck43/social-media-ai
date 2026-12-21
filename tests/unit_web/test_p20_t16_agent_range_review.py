@@ -16,6 +16,7 @@ from sqlalchemy.dialects import sqlite
 
 from app.core import tenant_context
 from app.models.managers.agent_task_manager import AgentTaskManager
+from tests.shared.legacy_upcoming import HistoricalScheduleQueries
 
 __source_only__ = True
 
@@ -48,7 +49,7 @@ def _compiled(criteria):
 
 @pytest.mark.asyncio
 async def test_range_uses_half_open_utc_bounds_and_marks_truncation(monkeypatch):
-    manager = AgentTaskManager()
+    manager = HistoricalScheduleQueries()
     query = _Query([NS(id=1), NS(id=2), NS(id=3)])
     captured = {}
 
@@ -82,7 +83,7 @@ async def test_range_uses_half_open_utc_bounds_and_marks_truncation(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_range_reuses_source_eligibility_switch_without_source_subqueries(monkeypatch):
-    manager = AgentTaskManager()
+    manager = HistoricalScheduleQueries()
     captured = {}
 
     def fake_filter(*criteria, **_kwargs):
@@ -140,7 +141,7 @@ def test_manager_query_retains_context_tenant_guard(monkeypatch):
 )
 async def test_range_rejects_naive_or_empty_intervals(start, end):
     with pytest.raises(ValueError):
-        await AgentTaskManager().upcoming_effective_range(
+        await HistoricalScheduleQueries().upcoming_effective_range(
             start=start,
             end=end,
             include_source_based=False,
@@ -148,26 +149,20 @@ async def test_range_rejects_naive_or_empty_intervals(start, end):
 
 
 @pytest.mark.asyncio
-async def test_calendar_agent_caller_requires_source_permission_and_filters_prune(monkeypatch):
+async def test_calendar_without_planner_access_never_reads_agent_range(monkeypatch):
     from app.services.workspace import task_surface
-    from app.types import ActionType
 
-    monkeypatch.setattr(task_surface, "actor_identity", AsyncMock(return_value=(42, 8, "member")))
-    monkeypatch.setattr(task_surface, "workspace_grants", lambda role: {("source", ActionType.VIEW)})
-    monkeypatch.setattr(task_surface, "get_current_user", lambda: object())
-    monkeypatch.setattr(task_surface, "has_permission", lambda *args: False)
-    mock = AsyncMock(return_value={"items": [NS(job_type="prune"), NS(job_type="notify")], "complete": False})
-    monkeypatch.setattr(AgentTaskManager, "upcoming_effective_range", mock)
-    rows, complete = await task_surface._agent_page(
-        object(), datetime(2026, 11, 1, tzinfo=timezone.utc), datetime(2026, 12, 1, tzinfo=timezone.utc)
-    )
-    assert [row.job_type for row in rows] == ["notify"] and complete is False
-    assert mock.await_args.kwargs["include_source_based"] is False
+    monkeypatch.setattr(task_surface, "has_permission", lambda user, resource, action: resource == "agenttask")
+    mock = AsyncMock()
+    monkeypatch.setattr(AgentTaskManager, "upcoming_effective_range", mock, raising=False)
+    data = await task_surface.calendar_view()
+    assert all(provider["status"] == "denied" for provider in data["providers"])
+    mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_agent_range_cursor_orders_equal_timestamps_and_filters_prune_before_limit(monkeypatch):
-    manager = AgentTaskManager()
+    manager = HistoricalScheduleQueries()
     captured = {}
 
     def fake_filter(*criteria, **kwargs):
@@ -202,7 +197,7 @@ async def test_agent_range_cursor_orders_equal_timestamps_and_filters_prune_befo
 )
 async def test_agent_range_rejects_invalid_composite_cursor(cursor):
     with pytest.raises(ValueError):
-        await AgentTaskManager().upcoming_effective_range(
+        await HistoricalScheduleQueries().upcoming_effective_range(
             start=datetime(2026, 11, 1, tzinfo=timezone.utc),
             end=datetime(2026, 12, 1, tzinfo=timezone.utc),
             include_source_based=False,

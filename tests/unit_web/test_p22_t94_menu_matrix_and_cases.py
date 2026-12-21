@@ -721,6 +721,7 @@ def test_cases_desktop_and_mobile_browser_journeys():
     static_files = {
         "/static/css/theme.css": ("text/css", ROOT / "app/static/css/theme.css"),
         "/static/css/ui.css": ("text/css", ROOT / "app/static/css/ui.css"),
+        "/static/css/ui-connectors.css": ("text/css", ROOT / "app/static/css/ui-connectors.css"),
         "/static/css/shell.css": ("text/css", ROOT / "app/static/css/shell.css"),
         "/static/js/theme.js": ("application/javascript", ROOT / "app/static/js/theme.js"),
         "/static/js/ui-confirm.js": ("application/javascript", ROOT / "app/static/js/ui-confirm.js"),

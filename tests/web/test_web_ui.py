@@ -591,7 +591,7 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
     runs in the request itself and is never observable as `pending`.
     """
     from app.tasks.cron import next_run_at as compute_next
-    from app.web.tasks import run_task_now
+    from tests.shared.legacy_web_launch import run_task_now
 
     async with await _client() as c:
         user, tenant_id = await _register(c, "RunNow Recurring")
@@ -675,7 +675,7 @@ async def test_a_direct_run_job_is_never_claimable_by_the_worker(client: AsyncCl
     worker sees it as pending work and duplicates the side effects.
     """
     from app.models.managers.job_manager import JobManager
-    from app.web.tasks import run_task_now
+    from tests.shared.legacy_web_launch import run_task_now
 
     async with await _client() as c:
         user, tenant_id = await _register(c, "RunNow Claim")

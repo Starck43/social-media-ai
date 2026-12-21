@@ -3,19 +3,15 @@
 from __future__ import annotations
 
 from app.web.task_forms import (
-    _activate_selected_sources,
     _apply_targets,
-    _can_activate,
     _can_manage_job_retention,
     _check_task_sources,
     _collection_block,
-    _duplicate_name,
     _normalize_web_job_type,
     _payload_from_form,
     _split_phrases,
     _task_plan_from_form,
     _trigger_and_action_fields,
-    _unified_analysis_scenario_block,
     apply_selection,
 )
 from app.web.task_shared import (
@@ -34,9 +30,13 @@ from app.web.task_shared import (
     timedelta,
     timezone,
 )
-from app.web.task_use_cases import (
-    queue_task_now,
+from tests.shared.legacy_web_form import (
+    _activate_selected_sources,
+    _can_activate,
+    _duplicate_name,
+    _unified_analysis_scenario_block,
 )
+from tests.shared.legacy_web_launch import queue_task_now
 
 
 async def task_create(

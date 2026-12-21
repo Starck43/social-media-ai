@@ -22,7 +22,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P22-T132](docs/tasks/p22-t132.md) Personal Today briefing, actionable tasks and agent handoff — **IN_PROGRESS** · Astra Max · `feat/p22-t132-today-dashboard` · `Sentinel_7bcc333e5714819185f1e92c72b2540c` · `P1` · `C5`
 
 
 
@@ -39,7 +38,9 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T131](docs/tasks/p22-t131.md) Reuse confirmed monitoring result action forms without changing behavior — **IN_PROGRESS** · Astra · [prior scope split](https://github.com/Starck43/social-media-ai/pull/723#issuecomment-7877450907) · `P2` · `C2`
+
+
+- [P22-T138](docs/tasks/p22-t138.md) Today dashboard layout proposal on a separate branch — **IN_PROGRESS** · Antigravity · `antigravity conversation 986b2574-dfd7-47e1-aa50-448c10301a58` · `P2` · `C2`
 
 
 

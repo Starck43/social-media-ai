@@ -121,7 +121,6 @@ async def test_calendar_marks_deadline_pending_run_and_event(monkeypatch):
             )
         ),
     )
-    monkeypatch.setattr(surface, "_agent_page", AsyncMock(return_value=([], True)))
 
     async def pending(session, identity, *, start_utc, end_utc, limit=50):
         return [
@@ -619,7 +618,6 @@ async def test_calendar_exposes_denied_pending_branch_and_skips_page2_and_calend
         "calendar_service",
         NS(events_range=AsyncMock(return_value={"state": "available", "complete": True, "items": []})),
     )
-    monkeypatch.setattr(surface, "_agent_page", AsyncMock(return_value=([], True)))
 
     denied_pending = AsyncMock(side_effect=PermissionError("denied"))
     monkeypatch.setattr("app.services.workspace.task_queries.scheduled_in_range", denied_pending)

@@ -1,0 +1,178 @@
+"""Compare shared scope, private custody and retry effects on the isolated T101 cluster."""
+
+import pytest
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+
+from app.core.database import async_session_maker
+from app.jobs.handlers import _resolve_sources
+from app.models import AgentTask, CollectedItem, Job, Source
+from app.models.managers.agent_task_manager import AgentTaskManager
+from app.models.scheduling.agent_task import agent_task_sources
+from app.services.collection.entitlement_policy import required_capabilities
+from app.services.collection.source_deletion import current_source_reader_keys
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.task_plans import apply_task_plan
+from tests.jobs.test_p22_t12_system_schedules import NOW
+from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+from tests.shared.maintenance_storage import without_schedules
+
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+async def _schedule(db, tenant, name, kind="collect"):
+    row = AgentTask(tenant_id=tenant, name=name, job_type=kind, cron_expr="@once", is_active=True, next_run_at=NOW)
+    db.add(row)
+    await db.flush()
+    return row.id
+
+
+async def _loaded(task_id):
+    return (await AgentTask.objects.filter(id=task_id).prefetch_related("sources"))[0]
+
+
+@pytest.mark.parametrize("kind", ["collect", "analyze"])
+async def test_unlinked_snapshot_matches_worker_and_retry_preserves_private_items(drill, workspace, vk_sources, kind):
+    shared, foreign = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            owner = await _schedule(db, tenant, "Private owner")
+            other = await _schedule(db, tenant, "Unlinked", kind)
+            lane = await _lane(db, workspace, shared, owner_task_id=owner)
+            await db.execute(agent_task_sources.insert().values(agent_task_id=owner, source_id=lane))
+            if kind == "analyze":
+                for source in (shared, lane):
+                    db.add(CollectedItem(tenant_id=tenant, source_id=source, content_hash="a" * 64, analyze_attempts=3))
+
+        manager = AgentTaskManager()
+        assert await manager.get_workspace_active_source_ids() == {shared}
+        assert [r.id for r in await _resolve_sources(await _loaded(owner))] == [lane]
+        assert [r.id for r in await _resolve_sources(await _loaded(other))] == [shared]
+        receipt = await manager._admit_task_run(other, now=NOW, retry_exhausted=kind == "analyze")
+        assert receipt["status"] == "enqueued"
+        async with async_session_maker() as db:
+            job = await db.get(Job, receipt["job"].id)
+            if kind == "analyze":
+                attempts = await db.execute(select(CollectedItem.source_id, CollectedItem.analyze_attempts))
+                assert dict(attempts.all()) == {shared: 0, lane: 3}
+                assert receipt["retry_reset_count"] == 1
+            snapshot = job.payload["_effective_snapshot"]
+            assert snapshot["generated_source_ids"] == []
+            assert snapshot["task_payload"]["source_ids"] == job.payload["source_ids"] == [shared]
+            assert foreign not in job.payload["source_ids"]
+
+
+async def test_private_only_workspace_keeps_unlinked_occurrence_pending(drill, workspace, vk_sources):
+    shared, _ = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            owner = await _schedule(db, tenant, "Lane owner")
+            other = await _schedule(db, tenant, "No shared sources")
+            await _lane(db, workspace, shared, owner_task_id=owner)
+            await db.execute(update(Source).filter_by(id=shared).values(is_active=False))
+        manager = AgentTaskManager()
+        assert await manager.get_workspace_active_source_ids() == set()
+        async with async_session_maker() as db:
+            assert await required_capabilities(db, {}) == set()
+        assert await manager._admit_task_run(other, now=NOW, expected_next_run_at=NOW, scheduled=True) is None
+        async with async_session_maker() as db:
+            assert not await db.scalar(select(Job.id))
+            row = await db.get(AgentTask, other)
+            assert row.is_active and row.next_run_at == NOW and row.last_run_at is None
+
+
+async def test_foreign_link_is_not_an_empty_selection(drill, workspace, vk_sources):
+    shared, foreign = vk_sources
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task_id = await _schedule(db, workspace.tenants[0].id, "Historical invalid link")
+            with pytest.raises(IntegrityError, match="Invalid workspace task source binding"):
+                async with db.begin_nested():
+                    await db.execute(agent_task_sources.insert().values(agent_task_id=task_id, source_id=foreign))
+            foreign_row = await db.get(Source, foreign)
+        # A stale prefetch from before the DB guard is a worker input only.
+        task = await _loaded(task_id)
+        assert not task.sources
+        task.sources = [foreign_row]
+        assert [s.id for s in task.sources] == [foreign]
+        assert [r.id for r in await _resolve_sources(None)] == [shared]
+        assert await _resolve_sources(task) == []
+
+
+async def test_canonical_custody_is_a_dependency_without_generic_access(drill, workspace, vk_sources):
+    shared, foreign = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Dormant owner"))
+        async with async_session_maker() as db, db.begin():
+            lane = await _lane(db, workspace, shared, owner_card_id=task.id)
+
+        async def compare():
+            async with async_session_maker() as db:
+                row = await db.get(Source, lane)
+                assert row.lane_private and not row.is_active
+                assert row.owner_task_id is None and row.owner_card_id == task.id
+                assert list(await db.scalars(select(Source.id).where(Source.available_for_task_binding(tenant)))) == [
+                    shared
+                ]
+                readers = await current_source_reader_keys(db, tenant, [lane, shared, foreign])
+                assert (await db.execute(select(readers))).all() == [(lane, task.id)]
+            assert await AgentTaskManager().get_workspace_active_source_ids() == {shared}
+            assert [r.id for r in await _resolve_sources(None)] == [shared]
+            assert not await _resolve_sources(None, {"source_ids": [shared, lane]})
+
+        await compare()
+        async with without_schedules(seal=True, sources=True):
+            await compare()
+        await compare()
+
+
+async def test_all_plan_preserves_only_its_own_private_source(drill, workspace, vk_sources):
+    shared, _ = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            owner = await _schedule(db, tenant, "All with owned lane")
+            other = await _schedule(db, tenant, "Excluded owner")
+            lane = await _lane(db, workspace, shared, owner_task_id=owner)
+            await _lane(db, workspace, shared, external_id="other", owner_task_id=other)
+            await db.execute(agent_task_sources.insert().values(agent_task_id=owner, source_id=lane))
+            row = await db.get(AgentTask, owner)
+            row.payload = apply_task_plan(
+                {}, {"platforms": ["vk"], "source_scope": "all", "trigger": {"type": "once"}}, job_type="collect"
+            )
+        receipt = await AgentTaskManager()._admit_task_run(owner, now=NOW)
+        assert receipt["status"] == "enqueued"
+        payload = receipt["job"].payload
+        assert set(payload["source_ids"]) == {shared, lane}
+        assert payload["_effective_snapshot"]["generated_source_ids"] == [lane]
+        assert {r.id for r in await _resolve_sources(await _loaded(owner), payload)} == {shared, lane}
+
+
+@pytest.mark.parametrize("kind", ["collect", "analyze"])
+async def test_source_queue_keeps_transaction_and_tenant_boundaries(drill, workspace, vk_sources, kind):
+    from app.core.tenant_context import TenantContextError
+    from app.models.managers.job_manager import JobManager
+
+    tenant, other = workspace.tenants
+    manager = JobManager()
+    with workspace.scope():
+        payload = {"source_ids": [vk_sources[0]]}
+        if kind == "collect":
+            payload["_telegram_source_grants"] = {"forged": True}
+        with pytest.raises(TenantContextError):
+            await manager.enqueue(kind, payload, tenant_id=other.id)
+        committed = await manager.enqueue(kind, payload)
+        async with async_session_maker() as db:
+            job = await db.get(Job, committed.id)
+            assert job.tenant_id == tenant.id and job.payload["source_ids"] == [vk_sources[0]]
+            if kind == "collect":
+                assert job.payload["_telegram_source_grants"] == {}
+            staged = await manager.enqueue(kind, payload, session=db)
+            assert await db.get(Job, staged.id) is staged
+            await db.rollback()
+        async with async_session_maker() as db:
+            assert list(await db.scalars(select(Job.id))) == [committed.id]

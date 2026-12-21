@@ -258,6 +258,7 @@ async def _resolve_sources(
     sources. When no task triggered the job, fall back to the legacy
     `payload["source_ids"]` if present, else all active sources.
     """
+    from app.core.tenant_context import current_tenant_id
     from app.models import Source
 
     if task is not None:
@@ -313,10 +314,15 @@ async def _resolve_sources(
             if any(source.lane_private and source.owner_task_id != task.id for source in task_sources):
                 return []
             return task_sources
-        logger.info("_resolve_sources: task has no sources, falling back to all active")
+        if foreign:
+            # A stale, entirely foreign link set is not an implicit request for this workspace.
+            return []
+        logger.info("_resolve_sources: task has no sources, falling back to shared active sources")
         # A task-scoped query lane is owned by its task and must never leak into
         # another task's "all active sources" shortcut (or a taskless run).
-        return list(await Source.objects.filter(is_active=True, owner_task_id__isnull=True).select_related("platform"))
+        return list(
+            await Source.objects.filter(Source.available_for_task_binding(task.tenant_id)).select_related("platform")
+        )
 
     if payload and "retry_of_job_id" in payload:
         from app.jobs.replay_policy import require_replay_sources
@@ -371,7 +377,9 @@ async def _resolve_sources(
         if any(source.lane_private for source in rows):
             return []
         return rows
-    return list(await Source.objects.filter(is_active=True, owner_task_id__isnull=True).select_related("platform"))
+    return list(
+        await Source.objects.filter(Source.available_for_task_binding(current_tenant_id())).select_related("platform")
+    )
 
 
 def _task_payload(task) -> dict[str, Any]:

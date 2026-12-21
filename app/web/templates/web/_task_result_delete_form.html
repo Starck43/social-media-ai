@@ -1,0 +1,22 @@
+{# Shared visual/confirmation form for existing monitoring actions, not an authority check. #}
+{% macro monitoring_result_delete_form(task_id, kind, csrf_token, confirmation, heading, item_id=none) -%}
+    <form method="post" action="/web/tasks/{{ task_id }}/results/delete"
+          {% if item_id is none %}class="task-results-quick-delete" data-task-results-delete
+          {% else %}class="task-result-item-delete-form" data-task-results-item-delete
+          {% endif %}data-confirm="{{ confirmation }}" data-confirm-title="{{ heading }}" data-confirm-label="Удалить">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="kind" value="{{ kind }}">
+        {% if item_id is not none %}<input type="hidden" name="item_id" value="{{ item_id }}">{% endif %}
+        <input type="hidden" name="confirm" value="yes">
+        {{ caller() }}
+    </form>
+{%- endmacro %}
+
+{% macro monitoring_analysis_delete(task_id, item_id, csrf_token) -%}
+    {% from "web/_icons.html" import icon %}
+    {% call monitoring_result_delete_form(task_id, 'analysis', csrf_token,
+        'Удалить этот вывод анализа? Собранные публикации сохранятся; посты без квитанции анализа попадут в следующий запуск, а уже покрытые повторно не анализируются. Восстановить удалённый вывод нельзя.',
+        'Удалить вывод анализа?', item_id) %}
+        <button type="submit" class="ui-control task-result-delete-btn" aria-label="Удалить" title="Удалить вывод анализа (собранные публикации сохранятся)">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
+    {% endcall %}
+{%- endmacro %}

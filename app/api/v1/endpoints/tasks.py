@@ -181,7 +181,7 @@ async def preview_task_plan(
     )
 
 
-def _task_response(t: AgentTask) -> TaskResponse:
+def _task_response(t) -> TaskResponse:
     return TaskResponse(
         id=t.id,
         name=t.name,
@@ -206,7 +206,9 @@ async def list_tasks(
     _user=Depends(require_model_perm("agenttask", ActionType.VIEW)),
 ):
     """List all tasks in the current workspace."""
-    tasks = await AgentTask.objects.filter().order_by(AgentTask.id).limit(limit).offset(offset)
+    from app.services.task_results import schedule_history
+
+    tasks = await schedule_history(limit=limit, offset=offset)
     return [_task_response(t) for t in tasks]
 
 
@@ -216,7 +218,9 @@ async def get_task(
     _user=Depends(require_model_perm("agenttask", ActionType.VIEW)),
 ):
     """Get a specific task by ID."""
-    task = await AgentTask.objects.get(id=task_id)
+    from app.services.task_results import schedule_detail
+
+    task = await schedule_detail(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     return _task_response(task)

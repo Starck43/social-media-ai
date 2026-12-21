@@ -16,15 +16,14 @@ async def required_capabilities(session, payload, *, sources=None):
         raise TenantContextError("Collection entitlement scope requires a concrete workspace")
     plan = payload.get("task_plan") or {}
     if sources is None:
-        query = select(Source).where(Source.tenant_id == tenant_id, Source.is_active.is_(True))
         scope = plan.get("source_scope")
         ids = plan.get("source_ids") if scope == "selected" else payload.get("source_ids")
         if ids:
-            query = query.where(Source.id.in_(ids))
+            query = select(Source).where(Source.tenant_id == tenant_id, Source.is_active.is_(True), Source.id.in_(ids))
         elif scope in {"selected", "discovery"}:
             return intent_capabilities(payload)
         else:
-            query = query.where(Source.owner_task_id.is_(None))
+            query = select(Source).where(Source.available_for_task_binding(tenant_id))
         sources = list((await session.execute(query.options(selectinload(Source.platform)))).scalars())
     if any(source.tenant_id != tenant_id for source in sources):
         raise TenantContextError("Entitlement source scope contains a foreign workspace source")
@@ -35,8 +34,7 @@ async def required_capabilities(session, payload, *, sources=None):
     # Match the handler's legacy population rule: VK wins, otherwise the
     # first linked platform; an unlinked legacy task defaults to VK.
     platform_keys = [
-        str(getattr(getattr(source.platform, "platform_type", None), "db_value", ""))
-        for source in sources
+        str(getattr(getattr(source.platform, "platform_type", None), "db_value", "")) for source in sources
     ]
     fallback = "vk" if "vk" in platform_keys else (platform_keys[0] if platform_keys else "vk")
     return intent_capabilities(payload, fallback_platform=fallback) | source_capabilities(sources)

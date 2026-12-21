@@ -1457,7 +1457,7 @@ async def task_calendar(
 ):
     if (year is None) != (month is None):
         raise HTTPException(422, "Year and month must be supplied together")
-    if before_agent is not None:
+    if any(value is not None for value in (before_agent, after_agent_at, after_agent_id)):
         raise HTTPException(422, "Agent calendar cursors are not supported")
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import calendar_view
@@ -1465,21 +1465,13 @@ async def task_calendar(
 
     # The workspace's own zone is the only time source; the page takes no client-supplied timezone.
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
-    try:
-        data = await calendar_view(
-            timezone_name=timezone_name,
-            year=year,
-            month=month,
-            before_planner=before_planner,
-            before_event=before_event,
-            before_agent=before_agent,
-            after_agent_at=after_agent_at,
-            after_agent_id=after_agent_id,
-        )
-    except ValueError as exc:
-        if str(exc) == "invalid_agent_cursor":
-            raise HTTPException(422, "Invalid agent calendar cursor") from None
-        raise
+    data = await calendar_view(
+        timezone_name=timezone_name,
+        year=year,
+        month=month,
+        before_planner=before_planner,
+        before_event=before_event,
+    )
     task_ids = [
         item["canonical_task_id"]
         for provider in data.get("providers", [])
@@ -1492,7 +1484,7 @@ async def task_calendar(
     if task_ids:
         filtered_providers = []
         for provider in data.get("providers", []):
-            if provider.get("kind") in ("planner", "agent") and provider.get("status") == "available":
+            if provider.get("kind") == "planner" and provider.get("status") == "available":
                 items = [
                     item
                     for item in provider.get("items", [])
@@ -2737,6 +2729,12 @@ async def task_results_delete(request: Request, task_id: int = Path(gt=0)):
     if _wants_json(request):
         return JSONResponse(counts)
     add_flash(request, "success", "Результаты задачи удалены. Общие материалы сохранены для других задач.")
+    if item_id is not None and form.get("kind") == "analysis" and form.get("return_to"):
+        from app.web.analytics import _safe_analysis_results_return
+
+        back = _safe_analysis_results_return(str(form["return_to"]))
+        if back:
+            return RedirectResponse(back, status_code=303)
     return RedirectResponse(f"/web/tasks/{task_id}/results", status_code=303)
 
 

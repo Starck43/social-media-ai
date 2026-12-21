@@ -73,6 +73,17 @@ class Source:
     id = Column("source_id")
     tenant_id = Column("tenant_id")
     is_active = Column("is_active")
+    owner_task_id = Column("owner_task_id")
+    lane_private = Column("lane_private")
+
+    @classmethod
+    def available_for_task_binding(cls, tenant_id):
+        return [
+            cls.tenant_id == tenant_id,
+            cls.is_active.is_(True),
+            cls.owner_task_id.is_(None),
+            cls.lane_private.is_(False),
+        ]
 
 
 class Job:
@@ -96,7 +107,8 @@ class Query:
         self.skip = None
 
     def where(self, *criteria):
-        self.criteria.extend(criteria)
+        for term in criteria:
+            self.criteria.extend(term if isinstance(term, list) else [term])
         return self
 
     def options(self, *options):
@@ -336,7 +348,14 @@ class Fixture:
             pass
 
         LocalBase.fixture = self
+
+        async def snapshot(session, payload, tenant_id):
+            assert session.fixture is self and session.locked and tenant_id == self.tenant
+            assert set(payload["source_ids"]) == self.active_sources
+            return {**payload, "_telegram_source_grants": {}}
+
         imports = {
+            "app.services.social.telegram_queue_selection": SimpleNamespace(_snapshot_queue_bindings=snapshot),
             "app.models.managers.base_manager": SimpleNamespace(BaseManager=LocalBase),
             **dict.fromkeys(("app.models.scheduling.job",), SimpleNamespace(Job=Job)),
             "app.core.config": config,
@@ -543,7 +562,9 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         receipt = await f.admit()
         self.assertEqual(receipt["status"], "enqueued")
         self.assertIn(("tenant_id", "eq", 31), f.queries[1].criteria)
+        self.assertIn(("lane_private", "is", False), f.queries[1].criteria)
         self.assertEqual(receipt["job"].payload["_effective_snapshot"]["scenario_id"], 23)
+        self.assertEqual(receipt["job"].payload["_telegram_source_grants"], {})
 
     async def test_invalid_cron_commits_failure_but_no_job(self):
         f = self.fixture
@@ -842,6 +863,8 @@ class ProjectionAndRetentionTests(unittest.IsolatedAsyncioTestCase):
                 return 0
 
         query = Filter()
+        workspace = AsyncMock(return_value=SimpleNamespace(analysis_retention_days=None, raw_retention_days=None))
+        prune_messages = AsyncMock(return_value=0)
         session = SimpleNamespace(begin=lambda: DummyAsyncContext(), close=AsyncMock())
         module = load(
             "_closure_prune",
@@ -856,9 +879,12 @@ class ProjectionAndRetentionTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 "sqlalchemy": SA,
                 "app.core.database": SimpleNamespace(new_session=lambda: session),
+                "app.core.tenant_context": SimpleNamespace(current_tenant_id=lambda: 31),
+                "app.services.communications.ingest": SimpleNamespace(prune_expired_messages=prune_messages),
                 "app.jobs.attempt_budget": BUDGET,
                 "app.jobs.recovery_policy": POLICY,
                 "app.models": SimpleNamespace(
+                    Tenant=SimpleNamespace(objects=SimpleNamespace(get=workspace)),
                     Job=SimpleNamespace(objects=query, created_at=Job.created_at, error=Job.error),
                     CollectedItem=SimpleNamespace(objects=SimpleNamespace(delete_older_than=AsyncMock(return_value=0))),
                     AIAnalytics=SimpleNamespace(objects=SimpleNamespace(delete_expired=AsyncMock(return_value=0))),
@@ -867,6 +893,9 @@ class ProjectionAndRetentionTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         await module.handle_prune({})
+        workspace.assert_awaited_once_with(id=31)
+        prune_messages.assert_awaited_once()
+        self.assertEqual(prune_messages.await_args.kwargs["tenant_id"], 31)
         self.assertEqual(query.calls, [])  # Job history now uses the independent built-in lifecycle policy.
 
 

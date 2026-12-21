@@ -132,7 +132,14 @@ async def test_retention_skips_locked_admission_and_ignores_foreign_retry(drill,
         async with async_session_maker() as db, db.begin():
             parent = await _expired(db, tenant.id, vk_sources[0])
             ordinary = await _expired(db, tenant.id, vk_sources[0])
-            db.add(Job(tenant_id=other.id, job_type="collect", payload={"retry_of_job_id": ordinary.id}))
+            db.add(
+                Job(
+                    tenant_id=other.id,
+                    job_type="collect",
+                    run_at=ordinary.run_at,
+                    payload={"retry_of_job_id": ordinary.id},
+                )
+            )
         async with async_session_maker() as db, db.begin():
             # Hold the same parent lock as enqueue_replay before its insert is visible.
             await JobManager.lock_source_admission(db, tenant.id)

@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Notification, NotificationDelivery
+from app.models import AgentTask, Job, Notification, NotificationDelivery, NotificationReceipt
 from app.services.notifications.inbox import PersonalInbox
 from app.services.social.brief_delivery_status import inbox_status
 from app.services.social.brief_history import _message_token, delivered_window
@@ -24,8 +24,32 @@ from tests.social.test_p22_t98_native_brief_db import isolated_target as isolate
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-async def _compare(world, event, token, state):
+async def _compare(world, event, token, state, *, job_id=None):
     tenant, user = world.tenants[0].id, world.users[0]
+
+    async def inventory():
+        async with async_session_maker() as db:
+            entries = list(await db.scalars(select(Notification).filter_by(tenant_id=tenant).order_by(Notification.id)))
+            assert [entry.id for entry in entries if entry.related_entity_type == event.related_entity_type] == [
+                event.id
+            ]
+            if job_id is not None:
+                job = await db.get(Job, job_id)
+                assert job.tenant_id == tenant and job.status == "done"
+                # The dispatcher also records a generic completion with no recipients.
+                (outcome,) = [entry for entry in entries if entry.id != event.id]
+                assert outcome.dedup_key == f"job-outcome:{job_id}:attempt:{job.attempts}:True"
+                assert outcome.related_entity_type is None
+            else:
+                assert [entry.id for entry in entries] == [event.id]
+            receipts = await db.execute(
+                select(NotificationReceipt.notification_id, NotificationReceipt.user_id).where(
+                    NotificationReceipt.notification_id.in_([entry.id for entry in entries])
+                )
+            )
+            assert receipts.all() == [(event.id, user.id)]
+            assert await db.scalar(select(NotificationDelivery.id).filter_by(tenant_id=tenant)) is None
+            return [(entry.id, entry.dedup_key) for entry in entries]
 
     async def read():
         with owner_scope(world):
@@ -45,13 +69,12 @@ async def _compare(world, event, token, state):
             assert (await inbox_status(tenant, world.users[1].id)).last_at is None
         return window, link, status
 
+    original = await inventory()
     before = await read()
     async with without_schedules(seal=True):
         assert await read() == before
     assert await read() == before
-    async with async_session_maker() as db:
-        assert await db.scalar(select(NotificationDelivery.id).filter_by(tenant_id=tenant)) is None
-        assert (await db.scalars(select(Notification.id).filter_by(tenant_id=tenant))).all() == [event.id]
+    assert await inventory() == original
 
 
 async def test_native_saved_due_and_published_window_survive_reversal(case):
@@ -63,7 +86,7 @@ async def test_native_saved_due_and_published_window_survive_reversal(case):
         assert slot.notification_id == notification
         async with async_session_maker() as db:
             event = await db.get(Notification, notification)
-    await _compare(world, event, slot.intent_token, "staged")
+    await _compare(world, event, slot.intent_token, "staged", job_id=job)
 
 
 async def test_issued_v1_inbox_window_survives_after_schedule_deletion(brief_world):

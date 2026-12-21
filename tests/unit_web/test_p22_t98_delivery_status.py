@@ -13,6 +13,7 @@ from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, sele
 from app.services.digest.delivery_status import outcome, timing
 from app.services.social.brief_delivery_status import InboxDeliveryStatus, _timing
 from app.services.social.brief_schedule import MorningBriefSchedule
+from app.web.deps import human_choice_label
 
 UTC = timezone.utc
 DUE = datetime(2026, 12, 14, 6, tzinfo=UTC)
@@ -222,6 +223,7 @@ def _render(template, **context):
         ),
         autoescape=select_autoescape(),
     )
+    env.filters["ui_label"] = human_choice_label
     env.filters["human_dt"] = lambda value, **kwargs: value.isoformat()
     return BeautifulSoup(env.get_template("web/" + template + ".html").render(**context), "html.parser")
 

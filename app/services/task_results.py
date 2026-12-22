@@ -244,14 +244,6 @@ async def _history_actor(db):
     return None
 
 
-def _mapped_history(alias):
-    return (
-        alias.resolution == "mapped"
-        and (alias.details is None or isinstance(alias.details, dict))
-        and not (alias.details or {}).get("deleted")
-    )
-
-
 async def schedule_history(*, limit=None, offset=0):
     """Stream in issued ID order. Rejected receipts never consume a page slot."""
     from sqlalchemy import and_, select
@@ -287,7 +279,11 @@ async def schedule_history(*, limit=None, offset=0):
         query = query.outerjoin(
             Task,
             and_(
-                Task.tenant_id == tenant, Task.id == LegacyTaskId.task_id, task_service.visibility(actor, role), mapped
+                Task.tenant_id == tenant,
+                Task.id == LegacyTaskId.task_id,
+                LegacyTaskId.readable_mapping(),
+                task_service.visibility(actor, role),
+                mapped,
             ),
         ).options(load_only(Task.title_encrypted, Task.recurrence_source))
         rows = await db.stream(query.execution_options(yield_per=100))
@@ -297,7 +293,7 @@ async def schedule_history(*, limit=None, offset=0):
                 alias, target = row[:2]
                 schedule = row[2] if live else None
                 if alias is not None:
-                    if target is None or not _mapped_history(alias):
+                    if target is None:
                         continue
                     if "retained_result" in (alias.details or {}):
                         schedule = _retained_schedule(alias, target)
@@ -344,9 +340,15 @@ async def _history_subject(task_id: int):
             LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
             LegacyTaskId.legacy_id == task_id,
         )
-        alias = await db.scalar(select(LegacyTaskId).where(*identity).with_for_update(read=True))
-        if alias is not None:
-            if not task_service.action_allowed((tenant, actor, role), ActionType.VIEW) or not _mapped_history(alias):
+        # An unreadable mapping must still suppress the pre-mapping fallback.
+        row = (
+            await db.execute(
+                select(LegacyTaskId, LegacyTaskId.readable_mapping()).where(*identity).with_for_update(read=True)
+            )
+        ).one_or_none()
+        if row is not None:
+            alias, readable = row
+            if not readable or not task_service.action_allowed(context, ActionType.VIEW):
                 return None
             target = await db.scalar(
                 select(Task).where(

@@ -11,6 +11,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    and_,
+    func,
+    or_,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -49,6 +52,26 @@ class LegacyTaskId(Base, TenantScopedMixin, TimestampMixin):
     resolution: Mapped[str] = mapped_column(String(24), nullable=False, default="mapped", server_default="mapped")
     resolution_reason: Mapped[str | None] = mapped_column(String(120))
     details: Mapped[dict | None] = mapped_column(JSON)
+
+    @classmethod
+    def readable_mapping(cls):
+        """Allow older metadata-free links, never a tombstone or an ambiguous deletion flag."""
+        kind = func.json_typeof(cls.details)
+        deleted = cls.details["deleted"]
+        return and_(
+            cls.resolution == "mapped",
+            or_(
+                cls.details.is_(None),
+                kind == "null",
+                and_(
+                    kind == "object",
+                    or_(
+                        deleted.is_(None),
+                        and_(func.json_typeof(deleted) == "boolean", deleted.as_string() == "false"),
+                    ),
+                ),
+            ),
+        )
 
 
 class TaskLink(Base, TenantScopedMixin, TimestampMixin):

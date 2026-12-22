@@ -111,7 +111,7 @@ async def _mapped_task_ids(session, namespace, legacy_ids):
                 .where(
                     LegacyTaskId.tenant_id == identity[0],
                     LegacyTaskId.legacy_namespace == namespace,
-                    LegacyTaskId.resolution == "mapped",
+                    LegacyTaskId.readable_mapping(),
                     LegacyTaskId.legacy_id.in_(legacy_ids),
                     task_service.visibility(identity[1], identity[2]),
                 )

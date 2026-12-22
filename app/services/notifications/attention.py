@@ -59,7 +59,7 @@ async def schedule_destinations(session, identity, ids):
             and_(
                 Task.tenant_id == LegacyTaskId.tenant_id,
                 Task.id == LegacyTaskId.task_id,
-                LegacyTaskId.resolution == "mapped",
+                LegacyTaskId.readable_mapping(),
                 task_service.visibility(actor_id, role),
             ),
         )

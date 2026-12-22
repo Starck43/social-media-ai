@@ -230,22 +230,19 @@ async def resolve_legacy_task(
     """Resolve an opaque legacy URL only through its scoped mapping."""
 
     reference = _validate_reference(tenant_id, namespace, legacy_id)
-    query = select(LegacyTaskId).where(
-        LegacyTaskId.tenant_id == reference.tenant_id,
-        LegacyTaskId.legacy_namespace == reference.namespace,
-        LegacyTaskId.legacy_id == reference.legacy_id,
-        LegacyTaskId.resolution == "mapped",
-    )
-    mapping = await session.scalar(query.with_for_update() if lock else query)
-    if mapping is None:
-        return None
-    return await session.scalar(
-        select(Task).where(
+    query = (
+        select(Task)
+        .join(LegacyTaskId, LegacyTaskId.task_id == Task.id)
+        .where(
+            LegacyTaskId.tenant_id == reference.tenant_id,
+            LegacyTaskId.legacy_namespace == reference.namespace,
+            LegacyTaskId.legacy_id == reference.legacy_id,
+            LegacyTaskId.readable_mapping(),
             Task.tenant_id == reference.tenant_id,
-            Task.id == mapping.task_id,
             Task.deleted_at.is_(None),
         )
     )
+    return await session.scalar(query.with_for_update(of=LegacyTaskId) if lock else query)
 
 
 async def project_legacy_task(tenant_id: int, namespace: str, legacy_id: int):

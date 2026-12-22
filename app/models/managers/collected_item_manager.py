@@ -744,6 +744,9 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
                 )
             )
         ).all()
+        if not rows:
+            # No candidate matched this source and tenant. Protect any later arrival.
+            return set(hashes)
         dates = {digest: (published.date() if published is not None else None) for digest, published in rows}
         contexts: list[tuple[Any, dict[str, Any], dict[str, Any]]] = []
         task_manager = AgentTaskManager()

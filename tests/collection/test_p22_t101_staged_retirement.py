@@ -1,0 +1,197 @@
+"""Staged analysis inputs shared across canonical and historical schedules."""
+
+import json
+from datetime import datetime, timezone
+
+import pytest
+from sqlalchemy import select
+
+from app.core.database import async_session_maker
+from app.models import AgentScenario, AgentTask, AnalyzedContentReceipt, CollectedItem, Source
+from app.models.managers.job_manager import JobManager
+from app.models.planner.task_run import TaskRun, TaskTrigger
+from app.services.ai.analysis_context import analysis_fingerprint
+from app.services.ai.dedup import item_hash
+from app.services.ai.scenario_schema import compile_scenario_output
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.task_execution_plans import execution_plan_service
+from app.services.task_run_admission import task_run_service
+from app.services.task_run_social import _retire_task_staged
+from app.services.task_run_triggers import task_trigger_service
+from tests.shared.maintenance_storage import without_schedules
+
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+CURRENT = "a" * 64
+TARGETS = {"brands": ["Workshop"]}
+FIXED = {"type": "fixed", "start": "2026-06-01", "end": "2026-06-30"}
+
+
+async def _publish(tenant, source, *, scheduled=False, window=None, queries=None):
+    scenario = await AgentScenario.objects.create(tenant_id=tenant, name="Pinned", base_prompt="Synthetic analysis")
+    task = await task_service.create(CreateTask(title="Shared cache"))
+    reader = {"name": "read", "operation": "social.cached", "bindings": ["cache"]}
+    if queries:
+        reader["parameters"] = {"collection": {"queries": queries}, "window": window}
+    elif window:
+        reader["window"] = window
+    plan = {
+        "pay_with_own_account": True,
+        "bindings": [
+            {"name": "cache", "capability": "vk.posts.read", "resource_id": source, "vk_access": {"mode": "api"}}
+        ],
+        "steps": [
+            reader,
+            {
+                "name": "analyze",
+                "operation": "social.analyze",
+                "inputs": {"posts": ["read"]},
+                "scenario_id": scenario.id,
+                "parameters": {"targets": TARGETS},
+            },
+        ],
+    }
+    if scheduled:
+        plan["trigger"] = {"type": "schedule", "cron": "0 9 * * *", "timezone": "UTC"}
+    ref = await execution_plan_service.publish(task.id, task.version, json.dumps(plan))
+    if scheduled:
+        await task_trigger_service.configure(
+            task_id=task.id, revision=ref.revision, expected_version=ref.task_version, enabled=True
+        )
+    return task, ref, scenario
+
+
+async def _stage(tenant, source, body, day="2026-06-30"):
+    row = CollectedItem(
+        tenant_id=tenant,
+        source_id=source,
+        platform="vk",
+        external_id=body,
+        text=body,
+        published_at=datetime.fromisoformat(day).replace(tzinfo=timezone.utc),
+    )
+    row.content_hash = item_hash(row.as_agent_item())
+    async with async_session_maker() as db, db.begin():
+        db.add(row)
+    return row.content_hash
+
+
+async def _retire(tenant, source, *hashes):
+    return await _retire_task_staged(
+        source_id=source, tenant_id=tenant, completed_hashes=set(hashes), analysis_fingerprint=CURRENT
+    )
+
+
+async def _left(source):
+    async with async_session_maker() as db:
+        return set(await db.scalars(select(CollectedItem.content_hash).filter_by(source_id=source)))
+
+
+async def _cover(tenant, source, scenario, digest):
+    fingerprint = analysis_fingerprint(
+        scenario, task_payload=TARGETS, output_schema=compile_scenario_output(scenario).schema
+    )
+    async with async_session_maker() as db, db.begin():
+        # Durable exact coverage outlives the optional analytics and scenario links.
+        db.add(
+            AnalyzedContentReceipt(
+                tenant_id=tenant,
+                source_id=source,
+                content_hash=digest,
+                analysis_fingerprint=fingerprint,
+                scenario_id=None,
+                analytics_id=None,
+            )
+        )
+
+
+@pytest.mark.parametrize("parked", [False, True])
+async def test_enabled_consumer_keeps_only_its_matching_uncovered_rows(workspace, drill, vk_sources, parked, caplog):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        task, _, scenario = await _publish(tenant, source, scheduled=True, window=FIXED, queries=["orchid"])
+        inside = await _stage(tenant, source, "White orchid")
+        outside = await _stage(tenant, source, "Late orchid", "2026-07-01")
+        other = await _stage(tenant, source, "Rose")
+        covered = await _stage(tenant, source, "Red orchid", "2026-06-01")
+        await _cover(tenant, source, scenario, covered)
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AgentScenario, scenario.id)).base_prompt = "Edited after publication"
+
+        async def check():
+            assert await _retire(tenant, source, inside, outside, other, covered) == 3
+            assert await _left(source) == {inside}
+            assert "task_staged_retirement_failed" not in caplog.text
+
+        if parked:
+            async with without_schedules(seal=True, sources=True):
+                await check()
+        else:
+            await check()
+        async with async_session_maker() as db, db.begin():
+            trigger = await db.scalar(select(TaskTrigger).filter_by(task_id=task.id))
+            trigger.enabled = False
+            trigger.next_due_at = None
+        assert await _retire(tenant, source, inside) == 1
+
+
+@pytest.mark.parametrize("running", [False, True])
+async def test_admission_preserves_rows_without_any_enabled_trigger(workspace, drill, vk_sources, running, caplog):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        task, ref, scenario = await _publish(tenant, source, window={"type": "rolling", "days": 1})
+        admitted = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="shared")
+        if running:
+            assert await JobManager.claim_job(admitted.job_id)
+        async with async_session_maker() as db:
+            run = await db.get(TaskRun, admitted.run_id)
+            assert run.status == ("running" if running else "pending")
+        needed = await _stage(tenant, source, "Admitted", run.effective_at.date().isoformat())
+        past = await _stage(tenant, source, "Outside admission", "2001-01-01")
+        async with without_schedules(seal=True, sources=True):
+            assert await _retire(tenant, source, needed, past) == 1
+            assert await _left(source) == {needed}
+            assert "task_staged_retirement_failed" not in caplog.text
+        assert await _retire(tenant, source, needed) == 0
+        await _cover(tenant, source, scenario, needed)
+        # A running worker can still have a checkpoint containing the raw ID.
+        assert await _retire(tenant, source, needed) == (0 if running else 1)
+
+
+async def test_scope_and_reversal_do_not_drop_legacy_protection(workspace, drill, vk_sources, caplog):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope(1):
+        await _publish(workspace.tenants[1].id, vk_sources[1], scheduled=True)
+    with workspace.scope():
+        original = await Source.objects.get(id=source)
+        sibling = await Source.objects.create(
+            tenant_id=tenant,
+            platform_id=original.platform_id,
+            name="Sibling",
+            external_id="102",
+            source_type=original.source_type,
+            is_active=True,
+            params={},
+        )
+        await _publish(tenant, sibling.id, scheduled=True)
+        digest = await _stage(tenant, source, "Other scope")
+        async with without_schedules(seal=True):
+            assert await _retire(tenant, source, digest) == 0
+            assert await _left(source) == {digest}
+        caplog.clear()
+        async with without_schedules(seal=True, sources=True):
+            assert await _retire(tenant, source, digest) == 1
+        scenario = await AgentScenario.objects.create(tenant_id=tenant, name="Old", base_prompt="Legacy")
+        await AgentTask.objects.create(
+            tenant_id=tenant,
+            name="Old",
+            job_type="analyze",
+            cron_expr="@once",
+            agent_scenario_id=scenario.id,
+            is_active=True,
+        )
+        staged = await _stage(tenant, source, "Legacy")
+        assert await _retire(tenant, source, staged) == 0
+        assert await _left(source) == {staged}
+        assert "task_staged_retirement_failed" not in caplog.text

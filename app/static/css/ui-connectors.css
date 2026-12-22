@@ -187,7 +187,13 @@
 
 /* Service connection dialog */
 dialog.source-connect-dialog {
-    width: min(34rem, 100vw - 1.5rem);
+    --source-connect-compact-width: 34rem;
+    width: min(var(--source-connect-compact-width), 100vw - 1.5rem);
+}
+
+/* Keep the result compact even when the Sources sheet styles load later. */
+dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platform="vk"][data-service-state="connected"]) {
+    max-width: var(--source-connect-compact-width);
 }
 .source-connect-dialog .sources-dialog-body {
     overflow-wrap: anywhere;

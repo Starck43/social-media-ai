@@ -99,6 +99,11 @@
     font-weight: 400;
 }
 
+.task-editor .task-editor-description-input {
+    min-height: 8rem;
+    resize: vertical;
+}
+
 .task-editor-options,
 .task-editor-actions {
     margin-top: .75rem;
@@ -167,6 +172,23 @@
     margin: 0;
     font-weight: 600;
     color: var(--color-text);
+}
+
+.task-editor-fact-scenario {
+    grid-column: 1 / -1;
+}
+
+.task-editor-fact-scenario dd {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: .65rem;
+}
+
+.task-editor-fact-scenario-name {
+    min-width: 0;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 
 .task-editor-description {
@@ -305,6 +327,11 @@
 
 .task-drawer-summary-box {
     margin-top: 0;
+}
+
+.task-drawer-summary-actions {
+    display: flex;
+    justify-content: flex-end;
 }
 
 .task-drawer-summary-head {
@@ -949,6 +976,25 @@ dialog.task-editor-dialog::backdrop {
     display: grid;
     gap: .65rem;
     margin-top: .75rem;
+}
+
+.task-inline-schedule {
+    gap: .55rem;
+    margin-top: 1rem;
+    padding: .8rem .9rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-control);
+    background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
+}
+
+.task-inline-schedule > .task-drawer-automation-schedule-title {
+    margin-top: 0;
+}
+
+.task-inline-schedule .task-schedule-builder,
+.task-inline-schedule .task-schedule-grid,
+.task-inline-schedule .task-schedule-sub {
+    margin-top: 0;
 }
 
 .task-schedule-presets,
@@ -2141,9 +2187,30 @@ body[data-shell-section="tasks"]:has(.task-drawer-pane:not([hidden]) > .task-dra
 .task-editor-type-chip:focus-within { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 [data-social-search], [data-sources-fieldset] { min-width: 0; }
 
-/* The scenario and its instruction launcher share the row on wide cards. */
+/* The scenario name and its instruction launcher share a row; only the name wraps. */
 .task-drawer-automation-title { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
-.task-scenario-instructions { margin-inline-start: auto; }
+.task-scenario-instructions {
+    flex: 0 0 auto;
+    justify-content: center;
+    width: 2.5rem;
+    min-width: 2.5rem;
+    height: 2.5rem;
+    min-height: 2.5rem;
+    padding: 0;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+}
+.task-scenario-instructions:is(:hover, :focus-visible, [aria-expanded="true"]) {
+    border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--color-border));
+}
+@media (max-width: 767px) {
+    .task-scenario-instructions {
+        width: 2.75rem;
+        min-width: 2.75rem;
+        height: 2.75rem;
+        min-height: 2.75rem;
+    }
+}
 .task-schedule-preview[hidden],
 [data-task-context-panel][hidden], [data-task-context-tab][hidden],
 [data-task-context-toggle][hidden] { display: none !important; }

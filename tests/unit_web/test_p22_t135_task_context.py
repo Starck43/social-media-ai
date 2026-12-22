@@ -69,11 +69,28 @@ def render(*, draft=False, editor=True, chat=True, query=None):
 
 def test_type_revision_badge_and_right_toggle_are_in_the_correct_blocks():
     soup = BeautifulSoup(render(), "html.parser")
-    header = soup.select_one("#task-editor-automation .task-drawer-automation-head")
+    block = soup.select_one("#task-editor-automation")
+    header = block.select_one(".task-drawer-automation-head")
     assert header.select_one(".task-drawer-automation-title .task-hub-pill").text.strip() == "Настроено"
-    assert header.select_one("[data-methodology-toggle]").text.strip() == "Инструкции агента · v3"
+    assert "Веб-исследование" in header.select_one(".task-drawer-automation-title").get_text()
+    scenario = block.select_one(".task-editor-fact-scenario")
+    assert scenario.dt.text.strip() == "Сценарий"
+    assert scenario.select_one(".task-editor-fact-scenario-name").text.strip() == "Проверка известных страниц"
+    toggle = scenario.select_one("[data-methodology-toggle]")
+    assert toggle.get_text(strip=True) == ""
+    assert toggle.get("aria-label") == "Инструкции агента · v3"
+    assert toggle.get("title") == "Инструкции агента · v3"
+    assert toggle.select_one("svg.ui-icon")
+    assert block.get_text().count("Проверка известных страниц") == 1
+    assert block.get_text().index("Веб-исследование") < block.get_text().index("Проверка известных страниц")
+    assert not header.select_one("[data-methodology-toggle]")
     assert not soup.select_one(".task-workspace-toolbar [data-methodology-toggle]")
-    assert "Веб-исследование" in soup.select_one("#task-editor-automation dl").get_text()
+    assert "Расписание автозапуска" not in scenario.get_text()
+    assert (
+        block.select_one("[data-inline-schedule] .task-drawer-automation-schedule-title").text.strip()
+        == "Расписание автозапуска"
+    )
+    assert soup.select_one("#task-edit-description")["rows"] == "5"
     assert soup.select_one("[data-hide-manual-preview][hidden]")
     toggle = soup.select_one(".shell-heading-tools > [data-task-context-toggle]")
     assert toggle.find_next_sibling().select_one("button.shell-bell")

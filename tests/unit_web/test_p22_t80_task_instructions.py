@@ -138,7 +138,9 @@ def test_task_instructions_embedded_drawer():
             toggle = task.locator("[data-methodology-toggle]")
             panel = task.locator("[data-methodology-sidebar]")
             expect(toggle).to_have_attribute("aria-expanded", "false")
-            expect(toggle).to_contain_text("Инструкции агента · v4")
+            expect(toggle).to_have_attribute("aria-label", "Инструкции агента · v4")
+            expect(toggle).to_have_text("")
+            expect(toggle.locator("svg.ui-icon")).to_have_count(1)
             expect(task.locator('[role="tablist"] [data-methodology-toggle]')).to_have_count(0)
             for dark in (False, True):
                 for html in (page.locator("html"), task.locator("html")):

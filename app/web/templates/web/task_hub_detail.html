@@ -6,8 +6,10 @@
 {% macro instructions_launcher(panel) %}
 {% if panel %}
 <button type="button" class="task-methodology-toggle-btn task-scenario-instructions" data-methodology-toggle
-        aria-expanded="false" aria-controls="task-methodology-sidebar">
-    {{ icon('document') }}<span>Инструкции агента · v{{ panel.current_revision }}</span>
+        aria-expanded="false" aria-controls="task-methodology-sidebar"
+        aria-label="Инструкции агента · v{{ panel.current_revision }}"
+        title="Инструкции агента · v{{ panel.current_revision }}">
+    {{ icon('edit') }}
 </button>
 {% endif %}
 {% endmacro %}
@@ -572,7 +574,7 @@
                        value="{{ values.get('title', task.title) }}">
 
                 <label for="task-edit-description" class="task-editor-label">Описание / заметка</label>
-                <textarea class="ui-control task-editor-input" id="task-edit-description" name="description" maxlength="20000" rows="3"
+                <textarea class="ui-control task-editor-input task-editor-description-input" id="task-edit-description" name="description" maxlength="20000" rows="5"
                           placeholder="Критерии результата, детали или инструкции...">{{ values.get('description', task.description or '') }}</textarea>
 
                 {% if task.get('can_share', false) %}
@@ -645,22 +647,24 @@
                     <input type="hidden" name="task_type" value="{{ plan_values.get('task_type', 'manual') }}">
                     <input type="hidden" name="pay_with_own_account" value="{{ plan_values.get('pay_with_own_account', '') }}">
 
+                    {% set automation_type_label = task.get('task_type_label') or 'Автоматизация' %}
+                    {% set automation_scenario_label = task.get('scenario_name') or ('Только собрать публикации' if plan_values.get('task_type') == 'social' else 'Не указан') %}
                     <div class="task-drawer-automation-head">
                         <div class="task-drawer-automation-title">
                             {{ icon('sparkles') }}
-                            <span>{{ task.get('scenario_name') or task.get('task_type_label') or 'Автоматизация' }}</span>
+                            <span>{{ automation_type_label }}</span>
                             <span class="task-hub-pill task-hub-pill--scenario">Настроено</span>
                         </div>
-                        {{ instructions_launcher(methodology_panel | default(none)) }}
                     </div>
 
                     <dl class="task-editor-facts">
-                        {% if task.get('task_type_label') %}
-                        <div>
-                            <dt>Тип задачи</dt>
-                            <dd>{{ task.task_type_label }}</dd>
+                        <div class="task-editor-fact-scenario">
+                            <dt>Сценарий</dt>
+                            <dd>
+                                <span class="task-editor-fact-scenario-name">{{ automation_scenario_label }}</span>
+                                {{ instructions_launcher(methodology_panel | default(none)) }}
+                            </dd>
                         </div>
-                        {% endif %}
                         {% if task.get('platform_label') %}
                         <div>
                             <dt>Платформа</dt>
@@ -673,10 +677,6 @@
                             <dd>{{ task.get('source_names') | join(', ') }}</dd>
                         </div>
                         {% endif %}
-                        <div>
-                            <dt>Сценарий</dt>
-                            <dd>{{ task.get('scenario_name') or ('Только собрать публикации' if plan_values.get('task_type') == 'social' else 'Автоматизация') }}</dd>
-                        </div>
                     </dl>
 
                     {% if not plan_values.get('plan_readonly') and plan_values.get('task_type') == 'social' %}
@@ -711,8 +711,8 @@
                     {% endif %}
 
                     {% if not plan_values.get('plan_readonly') %}
-                    <div class="task-inline-schedule" data-inline-schedule>
-                        <span class="task-editor-label">Расписание автозапуска</span>
+                    <div class="task-inline-schedule task-drawer-automation-schedule" data-inline-schedule>
+                        <span class="task-editor-label task-drawer-automation-schedule-title">Расписание автозапуска</span>
                         {{ legacy_schedule_block(plan_values.get('cron_expr', '@once'), plan_values.get('schedule_timezone') or task.timezone, hide_manual_preview=true) }}
                     </div>
                     {% endif %}
@@ -786,7 +786,9 @@
         {% else %}
         <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab != 'edit' %}hidden{% endif %}>
             <div class="task-drawer-summary-box">
-                {{ instructions_launcher(methodology_panel | default(none)) }}
+                {% if methodology_panel | default(none) %}
+                <div class="task-drawer-summary-actions">{{ instructions_launcher(methodology_panel) }}</div>
+                {% endif %}
                 {% if task.description %}
                 <p class="task-editor-description">{{ task.description }}</p>
                 {% else %}

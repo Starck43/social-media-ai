@@ -1,5 +1,7 @@
 # Multi-Tenancy
 
+> **Canonical task storage (P22-T101):** Legacy `AgentTask` / `agent_tasks` / `agent_task_sources` references below are retiring under [TASK_AUTOMATION](../product/TASK_AUTOMATION.md#target-storage). Build new features only on canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, and `digest_subscriptions`.
+
 The platform uses a **shared bot** model: one Telegram/MAX bot serves every
 client workspace. A chat is bound to exactly one tenant, and every data row
 (analytics, schedules, jobs, agent history, digests) belongs to a tenant.

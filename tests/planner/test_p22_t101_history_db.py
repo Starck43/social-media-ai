@@ -411,23 +411,39 @@ def _selected_plan(source_id):
 
 
 async def test_frozen_selected_plan_without_old_tables(history, workspace, vk_sources):
+    from app.types import SourceType
+
     old, mirror, jobs = history
     local, foreign = vk_sources
     async with async_session_maker() as db, db.begin():
         await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
         row = await db.get(AgentTask, old.id)
-        row.payload = _selected_plan(local)
-        await db.execute(agent_task_sources.insert().values(agent_task_id=old.id, source_id=local))
+        other = Source(
+            tenant_id=old.tenant_id,
+            platform_id=(await db.get(Source, local)).platform_id,
+            name="Additional group",
+            external_id="102",
+            source_type=SourceType.GROUP,
+            is_active=True,
+        )
+        db.add(other)
+        await db.flush()
+        payload = _selected_plan(local)
+        payload["task_plan"]["source_ids"] = [other.id, local]
+        row.payload = payload
+        await db.execute(
+            agent_task_sources.insert(), [{"agent_task_id": old.id, "source_id": sid} for sid in (local, other.id)]
+        )
         await db.flush()
         await compatibility_writer.refresh_agent(db, row)
 
     async def read():
         detail = await api.get_task(old.id)
-        assert detail.payload == _selected_plan(local)
+        assert detail.payload == payload
         assert await api.list_tasks(1, 0) == [detail]
         assert await api.list_tasks(1, 1) == []
         definition = await tasks.task_get(old.id)
-        assert definition["plan_status"] == "available" and definition["plan"]["source_ids"] == [local]
+        assert definition["plan_status"] == "available" and definition["plan"]["source_ids"] == [other.id, local]
         result = await tasks.task_result(old.id)
         assert result["task"] == definition and "PRIVATE" not in str(result)
         return detail, result, await tasks.task_list()
@@ -476,6 +492,10 @@ async def test_frozen_selected_plan_without_old_tables(history, workspace, vk_so
         for patch in ({"retained_plan": "invalid"}, {"source_ids": [foreign]}, {"cron_expr": "@daily"}):
             await change(mapping.values(details={**alias.details, **patch}))
             await denied()
+        stripped = {**alias.details, "source_ids": [], "payload_keys": []}
+        del stripped["retained_plan"]
+        await change(mapping.values(details=stripped))
+        await denied()
         await change(mapping.values(details=alias.details, source_fingerprint="a" * 64))
         await denied()
         await change(mapping.values(source_fingerprint=alias.source_fingerprint))

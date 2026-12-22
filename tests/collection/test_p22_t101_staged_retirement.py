@@ -19,6 +19,7 @@ from app.models.planner.task_run import TaskRun, TaskTrigger
 from app.services.ai.analysis_context import analysis_fingerprint
 from app.services.ai.dedup import item_hash
 from app.services.ai.scenario_schema import compile_scenario_output
+from app.services.execution_plan_contracts import Binding, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_parameters import parse_collection_parameters
@@ -304,3 +305,59 @@ async def test_read_holds_staged_ids_until_worker_checkpoint_commit(workspace, d
                         )
                 assert failure.value.orig.sqlstate == "55P03"
             assert await _retire(tenant, source, digest) == 1
+
+
+@pytest.mark.parametrize(
+    "zone,start,hours",
+    [
+        ("Europe/Kirov", "2026-12-22T21:00:00+00:00", 24),
+        ("Europe/Berlin", "2026-03-28T23:00:00+00:00", 23),
+        ("Europe/Berlin", "2026-10-24T22:00:00+00:00", 25),
+        ("America/New_York", "2026-12-23T05:00:00+00:00", 24),
+        ("UTC", "2026-12-23T00:00:00+00:00", 24),
+    ],
+)
+async def test_scheduled_read_and_retirement_share_local_midnights(workspace, drill, vk_sources, zone, start, hours):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    first = datetime.fromisoformat(start)
+    following = first + timedelta(hours=hours)
+    instant = first + timedelta(hours=1)
+    tick = timedelta(microseconds=1)
+    pin = {"mode": "api"}
+    binding = Binding(name="vk", capability="vk.posts.read", resource_id=source, vk_access=pin)
+    with workspace.scope():
+        scenario = await AgentScenario.objects.create(tenant_id=tenant, name="Daily", base_prompt="Synthetic")
+        task = await task_service.create(CreateTask(title="Local day"))
+        plan = map_social_plan(
+            {
+                "task_plan": {
+                    "source_scope": "selected",
+                    "source_ids": [source],
+                    "scenario_id": scenario.id,
+                    "vk_access": pin,
+                    "trigger": {"type": "schedule", "cron": "0 1 * * *", "timezone": zone},
+                }
+            },
+            job_type="analyze",
+            bindings=(binding,),
+        )
+        ref = await execution_plan_service.publish(task.id, task.version, plan.model_dump_json())
+        armed = await task_trigger_service.configure(
+            task.id, revision=ref.revision, expected_version=ref.task_version, enabled=True
+        )
+        async with async_session_maker() as db, db.begin():
+            (await db.get(TaskTrigger, armed.trigger_id)).next_due_at = instant
+        hashes = [
+            await _stage(tenant, source, f"edge-{index}", at.isoformat())
+            for index, at in enumerate((first - tick, first, following - tick, following))
+        ]
+        expected = set(hashes[1:3])
+        context = SimpleNamespace(tenant_id=tenant, effective_at=instant, plan=plan)
+        resource = SimpleNamespace(selection=binding.selection())
+        async with without_schedules(seal=True, sources=True):
+            async with async_session_maker() as db:
+                output = await _read_sources(db, context, plan.steps[0], {}, [resource])
+                ids = [row_id for _, row_id in output.output]
+                selected = set(await db.scalars(select(CollectedItem.content_hash).where(CollectedItem.id.in_(ids))))
+            assert await _retire(tenant, source, *hashes) == 2
+            assert selected == await _left(source) == expected

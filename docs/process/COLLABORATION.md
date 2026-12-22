@@ -4,6 +4,22 @@ Entry rules live in [AGENTS](../../AGENTS.md); this file owns detailed workflow,
 DB and test procedures. Read only the section your skill names — this is a
 reference, not a per-session read.
 
+## Quick Router
+
+| Operation | Read only this anchor |
+| --- | --- |
+| Claim row, small-change threshold, branches | [`#tasks`](#tasks) |
+| Status rules (`TODO` / `IN_PROGRESS` / `READY` / `BLOCKED`) | [`#state-machine`](#state-machine) |
+| Required check evidence, red-green proof | [`#evidence`](#evidence) |
+| Independent audit, merge authority, closeout | [`#acceptance`](#acceptance) |
+| Escalating blockers or owner questions | [`#owner-questions`](#owner-questions) |
+| Subagent / helper delegation & token budgets | [`#delegation`](#delegation) |
+| Test execution & focused suites | [`#tests`](#tests) |
+| Shared `test_schema`, cleanup, public guards | [`#database`](#database) |
+| Alembic revision numbering & parallel tasks | [`#migration-numbering-and-parallel-tasks`](#migration-numbering-and-parallel-tasks) |
+| Registry transition table | [`#state-transitions`](#state-transitions) |
+| Worktree, branch & scratch cleanup | [`#git-and-cleanup`](#git-and-cleanup) |
+
 ## Tasks
 
 ROADMAP: one line per open item — ID/title linked to its card, status, owner,

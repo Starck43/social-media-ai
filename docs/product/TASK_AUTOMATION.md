@@ -439,3 +439,27 @@ generic credential pin and the fail-closed provider dispatch. T24 owns preview/p
 social runtime. T10 owns correspondence readers and `messages.store_groups`. T25/T26 add steps and
 priority rules as plan-level data, not new task fields. T27 fills `PLAN_CATALOG` so a plan actually
 gates a connector. [P22-T12](../audit/p22/p22-t12.md) covered the local cutover. P22-T85 tracks remaining legacy retirement.
+
+## Post-T101 documentation retirement
+
+When [P22-T101](../tasks/p22-t101.md) and [P22-T85](../tasks/p22-t85.md) finish
+dropping `agent_tasks`, `agent_task_sources`, and legacy compatibility writers,
+update these active contracts in the same closeout PR so no active document
+describes removed tables as current:
+
+| Document | Required post-T101 update |
+| --- | --- |
+| `docs/product/TASK_AUTOMATION.md` | Convert `#target-storage` from transition target to current storage contract; move the `AgentTask` column-mapping and migration-stage history to `docs/audit/p22/p22-t101.md` or `docs/archive/`. |
+| `docs/agent/MODELS.md` | Replace `agent_tasks` / `agent_task_sources` and `agent_task_id` entries with canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, `digest_subscriptions`, `digest_subscription_batches`, `morning_brief_settings`. |
+| `docs/agent/AGENT_TASKS_QUEUE.md` | Rewrite table/runner descriptions around `task_triggers`, `task_runs`, `maintenance_schedules`, and `jobs`; remove `AgentTask.last_status` and `agent_task_sources`. |
+| `docs/agent/MODEL_DELETION.md` | Remove `agent_tasks` and `agent_task_sources` rows from the FK/CASCADE matrix and verify canonical `tasks` / `task_bindings` cascades. |
+| `docs/agent/AI_PIPELINE_AND_PROMPTS.md` | Replace `AgentTask.payload` references with `TaskPlanRevision` / `ExecutionPlan` parameters and `TaskBinding` sources. |
+| `docs/business/DIGEST.md` | Replace `agent_task_id` builder/idempotency rules with `digest_subscriptions` and `digest_subscription_batches`. |
+| `docs/connectors/COLLECTION.md` | Replace `agent_task_sources` and `AgentTask.payload[...]` scope rows with `task_bindings` and `ExecutionPlan` filters. |
+| `docs/platform/ADMIN.md` | Remove `AgentTaskAdmin` (`/admin/agent-task/list`) and `agent_task_sources` entries; document canonical admin views. |
+| `docs/platform/CLI.md` | Replace `agent_tasks` / `agent_task_sources` command descriptions with canonical task/binding commands. |
+| `docs/platform/TENANCY.md` & `docs/product/PRODUCT_PLAN.md` | Remove `agent_tasks` from the tenant-table list and replace the `AgentTask` role note with canonical `Task` + `TaskPlanRevision`. |
+
+After updating those files, remove the temporary retirement banner from each
+document and add an offline CI assertion rejecting `agent_tasks` and
+`agent_task_sources` in active `docs/{product,agent,platform,connectors,business}/`.

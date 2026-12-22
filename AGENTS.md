@@ -6,7 +6,7 @@ execution. Project skills in `.agents/skills/` beat generic global skills: a
 generic reviewer, test-writer or lifecycle skill never replaces `audit`,
 `test-runner` or `task`. Anyone may add a question or TODO to
 [ROADMAP](ROADMAP.md). Detailed workflow lives in
-[COLLABORATION](docs/process/COLLABORATION.md); code and verification conventions
+[COLLABORATION](docs/process/COLLABORATION.md#quick-router); code and verification conventions
 in [ENGINEERING](docs/process/ENGINEERING.md).
 
 ## Read once, then lazily
@@ -20,6 +20,8 @@ document when a section anchor is named, and never paste a document tree into a
 child prompt: give the path, the exact sections and the one question. Re-read
 only what a revision changed. Record documents actually read, never suggested
 reading.
+
+**Canonical task storage (P22-T101):** never add new dependencies on legacy `AgentTask`, `agent_tasks`, or `agent_task_sources`; use canonical tables per [TASK_AUTOMATION](docs/product/TASK_AUTOMATION.md#target-storage).
 
 **UI work only:** before changing any `/web` page, CSS, form, control, status
 badge, model picker, dialog or sidebar, open [UI_STYLE_GUIDE](docs/product/UI_STYLE_GUIDE.md#quick-router)

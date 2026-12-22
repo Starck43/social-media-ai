@@ -219,12 +219,13 @@ def _retained_plan(alias, task, identity):
         sealed = decrypt_pii(token)
         if not sealed or not sealed.startswith(prefix):
             return None
-        payload = json.loads(sealed[len(prefix) :])
+        name, payload = json.loads(sealed[len(prefix) :])
         plan = read_saved_task_plan(payload)
     except (PIIError, ValueError, TypeError):
         return None
     if (
-        not plan
+        not isinstance(name, str)
+        or not plan
         or plan.source_scope != "selected"
         or plan.platforms != ("vk",)
         or plan.pipeline is not None
@@ -234,7 +235,7 @@ def _retained_plan(alias, task, identity):
         or any(source > 2_147_483_647 for source in plan.source_ids)
     ):
         return None
-    return payload, plan.source_ids
+    return name, payload, plan.source_ids
 
 
 def _retained_schedule(alias, task, identity):
@@ -278,29 +279,32 @@ def _retained_schedule(alias, task, identity):
             return None
         if created.tzinfo is None or (last_run and last_run.tzinfo is None):
             return None
-    # The canonical title remains editable. Only the original, sealed name
-    # belongs to this issued schedule, even when the mapping still resolves.
-    token = details.get("retained_name")
-    if not isinstance(token, str):
-        return None
-    try:
-        sealed = decrypt_pii(token)
-    except PIIError:
-        return None
-    prefix = f"schedule:v1:{alias.tenant_id}:{alias.legacy_id}:{alias.task_id}:{alias.source_fingerprint}:"
-    if not sealed or not sealed.startswith(prefix):
-        return None
-    payload, selected_ids = None, ()
+    # Keep the name inside the plan seal so stripping the plan cannot
+    # turn it into a readable standalone name receipt.
     if "retained_plan" in details:
         plan = _retained_plan(alias, task, identity)
         if plan is None:
             return None
-        payload, selected_ids = plan
-    elif details.get("payload_keys") != [] or details.get("source_ids") != []:
-        return None
+        name, payload, selected_ids = plan
+    else:
+        if details.get("payload_keys") != [] or details.get("source_ids") != []:
+            return None
+        # The canonical title remains editable. Only the original, sealed name
+        # belongs to this issued schedule, even when the mapping still resolves.
+        token = details.get("retained_name")
+        if not isinstance(token, str):
+            return None
+        try:
+            sealed = decrypt_pii(token)
+        except PIIError:
+            return None
+        prefix = f"schedule:v1:{alias.tenant_id}:{alias.legacy_id}:{alias.task_id}:{alias.source_fingerprint}:"
+        if not sealed or not sealed.startswith(prefix):
+            return None
+        name, payload, selected_ids = sealed[len(prefix) :], None, ()
     return _RetainedSchedule(
         alias.legacy_id,
-        sealed[len(prefix) :],
+        name,
         details["job_type"],
         details["cron_expr"],
         receipt["last_status"],
@@ -401,7 +405,7 @@ async def schedule_history(*, limit=None, offset=0):
                     if alias is not None:
                         if target is None:
                             continue
-                        if "retained_result" in (alias.details or {}) or "retained_plan" in (alias.details or {}):
+                        if not {"retained_result", "retained_plan"}.isdisjoint(alias.details or {}):
                             schedule = _retained_schedule(alias, target, identity)
                             if not schedule or schedule.created_at is None:
                                 continue
@@ -413,9 +417,7 @@ async def schedule_history(*, limit=None, offset=0):
                         continue
                     page.append(schedule)
                     if len(page) == limit:
-                        break
-                if len(page) == limit:
-                    break
+                        return page
         finally:
             await rows.close()
         return page
@@ -466,7 +468,7 @@ async def _history_subject(task_id: int):
             )
             if target is None:
                 return None
-            if "retained_result" in (alias.details or {}) or "retained_plan" in (alias.details or {}):
+            if not {"retained_result", "retained_plan"}.isdisjoint(alias.details or {}):
                 schedule = _retained_schedule(alias, target, context)
                 if schedule is None or not await _visible_schedules(db, tenant, [schedule]):
                     return None

@@ -118,9 +118,6 @@ async def _archive_simple(db, row, mirror):
     assert row.updated_at == alias.source_updated_at
     alias.details = {
         **original,
-        "retained_name": encrypt_pii(
-            f"schedule:v1:{row.tenant_id}:{row.id}:{mirror.id}:{alias.source_fingerprint}:{row.name}"
-        ),
         "retained_dates": {
             "created_at": row.created_at.isoformat(),
             "last_run_at": row.last_run_at.isoformat() if row.last_run_at else None,
@@ -143,7 +140,14 @@ async def _archive_simple(db, row, mirror):
         )
         alias.details = {
             **alias.details,
-            "retained_plan": encrypt_pii(f"schedule-plan:v1:{binding}:" + json.dumps(row.payload)),
+            "retained_plan": encrypt_pii(f"schedule-plan:v1:{binding}:" + json.dumps([row.name, row.payload])),
+        }
+    else:
+        alias.details = {
+            **alias.details,
+            "retained_name": encrypt_pii(
+                f"schedule:v1:{row.tenant_id}:{row.id}:{mirror.id}:{alias.source_fingerprint}:{row.name}"
+            ),
         }
     return alias, original
 
@@ -487,7 +491,7 @@ async def test_frozen_selected_plan_without_old_tables(history, workspace, vk_so
         )
         await denied()
         await change(task.values(version=target.version))
-        assert "PRIVATE" not in str(alias.details) and "public update" not in str(alias.details)
+        assert all(value not in str(alias.details) for value in (old.name, "PRIVATE", "public update"))
         mapping = update(LegacyTaskId).filter_by(id=alias.id)
         for patch in ({"retained_plan": "invalid"}, {"source_ids": [foreign]}, {"cron_expr": "@daily"}):
             await change(mapping.values(details={**alias.details, **patch}))

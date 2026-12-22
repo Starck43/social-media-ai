@@ -68,8 +68,10 @@ def test_verified_vk_return_without_a_launcher_opens_once(page, width):  # noqa:
 @pytest.mark.parametrize("count,expected_open", [(1, True), (3, True), (4, False)])
 def test_account_menu_expands_only_small_workspace_lists(count, expected_open):
     ctx = _common_ctx()
-    ctx["workspaces"] = [NS(id=i, name=f"Workspace {i}", slug=f"w{i}") for i in range(1, count + 1)]
-    markup = _templates().get_template("web/_shell_nav.html").render(**ctx)
+    ctx["workspaces"] = [
+        NS(tenant=NS(id=i, name=f"Workspace {i}"), active=i == 1, role="member") for i in range(1, count + 1)
+    ]
+    markup = _templates().get_template("web/_shell_nav.html").render(**ctx, menu_id="desktop")
     menus = BeautifulSoup(markup, "html.parser").select("details.shell-workspace-switcher")
     assert menus
     assert all(menu.has_attr("open") == expected_open for menu in menus)

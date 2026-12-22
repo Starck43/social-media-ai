@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% set has_source_launcher = not start_here_only|default(false) %}
 {% from "web/_icons.html" import brand_icon %}
 {% from "web/_macros.html" import empty_state_card, icon with context %}
 {% from "web/_ui_components.html" import status_chip %}
@@ -9,8 +10,10 @@
 <link rel="stylesheet" href="{{ static_v('css/task-results.css') }}">
 <script defer src="{{ static_v('js/task-results-modal.js') }}"></script>
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
+{% if has_source_launcher %}
 <script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
 <script defer src="{{ static_v('js/source-connect.js') }}"></script>
+{% endif %}
 <script defer src="{{ static_v('js/today-actions.js') }}"></script>
 {% endblock %}
 {% block page_heading %}Сегодня{% endblock %}
@@ -661,5 +664,4 @@
     </div>
     {% endif %}
 </div>
-{% if not start_here_only|default(false) %}{% include "web/_source_connect_dialog.html" %}{% endif %}
 {% endblock %}

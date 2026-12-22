@@ -51,15 +51,21 @@ def test_digest_destinations_distinguish_address_from_binding_and_visibility():
 
 def test_source_services_are_catalogued_and_never_promote_unknown_or_denied_access():
     assert {spec.platform for spec in source_service_specs()} == {
-        "vk", "telegram", "email", "yandex_disk", "mailru_cloud"
+        "vk",
+        "telegram",
+        "email",
+        "yandex_disk",
+        "mailru_cloud",
     }
     page = BeautifulSoup(catalog([], email_state="add"), "html.parser")
     sidebar = page.select_one(PANEL)
     assert {button["data-source-connect"] for button in sidebar.select("button[data-source-connect]")} == {
-        "vk", "email", "yandex_disk"
+        "vk",
+        "email",
+        "yandex_disk",
     }
     assert sidebar.select_one('[data-service-state="unknown"]').parent.get_text(strip=True) == "Облако Mail.ru"
-    assert sidebar.select_one('[data-service-state="unavailable"]').parent.get_text(strip=True) == "Telegram"
+    assert sidebar.select_one('[data-service-state="unavailable"]') is None
     readonly = BeautifulSoup(catalog([], readonly=True), "html.parser").select_one(PANEL)
     assert readonly.select_one("[data-source-connect]") is None
 
@@ -96,9 +102,15 @@ def test_destinations_and_mail_confirmation(width, theme):
                 assert values["account_login"] == ["qa@example.invalid"]
                 rows.append(
                     dict(
-                        id=19, provider_id="mailru_mail", provider_label="Mail.ru", account_login="qa@example.invalid",
-                        auth_method="app_password", label="Synthetic inbox", state="unverified",
-                        state_label="Вход не проверен", is_active=True,
+                        id=19,
+                        provider_id="mailru_mail",
+                        provider_label="Mail.ru",
+                        account_login="qa@example.invalid",
+                        auth_method="app_password",
+                        label="Synthetic inbox",
+                        state="unverified",
+                        state_label="Вход не проверен",
+                        is_active=True,
                     )
                 )
             else:
@@ -165,9 +177,13 @@ def test_destinations_and_mail_confirmation(width, theme):
         expect(dialog.locator(".source-connect-success")).to_have_count(0)
         dialog.get_by_role("button", name="Проверить вход по IMAP").click()
         expect(dialog.locator(".source-connect-success")).to_contain_text("Сервис подключён")
-        expect(launcher.locator('[data-service-state="connected"]')).to_have_count(1)
+        expect(launcher).to_have_count(0)
         expect(page).to_have_url(HOME)
         page.keyboard.press("Escape")
-        expect(launcher).to_be_focused()
+        if width == 390:
+            expect(wrapper).to_be_hidden()
+            expect(page.locator(".source-connect-trigger")).to_be_focused()
+        else:
+            expect(page.locator("#page-content")).to_be_focused()
         assert steps == [CONNECTION, f"{CONNECTION}/19/check", f"{CONNECTION}/19/check"]
         browser.close()

@@ -13,6 +13,7 @@ from app.api.v1.endpoints import tasks as api
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user
+from app.core.pii import encrypt_pii
 from app.core.tenant_context import current_tenant_id
 from app.models import AgentTask, Job, Source, TenantUser
 from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun
@@ -92,6 +93,9 @@ async def _archive_simple(db, row, mirror):
     assert row.updated_at == alias.source_updated_at
     alias.details = {
         **original,
+        "retained_name": encrypt_pii(
+            f"schedule:v1:{row.tenant_id}:{row.id}:{mirror.id}:{alias.source_fingerprint}:{row.name}"
+        ),
         "retained_dates": {
             "created_at": row.created_at.isoformat(),
             "last_run_at": row.last_run_at.isoformat() if row.last_run_at else None,
@@ -189,6 +193,20 @@ async def test_old_job_and_configuration_survive_parking(history, workspace):
         assert await read() == before
         with workspace.scope(1):
             assert (await tasks.task_result(old.id, job_id=first.id))["code"] == "task_not_found"
+
+
+@pytest.mark.parametrize("token", ["plaintext", "foreign"])
+async def test_archived_title_rejects_invalid_or_unrelated_ciphertext(history, token):
+    old, mirror, _ = history
+    if token == "foreign":
+        token = encrypt_pii("schedule:v1:0:0:0:wrong:foreign")
+    async with _park_history(old, mirror):
+        async with async_session_maker() as db, db.begin():
+            alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+            assert old.name not in str(alias.details)
+            alias.details = {**alias.details, "retained_name": token}
+        assert await api.list_tasks(1, 0) == []
+        assert (await tasks.task_get(old.id))["code"] == "task_not_found"
 
 
 async def test_archived_title_drift(history):
@@ -558,13 +576,14 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
     assert old.name not in str(entry) and "PRIVATE" not in str(entry) and "public update" not in str(entry)
 
 
-@pytest.mark.parametrize("field", ["agent_scenario_id", "next_run_at"])
+@pytest.mark.parametrize("field", ["agent_scenario_id", "next_run_at", "retained_name"])
 async def test_incomplete_archive_cannot_establish_absence(history, field):
     old, mirror, _ = history
     async with _park_history(old, mirror):
         async with async_session_maker() as db, db.begin():
             alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
-            assert alias.details[field] is None
+            if field != "retained_name":
+                assert alias.details[field] is None
             alias.details = {key: value for key, value in alias.details.items() if key != field}
         assert (await tasks.task_get(old.id)).get("code") == "task_not_found"
         assert (await tasks.task_result(old.id)).get("code") == "task_not_found"

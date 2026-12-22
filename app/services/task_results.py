@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from app.core.permissions import get_current_user, has_permission, require_permission
+from app.core.pii import PIIError, decrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.services.task_contracts import agent_task_url
 from app.types import ActionType
@@ -218,9 +219,21 @@ def _retained_schedule(alias, task):
             return None
         if created.tzinfo is None or (last_run and last_run.tzinfo is None):
             return None
+    # The canonical title remains editable. Only the original, sealed name
+    # belongs to this issued schedule, even when the mapping still resolves.
+    token = details.get("retained_name")
+    if not isinstance(token, str):
+        return None
+    try:
+        sealed = decrypt_pii(token)
+    except PIIError:
+        return None
+    prefix = f"schedule:v1:{alias.tenant_id}:{alias.legacy_id}:{alias.task_id}:{alias.source_fingerprint}:"
+    if not sealed or not sealed.startswith(prefix):
+        return None
     return _RetainedSchedule(
         alias.legacy_id,
-        task.title_encrypted,
+        sealed[len(prefix) :],
         details["job_type"],
         details["cron_expr"],
         receipt["last_status"],
@@ -285,7 +298,7 @@ async def schedule_history(*, limit=None, offset=0):
                 task_service.visibility(actor, role),
                 mapped,
             ),
-        ).options(load_only(Task.title_encrypted, Task.recurrence_source))
+        ).options(load_only(Task.recurrence_source))
         rows = await db.stream(query.execution_options(yield_per=100))
         page = []
         try:

@@ -649,7 +649,7 @@
 
                     {% set automation_type_label = task.get('task_type_label') or 'Автоматизация' %}
                     {% set automation_scenario_label = task.get('scenario_name') or ('Только собрать публикации' if plan_values.get('task_type') == 'social' else 'Не указан') %}
-                    <div class="task-drawer-automation-head">
+                    <div class="task-drawer-automation-head task-drawer-automation-head--configured">
                         <div class="task-drawer-automation-title">
                             {{ icon('sparkles') }}
                             <span>{{ automation_type_label }}</span>

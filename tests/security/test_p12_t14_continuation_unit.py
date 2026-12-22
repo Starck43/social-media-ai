@@ -23,7 +23,7 @@ from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.telegram_modes import is_bot_push
 from app.services.social.telegram_queue_selection import TelegramJobRequeueRequired, _queued_authorization_id
 from app.services.social.tg_client import TelegramClient
-from app.types import PlatformType
+from app.types import PlatformType, SourceType
 
 
 def forbidden(*args, **kwargs):
@@ -44,6 +44,7 @@ def source(**params):
         tenant_id=1,
         platform_id=2,
         external_id="@synthetic",
+        source_type=SourceType.CHANNEL,
         owner_user_id=7,
         name="synthetic",
         is_active=True,

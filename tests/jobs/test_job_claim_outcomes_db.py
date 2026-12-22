@@ -27,6 +27,7 @@ resolve_and_redirect()  # Before app imports; refuses working DB/schema identity
 from sqlalchemy import event, update
 
 from app.core import database as database_module
+from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import TenantContextError, tenant_scope
@@ -42,12 +43,14 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tenants = []
         self.addAsyncCleanup(self.cleanup_rows)
+        seed = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
         for _ in range(2):
             self.tenants.append(
                 await Tenant.objects.create(
                     name="Claim outcome test",
                     slug=f"claim-outcome-{uuid4().hex}",
                     plan="business",
+                    plan_holder_user_id=seed.plan_holder_user_id,
                 )
             )
         self.own, self.other = self.tenants

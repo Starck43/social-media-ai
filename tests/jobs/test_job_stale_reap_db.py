@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text, update
 
 from app.core import database as database_module
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import TenantContextError, tenant_scope
@@ -39,9 +40,15 @@ async def workspaces(monkeypatch):
     monkeypatch.setattr(manager_module, "datetime", FixedDatetime)
     tenants = []
     try:
+        seed = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
         for _ in range(2):
             tenants.append(
-                await Tenant.objects.create(name="Stale reap test", slug=f"stale-reap-{uuid4().hex}", plan="business")
+                await Tenant.objects.create(
+                    name="Stale reap test",
+                    slug=f"stale-reap-{uuid4().hex}",
+                    plan="business",
+                    plan_holder_user_id=seed.plan_holder_user_id,
+                )
             )
         yield tenants
     finally:

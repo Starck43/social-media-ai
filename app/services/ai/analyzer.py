@@ -214,6 +214,8 @@ class AIAnalyzer(AnalysisStatsMixin):
         source: Source,
         analysis_date: Optional[date],
         task_payload: Optional[dict[str, Any]] = None,
+        *,
+        billing_execution: Optional[dict[str, Any]] = None,
     ) -> None:
         """Durably record provider attempts before any analytics write decision.
 
@@ -227,6 +229,13 @@ class AIAnalyzer(AnalysisStatsMixin):
         try:
             from app.services.ai.attempt_journal import record_analysis_attempts
 
+            # Prompt targets and queue identity have different sources.
+            if billing_execution and billing_execution.get("job_id") is not None:
+                task_payload = billing_execution
+            # A local coverage marker is not an HTTP attempt. Unusable
+            # candidate envelopes are journaled before the next candidate.
+            if analysis_results.get("text_analysis") == {"parsed": {}, "_submitted_text_hashes": []}:
+                analysis_results = {k: v for k, v in analysis_results.items() if k != "text_analysis"}
             await record_analysis_attempts(
                 analysis_results,
                 unified_summary,
@@ -561,7 +570,9 @@ class AIAnalyzer(AnalysisStatsMixin):
             if not has_results:
                 logger.warning(f"No meaningful analysis results for source {source.id}, skipping save")
                 # Paid attempts still need evidence even when nothing is saved.
-                await self._journal_paid_attempts(analysis_results, None, source, date.today(), task_payload)
+                await self._journal_paid_attempts(
+                    analysis_results, None, source, date.today(), task_payload, billing_execution=billing_execution
+                )
                 return None
 
             # Create unified summary if multiple analyses
@@ -678,6 +689,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 analysis_fingerprint=context_fingerprint,
                 replace_body_of=getattr(retry_of, "id", None),
                 producer_job_id=billing_execution.get("job_id"),
+                billing_execution=billing_execution,
             )
             if analysis is not None:
                 persisted_hashes = (getattr(analysis, "summary_data", None) or {}).get("content_hashes") or []
@@ -929,6 +941,19 @@ class AIAnalyzer(AnalysisStatsMixin):
                 ):
                     logger.info(f"Text analysis completed using {candidate.name}")
                     break
+                if (
+                    isinstance(result, dict)
+                    and isinstance(result.get("request"), dict)
+                    and result["request"].get("dispatch_id")
+                ):
+                    await self._journal_paid_attempts(
+                        {"text_analysis": result},
+                        None,
+                        source,
+                        date.today(),
+                        task_payload,
+                        billing_execution=billing_execution,
+                    )
                 logger.warning(
                     "text_analysis_attempt_unusable model_id=%s (trying a fallback model)",
                     candidate.id,
@@ -1844,6 +1869,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         analysis_fingerprint: str = "legacy",
         replace_body_of: Optional[int] = None,
         producer_job_id: Optional[int] = None,
+        billing_execution: Optional[dict[str, Any]] = None,
     ) -> Any | None:
         """Save useful results without claiming new coverage after reported failures."""
         from datetime import date as date_class
@@ -1862,7 +1888,9 @@ class AIAnalyzer(AnalysisStatsMixin):
 
         # Attempt-level accounting happens before every projection decision
         # below, including the partial-skip and the relevance filter.
-        await self._journal_paid_attempts(analysis_results, unified_summary, source, analysis_date, task_payload)
+        await self._journal_paid_attempts(
+            analysis_results, unified_summary, source, analysis_date, task_payload, billing_execution=billing_execution
+        )
 
         # Relevance filtering (Phase 3): when the scenario's scope asks for it,
         # drop rows the model itself flagged as noise (`is_meaningful == false`)

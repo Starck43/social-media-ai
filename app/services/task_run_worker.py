@@ -21,6 +21,7 @@ from app.integrations.task_resources import ScopedResource, resolve_task_resourc
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.progress import current_claim
 from app.models import Job, User
+from app.models.managers.job_lifecycle import claimed_task_run
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun
 from app.services.execution_plan_contracts import (
@@ -162,9 +163,9 @@ async def _locked_run(session, claim):
     )
     if job is None:
         raise JobClaimLostError(claim)
-    run = await lock_run(session, job.tenant_id, job.task_run_id, job.id)
-    if run is None or run.status != "running":
-        raise TaskRunStopped("task_run_unavailable")
+    run = await claimed_task_run(session, job, claim)
+    if run is None:
+        raise JobClaimLostError(claim)
     return run
 
 

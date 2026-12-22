@@ -20,6 +20,38 @@ async def _project_run(session, tenant_id, run_id, job_id, status, *, code=None)
         await project_job_status(session, tenant_id, run_id, job_id, status, code=code)
 
 
+async def claimed_task_run(session, job, claim, *, metadata_only=False, lock=True):
+    """Check the reverse link after the caller matched the live running Job generation.
+
+    Lock Job before TaskRun. Telegram pin checks need only the ID and use
+    shared locks during output writes. Worker checkpoints and finalization
+    require the full locked run. Never infer a principal or follow a rebind.
+    """
+    from sqlalchemy import select
+
+    from ..planner.task_run import TaskRun
+
+    if (
+        claim.job_type != "task.execute"
+        or claim.agent_task_id is not None
+        or claim.task_run_id is None
+        or claim.task_run_id != job.task_run_id
+        or claim.initiated_by_user_id is None
+        or claim.initiated_by_user_id != job.initiated_by_user_id
+    ):
+        return None
+    statement = select(TaskRun.id if metadata_only else TaskRun).where(
+        TaskRun.id == claim.task_run_id,
+        TaskRun.tenant_id == claim.tenant_id,
+        TaskRun.job_id == claim.job_id,
+        TaskRun.principal_id == claim.initiated_by_user_id,
+        TaskRun.status == "running",
+    )
+    if lock:
+        statement = statement.with_for_update(read=metadata_only)
+    return await session.scalar(statement)
+
+
 class JobLifecycleMixin:
     """Lifecycle behavior for JobManager; caller/owned sessions remain explicit."""
 
@@ -584,7 +616,9 @@ class JobLifecycleMixin:
                         .with_for_update()
                     )
                 ).scalar_one_or_none()
-                if row is None:
+                if row is None or (
+                    claim.job_type == "task.execute" and await claimed_task_run(session, row, claim) is None
+                ):
                     return JobOutcomeReceipt(claim, OutcomeAck.CLAIM_LOST, error="Job claim no longer owned")
                 now = datetime.now(timezone.utc)
                 if error is None:
@@ -810,9 +844,11 @@ class JobLifecycleMixin:
                 ).all()
                 for tenant_id, task_id, attempt_started_at, error, run_id, job_id in (*budget_stopped, *quarantined):
                     await _project_run(session, tenant_id, run_id, job_id, "unknown", code="task_outcome_unknown")
-                    await self._write_stopped_task_outcome(
-                        session, tenant_id, task_id, attempt_started_at=attempt_started_at, error=error, now=now
-                    )
+                    # A mixed reference cannot authorize a second, legacy projection.
+                    if run_id is None:
+                        await self._write_stopped_task_outcome(
+                            session, tenant_id, task_id, attempt_started_at=attempt_started_at, error=error, now=now
+                        )
             # The count is returned only after the Job and Task writes commit together.
         return len(quarantined)
 

@@ -23,6 +23,7 @@ class JobClaim:
     started_at: datetime
     # Captured from the acquired row, never from handler payload/ambient actor.
     initiated_by_user_id: int | None = None
+    task_run_id: int | None = None
 
     def __post_init__(self) -> None:
         for value in (self.job_id, self.tenant_id, self.attempts):
@@ -34,6 +35,8 @@ class JobClaim:
             type(self.initiated_by_user_id) is not int or self.initiated_by_user_id <= 0
         ):
             raise ValueError("Job claim requires a persisted initiating User ID or None")
+        if self.task_run_id is not None and (type(self.task_run_id) is not int or self.task_run_id <= 0):
+            raise ValueError("Job claim requires a persisted run ID or None")
         if type(self.job_type) is not str or not self.job_type:
             raise ValueError("Job claim requires a persisted job type")
         if not isinstance(self.started_at, datetime) or self.started_at.utcoffset() is None:
@@ -55,6 +58,7 @@ class JobClaim:
             job.attempts,
             job.started_at,
             initiated_by_user_id=getattr(job, "initiated_by_user_id", None),
+            task_run_id=getattr(job, "task_run_id", None) if job.job_type == "task.execute" else None,
         )
 
 

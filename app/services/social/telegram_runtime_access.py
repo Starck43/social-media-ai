@@ -17,7 +17,7 @@ from app.core.access_catalog import workspace_grants
 from app.core.permissions import get_current_user
 from app.jobs.claim_outcomes import JobClaim
 from app.models import AgentTask, Job, PersonalBillingAccount, TaskBillingPayer, Tenant, TenantUser, User, WorkspaceRole
-from app.models.managers.job_lifecycle import JobLifecycleMixin
+from app.models.managers.job_lifecycle import JobLifecycleMixin, claimed_task_run
 from app.models.managers.personal_billing_manager import POLICY_VERSION
 from app.services.billing.payer import resolve_scheduled_task_payer
 from app.services.social.connector_authorizations import AuthorizationUnavailable
@@ -72,16 +72,21 @@ def _check_context(selection, claim, actor_id=None):
 
 
 async def _job(session, selection, claim, *, lock=False):
-    statement = select(Job.payload).where(
+    statement = select(Job.payload, Job.task_run_id, Job.initiated_by_user_id).where(
         *JobLifecycleMixin._claim_predicates(Job, claim),
         Job.status == "running",
         Job.initiated_by_user_id.is_not_distinct_from(claim.initiated_by_user_id),
     )
     if lock:
         statement = statement.with_for_update(read=True, of=Job)
-    payload = (await session.execute(statement)).scalar_one_or_none()
-    digest = _payload_digest(payload, selection.source_id)
-    return digest, _queued_authorization_id(payload, selection)
+    job = (await session.execute(statement)).one_or_none()
+    if job is None:
+        raise AuthorizationUnavailable()
+    if claim.job_type == "task.execute":
+        if await claimed_task_run(session, job, claim, metadata_only=True, lock=lock) is None:
+            raise AuthorizationUnavailable()
+    digest = _payload_digest(job.payload, selection.source_id)
+    return digest, _queued_authorization_id(job.payload, selection)
 
 
 async def _latest_payer(session, claim, *, lock=False):

@@ -197,10 +197,12 @@ async def test_old_job_and_configuration_survive_parking(history, workspace):
 
 @pytest.mark.parametrize("token", ["plaintext", "foreign"])
 async def test_archived_title_rejects_invalid_or_unrelated_ciphertext(history, token):
-    old, mirror, _ = history
+    old, mirror, jobs = history
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
     if token == "foreign":
         token = encrypt_pii("schedule:v1:0:0:0:wrong:foreign")
-    async with _park_history(old, mirror):
+    async with _park_history(old, mirror, seal=True):
         async with async_session_maker() as db, db.begin():
             alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
             assert old.name not in str(alias.details)
@@ -210,9 +212,11 @@ async def test_archived_title_rejects_invalid_or_unrelated_ciphertext(history, t
 
 
 async def test_archived_title_drift(history):
-    old, mirror, _ = history
+    old, mirror, jobs = history
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
     before = await api.get_task(old.id)
-    async with _park_history(old, mirror):
+    async with _park_history(old, mirror, seal=True):
         async with async_session_maker() as db, db.begin():
             task = await db.get(Task, mirror.id)
             task.title_encrypted = "Changed after parking"

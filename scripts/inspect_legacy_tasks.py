@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 
-from sqlalchemy import case, func, null, select, text
+from sqlalchemy import case, func, null, select, text, true
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import async_session_maker
@@ -20,11 +20,14 @@ from app.models import (
     NotificationDelivery,
     Source,
     Tenant,
+    TenantUser,
+    User,
 )
-from app.models.planner import LegacyTaskId
+from app.models.planner import LegacyTaskId, Task
 from app.models.scheduling.agent_task import agent_task_sources
 from app.models.scheduling.maintenance import MaintenanceSchedule
-from app.services.planner.legacy_migration import AGENT_NAMESPACE
+from app.services.planner.legacy_migration import AGENT_NAMESPACE, _agent_access_fingerprint, _agent_fingerprint
+from app.services.task_plans import read_saved_task_plan
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 
 
@@ -32,6 +35,118 @@ def _references(column):
     # The six inbound FKs target a globally unique ID. Count all dependencies,
     # including malformed cross-workspace references, without exposing their data.
     return select(func.count()).where(column == AgentTask.id).correlate(AgentTask).scalar_subquery()
+
+
+def _plan_links(payload, links):
+    try:
+        plan = read_saved_task_plan(payload)
+    except (TypeError, ValueError):
+        return "invalid"
+    if plan is None:
+        return "absent"
+    if plan.source_scope != "selected":
+        return "dynamic"
+    return "match" if sorted(plan.source_ids) == links else "changed"
+
+
+def _access_check(row, alias, target, links):
+    recorded = alias.details.get("source_ids")
+    if not alias.access_fingerprint or not isinstance(recorded, list) or any(type(i) is not int for i in recorded):
+        return "unknown"
+    if (
+        recorded != links
+        or target.owner_user_id != target.assignee_id
+        or target.visibility != "shared"
+        or alias.access_fingerprint != _agent_access_fingerprint(row, target.owner_user_id, links)
+    ):
+        return "changed"
+    if not target.active_owner or target.available != len(links):
+        return "unavailable"
+    return "match"
+
+
+async def _compare_standalone(db, tenant_id, report):
+    """Compare stored evidence only. Never authorize a switch or project raw rows into the report."""
+    if not any(not item["is_active"] and item["attached"] is False for item in report.values()):
+        return
+    # Pre-0176 databases lack the private lane marker. Preserve counts but claim no comparison.
+    if not await db.scalar(
+        text(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema=:schema "
+            "AND table_name='sources' AND column_name='lane_private'"
+        ),
+        {"schema": Source.__table__.schema},
+    ):
+        return
+    # Count eligible sources separately. Filtering the links themselves could hide a foreign or private ID.
+    links = (
+        select(func.array_agg(agent_task_sources.c.source_id).label("ids"), func.count(Source.id).label("available"))
+        .select_from(agent_task_sources)
+        .outerjoin(Source, (Source.id == agent_task_sources.c.source_id) & Source.available_for_task_binding(tenant_id))
+        .where(agent_task_sources.c.agent_task_id == AgentTask.id)
+        .correlate(AgentTask)
+        .lateral()
+    )
+    active_owner = (
+        select(TenantUser.id)
+        .join(User, User.id == TenantUser.user_id)
+        .join(Tenant, Tenant.id == TenantUser.tenant_id)
+        .where(
+            TenantUser.tenant_id == tenant_id,
+            TenantUser.user_id == Task.owner_user_id,
+            TenantUser.is_active,
+            User.is_active,
+            Tenant.is_active,
+        )
+        .exists()
+    )
+    query = (
+        select(
+            AgentTask,
+            LegacyTaskId,
+            Task.owner_user_id,
+            Task.assignee_id,
+            Task.visibility,
+            active_owner.label("active_owner"),
+            links.c.ids,
+            links.c.available,
+        )
+        .select_from(AgentTask)
+        .join(
+            LegacyTaskId,
+            (LegacyTaskId.tenant_id == tenant_id)
+            & (LegacyTaskId.legacy_namespace == AGENT_NAMESPACE)
+            & (LegacyTaskId.legacy_id == AgentTask.id),
+        )
+        .join(Task, (Task.tenant_id == tenant_id) & (Task.id == LegacyTaskId.task_id))
+        .join(links, true())
+        .where(
+            AgentTask.tenant_id == tenant_id,
+            AgentTask.is_active.is_(False),
+            LegacyTaskId.readable_mapping(),
+            Task.deleted_at.is_(None),
+            Task.recurrence_source == "legacy_agent",
+        )
+        .execution_options(yield_per=100)
+    )
+    async for target in await db.stream(query):
+        row, alias = target[:2]
+        details = alias.details or {}
+        if (
+            details.get("attached") is not False
+            or details.get("source_table") != "agent_tasks"
+            or "execution_owner" in details
+        ):
+            continue
+        ids = sorted(target.ids or [])
+        definition = "unknown"
+        if alias.source_fingerprint:
+            definition = "match" if alias.source_fingerprint == _agent_fingerprint(row) else "changed"
+        report[row.id]["comparison"] = {
+            "definition": definition,
+            "access": _access_check(row, alias, target, ids),
+            "plan_links": _plan_links(row.payload, ids),
+        }
 
 
 async def inventory(tenant_id):
@@ -109,12 +224,14 @@ async def inventory(tenant_id):
         .order_by(AgentTask.id)
     )
     async with async_session_maker() as db, db.begin():
-        await db.execute(text("SET TRANSACTION READ ONLY"))
+        await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
         # The maintenance alias is a logical dependency without an FK.
         # Older schemas must remain inspectable without asserting a zero count.
         cursors = _references(MaintenanceSchedule.legacy_id) if await has_maintenance_schedules(db) else null()
         rows = (await db.execute(query.add_columns(cursors.label("maintenance_cursors")))).mappings()
-        return [dict(row) for row in rows]
+        report = {row["id"]: dict(row, comparison=None) for row in rows}
+        await _compare_standalone(db, tenant_id, report)
+        return list(report.values())
 
 
 def _decision(state):

@@ -6,18 +6,35 @@
     const progress = dialog.querySelector('[data-connect-progress]');
     const returning = dialog.querySelector('[data-connect-return]');
     const endpoint = '/web/settings?tab=connections';
-    const services = [...document.querySelectorAll('.source-services [data-source-connect]')];
+    const launchers = () => document.querySelectorAll('.source-services [data-source-connect]');
     const vkUrl = '/connections/vk/authorize?next=/web/sources%23connect-vk';
-    let platform, pending, restoring = false;
+    let platform, pending, restoredPlatform;
+
+    function syncStarterPanel() {
+        const panel = document.querySelector('[data-services-panel]');
+        const mobile = document.getElementById('empty-services-dialog');
+        const empty = panel ? !panel.querySelector('.source-connector') : !mobile;
+        if (panel) panel.hidden = empty;
+        if (empty && mobile?.open) mobile.close();
+        for (const toggle of document.querySelectorAll('[data-services-panel-toggle], [data-empty-services-open], [data-dialog-open="empty-services-dialog"]')) {
+            toggle.hidden = empty;
+        }
+        if (empty) document.querySelector('[data-empty-services-layout]')?.setAttribute('data-panel-collapsed', 'true');
+    }
 
     function syncIndicator(step) {
         const icon = step.querySelector('[data-service-indicator]')?.content.firstElementChild;
-        if (!icon) return;
-        for (const button of services) {
-            if (button.dataset.sourceConnect === step.dataset.connectorPlatform) {
-                button.querySelector('.source-service-state')?.replaceWith(icon.cloneNode(true));
-            }
+        const unavailable = ['connected', 'unavailable'].includes(step.dataset.serviceState);
+        for (const button of launchers()) {
+            if (button.dataset.sourceConnect !== step.dataset.connectorPlatform) continue;
+            if (unavailable) button.remove();
+            else if (icon) button.querySelector('.source-service-state')?.replaceWith(icon.cloneNode(true));
         }
+        for (const list of document.querySelectorAll('.source-services')) {
+            const empty = list.querySelector('[data-no-source-services]');
+            if (empty) empty.hidden = Boolean(list.querySelector('.source-connector'));
+        }
+        syncStarterPanel();
     }
 
     async function authorizeVK() {
@@ -62,7 +79,7 @@
             const step = fragment.body.firstElementChild;
             if (step?.dataset.connectorPlatform !== platform) throw new Error();
             syncIndicator(step);
-            const card = dialog.shellLauncher.closest('.settings-connector-card');
+            const card = dialog.shellLauncher?.closest('.settings-connector-card');
             if (card) {
                 // Settings also has advanced forms. Keep each label bound to its own dialog input.
                 for (const field of step.querySelectorAll('[id]')) {
@@ -123,16 +140,17 @@
     dialog.addEventListener('app:shell-dialog-open', () => {
         pending?.abort();
         pending = null;
-        platform = dialog.shellLauncher.dataset.sourceConnect;
-        const service = services.find(button => button.dataset.sourceConnect === platform);
+        platform = restoredPlatform || dialog.shellLauncher?.dataset.sourceConnect;
+        if (!platform) return;
+        const service = [...launchers()].find(button => button.dataset.sourceConnect === platform);
         dialog.querySelector('h2').textContent = service?.querySelector('[data-service-title]')?.textContent ||
-            dialog.shellLauncher.closest('.settings-connector-card')?.querySelector('h2')?.textContent ||
-            dialog.shellLauncher.dataset.connectTitle || 'Подключение сервиса';
+            dialog.shellLauncher?.closest('.settings-connector-card')?.querySelector('h2')?.textContent ||
+            dialog.shellLauncher?.dataset.connectTitle || (platform === 'vk' ? 'ВКонтакте' : 'Подключение сервиса');
         const wantsRenew = Boolean(
-            dialog.shellLauncher.querySelector('[data-service-state="renew"]') ||
-            dialog.shellLauncher.dataset.serviceState === 'renew'
+            dialog.shellLauncher?.querySelector('[data-service-state="renew"]') ||
+            dialog.shellLauncher?.dataset.serviceState === 'renew'
         );
-        if (!restoring && platform === 'vk' && wantsRenew) {
+        if (!restoredPlatform && platform === 'vk' && wantsRenew) {
             authorizeVK();
         } else load();
     });
@@ -185,19 +203,22 @@
             if (step?.dataset.connectorPlatform === 'vk') syncIndicator(step);
         } catch { /* The next opening fetches current status again. */ }
     });
-    // The callback contains no approval flag. Re-read the authenticated card.
-    if (location.hash.startsWith('#connect-')) {
-        document.addEventListener('DOMContentLoaded', () => {
-            const target = location.hash.slice('#connect-'.length);
-            const launcher = [...document.querySelectorAll('[data-sources-connect-panel] [data-source-connect]')]
-                .find(button => button.dataset.sourceConnect === target);
-            if (!launcher) return;
-            restoring = true;
-            launcher.click();
-            restoring = false;
-            if (!launcher.getClientRects().length) {
-                dialog.shellLauncher = document.querySelector('.source-connect-trigger');
-            }
-        }, {once:true});
-    }
+    document.addEventListener('DOMContentLoaded', () => {
+        syncStarterPanel();
+        // Restore on Sources once, even when the now-connected launcher was filtered out.
+        // The hash is a UI hint only: load() still reads the authenticated connector card.
+        if (!['/web/sources', '/sources'].includes(location.pathname) ||
+            !location.hash.startsWith('#connect-') || dialog.open) return;
+        const target = location.hash.slice('#connect-'.length);
+        const launcher = [...document.querySelectorAll('[data-sources-connect-panel] [data-source-connect]')]
+            .find(button => button.dataset.sourceConnect === target);
+        if (target !== 'vk' && !launcher) return;
+        history.replaceState(history.state, '', location.pathname + location.search);
+        restoredPlatform = target;
+        dialog.shellLauncher = launcher?.getClientRects().length ? launcher :
+            document.querySelector('.source-connect-trigger') || document.getElementById('page-content');
+        dialog.showModal();
+        dialog.dispatchEvent(new CustomEvent('app:shell-dialog-open', {detail: {dialog}, bubbles: true, composed: true}));
+        restoredPlatform = undefined;
+    }, {once: true});
 })();

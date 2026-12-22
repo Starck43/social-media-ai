@@ -34,6 +34,7 @@ from app.services.tenancy import member_roles
 
 from .nav import allows, section_of
 from .perms import WebPerms
+from .workspace_preference import preferred_workspace
 
 # Paths outside the web UI: infrastructure and the operator console. The console
 # has its own scope and authentication (AdminScopeMiddleware, `PUBLIC_ADMIN_PATHS`)
@@ -153,7 +154,7 @@ class TenantUIMiddleware:
             await self._redirect(scope, receive, send, "/invite")
             return
 
-        tenant_id = self._active_tenant_id(request, memberships)
+        tenant_id = self._active_tenant_id(request, memberships, getattr(user, "id", None))
         active = next((m for m in memberships if m.tenant_id == tenant_id), None)
         grants = await TenantUserManager().member_grants(active) if active is not None else None
         request.state.web_perms = WebPerms(user, memberships, tenant_id, grants)
@@ -227,13 +228,12 @@ class TenantUIMiddleware:
         return item
 
     @staticmethod
-    def _active_tenant_id(request: Request, memberships) -> int | None:
+    def _active_tenant_id(request: Request, memberships, user_id: int | None = None) -> int | None:
         """Stored selection wins when still valid; otherwise the first workspace."""
         if not memberships:
             return None
         ids = [m.tenant_id for m in memberships]
-        wanted = request.session.get("app_tenant_id")
-        tenant_id = wanted if wanted in ids else ids[0]
+        tenant_id = preferred_workspace(request, user_id, ids)
         if request.session.get("app_tenant_id") != tenant_id:
             request.session["app_tenant_id"] = tenant_id
         return tenant_id

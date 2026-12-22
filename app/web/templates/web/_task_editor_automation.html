@@ -14,6 +14,13 @@
 <button type="button" class="ui-button ui-button-primary" data-task-go="{{ target }}" data-task-next>Далее</button>
 {% endmacro %}
 
+{% macro connector_launcher(platform, title, label) -%}
+<button type="button" class="ui-button ui-button-quiet"
+        data-dialog-open="source-connect-dialog" data-source-connect="{{ platform }}" data-connect-title="{{ title }}">
+    {{ label }}
+</button>
+{%- endmacro %}
+
 {% import "web/_social_fields.html" as social %}
 {% set raw_platforms = values.getlist('platforms') if values.getlist is defined else (values.get('platforms') or []) %}
 {% if raw_platforms is string %}{% set raw_platforms = [raw_platforms] if raw_platforms else [] %}{% endif %}
@@ -194,7 +201,8 @@
         </ul>
     </fieldset>
     <div class="task-editor-inline-actions">
-        <a class="task-editor-back-link" href="/web/settings?tab=connections" target="_blank" rel="noopener">Подключить почту или мессенджер ↗</a>
+        {{ connector_launcher("email", "Почта IMAP/SMTP", "Подключить почту") }}
+        {{ connector_launcher("telegram", "Telegram", "Подключить Telegram") }}
     </div>
     {% set current_mail_scenario_id = ('' if values.get('mail_scenario_id') is none else values.get('mail_scenario_id', '')|string) or (current_scenario_id if task_type == 'mail' else '') %}
     {% set scenario_task_types = automation.get('scenario_task_types') or {} %}
@@ -370,7 +378,8 @@
     {{ step_header("Где искать публикации?", "Выберите одну или несколько платформ, из которых задача будет собирать данные.") }}
     {{ social.platforms(automation.platforms, selected_platforms) }}
     <div class="task-editor-inline-actions">
-        <a class="task-editor-back-link" href="/web/settings?tab=connections" target="_blank" rel="noopener">Подключить или проверить аккаунт ↗</a>
+        {% if 'vk' in automation.platforms %}{{ connector_launcher("vk", "ВКонтакте", "Подключить или проверить VK") }}{% endif %}
+        {% if 'telegram' in automation.platforms %}{{ connector_launcher("telegram", "Telegram", "Подключить или проверить Telegram") }}{% endif %}
     </div>
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("type") }}
@@ -401,9 +410,9 @@
         <p class="task-editor-meta">Город уточняет поиск людей и сообществ ВКонтакте.</p>
         <div class="task-editor-discovery-inline" data-vk-discovery>
             <button type="button" class="ui-button ui-button-soft" data-discovery-check>Проверить совпадения в VK</button>
-            <a class="task-editor-back-link" href="/connections/vk/authorize" target="_blank" rel="noopener" data-vk-connect>Подключить или обновить доступ к VK ↗</a>
+            {{ connector_launcher("vk", "ВКонтакте", "Подключить или обновить доступ к VK") }}
             <div data-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
-            <p class="task-editor-meta">Поиск людей и сообществ идёт от имени личного аккаунта VK. Подключение откроется в новой вкладке — черновик задачи останется на месте.</p>
+            <p class="task-editor-meta">Поиск людей и сообществ идёт от имени личного аккаунта VK. Доступ проверяется в диалоге подключения. Черновик задачи останется на месте.</p>
         </div>
     </fieldset>
     {% endif %}
@@ -414,9 +423,9 @@
         <p class="task-editor-meta">Поиск по фразам работает по открытым каналам, группам и профилям Telegram от имени подключённого аккаунта в пространстве.</p>
         <div class="task-editor-discovery-inline">
             <button type="button" class="ui-button ui-button-soft" data-telegram-discovery-check>Проверить совпадения в Telegram</button>
-            <a class="task-editor-back-link" href="/web/settings/telegram-accounts/workspace" target="_blank" rel="noopener" data-telegram-connect>Подключить или настроить Telegram ↗</a>
+            {{ connector_launcher("telegram", "Telegram", "Подключить или настроить Telegram") }}
             <div data-telegram-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
-            <p class="task-editor-meta">Настройки откроются в новой вкладке — черновик задачи останется на месте.</p>
+            <p class="task-editor-meta">Доступ проверяется в диалоге подключения. Черновик задачи останется на месте.</p>
         </div>
     </fieldset>
     {% endif %}

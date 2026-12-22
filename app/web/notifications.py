@@ -15,6 +15,7 @@ from app.services.notifications.preferences import DISPLAY_DEFAULTS as PREFERENC
 from app.services.notifications.preferences import validate as validate_preferences
 
 from .deps import ensure_csrf, render
+from .workspace_preference import remember_workspace
 
 router = APIRouter(prefix="/notifications")
 
@@ -196,10 +197,10 @@ async def notification_open_landing(request: Request, notification_id: int, inte
         if not valid_intent(intent, notification_id, user.id):
             return _unavailable(403)
         entry = entries[0]
-        request.session["app_tenant_id"] = entry.event.tenant_id
-        return RedirectResponse(
+        response = RedirectResponse(
             entry.destination, status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
         )
+        return remember_workspace(request, response, user.id, entry.event.tenant_id)
     response = render(request, "web/notification_open.html", entry=entries[0])
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -216,8 +217,8 @@ async def notification_open(request: Request, notification_id: int, token: str =
     if not entries:
         return _unavailable(404)
     entry = entries[0]
-    request.session["app_tenant_id"] = entry.event.tenant_id
-    return RedirectResponse(entry.destination, status_code=303, headers={"Cache-Control": "no-store"})
+    response = RedirectResponse(entry.destination, status_code=303, headers={"Cache-Control": "no-store"})
+    return remember_workspace(request, response, user.id, entry.event.tenant_id)
 
 
 DELIVERY_DESTINATION = "/digests#delivery"
@@ -246,5 +247,5 @@ async def delivery_signal_open(request: Request, workspace_id: int, token: str =
     # Membership and grant are re-read on this request; the path ID alone is not trusted.
     if not await navigation_allowed(user, workspace_id):
         return _unavailable(404)
-    request.session["app_tenant_id"] = workspace_id
-    return RedirectResponse(DELIVERY_DESTINATION, status_code=303, headers={"Cache-Control": "no-store"})
+    response = RedirectResponse(DELIVERY_DESTINATION, status_code=303, headers={"Cache-Control": "no-store"})
+    return remember_workspace(request, response, user.id, workspace_id)

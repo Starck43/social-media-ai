@@ -184,7 +184,7 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
                 "runs": [],
                 "preview_text": None,
                 "periods": [("day", "День")],
-                "connector_states": {"telegram": "connected"},
+                "connector_states": {"telegram": "connected", "email": "add"},
             },
             "data-digests-empty",
         ),
@@ -326,14 +326,25 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
 
         if section_key == "communications":
             for tab in ("inbox", "outbox"):
-                readonly = env.get_template(tpl_name).render(
-                    **(ctx | {"can_connect_messages": False, "active_tab": tab})
-                )
-                assert "Только просмотр" in readonly
-                assert "Посмотреть каналы" in readonly
-                assert 'data-dialog-open="source-connect-dialog"' not in readonly
+                readonly_ctx = ctx | {"can_connect_messages": False, "active_tab": tab}
+                readonly = env.get_template(tpl_name).render(**readonly_ctx)
+                hidden = BeautifulSoup(readonly, "html.parser")
+                # The shell header's generic toggle is a different attribute; JS hides it
+                # when no panel exists. Test the sidebar markup, not a prefix substring.
+                assert not hidden.select("[data-services-panel], [data-empty-services-dialog]")
+                assert not hidden.select('[data-dialog-open="source-connect-dialog"], .empty-services-all-link')
                 assert "Подключить сообщения" not in readonly
-                assert 'class="empty-services-all-link"' not in readonly
+
+                # An unknown service remains visible but cannot offer a connection to a reader.
+                unknowns = ctx["connector_states"] | {"telegram": "unknown"}
+                with_unknown = env.get_template(tpl_name).render(**(readonly_ctx | {"connector_states": unknowns}))
+                readonly_panel = BeautifulSoup(with_unknown, "html.parser").select_one("[data-services-panel]")
+                assert readonly_panel is not None
+                assert "Только просмотр" in readonly_panel.get_text()
+                unknown = readonly_panel.select_one('[data-service-state="unknown"]')
+                assert unknown is not None and unknown.find_parent("button") is None
+                assert not readonly_panel.select("[data-source-connect], .empty-services-all-link")
+                assert "Посмотреть каналы" in with_unknown
 
 
 @pytest.mark.asyncio
@@ -360,9 +371,9 @@ def test_missing_state_is_not_a_connect_action():
     )
     for surface in markup.select("[data-services-panel], [data-empty-services-dialog]"):
         assert surface.select_one('[data-source-connect="vk"] [data-service-state="add"]')
-        for state in ("unknown", "unavailable"):
-            indicator = surface.select_one(f'[data-service-state="{state}"]')
-            assert indicator and not indicator.find_parent("button")
+        indicator = surface.select_one('[data-service-state="unknown"]')
+        assert indicator and not indicator.find_parent("button")
+        assert not surface.select_one('[data-service-state="unavailable"]')
 
 
 def test_populated_contacts_and_analytics_omit_empty_services_sidebar():
@@ -451,7 +462,7 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
         tenants=[],
         filter_tenant_id=None,
         chains_url="/web/analytics/chains",
-        connector_states={"vk": "add", "telegram": "connected", "email": "add"},
+        connector_states={"vk": "add", "telegram": "connected", "email": "add", "yandex_disk": "unavailable"},
         **meta,
     )
 
@@ -499,9 +510,7 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
         dialog = page.locator("#source-connect-dialog")
         playwright_sync.expect(dialog).to_be_visible()
         playwright_sync.expect(dialog.locator(".source-connect-success")).to_be_visible()
-        playwright_sync.expect(
-            panel.locator('[data-source-connect="vk"] [data-service-state="connected"]')
-        ).to_be_visible()
+        playwright_sync.expect(panel.locator('[data-source-connect="vk"]')).to_have_count(0)
         page.keyboard.press("Escape")
 
         # Mobile viewport: right aside hides, mobile trigger opens drawer cleanly
@@ -529,7 +538,10 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
         playwright_sync.expect(dialog.locator(".source-connect-success")).to_be_visible()
         assert page.evaluate("document.body.style.overflow") == "hidden"
         page.keyboard.press("Escape")
-        playwright_sync.expect(launcher).to_be_focused()
+        playwright_sync.expect(launcher).to_be_hidden()
+        playwright_sync.expect(panel).to_have_attribute("hidden", "")
+        playwright_sync.expect(toggle).to_have_attribute("hidden", "")
+        playwright_sync.expect(page.locator("#page-content")).to_be_focused()
         assert page.evaluate("document.body.style.overflow") == "auto"
         browser.close()
 

@@ -336,8 +336,8 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
                 assert "Подключить сообщения" not in readonly
 
                 # An unknown service remains visible but cannot offer a connection to a reader.
-                unknown_states = ctx["connector_states"] | {"telegram": "unknown"}
-                with_unknown = env.get_template(tpl_name).render(**(readonly_ctx | {"connector_states": unknown_states}))
+                unknowns = ctx["connector_states"] | {"telegram": "unknown"}
+                with_unknown = env.get_template(tpl_name).render(**(readonly_ctx | {"connector_states": unknowns}))
                 readonly_panel = BeautifulSoup(with_unknown, "html.parser").select_one("[data-services-panel]")
                 assert readonly_panel is not None
                 assert "Только просмотр" in readonly_panel.get_text()

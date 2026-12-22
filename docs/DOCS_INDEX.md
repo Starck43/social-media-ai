@@ -13,22 +13,25 @@ for the operation, not all parents/related/history links.
 | Workspace entry points, navigation, chat layout, surface parity | [WORKSPACE_UX](product/WORKSPACE_UX.md) |
 | Web UI styles, shared CSS layers/tokens & reusable Jinja components | [UI_STYLE_GUIDE](product/UI_STYLE_GUIDE.md#quick-router) (read only needed anchor) |
 | Universal tasks, connector ownership, decisions and migration | [UNIVERSAL_TASKS](product/UNIVERSAL_TASKS.md) → [P22 cards](phases/p22-universal-tasks.md) |
+| Canonical task storage & `AgentTask` retirement contract (P22-T101) | [TASK_AUTOMATION](product/TASK_AUTOMATION.md#target-storage) · [post-T101 doc checklist](product/TASK_AUTOMATION.md#post-t101-documentation-retirement) |
 | Future deployment modes, model routing, access clients | [PLATFORM_TOPOLOGY](product/PLATFORM_TOPOLOGY.md) |
 | Role / short task prompts | [PROMPT_EXAMPLES](process/PROMPT_EXAMPLES.md) → selected shared skill |
-| Claim, READY, audit, synchronization, cleanup | [COLLABORATION](process/COLLABORATION.md), selected section |
+| Claim, READY, audit, synchronization, cleanup | [COLLABORATION](process/COLLABORATION.md#quick-router) (read only needed anchor) |
+| Code, runtime, transaction & mock rules | [ENGINEERING](process/ENGINEERING.md) |
 | Chat tools / sessions / memory | [AGENT](agent/AGENT.md) |
-| Jobs / schedules / typed task plans | [AGENT_TASKS_PLAN](agent/AGENT_TASKS_PLAN.md) |
-| Collection / selection / VK authorization | [COLLECTION](connectors/COLLECTION.md), [VK application](connectors/VK_STANDALONE_APP.md), [VK methods](connectors/VK_METHODS.md) |
-| Structured analysis / LLM contracts | [AI pipeline](agent/AI_PIPELINE_AND_PROMPTS.md) |
-| Analytics / reports / delivery | [Analytics](business/ANALYTICS_AGGREGATION_SYSTEM.md), [DIGEST](business/DIGEST.md), [CHANNELS](connectors/CHANNELS.md), [NOTIFICATIONS](business/NOTIFICATIONS.md) |
-| Identity / ownership / permissions / cutover | [TENANCY](platform/TENANCY.md), [ACCESS_MIGRATION](platform/ACCESS_MIGRATION.md) |
+| Jobs / schedules / typed task plans & worker queue | [AGENT_TASKS_PLAN](agent/AGENT_TASKS_PLAN.md), [AGENT_TASKS_QUEUE](agent/AGENT_TASKS_QUEUE.md) (legacy storage retiring under P22-T101) |
+| Collection / selection / VK & connector configuration | [COLLECTION](connectors/COLLECTION.md), [VK application](connectors/VK_STANDALONE_APP.md), [VK methods](connectors/VK_METHODS.md), [CONNECTOR_CONFIGURATION](connectors/CONNECTOR_CONFIGURATION.md), [CONNECTOR_ACCOUNT_REUSE](connectors/CONNECTOR_ACCOUNT_REUSE.md), [CONNECTOR_JOB_EXTENSION_SPEC](connectors/CONNECTOR_JOB_EXTENSION_SPEC.md) |
+| Telegram session security & local connector protocol | [TELEGRAM_SESSION_SECURITY](connectors/TELEGRAM_SESSION_SECURITY.md), [LOCAL_CONNECTOR_PROTOCOL](connectors/LOCAL_CONNECTOR_PROTOCOL.md), [LOCAL_CONNECTOR](LOCAL_CONNECTOR.md) |
+| Structured analysis / LLM dispatch & prompt contracts | [AI pipeline](agent/AI_PIPELINE_AND_PROMPTS.md), [LLM_DISPATCH_CONTRACT](platform/LLM_DISPATCH_CONTRACT.md) |
+| Analytics / reports / delivery / action activation | [Analytics](business/ANALYTICS_AGGREGATION_SYSTEM.md), [DIGEST](business/DIGEST.md), [CHANNELS](connectors/CHANNELS.md), [NOTIFICATIONS](business/NOTIFICATIONS.md), [ACTION_ACTIVATION](business/ACTION_ACTIVATION.md), [ACTION_AUDIT](business/ACTION_AUDIT.md) |
+| Identity / ownership / permissions / credentials / PII / offboarding | [TENANCY](platform/TENANCY.md), [ACCESS_MIGRATION](platform/ACCESS_MIGRATION.md), [CREDENTIAL_BOUNDARY](platform/CREDENTIAL_BOUNDARY.md), [PII_PROTECTION](platform/PII_PROTECTION.md), [WORKSPACE_OFFBOARDING](platform/WORKSPACE_OFFBOARDING.md) |
 | Tariffs / module entitlements / subscriptions | [SERVICE_PLANS](platform/SERVICE_PLANS.md) (accepted dormant holder/policy contract), [ENTITLEMENTS](platform/ENTITLEMENTS.md), [SUBSCRIPTIONS](platform/SUBSCRIPTIONS.md); evidence: [P2-T17](audit/p2/p2-t17.md) |
 | Contacts, identities, consent and contact privacy | [CONTACTS](business/CONTACTS.md) |
 | ORM / deletion | [MODELS](agent/MODELS.md), [MODEL_DELETION](agent/MODEL_DELETION.md) |
 | Local file connector / private file workspace contracts | [FILE_WORKSPACE_ROADMAP](file-workspace/FILE_WORKSPACE_ROADMAP.md) |
 | Interfaces | [API](platform/API.md), [CLI](platform/CLI.md), [ADMIN](platform/ADMIN.md) |
 | Environment / deployment | [CONFIGURATION](platform/CONFIGURATION.md), [DEPLOYMENT](platform/DEPLOYMENT.md) |
-| Read-only operator inventories (membership, source ownership) | [OPERATOR_INVENTORIES](platform/OPERATOR_INVENTORIES.md) |
+| Operator inventories & capacity telemetry | [OPERATOR_INVENTORIES](platform/OPERATOR_INVENTORIES.md), [CAPACITY_TELEMETRY_SPEC](platform/CAPACITY_TELEMETRY_SPEC.md) |
 | Test procedures / reusable fixtures | [tests/AGENTS](../tests/AGENTS.md), [shared test presets](../tests/shared/README.md) |
 | Release criteria | [BUSINESS_PRODUCTION_READINESS](product/BUSINESS_PRODUCTION_READINESS.md) |
 | Earlier deliveries / scaling decisions | [IMPLEMENTATION_STATUS](archive/IMPLEMENTATION_STATUS.md) → phase/audit/PR evidence |
@@ -39,13 +42,13 @@ Top-level `docs/` holds only this router; current contracts are grouped by subje
 
 | Folder | Contents |
 | --- | --- |
-| `product/` | What the product is meant to do: [PRODUCT_PLAN](product/PRODUCT_PLAN.md), [BUSINESS_MODULES](product/BUSINESS_MODULES.md), [WORKSPACE_UX](product/WORKSPACE_UX.md), [UI_STYLE_GUIDE](product/UI_STYLE_GUIDE.md), [PLATFORM_TOPOLOGY](product/PLATFORM_TOPOLOGY.md), [DESIGN](product/DESIGN.md), [BUSINESS_PRODUCTION_READINESS](product/BUSINESS_PRODUCTION_READINESS.md), [PACKAGE_BOUNDARIES](product/PACKAGE_BOUNDARIES.md). |
+| `product/` | What the product is meant to do: [PRODUCT_PLAN](product/PRODUCT_PLAN.md), [BUSINESS_MODULES](product/BUSINESS_MODULES.md), [WORKSPACE_UX](product/WORKSPACE_UX.md), [UI_STYLE_GUIDE](product/UI_STYLE_GUIDE.md), [PLATFORM_TOPOLOGY](product/PLATFORM_TOPOLOGY.md), [DESIGN](product/DESIGN.md), [BUSINESS_PRODUCTION_READINESS](product/BUSINESS_PRODUCTION_READINESS.md), [PACKAGE_BOUNDARIES](product/PACKAGE_BOUNDARIES.md), [TASK_AUTOMATION](product/TASK_AUTOMATION.md), [UNIVERSAL_TASKS](product/UNIVERSAL_TASKS.md). |
 | `platform/` | Core runtime, identity and interfaces: tenancy/access/entitlements/subscriptions, privacy, config, deployment, API/CLI/admin, capacity and operator inventories, workspace offboarding. |
 | `agent/` | Chat agent, tasks and queue, prompts/LLM contracts, ORM and deletion behavior. |
 | `connectors/` | External sources and authorization: collection, channels, VK application, connector accounts/config/seams, Telegram session isolation, local connector protocol. |
 | `file-workspace/` | Private file workspace and local file connector contracts (entry point: [FILE_WORKSPACE_ROADMAP](file-workspace/FILE_WORKSPACE_ROADMAP.md)). |
 | `business/` | Communication and business modules: contacts, notifications, digest, analytics, action activation/audit. |
-| `process/` | How agents and owners work: [COLLABORATION](process/COLLABORATION.md), [PROMPT_EXAMPLES](process/PROMPT_EXAMPLES.md). |
+| `process/` | How agents and owners work: [COLLABORATION](process/COLLABORATION.md), [ENGINEERING](process/ENGINEERING.md), [PROMPT_EXAMPLES](process/PROMPT_EXAMPLES.md). |
 | `phases/`, `tasks/`, `audit/`, `checks/`, `archive/` | Plans, active detail, accepted evidence, one-off check packages and closed history — see below. |
 
 ## File ownership

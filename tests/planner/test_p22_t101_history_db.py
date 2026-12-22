@@ -191,6 +191,20 @@ async def test_old_job_and_configuration_survive_parking(history, workspace):
             assert (await tasks.task_result(old.id, job_id=first.id))["code"] == "task_not_found"
 
 
+async def test_archived_title_drift(history):
+    old, mirror, _ = history
+    before = await api.get_task(old.id)
+    async with _park_history(old, mirror):
+        async with async_session_maker() as db, db.begin():
+            task = await db.get(Task, mirror.id)
+            task.title_encrypted = "Changed after parking"
+        assert await api.get_task(old.id) == before
+        assert await api.list_tasks(1, 0) == [before]
+        assert (await tasks.task_result(old.id))["task"]["name"] == old.name
+        assert (await tasks.task_list())[0]["name"] == old.name
+    assert await api.get_task(old.id) == before
+
+
 async def test_pruned_launch_preserves_only_the_issued_id(history):
     old, mirror, (first, _, _) = history
     async with async_session_maker() as db, db.begin():
@@ -496,6 +510,22 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
 
     before = await read()
     if cohort == "saved":
+        # Equal payload keys cannot identify the issued plan.
+        changed = _selected_plan(source)
+        changed["task_plan"]["collection"]["limit"] = 11
+        async with async_session_maker() as db, db.begin():
+            alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+            row = await db.get(AgentTask, old.id)
+            row.payload = changed
+            assert sorted(row.payload) == sorted(alias.details["payload_keys"])
+            assert _agent_fingerprint(row) != alias.source_fingerprint
+        assert (await api.get_task(old.id)).payload == changed
+        async with async_session_maker() as db, db.begin():
+            row = await db.get(AgentTask, old.id)
+            row.payload = _selected_plan(source)
+            await db.flush()
+            await compatibility_writer.refresh_agent(db, row)
+        before = await read()
         async with async_session_maker() as db, db.begin():
             await db.execute(update(Source).filter_by(id=source).values(is_active=False))
         denied = await tasks.task_get(old.id)

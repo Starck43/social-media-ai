@@ -51,12 +51,18 @@ def test_digest_destinations_distinguish_address_from_binding_and_visibility():
 
 def test_source_services_are_catalogued_and_never_promote_unknown_or_denied_access():
     assert {spec.platform for spec in source_service_specs()} == {
-        "vk", "telegram", "email", "yandex_disk", "mailru_cloud"
+        "vk",
+        "telegram",
+        "email",
+        "yandex_disk",
+        "mailru_cloud",
     }
     page = BeautifulSoup(catalog([], email_state="add"), "html.parser")
     sidebar = page.select_one(PANEL)
     assert {button["data-source-connect"] for button in sidebar.select("button[data-source-connect]")} == {
-        "vk", "email", "yandex_disk"
+        "vk",
+        "email",
+        "yandex_disk",
     }
     assert sidebar.select_one('[data-service-state="unknown"]').parent.get_text(strip=True) == "Облако Mail.ru"
     assert sidebar.select_one('[data-service-state="unavailable"]') is None
@@ -96,9 +102,15 @@ def test_destinations_and_mail_confirmation(width, theme):
                 assert values["account_login"] == ["qa@example.invalid"]
                 rows.append(
                     dict(
-                        id=19, provider_id="mailru_mail", provider_label="Mail.ru", account_login="qa@example.invalid",
-                        auth_method="app_password", label="Synthetic inbox", state="unverified",
-                        state_label="Вход не проверен", is_active=True,
+                        id=19,
+                        provider_id="mailru_mail",
+                        provider_label="Mail.ru",
+                        account_login="qa@example.invalid",
+                        auth_method="app_password",
+                        label="Synthetic inbox",
+                        state="unverified",
+                        state_label="Вход не проверен",
+                        is_active=True,
                     )
                 )
             else:

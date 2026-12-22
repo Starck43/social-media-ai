@@ -82,27 +82,31 @@ def test_account_menu_expands_only_small_workspace_lists(count, expected_open):
 def _editor_markup(embedded):
     ctx = _common_ctx()
     ctx["request"] = NS(query_params={"embedded": "1"} if embedded else {})
-    return _templates().get_template("web/task_quick_create.html").render(
-        **ctx,
-        embedded_editor=embedded,
-        form_values={},
-        automation={
-            "platforms": {"vk": "ВКонтакте", "telegram": "Telegram"},
-            "sources": [],
-            "scenarios": [],
-            "can_digest": False,
-            "can_create_scenario": False,
-        },
-        selected_sources=set(),
-        context=None,
-        members=[{"id": 8, "username": "starck"}],
-        current_actor_id=8,
-        can_assist=True,
-        timezone_name="Europe/Moscow",
-        origin=None,
-        origin_id=None,
-        boundary="cloud",
-        thread_id=None,
+    return (
+        _templates()
+        .get_template("web/task_quick_create.html")
+        .render(
+            **ctx,
+            embedded_editor=embedded,
+            form_values={},
+            automation={
+                "platforms": {"vk": "ВКонтакте", "telegram": "Telegram"},
+                "sources": [],
+                "scenarios": [],
+                "can_digest": False,
+                "can_create_scenario": False,
+            },
+            selected_sources=set(),
+            context=None,
+            members=[{"id": 8, "username": "starck"}],
+            current_actor_id=8,
+            can_assist=True,
+            timezone_name="Europe/Moscow",
+            origin=None,
+            origin_id=None,
+            boundary="cloud",
+            thread_id=None,
+        )
     )
 
 

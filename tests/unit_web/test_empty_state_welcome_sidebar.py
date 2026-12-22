@@ -326,14 +326,25 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
 
         if section_key == "communications":
             for tab in ("inbox", "outbox"):
-                readonly = env.get_template(tpl_name).render(
-                    **(ctx | {"can_connect_messages": False, "active_tab": tab})
-                )
-                assert "data-services-panel" not in readonly
-                assert "Посмотреть каналы" in readonly
-                assert 'data-dialog-open="source-connect-dialog"' not in readonly
+                readonly_ctx = ctx | {"can_connect_messages": False, "active_tab": tab}
+                readonly = env.get_template(tpl_name).render(**readonly_ctx)
+                hidden = BeautifulSoup(readonly, "html.parser")
+                # The shell header's generic toggle is a different attribute; JS hides it
+                # when no panel exists. Test the sidebar markup, not a prefix substring.
+                assert not hidden.select("[data-services-panel], [data-empty-services-dialog]")
+                assert not hidden.select('[data-dialog-open="source-connect-dialog"], .empty-services-all-link')
                 assert "Подключить сообщения" not in readonly
-                assert 'class="empty-services-all-link"' not in readonly
+
+                # An unknown service remains visible but cannot offer a connection to a reader.
+                unknown_states = ctx["connector_states"] | {"telegram": "unknown"}
+                with_unknown = env.get_template(tpl_name).render(**(readonly_ctx | {"connector_states": unknown_states}))
+                readonly_panel = BeautifulSoup(with_unknown, "html.parser").select_one("[data-services-panel]")
+                assert readonly_panel is not None
+                assert "Только просмотр" in readonly_panel.get_text()
+                unknown = readonly_panel.select_one('[data-service-state="unknown"]')
+                assert unknown is not None and unknown.find_parent("button") is None
+                assert not readonly_panel.select("[data-source-connect], .empty-services-all-link")
+                assert "Посмотреть каналы" in with_unknown
 
 
 @pytest.mark.asyncio
@@ -528,6 +539,8 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
         assert page.evaluate("document.body.style.overflow") == "hidden"
         page.keyboard.press("Escape")
         playwright_sync.expect(launcher).to_be_hidden()
+        playwright_sync.expect(panel).to_have_attribute("hidden", "")
+        playwright_sync.expect(toggle).to_have_attribute("hidden", "")
         playwright_sync.expect(page.locator("#page-content")).to_be_focused()
         assert page.evaluate("document.body.style.overflow") == "auto"
         browser.close()

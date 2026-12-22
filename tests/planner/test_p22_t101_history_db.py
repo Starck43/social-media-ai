@@ -408,6 +408,28 @@ async def _issued_targets(old_id, target, *, original_only=False):
         assert destinations == {old_id: response.headers["location"]}
 
 
+@pytest.mark.parametrize("details", [None, {"deleted": False}])
+async def test_issued_targets_allow_metadata_free_and_explicitly_live_mappings(history, details):
+    old, mirror, _ = history
+    async with async_session_maker() as db, db.begin():
+        alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+        alias.details = details
+        db.add(
+            LegacyTaskId(
+                tenant_id=old.tenant_id,
+                legacy_namespace="planner",
+                legacy_id=old.id,
+                task_id=old.id,
+                details=details,
+            )
+        )
+    async with async_session_maker() as db:
+        assert await _mapped_task_ids(db, "planner", [old.id]) == {old.id: old.id}
+    await _issued_targets(old.id, (mirror.id, old.name))
+    assert (await tasks.task_get(old.id))["name"] == old.name
+    assert [item.name for item in await api.list_tasks(1, 0)] == [old.name]
+
+
 @pytest.mark.parametrize("details", [{"deleted": True}, {"deleted": 0}, ["malformed"]])
 async def test_contradictory_issued_targets_never_reopen_history(history, details):
     old, mirror, jobs = history

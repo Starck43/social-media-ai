@@ -368,7 +368,7 @@ async def _history_subject(task_id: int):
         if not await legacy_schedules_available(db):
             return None
         query = select(AgentTask).where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
-        if alias is None:
+        if row is None:
             query = query.where(~select(LegacyTaskId.id).where(*identity).exists())
         return await db.scalar(query)
 

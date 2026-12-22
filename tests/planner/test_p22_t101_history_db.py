@@ -532,6 +532,8 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
 
     before = await read()
     if cohort == "saved":
+        (baseline,) = await inventory(old.tenant_id)
+        assert baseline["comparison"] == {"definition": "match", "access": "match", "plan_links": "match"}
         # Equal payload keys cannot identify the issued plan.
         changed = _selected_plan(source)
         changed["task_plan"]["collection"]["limit"] = 11
@@ -542,6 +544,8 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
             assert sorted(row.payload) == sorted(alias.details["payload_keys"])
             assert _agent_fingerprint(row) != alias.source_fingerprint
         assert (await api.get_task(old.id)).payload == changed
+        (edited,) = await inventory(old.tenant_id)
+        assert edited == {**baseline, "comparison": {**baseline["comparison"], "definition": "changed"}}
         async with async_session_maker() as db, db.begin():
             row = await db.get(AgentTask, old.id)
             row.payload = _selected_plan(source)
@@ -552,6 +556,8 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
             await db.execute(update(Source).filter_by(id=source).values(is_active=False))
         denied = await tasks.task_get(old.id)
         assert denied["plan_status"] == "source_unavailable" and denied["plan"] is None
+        (disabled,) = await inventory(old.tenant_id)
+        assert disabled == {**baseline, "comparison": {**baseline["comparison"], "access": "unavailable"}}
         async with async_session_maker() as db, db.begin():
             await db.execute(update(Source).filter_by(id=source).values(is_active=True))
     with workspace.scope(1):
@@ -573,6 +579,10 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
     await _issued_targets(old.id, target, original_only=cohort == "unmapped")
     assert await inventory(old.tenant_id) == report
     (entry,) = report
+    if cohort == "saved":
+        assert entry == baseline
+    else:
+        assert entry["comparison"] is None
     assert entry["id"] == old.id and entry["source_links"] == int(cohort == "saved")
     assert entry["has_plan_key"] is (cohort == "saved")
     assert entry["has_payload"] is (cohort == "saved")
@@ -593,6 +603,78 @@ async def test_incomplete_archive_cannot_establish_absence(history, field):
         assert (await tasks.task_result(old.id)).get("code") == "task_not_found"
 
 
+async def test_inventory_compares_actual_links_even_when_counts_and_receipts_agree(history, vk_sources):
+    old, mirror, _ = history
+    local, foreign = vk_sources
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, old.id)
+        row.payload = _selected_plan(local)
+        await db.execute(agent_task_sources.insert().values(agent_task_id=old.id, source_id=local))
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+    (before,) = await inventory(old.tenant_id)
+    assert before["comparison"] == {"definition": "match", "access": "match", "plan_links": "match"}
+    async with async_session_maker() as db, db.begin():
+        await db.execute(
+            agent_task_sources.update().where(agent_task_sources.c.agent_task_id == old.id).values(source_id=foreign)
+        )
+    (swapped,) = await inventory(old.tenant_id)
+    assert swapped == {**before, "comparison": {"definition": "match", "access": "changed", "plan_links": "changed"}}
+
+    # Even a refreshed alias and matching plan cannot turn a foreign source into a shared one.
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, old.id)
+        row.payload = _selected_plan(foreign)
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+        alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+    (refreshed,) = await inventory(old.tenant_id)
+    assert refreshed == {**before, "comparison": {**before["comparison"], "access": "unavailable"}}
+    for value in (old.name, "PRIVATE", "source_ids", alias.source_fingerprint, alias.access_fingerprint):
+        assert value not in str(refreshed)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(
+            agent_task_sources.update().where(agent_task_sources.c.agent_task_id == old.id).values(source_id=local)
+        )
+        row = await db.get(AgentTask, old.id)
+        row.payload = _selected_plan(local)
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+    assert await inventory(old.tenant_id) == [before]
+
+
+async def test_inventory_never_guesses_owner_or_plan(history, workspace):
+    old, mirror, _ = history
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, old.id)
+        row.payload = {"task_plan": None}
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+    (before,) = await inventory(old.tenant_id)
+    assert before["comparison"] == {"definition": "match", "access": "match", "plan_links": "invalid"}
+    membership = update(TenantUser).filter_by(tenant_id=old.tenant_id, user_id=workspace.user.id)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(membership.values(is_active=False))
+    (revoked,) = await inventory(old.tenant_id)
+    assert revoked["comparison"] == {**before["comparison"], "access": "unavailable"}
+    async with async_session_maker() as db, db.begin():
+        await db.execute(membership.values(is_active=True))
+        await db.execute(update(Task).filter_by(id=mirror.id).values(owner_user_id=workspace.other_user.id))
+    (reassigned,) = await inventory(old.tenant_id)
+    assert reassigned["comparison"]["access"] == "changed"
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(Task).filter_by(id=mirror.id).values(owner_user_id=workspace.user.id))
+        alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+        alias.access_fingerprint = alias.source_fingerprint = None
+    (missing,) = await inventory(old.tenant_id)
+    assert missing["comparison"] == {"definition": "unknown", "access": "unknown", "plan_links": "invalid"}
+    async with async_session_maker() as db, db.begin():
+        alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+        alias.details = {**alias.details, "deleted": True}
+    (deleted,) = await inventory(old.tenant_id)
+    assert deleted["comparison"] is None
+
+
 async def test_inventory_distinguishes_untrusted_metadata(history):
     old, mirror, _ = history
     async with async_session_maker() as db, db.begin():
@@ -604,6 +686,7 @@ async def test_inventory_distinguishes_untrusted_metadata(history):
     (entry,) = await inventory(old.tenant_id)
     assert entry["has_plan_key"] and entry["has_payload"] and entry["has_last_error"]
     assert entry["attached"] is None and "PRIVATE" not in str(entry)
+    assert entry["comparison"] is None
 
 
 async def test_schedule_result_rechecks_source_and_analysis_identity(history, workspace, vk_sources):

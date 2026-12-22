@@ -3,16 +3,18 @@
 import json
 import logging
 from contextlib import nullcontext
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.models import CollectedItem, Source
-
-logger = logging.getLogger(__name__)
 from app.services.monitoring.selection import SelectionScope, select_for_collection
 from app.services.task_parameters import parse_step_parameters
 from app.services.task_run_operations import StepOutput, date_window
+
+logger = logging.getLogger(__name__)
 
 
 def social_read_settings(plan, step, effective_at):
@@ -34,6 +36,21 @@ def social_read_settings(plan, step, effective_at):
         else None
     )
     return parameters, window, payload, selection_scope
+
+
+def social_window_bounds(plan, window, effective_at):
+    """Convert saved calendar dates to a half-open UTC interval for reads and retention."""
+    if window is None:
+        return None
+    start, end = date_window(window, effective_at)
+    # materialize_task_plan_window uses the saved social trigger zone. Plain
+    # step windows have no such calendar and keep their UTC interpretation.
+    trigger = (plan.social_plan or {}).get("trigger") or {}
+    zone = ZoneInfo(trigger["timezone"]) if trigger.get("timezone") else timezone.utc
+    return (
+        datetime.combine(start, time.min, zone).astimezone(timezone.utc),
+        datetime.combine(end + timedelta(days=1), time.min, zone).astimezone(timezone.utc),
+    )
 
 
 def select_read_rows(rows, selection_scope):
@@ -70,6 +87,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
     ):
         raise TaskStepUnavailable("unsupported_execution_effects")
     parameters, window, payload, selection_scope = social_read_settings(context.plan, step, context.effective_at)
+    bounds = social_window_bounds(context.plan, window, context.effective_at)
     output, coverage = [], []
     for resource in resources:
         selection = resource.selection
@@ -184,14 +202,8 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             query = query.where(
                 CollectedItem.content_hash.in_(result.get("selected_hashes", result.get("content_hashes", [])))
             )
-        if window is not None:
-            from datetime import datetime, time, timedelta, timezone
-
-            start, end = date_window(window, context.effective_at)
-            in_window = and_(
-                CollectedItem.published_at >= datetime.combine(start, time.min, tzinfo=timezone.utc),
-                CollectedItem.published_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc),
-            )
+        if bounds is not None:
+            in_window = and_(CollectedItem.published_at >= bounds[0], CollectedItem.published_at < bounds[1])
             if step.operation == "social.collect":
                 query = query.where(or_(CollectedItem.content_type == "comment", in_window))
             else:

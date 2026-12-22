@@ -1,7 +1,6 @@
 """Resolve other analyses that still need a shared raw input."""
 
 import json
-from datetime import timezone
 from types import SimpleNamespace
 
 from sqlalchemy import and_, literal, select, text
@@ -16,8 +15,7 @@ from app.services.ai.scenario_schema import compile_scenario_output
 from app.services.collection.source_deletion import legacy_source_storage
 from app.services.execution_plan_contracts import parse_execution_plan
 from app.services.task_parameters import parse_step_parameters
-from app.services.task_run_operations import date_window
-from app.services.task_run_social import pinned_scenario, select_read_rows, social_read_settings
+from app.services.task_run_social import pinned_scenario, select_read_rows, social_read_settings, social_window_bounds
 
 
 async def needs_legacy_consumers(session):
@@ -80,7 +78,7 @@ def _reads_source(plan, reader, snapshot, source_id):
 def _in_window(row, reader, bounds):
     if bounds is None or (reader.operation == "social.collect" and row.content_type == "comment"):
         return True
-    return row.published_at is not None and bounds[0] <= row.published_at.astimezone(timezone.utc).date() <= bounds[1]
+    return row.published_at is not None and bounds[0] <= row.published_at < bounds[1]
 
 
 async def _thread_rows(session, rows):
@@ -100,8 +98,7 @@ async def _thread_rows(session, rows):
     return group.values()
 
 
-def _eligible(rows, group, reader, window, scope, effective_at):
-    bounds = date_window(window, effective_at) if window is not None else None
+def _eligible(rows, group, reader, bounds, scope):
     candidates = [row for row in rows if _in_window(row, reader, bounds)]
     if scope is None or not candidates:
         return {row.content_hash for row in candidates}
@@ -139,7 +136,8 @@ async def canonical_consumers(session, rows, current_fingerprint):
                     _, window, _, scope = social_read_settings(plan, reader, effective_at)
                     if scope is not None and group is None:
                         group = await _thread_rows(session, rows)
-                    eligible.update(_eligible(rows, group, reader, window, scope, effective_at))
+                    bounds = social_window_bounds(plan, window, effective_at)
+                    eligible.update(_eligible(rows, group, reader, bounds, scope))
             if not eligible:
                 continue
             if status in ("running", "unknown"):

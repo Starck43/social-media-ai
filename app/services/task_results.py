@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -167,7 +168,8 @@ class _RetainedSchedule:
     last_status: str | None
     launch_job_id: int | None
     is_active: bool = False
-    payload: None = None
+    payload: dict | None = None
+    selected_ids: tuple[int, ...] = ()
     next_run_at: None = None
     last_error: None = None
     agent_scenario_id: None = None
@@ -176,18 +178,75 @@ class _RetainedSchedule:
     last_run_at: datetime | None = None
 
 
-def _retained_schedule(alias, task):
+def _retained_plan(alias, task, identity):
+    """Only the original owner may open a sealed selection at its exact mirror revision."""
+    from app.core.access_catalog import workspace_grants
+    from app.services.planner.legacy_migration import fingerprint
+    from app.services.task_plans import read_saved_task_plan
+
+    tenant, actor, role = identity
+    details = dict(alias.details)
+    token = details.pop("retained_plan")
+    if (
+        not isinstance(token, str)
+        or task.owner_user_id != actor
+        or task.assignee_id != actor
+        or task.visibility != "shared"
+        or not alias.source_fingerprint
+        or not alias.access_fingerprint
+        or not alias.source_updated_at
+        or details.get("job_type") != "collect"
+        or "retained_dates" not in details
+        or ("source", ActionType.VIEW) not in workspace_grants(role)
+        or not has_permission(get_current_user(), "source", ActionType.VIEW)
+    ):
+        return None
+    binding = fingerprint(
+        [
+            tenant,
+            alias.legacy_id,
+            task.id,
+            actor,
+            task.version,
+            alias.source_fingerprint,
+            alias.access_fingerprint,
+            alias.source_updated_at,
+            details,
+        ]
+    )
+    prefix = f"schedule-plan:v1:{binding}:"
+    try:
+        sealed = decrypt_pii(token)
+        if not sealed or not sealed.startswith(prefix):
+            return None
+        payload = json.loads(sealed[len(prefix) :])
+        plan = read_saved_task_plan(payload)
+    except (PIIError, ValueError, TypeError):
+        return None
+    if (
+        not plan
+        or plan.source_scope != "selected"
+        or plan.platforms != ("vk",)
+        or plan.pipeline is not None
+        or plan.scenario_id is not None
+        or sorted(payload) != details.get("payload_keys")
+        or sorted(plan.source_ids) != details.get("source_ids")
+        or any(source > 2_147_483_647 for source in plan.source_ids)
+    ):
+        return None
+    return payload, plan.source_ids
+
+
+def _retained_schedule(alias, task, identity):
     """Read only a frozen standalone receipt. Never reconstruct an editable plan."""
     details = alias.details
-    receipt = details["retained_result"]
+    receipt = details.get("retained_result")
     if (
         not isinstance(receipt, dict)
         or set(receipt) != {"last_status", "launch_job_id"}
         or details.get("source_table") != "agent_tasks"
         or details.get("attached") is not False
         or details.get("is_active") is not False
-        or details.get("payload_keys") != []
-        or details.get("source_ids") != []
         or "next_run_at" not in details
         or details["next_run_at"] is not None
         or "agent_scenario_id" not in details
@@ -231,6 +290,14 @@ def _retained_schedule(alias, task):
     prefix = f"schedule:v1:{alias.tenant_id}:{alias.legacy_id}:{alias.task_id}:{alias.source_fingerprint}:"
     if not sealed or not sealed.startswith(prefix):
         return None
+    payload, selected_ids = None, ()
+    if "retained_plan" in details:
+        plan = _retained_plan(alias, task, identity)
+        if plan is None:
+            return None
+        payload, selected_ids = plan
+    elif details.get("payload_keys") != [] or details.get("source_ids") != []:
+        return None
     return _RetainedSchedule(
         alias.legacy_id,
         sealed[len(prefix) :],
@@ -238,6 +305,8 @@ def _retained_schedule(alias, task):
         details["cron_expr"],
         receipt["last_status"],
         launch_id,
+        payload=payload,
+        selected_ids=selected_ids,
         created_at=created,
         updated_at=alias.source_updated_at,
         last_run_at=last_run,
@@ -255,6 +324,25 @@ async def _history_actor(db):
     if ("agenttask", ActionType.VIEW) in workspace_grants(identity[2]):
         return identity
     return None
+
+
+async def _visible_schedules(db, tenant, schedules):
+    """Check all frozen selections in one bounded query before pagination or raw v1 output."""
+    from sqlalchemy import select
+
+    from app.models import Source
+
+    ids = {i for schedule in schedules if isinstance(schedule, _RetainedSchedule) for i in schedule.selected_ids}
+    if not ids:
+        return schedules
+    available = set(
+        await db.scalars(select(Source.id).where(Source.available_for_task_binding(tenant), Source.id.in_(ids)))
+    )
+    return [
+        schedule
+        for schedule in schedules
+        if not isinstance(schedule, _RetainedSchedule) or available.issuperset(schedule.selected_ids)
+    ]
 
 
 async def schedule_history(*, limit=None, offset=0):
@@ -298,26 +386,34 @@ async def schedule_history(*, limit=None, offset=0):
                 task_service.visibility(actor, role),
                 mapped,
             ),
-        ).options(load_only(Task.recurrence_source))
-        rows = await db.stream(query.execution_options(yield_per=100))
+        ).options(
+            load_only(Task.recurrence_source, Task.owner_user_id, Task.assignee_id, Task.visibility, Task.version)
+        )
+        # At most 50 plans of 500 selected IDs per source query.
+        rows = await db.stream(query.execution_options(yield_per=50))
         page = []
         try:
-            async for row in rows:
-                alias, target = row[:2]
-                schedule = row[2] if live else None
-                if alias is not None:
-                    if target is None:
-                        continue
-                    if "retained_result" in (alias.details or {}):
-                        schedule = _retained_schedule(alias, target)
-                        if not schedule or schedule.created_at is None:
+            async for batch in rows.partitions(50):
+                candidates = []
+                for row in batch:
+                    alias, target = row[:2]
+                    schedule = row[2] if live else None
+                    if alias is not None:
+                        if target is None:
                             continue
-                if schedule is None:
-                    continue
-                if offset:
-                    offset -= 1
-                    continue
-                page.append(schedule)
+                        if "retained_result" in (alias.details or {}) or "retained_plan" in (alias.details or {}):
+                            schedule = _retained_schedule(alias, target, identity)
+                            if not schedule or schedule.created_at is None:
+                                continue
+                    if schedule is not None:
+                        candidates.append(schedule)
+                for schedule in await _visible_schedules(db, tenant, candidates):
+                    if offset:
+                        offset -= 1
+                        continue
+                    page.append(schedule)
+                    if len(page) == limit:
+                        break
                 if len(page) == limit:
                     break
         finally:
@@ -370,10 +466,13 @@ async def _history_subject(task_id: int):
             )
             if target is None:
                 return None
-            if "retained_result" in (alias.details or {}):
-                return _retained_schedule(alias, target)
+            if "retained_result" in (alias.details or {}) or "retained_plan" in (alias.details or {}):
+                schedule = _retained_schedule(alias, target, context)
+                if schedule is None or not await _visible_schedules(db, tenant, [schedule]):
+                    return None
+                return schedule
 
-        # Plans, attached schedules and pre-mapping launches still depend
+        # Unarchived plans, attached schedules and pre-mapping launches still depend
         # on the old reader. A missing alias is not proof of a visible one.
         from app.models import AgentTask
         from app.services.notifications.attention import legacy_schedules_available
@@ -430,9 +529,9 @@ async def _task_definition(task: Any) -> dict[str, Any]:
         return result
 
     plan = task_plan_block(parsed)
-    # The relationship table is the execution source of truth. Refuse to hand
-    # a stale persisted plan back as editable when it disagrees with the links.
-    if parsed.source_scope == "selected":
+    # Sealed selections were already checked against active shared sources.
+    # Live definitions must still agree with the execution relationship table.
+    if parsed.source_scope == "selected" and not isinstance(task, _RetainedSchedule):
         from app.models.managers.agent_task_manager import AgentTaskManager
 
         linked_ids = await AgentTaskManager().get_sources(task.id)

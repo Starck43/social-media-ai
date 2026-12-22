@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import IntegrityError
 
 from app.agent.toolset import tasks, work_tasks
 from app.api.v1.endpoints import tasks as api
@@ -603,10 +604,25 @@ async def test_incomplete_archive_cannot_establish_absence(history, field):
         assert (await tasks.task_result(old.id)).get("code") == "task_not_found"
 
 
-async def test_inventory_compares_actual_links_even_when_counts_and_receipts_agree(history, vk_sources):
+async def test_inventory_compares_actual_links_even_when_counts_and_receipts_agree(history, workspace, vk_sources):
+    from app.types import SourceType
+
     old, mirror, _ = history
     local, foreign = vk_sources
+    change_link = agent_task_sources.update().where(agent_task_sources.c.agent_task_id == old.id)
     async with async_session_maker() as db, db.begin():
+        shared = await db.get(Source, local)
+        lane = Source(
+            tenant_id=old.tenant_id,
+            platform_id=shared.platform_id,
+            name="Private lane",
+            external_id="private-lane",
+            source_type=SourceType.SEARCH,
+            owner_task_id=old.id,
+            owner_user_id=workspace.user.id,
+            is_active=True,
+        )
+        db.add(lane)
         row = await db.get(AgentTask, old.id)
         row.payload = _selected_plan(local)
         await db.execute(agent_task_sources.insert().values(agent_task_id=old.id, source_id=local))
@@ -614,17 +630,19 @@ async def test_inventory_compares_actual_links_even_when_counts_and_receipts_agr
         await compatibility_writer.refresh_agent(db, row)
     (before,) = await inventory(old.tenant_id)
     assert before["comparison"] == {"definition": "match", "access": "match", "plan_links": "match"}
+    with pytest.raises(IntegrityError, match="Invalid workspace task source binding"):
+        async with async_session_maker() as db, db.begin():
+            await db.execute(change_link.values(source_id=foreign))
+    assert await inventory(old.tenant_id) == [before]
     async with async_session_maker() as db, db.begin():
-        await db.execute(
-            agent_task_sources.update().where(agent_task_sources.c.agent_task_id == old.id).values(source_id=foreign)
-        )
+        await db.execute(change_link.values(source_id=lane.id))
     (swapped,) = await inventory(old.tenant_id)
     assert swapped == {**before, "comparison": {"definition": "match", "access": "changed", "plan_links": "changed"}}
 
-    # Even a refreshed alias and matching plan cannot turn a foreign source into a shared one.
+    # Even a refreshed alias and matching plan cannot turn a private lane into a shared one.
     async with async_session_maker() as db, db.begin():
         row = await db.get(AgentTask, old.id)
-        row.payload = _selected_plan(foreign)
+        row.payload = _selected_plan(lane.id)
         await db.flush()
         await compatibility_writer.refresh_agent(db, row)
         alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
@@ -633,9 +651,7 @@ async def test_inventory_compares_actual_links_even_when_counts_and_receipts_agr
     for value in (old.name, "PRIVATE", "source_ids", alias.source_fingerprint, alias.access_fingerprint):
         assert value not in str(refreshed)
     async with async_session_maker() as db, db.begin():
-        await db.execute(
-            agent_task_sources.update().where(agent_task_sources.c.agent_task_id == old.id).values(source_id=local)
-        )
+        await db.execute(change_link.values(source_id=local))
         row = await db.get(AgentTask, old.id)
         row.payload = _selected_plan(local)
         await db.flush()

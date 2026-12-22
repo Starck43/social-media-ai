@@ -14,6 +14,7 @@ from app.jobs import progress
 from app.jobs.claim_outcomes import JobClaim
 from app.models import (
     Job,
+    LLMAttempt,
     LLMDispatchReceipt,
     LLMModel,
     PersonalBillingAccount,
@@ -25,7 +26,9 @@ from app.models.billing.ledger import PersonalLLMBudgetDay, PersonalLLMLedgerEnt
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import TaskRun
+from app.services.ai.attempt_journal import attempt_key
 from app.services.billing.personal_ledger import reserve_personal_dispatch
+from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.task_run_admission import task_run_service
 from scripts.p22_t99_paid_analysis import reconcile_analysis
 from tests.jobs.test_p22_t99_effect_settlement_db import DRILL, _pending_response, _plan, _rows
@@ -170,7 +173,7 @@ async def test_unknown_dispatch_settles_once_after_schedule_restoration(world):
         task, ref, admitted, job, attempt, event, reservation = await _pending_response(world)
         async with async_session_maker() as db, db.begin():
             (await db.get(PersonalBillingAccount, world.account)).is_active = False
-        with world.scope(), pytest.raises(PermissionError, match="payer_unavailable"):
+        with world.scope(), pytest.raises(ExecutionPlanError, match="^payer_unavailable$"):
             await reconcile_analysis(attempt, event_id=event["event_id"])
 
     async with async_session_maker() as db, db.begin():
@@ -196,4 +199,22 @@ async def test_unknown_dispatch_settles_once_after_schedule_restoration(world):
         assert entry.event_id == event["event_id"] == state.latest_event_id
         assert entry.settled_delta_usd == day.settled_usd == Decimal("0.0009")
         assert state.status == "settled" and state.reserved_usd == day.reserved_usd == 0
+        recorded = (await db.scalars(select(LLMAttempt).filter_by(tenant_id=world.tenant))).one()
+        assert recorded.attempt_key == attempt_key(
+            tenant_id=world.tenant,
+            purpose="analysis",
+            stage="text_analysis",
+            source_id=world.source,
+            analysis_date=recorded.analysis_date,
+            job_id=job.id,
+            agent_task_id=None,
+            model_id=receipt.model_id,
+            prompt_tokens=None,
+            completion_tokens=None,
+            dispatch_id=attempt.dispatch_id,
+        )
+        assert recorded.job_id == job.id and recorded.agent_task_id is None and recorded.source_id == world.source
+        assert recorded.llm_model_row_id == receipt.llm_model_row_id and recorded.model_id == receipt.model_id
+        assert recorded.cost_usd is None and recorded.cost_certainty == "undefined"
+        assert recorded.outcome == "failed_transport"
     assert world.calls == ["post"] and await JobManager.claim_job(job.id) is None

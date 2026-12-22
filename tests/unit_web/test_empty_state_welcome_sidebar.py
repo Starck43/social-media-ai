@@ -329,7 +329,7 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
                 readonly = env.get_template(tpl_name).render(
                     **(ctx | {"can_connect_messages": False, "active_tab": tab})
                 )
-                assert "Только просмотр" in readonly
+                assert "data-services-panel" not in readonly
                 assert "Посмотреть каналы" in readonly
                 assert 'data-dialog-open="source-connect-dialog"' not in readonly
                 assert "Подключить сообщения" not in readonly
@@ -360,9 +360,9 @@ def test_missing_state_is_not_a_connect_action():
     )
     for surface in markup.select("[data-services-panel], [data-empty-services-dialog]"):
         assert surface.select_one('[data-source-connect="vk"] [data-service-state="add"]')
-        for state in ("unknown", "unavailable"):
-            indicator = surface.select_one(f'[data-service-state="{state}"]')
-            assert indicator and not indicator.find_parent("button")
+        indicator = surface.select_one('[data-service-state="unknown"]')
+        assert indicator and not indicator.find_parent("button")
+        assert not surface.select_one('[data-service-state="unavailable"]')
 
 
 def test_populated_contacts_and_analytics_omit_empty_services_sidebar():
@@ -499,9 +499,7 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
         dialog = page.locator("#source-connect-dialog")
         playwright_sync.expect(dialog).to_be_visible()
         playwright_sync.expect(dialog.locator(".source-connect-success")).to_be_visible()
-        playwright_sync.expect(
-            panel.locator('[data-source-connect="vk"] [data-service-state="connected"]')
-        ).to_be_visible()
+        playwright_sync.expect(panel.locator('[data-source-connect="vk"]')).to_have_count(0)
         page.keyboard.press("Escape")
 
         # Mobile viewport: right aside hides, mobile trigger opens drawer cleanly

@@ -17,7 +17,7 @@ HOME = "https://app.invalid/web/sources"
 PANEL = "[data-sources-connect-panel]"
 
 
-def catalog(sources, *, readonly=False, email_state="connected"):
+def catalog(sources, *, readonly=False, email_state="connected", vk_state="renew"):
     statuses = {
         item.id: _connection(platform=spec.platform)
         for item in sources
@@ -30,7 +30,7 @@ def catalog(sources, *, readonly=False, email_state="connected"):
             source_connections=statuses,
             connectors=source_service_specs(),
             connector_states={
-                "vk": "renew", "email": email_state, "telegram": "unavailable", "yandex_disk": "add"
+                "vk": vk_state, "email": email_state, "telegram": "unavailable", "yandex_disk": "add"
             },
             resources=[dict(title="Письма", platform="email", kind="Почта", path="INBOX")] if not readonly else [],
             perms=Perms(not readonly),
@@ -48,14 +48,14 @@ def page():
         browser.close()
 
 
-def serve(page, sources, *, readonly=False):
+def serve(page, sources, *, readonly=False, vk_state="renew"):
     requests = []
 
     def respond(route):
         path = urlsplit(route.request.url).path
         if path == "/web/sources":
             requests.append("catalog")
-            return route.fulfill(content_type="text/html", body=catalog(sources, readonly=readonly))
+            return route.fulfill(content_type="text/html", body=catalog(sources, readonly=readonly, vk_state=vk_state))
         if path == "/web/sources/7/dialog":
             return route.fulfill(content_type="text/html", body=detail(sources[0]))
         if path == "/web/settings":
@@ -93,12 +93,12 @@ def test_connector_list_does_not_depend_on_source_presence_or_status(page, width
         page.locator(".source-connect-trigger").press("Enter")
         panel = page.locator("#context-panel")
     visible = panel.locator("[data-source-connect]:visible")
-    expect(visible).to_have_count(3)
+    expect(visible).to_have_count(2)
     expect(panel.locator('[data-source-connect="vk"] [data-service-state="renew"]')).to_be_visible()
-    expect(panel.get_by_text("Telegram", exact=True)).to_be_visible()
+    expect(panel.get_by_text("Telegram", exact=True)).to_have_count(0)
     expect(panel.locator('[data-source-connect="telegram"]')).to_have_count(0)
     expect(panel.locator("[data-source-sandbox]")).to_be_visible()
-    expect(panel.locator('[data-source-connect="email"] [data-service-state="connected"]')).to_be_visible()
+    expect(panel.locator('[data-source-connect="email"]')).to_have_count(0)
     expect(panel.locator('[data-source-connect="yandex_disk"] [data-service-state="add"]')).to_be_visible()
     expect(panel.locator('[data-service-state="unknown"]')).to_have_count(1)
     expect(panel.locator('[data-source-connect="mailru_cloud"], [data-source-connect="bitrix24"]')).to_have_count(0)
@@ -111,7 +111,7 @@ def test_empty_or_disabled_never_promotes_unrelated_accounts(page, empty):
     page.goto(HOME)
     panel = page.locator(PANEL)
     expect(panel.locator("[data-source-connect]:visible")).to_have_count(0)
-    expect(panel.get_by_text("ВКонтакте", exact=True)).to_be_visible()
+    expect(panel.get_by_text("ВКонтакте", exact=True)).to_have_count(0)
     expect(panel.locator('[data-service-state="add"], [data-service-state="renew"]')).to_have_count(0)
     expect(panel.locator("[data-source-sandbox]")).to_have_count(0)
     expect(panel.locator("[data-source-connect], [data-other-services]")).to_have_count(0)
@@ -120,7 +120,7 @@ def test_empty_or_disabled_never_promotes_unrelated_accounts(page, empty):
 def test_setup_and_callback_do_not_require_active_source(page):
     requests = serve(page, [])
     page.goto(HOME + "#connect")
-    expect(page.locator(PANEL + " [data-source-connect]")).to_have_count(3)
+    expect(page.locator(PANEL + " [data-source-connect]")).to_have_count(2)
     page.goto(HOME + "?return=1#connect-vk")
     expect(page.locator("#source-connect-dialog .source-connect-success")).to_be_visible()
     assert requests == ["catalog", "catalog", "vk"]
@@ -137,7 +137,7 @@ def test_last_source_switch_uses_saved_state_and_keeps_filters(page):
     dialog.locator('input[type="checkbox"][name="is_active"]').evaluate("el => el.checked = false")
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    expect(page.locator(PANEL + " [data-source-connect]:visible")).to_have_count(3)
+    expect(page.locator(PANEL + " [data-source-connect]:visible")).to_have_count(2)
     assert requests == ["catalog"]
     page.locator(".sources-table-name:visible").click()
     expect(dialog).to_be_visible()
@@ -145,7 +145,7 @@ def test_last_source_switch_uses_saved_state_and_keeps_filters(page):
     sources[0].is_active = False
     dialog.locator("#source-detail-body").evaluate("(el, saved) => el.outerHTML = saved", detail(sources[0]))
     page.keyboard.press("Escape")
-    expect(page.locator(PANEL + " [data-source-connect]:visible")).to_have_count(3)
+    expect(page.locator(PANEL + " [data-source-connect]:visible")).to_have_count(2)
     expect(page.locator(PANEL + ' [data-source-connect="vk"]')).to_be_visible()
     expect(page.locator("[data-source-search]")).to_have_value("Стена")
     assert requests == ["catalog", "catalog"]

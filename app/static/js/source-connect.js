@@ -16,7 +16,7 @@
         const empty = panel ? !panel.querySelector('.source-connector') : !mobile;
         if (panel) panel.hidden = empty;
         if (empty && mobile?.open) mobile.close();
-        for (const toggle of document.querySelectorAll('[data-services-panel-toggle], [data-dialog-open="empty-services-dialog"]')) {
+        for (const toggle of document.querySelectorAll('[data-services-panel-toggle], [data-empty-services-open], [data-dialog-open="empty-services-dialog"]')) {
             toggle.hidden = empty;
         }
         if (empty) document.querySelector('[data-empty-services-layout]')?.setAttribute('data-panel-collapsed', 'true');
@@ -208,10 +208,15 @@
         // Restore on Sources once, even when the now-connected launcher was filtered out.
         // The hash is a UI hint only: load() still reads the authenticated connector card.
         if (!['/web/sources', '/sources'].includes(location.pathname) ||
-            location.hash !== '#connect-vk' || dialog.open) return;
+            !location.hash.startsWith('#connect-') || dialog.open) return;
+        const target = location.hash.slice('#connect-'.length);
+        const launcher = [...document.querySelectorAll('[data-sources-connect-panel] [data-source-connect]')]
+            .find(button => button.dataset.sourceConnect === target);
+        if (target !== 'vk' && !launcher) return;
         history.replaceState(history.state, '', location.pathname + location.search);
-        restoredPlatform = 'vk';
-        dialog.shellLauncher = document.querySelector('.source-connect-trigger') || document.getElementById('page-content');
+        restoredPlatform = target;
+        dialog.shellLauncher = launcher?.getClientRects().length ? launcher :
+            document.querySelector('.source-connect-trigger') || document.getElementById('page-content');
         dialog.showModal();
         dialog.dispatchEvent(new CustomEvent('app:shell-dialog-open', {detail: {dialog}, bubbles: true, composed: true}));
         restoredPlatform = undefined;

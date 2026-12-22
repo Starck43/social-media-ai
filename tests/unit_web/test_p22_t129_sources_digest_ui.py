@@ -59,7 +59,7 @@ def test_source_services_are_catalogued_and_never_promote_unknown_or_denied_acce
         "vk", "email", "yandex_disk"
     }
     assert sidebar.select_one('[data-service-state="unknown"]').parent.get_text(strip=True) == "Облако Mail.ru"
-    assert sidebar.select_one('[data-service-state="unavailable"]').parent.get_text(strip=True) == "Telegram"
+    assert sidebar.select_one('[data-service-state="unavailable"]') is None
     readonly = BeautifulSoup(catalog([], readonly=True), "html.parser").select_one(PANEL)
     assert readonly.select_one("[data-source-connect]") is None
 
@@ -165,9 +165,9 @@ def test_destinations_and_mail_confirmation(width, theme):
         expect(dialog.locator(".source-connect-success")).to_have_count(0)
         dialog.get_by_role("button", name="Проверить вход по IMAP").click()
         expect(dialog.locator(".source-connect-success")).to_contain_text("Сервис подключён")
-        expect(launcher.locator('[data-service-state="connected"]')).to_have_count(1)
+        expect(launcher).to_have_count(0)
         expect(page).to_have_url(HOME)
         page.keyboard.press("Escape")
-        expect(launcher).to_be_focused()
+        expect(page.locator("#page-content")).to_be_focused()
         assert steps == [CONNECTION, f"{CONNECTION}/19/check", f"{CONNECTION}/19/check"]
         browser.close()

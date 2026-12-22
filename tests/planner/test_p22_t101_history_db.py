@@ -153,7 +153,7 @@ async def _archive_simple(db, row, mirror):
 
 
 @asynccontextmanager
-async def _park_history(old, mirror, *, seal=False, archive=True):
+async def _park_history(old, mirror, *, seal=False, archive=True, extra=None):
     # A live job FK precludes the maintenance-only seal. Park FK targets
     # by OID, preserving the ordinary guard refusal for all writers.
     async with async_session_maker() as db, db.begin():
@@ -165,12 +165,16 @@ async def _park_history(old, mirror, *, seal=False, archive=True):
                 "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, t12_drill.jobs IN ACCESS EXCLUSIVE MODE"
             )
         )
-        row = (await db.scalars(select(AgentTask))).one()
-        assert row.id == old.id and row.tenant_id == old.tenant_id
+        rows = (await db.scalars(select(AgentTask).order_by(AgentTask.id))).all()
+        mirrors = {old.id: mirror, **(extra or {})}
+        assert [row.id for row in rows] == sorted(mirrors)
+        assert all(row.tenant_id == old.tenant_id for row in rows)
+        receipts = []
         if archive:
-            alias, original = await _archive_simple(db, row, mirror)
+            for row in rows:
+                receipts.append(await _archive_simple(db, row, mirrors[row.id]))
         else:
-            assert seal and not row.is_active and row.next_run_at is None
+            assert seal and not extra and not rows[0].is_active and rows[0].next_run_at is None
             assert not await db.scalar(select(Job.id))
         if seal:
             await db.execute(
@@ -196,7 +200,7 @@ async def _park_history(old, mirror, *, seal=False, archive=True):
             await db.execute(text("ALTER TABLE t101_hold.agent_tasks SET SCHEMA t12_drill"))
             await db.execute(text("ALTER TABLE t101_hold.agent_task_sources SET SCHEMA t12_drill"))
             await db.execute(text("DROP SCHEMA t101_hold"))
-            if archive:
+            for alias, original in receipts:
                 await db.execute(update(LegacyTaskId).where(LegacyTaskId.id == alias.id).values(details=original))
             if seal:
                 await db.execute(text("ALTER TABLE t12_drill.jobs DROP CONSTRAINT t101_jobs_without_schedules"))
@@ -506,6 +510,39 @@ async def test_frozen_selected_plan_without_old_tables(history, workspace, vk_so
         assert await read() == before
     assert await read() == before
     assert await inventory(old.tenant_id) == report
+
+
+async def test_frozen_selected_plan_filters_before_offset_across_batches(history, workspace, vk_sources):
+    old, mirror, jobs = history
+    local, _ = vk_sources
+    extra = {}
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
+        for index in range(1, 51):
+            row = AgentTask(
+                id=old.id + index,
+                tenant_id=old.tenant_id,
+                name=f"Selected {index}",
+                cron_expr="@once",
+                job_type="collect",
+                is_active=False,
+                payload=_selected_plan(local),
+            )
+            db.add(row)
+            await db.flush()
+            await db.execute(agent_task_sources.insert().values(agent_task_id=row.id, source_id=local))
+            extra[row.id] = await compatibility_writer.agent(db, row, owner_user_id=workspace.user.id)
+    before = await api.list_tasks(51, 0)
+    assert len(before) == 51 and before[-1].id == old.id + 50
+    async with _park_history(old, mirror, seal=True, extra=extra):
+        assert await api.list_tasks(51, 0) == before
+        async with async_session_maker() as db, db.begin():
+            first = await db.scalar(select(LegacyTaskId).filter_by(task_id=extra[old.id + 1].id))
+            first.details = {**first.details, "retained_plan": "invalid"}
+        assert await api.list_tasks(1, 49) == [before[-1]]
+        assert await api.list_tasks(1, 50) == []
+        assert [item["id"] for item in await tasks.task_list()] == [item.id for item in before if item.id != old.id + 1]
+    assert await api.list_tasks(51, 0) == before
 
 
 async def test_legacy_definition_rechecks_plan_and_role_before_projecting(history, workspace):

@@ -393,7 +393,7 @@ async def schedule_history(*, limit=None, offset=0):
         ).options(
             load_only(Task.recurrence_source, Task.owner_user_id, Task.assignee_id, Task.visibility, Task.version)
         )
-        # At most 50 plans of 500 selected IDs per source query.
+        # 50 plans × 500 selected IDs = at most 25,000 ID parameters per source query.
         rows = await db.stream(query.execution_options(yield_per=50))
         page = []
         try:

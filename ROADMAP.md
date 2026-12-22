@@ -47,7 +47,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
-- [P22-T139](docs/tasks/p22-t139.md) Task editor scenario block and instructions icon — **IN_PROGRESS** · OpenCode · [dialogue](opencode://session/ses_d610b7da4ffexlkIufNNiKTXUn) · `P2` · `C2`
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`
 - [P22-T94-F7](docs/tasks/p22-t94-f7.md) Cases comparison workspace and version-bound approvals — **TODO** · unassigned · `Sentinel_6999dc58f5848191b0f31a4577335ad5` · `P2` · `C4`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
@@ -63,6 +62,10 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ## Questions
 
+
+### Priority P2
+
+- [Q-33](docs/tasks/q-33.md) Account menu workspaces unrolled up to three, remembered workspace after re-login, connect-only service panels, in-place connector results — **IN_PROGRESS** · AutoClaw · `autoclaw session 2026-12-22 q33` · `P2` · `C3`
 
 ### Priority P3
 

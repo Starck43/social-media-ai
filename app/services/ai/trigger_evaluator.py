@@ -9,13 +9,23 @@ This service handles:
 
 import logging
 import re
-from datetime import datetime, timezone, timedelta
-from typing import Optional
+from datetime import datetime, timedelta, timezone
+from typing import Protocol
 
-from app.models import AgentTask, AIAnalytics
+from app.models import AIAnalytics
 from app.types import BotTriggerType
 
 logger = logging.getLogger(__name__)
+
+
+class TriggerSettings(Protocol):
+    """Read the same two fields from a stored task or an admitted snapshot."""
+
+    @property
+    def trigger_type(self) -> BotTriggerType | None: ...
+
+    @property
+    def trigger_config(self) -> dict | None: ...
 
 
 class TriggerEvaluator:
@@ -31,7 +41,7 @@ class TriggerEvaluator:
     async def should_analyze(
         self,
         content: list[dict],
-        task: Optional[AgentTask],
+        task: TriggerSettings | None,
     ) -> list[dict]:
         """
         Pre-filter content based on triggers BEFORE LLM analysis.
@@ -78,7 +88,7 @@ class TriggerEvaluator:
     async def should_act(
         self,
         analysis_result: dict,
-        task: Optional[AgentTask],
+        task: TriggerSettings | None,
     ) -> bool:
         """
         Post-filter: check if action should be performed AFTER LLM analysis.

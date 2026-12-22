@@ -41,7 +41,6 @@ def _consumers(tenant_id):
             TaskTrigger.next_due_at,
             literal("scheduled"),
             literal(None),
-            literal(None),
         )
         .select_from(TaskTrigger)
         .join(
@@ -60,9 +59,9 @@ def _consumers(tenant_id):
             Task.status.not_in(("done", "cancelled")),
         )
     )
-    runs = select(
-        TaskRun.admitted_inputs_encrypted, TaskRun.effective_at, TaskRun.status, TaskRun.job_id, TaskRun.result
-    ).where(TaskRun.tenant_id == tenant_id, TaskRun.status.in_(("pending", "running", "unknown")))
+    runs = select(TaskRun.admitted_inputs_encrypted, TaskRun.effective_at, TaskRun.status, TaskRun.id).where(
+        TaskRun.tenant_id == tenant_id, TaskRun.status.in_(("pending", "running", "unknown"))
+    )
     return schedules.union_all(runs)
 
 
@@ -84,24 +83,30 @@ def _in_window(row, reader, bounds):
     return row.published_at is not None and bounds[0] <= row.published_at.astimezone(timezone.utc).date() <= bounds[1]
 
 
-async def _eligible(session, rows, plan, reader, effective_at):
-    _, window, _, scope = social_read_settings(plan, reader, effective_at)
+async def _thread_rows(session, rows):
+    # A matching comment may keep a parent outside the submitted batch.
+    # Never lose a candidate with no external ID to a SQL NULL comparison.
+    keys = {row.parent_external_id or row.external_id for row in rows} - {None}
+    group = {row.id: row for row in rows}
+    if keys:
+        peers = await session.scalars(
+            select(CollectedItem).where(
+                CollectedItem.tenant_id == rows[0].tenant_id,
+                CollectedItem.source_id == rows[0].source_id,
+                CollectedItem.external_id.in_(keys) | CollectedItem.parent_external_id.in_(keys),
+            )
+        )
+        group.update((row.id, row) for row in peers)
+    return group.values()
+
+
+def _eligible(rows, group, reader, window, scope, effective_at):
     bounds = date_window(window, effective_at) if window is not None else None
     candidates = [row for row in rows if _in_window(row, reader, bounds)]
     if scope is None or not candidates:
         return {row.content_hash for row in candidates}
-    # A matching comment may keep a parent outside the submitted batch.
-    # Include siblings for selection only. Never add them to the delete set.
-    keys = {row.parent_external_id or row.external_id for row in candidates}
-    peers = await session.scalars(
-        select(CollectedItem).where(
-            CollectedItem.tenant_id == rows[0].tenant_id,
-            CollectedItem.source_id == rows[0].source_id,
-            CollectedItem.external_id.in_(keys) | CollectedItem.parent_external_id.in_(keys),
-        )
-    )
-    group = [row for row in peers if _in_window(row, reader, bounds)]
-    selected = {row.id for row in select_read_rows(group, scope)}
+    visible = [row for row in group if _in_window(row, reader, bounds)]
+    selected = {row.id for row in select_read_rows(visible, scope)}
     return {row.content_hash for row in candidates if row.id in selected}
 
 
@@ -109,9 +114,16 @@ async def canonical_consumers(session, rows, current_fingerprint):
     """Return pinned inputs and the exact analysis contexts still needing coverage."""
     tenant_id, source_id = rows[0].tenant_id, rows[0].source_id
     claim = current_claim()
+    own_run = None
+    if claim is not None and claim.job_type == "task.execute":
+        from app.services.task_run_worker import _locked_run
+
+        # The same job ID can be reclaimed while a model response is in flight.
+        own_run = await _locked_run(session, claim)
+    group = None
     pending = set()
     contexts = {}
-    for encrypted, effective_at, status, job_id, result in await session.execute(_consumers(tenant_id)):
+    for encrypted, effective_at, status, run_id in await session.execute(_consumers(tenant_id)):
         snapshot = json.loads(decrypt_pii(encrypted))
         plan = parse_execution_plan(json.dumps(snapshot["plan"]))
         if plan.dry_run:
@@ -124,15 +136,19 @@ async def canonical_consumers(session, rows, current_fingerprint):
             for name in step.inputs["posts"]:
                 reader = readers[name]
                 if _reads_source(plan, reader, snapshot, source_id):
-                    eligible.update(await _eligible(session, rows, plan, reader, effective_at))
+                    _, window, _, scope = social_read_settings(plan, reader, effective_at)
+                    if scope is not None and group is None:
+                        group = await _thread_rows(session, rows)
+                    eligible.update(_eligible(rows, group, reader, window, scope, effective_at))
             if not eligible:
                 continue
             if status in ("running", "unknown"):
                 # Another worker can have checkpointed these IDs before a
                 # receipt appeared. It still has to load the raw rows.
-                own_step = claim is not None and claim.tenant_id == tenant_id and claim.job_id == job_id
-                state = (result or {}).get("steps", {}).get(step.name, {}).get("status")
-                if not own_step or state not in ("started", "done"):
+                state = None
+                if own_run is not None and own_run.id == run_id and own_run.tenant_id == tenant_id:
+                    state = (own_run.result or {}).get("steps", {}).get(step.name, {}).get("status")
+                if state not in ("started", "done"):
                     pending.update(eligible)
                     continue
                 if state == "done":

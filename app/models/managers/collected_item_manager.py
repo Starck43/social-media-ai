@@ -806,7 +806,11 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
         ).prefetch_related("sources", "agent_scenario")
         jobs = await Job.objects.filter(
             tenant_id=tenant_id, status__in=["pending", "running"], job_type__in=["analyze", "collect"]
-        ).limit(200)
+        ).limit(201)
+        if len(jobs) > 200:
+            # A truncated queue is not proof of complete consumption.
+            pending.update(hashes)
+            return
         queued_task_ids = {job.agent_task_id for job in jobs if job.agent_task_id}
         queued_payloads = {job.agent_task_id: job.payload for job in jobs if job.agent_task_id}
         queued = (

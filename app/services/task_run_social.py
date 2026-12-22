@@ -227,7 +227,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 raise TaskRunStopped("task_step_unavailable")
             result = await preview_keywords(preview, texts)
             return StepOutput([], result["matched"], effect_preview=result)
-        rows = list(await session.scalars(query))
+        # Hold selected IDs through the worker checkpoint. A racing retirement
+        # either finishes first or observes this run after the checkpoint.
+        rows = list(await session.scalars(query.with_for_update(read=True)))
         rows = select_read_rows(rows, selection_scope)
         output.extend([[source.id, row.id] for row in rows])
     return StepOutput(

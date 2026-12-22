@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.jobs.dispatcher import _execute_claimed
+from app.jobs.dispatcher import _claimed_outcome, execute_job
 from app.models import AgentTask, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
@@ -25,6 +25,7 @@ from app.services.planner.legacy_migration import (
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
+from app.services.task_run_worker import handle_task_run
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_collect_handoff import reverse, switch
 from tests.shared.collect_handoff import drill as drill
@@ -146,13 +147,14 @@ async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sour
         await reverse(schedule_id, expected_task_id=armed.task_id)
     claimed = await JobManager.claim_job(job.id, now=armed.next_due_at)
     assert claimed is not None
-    outcome = await _execute_claimed(claimed)
+    worker_receipt = await execute_job(claimed, handle_task_run)
+    outcome = _claimed_outcome(worker_receipt)
     assert outcome["status"] == "done"
     collect.assert_awaited_once()
     assert collect.await_args.args[0].id == vk_sources[0]
 
     with workspace.scope():
-        cursor = await reverse(schedule_id, expected_task_id=armed.task_id)
+        cursor = await reverse(schedule_id, expected_task_id=armed.task_id, worker_receipt=worker_receipt)
         assert cursor > armed.next_due_at
         assert (await task_run_service.get_receipt(run.id)).status == "done"
         with pytest.raises(ExecutionPlanError, match="plan_revision_unavailable"):

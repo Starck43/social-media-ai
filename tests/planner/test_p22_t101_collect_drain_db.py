@@ -1,6 +1,9 @@
 """A committed Job and TaskRun may still have a worker in post-commit projection."""
 
 import asyncio
+from dataclasses import replace
+from datetime import timedelta
+from multiprocessing import get_context
 from unittest.mock import AsyncMock
 
 import pytest
@@ -10,7 +13,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import OutcomeAck
 from app.jobs.dispatcher import execute_job
-from app.models import AgentTask, Job, Notification, NotificationReceipt
+from app.models import AgentTask, Job, Notification, NotificationReceipt, TenantUser
 from app.models.billing.billing import TaskBillingPayer
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun, TaskTrigger
@@ -22,6 +25,7 @@ from app.services.task_run_worker import handle_task_run
 from app.tasks.cron import next_run_at
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_collect_handoff import reverse
+from scripts.rehearse_task_fence import _check_target
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
 
@@ -45,10 +49,13 @@ async def _admit(workspace, source):
         left, right, legacy = await asyncio.gather(
             task_trigger_service.tick(tenant, due),
             task_trigger_service.tick(tenant, due),
-            tick_tenant(tenant, due, "Europe/Kirov"),
+            # The old poller already observed this instant before the switch.
+            AgentTask.objects._admit_task_run(
+                schedule, now=due, scheduled=True, expected_next_run_at=due, timezone_name="Europe/Kirov"
+            ),
         )
-    assert left["enqueued"] + right["enqueued"] == 1 and legacy["enqueued"] == 0
-    assert left["failed"] == right["failed"] == legacy["failed"] == 0
+    assert left["enqueued"] + right["enqueued"] == 1 and legacy is None
+    assert left["failed"] == right["failed"] == 0
     async with async_session_maker() as db:
         run = (await db.scalars(select(TaskRun).filter_by(tenant_id=tenant))).one()
         job = (await db.scalars(select(Job).filter_by(tenant_id=tenant))).one()
@@ -61,6 +68,22 @@ async def _admit(workspace, source):
         assert job.initiated_by_user_id == run.principal_id == trigger.principal_id == workspace.user.id
         assert run.payer_user_id is None  # Collection has no model charge.
     return schedule, armed, run, following
+
+
+def _restart_scheduler(tenant, due, run_id):
+    """A fresh interpreter must find the pending run and consume nothing twice."""
+
+    async def poll():
+        async with async_session_maker() as db:
+            await _check_target(db)
+            run = await db.get(TaskRun, run_id)
+            assert run.tenant_id == tenant and run.status == "pending" and run.occurrence_at == due
+        with tenant_scope(tenant):
+            empty = {"due": 0, "enqueued": 0, "failed": 0}
+            assert await task_trigger_service.tick(tenant, due) == empty
+            assert await tick_tenant(tenant, due, "Europe/Kirov") == empty
+
+    asyncio.run(poll())
 
 
 async def _wait_for_projection(blocker, worker):
@@ -77,6 +100,16 @@ async def _wait_for_projection(blocker, worker):
 async def test_done_before_worker_return_cannot_restore_writer(drill, workspace, vk_sources, collect):
     schedule, armed, run, following = await _admit(workspace, vk_sources[0])
     tenant = run.tenant_id
+    poller = get_context("spawn").Process(target=_restart_scheduler, args=(tenant, armed.next_due_at, run.id))
+    poller.start()
+    try:
+        await asyncio.to_thread(poller.join, 30)
+        assert poller.exitcode == 0
+    finally:
+        if poller.is_alive():
+            poller.terminate()
+            poller.join()
+        poller.close()
     payer = await resolve_scheduled_task_payer(task_id=schedule, tenant_id=tenant)
     assert payer.user_id == workspace.user.id
     claims = await asyncio.gather(*(JobManager.claim_job(run.job_id, now=armed.next_due_at) for _ in range(2)))
@@ -107,6 +140,15 @@ async def test_done_before_worker_return_cannot_restore_writer(drill, workspace,
     collect.assert_awaited_once()
     assert collect.await_args.args[0].id == vk_sources[0] and collect.await_args.kwargs["run_id"] == run.job_id
     with workspace.scope():
+        for wrong in (
+            replace(outcome, notification_projection_failed=True),
+            replace(outcome, acknowledgement=OutcomeAck.CLAIM_LOST),
+            replace(outcome, claim=replace(outcome.claim, task_run_id=run.id + 1)),
+            replace(outcome, claim=replace(outcome.claim, attempts=claimed.attempts + 1)),
+            replace(outcome, claim=replace(outcome.claim, started_at=claimed.started_at + timedelta(seconds=1))),
+        ):
+            with pytest.raises(LegacyMappingConflict, match="worker_receipt_required"):
+                await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=wrong)
         assert await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=outcome) == following
     restored = await resolve_scheduled_task_payer(task_id=schedule, tenant_id=tenant)
     assert (restored.id, restored.user_id) == (payer.id, payer.user_id)
@@ -124,3 +166,55 @@ async def test_done_before_worker_return_cannot_restore_writer(drill, workspace,
                 .where(Notification.tenant_id == tenant, Notification.dedup_key == f"task-run:{run.id}:outcome")
             )
         ).all() == [run.principal_id]
+    with tenant_scope(tenant):
+        assert (await tick_tenant(tenant, armed.next_due_at, "Europe/Kirov"))["enqueued"] == 0
+        assert (await task_trigger_service.tick(tenant, following))["enqueued"] == 0
+    collect.assert_awaited_once()
+
+
+async def test_revoked_membership_never_replays_the_consumed_occurrence(drill, workspace, vk_sources, collect):
+    schedule, armed, run, following = await _admit(workspace, vk_sources[0])
+    job = await JobManager.claim_job(run.job_id, now=armed.next_due_at)
+    async with async_session_maker() as db, db.begin():
+        member = await db.scalar(select(TenantUser).filter_by(tenant_id=run.tenant_id, user_id=run.principal_id))
+        member.is_active = False
+    outcome = await execute_job(job, handle_task_run)
+    assert outcome.acknowledgement == OutcomeAck.FAILED
+    collect.assert_not_called()
+    async with async_session_maker() as db, db.begin():
+        failed = await db.get(TaskRun, run.id)
+        assert failed.status == "failed" and failed.result["code"] == "task_authorization_lost"
+        (await db.get(TenantUser, member.id)).is_active = True
+    with workspace.scope(), pytest.raises(LegacyMappingConflict, match="unsettled_occurrence"):
+        await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=outcome)
+    with tenant_scope(run.tenant_id):
+        assert (await task_trigger_service.tick(run.tenant_id, run.occurrence_at))["enqueued"] == 0
+    async with async_session_maker() as db:
+        assert not (await db.get(AgentTask, schedule)).is_active
+        assert (await db.get(TaskTrigger, armed.trigger_id)).next_due_at == following
+        assert (await db.scalars(select(Job.id).filter_by(tenant_id=run.tenant_id))).all() == [run.job_id]
+
+
+@pytest.mark.parametrize("drift", ["payer", "checkpoint", "fingerprint", "finished"])
+async def test_joined_worker_cannot_override_receipt_drift(drill, workspace, vk_sources, collect, drift):
+    schedule, armed, run, following = await _admit(workspace, vk_sources[0])
+    claimed = await JobManager.claim_job(run.job_id, now=armed.next_due_at)
+    outcome = await execute_job(claimed, handle_task_run)
+    assert outcome.acknowledgement == OutcomeAck.DONE
+    collect.assert_awaited_once()
+    async with async_session_maker() as db, db.begin():
+        stored = await db.get(TaskRun, run.id)
+        if drift == "finished":
+            (await db.get(Job, run.job_id)).finished_at = None
+        elif drift == "payer":
+            stored.payer_user_id = workspace.other_user.id
+        elif drift == "checkpoint":
+            stored.checkpoint_encrypted = stored.admitted_inputs_encrypted
+        else:
+            stored.fingerprint = "0" * 64
+    reason = "worker_receipt_required" if drift == "finished" else "unsettled_occurrence"
+    with workspace.scope(), pytest.raises(LegacyMappingConflict, match=reason):
+        await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=outcome)
+    async with async_session_maker() as db:
+        assert not (await db.get(AgentTask, schedule)).is_active
+        assert (await db.get(TaskTrigger, armed.trigger_id)).next_due_at == following

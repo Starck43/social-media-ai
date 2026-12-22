@@ -8,6 +8,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
+from app.jobs.claim_outcomes import JobClaim, JobOutcomeReceipt, OutcomeAck
 from app.models import AgentTask, CollectedItem, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
@@ -26,7 +27,7 @@ from app.services.planner.legacy_migration import (
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits, execution_plan_service
 from app.services.task_plans import TaskPlanError, apply_parsed_task_plan, read_saved_task_plan
-from app.services.task_run_admission import CANONICAL_JOB_TYPE
+from app.services.task_run_admission import CANONICAL_JOB_TYPE, _digest
 from app.services.task_run_triggers import task_trigger_service
 from app.tasks.cron import next_run_at
 from app.types import ActionType
@@ -319,8 +320,38 @@ async def _lock_receipt_history(db, tenant_id, result):
     _require(dict(rows.all()) == expected, "receipt_history_drift")
 
 
-async def reverse(schedule_id, *, expected_task_id):
-    """Allow zero or one settled occurrence. Preserve its receipt and advanced cursor."""
+def _joined_worker(receipt, job, run):
+    """Match the trusted fixture's awaited execute_job return to its single claim.
+
+    A terminal row can be visible during post-commit projection. Never build
+    the receipt from that row. This drill cannot attest other workers or retries.
+    """
+    return (
+        isinstance(receipt, JobOutcomeReceipt)
+        and receipt.acknowledgement is OutcomeAck.DONE
+        and receipt.task_projection_failed is False
+        and receipt.notification_projection_failed is False
+        and receipt.error is None
+        and receipt.result == job.result
+        and job.attempts == 1
+        and job.started_at is not None
+        and job.finished_at is not None
+        and receipt.claim
+        == JobClaim(
+            job_id=job.id,
+            tenant_id=run.tenant_id,
+            job_type=CANONICAL_JOB_TYPE,
+            agent_task_id=None,
+            attempts=job.attempts,
+            started_at=job.started_at,
+            initiated_by_user_id=run.principal_id,
+            task_run_id=run.id,
+        )
+    )
+
+
+async def reverse(schedule_id, *, expected_task_id, worker_receipt: JobOutcomeReceipt | None = None):
+    """Allow no occurrence, or one after joining the sole private fixture worker."""
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET LOCAL lock_timeout = '2s'"))
         await db.execute(text("SET LOCAL statement_timeout = '5s'"))
@@ -364,6 +395,7 @@ async def reverse(schedule_id, *, expected_task_id):
             runs = (await db.scalars(run_query.order_by(TaskRun.id).limit(2).with_for_update(nowait=True))).all()
         _require(len(runs) <= 1 and len(jobs) <= 1, "reconcile_history")
         _require(len(jobs) == len(runs), "unsettled_occurrence")
+        _require(runs or worker_receipt is None, "unexpected_worker_receipt")
         if runs:
             run, job = runs[0], jobs[0]
             _require(
@@ -372,7 +404,11 @@ async def reverse(schedule_id, *, expected_task_id):
                 and run.trigger_id == trigger.id
                 and run.revision == trigger.revision
                 and run.principal_id == trigger.principal_id
-                and run.occurrence_at == run.effective_at == due
+                and run.payer_user_id == admission.payer_user_id
+                and run.checkpoint_encrypted is None
+                and run.occurrence_at == run.effective_at == job.run_at == due
+                and run.fingerprint
+                == _digest(task.id, trigger.revision, trigger.principal_id, due.astimezone(timezone.utc).isoformat())
                 and job.id == run.job_id
                 and job.tenant_id == row.tenant_id
                 and job.task_run_id == run.id
@@ -384,6 +420,7 @@ async def reverse(schedule_id, *, expected_task_id):
                 and job.result == {"status": "done", "coverage": "complete"},
                 "unsettled_occurrence",
             )
+            _require(_joined_worker(worker_receipt, job, run), "worker_receipt_required")
             with _receipt_lock():
                 await _lock_receipt_history(db, row.tenant_id, run.result)
             due = next_run_at(row.cron_expr, trigger.timezone_name, after=due)

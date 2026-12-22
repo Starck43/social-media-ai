@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
-from app.jobs.dispatcher import _execute_claimed
+from app.jobs.dispatcher import _claimed_outcome, execute_job
 from app.models import AgentTask, CollectedItem, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
@@ -30,6 +30,7 @@ from app.services.task_creation import prepare_task_plan_create
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_triggers import task_trigger_service
+from app.services.task_run_worker import handle_task_run
 from app.tasks.cron import next_run_at
 from app.types import SourceType
 from scripts.rehearse_collect_handoff import reverse, review, switch
@@ -223,17 +224,18 @@ async def test_reverse_pair_only_after_one_settled_receipt(drill, workspace, vk_
         await reverse(schedule, expected_task_id=armed.task_id)
     claimed = await JobManager.claim_job(job.id, now=armed.next_due_at)
     assert claimed is not None
-    assert (await _execute_claimed(claimed))["status"] == "done"
+    worker_receipt = await execute_job(claimed, handle_task_run)
+    assert _claimed_outcome(worker_receipt)["status"] == "done"
     assert sorted(call.args[0].id for call in collect.await_args_list) == sorted([x, y])
     with workspace.scope():
         if limited:
             receipt = await task_run_service.get_receipt(run.id)
             assert receipt.status == "done" and receipt.result["coverage"] == "partial"
             with pytest.raises(LegacyMappingConflict, match="unsettled_occurrence"):
-                await reverse(schedule, expected_task_id=armed.task_id)
+                await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=worker_receipt)
             assert not (await AgentTask.objects.get(id=schedule)).is_active
             return
-        cursor = await reverse(schedule, expected_task_id=armed.task_id)
+        cursor = await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=worker_receipt)
         row = await AgentTask.objects.get(id=schedule)
         assert row.is_active and row.next_run_at == cursor > armed.next_due_at
         assert (await task_run_service.get_receipt(run.id)).status == "done"
@@ -314,7 +316,8 @@ async def test_reverse_checks_persisted_items_including_deduplicated_rows(
     monkeypatch.setattr(ContentCollector, "collect_from_source", boundary)
     claim = await JobManager.claim_job(run.job_id, now=armed.next_due_at)
     assert claim is not None
-    assert (await _execute_claimed(claim))["status"] == "done"
+    worker_receipt = await execute_job(claim, handle_task_run)
+    assert _claimed_outcome(worker_receipt)["status"] == "done"
     assert sorted(call.args[0].id for call in boundary.await_args_list) == sorted((x, y))
     with workspace.scope():
         visible = await task_run_service.results(run.id)
@@ -335,14 +338,14 @@ async def test_reverse_checks_persisted_items_including_deduplicated_rows(
                     # this tenant, but belongs to X, not the Y recorded in the receipt.
                     older.source_id = x
             with pytest.raises(LegacyMappingConflict, match="^receipt_history_drift$"):
-                await reverse(schedule, expected_task_id=armed.task_id)
+                await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=worker_receipt)
         elif history == "busy":
             async with async_session_maker() as db, db.begin():
                 await db.scalar(select(CollectedItem.id).filter_by(tenant_id=tenant, id=existing).with_for_update())
                 with pytest.raises(LegacyMappingConflict, match="^receipt_history_busy$"):
-                    await reverse(schedule, expected_task_id=armed.task_id)
+                    await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=worker_receipt)
         else:
-            assert await reverse(schedule, expected_task_id=armed.task_id) == following
+            assert await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=worker_receipt) == following
 
         legacy = await AgentTask.objects.get(id=schedule)
         async with async_session_maker() as db:

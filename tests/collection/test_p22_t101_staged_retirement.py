@@ -90,6 +90,9 @@ async def _left(source):
 
 
 async def _cover(tenant, source, scenario, digest):
+    # Publication materializes the derived schema inside the pinned
+    # scenario as well as passing the compiled contract to the analyzer.
+    scenario.output_schema = compile_scenario_output(scenario).schema
     fingerprint = analysis_fingerprint(
         scenario, task_payload=TARGETS, output_schema=compile_scenario_output(scenario).schema
     )
@@ -196,3 +199,40 @@ async def test_scope_and_reversal_do_not_drop_legacy_protection(workspace, drill
         assert await _retire(tenant, source, staged) == 0
         assert await _left(source) == {staged}
         assert "task_staged_retirement_failed" not in caplog.text
+
+
+async def test_sibling_comment_matches_even_when_only_parent_is_retiring(workspace, drill, vk_sources, caplog):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        await _publish(tenant, source, scheduled=True, queries=["orchid"])
+        parent = await _stage(tenant, source, "Parent")
+        comment = await _stage(tenant, source, "Orchid reply")
+        async with async_session_maker() as db, db.begin():
+            row = await db.scalar(select(CollectedItem).filter_by(source_id=source, content_hash=comment))
+            row.content_type = "comment"
+            row.parent_external_id = "Parent"
+        async with without_schedules(seal=True, sources=True):
+            assert await _retire(tenant, source, parent) == 0
+            assert await _left(source) == {parent, comment}
+            assert "task_staged_retirement_failed" not in caplog.text
+
+
+async def test_unknown_then_unreadable_run_never_proves_safe_deletion(workspace, drill, vk_sources, caplog):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        task, ref, scenario = await _publish(tenant, source)
+        admitted = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="held")
+        digest = await _stage(tenant, source, "Unresolved")
+        await _cover(tenant, source, scenario, digest)
+        async with async_session_maker() as db, db.begin():
+            run = await db.get(TaskRun, admitted.run_id)
+            run.status = "unknown"
+        async with without_schedules(seal=True, sources=True):
+            assert await _retire(tenant, source, digest) == 0
+            assert "task_staged_retirement_failed" not in caplog.text
+            async with async_session_maker() as db, db.begin():
+                (await db.get(TaskRun, admitted.run_id)).admitted_inputs_encrypted = "unreadable"
+            assert await _retire(tenant, source, digest) == 0
+            assert "task_staged_retirement_failed" in caplog.text
+            assert "unreadable" not in caplog.text
+            assert await _left(source) == {digest}

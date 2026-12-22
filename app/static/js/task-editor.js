@@ -787,12 +787,13 @@ function bindDiscovery(form) {
                         data.code === "task_connection_owner_required" ||
                         data.code === "telegram_grant_required"
                     ) {
-                        const connect = document.createElement("a");
-                        connect.className = "task-editor-back-link";
-                        connect.href = platform === "telegram" ? "/web/settings/telegram-accounts/workspace" : "/connections/vk/authorize";
-                        connect.target = "_blank";
-                        connect.rel = "noopener";
-                        connect.textContent = platform === "telegram" ? "Настроить Telegram в пространстве ↗" : "Подключить VK ↗";
+                        const connect = document.createElement("button");
+                        connect.type = "button";
+                        connect.className = "ui-button ui-button-quiet";
+                        connect.dataset.dialogOpen = "source-connect-dialog";
+                        connect.dataset.sourceConnect = platform;
+                        connect.dataset.connectTitle = platform === "telegram" ? "Telegram" : "ВКонтакте";
+                        connect.textContent = platform === "telegram" ? "Настроить Telegram в пространстве" : "Подключить VK";
                         output.append(connect);
                     }
                     return;

@@ -29,7 +29,7 @@ def vk_state(status):
         return "saved" if status.manual_token else "connected"
     if status.state in {"reauth", "renewal_unverified", "renewable"}:
         return "renew" if status.can_connect else "unavailable"
-    return "add"
+    return "add" if status.can_connect and status.state != "unconfigured" else "unavailable"
 
 
 def workspace_state(platform, rows, can_write):

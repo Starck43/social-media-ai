@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% set has_reconnect_script = true %}
+{% set has_source_launcher = true %}
 {% from "web/_icons.html" import icon %}
 {% from "web/_pickers.html" import work_picker %}
 {% set editing_task = editing_task | default(none) %}
@@ -21,6 +21,8 @@
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/source-detail.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
+<script defer src="{{ static_v('js/source-connect.js') }}"></script>
 <script defer src="{{ static_v('js/source-metrics.js') }}"></script>
 <script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
 <script src="{{ static_v('js/task-schedule.js') }}"></script>

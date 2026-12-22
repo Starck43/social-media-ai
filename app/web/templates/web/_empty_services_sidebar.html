@@ -13,12 +13,19 @@
     'slack': {'platform': 'slack', 'title': 'Slack'},
 } %}
 
+{% macro displayed_state(spec, states, can_connect) -%}
+    {%- set state = (states or {}).get(spec.platform) or 'unknown' -%}
+    {{- 'unavailable' if not can_connect and state in ('add', 'renew', 'saved') else state -}}
+{%- endmacro %}
+
 {% macro service_buttons(services, states, can_connect, empty_section=False) -%}
 <div class="source-services"{% if empty_section %} data-empty-services-list{% endif %}>
+    {% set visible = namespace(count=0) %}
     {% for spec in services %}
-    {% set state = (states or {}).get(spec.platform) or 'unknown' %}
-    {% if not can_connect and state in ('add', 'renew', 'saved') %}{% set state = 'unavailable' %}{% endif %}
-    {% set actionable = can_connect and state in ('add', 'renew', 'saved', 'connected') %}
+    {% set state = displayed_state(spec, states, can_connect) %}
+    {% if state in ('add', 'renew', 'saved', 'unknown') %}
+    {% set visible.count = visible.count + 1 %}
+    {% set actionable = state != 'unknown' %}
     {% if actionable %}
     <button type="button" class="ui-button ui-button-quiet source-connector"
             data-dialog-open="source-connect-dialog"
@@ -32,9 +39,9 @@
         <span data-service-title>{{ spec.title }}</span>
         {{ indicator(spec.platform, state) }}
     {% if actionable %}</button>{% else %}</span>{% endif %}
-    {% else %}
-        <p class="text-sm ui-muted">Нет доступных сервисов для источников.</p>
+    {% endif %}
     {% endfor %}
+    <p class="text-sm ui-muted" data-no-source-services{% if visible.count %} hidden{% endif %}>Нет доступных сервисов для источников.</p>
 </div>
 {%- endmacro %}
 
@@ -56,7 +63,13 @@
         {% endif %}
     {% endfor %}
 {% endif %}
-{% if _ns.items %}
+{% set _visible = namespace(any=false) %}
+{% for spec in _ns.items %}
+    {% if displayed_state(spec, states, can_connect) in ('add', 'renew', 'saved', 'unknown') %}
+        {% set _visible.any = true %}
+    {% endif %}
+{% endfor %}
+{% if _visible.any %}
 {% set description = hint if can_connect else 'Только просмотр. Подключать каналы может участник с соответствующими правами.' %}
 <aside id="{{ panel_id }}" class="empty-services-panel ui-panel-motion" data-services-panel aria-labelledby="{{ panel_id }}-title">
     <div class="empty-services-inner">

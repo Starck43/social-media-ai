@@ -151,3 +151,50 @@ async def test_retention_skips_locked_admission_and_ignores_foreign_retry(drill,
             assert await db.get(Job, ordinary.id) is None
             assert await db.get(Job, parent.id) is not None
         assert await cleanup_terminal_job_history(tenant_id=tenant.id) == 1
+
+
+@pytest.mark.parametrize("queued", [False, True])
+async def test_private_release_fences_replay_before_and_after_admission(drill, workspace, vk_sources, queued):
+    from sqlalchemy import update
+
+    from app.models import Source
+    from app.models.collection.collection_seen import CollectionSeen
+
+    tenant = workspace.tenants[0].id
+    shared = vk_sources[0]
+    manager = JobManager()
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            owner = AgentTask(tenant_id=tenant, name="Original lane", job_type="collect", cron_expr="@once")
+            db.add(owner)
+            await db.flush()
+            lane = await _lane(db, workspace, shared, owner_task_id=owner.id)
+            parent = await _expired(db, tenant, lane, owner=owner.id)
+        if queued:
+            replay = await manager.enqueue_replay(parent.id, initiated_by_user_id=workspace.user.id)
+
+        async with async_session_maker() as db, db.begin():
+            await db.execute(update(Source).filter_by(id=lane).values(owner_task_id=None, is_active=False))
+
+        refusal = "Источник прошлого запуска больше недоступен"
+        if queued:
+            child = await manager.claim_job(replay.id)
+            token = progress.bind(progress.ProgressSession(JobClaim.capture(child)))
+            try:
+                with pytest.raises(ValueError, match=refusal):
+                    await _resolve_sources(None, child.payload)
+            finally:
+                progress.unbind(token)
+        else:
+            with pytest.raises(ValueError, match=refusal):
+                await manager.enqueue_replay(parent.id, initiated_by_user_id=workspace.user.id)
+
+        assert [row.id for row in await _resolve_sources(None)] == [shared]
+        assert not await _resolve_sources(None, {"source_ids": [shared, lane]})
+        async with async_session_maker() as db:
+            source = await db.get(Source, lane)
+            assert source.lane_private and not source.is_active and source.owner_task_id is None
+            assert await db.scalar(select(CollectionSeen.id).filter_by(tenant_id=tenant, source_id=lane))
+            assert (await db.get(Job, parent.id)).payload == parent.payload
+            ids = set(await db.scalars(select(Job.id).filter_by(tenant_id=tenant)))
+            assert ids == ({parent.id, replay.id} if queued else {parent.id})

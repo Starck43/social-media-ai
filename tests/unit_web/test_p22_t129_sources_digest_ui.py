@@ -168,6 +168,10 @@ def test_destinations_and_mail_confirmation(width, theme):
         expect(launcher).to_have_count(0)
         expect(page).to_have_url(HOME)
         page.keyboard.press("Escape")
-        expect(page.locator("#page-content")).to_be_focused()
+        if width == 390:
+            expect(wrapper).to_be_hidden()
+            expect(page.locator(".source-connect-trigger")).to_be_focused()
+        else:
+            expect(page.locator("#page-content")).to_be_focused()
         assert steps == [CONNECTION, f"{CONNECTION}/19/check", f"{CONNECTION}/19/check"]
         browser.close()

@@ -10,8 +10,8 @@ from starlette.responses import RedirectResponse
 
 from app.web.source_connect import vk_state
 from app.web.workspace_preference import COOKIE, MAX_AGE, preferred_workspace, remember_workspace
-from tests.unit_web.test_p22_t110_source_connections import card
 from tests.unit_web.test_p22_t41_task_edit_ux import _common_ctx, _templates
+from tests.unit_web.test_p22_t110_source_connections import card
 from tests.unit_web.test_q_24_source_services import HOME, PANEL, ROOT, page, serve  # noqa: F401
 
 __source_only__ = True
@@ -114,9 +114,8 @@ def test_task_editor_reuses_one_shared_source_dialog(embedded):
     for platform in ("vk", "telegram", "email"):
         selector = f'button[type="button"][data-dialog-open="source-connect-dialog"][data-source-connect="{platform}"]'
         assert soup.select_one(selector)
-    assert not soup.select_one(
-        'a[href^="/connections/vk/authorize"], a[href="/web/settings/telegram-accounts/workspace"]'
-    )
+    assert soup.select_one('a[href^="/connections/vk/authorize"]') is None
+    assert soup.select_one('a[href="/web/settings/telegram-accounts/workspace"]') is None
 
 
 @pytest.mark.parametrize("embedded", [False, True])
@@ -140,7 +139,8 @@ def test_task_editor_vk_result_and_cancel_preserve_the_draft(page, embedded):  #
             return route.fulfill(content_type="text/html", body=markup)
         if target.path == "/web/settings" and request.headers.get("x-source-connect") == "vk":
             reads.append(target.query)
-            return route.fulfill(content_type="text/html", body=card("vk", "connected" if len(reads) == 3 else "renew"))
+            state = "connected" if len(reads) == 3 else "renew"
+            return route.fulfill(content_type="text/html", body=card("vk", state))
         asset = ROOT / "app" / target.path[1:]
         if target.path.startswith("/static/") and asset.is_file():
             return route.fulfill(path=asset)

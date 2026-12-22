@@ -184,7 +184,7 @@ def test_all_empty_left_menu_templates_render_welcome_card_and_right_services_si
                 "runs": [],
                 "preview_text": None,
                 "periods": [("day", "День")],
-                "connector_states": {"telegram": "connected"},
+                "connector_states": {"telegram": "connected", "email": "add"},
             },
             "data-digests-empty",
         ),
@@ -451,7 +451,7 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
         tenants=[],
         filter_tenant_id=None,
         chains_url="/web/analytics/chains",
-        connector_states={"vk": "add", "telegram": "connected", "email": "add"},
+        connector_states={"vk": "add", "telegram": "connected", "email": "add", "yandex_disk": "unavailable"},
         **meta,
     )
 

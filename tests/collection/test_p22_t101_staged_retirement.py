@@ -23,7 +23,7 @@ from app.services.execution_plan_contracts import Binding, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_parameters import parse_collection_parameters
-from app.services.task_run_admission import task_run_service
+from app.services.task_run_admission import TaskRunAdmissionError, task_run_service, validate_admissible_plan
 from app.services.task_run_social import _read_sources, _retire_task_staged
 from app.services.task_run_triggers import task_trigger_service
 from tests.shared.maintenance_storage import without_schedules
@@ -341,6 +341,10 @@ async def test_scheduled_read_and_retirement_share_local_midnights(workspace, dr
             job_type="analyze",
             bindings=(binding,),
         )
+        with pytest.raises(TaskRunAdmissionError, match="payer_unavailable"):
+            validate_admissible_plan(plan)
+        # Explicit synthetic consent for the scheduled consumer. No model step runs.
+        plan = plan.model_copy(update={"pay_with_own_account": True})
         ref = await execution_plan_service.publish(task.id, task.version, plan.model_dump_json())
         armed = await task_trigger_service.configure(
             task.id, revision=ref.revision, expected_version=ref.task_version, enabled=True

@@ -1,5 +1,6 @@
 """Retained v1 schedule history must not resolve a colliding native task."""
 
+import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -21,7 +22,14 @@ from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.notifications.attention import schedule_destinations
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.legacy_migration import _agent_fingerprint, compatibility_writer
+from app.services.planner.legacy_migration import (
+    _agent_access_fingerprint,
+    _agent_fingerprint,
+    _agent_source_ids,
+    compatibility_writer,
+    fingerprint,
+)
+from app.services.task_plans import read_saved_task_plan
 from app.services.user.auth import get_authenticated_user
 from app.services.workspace.task_surface import _mapped_task_ids
 from app.tasks.maintenance import check_guards
@@ -73,8 +81,8 @@ async def history(workspace):
 
 
 async def _archive_simple(db, row, mirror):
-    assert not row.is_active and not row.payload and not row.next_run_at
-    assert not await db.scalar(text("SELECT EXISTS (SELECT FROM t12_drill.agent_task_sources)"))
+    assert not row.is_active and not row.next_run_at
+    links = await _agent_source_ids(db, row)
     assert not await db.scalar(select(Job.id).where(Job.status != "done"))
     alias = (
         await db.scalars(
@@ -90,7 +98,23 @@ async def _archive_simple(db, row, mirror):
     assert alias.task_id == mirror.id and alias.source_fingerprint == _agent_fingerprint(row)
     original = alias.details
     assert not original["attached"] and "execution_owner" not in original
-    assert row.last_error is None and row.agent_scenario_id is None and row.payload in (None, {})
+    assert row.last_error is None and row.agent_scenario_id is None
+    if row.payload:
+        task = await db.get(Task, mirror.id, with_for_update=True)
+        plan = read_saved_task_plan(row.payload)
+        assert plan and plan.source_scope == "selected" and plan.platforms == ("vk",)
+        assert row.job_type == "collect" and not plan.pipeline and not plan.scenario_id
+        assert task.owner_user_id == task.assignee_id and task.visibility == "shared"
+        assert alias.access_fingerprint == _agent_access_fingerprint(row, task.owner_user_id, links)
+        assert sorted(plan.source_ids) == links == original["source_ids"]
+        eligible = await db.scalars(
+            select(Source.id)
+            .where(Source.available_for_task_binding(row.tenant_id), Source.id.in_(links))
+            .with_for_update(read=True)
+        )
+        assert sorted(eligible) == links
+    else:
+        assert row.payload in (None, {}) and not links
     assert row.updated_at == alias.source_updated_at
     alias.details = {
         **original,
@@ -103,6 +127,24 @@ async def _archive_simple(db, row, mirror):
         },
         "retained_result": {"last_status": row.last_status, "launch_job_id": row.launch_job_id},
     }
+    if row.payload:
+        binding = fingerprint(
+            [
+                row.tenant_id,
+                row.id,
+                task.id,
+                task.owner_user_id,
+                task.version,
+                alias.source_fingerprint,
+                alias.access_fingerprint,
+                alias.source_updated_at,
+                alias.details,
+            ]
+        )
+        alias.details = {
+            **alias.details,
+            "retained_plan": encrypt_pii(f"schedule-plan:v1:{binding}:" + json.dumps(row.payload)),
+        }
     return alias, original
 
 
@@ -366,6 +408,80 @@ def _selected_plan(source_id):
         },
         "diagnostic": "PRIVATE",
     }
+
+
+async def test_frozen_selected_plan_without_old_tables(history, workspace, vk_sources):
+    old, mirror, jobs = history
+    local, foreign = vk_sources
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
+        row = await db.get(AgentTask, old.id)
+        row.payload = _selected_plan(local)
+        await db.execute(agent_task_sources.insert().values(agent_task_id=old.id, source_id=local))
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+
+    async def read():
+        detail = await api.get_task(old.id)
+        assert detail.payload == _selected_plan(local)
+        assert await api.list_tasks(1, 0) == [detail]
+        assert await api.list_tasks(1, 1) == []
+        definition = await tasks.task_get(old.id)
+        assert definition["plan_status"] == "available" and definition["plan"]["source_ids"] == [local]
+        result = await tasks.task_result(old.id)
+        assert result["task"] == definition and "PRIVATE" not in str(result)
+        return detail, result, await tasks.task_list()
+
+    async def denied():
+        with pytest.raises(api.HTTPException) as exc:
+            await api.get_task(old.id)
+        assert exc.value.status_code == 404 and await api.list_tasks(1, 0) == []
+        assert (await tasks.task_get(old.id))["code"] == "task_not_found"
+        assert (await tasks.task_result(old.id))["code"] == "task_not_found"
+        assert await tasks.task_list() == []
+
+    async def change(statement):
+        async with async_session_maker() as db, db.begin():
+            await db.execute(statement)
+
+    before = await read()
+    report = await inventory(old.tenant_id)
+    async with _park_history(old, mirror, seal=True):
+        assert await read() == before
+        with workspace.scope(1):
+            await denied()
+        with workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW), ("plannertask", ActionType.VIEW)})):
+            await denied()
+        membership = update(TenantUser).filter_by(tenant_id=old.tenant_id, user_id=workspace.user.id)
+        await change(membership.values(is_active=False))
+        await denied()
+        await change(membership.values(is_active=True))
+        source = update(Source).filter_by(id=local)
+        await change(source.values(is_active=False))
+        await denied()
+        await change(source.values(is_active=True))
+        async with async_session_maker() as db:
+            target = await db.get(Task, mirror.id)
+            alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+        task = update(Task).filter_by(id=mirror.id)
+        await change(task.values(owner_user_id=workspace.other_user.id, assignee_id=workspace.other_user.id))
+        await denied()
+        await change(
+            task.values(owner_user_id=target.owner_user_id, assignee_id=target.assignee_id, version=target.version + 1)
+        )
+        await denied()
+        await change(task.values(version=target.version))
+        assert "PRIVATE" not in str(alias.details) and "public update" not in str(alias.details)
+        mapping = update(LegacyTaskId).filter_by(id=alias.id)
+        for patch in ({"retained_plan": "invalid"}, {"source_ids": [foreign]}, {"cron_expr": "@daily"}):
+            await change(mapping.values(details={**alias.details, **patch}))
+            await denied()
+        await change(mapping.values(details=alias.details, source_fingerprint="a" * 64))
+        await denied()
+        await change(mapping.values(source_fingerprint=alias.source_fingerprint))
+        assert await read() == before
+    assert await read() == before
+    assert await inventory(old.tenant_id) == report
 
 
 async def test_legacy_definition_rechecks_plan_and_role_before_projecting(history, workspace):

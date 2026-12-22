@@ -792,25 +792,21 @@ html:not(.dark) .sc-step-num--done {
     border-color: #f43f5e;
     background: #fff1f2;
     color: #9f1239;
-    font-weight: 600;
 }
 .sc-tone-chip--neutral.is-selected {
     border-color: #f59e0b;
     background: #fffbeb;
     color: #92400e;
-    font-weight: 600;
 }
 .sc-tone-chip--positive.is-selected {
     border-color: #10b981;
     background: #ecfdf5;
     color: #065f46;
-    font-weight: 600;
 }
 .sc-tone-chip--mixed.is-selected {
     border-color: #8b5cf6;
     background: #f5f3ff;
     color: #5b21b6;
-    font-weight: 600;
 }
 
 html.dark .sc-tone-chip--negative.is-selected { background: #4c0519; color: #fecdd3; border-color: #fb7185; }
@@ -840,22 +836,10 @@ html.dark .sc-tone-chip--mixed.is-selected { background: #2e1065; color: #ddd6fe
     transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
-.sc-preset-item .sc-choice-circle {
-    width: 1rem;
-    height: 1rem;
-    margin-top: 0;
-}
-
-.sc-preset-item .sc-choice-circle svg {
-    width: 0.62rem;
-    height: 0.62rem;
-}
-
 .sc-preset-item.is-checked {
     border-color: var(--ui-accent);
     background: color-mix(in srgb, var(--ui-accent-soft) 65%, var(--color-surface));
     color: var(--ui-accent);
-    font-weight: 600;
 }
 
 .sc-preset-item.is-checked .sc-choice-circle {

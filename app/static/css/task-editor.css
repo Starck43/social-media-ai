@@ -179,10 +179,9 @@
 }
 
 .task-editor-fact-scenario dd {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    gap: .65rem;
+    display: flex;
+    align-items: center;
+    gap: .25rem;
 }
 
 .task-editor-fact-scenario-name {
@@ -319,8 +318,10 @@
 
 .task-drawer-automation-box,
 .task-drawer-summary-box {
+    --automation-pad-y: .95rem;
+    --automation-pad-x: 1.05rem;
     margin-top: 1rem;
-    padding: .95rem 1.05rem;
+    padding: var(--automation-pad-y) var(--automation-pad-x);
     border-radius: var(--ui-radius-card);
     border: 1px solid var(--color-border);
 }
@@ -349,6 +350,18 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: .5rem;
+}
+
+.task-drawer-automation-head--configured {
+    margin: calc(-1 * var(--automation-pad-y)) calc(-1 * var(--automation-pad-x)) 0;
+    padding: var(--automation-pad-y) var(--automation-pad-x);
+    border-radius: calc(var(--ui-radius-card) - 1px) calc(var(--ui-radius-card) - 1px) 0 0;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.task-drawer-automation-head--configured + .task-editor-facts {
+    padding-top: 0;
+    border-top: 0;
 }
 
 .task-drawer-automation-title {
@@ -984,6 +997,10 @@ dialog.task-editor-dialog::backdrop {
     padding: .8rem .9rem;
     border: 1px solid var(--color-border);
     border-radius: var(--ui-radius-control);
+}
+
+.task-inline-schedule,
+.task-drawer-automation-head--configured {
     background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
 }
 
@@ -1895,7 +1912,6 @@ html:has(.task-instructions-layer:modal),
     border-color: var(--ui-accent);
     background: var(--ui-accent-soft);
     color: var(--ui-accent);
-    font-weight: 600;
 }
 
 .task-methodology-scope-opts {
@@ -1951,7 +1967,6 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-panel .sc-tone-chip:has(input:checked) {
     border-color: var(--ui-accent);
     background: var(--ui-accent-soft);
-    font-weight: 600;
 }
 
 .task-methodology-panel .sc-tone-dot {
@@ -2197,11 +2212,10 @@ body[data-shell-section="tasks"]:has(.task-drawer-pane:not([hidden]) > .task-dra
     height: 2.5rem;
     min-height: 2.5rem;
     padding: 0;
-    border: 1px solid var(--color-border);
-    background: var(--color-surface);
 }
-.task-scenario-instructions:is(:hover, :focus-visible, [aria-expanded="true"]) {
-    border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--color-border));
+.task-scenario-instructions:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 1px;
 }
 @media (max-width: 767px) {
     .task-scenario-instructions {

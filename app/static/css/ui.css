@@ -317,6 +317,17 @@ html.dark .ui-tone { background:transparent; }
     height: 0.78rem;
 }
 
+/* Compact chip indicators; the containing label remains the activation target. */
+:is(.ui-pill-btn, .sc-tone-chip, .sc-preset-item) .sc-choice-circle {
+    box-sizing: border-box;
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+}
+:is(.ui-pill-btn, .sc-tone-chip, .sc-preset-item) .sc-choice-circle svg {
+    width: .625rem;
+    height: .625rem;
+}
 .sc-choice-circle { pointer-events: none; }
 input:is([type="checkbox"], [type="radio"]):has(+ .sc-choice-circle) {
     position: absolute;

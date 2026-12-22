@@ -46,7 +46,14 @@ def render(*, scenario_name=LONG_SCENARIO):
     panel = {
         "current_revision": 2,
         "draft": {"task_type": "web", "thinking_effort": "medium"},
-        "focus_catalog": {},
+        "focus_catalog": {
+            "web": [
+                {"value": str(i), "label": label}
+                for i, label in enumerate(
+                    ("Главные факты", "Следующие шаги", "Риски и пробелы", "Структурированная сводка")
+                )
+            ]
+        },
         "selected_model_id": None,
         "visual_scope": {},
         "visual_scope_meta": {},
@@ -122,6 +129,9 @@ def test_scenario_block_layout_with_long_title_on_desktop_and_mobile():
                 viewport={"width": width, "height": 900}, has_touch=width < 640, reduced_motion="reduce"
             )
             page.add_init_script(f"localStorage.setItem('theme', '{'dark' if dark else 'light'}')")
+            page.add_init_script("localStorage.setItem('task_context_sidebar_139', 'closed')")
+            requests = []
+            page.on("request", lambda request: requests.append(request.method))
             page.route("**/*", route_handler)
             page.goto("https://task.test/web/tasks/139?edit=1")
             block = page.locator("#task-editor-automation")
@@ -146,7 +156,15 @@ def test_scenario_block_layout_with_long_title_on_desktop_and_mobile():
             assert toggle_box["y"] < name_box["y"] + name_box["height"]
             assert name_box["x"] + name_box["width"] <= toggle_box["x"] + 1
             assert toggle_box["x"] + toggle_box["width"] <= block_box["x"] + block_box["width"] + 1
-            assert abs((row_box["x"] + row_box["width"]) - (toggle_box["x"] + toggle_box["width"])) <= 2
+            assert 0 <= toggle_box["x"] - (name_box["x"] + name_box["width"]) <= 6
+            header = block.locator(".task-drawer-automation-head")
+            header_box = header.bounding_box()
+            assert abs(header_box["x"] - block_box["x"] - 1) <= 1
+            assert abs(header_box["width"] - block_box["width"] + 2) <= 1
+            background = "el => getComputedStyle(el).backgroundColor"
+            assert header.evaluate(background) == schedule.evaluate(background) != "rgba(0, 0, 0, 0)"
+            assert header.evaluate("el => parseFloat(getComputedStyle(el).borderBottomWidth)") == 1
+            assert toggle.evaluate("el => parseFloat(getComputedStyle(el).borderLeftWidth)") == 0
             minimum_target = 44 if width < 768 else 40
             assert toggle_box["width"] >= minimum_target and toggle_box["height"] >= minimum_target
             assert block.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
@@ -154,5 +172,29 @@ def test_scenario_block_layout_with_long_title_on_desktop_and_mobile():
             assert schedule.evaluate("el => parseFloat(getComputedStyle(el).borderTopWidth)") >= 1
             assert description_box["height"] >= 120
             expect(description).to_have_attribute("rows", "5")
+            toggle.click()
+            panel = page.locator("#task-methodology-sidebar")
+            expect(panel).to_be_visible()
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            chips = panel.get_by_role("group", name="Фокус анализа").locator("label")
+            expect(chips).to_have_count(4)
+            geometry = """els => els.map(el => {
+                const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
+                return [r.x - p.x, r.y - p.y, r.width, r.height];
+            })"""
+            indicator = chips.first.locator(".sc-choice-circle")
+            assert indicator.bounding_box()["width"] == 16
+            first = chips.first.get_by_role("checkbox")
+            chips.first.scroll_into_view_if_needed()
+            before = chips.evaluate_all(geometry)
+            chips.first.click()
+            expect(first).to_be_checked()
+            assert chips.evaluate_all(geometry) == before
+            first.focus()
+            first.press("Space")
+            expect(first).not_to_be_checked()
+            assert chips.evaluate_all(geometry) == before
+            assert indicator.evaluate("el => getComputedStyle(el).outlineStyle") != "none"
+            assert "POST" not in requests
             page.close()
         browser.close()

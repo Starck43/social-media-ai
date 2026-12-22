@@ -65,8 +65,10 @@ async def test_worker_refuses_identity_drift_without_effect_or_requeue(workspace
 
     async def refuse():
         with pytest.raises(JobClaimLostError):
-            await _execute_claimed(job)
-        provider.assert_not_called()
+            try:
+                await _execute_claimed(job)
+            finally:
+                provider.assert_not_called()
         async with async_session_maker() as db, db.begin():
             run = await db.get(TaskRun, receipt.run_id)
             assert run.status == "running" and run.result is None
@@ -217,3 +219,22 @@ async def test_admitted_occurrence_crosses_storage_fence_once(workspace, provide
         assert (after.id, after.job_id, after.result) == (run.id, job.id, stored.result)
         assert (await db.get(TaskTrigger, trigger.trigger_id)).next_due_at > due
         assert (await db.get(Job, job.id)).attempts == 1
+
+
+async def test_quarantine_never_projects_a_canonical_run_onto_a_legacy_schedule(workspace, provider):
+    receipt = await _manual(workspace)
+    job = await JobManager.claim_job(receipt.job_id)
+    async with async_session_maker() as db, db.begin():
+        legacy = AgentTask(tenant_id=job.tenant_id, name="AG", cron_expr="@once", job_type="collect")
+        db.add(legacy)
+        await db.flush()
+        row = await db.get(Job, job.id)
+        row.agent_task_id = legacy.id
+        row.locked_at = datetime.now(timezone.utc) - timedelta(hours=2)
+    with tenant_scope(job.tenant_id):
+        assert await JobManager().reap_stale(timeout_minutes=30) == 1
+    async with async_session_maker() as db:
+        assert (await db.get(TaskRun, receipt.run_id)).status == "unknown"
+        untouched = await db.get(AgentTask, legacy.id)
+        assert untouched.last_status is None and untouched.last_error is None and untouched.last_run_at is None
+    provider.assert_not_called()

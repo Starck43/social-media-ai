@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import delete, select, text, update
 
-from app.agent.toolset import tasks
+from app.agent.toolset import tasks, work_tasks
 from app.api.v1.endpoints import tasks as api
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -17,13 +17,16 @@ from app.core.tenant_context import current_tenant_id
 from app.models import AgentTask, Job, Source, TenantUser
 from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun
 from app.models.scheduling.agent_task import agent_task_sources
+from app.services.notifications.attention import schedule_destinations
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import _agent_fingerprint, compatibility_writer
 from app.services.user.auth import get_authenticated_user
+from app.services.workspace.task_surface import _mapped_task_ids
 from app.tasks.maintenance import check_guards
 from app.types import ActionType
 from scripts.inspect_legacy_tasks import inventory
 from scripts.rehearse_task_fence import _check_target
+from tests.planner.test_p22_t85_agent_links_db import _private_app
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -381,6 +384,61 @@ async def test_hidden_schedule_does_not_consume_page(history):
         assert [r.id for r in await api.list_tasks(1, offset)] == [old.id + offset + 1]
 
 
+async def _issued_targets(old_id, target, *, original_only=False):
+    url = f"/web/tasks/legacy/agent/{old_id}"
+    result = await work_tasks.work_task_resolve_legacy("agent", old_id)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=await _private_app()), base_url="http://test"
+    ) as client:
+        response = await client.get(url)
+        api_target = await client.get(f"/api/v2/tasks/legacy/agent/{old_id}")
+    assert "no-store" in response.headers["cache-control"]
+    async with async_session_maker() as db:
+        identity = await task_service.action_actor(db, ActionType.VIEW, member_channel="web")
+        destinations = await schedule_destinations(db, identity, {old_id})
+    if target is None:
+        assert result["code"] == "work_task_unavailable" and api_target.status_code == 404
+        assert response.status_code == 303 and response.headers["location"] == "/web/tasks"
+        assert destinations == ({old_id: url} if original_only else {})
+    else:
+        assert api_target.status_code == 200 and api_target.json() == result
+        assert result["namespace"] == "agent" and result["legacy_id"] == old_id
+        assert (result["task"]["id"], result["task"]["title"]) == target
+        assert response.status_code == 302 and response.headers["location"] == f"/web/tasks/{target[0]}"
+        assert destinations == {old_id: response.headers["location"]}
+
+
+@pytest.mark.parametrize("details", [{"deleted": True}, {"deleted": 0}, ["malformed"]])
+async def test_contradictory_issued_targets_never_reopen_history(history, details):
+    old, mirror, jobs = history
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
+        alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+        alias.details = details
+        db.add(
+            LegacyTaskId(
+                tenant_id=old.tenant_id,
+                legacy_namespace="planner",
+                legacy_id=old.id,
+                task_id=mirror.id,
+                details=details,
+            )
+        )
+
+    async def denied():
+        async with async_session_maker() as db:
+            calendar = await _mapped_task_ids(db, "planner", [old.id])
+        assert await tasks.task_list() == [] and await api.list_tasks(1, 0) == []
+        assert (await tasks.task_get(old.id))["code"] == "task_not_found"
+        await _issued_targets(old.id, None)
+        assert calendar == {}
+
+    await denied()
+    async with _park_history(old, mirror, seal=True, archive=False):
+        await denied()
+    await denied()
+
+
 @pytest.mark.parametrize("cohort", ["saved", "attached", "unmapped"])
 async def test_unarchived_history_requires_original_storage(history, workspace, vk_sources, cohort):
     old, mirror, jobs = history
@@ -424,8 +482,13 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
             await db.execute(update(Source).filter_by(id=source).values(is_active=True))
     with workspace.scope(1):
         assert (await tasks.task_get(old.id))["code"] == "task_not_found"
+    target = {"saved": (mirror.id, old.name), "attached": (old.id, "Unrelated private task"), "unmapped": None}[cohort]
+    await _issued_targets(old.id, target, original_only=cohort == "unmapped")
     report = await inventory(old.tenant_id)
     async with _park_history(old, mirror, seal=True, archive=False):
+        await _issued_targets(old.id, target)
+        with workspace.scope(1):
+            await _issued_targets(old.id, None)
         assert (await tasks.task_get(old.id))["code"] == "task_not_found"
         assert (await tasks.task_result(old.id))["code"] == "task_not_found"
         assert await tasks.task_list() == [] and await api.list_tasks(1, 0) == []
@@ -433,6 +496,7 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
             await api.get_task(old.id)
         assert missing.value.status_code == 404
     assert await read() == before
+    await _issued_targets(old.id, target, original_only=cohort == "unmapped")
     assert await inventory(old.tenant_id) == report
     (entry,) = report
     assert entry["id"] == old.id and entry["source_links"] == int(cohort == "saved")

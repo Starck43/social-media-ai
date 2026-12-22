@@ -86,7 +86,7 @@ def test_task_editor_reuses_one_shared_source_dialog(embedded):
         embedded_editor=embedded,
         form_values={},
         automation={
-            "platforms": {"vk": "ВКонтакте"},
+            "platforms": {"vk": "ВКонтакте", "telegram": "Telegram"},
             "sources": [],
             "scenarios": [],
             "can_digest": False,
@@ -106,5 +106,9 @@ def test_task_editor_reuses_one_shared_source_dialog(embedded):
     soup = BeautifulSoup(markup, "html.parser")
     assert len(soup.select("#source-connect-dialog")) == 1
     assert len(soup.select('script[src$="/source-connect.js"]')) == 1
-    assert soup.select_one('button[type="button"][data-dialog-open="source-connect-dialog"][data-source-connect="vk"]')
-    assert not soup.select_one('a[href^="/connections/vk/authorize"]')
+    for platform in ("vk", "telegram", "email"):
+        selector = f'button[type="button"][data-dialog-open="source-connect-dialog"][data-source-connect="{platform}"]'
+        assert soup.select_one(selector)
+    assert not soup.select_one(
+        'a[href^="/connections/vk/authorize"], a[href="/web/settings/telegram-accounts/workspace"]'
+    )

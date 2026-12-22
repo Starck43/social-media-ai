@@ -227,6 +227,10 @@ class AIAnalyzer(AnalysisStatsMixin):
         try:
             from app.services.ai.attempt_journal import record_analysis_attempts
 
+            # A local coverage marker is not an HTTP attempt. Unusable
+            # candidate envelopes are journaled before the next candidate.
+            if analysis_results.get("text_analysis") == {"parsed": {}, "_submitted_text_hashes": []}:
+                analysis_results = {k: v for k, v in analysis_results.items() if k != "text_analysis"}
             await record_analysis_attempts(
                 analysis_results,
                 unified_summary,
@@ -929,6 +933,14 @@ class AIAnalyzer(AnalysisStatsMixin):
                 ):
                     logger.info(f"Text analysis completed using {candidate.name}")
                     break
+                if (
+                    isinstance(result, dict)
+                    and isinstance(result.get("request"), dict)
+                    and result["request"].get("dispatch_id")
+                ):
+                    await self._journal_paid_attempts(
+                        {"text_analysis": result}, None, source, date.today(), billing_execution or task_payload
+                    )
                 logger.warning(
                     "text_analysis_attempt_unusable model_id=%s (trying a fallback model)",
                     candidate.id,

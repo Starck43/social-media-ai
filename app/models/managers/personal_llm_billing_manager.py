@@ -45,6 +45,62 @@ class PersonalDispatchConflict(RuntimeError):
     """Dispatch identity or outcome evidence conflicts with stored accounting."""
 
 
+async def _check_task_dispatch(session, tenant_id, actor_id, execution):
+    """Keep the queue and run locked through personal receipt and reservation commit."""
+    from app.jobs.claim_outcomes import JobClaimLostError
+    from app.jobs.progress import ProgressStopped, current_claim
+    from app.models.scheduling.job import Job
+    from app.services.planner.tasks import PlannerUnavailable
+    from app.services.task_run_admission import CANONICAL_JOB_TYPE, authorize_task_run
+    from app.services.task_run_worker import _locked_run
+
+    unavailable = "Canonical task dispatch is no longer authorized"
+    try:
+        claim = current_claim()
+    except ProgressStopped:
+        raise PersonalBillingUnavailable(unavailable) from None
+    job_id = execution.get("job_id")
+    if claim is None or claim.job_type != CANONICAL_JOB_TYPE:
+        # A detached task.execute ID is not an interactive billing request.
+        if job_id is not None and (
+            type(job_id) is not int
+            or await session.scalar(
+                select(Job.id)
+                .where(
+                    Job.id == job_id,
+                    Job.tenant_id == tenant_id,
+                    Job.job_type != CANONICAL_JOB_TYPE,
+                    Job.task_run_id.is_(None),
+                )
+                .with_for_update(read=True)
+            )
+            is None
+        ):
+            raise PersonalBillingUnavailable(unavailable)
+        return
+
+    if (
+        claim.tenant_id != tenant_id
+        or type(job_id) is not int
+        or claim.job_id != job_id
+        or actor_id is None
+        or actor_id != claim.initiated_by_user_id
+        or actor_id != execution.get("initiated_by_user_id")
+        or execution.get("agent_task_id") is not None
+        or execution.get("agent_session_id") is not None
+    ):
+        raise PersonalBillingUnavailable(unavailable)
+    try:
+        run = await _locked_run(session, claim)
+        if run.payer_user_id != actor_id:
+            raise PersonalBillingUnavailable(unavailable)
+        task = await authorize_task_run(session, run.task_id, member_channel="web")
+        if task.status in {"done", "cancelled"}:
+            raise PersonalBillingUnavailable(unavailable)
+    except (PermissionError, PlannerUnavailable, JobClaimLostError):
+        raise PersonalBillingUnavailable(unavailable) from None
+
+
 class PersonalLLMBillingManager(BaseManager):
     def __init__(self):
         from ..billing.ledger import PersonalLLMBudgetDay
@@ -225,6 +281,7 @@ class PersonalLLMBillingManager(BaseManager):
                 if user_ids
                 else set()
             )
+            await _check_task_dispatch(session, tenant_id, actor_id, execution_values)
             fresh_model = (
                 await session.execute(
                     select(LLMModel)

@@ -85,7 +85,8 @@ class LLMAttempt(Base, TenantScopedMixin):
     cache_read_cost_per_1m: Mapped[Decimal | None] = Column(Numeric(18, 8), nullable=True)
     cache_write_5m_cost_per_1m: Mapped[Decimal | None] = Column(Numeric(18, 8), nullable=True)
     cache_write_1h_cost_per_1m: Mapped[Decimal | None] = Column(Numeric(18, 8), nullable=True)
-    cache_usage: Mapped[dict | None] = Column(JSONB, nullable=True)
+    # The v1 constraint requires SQL NULL for absent cache evidence.
+    cache_usage: Mapped[dict | None] = Column(JSONB(none_as_null=True), nullable=True)
     pricing_policy_version: Mapped[str | None] = Column(String(32), nullable=True)
     pricing_token_unit: Mapped[int | None] = Column(Integer, nullable=True)
 

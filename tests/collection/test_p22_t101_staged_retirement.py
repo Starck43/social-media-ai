@@ -1,13 +1,15 @@
 """Staged analysis inputs shared across canonical and historical schedules."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
 
 from app.core.database import async_session_maker
-from app.models import AgentScenario, AgentTask, AnalyzedContentReceipt, CollectedItem, Source
+from app.jobs import progress
+from app.jobs.claim_outcomes import JobClaim
+from app.models import AgentScenario, AgentTask, AnalyzedContentReceipt, CollectedItem, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun, TaskTrigger
 from app.services.ai.analysis_context import analysis_fingerprint
@@ -236,3 +238,41 @@ async def test_unknown_then_unreadable_run_never_proves_safe_deletion(workspace,
             assert "task_staged_retirement_failed" in caplog.text
             assert "unreadable" not in caplog.text
             assert await _left(source) == {digest}
+
+
+@pytest.mark.parametrize("lost", [False, True])
+async def test_only_the_current_claim_can_release_its_started_step(workspace, drill, vk_sources, lost, caplog):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        task, ref, scenario = await _publish(tenant, source)
+        admitted = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="owned")
+        claim = JobClaim.capture(await JobManager.claim_job(admitted.job_id))
+        digest = await _stage(tenant, source, "Started")
+        await _cover(tenant, source, scenario, digest)
+        async with async_session_maker() as db, db.begin():
+            run = await db.get(TaskRun, admitted.run_id)
+            run.result = {"steps": {"read": {"status": "done"}, "analyze": {"status": "started"}}}
+            if lost:
+                (await db.get(Job, admitted.job_id)).started_at += timedelta(seconds=1)
+        async with without_schedules(seal=True, sources=True):
+            token = progress.bind(progress.ProgressSession(claim))
+            try:
+                assert await _retire(tenant, source, digest) == (0 if lost else 1)
+                assert await _left(source) == ({digest} if lost else set())
+                if not lost:
+                    assert "task_staged_retirement_failed" not in caplog.text
+            finally:
+                progress.unbind(token)
+
+
+async def test_post_without_external_id_still_matches_text(workspace, drill, vk_sources):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        await _publish(tenant, source, scheduled=True, queries=["orchid"])
+        row = CollectedItem(tenant_id=tenant, source_id=source, platform="vk", text="Orchid")
+        row.content_hash = item_hash(row.as_agent_item())
+        async with async_session_maker() as db, db.begin():
+            db.add(row)
+        async with without_schedules(seal=True, sources=True):
+            assert await _retire(tenant, source, row.content_hash) == 0
+            assert await _left(source) == {row.content_hash}

@@ -63,6 +63,10 @@ C4 (cross-system) to C5 (split and verify in stages).
 ## Questions
 
 
+### Priority P2
+
+- [Q-33](docs/tasks/q-33.md) Account menu workspaces unrolled up to three, remembered workspace after re-login, connect-only service panels, in-place connector results — **IN_PROGRESS** · AutoClaw · `autoclaw session 2026-12-22 q33` · `P2` · `C3`
+
 ### Priority P3
 
 - [Q-19](docs/tasks/q-19.md) Verify native mounts, ACLs, packaged parsers and real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`

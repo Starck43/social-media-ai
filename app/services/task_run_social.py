@@ -454,7 +454,9 @@ async def build_digest(session, context, step, inputs, resources):
         personal_billing_execution={"job_id": context.job_id, "initiated_by_user_id": context.principal_id},
         personal_billing_stage=STAGE_DIGEST_SUMMARY,
     )
-    await journal_scoped_attempts({STAGE_DIGEST_SUMMARY: envelope}, purpose=PURPOSE_DIGEST)
+    await journal_scoped_attempts(
+        {STAGE_DIGEST_SUMMARY: envelope}, purpose=PURPOSE_DIGEST, task_payload={"job_id": context.job_id}
+    )
     summary = validate_output(envelope.get("parsed"), DigestSummary)
     digest = await DigestRun.objects.create(
         session=session,

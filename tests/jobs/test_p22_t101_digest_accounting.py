@@ -121,6 +121,8 @@ async def test_digest_accounting_survives_reversal(world, monkeypatch, lost):
             assert state.status == ("reserved" if lost else "settled")
             if lost:
                 assert state.reserved_usd > DIGEST and state.settled_usd == 0
+                prior = (await db.scalars(select(LLMOutcomeEvent).filter_by(dispatch_id=receipt.dispatch_id))).one()
+                assert prior.event_id == state.latest_event_id and prior.outcome == "unknown" and prior.cost_usd is None
             rows = (await db.scalars(select(DigestRun).filter_by(tenant_id=world.tenant))).all()
             if lost:
                 assert not rows
@@ -168,17 +170,21 @@ async def test_digest_accounting_survives_reversal(world, monkeypatch, lost):
         ).one()
         assert entry.account_id == world.account and entry.event_id == state.latest_event_id
         assert entry.utc_day == receipt.utc_day and entry.settled_delta_usd == DIGEST
+        if lost:
+            assert entry.event_id == event["event_id"]
+            assert await db.scalar(select(DigestRun.id).filter_by(tenant_id=world.tenant)) is None
         day = (await db.scalars(select(PersonalLLMBudgetDay).filter_by(account_id=world.account))).one()
         assert day.settled_usd == ANALYSIS + DIGEST and day.reserved_usd == 0
         attempts = (await db.scalars(select(LLMAttempt).filter_by(tenant_id=world.tenant))).all()
-        assert len(attempts) == 2
+        assert len(attempts) == 2 and {row.job_id for row in attempts} == {job.id}
+        (analysis,) = [row for row in attempts if row.stage == "text_analysis"]
+        assert analysis.source_id == world.source and analysis.cost_usd == ANALYSIS
         (journal,) = [row for row in attempts if row.stage == STAGE_DIGEST_SUMMARY]
         assert journal.purpose == PURPOSE_DIGEST
         assert journal.outcome == ("failed_transport" if lost else "succeeded")
         assert journal.cost_usd == (None if lost else DIGEST)
         assert journal.agent_task_id is journal.source_id is None
         assert journal.llm_model_row_id == receipt.llm_model_row_id
-        assert journal.job_id == job.id
         assert journal.attempt_key == attempt_key(
             tenant_id=world.tenant,
             purpose=PURPOSE_DIGEST,

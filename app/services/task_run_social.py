@@ -15,32 +15,13 @@ from app.services.task_parameters import parse_step_parameters
 from app.services.task_run_operations import StepOutput, date_window
 
 
-async def _read_sources(session, context, step, inputs, resources, *, derived=None):
-    from app.services.collection.context import build_collection_context, platform_name
-    from app.services.monitoring.collector import ContentCollector
-    from app.services.social.connector_authorizations import AuthorizationUnavailable
-    from app.services.social.credentials import AuthorizationRequired
-    from app.services.social.platform_config import PlatformConfigurationError
-    from app.services.social.rate_limit import SourceRateLimited
-    from app.services.social.vk_client import VKSelectedRequestError
-    from app.services.social.vk_connections import VKConnectionDenied
-    from app.services.social.vk_task_access import vk_task_access_scope
+def social_read_settings(plan, step, effective_at):
+    """Resolve the same window and query for execution and staged retirement."""
     from app.services.task_plans import materialize_task_plan_window
-    from app.services.task_run_worker import TaskStepUnavailable
 
-    preview = context.plan.effect_preview if step.operation == "social.cached" else None
-    rehearsal = context.plan.effect_rehearsal if step.operation == "social.cached" else None
-    if (preview is not None and not context.plan.dry_run) or (
-        (preview is not None or rehearsal is not None) and len(resources) != 1
-    ):
-        raise TaskStepUnavailable("unsupported_execution_effects")
     parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else None
     window = parameters.window if parameters is not None else step.window
-    payload = (
-        materialize_task_plan_window({"task_plan": context.plan.social_plan}, context.effective_at)
-        if context.plan.social_plan
-        else {}
-    )
+    payload = materialize_task_plan_window({"task_plan": plan.social_plan}, effective_at) if plan.social_plan else {}
     if window is None and payload:
         from app.services.task_parameters import ReadWindow
 
@@ -52,6 +33,43 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
         if parameters is not None and parameters.collection.queries
         else None
     )
+    return parameters, window, payload, selection_scope
+
+
+def select_read_rows(rows, selection_scope):
+    if selection_scope is not None:
+        # A shared source can already contain a row selected by another run.
+        # Evaluate the current run's scope before linking it to this receipt.
+        items = [row.as_agent_item() for row in rows]
+        selection = select_for_collection(
+            items,
+            selection_scope,
+            thread=any(item.get("content_type") == "comment" for item in items),
+        )
+        selected = {id(item) for item in selection.selected}
+        rows = [row for row, item in zip(rows, items, strict=True) if id(item) in selected]
+    return rows
+
+
+async def _read_sources(session, context, step, inputs, resources, *, derived=None):
+    from app.services.collection.context import build_collection_context, platform_name
+    from app.services.monitoring.collector import ContentCollector
+    from app.services.social.connector_authorizations import AuthorizationUnavailable
+    from app.services.social.credentials import AuthorizationRequired
+    from app.services.social.platform_config import PlatformConfigurationError
+    from app.services.social.rate_limit import SourceRateLimited
+    from app.services.social.vk_client import VKSelectedRequestError
+    from app.services.social.vk_connections import VKConnectionDenied
+    from app.services.social.vk_task_access import vk_task_access_scope
+    from app.services.task_run_worker import TaskStepUnavailable
+
+    preview = context.plan.effect_preview if step.operation == "social.cached" else None
+    rehearsal = context.plan.effect_rehearsal if step.operation == "social.cached" else None
+    if (preview is not None and not context.plan.dry_run) or (
+        (preview is not None or rehearsal is not None) and len(resources) != 1
+    ):
+        raise TaskStepUnavailable("unsupported_execution_effects")
+    parameters, window, payload, selection_scope = social_read_settings(context.plan, step, context.effective_at)
     output, coverage = [], []
     for resource in resources:
         selection = resource.selection
@@ -210,17 +228,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             result = await preview_keywords(preview, texts)
             return StepOutput([], result["matched"], effect_preview=result)
         rows = list(await session.scalars(query))
-        if selection_scope is not None:
-            # A shared source can already contain a row selected by another run.
-            # Evaluate the current run's scope before linking it to this receipt.
-            items = [row.as_agent_item() for row in rows]
-            selection = select_for_collection(
-                items,
-                selection_scope,
-                thread=any(item.get("content_type") == "comment" for item in items),
-            )
-            selected = {id(item) for item in selection.selected}
-            rows = [row for row, item in zip(rows, items, strict=True) if id(item) in selected]
+        rows = select_read_rows(rows, selection_scope)
         output.extend([[source.id, row.id] for row in rows])
     return StepOutput(
         output,

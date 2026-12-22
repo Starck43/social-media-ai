@@ -729,25 +729,76 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
         self, session: Any, source_id: int, tenant_id: int, hashes: Sequence[str], current_fingerprint: str
     ) -> set[str]:
         """Keep staged rows needed by another active or queued context in its date window."""
-        from app.models import AgentScenario, AnalyzedContentReceipt, CollectedItem, Job, Source
+        from app.models import AnalyzedContentReceipt, CollectedItem, Job
+        from app.services.collection.staged_consumers import canonical_consumers, needs_legacy_consumers
+
+        rows = (
+            await session.scalars(
+                select(CollectedItem)
+                .where(
+                    CollectedItem.tenant_id == tenant_id,
+                    CollectedItem.source_id == source_id,
+                    CollectedItem.content_hash.in_(list(hashes)),
+                )
+                .order_by(CollectedItem.id)
+                .with_for_update()
+            )
+        ).all()
+        if not rows:
+            return set(hashes)
+        pending, context_hashes = await canonical_consumers(session, rows, current_fingerprint)
+        # Never delete a later arrival missing from the locked candidate set.
+        dates = {row.content_hash: row.published_at.date() if row.published_at is not None else None for row in rows}
+        pending.update(set(hashes) - dates.keys())
+        if await needs_legacy_consumers(session):
+            await self._legacy_consumers(source_id, tenant_id, dates, current_fingerprint, pending, context_hashes)
+        elif await session.scalar(
+            select(Job.id)
+            .where(
+                Job.tenant_id == tenant_id,
+                Job.status.in_(("pending", "running")),
+                Job.job_type.in_(("analyze", "collect")),
+            )
+            .limit(1)
+        ):
+            # Detached queued work may have relied on the old source default.
+            return set(hashes)
+        if context_hashes:
+            fingerprints = list({fingerprint for fingerprint, _ in context_hashes})
+            all_hashes = set().union(*context_hashes.values())
+            completed = await AnalyzedContentReceipt.objects.covered_by_contexts(
+                source_id, fingerprints, list(all_hashes), tenant_id=tenant_id
+            )
+            scenario_ids = {scenario_id for _, scenario_id in context_hashes if scenario_id is not None}
+            completed_by_scenario: dict[int, set[str]] = {}
+            if scenario_ids:
+                receipts = (
+                    await AnalyzedContentReceipt.objects.filter(
+                        AnalyzedContentReceipt.scenario_id.in_(scenario_ids),
+                        AnalyzedContentReceipt.content_hash.in_(all_hashes),
+                        source_id=source_id,
+                        tenant_id=tenant_id,
+                    )
+                    .values(AnalyzedContentReceipt.scenario_id, AnalyzedContentReceipt.content_hash)
+                    .rows()
+                )
+                for scenario_id, digest in receipts:
+                    completed_by_scenario.setdefault(scenario_id, set()).add(digest)
+            for (fingerprint, scenario_id), eligible in context_hashes.items():
+                pending.update(
+                    eligible - completed.get(fingerprint, set()) - completed_by_scenario.get(scenario_id, set())
+                )
+        return pending
+
+    @staticmethod
+    async def _legacy_consumers(source_id, tenant_id, dates, current_fingerprint, pending, context_hashes):
+        from app.models import AgentScenario, Job, Source
         from app.models.managers.agent_task_manager import AgentTaskManager
         from app.services.ai.analysis_context import analysis_fingerprint
         from app.services.ai.scenario_schema import compile_scenario_output
         from app.utils.date_parsing import universal_date_parser
 
-        rows = (
-            await session.execute(
-                select(CollectedItem.content_hash, CollectedItem.published_at).where(
-                    CollectedItem.tenant_id == tenant_id,
-                    CollectedItem.source_id == source_id,
-                    CollectedItem.content_hash.in_(list(hashes)),
-                )
-            )
-        ).all()
-        if not rows:
-            # No candidate matched this source and tenant. Protect any later arrival.
-            return set(hashes)
-        dates = {digest: (published.date() if published is not None else None) for digest, published in rows}
+        hashes = dates.keys()
         contexts: list[tuple[Any, dict[str, Any], dict[str, Any]]] = []
         task_manager = AgentTaskManager()
         scheduled = await task_manager.filter(
@@ -791,8 +842,6 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
 
         default_scenario = await AgentScenario.objects.get_default_scenario(tenant_id=tenant_id)
         source = await Source.objects.filter(id=source_id, tenant_id=tenant_id).first()
-        pending: set[str] = set()
-        context_hashes: dict[tuple[str, int | None], set[str]] = {}
         for task, task_payload, job_payload in contexts:
             if task is not None and task.job_type == "collect" and not task_payload.get("analyze_inline"):
                 continue
@@ -850,32 +899,6 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
             if eligible:
                 force = task is None and bool(job_payload.get("force_reanalyze"))
                 context_hashes.setdefault((fingerprint, None if force else scenario.id), set()).update(eligible)
-        if context_hashes:
-            fingerprints = list({fingerprint for fingerprint, _ in context_hashes})
-            all_hashes = set().union(*context_hashes.values())
-            completed = await AnalyzedContentReceipt.objects.covered_by_contexts(
-                source_id, fingerprints, list(all_hashes), tenant_id=tenant_id
-            )
-            scenario_ids = {scenario_id for _, scenario_id in context_hashes if scenario_id is not None}
-            completed_by_scenario: dict[int, set[str]] = {}
-            if scenario_ids:
-                receipts = (
-                    await AnalyzedContentReceipt.objects.filter(
-                        AnalyzedContentReceipt.scenario_id.in_(scenario_ids),
-                        AnalyzedContentReceipt.content_hash.in_(all_hashes),
-                        source_id=source_id,
-                        tenant_id=tenant_id,
-                    )
-                    .values(AnalyzedContentReceipt.scenario_id, AnalyzedContentReceipt.content_hash)
-                    .rows()
-                )
-                for scenario_id, digest in receipts:
-                    completed_by_scenario.setdefault(scenario_id, set()).add(digest)
-            for (fingerprint, scenario_id), eligible in context_hashes.items():
-                pending.update(
-                    eligible - completed.get(fingerprint, set()) - completed_by_scenario.get(scenario_id, set())
-                )
-        return pending
 
     @staticmethod
     async def delete_run(session: Any, run_id: int) -> int:

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from decimal import Decimal
 
+import httpx
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.orm import selectinload
@@ -12,7 +13,9 @@ from sqlalchemy.orm import selectinload
 from app.core.database import async_session_maker
 from app.jobs import progress
 from app.jobs.claim_outcomes import JobClaim
+from app.jobs.dispatcher import _execute_claimed
 from app.models import (
+    AgentScenario,
     Job,
     LLMAttempt,
     LLMDispatchReceipt,
@@ -26,6 +29,7 @@ from app.models.billing.ledger import PersonalLLMBudgetDay, PersonalLLMLedgerEnt
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import TaskRun
+from app.services.ai import llm_client
 from app.services.ai.attempt_journal import attempt_key
 from app.services.billing.personal_ledger import reserve_personal_dispatch
 from app.services.execution_plan_contracts import ExecutionPlanError
@@ -218,3 +222,59 @@ async def test_unknown_dispatch_settles_once_after_schedule_restoration(world):
         assert recorded.cost_usd is None and recorded.cost_certainty == "undefined"
         assert recorded.outcome == "failed_transport"
     assert world.calls == ["post"] and await JobManager.claim_job(job.id) is None
+
+
+async def test_successful_paid_response_has_one_job_bound_attempt(world, monkeypatch):
+    class Transport:
+        async def post(self, url, **kwargs):
+            assert url == "https://t99-rehearsal.invalid/v1/chat/completions"
+            world.calls.append("post")
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": '{"summary":"Synthetic accepted result"}'}}],
+                    "usage": {"prompt_tokens": 8, "completion_tokens": 1, "cost": "0.0009"},
+                },
+            )
+
+    @asynccontextmanager
+    async def transport():
+        yield Transport()
+
+    monkeypatch.setattr(llm_client, "provider_http_client", transport)
+    async with async_session_maker() as db, db.begin():
+        scenario = await db.get(AgentScenario, world.scenario)
+        scenario.output_schema = {
+            "type": "object",
+            "properties": {"summary": {"type": "string"}},
+            "required": ["summary"],
+        }
+    task, ref = await _plan(world)
+    with world.scope():
+        admitted = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="ah-ok")
+    async with _park_empty_schedules():
+        job = await JobManager.claim_job(admitted.job_id)
+        outcome = await _execute_claimed(job)
+        assert world.calls == ["post"] and outcome["status"] == "done"
+    async with async_session_maker() as db:
+        receipt, personal, _, state, day = await _rows(db, world, job.id)
+        journal = (await db.scalars(select(LLMAttempt).filter_by(tenant_id=world.tenant))).one()
+        assert state.status == "settled" and day.reserved_usd == 0
+        assert journal.cost_usd == day.settled_usd == Decimal("0.0009")
+        assert journal.outcome == "succeeded"
+        assert personal.payer_user_id == personal.initiated_by_user_id == world.user
+        assert journal.job_id == receipt.job_id == job.id and journal.agent_task_id is None
+        assert journal.source_id == world.source and journal.llm_model_row_id == receipt.llm_model_row_id
+        assert journal.attempt_key == attempt_key(
+            tenant_id=world.tenant,
+            purpose="analysis",
+            stage="text_analysis",
+            source_id=world.source,
+            analysis_date=journal.analysis_date,
+            job_id=job.id,
+            agent_task_id=None,
+            model_id=receipt.model_id,
+            prompt_tokens=8,
+            completion_tokens=1,
+            dispatch_id=receipt.dispatch_id,
+        )

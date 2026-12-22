@@ -1,6 +1,82 @@
 /* Today dashboard interactive drawers: quick reply (with workspace/actor-scoped draft retention) and decision review. */
 (() => {
   const memDrafts = new Map();
+  let vkAttentionRequest;
+
+  document.addEventListener('today:vk-verified', async ({detail}) => {
+    const root = document.querySelector('[data-today-workspace]');
+    const dialog = document.getElementById('source-connect-dialog');
+    const attention = root?.querySelector('#today-attention');
+    const row = [...(attention?.querySelectorAll('[data-today-personal-vk]') || [])]
+      .find((node) => node.dataset.todayItem === detail?.itemKey);
+    if (!row || !dialog || !root.dataset.workspaceId || !root.dataset.userId) return;
+
+    vkAttentionRequest?.abort();
+    const request = new AbortController();
+    vkAttentionRequest = request;
+    const locationKey = () => window.location.pathname + window.location.search;
+    const url = locationKey();
+    try {
+      // Re-read the canonical, authenticated Today view for this exact scope.
+      // A generic connected VK card is not evidence about other bindings.
+      const response = await fetch(url, {
+        credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
+      });
+      if (!response.ok) return;
+      const view = document.createElement('template');
+      view.innerHTML = await response.text();
+      const fresh = view.content.querySelector('[data-today-workspace]');
+      if (fresh?.dataset.workspaceId !== root.dataset.workspaceId || fresh?.dataset.userId !== root.dataset.userId) {
+        return;
+      }
+      const verified = fresh.querySelector('#today-attention[data-today-attention-complete]');
+      // Personal warning keys include the state. A changed-but-still-stale
+      // connection must retain its warning even if its previous key vanished.
+      if (!verified || verified.querySelector('[data-today-personal-vk]')) return;
+
+      const apply = () => {
+        if (request.signal.aborted || vkAttentionRequest !== request || !root.isConnected ||
+            !row.isConnected || locationKey() !== url) return;
+        if (dialog.open) {
+          dialog.addEventListener('close', () => queueMicrotask(apply), {once: true});
+          return;
+        }
+        const list = row.parentElement;
+        const remaining = list.children.length - 1;
+        const freshEmpty = verified.querySelector('[data-today-section-empty="attention"]');
+        if (!remaining && !freshEmpty) return;
+
+        const summary = [...root.querySelectorAll('.today-brief-warnings [data-today-personal-vk-open]')]
+          .find((node) => node.dataset.todayPersonalVkOpen === detail.itemKey);
+        if (row.contains(document.activeElement)) {
+          attention.focus({preventScroll: true});
+        } else if (summary?.contains(document.activeElement)) {
+          const heading = summary.closest('[data-today-section="brief"]')?.querySelector('.today-brief-title');
+          if (heading) {
+            heading.tabIndex = -1;
+            heading.focus({preventScroll: true});
+          }
+        }
+
+        if (summary) {
+          const group = summary.parentElement;
+          summary.remove();
+          if (!group.children.length) group.remove();
+        }
+        row.remove();
+        if (!remaining) {
+          attention.replaceChildren(freshEmpty.cloneNode(true));
+        } else {
+          const count = attention.querySelector('.today-count');
+          if (count) count.textContent = String(remaining);
+        }
+      };
+      apply();
+    } catch (_) {
+      // Keep the existing warning when an authenticated, complete read fails.
+    }
+  });
 
   function draftStorageKey(threadId) {
     const root = document.querySelector('[data-today-workspace]');

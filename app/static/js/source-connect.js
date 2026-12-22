@@ -47,10 +47,10 @@
         content.removeAttribute('aria-busy');
         const verified = await window.authorizeSourceVK(vkUrl, status, status);
         if (!status.isConnected || !dialog.open) return;
-        await load(endpoint, null, verified ? 'Вход не подтверждён. Попробуйте ещё раз.' : status.textContent);
+        await load(endpoint, null, verified ? 'Вход не подтверждён. Попробуйте ещё раз.' : status.textContent, verified === true);
     }
 
-    async function load(url = endpoint, body = null, notice = null) {
+    async function load(url = endpoint, body = null, notice = null, verifiedVK = false) {
         if (pending) return;
         const request = new AbortController();
         pending = request;
@@ -102,7 +102,7 @@
                 }
             }
             const todayRow = dialog.shellLauncher?.closest('.today-connection-row');
-            if (todayRow && step.dataset.serviceState === 'connected') {
+            if (todayRow && platform !== 'vk' && step.dataset.serviceState === 'connected') {
                 todayRow.classList.add('is-reconnected');
                 const meta = todayRow.querySelector('.today-row-meta');
                 if (meta) meta.textContent = 'Подключение восстановлено.';
@@ -122,6 +122,10 @@
             }
             content.replaceChildren(step);
             content.dispatchEvent(new CustomEvent('shell:popover-mount', {bubbles:true}));
+            const itemKey = dialog.shellLauncher?.dataset.todayPersonalVkOpen;
+            if (itemKey && verifiedVK && platform === 'vk' && response.ok && step.dataset.serviceState === 'connected') {
+                document.dispatchEvent(new CustomEvent('today:vk-verified', {detail: {itemKey}}));
+            }
         } catch {
             if (request !== pending || !dialog.open) return;
             content.textContent = body

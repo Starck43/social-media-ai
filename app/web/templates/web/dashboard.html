@@ -262,6 +262,7 @@
                                data-dialog-open="source-connect-dialog"
                                data-source-connect="{{ _w_plat }}"
                                data-service-state="{{ _w_att.get('connect_state') or 'renew' }}"
+                               {% if _w_plat == 'vk' and _w_att.get('kind') == 'personal_connection' %}data-today-personal-vk-open="{{ _w_key }}"{% endif %}
                                data-connect-title="{{ _w_att.get('connect_title') or w.label }}">
                                 {{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span>
                             </a>
@@ -481,7 +482,9 @@
 
         {% if attention_sec %}
         <div class="today-attention-slot">
-            <section id="today-attention" tabindex="-1" data-today-section="attention" class="min-w-0 today-section today-section-attention" aria-label="Подключения и доставка">
+            <section id="today-attention" tabindex="-1" data-today-section="attention"
+                     {% if attention_sec.get('status') == 'ok' and not attention_sec.get('reason') %}data-today-attention-complete{% endif %}
+                     class="min-w-0 today-section today-section-attention" aria-label="Подключения и доставка">
                 {% if attention_sec.get('status') == 'unavailable' %}
                 <div class="today-section-head">
                     <h2>Подключения и доставка</h2>
@@ -498,7 +501,8 @@
                     {% for item in attention_sec['items'] %}
                     {% set _conn_plat = item.get('connect_platform') or '' %}
                     {% set _item_plat = item.get('platform') or _conn_plat %}
-                    <li data-today-item="{{ item.item_key }}" class="today-connection-row">
+                    <li data-today-item="{{ item.item_key }}" class="today-connection-row"
+                        {% if item.kind == 'personal_connection' and _item_plat == 'vk' %}data-today-personal-vk{% endif %}>
                         <div class="today-connection-lead">
                             <span class="today-connection-icon{% if item.get('stale_or_unavailable') %} today-connection-icon--warn{% endif %}" aria-hidden="true">
                                 {% if _item_plat in ('vk', 'telegram', 'slack', 'max') %}
@@ -527,6 +531,7 @@
                                     data-dialog-open="source-connect-dialog"
                                     data-source-connect="{{ _conn_plat }}"
                                     data-service-state="{{ item.get('connect_state') or 'renew' }}"
+                                    {% if item.kind == 'personal_connection' and _conn_plat == 'vk' %}data-today-personal-vk-open="{{ item.item_key }}"{% endif %}
                                     data-connect-title="{{ item.get('connect_title') or item.title }}">
                                 {{ icon(item.get('action_icon') or 'refresh', 'today-action-icon') }}
                                 <span>{{ item.get('action_label') or 'Переподключить' }}</span>

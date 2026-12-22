@@ -23,6 +23,7 @@ def _render_state(
     include_completed=False,
     include_vk_warning=False,
     unavailable_sections=(),
+    extra_attention=(),
 ):
     def row(task_id, title, **fields):
         attrs = task(**fields)
@@ -121,6 +122,12 @@ def _render_state(
         else []
     )
 
+    att_items += list(extra_attention)
+    warnings += [
+        {"label": item["title"], "href": "#today-attention", "item_key": item["item_key"]}
+        for item in extra_attention
+        if item["kind"] == "workspace_connection"
+    ]
     snapshot = {
         "workspace_id": 7,
         "user_id": 10,
@@ -317,4 +324,155 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
         expect(dec_dlg.locator("[data-decision-approve-form] .ui-button-primary")).to_be_visible()
         page.keyboard.press("Escape")
         expect(dec_dlg).not_to_be_visible()
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    ("entry", "outcome", "width"),
+    [
+        ("brief", "recovered", 1440),
+        ("attention", "recovered", 390),
+        ("brief", "cancel", 390),
+        ("attention", "still_stale", 1440),
+        ("brief", "unavailable", 1440),
+        ("brief", "context_changed", 1440),
+    ],
+)
+def test_vk_today_reconciliation_updates_only_the_verified_personal_warning(entry, outcome, width):
+    from playwright.sync_api import expect, sync_playwright
+
+    from tests.unit_web.test_p22_t103_source_detail import render
+    from tests.unit_web.test_p22_t110_source_connections import card
+
+    workspace = {
+        "item_key": "attention:ws_conn:7:19",
+        "kind": "workspace_connection",
+        "platform": "vk",
+        "connect_platform": "vk",
+        "title": "Рабочее подключение VK всё ещё требует внимания",
+        "summary": "Другой доступ",
+        "href": "/settings?tab=connections",
+        "stale_or_unavailable": True,
+    }
+    digest = {
+        "item_key": "attention:digest_delivery:7:20",
+        "kind": "digest_delivery",
+        "title": "Доставка дайджеста #20",
+        "summary": "Ошибка доставки",
+        "href": "/digests#delivery",
+        "stale_or_unavailable": True,
+        "actor_state": None,
+    }
+    initial = _render_state(include_vk_warning=True, extra_attention=(workspace, digest))
+    fresh = _render_state(
+        include_vk_warning=outcome == "still_stale",
+        unavailable_sections=("attention",) if outcome == "unavailable" else (),
+        extra_attention=(workspace, digest) if outcome not in ("unavailable", "context_changed") else (),
+    )
+    if outcome == "still_stale":
+        fresh = fresh.replace("conn:personal:vk", "conn:personal:vk:renewal_unverified")
+    if outcome == "context_changed":
+        fresh = fresh.replace('data-workspace-id="7"', 'data-workspace-id="8"')
+
+    # Real Today/connector markup and app JavaScript; only the server transport and VK popup are synthetic.
+    page_html = initial.replace(
+        "<html>",
+        '<html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+        + "".join(
+            f'<link rel="stylesheet" href="/static/css/{asset}.css">'
+            for asset in ("theme", "ui", "ui-connectors", "shell", "work-redesign", "today-agenda", "sources-dialog")
+        )
+        + "".join(
+            f'<script defer src="/static/js/{asset}.js"></script>'
+            for asset in ("shell", "source-connect", "today-actions")
+        )
+        + '</head><body class="ui-shell"><main id="page-content" tabindex="-1">',
+    ).replace("</html>", "</main>" + render("_source_connect_dialog") + "</body></html>")
+    reads, transport, posts = [], [], []
+    url = "https://today.invalid/web/?scope=mine&show_dismissed=1"
+
+    def serve(route):
+        request = route.request
+        parts = urlsplit(request.url)
+        if parts.netloc != "today.invalid":
+            return route.abort()
+        if request.method != "GET":
+            posts.append(parts.path)
+            return route.abort()
+        if request.url == url:
+            if request.is_navigation_request():
+                return route.fulfill(content_type="text/html", body=page_html)
+            reads.append(route)
+            return None
+        if parts.path == "/web/settings" and request.headers.get("x-source-connect") == "vk":
+            transport.append(request.url)
+            state = "renew" if outcome == "cancel" else "connected"
+            return route.fulfill(content_type="text/html", body=card("vk", state))
+        asset = ROOT / "app" / parts.path.lstrip("/")
+        if parts.path.startswith("/static/") and asset.is_file():
+            return route.fulfill(path=asset)
+        return route.abort()
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page(viewport={"width": width, "height": 900})
+        page.route("**/*", serve)
+        page.goto(url)
+        page.evaluate(
+            """(cancelled) => {
+                window.authorizeSourceVK = async (_url, _anchor, status) => {
+                    status.textContent = cancelled ? 'Вход отменён' : 'Доступ проверяется';
+                    return !cancelled;
+                };
+            }""",
+            outcome == "cancel",
+        )
+        summary = page.locator('[data-today-section="brief"] [data-today-personal-vk-open]')
+        attention = page.locator("#today-attention")
+        row = attention.locator("[data-today-personal-vk]")
+        launcher = summary if entry == "brief" else row.locator("[data-today-personal-vk-open]")
+        dlg = page.locator("#source-connect-dialog")
+        decision = page.locator('[data-today-item="decision:8"]')
+        digest_row = attention.locator('[data-today-item="attention:digest_delivery:7:20"]')
+        other_vk = attention.locator('[data-today-item="attention:ws_conn:7:19"]')
+        decision.evaluate("node => node.dataset.testUnchanged = 'yes'")
+        digest_row.evaluate("node => node.dataset.testUnchanged = 'yes'")
+        other_vk.evaluate("node => node.dataset.testUnchanged = 'yes'")
+        expect(attention.locator(".today-count")).to_have_text("3")
+        if outcome == "cancel":
+            launcher.click()
+            expect(dlg.get_by_role("alert")).to_contain_text("Вход отменён")
+        else:
+            with page.expect_request(lambda req: req.url == url and not req.is_navigation_request()):
+                launcher.click()
+            expect(dlg.locator(".source-connect-success")).to_be_visible()
+        expect(summary).to_have_count(1)
+        expect(row).to_have_count(1)
+
+        # Close while the authoritative Today refresh is pending.
+        page.keyboard.press("Escape")
+        expect(dlg).to_be_hidden()
+        expect(launcher).to_be_focused()
+        if outcome != "cancel":
+            assert len(reads) == 1
+            with page.expect_response(lambda response: response.url == url):
+                reads[0].fulfill(content_type="text/html", body=fresh)
+        else:
+            assert not reads
+
+        if outcome == "recovered":
+            expect(summary).to_have_count(0)
+            expect(row).to_have_count(0)
+            expect(attention.locator(".today-count")).to_have_text("2")
+            focus = page.locator(".today-brief-title") if entry == "brief" else attention
+            expect(focus).to_be_focused()
+        else:
+            expect(summary).to_have_count(1)
+            expect(row).to_have_count(1)
+            expect(attention.locator(".today-count")).to_have_text("3")
+        for node in (decision, digest_row, other_vk):
+            expect(node).to_have_attribute("data-test-unchanged", "yes")
+        assert len(transport) == 1
+        assert not posts
+        expect(page).to_have_url(url)
         browser.close()

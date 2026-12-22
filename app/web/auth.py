@@ -235,7 +235,9 @@ async def invite_submit(request: Request, code: str = Form(...), token: str = Fo
             needs_workspace=not request.state.memberships,
         )
     add_flash(request, "success", "Вы присоединены к workspace.")
-    return remember_workspace(request, RedirectResponse("/", status_code=302), _user_id_of(request), result["tenant_id"])
+    return remember_workspace(
+        request, RedirectResponse("/", status_code=302), _user_id_of(request), result["tenant_id"]
+    )
 
 
 # --------------------------------------------------- extra workspaces ----

@@ -29,9 +29,7 @@ def catalog(sources, *, readonly=False, email_state="connected", vk_state="renew
             sources=sources,
             source_connections=statuses,
             connectors=source_service_specs(),
-            connector_states={
-                "vk": vk_state, "email": email_state, "telegram": "unavailable", "yandex_disk": "add"
-            },
+            connector_states={"vk": vk_state, "email": email_state, "telegram": "unavailable", "yandex_disk": "add"},
             resources=[dict(title="Письма", platform="email", kind="Почта", path="INBOX")] if not readonly else [],
             perms=Perms(not readonly),
         ),

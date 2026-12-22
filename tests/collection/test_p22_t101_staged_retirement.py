@@ -15,6 +15,7 @@ from app.services.ai.dedup import item_hash
 from app.services.ai.scenario_schema import compile_scenario_output
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
+from app.services.task_parameters import parse_collection_parameters
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_social import _retire_task_staged
 from app.services.task_run_triggers import task_trigger_service
@@ -33,7 +34,7 @@ async def _publish(tenant, source, *, scheduled=False, window=None, queries=None
     task = await task_service.create(CreateTask(title="Shared cache"))
     reader = {"name": "read", "operation": "social.cached", "bindings": ["cache"]}
     if queries:
-        reader["parameters"] = {"collection": {"queries": queries}, "window": window}
+        reader["parameters"] = {"collection": parse_collection_parameters({"queries": queries}), "window": window}
     elif window:
         reader["window"] = window
     plan = {

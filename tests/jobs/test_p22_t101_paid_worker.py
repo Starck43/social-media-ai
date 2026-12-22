@@ -16,6 +16,7 @@ from app.jobs.claim_outcomes import JobClaim
 from app.jobs.dispatcher import _execute_claimed
 from app.models import (
     AgentScenario,
+    CollectedItem,
     Job,
     LLMAttempt,
     LLMDispatchReceipt,
@@ -224,7 +225,7 @@ async def test_unknown_dispatch_settles_once_after_schedule_restoration(world):
     assert world.calls == ["post"] and await JobManager.claim_job(job.id) is None
 
 
-async def test_successful_paid_response_has_one_job_bound_attempt(world, monkeypatch):
+async def test_successful_paid_response_has_one_job_bound_attempt(world, monkeypatch, caplog):
     class Transport:
         async def post(self, url, **kwargs):
             assert url == "https://t99-rehearsal.invalid/v1/chat/completions"
@@ -256,8 +257,10 @@ async def test_successful_paid_response_has_one_job_bound_attempt(world, monkeyp
         job = await JobManager.claim_job(admitted.job_id)
         outcome = await _execute_claimed(job)
         assert world.calls == ["post"] and outcome["status"] == "done"
+        assert "task_staged_retirement_failed" not in caplog.text
     async with async_session_maker() as db:
         receipt, personal, _, state, day = await _rows(db, world, job.id)
+        assert (await db.scalars(select(CollectedItem.id).filter_by(source_id=world.source))).one()
         journal = (await db.scalars(select(LLMAttempt).filter_by(tenant_id=world.tenant))).one()
         assert state.status == "settled" and day.reserved_usd == 0
         assert journal.cost_usd == day.settled_usd == Decimal("0.0009")

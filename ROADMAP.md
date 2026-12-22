@@ -38,6 +38,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
+- [P22-T139-F1](docs/tasks/p22-t139-f1.md) Scenario header and stable compact choice chips — **IN_PROGRESS** · Astra · `Sentinel_081519eb93c88191b67ad3c8bcd3e3ac` · `P2` · `C2`
+
 
 
 

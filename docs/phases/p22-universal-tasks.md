@@ -180,4 +180,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 136. [P22-T136 — Shared style regressions after #737](../audit/p22/p22-t136.md). **DONE** (2026-12-21; accepted `8781e30c`, integrated `975c3c15`, [#739](https://github.com/Starck43/social-media-ai/pull/739)).
 137. [P22-T137 — Analytics heading hierarchy and exact task actions](../archive/tasks/p22-t137.md). **DONE**. [Audit](../audit/p22/p22-t137.md).
 138. [P22-T138 — Today dashboard layout redesign](../audit/p22/p22-t138.md). **DONE** (2026-12-22; accepted `d29de6f7`, integrated `f3e88930`).
-139. [P22-T139 — Task editor scenario block and instructions icon](p22-t139.md) — READY · OpenCode · [dialogue](opencode://session/ses_d610b7da4ffexlkIufNNiKTXUn).
+139. [P22-T139 — Task editor scenario block and instructions icon](../audit/p22/p22-t139.md). **DONE** (2026-12-22; accepted `cbd37975b`, integrated `ab714a081`).

@@ -341,8 +341,8 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
 def test_vk_today_reconciliation_updates_only_the_verified_personal_warning(entry, outcome, width):
     from playwright.sync_api import expect, sync_playwright
 
-    from tests.unit_web.test_p22_t103_source_detail import render
     from tests.unit_web.test_p22_t110_source_connections import card
+    from tests.unit_web.test_today_connections_and_empty_states import _templates
 
     workspace = {
         "item_key": "attention:ws_conn:7:19",
@@ -374,7 +374,10 @@ def test_vk_today_reconciliation_updates_only_the_verified_personal_warning(entr
     if outcome == "context_changed":
         fresh = fresh.replace('data-workspace-id="7"', 'data-workspace-id="8"')
 
-    # Real Today/connector markup and app JavaScript; only the server transport and VK popup are synthetic.
+    # Import the real shell icon macro before including the exact shared connector dialog.
+    connector_template = _templates().from_string(
+        '{% from "web/_macros.html" import icon %}{% include "web/_source_connect_dialog.html" %}'
+    )
     page_html = initial.replace(
         "<html>",
         '<html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -387,7 +390,7 @@ def test_vk_today_reconciliation_updates_only_the_verified_personal_warning(entr
             for asset in ("shell", "source-connect", "today-actions")
         )
         + '</head><body class="ui-shell"><main id="page-content" tabindex="-1">',
-    ).replace("</html>", "</main>" + render("_source_connect_dialog") + "</body></html>")
+    ).replace("</html>", "</main>" + connector_template.render() + "</body></html>")
     reads, transport, posts = [], [], []
     url = "https://today.invalid/web/?scope=mine&show_dismissed=1"
 

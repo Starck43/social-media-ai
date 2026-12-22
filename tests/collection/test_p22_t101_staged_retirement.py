@@ -297,9 +297,10 @@ async def test_read_holds_staged_ids_until_worker_checkpoint_commit(workspace, d
             async with async_session_maker() as reader, reader.begin():
                 selected = await _read_sources(reader, context, step, {}, [resource])
                 assert selected.count == 1 and selected.output[0][0] == source
-                async with async_session_maker() as other, pytest.raises(DBAPIError) as failure:
-                    await other.scalar(
-                        select(CollectedItem.id).filter_by(id=selected.output[0][1]).with_for_update(nowait=True)
-                    )
+                async with async_session_maker() as other:
+                    with pytest.raises(DBAPIError) as failure:
+                        await other.scalar(
+                            select(CollectedItem.id).filter_by(id=selected.output[0][1]).with_for_update(nowait=True)
+                        )
                 assert failure.value.orig.sqlstate == "55P03"
             assert await _retire(tenant, source, digest) == 1

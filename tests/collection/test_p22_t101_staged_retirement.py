@@ -2,11 +2,15 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from app.core.database import async_session_maker
+from app.integrations.catalog.task_capabilities import ResourceKind
+from app.integrations.task_resources import ResourceSelection
 from app.jobs import progress
 from app.jobs.claim_outcomes import JobClaim
 from app.models import AgentScenario, AgentTask, AnalyzedContentReceipt, CollectedItem, Job, Source
@@ -19,7 +23,7 @@ from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_parameters import parse_collection_parameters
 from app.services.task_run_admission import task_run_service
-from app.services.task_run_social import _retire_task_staged
+from app.services.task_run_social import _read_sources, _retire_task_staged
 from app.services.task_run_triggers import task_trigger_service
 from tests.shared.maintenance_storage import without_schedules
 
@@ -276,3 +280,26 @@ async def test_post_without_external_id_still_matches_text(workspace, drill, vk_
         async with without_schedules(seal=True, sources=True):
             assert await _retire(tenant, source, row.content_hash) == 0
             assert await _left(source) == {row.content_hash}
+
+
+async def test_read_holds_staged_ids_until_worker_checkpoint_commit(workspace, drill, vk_sources):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        digest = await _stage(tenant, source, "Reading")
+        context = SimpleNamespace(
+            tenant_id=tenant,
+            effective_at=datetime.now(timezone.utc),
+            plan=SimpleNamespace(social_plan=None, effect_preview=None, effect_rehearsal=None),
+        )
+        step = SimpleNamespace(operation="social.cached", window=None, parameters=None, max_items=1)
+        resource = SimpleNamespace(selection=ResourceSelection(ResourceKind.SOCIAL_SOURCE, source))
+        async with without_schedules(seal=True, sources=True):
+            async with async_session_maker() as reader, reader.begin():
+                selected = await _read_sources(reader, context, step, {}, [resource])
+                assert selected.count == 1 and selected.output[0][0] == source
+                async with async_session_maker() as other, pytest.raises(DBAPIError) as failure:
+                    await other.scalar(
+                        select(CollectedItem.id).filter_by(id=selected.output[0][1]).with_for_update(nowait=True)
+                    )
+                assert failure.value.orig.sqlstate == "55P03"
+            assert await _retire(tenant, source, digest) == 1

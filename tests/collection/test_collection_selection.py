@@ -393,6 +393,8 @@ async def test_read_sources_filters_by_selected_hashes(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
+    from app.integrations.catalog.task_capabilities import ResourceKind
+    from app.integrations.task_resources import ResourceSelection
     from app.services.task_run_social import _read_sources
     from app.types import SourceType
 
@@ -441,7 +443,7 @@ async def test_read_sources_filters_by_selected_hashes(monkeypatch):
         window=None,
         max_items=100,
     )
-    resource = SimpleNamespace(selection=SimpleNamespace(resource_id=3190, vk_access=None))
+    resource = SimpleNamespace(selection=ResourceSelection(ResourceKind.SOCIAL_SOURCE, 3190))
 
     output = await _read_sources(FakeSession(), context, step, {}, (resource,))
 

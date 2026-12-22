@@ -527,7 +527,8 @@ def test_empty_services_panel_desktop_collapse_connect_and_mobile_drawer(theme):
         playwright_sync.expect(dialog.locator(".source-connect-success")).to_be_visible()
         assert page.evaluate("document.body.style.overflow") == "hidden"
         page.keyboard.press("Escape")
-        playwright_sync.expect(launcher).to_be_focused()
+        playwright_sync.expect(launcher).to_be_hidden()
+        playwright_sync.expect(page.locator("#page-content")).to_be_focused()
         assert page.evaluate("document.body.style.overflow") == "auto"
         browser.close()
 

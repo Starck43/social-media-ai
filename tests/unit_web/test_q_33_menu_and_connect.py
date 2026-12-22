@@ -3,11 +3,13 @@
 from types import SimpleNamespace as NS
 
 import pytest
+from bs4 import BeautifulSoup
 from playwright.sync_api import expect
 from starlette.responses import RedirectResponse
 
 from app.web.source_connect import vk_state
 from app.web.workspace_preference import COOKIE, MAX_AGE, preferred_workspace, remember_workspace
+from tests.unit_web.test_p22_t41_task_edit_ux import _common_ctx, _templates
 from tests.unit_web.test_q_24_source_services import HOME, PANEL, page, serve  # noqa: F401
 
 __source_only__ = True
@@ -61,3 +63,46 @@ def test_verified_vk_return_without_a_launcher_opens_once(page, width):  # noqa:
     page.reload()
     expect(dialog).to_be_hidden()
     assert requests == ["catalog", "vk", "catalog"]
+
+
+@pytest.mark.parametrize("count,expected_open", [(1, True), (3, True), (4, False)])
+def test_account_menu_expands_only_small_workspace_lists(count, expected_open):
+    ctx = _common_ctx()
+    ctx["workspaces"] = [NS(id=i, name=f"Workspace {i}", slug=f"w{i}") for i in range(1, count + 1)]
+    markup = _templates().get_template("web/_shell_nav.html").render(**ctx)
+    menus = BeautifulSoup(markup, "html.parser").select("details.shell-workspace-switcher")
+    assert menus
+    assert all(menu.has_attr("open") == expected_open for menu in menus)
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+def test_task_editor_reuses_one_shared_source_dialog(embedded):
+    ctx = _common_ctx()
+    ctx["request"] = NS(query_params={"embedded": "1"} if embedded else {})
+    markup = _templates().get_template("web/task_quick_create.html").render(
+        **ctx,
+        embedded_editor=embedded,
+        form_values={},
+        automation={
+            "platforms": {"vk": "ВКонтакте"},
+            "sources": [],
+            "scenarios": [],
+            "can_digest": False,
+            "can_create_scenario": False,
+        },
+        selected_sources=set(),
+        context=None,
+        members=[{"id": 8, "username": "starck"}],
+        current_actor_id=8,
+        can_assist=True,
+        timezone_name="Europe/Moscow",
+        origin=None,
+        origin_id=None,
+        boundary="cloud",
+        thread_id=None,
+    )
+    soup = BeautifulSoup(markup, "html.parser")
+    assert len(soup.select("#source-connect-dialog")) == 1
+    assert len(soup.select('script[src$="/source-connect.js"]')) == 1
+    assert soup.select_one('button[type="button"][data-dialog-open="source-connect-dialog"][data-source-connect="vk"]')
+    assert not soup.select_one('a[href^="/connections/vk/authorize"]')

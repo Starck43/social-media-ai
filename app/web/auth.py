@@ -33,6 +33,7 @@ from app.utils.token import create_tokens_pair
 
 from .deps import add_flash, ensure_csrf, render
 from .nav import NAV_ITEMS, PLANNER_SECTION
+from .workspace_preference import remember_workspace
 
 router = APIRouter()
 
@@ -127,6 +128,7 @@ async def login_submit(
     await clear_login_failures(username)
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
+    request.session.pop("app_tenant_id", None)
     return RedirectResponse(_login_target(next) or "/", status_code=302)
 
 
@@ -193,9 +195,8 @@ async def register_submit(
         return render(request, "web/register.html", status_code=409, error=str(error))
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
-    request.session["app_tenant_id"] = tenant_id
     add_flash(request, "success", "Workspace создан. Добавьте первый источник, когда будете готовы.")
-    return RedirectResponse("/", status_code=302)
+    return remember_workspace(request, RedirectResponse("/", status_code=302), user.id, tenant_id)
 
 
 # -------------------------------------------------------------- invite ----
@@ -233,9 +234,8 @@ async def invite_submit(request: Request, code: str = Form(...), token: str = Fo
             error=result["reason"],
             needs_workspace=not request.state.memberships,
         )
-    request.session["app_tenant_id"] = result["tenant_id"]
     add_flash(request, "success", "Вы присоединены к workspace.")
-    return RedirectResponse("/", status_code=302)
+    return remember_workspace(request, RedirectResponse("/", status_code=302), _user_id_of(request), result["tenant_id"])
 
 
 # --------------------------------------------------- extra workspaces ----
@@ -253,9 +253,8 @@ async def new_workspace(request: Request, name: str = Form(""), token: str = For
     except PlanLimitError as error:
         add_flash(request, "error", str(error))
         return RedirectResponse("/invite", status_code=302)
-    request.session["app_tenant_id"] = tenant_id
     add_flash(request, "success", "Workspace создан.")
-    return RedirectResponse("/", status_code=302)
+    return remember_workspace(request, RedirectResponse("/", status_code=302), _user_id_of(request), tenant_id)
 
 
 @router.post("/workspaces/select")
@@ -264,5 +263,5 @@ async def select_workspace(request: Request, tenant_id: int = Form(...), token: 
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse("/", status_code=302)
     if any(m.tenant_id == tenant_id for m in request.state.memberships):
-        request.session["app_tenant_id"] = tenant_id
+        return remember_workspace(request, RedirectResponse("/", status_code=302), _user_id_of(request), tenant_id)
     return RedirectResponse("/", status_code=302)

@@ -19,6 +19,7 @@ from app.models.analysis.ai_analytics import AIAnalytics
 from app.models.collection.source import Source
 
 from .deps import render, tenant_filter_context
+from .workspace_preference import remember_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -830,7 +831,7 @@ async def today_open_other_task(request: Request, workspace_id: int, task_id: in
         return JSONResponse({"error": "storage_unavailable"}, status_code=503)
     if not allowed:
         return JSONResponse({"error": "not_found"}, status_code=404)
-    request.session["app_tenant_id"] = workspace_id
     # Only allow these two fixed, re-authorizing project routes. No redirect input or automatic POST.
     suffix = "/results" if result_id is not None else ""
-    return RedirectResponse(f"/web/tasks/{task_id}{suffix}", status_code=303, headers={"Cache-Control": "no-store"})
+    response = RedirectResponse(f"/web/tasks/{task_id}{suffix}", status_code=303, headers={"Cache-Control": "no-store"})
+    return remember_workspace(request, response, user.id, workspace_id)

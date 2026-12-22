@@ -27,7 +27,7 @@
                 </a>
             </section>
             <div class="shell-menu-group">
-                <details class="shell-workspace-switcher" aria-labelledby="workspaces-{{ menu_id }}">
+                <details class="shell-workspace-switcher" aria-labelledby="workspaces-{{ menu_id }}"{% if 0 < workspaces|length <= 3 %} open{% endif %}>
                     <summary id="workspaces-{{ menu_id }}">
                         {{ icon('layers') }}
                         <span class="shell-workspace-summary">

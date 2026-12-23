@@ -474,7 +474,7 @@ def source_html(rights=True, can_view_tasks=None, can_create_tasks=None, **overr
     return env.get_template("web/source_detail.html").render(**context)
 
 
-def test_source_detail_shows_entity_settings_stats_and_one_task_cta():
+def test_source_detail_separates_canonical_and_unmapped_task_links_without_retry():
     task = NS(
         id=51,
         name="Daily scan",
@@ -483,14 +483,16 @@ def test_source_detail_shows_entity_settings_stats_and_one_task_cta():
         cron_label="Ежедневно",
         next_run_label="завтра",
     )
-    html = source_html(schedules=[task])
+    canonical = NS(id=51, name="Saved task", effective_active=False, href="/web/tasks/51", caption="Без расписания")
+    html = source_html(schedules=[task], canonical_tasks=[canonical])
     assert "Настройки источника" in html
     assert 'href="/tasks/new?source_id=2939"' not in html
-    assert 'name="mode"' in html
-    assert 'name="token_owner"' in html
+    assert 'name="mode"' not in html
+    assert 'name="token_owner"' not in html
     assert 'name="is_active"' in html
     assert "Связанные с источником задачи" in html
-    assert 'href="/web/tasks/legacy/agent/51"' in html
+    assert html.count('href="/web/tasks/legacy/agent/51"') == 1
+    assert html.count('href="/web/tasks/51"') == 1
     assert "Создать задачу для источника" not in html
     assert "progress" not in html.lower()
     assert "Повторить анализ" not in html
@@ -513,7 +515,7 @@ def test_source_create_cta_is_gone_even_with_create_permission():
 
 
 def source_edit_scope(form_data):
-    scope = functions("app/web/sources.py", "source_edit", "_validate_token_owner", "_clean_params")
+    scope = functions("app/web/sources.py", "source_edit", "_validate_platform_compatibility", "_clean_params")
     source = NS(
         id=2939,
         tenant_id=7,
@@ -542,25 +544,22 @@ def source_edit_scope(form_data):
             ("push", "Bot"),
             ("user", "User"),
         ),
-        _workspace_members=AsyncMock(return_value=[NS(id=4), NS(id=8)]),
     )
     return scope, request, source, manager, flashes
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("form_data", "token_owner", "expected_owner", "should_update"),
+    ("form_data", "should_update"),
     [
-        ({"mode": "pull"}, "", 4, True),
-        ({"token_owner": "", "mode": "pull"}, "", None, True),
-        ({"token_owner": "8", "mode": "pull"}, "8", 8, True),
-        ({"token_owner": "99", "mode": "pull"}, "99", 4, False),
+        ({"mode": "pull"}, True),
+        ({"token_owner": "4", "mode": "pull"}, True),
+        ({"token_owner": "", "mode": "pull"}, False),
+        ({"token_owner": "8", "mode": "pull"}, False),
     ],
 )
-async def test_source_edit_token_owner_respects_posted_field_membership(
-    form_data, token_owner, expected_owner, should_update
-):
-    scope, request, _source, manager, flashes = source_edit_scope(form_data)
+async def test_source_edit_keeps_owner_and_rejects_clearing_or_reassignment(form_data, should_update):
+    scope, request, source, manager, flashes = source_edit_scope(form_data)
     response = await scope["source_edit"](
         request,
         2939,
@@ -570,20 +569,21 @@ async def test_source_edit_token_owner_respects_posted_field_membership(
         source_type="",
         is_active="on",
         mode="pull",
-        token_owner=token_owner,
+        token_owner=form_data.get("token_owner", ""),
         token="csrf",
         tenant_id=7,
     )
 
+    assert response.url == "/sources/2939"
     if should_update:
-        assert response.url == "/sources/2939"
         saved_params = manager.update_by_id.await_args.kwargs["params"]
-        assert saved_params.get("token_owner") == expected_owner
+        assert saved_params["token_owner"] == 4
         assert saved_params["runtime_watermark"] == "keep"
     else:
-        assert response.url == "/sources"
+        assert source.params["token_owner"] == 4
         manager.update_by_id.assert_not_awaited()
         flashes.assert_called_once()
+        assert flashes.call_args.args[1] == "error"
     request.form.assert_awaited_once()
 
 

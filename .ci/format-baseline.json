@@ -251,7 +251,6 @@
   "tests/security/test_user_self_role_guard.py": {"sha256":"6edd5f75271cb00f5e201c54960f8a9b067dfd8ea61cac1fce7cea4de4f913e0","tools":["black"]},
   "tests/telegram_admission_guard.py": {"sha256":"826e474d46b29dc41f542ccd3b178fd19f623853751f75bbb2d7d7b7a0649e62","tools":["black","isort"]},
   "tests/unit_services/test_analysis_context.py": {"sha256":"63481c50c83cd9eacc91deb508ef56a7594b05ac07c05b73a107910a3cca4459","tools":["black"]},
-  "tests/unit_web/test_analysis_retry.py": {"sha256":"2b97791825fec1061b74513b934ad018bc4936099836d40137071f7b10b922d4","tools":["black"]},
   "tests/unit_web/test_analytics_inline_progress.py": {"sha256":"d0c9303ca29de5ad7502c76d99f5af0cddb1cd42bc9dc3de82ba2f932ea36393","tools":["black"]},
   "tests/unit_web/test_segmented_task_progress.py": {"sha256":"627bbd9ac4354e0e350572e3e01fa847ab02b873032b12d07121649093189e31","tools":["black","isort"]},
   "tests/unit_web/test_settings_scopes.py": {"sha256":"97138f8f58dc9a43b11719352c6c2ca2a0d820cf74d5bcbde632d01e75dbd396","tools":["black"]},

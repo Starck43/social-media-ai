@@ -6,11 +6,13 @@ lanes while running an existing schedule.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy.exc import DBAPIError, ProgrammingError
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.collection.intent import (
     COLLECTION_JOB_TYPES,
@@ -152,11 +154,25 @@ def plan_lane_migration(
     )
 
 
-def _schema_error(error: Exception) -> LaneMigrationError | None:
-    """Translate a missing `sources.owner_task_id` column into an operator hint."""
-    if "owner_task_id" in str(error):
-        return LaneMigrationError(SCHEMA_HINT)
-    return None
+@asynccontextmanager
+async def _lane_session(task_id: int, tenant_id: int, *, dry_run: bool = False) -> AsyncIterator[AsyncSession]:
+    """Lock before matching so a competing import observes the committed links."""
+    from app.core.database import async_session_maker
+    from app.models.managers.agent_task_manager import AgentTaskManager
+
+    try:
+        async with async_session_maker.begin() as db:
+            if not dry_run:
+                task = await AgentTaskManager().lock_source_target(db, task_id)
+                if task is None:
+                    raise LaneMigrationError(f"task {task_id} not found in this workspace")
+                if task.tenant_id != tenant_id:
+                    raise LaneMigrationError(f"task {task_id} is not in workspace {tenant_id}")
+            yield db
+    except DBAPIError as error:
+        if "owner_task_id" in str(error):
+            raise LaneMigrationError(SCHEMA_HINT) from error
+        raise
 
 
 def _brief(text: Any, limit: int = 120) -> str:
@@ -203,8 +219,8 @@ async def ensure_query_lanes(
     An existing workspace row with the spec's external id is
     reused, never duplicated; a lane owned by another task is refused, never
     taken; nothing is ever deleted; a dry run writes nothing and reports the
-    phrases still without a lane. Link state is checked against the task's
-    loaded sources, so a steady-state re-run performs no writes at all.
+    phrases still without a lane. Link state is checked under the admission
+    lock when writing, so a steady-state re-run performs no writes at all.
 
     `owner_user_id` is the member a newly created lane collects with; None means
     the lane is service-credential only. It is never defaulted to the workspace
@@ -219,8 +235,8 @@ async def ensure_query_lanes(
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.types import SourceType
 
-    try:
-        platform_row = await Platform.objects.filter(platform_type=platform_key).first()
+    async with _lane_session(task_id, task.tenant_id, dry_run=dry_run) as db:
+        platform_row = await Platform.objects.filter(session=db, platform_type=platform_key).first()
         if platform_row is None:
             raise LaneMigrationError(f"platform '{platform_key}' is not configured")
 
@@ -228,6 +244,7 @@ async def ensure_query_lanes(
         by_external: dict[str, Any] = {}
         if external_ids:
             rows = await Source.objects.filter(
+                session=db,
                 tenant_id=int(task.tenant_id),
                 platform_id=platform_row.id,
                 external_id__in=external_ids,
@@ -236,7 +253,7 @@ async def ensure_query_lanes(
         # `add_sources` keeps the links that already exist; only lanes new to
         # the task need a write, which is what keeps a steady-state run
         # read-only.
-        linked = {int(source.id) for source in getattr(task, "sources", None) or []}
+        linked = set() if dry_run else set(await AgentTaskManager().get_sources(task_id, session=db))
 
         outcomes: list[QueryLaneOutcome] = []
         created: list[int] = []
@@ -273,6 +290,7 @@ async def ensure_query_lanes(
                 outcomes.append(QueryLaneOutcome(**common, action="refused", reason=reason))
                 continue
             lane = await Source.objects.create(
+                session=db,
                 platform_id=platform_row.id,
                 name=spec.name,
                 source_type=SourceType.SEARCH,
@@ -287,7 +305,7 @@ async def ensure_query_lanes(
             outcomes.append(QueryLaneOutcome(**common, action="created", source_id=int(lane.id)))
 
         if to_link:
-            await AgentTaskManager().add_sources(task_id, to_link)
+            await AgentTaskManager().add_sources(task_id, to_link, session=db)
 
         return QueryLanesResult(
             outcomes=tuple(outcomes),
@@ -297,11 +315,6 @@ async def ensure_query_lanes(
             refused=tuple(refused),
             missing=tuple(missing),
         )
-    except (ProgrammingError, DBAPIError) as error:
-        guarded = _schema_error(error)
-        if guarded is not None:
-            raise guarded from error
-        raise
 
 
 def _dedupe_phrases(queries: Sequence[str]) -> list[str]:

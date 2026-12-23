@@ -613,3 +613,20 @@ async def test_worker_lane_rejects_sealed_owner(workspace, platform, kind):
             with pytest.raises(ScheduleRetired):
                 await _apply_worker_lane(_task(tenant_id=tenant_id), kind)
             assert not list(await Source.objects.filter(tenant_id=tenant_id))
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query"])
+async def test_worker_lane_competing_imports_share_one_link(workspace, task, platform, kind):
+    import asyncio
+
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
+        task_row = await _load(task.id)
+        results = await asyncio.gather(*(_apply_worker_lane(task_row, kind) for _ in range(2)))
+        created = [source for result in results for source in result.created_source_ids]
+        reused = [source for result in results for source in result.reused_source_ids]
+        assert len(created) == 1 and created == reused
+        assert await AgentTaskManager().get_sources(task.id) == created
+        assert [row.id for row in await Source.objects.filter(owner_task_id=task.id)] == created
+        if kind == "query":
+            assert sum(len(result.linked_source_ids) for result in results) == 1

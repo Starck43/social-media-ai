@@ -27,9 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy.exc import DBAPIError, ProgrammingError
-
-from app.services.collection.lane_migration import LaneMigrationError, _schema_error
+from app.services.collection.lane_migration import LaneMigrationError, _lane_session
 from app.services.collection.planner import SourceRef
 
 KIND_COMMUNITY = "community"
@@ -335,18 +333,12 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
     `sources.owner_task_id` fails closed: the apply raises instead of writing
     half a lane.
     """
-    from app.models import AgentTask, Platform, Source
+    from app.models import Platform, Source
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.types import SourceType
 
-    try:
-        task = await AgentTask.objects.get(id=plan.task_id)
-        if task is None:
-            raise LaneMigrationError(f"task {plan.task_id} not found in this workspace")
-        if task.tenant_id != plan.tenant_id:
-            raise LaneMigrationError(f"task {plan.task_id} is not in workspace {plan.tenant_id}")
-
-        platform = await Platform.objects.filter(platform_type=plan.platform).first()
+    async with _lane_session(plan.task_id, plan.tenant_id) as db:
+        platform = await Platform.objects.filter(session=db, platform_type=plan.platform).first()
         if platform is None:
             raise LaneMigrationError(f"platform '{plan.platform}' is not configured")
 
@@ -354,6 +346,7 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
         by_external: dict[str, Any] = {}
         if external_ids:
             rows = await Source.objects.filter(
+                session=db,
                 tenant_id=plan.tenant_id,
                 platform_id=platform.id,
                 external_id__in=external_ids,
@@ -364,7 +357,7 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
             decision.source_id for decision in plan.decisions if decision.action == REUSE and decision.source_id
         ]
         if reuse_ids:
-            rows = await Source.objects.filter(id__in=reuse_ids, tenant_id=plan.tenant_id)
+            rows = await Source.objects.filter(session=db, id__in=reuse_ids, tenant_id=plan.tenant_id)
             by_id = {int(row.id): row for row in rows}
 
         created: list[int] = []
@@ -392,6 +385,7 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
                 lane_ids.append(row.id)
                 continue
             row = await Source.objects.create(
+                session=db,
                 platform_id=platform.id,
                 name=decision.name,
                 source_type=SourceType[decision.source_type],
@@ -406,10 +400,9 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
             created.append(row.id)
             lane_ids.append(row.id)
 
-        # The single write path used by the web form, the CLI and the agent
-        # tools: it keeps the links that already exist and adds the new ones.
-        await AgentTaskManager().add_sources(plan.task_id, list(dict.fromkeys(lane_ids)))
-        linked = await AgentTaskManager().get_sources(plan.task_id)
+        # Keep the permission check and both writes in the same transaction.
+        await AgentTaskManager().add_sources(plan.task_id, list(dict.fromkeys(lane_ids)), session=db)
+        linked = await AgentTaskManager().get_sources(plan.task_id, session=db)
 
         return LaneImportResult(
             task_id=plan.task_id,
@@ -418,13 +411,6 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
             linked_source_ids=linked,
             refused=refused,
         )
-    except LaneMigrationError:
-        raise
-    except (ProgrammingError, DBAPIError) as error:
-        guarded = _schema_error(error)
-        if guarded is not None:
-            raise guarded from error
-        raise
 
 
 def source_type_for(kind: str) -> str:

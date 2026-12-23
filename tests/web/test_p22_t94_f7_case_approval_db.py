@@ -1,7 +1,6 @@
 """Exact snapshot review, concurrency and denial in an isolated PostgreSQL schema."""
 
 import asyncio
-import hashlib
 from dataclasses import replace
 
 import pytest
@@ -16,6 +15,7 @@ from app.services.cases.comparison_workflow import comparison_workflow as workfl
 from app.services.cases.comparisons import ComparisonUnavailable, QuoteTerms, StaleComparisonEvidence
 from app.services.commands.ledger import CommandDenied, CommandNotFound, command_ledger
 from app.services.commands.registry import CASE_COMPARISON_REVIEW
+from app.services.knowledge.documents import compute_content_hash
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.support.schema_guard import require_isolated_schema
 
@@ -56,7 +56,7 @@ async def quote_case(personal_world):
                 document_id=doc.id,
                 version=1,
                 body_text=f"Fixture {i}",
-                content_hash="sha256:" + hashlib.sha256(str(i).encode()).hexdigest(),
+                content_hash=compute_content_hash(f"Fixture {i}"),
             )
             s.add(rev)
             await s.flush()
@@ -139,7 +139,7 @@ async def test_new_terms_or_quote_revision_require_new_review(quote_case):
                     document_id=offers[0].document_id,
                     version=2,
                     body_text="Synthetic revision two",
-                    content_hash="sha256:" + "2" * 64,
+                    content_hash=compute_content_hash("Synthetic revision two"),
                 )
             )
         history = await workflow.workspace(cid, boundary="cloud", comparison_id=old["id"])

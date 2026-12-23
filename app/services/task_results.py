@@ -238,27 +238,73 @@ def _retained_plan(alias, task, identity):
     return name, payload, plan.source_ids
 
 
-def _retained_schedule(alias, task, identity):
-    """Read only a frozen standalone receipt. Never reconstruct an editable plan."""
+def _attachment_prefix(alias, parent, actor):
+    """Bind the issued title to its private parent, independently of the editable parent title."""
+    from app.services.planner.legacy_migration import fingerprint
+
+    metadata = dict(alias.details)
+    metadata.pop("retained_name", None)
+    if (
+        parent.owner_user_id != actor
+        or parent.assignee_id not in (None, actor)
+        or parent.visibility != "private"
+        or parent.recurrence_source != "planner"
+        or not alias.source_fingerprint
+        or not alias.access_fingerprint
+        or not alias.source_updated_at
+        or metadata["job_type"] != "collect"
+        or not isinstance(metadata.get("retained_dates"), dict)
+        or "retained_plan" in metadata
+        or metadata["retained_result"]["launch_job_id"] is not None
+    ):
+        return None
+    binding = fingerprint(
+        [
+            alias.tenant_id,
+            alias.legacy_id,
+            parent.id,
+            actor,
+            parent.assignee_id,
+            parent.version,
+            alias.source_fingerprint,
+            alias.access_fingerprint,
+            alias.source_updated_at,
+            metadata,
+        ]
+    )
+    return f"schedule-attachment:v1:{binding}:"
+
+
+def _retained_schedule(alias, task, identity, *, storage_sealed):
+    """Read only frozen receipts. Never reconstruct an editable plan."""
     details = alias.details
     receipt = details.get("retained_result")
     if (
         not isinstance(receipt, dict)
         or set(receipt) != {"last_status", "launch_job_id"}
         or details.get("source_table") != "agent_tasks"
-        or details.get("attached") is not False
         or details.get("is_active") is not False
         or "next_run_at" not in details
         or details["next_run_at"] is not None
         or "agent_scenario_id" not in details
         or details["agent_scenario_id"] is not None
         or "execution_owner" in details
-        or task.recurrence_source != "legacy_agent"
         or not isinstance(details.get("job_type"), str)
         or not isinstance(details.get("cron_expr"), str)
         or receipt["last_status"] not in (None, "ok", "failed", "skipped")
     ):
         return None
+    attachment = details.get("attached") is True
+    if attachment:
+        if not storage_sealed:
+            return None
+        prefix = _attachment_prefix(alias, task, identity[1])
+        if not prefix:
+            return None
+    elif details.get("attached") is not False or task.recurrence_source != "legacy_agent":
+        return None
+    else:
+        prefix = f"schedule:v1:{alias.tenant_id}:{alias.legacy_id}:{alias.task_id}:{alias.source_fingerprint}:"
     launch_id = receipt["launch_job_id"]
     if launch_id is not None and (type(launch_id) is not int or not 0 < launch_id <= 2_147_483_647):
         return None
@@ -298,7 +344,6 @@ def _retained_schedule(alias, task, identity):
             sealed = decrypt_pii(token)
         except PIIError:
             return None
-        prefix = f"schedule:v1:{alias.tenant_id}:{alias.legacy_id}:{alias.task_id}:{alias.source_fingerprint}:"
         if not sealed or not sealed.startswith(prefix):
             return None
         name, payload, selected_ids = sealed[len(prefix) :], None, ()
@@ -406,7 +451,7 @@ async def schedule_history(*, limit=None, offset=0):
                         if target is None:
                             continue
                         if not {"retained_result", "retained_plan"}.isdisjoint(alias.details or {}):
-                            schedule = _retained_schedule(alias, target, identity)
+                            schedule = _retained_schedule(alias, target, identity, storage_sealed=not live)
                             if not schedule or schedule.created_at is None:
                                 continue
                     if schedule is not None:
@@ -438,6 +483,7 @@ async def _history_subject(task_id: int):
     from app.models.planner import LegacyTaskId, Task
     from app.services.planner.canonical_tasks import task_service
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     if not 0 < task_id <= 2_147_483_647:
         return None
@@ -469,7 +515,8 @@ async def _history_subject(task_id: int):
             if target is None:
                 return None
             if not {"retained_result", "retained_plan"}.isdisjoint(alias.details or {}):
-                schedule = _retained_schedule(alias, target, context)
+                sealed = alias.details.get("attached") is True and not await legacy_schedules_available(db)
+                schedule = _retained_schedule(alias, target, context, storage_sealed=sealed)
                 if schedule is None or not await _visible_schedules(db, tenant, [schedule]):
                     return None
                 return schedule
@@ -477,7 +524,6 @@ async def _history_subject(task_id: int):
         # Unarchived plans, attached schedules and pre-mapping launches still depend
         # on the old reader. A missing alias is not proof of a visible one.
         from app.models import AgentTask
-        from app.tasks.schedule_storage import legacy_schedules_available
 
         if not await legacy_schedules_available(db):
             return None

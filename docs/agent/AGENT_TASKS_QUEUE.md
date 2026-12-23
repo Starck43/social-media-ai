@@ -306,8 +306,9 @@ with external-action settings cannot be replayed from Jobs; start a new run from
 the task after reviewing its current settings.
 
 > **Tenancy note:** agent_tasks and jobs are tenant-owned (`TenantScopedMixin`).
-> The runner loops over every active `Tenant` and calls `tick_tenant()` inside
-> `tenant_scope(tenant_id)` — one tenant's broken cron won't block others.
+> For each active tenant, `tick()` polls task triggers and maintenance
+> cursors inside `tenant_scope(tenant.id)`. A failure in one pass does
+> not prevent the other pass or the next workspace from running.
 > `claim_next()` runs cross-tenant (`bypass`) to pick up any workspace's job,
 > but the handler body runs scoped to `job.tenant_id`. See
 > [TENANCY.md](../platform/TENANCY.md).

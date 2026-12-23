@@ -619,7 +619,11 @@ async def test_signed_task_list_today_private_setup_parity(workspace, monkeypatc
                 await expect(drawer).to_be_visible()
                 frame = drawer.locator("iframe[data-task-chat-frame]")
                 await expect(frame).to_be_visible()
-                await expect(frame).to_have_attribute("src", base + chat_path)
+                src = await frame.get_attribute("src")
+                assert src and src.startswith(base)
+                parsed_src = urlsplit(src)
+                assert parsed_src.path == "/web/chat"
+                assert parse_qs(parsed_src.query) == {"conversation": [conversation], "embedded": ["1"]}
                 await expect(frame.content_frame.locator(".chat-composer")).to_have_count(1)
                 assert not [entry for entry in exchanges[offset:] if entry[0] == "POST"]
             finally:

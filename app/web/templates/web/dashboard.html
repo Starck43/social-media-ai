@@ -74,7 +74,7 @@
     <form method="post" action="/web/today/tasks/{{ r.workspace_id }}/{{ r.task_id }}/open" class="inline-flex">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <button class="today-other-chip{% if r.late %} today-other-chip--late{% endif %}" title="Перейти в пространство и открыть задачу">
-            <span class="today-other-chip-tag">{{ 'Просрочено' if r.late else 'Приоритет' }}</span>
+            <span class="today-other-chip-tag">{{ 'Просрочено:' if r.late else 'Приоритет:' }}</span>
             <span class="today-other-chip-title">{{ r.title }}</span>
             <span class="today-other-chip-ws">{{ r.workspace_label }} →</span>
         </button>

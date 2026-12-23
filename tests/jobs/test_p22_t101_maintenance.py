@@ -508,3 +508,55 @@ async def test_claimed_trial_stops_only_after_owned_success(drill, workspace):
         assert missing.acknowledgement == OutcomeAck.CLAIM_LOST
         async with async_session_maker() as db:
             assert (await db.get(AgentTask, task)).last_status == "ok"
+
+
+@pytest.mark.parametrize("operation", ["inventory", "inspect", "park", "transfer", "restore"])
+async def test_legacy_operator_stops_before_missing_tables(drill, workspace, operation):
+    import os
+
+    from app.tasks.schedule_storage import ScheduleRetired
+    from scripts.inspect_legacy_tasks import inventory, schedule_review
+    from scripts.transfer_system_schedule import inspect_schedule, park, transfer
+    from tests.shared.maintenance_storage import committed_contraction
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+
+        async def refuse(task, watermark):
+            review = await schedule_review(tenant)
+            audit = await admission_audit(tenant)
+            async with async_session_maker() as db, db.begin():
+                with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
+                    if operation == "inventory":
+                        await inventory(tenant)
+                    elif operation == "inspect":
+                        await inspect_schedule(db, tenant, task)
+                    elif operation == "park":
+                        await park(db, tenant, task, watermark)
+                    else:
+                        await transfer(db, tenant, task, watermark, rollback=operation == "restore")
+                assert await db.scalar(text("SELECT 1")) == 1
+            assert await schedule_review(tenant) == review
+            assert await admission_audit(tenant) == audit
+
+        if os.environ.get("T101_COMMIT_REHEARSAL"):
+            assert await inventory(tenant) == []
+            async with committed_contraction():
+                await refuse(1, "stale")
+            assert await inventory(tenant) == []
+
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        async with async_session_maker() as db:
+            before = await inspect_schedule(db, tenant, task)
+        original = await inventory(tenant)
+        assert [row["id"] for row in original] == [task]
+        async with without_schedules(alias=(tenant, task), seal=True):
+            await refuse(task, before["watermark"])
+        assert await inventory(tenant) == original
+        async with async_session_maker() as db:
+            assert await inspect_schedule(db, tenant, task) == before
+        await _move(tenant, task, rollback=True, expected=before["watermark"])
+        async with async_session_maker() as db:
+            assert await _transferred(db, task) is None
+            assert (await db.get(AgentTask, task)).is_active

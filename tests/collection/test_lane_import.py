@@ -755,3 +755,27 @@ async def test_query_dry_run_stops_at_the_storage_seal(workspace, platform):
         async with without_schedules(seal=True, sources=True):
             with pytest.raises(ScheduleRetired):
                 await ensure_query_lanes(row, [spec], platform="vk", dry_run=True)
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query"])
+async def test_external_id_collision_cannot_attach_a_different_source_type(workspace, task, platform, kind):
+    from app.services.collection.lane_migration import ensure_query_lanes
+    from app.services.collection.planner import query_source_spec
+
+    with workspace.scope():
+        spec = query_source_spec(task_id=task.id, platform="vk", query="synthetic")
+        stale = _plan(await _load(task.id), [_community()])
+        source = await Source.objects.create(
+            platform_id=platform.id,
+            name="Different source",
+            source_type=SourceType.USER,
+            external_id=spec.external_id if kind == "query" else _community().external_id,
+        )
+        if kind == "wall":
+            result = await apply_lane_import(stale)
+        else:
+            result = await ensure_query_lanes(task, [spec], platform="vk")
+        assert result.refused and not result.reused_source_ids
+        assert await AgentTaskManager().get_sources(task.id) == []
+        assert (await Source.objects.get(id=source.id)).source_type == SourceType.USER

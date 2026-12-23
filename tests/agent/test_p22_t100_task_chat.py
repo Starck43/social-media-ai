@@ -1,5 +1,6 @@
 """Commands offered and accepted in an existing web task conversation."""
 
+import re
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -113,6 +114,36 @@ async def test_card_filters_creation_and_requires_reviewed_revision():
     for name in RETIRED | {"work_task_create"}:
         reply, stop = await runtime._dispatch_or_stage(_chat(), name, {}, "call", ACTOR)
         assert stop and "карточк" in reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", ["", "Custom base prompt"])
+async def test_current_tasks_and_historical_links_use_distinct_tools(monkeypatch, base):
+    from app.agent import identity
+    from app.core.tenant_context import tenant_scope
+
+    monkeypatch.setattr(runtime, "settings", SimpleNamespace(AGENT_SYSTEM_PROMPT=base))
+    monkeypatch.setattr(identity, "current_memory_actor", lambda: None)
+    with tenant_scope(None):
+        prompt = await runtime.build_system_prompt()
+    if base:
+        assert prompt.startswith(base)
+    assert "AgentTask" not in prompt and "task_* tools" not in prompt
+    assert "work_task_list" in prompt
+    assert 'work_task_resolve_legacy(namespace="agent", legacy_id=...)' in prompt
+    assert "Если связи нет, остановись" in prompt
+    assert not RETIRED.intersection(re.findall(r"\btask_\w+", prompt))
+
+    tools = {spec["function"]["name"]: spec["function"] for spec in runtime.tool_specs_for(None)}
+    for name, current in (
+        ("task_list", "work_task_list"),
+        ("task_get", "work_task_get"),
+        ("task_result", "work_task_read_results"),
+    ):
+        assert current in tools
+        description = tools[name]["description"]
+        assert "стар" in description.lower() and current in description
+        assert TOOL_REGISTRY[name].required_permission == "scheduling.task.view"
 
 
 def test_explicit_launch_does_not_require_a_payment_phrase_or_republication():

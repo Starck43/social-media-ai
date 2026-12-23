@@ -44,7 +44,9 @@ async def async_session():
     # so SQLite gets the ones it can parse; the rest are removed for the
     # duration of `create_all` and put back afterwards.
     pg_only_markers = ("~", "AT TIME ZONE", "::", "date_trunc", "ILIKE", "ANY(", "FILTER (")
-    for table in Base.metadata.tables.values():
+    # Limit SQLite compatibility changes to the models exercised here.
+    tables = [model.__table__ for model in (Role, User, Platform, Source)]
+    for table in tables:
         for constraint in list(table.constraints):
             sqltext = getattr(constraint, "sqltext", None)
             if (
@@ -64,7 +66,7 @@ async def async_session():
 
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(Base.metadata.create_all, tables=tables)
     finally:
         for table, constraint in stripped:
             table.constraints.add(constraint)

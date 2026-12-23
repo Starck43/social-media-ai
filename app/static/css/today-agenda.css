@@ -94,18 +94,7 @@
         padding-bottom: .85rem;
     }
 
-    body[data-shell-section="dashboard"] .shell-content:has(.today-workspace-grid.has-open-sidebar) .shell-page-context .today-header-date {
-    display: block;
-    margin-top: .18rem;
-    font-family: inherit;
-    font-size: .8125rem;
-    font-weight: 400;
-    line-height: 1.35;
-    color: var(--color-text-secondary);
-    white-space: normal;
-}
-
-.ui-home {
+    body[data-shell-section="dashboard"] .shell-content:has(.today-workspace-grid.has-open-sidebar) .ui-home {
         max-width: none;
         display: flex;
         flex-direction: column;

@@ -1288,6 +1288,7 @@ class TodayProjection:
                                     "task_version": getattr(ptask, "version", 0),
                                     "can_reopen": bool(
                                         is_done
+                                        and getattr(ptask, "completed_at", None) is not None
                                         and getattr(ptask, "may_reopen", False)
                                         and not getattr(ptask, "recurrence", None)
                                         and not getattr(ptask, "trigger_exists", False)

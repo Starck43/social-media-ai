@@ -755,3 +755,67 @@ async def test_today_item_state_snooze_tomorrow_preset(monkeypatch):
     now_msk = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow"))
     assert until.date() > now_msk.date()
     assert until.hour in (8, 9)
+
+
+@pytest.mark.asyncio
+async def test_task_hub_reopen_route_csrf_and_status_codes(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.services.planner.canonical_tasks import task_service as canonical_tasks
+    from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+    from app.web import task_surface
+
+    class _FakeReq:
+        def __init__(self, csrf_token="ok"):
+            self._csrf = csrf_token
+            self.state = SimpleNamespace(tenant=SimpleNamespace(timezone="Europe/Moscow"))
+            self.session = {}
+            self.query_params = {}
+            self.headers = {}
+
+        async def form(self):
+            return {"_csrf": self._csrf, "expected_version": "3"}
+
+    # Missing/invalid CSRF fails with 403 before touching service.
+    def reject_csrf(_req, _form):
+        raise HTTPException(403, "Invalid CSRF")
+
+    monkeypatch.setattr(task_surface, "_form_checked", reject_csrf)
+    with pytest.raises(HTTPException) as exc:
+        await task_surface.task_hub_reopen(_FakeReq("bad"), task_id=42, expected_version=3)
+    assert exc.value.status_code == 403
+
+    # Valid CSRF: check error status mappings (403, 404, 409) and 303 redirect.
+    monkeypatch.setattr(task_surface, "_form_checked", lambda _req, _form: None)
+    flashes = []
+    monkeypatch.setattr(task_surface, "add_flash", lambda _req, level, msg: flashes.append((level, msg)))
+
+    for err, expected_status in (
+        (PermissionError("denied"), 403),
+        (PlannerUnavailable("missing"), 404),
+        (PlannerConflict("reopen_window_expired"), 409),
+        (ValueError("bad"), 409),
+    ):
+
+        async def fail_reopen(*_args, _err=err, **_kwargs):
+            raise _err
+
+        monkeypatch.setattr(canonical_tasks, "reopen", fail_reopen)
+        with pytest.raises(HTTPException) as exc:
+            await task_surface.task_hub_reopen(_FakeReq(), task_id=42, expected_version=3)
+        assert exc.value.status_code == expected_status
+
+    calls = []
+
+    async def ok_reopen(task_id, expected_version, *, tz_name=None):
+        calls.append((task_id, expected_version, tz_name))
+        return SimpleNamespace(id=task_id, version=expected_version + 1)
+
+    monkeypatch.setattr(canonical_tasks, "reopen", ok_reopen)
+    resp = await task_surface.task_hub_reopen(_FakeReq(), task_id=42, expected_version=3)
+    assert resp.status_code == 303
+    assert resp.headers["location"].startswith("/web/tasks/42")
+    assert calls == [(42, 3, "Europe/Moscow")]
+    assert flashes and flashes[-1][0] == "success"

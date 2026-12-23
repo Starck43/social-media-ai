@@ -1,6 +1,7 @@
 """Committed synthetic legacy/native writer transitions on private PostgreSQL."""
 
 import asyncio
+import os
 from datetime import timedelta
 
 import pytest
@@ -25,6 +26,7 @@ from tests.shared.fixtures.personal_workspace import personal_world as personal_
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief_dispatch import execute_comparison_job, publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
+from tests.shared.maintenance_storage import committed_contraction, without_schedules
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 from tests.social.test_p22_t98_brief_custody_db import BEFORE, DEFINITION, DUE, LATE, NEXT, _execute, _receipt
@@ -60,6 +62,41 @@ async def _opened(tenant, user, notification_id, *, expected_origin, due):
     assert (opened.start, opened.end) == ((due - timedelta(days=1)).date(), due.date())
     assert await delivered_window(tenant, user, notification_id=notification_id) == opened
     return event.message, opened
+
+
+@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("enrolled", [False, True])
+async def test_removed_alias_is_not_a_new_handoff_or_an_enrolled_writer(pilot, committed, enrolled):
+    """An enrolled identity must not be mistaken for an ordinary native setting."""
+    if committed and not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named private contraction clone")
+    world, tenant, user = pilot
+    with owner_scope(world):
+        if not enrolled:
+            async with committed_contraction() if committed else without_schedules(seal=True):
+                with pytest.raises(PermissionError, match="brief_writer_alias_unproven"):
+                    await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+                assert await _state(tenant, user) is None
+            return
+
+        alias = await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        # The writer identity deliberately survives a detached alias.
+        async with async_session_maker() as db, db.begin():
+            await db.delete(await db.get(AgentTask, alias.id))
+        async with committed_contraction() if committed else without_schedules(seal=True):
+            with pytest.raises(PermissionError, match="brief_writer_alias_unproven"):
+                await admit_due(sid, DUE, now=LATE)
+            with pytest.raises(PermissionError, match="brief_writer_alias_unproven"):
+                await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE, reverse=True)
+        selected = await _state(tenant, user)
+        assert (selected.writer, selected.alias_id, selected.generation) == ("native", alias.id, 1)
+        assert (selected.next_due_at, selected.claim_job_id) == (DUE, None)
+        async with async_session_maker() as db:
+            assert (await db.get(MorningBriefSettings, sid)).next_due_at == DUE
+            assert await db.scalar(select(Job.id).filter_by(tenant_id=tenant)) is None
+            assert await db.scalar(select(MorningBriefOccurrence.id).filter_by(tenant_id=tenant)) is None
+            assert await db.scalar(select(Notification.id).filter_by(tenant_id=tenant)) is None
 
 
 async def test_dormant_non_enrolled_old_path_and_unsupported_plan_guard(pilot, monkeypatch):

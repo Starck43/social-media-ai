@@ -11,7 +11,6 @@ from app.core.database import async_session_maker
 from app.jobs.progress import current_claim
 from app.models import (
     ActionAuditEvent,
-    AgentTask,
     Job,
     MorningBriefOccurrence,
     MorningBriefSettings,
@@ -116,21 +115,32 @@ def _plain_alias(task):
     )
 
 
+async def _locked_alias(db, tenant, *, read, nowait):
+    """A transfer or enrolled writer always requires the original schedule."""
+    from app.tasks.schedule_storage import legacy_schedules_available
+
+    _require(await legacy_schedules_available(db), "brief_writer_alias_unproven")
+    from app.models import AgentTask
+
+    aliases = (
+        await db.scalars(
+            select(AgentTask)
+            .filter_by(tenant_id=tenant, job_type=_LEGACY_JOB)
+            .limit(2)
+            .with_for_update(read=read, nowait=nowait)
+        )
+    ).all()
+    _require(len(aliases) == 1, "brief_writer_alias_unproven")
+    return aliases[0]
+
+
 async def _pair(db, selected, *, writer):
     from app.services.social import protected_brief_handoff as protected
     from app.services.social.native_morning_brief import _definition, _recipient
 
     is_protected = protected.bound(selected.definition_hash)
-    aliases = list(
-        await db.scalars(
-            select(AgentTask)
-            .filter_by(tenant_id=selected.tenant_id, job_type=_LEGACY_JOB)
-            .limit(2)
-            .with_for_update(read=True, nowait=is_protected)
-        )
-    )
-    _require(len(aliases) == 1 and aliases[0].id == selected.alias_id, "brief_writer_alias_unproven")
-    task = aliases[0]
+    task = await _locked_alias(db, selected.tenant_id, read=True, nowait=is_protected)
+    _require(task.id == selected.alias_id, "brief_writer_alias_unproven")
     schedule = _signed(task)
     row = await db.scalar(
         select(MorningBriefSettings)
@@ -538,16 +548,7 @@ async def _job(db, tenant, job_id, *, nowait=False):
 
 
 async def _enrollment_alias(db, tenant, user_id, expected_due, *, protected=False):
-    aliases = list(
-        await db.scalars(
-            select(AgentTask)
-            .filter_by(tenant_id=tenant, job_type=_LEGACY_JOB)
-            .limit(2)
-            .with_for_update(nowait=protected)
-        )
-    )
-    _require(len(aliases) == 1, "brief_writer_alias_unproven")
-    task = aliases[0]
+    task = await _locked_alias(db, tenant, read=False, nowait=protected)
     schedule = _signed(task)
     _require(
         schedule.user_id == user_id

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.admin.csrf import CSRFTokenManager
@@ -33,6 +34,7 @@ async def test_reopen_and_review_in_browser(quote_case, width, theme):  # noqa: 
     app.add_middleware(SessionMiddleware, secret_key="Synthetic session only")
     app.state.csrf_manager = CSRFTokenManager("F7 fixture CSRF")
     static = Path("app/static").resolve()
+    app.mount("/static", StaticFiles(directory=static), name="static")
 
     @app.middleware("http")
     async def fixture_identity(request, call_next):

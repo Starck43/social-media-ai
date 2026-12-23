@@ -3,12 +3,12 @@
 """
 
 import pytest
-from sqlalchemy import CheckConstraint, event, text
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 from app.core.config import settings
-from app.models.base import Base
 from app.models.collection.platform import Platform
 from app.models.collection.source import Source
 from app.models.identity.role import Role
@@ -17,19 +17,9 @@ from app.models.managers.base_manager import prefetch
 from app.types import PlatformRoleType, PlatformType, SourceType
 
 
-# Фикстура для создания тестовой БД в памяти
 @pytest.fixture
 async def async_session():
-    """Создание асинхронной тестовой сессии.
-
-    Метаданные проекта спроектированы под PostgreSQL: MetaData закреплена за
-    схемой из настроек, а в моделях есть pg-оператор ``~`` в CHECK и
-    касты ``::json`` в server_default. Для SQLite поэтому: (1) приаттачиваем
-    схему отдельной in-memory БД — под тем именем, которое задаёт
-    ``settings.DB_SCHEMA`` (conftest уже перенаправил его на схему тестов),
-    (2) на время ``create_all`` снимаем несовместимые конструкции и ставим их
-    обратно в ``finally`` (общий metadata процесса не должен меняться).
-    """
+    """Build the four manager test tables without changing shared PostgreSQL metadata."""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
 
     @event.listens_for(engine.sync_engine, "connect")
@@ -38,47 +28,21 @@ async def async_session():
         cursor.execute(f"ATTACH DATABASE ':memory:' AS {settings.DB_SCHEMA}")
         cursor.close()
 
-    stripped = []
-    patched_defaults = []
-    # Constructs only PostgreSQL understands. The models are PostgreSQL-shaped,
-    # so SQLite gets the ones it can parse; the rest are removed for the
-    # duration of `create_all` and put back afterwards.
-    pg_only_markers = ("~", "AT TIME ZONE", "::", "date_trunc", "ILIKE", "ANY(", "FILTER (")
-    # Limit SQLite compatibility changes to the models exercised here.
-    tables = [model.__table__ for model in (Role, User, Platform, Source)]
-    for table in tables:
-        for constraint in list(table.constraints):
-            sqltext = getattr(constraint, "sqltext", None)
-            if (
-                isinstance(constraint, CheckConstraint)
-                and sqltext is not None
-                and any(marker in sqltext.text for marker in pg_only_markers)
-            ):
-                table.constraints.discard(constraint)
-                stripped.append((table, constraint))
-        for column in table.columns:
-            default = column.server_default
-            rendered = getattr(default, "arg", None)
-            rendered = getattr(rendered, "text", rendered)
-            if isinstance(rendered, str) and "::" in rendered:
-                patched_defaults.append((column, default))
-                column.server_default = text(rendered.split("::", 1)[0])
-
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all, tables=tables)
+            for model in (Role, User, Platform, Source):
+                table = model.__table__
+                # SQLite cannot compile PostgreSQL's column-specific SET NULL.
+                keys = [fk for fk in table.foreign_key_constraints if fk.name != "fk_source_owner_card"]
+                await conn.execute(CreateTable(table, include_foreign_key_constraints=keys))
+                for index in table.indexes:
+                    await conn.execute(CreateIndex(index))
+
+        factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+        async with factory() as session:
+            yield session
     finally:
-        for table, constraint in stripped:
-            table.constraints.add(constraint)
-        for column, default in patched_defaults:
-            column.server_default = default
-
-    async_session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
-
-    async with async_session_maker() as session:
-        yield session
-
-    await engine.dispose()
+        await engine.dispose()
 
 
 @pytest.fixture

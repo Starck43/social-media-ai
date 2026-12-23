@@ -23,6 +23,8 @@ from tests.social.test_p22_t98_native_brief_db import case as case
 from tests.social.test_p22_t98_native_brief_db import historical_delivery as historical_delivery
 from tests.social.test_p22_t98_native_brief_db import isolated_target as isolated_target
 
+__all__ = ["brief_world", "case", "historical_delivery", "isolated_target", "personal_world"]
+
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 

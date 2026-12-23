@@ -182,3 +182,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 138. [P22-T138 — Today dashboard layout redesign](../audit/p22/p22-t138.md). **DONE** (2026-12-22; accepted `d29de6f7`, integrated `f3e88930`).
 139. [P22-T139 — Task editor scenario block and instructions icon](../audit/p22/p22-t139.md). **DONE** (2026-12-22; accepted `cbd37975b`, integrated `ab714a081`).
     - [P22-T139-F1 — Scenario header and stable choice chips](../audit/p22/p22-t139-f1.md). **DONE** (2026-12-22; accepted `4dbd1f399`, integrated `4d389a88d`).
+140. [P22-T140 — Quiet VK renewal for canonical task runs](../tasks/p22-t140.md).

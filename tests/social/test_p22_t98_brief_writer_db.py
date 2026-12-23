@@ -18,11 +18,12 @@ from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_writer
 from app.services.social.brief_history import _message_token, delivered_window
-from app.services.social.brief_schedule import publish_dispatch, schedule_for_task
+from app.services.social.brief_schedule import schedule_for_task
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import admit_due, save_settings
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_brief_dispatch import execute_comparison_job, publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
@@ -113,7 +114,7 @@ async def test_contended_native_slot_then_confirmed_reverse_preserves_both_recei
         acquired = await JobManager.claim_job(old["job"].id, now=LATE - timedelta(days=1))
         assert acquired is not None and acquired.agent_task_id == alias.id
         prior_claim = JobClaim.capture(acquired)
-        original_delivery = await _execute_claimed(acquired)
+        original_delivery = await execute_comparison_job(acquired)
         assert original_delivery["result"]["status"] == "queued"
         old_id = original_delivery["result"]["notification_id"]
         old_history = await _opened(

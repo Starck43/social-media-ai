@@ -2268,7 +2268,7 @@ async def handle_planner_events(payload: dict[str, Any]) -> dict[str, Any]:
 async def handle_social_brief(payload: dict[str, Any]) -> dict[str, Any]:
     from app.jobs.job_handlers.social_brief import handle_social_brief as execute
 
-    return await execute(payload, load_task=_load_task)
+    return await execute(payload)
 
 
 async def handle_native_morning_brief(payload):

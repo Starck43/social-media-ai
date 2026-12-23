@@ -8,7 +8,6 @@ from sqlalchemy import select, text
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.jobs.dispatcher import _execute_claimed
 from app.models import (
     AgentTask,
     Job,
@@ -28,6 +27,7 @@ from app.services.social.native_morning_brief import JOB_TYPE, admit_due, save_s
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_brief_dispatch import execute_comparison_job
 from tests.shared.legacy_delivery import configure_schedule
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
@@ -58,7 +58,7 @@ async def isolated(monkeypatch):
 async def _execute(job_id, *, now):
     claim = await JobManager.claim_job(job_id, now=now)
     assert claim is not None
-    result = await _execute_claimed(claim)
+    result = await execute_comparison_job(claim)
     assert result["result"]["status"] == "queued"
     return result["result"]["notification_id"]
 

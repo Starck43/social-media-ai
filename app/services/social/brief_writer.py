@@ -20,7 +20,6 @@ from app.models import (
     NotificationReceipt,
     User,
 )
-from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_schedule as legacy
 from app.services.social.brief_history import _message_token
@@ -272,55 +271,6 @@ def _require_claim(selected, job_id):
         "brief_writer_stale_generation",
     )
     return claim
-
-
-async def legacy_publication(db, task, schedule, scheduled_for, selected):
-    from app.services.social import protected_brief_handoff as protected
-
-    if selected is None:
-        return
-    _, row, _ = await _pair(db, selected, writer="legacy")
-    claim = _require_claim(selected, selected.claim_job_id)
-    _require(
-        claim.job_type == _LEGACY_JOB
-        and claim.agent_task_id == task.id
-        and claim.initiated_by_user_id is None
-        and _next(schedule, scheduled_for) == selected.next_due_at,
-        "brief_writer_stale_generation",
-    )
-    job = await db.scalar(
-        select(Job)
-        .filter_by(status="running", task_run_id=None)
-        .where(*JobManager._claim_predicates(Job, claim))
-        .with_for_update(read=True)
-    )
-    _require(
-        job is not None
-        and isinstance(job.payload, dict)
-        and job.payload.get("scheduled_for") == scheduled_for.astimezone(legacy.UTC).isoformat()
-        and job.payload.get("signed_config") == task.payload["signed_config"]
-        and legacy.verify_occurrence_token(
-            job.payload.get("occurrence_token"),
-            tenant_id=task.tenant_id,
-            task_id=task.id,
-            config_token=task.payload["signed_config"],
-            scheduled_for=scheduled_for,
-        ),
-        "brief_writer_stale_generation",
-    )
-    if protected.bound(selected.definition_hash):
-        next_to_restore = _next(schedule, _next(schedule, selected.original_due_at))
-        if scheduled_for == next_to_restore:
-            await _restored_boundary(db, task, row, schedule, selected, publishing=job)
-        else:
-            protected.require(scheduled_for > next_to_restore)
-        # Preserve the original signed v1 payload; no native ID can publish
-        # through either the legacy claim or the retained prior-window chain.
-    _require(
-        (await legacy.delivery_window(db, schedule.user_id, schedule.timezone, now=datetime.now(legacy.UTC)))[0]
-        is None,
-        "brief_writer_preferences_hold",
-    )
 
 
 async def native_publication(db, row, slot, job):

@@ -30,7 +30,6 @@ from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.notifications.messenger import messenger_service
 from app.services.notifications.reminders import reminder_notifications
 from app.services.social.brief_schedule import (
-    publish_dispatch,
     schedule_for_task,
     verify_occurrence_token,
 )
@@ -39,6 +38,7 @@ from app.types import PeriodType, PlatformType, SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief import historical_brief_notifications
+from tests.shared.legacy_brief_dispatch import publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
 from tests.support.schema_guard import require_isolated_schema
 
@@ -500,8 +500,8 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
 
 
 async def test_brief_handoff_during_preview_preserves_window_for_current_schedule(brief_world, monkeypatch):
-    from app.jobs.job_handlers.social_brief import handle_social_brief
     from app.services.social import brief_schedule
+    from tests.shared.legacy_brief_dispatch import handle_social_brief
 
     tenant_id, user_id = brief_world.tenants[0].id, brief_world.users[0].id
     before = datetime(2026, 1, 5, tzinfo=UTC)
@@ -623,10 +623,10 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
 
     from sqlalchemy.exc import IntegrityError
 
-    from app.jobs.dispatcher import _execute_claimed
     from app.models.managers.job_manager import JobManager
     from app.services.notifications.inbox import PersonalInbox
     from app.services.social.brief_schedule import next_occurrence
+    from tests.shared.legacy_brief_dispatch import execute_comparison_job
     from tests.shared.legacy_enqueue import tick_tenant
 
     world = brief_world
@@ -677,7 +677,7 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
     with owner_scope(world):
         with pytest.raises(RuntimeError, match="drain_required"):
             await brief_cursor.transfer(task.id, reverse=True)
-    await _execute_claimed(await JobManager.claim_job(job_id))
+    await execute_comparison_job(await JobManager.claim_job(job_id))
     async with async_session_maker() as db:
         job = await db.get(Job, job_id)
         assert job.status == "done" and job.result["status"] == "queued"

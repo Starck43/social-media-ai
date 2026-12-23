@@ -99,7 +99,7 @@ def test_signed_occurrence_rejects_timestamp_tampering(monkeypatch):
 async def test_handler_rejects_edited_occurrence_before_publish(monkeypatch):
     # Exercise the signed historical contract independently of the temporary hold.
     monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
-    from app.jobs.job_handlers import social_brief
+    from tests.shared import legacy_brief_dispatch as social_brief
 
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
     monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)

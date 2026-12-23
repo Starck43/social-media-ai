@@ -1,6 +1,9 @@
 """Tests for the manual collection CLI (cli/commands/collect.py)."""
 
+from datetime import date
+
 import pytest
+import typer
 
 from app.core.tenant_context import tenant_scope
 from app.models import CollectedItem, Job
@@ -26,8 +29,30 @@ def test_parse_date_none():
 
 
 def test_parse_date_invalid():
-    with pytest.raises(Exception):
+    with pytest.raises(typer.BadParameter, match="Invalid date"):
         _parse_date("not-a-date")
+
+
+def test_cli_dates_round_trip_through_the_worker_without_a_schedule():
+    from app.jobs.handlers import _resolve_content_window
+
+    payload = {"cli_dates": {"start_date": _parse_date("02.03.2026"), "end_date": _parse_date("2026-03-04")}}
+    assert payload == {"cli_dates": {"start_date": "2026-03-02", "end_date": "2026-03-04"}}
+    assert _resolve_content_window({}, payload, None) == {
+        "start_date": date(2026, 3, 2),
+        "end_date": date(2026, 3, 4),
+    }
+    assert _resolve_content_window({}, {"cli_dates": {"start_date": "invalid"}}, None) == {
+        "start_date": None,
+        "end_date": None,
+    }
+
+
+def test_collection_helpers_are_independent_of_schedule_validation():
+    from app.models.managers.task_inputs import TaskInputsMixin
+
+    assert not hasattr(TaskInputsMixin, "parse_date")
+    assert not hasattr(TaskInputsMixin, "build_selection_payload")
 
 
 @pytest.mark.tenancy

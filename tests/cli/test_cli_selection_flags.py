@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "cli" / "commands" / "tasks.py"
 LEGACY = ROOT / "tests/shared/legacy_cli_writers.py"
 COLLECT = ROOT / "cli" / "commands" / "collect.py"
-WRITER_MODULE = ROOT / "app" / "models" / "managers" / "task_inputs.py"
+WRITER_MODULE = ROOT / "app" / "services" / "monitoring" / "selection.py"
 
 
 def _tree(path):
@@ -102,10 +102,12 @@ class TestSelectionGoesThroughTheSingleWriter:
 
     def test_manual_collect_uses_build_selection_payload(self):
         body = ast.unparse(_functions(_tree(COLLECT))["collect_cmd"])
-        assert "TaskInputsMixin.build_selection_payload" in body
+        assert "build_selection_payload(" in body
+        assert "from app.services.monitoring.selection import" in body
         assert "agent_task_manager" not in body
+        assert "models.managers.task_inputs" not in body
 
-    def test_writer_lives_in_the_shared_task_inputs(self):
+    def test_writer_lives_with_the_selection_reader(self):
         assert "def build_selection_payload" in WRITER_MODULE.read_text(encoding="utf-8")
 
     def test_cli_does_not_write_tracked_users_by_hand(self, main_tree):

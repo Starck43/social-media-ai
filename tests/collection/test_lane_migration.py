@@ -234,3 +234,13 @@ async def test_installed_collection_preview_never_changes_links(workspace, drill
         malformed = await invoke(task.id, own)
         assert malformed.exit_code == 1 and "not found" in malformed.output
         assert resolver.await_count == int(command == "import")
+
+
+@pytest.mark.parametrize("owner_card_id", [None, 7])
+@pytest.mark.parametrize("retire", [False, True])
+def test_retained_private_link_never_becomes_a_shared_search(owner_card_id, retire):
+    source = _source(11)
+    source.lane_private = True
+    source.owner_card_id = owner_card_id
+    with pytest.raises(LaneMigrationError, match="private"):
+        _plan(_task(sources=[source]), retire_source_ids=[11] if retire else [])

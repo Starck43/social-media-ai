@@ -630,3 +630,128 @@ async def test_worker_lane_competing_imports_share_one_link(workspace, task, pla
         assert [row.id for row in await Source.objects.filter(owner_task_id=task.id)] == created
         if kind == "query":
             assert sum(len(result.linked_source_ids) for result in results) == 1
+
+
+@pytest.mark.parametrize("owner_card_id", [None, 7])
+def test_private_wall_is_neither_a_shared_candidate_nor_a_usable_link(owner_card_id):
+    row = _source(11)
+    row.lane_private = True
+    row.owner_card_id = owner_card_id
+    plan = _plan(_task(), [_community()], [row])
+    assert plan.decisions[0].action == "skip"
+    assert plan.decisions[0].source_id is None and plan.linked_source_ids == []
+    with pytest.raises(LaneMigrationError, match="private"):
+        _plan(_task(sources=[row]), [_community()], [row])
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query"])
+@pytest.mark.parametrize("canonical", [True, False])
+async def test_private_collision_preserves_custody_and_other_targets(workspace, task, platform, kind, canonical):
+    from app.core.database import async_session_maker
+    from app.services.collection.lane_migration import ensure_query_lanes
+    from app.services.collection.planner import query_source_spec
+    from app.services.planner.canonical_tasks import CreateTask, task_service
+
+    with workspace.scope():
+        task_row = await _load(task.id)
+        card = await task_service.create(CreateTask(title="Held")) if canonical else None
+        specs = [query_source_spec(task_id=task.id, platform="vk", query=q) for q in ("held", "fresh")]
+        stale = _plan(task_row, [_community(), _person()])
+        async with async_session_maker() as db, db.begin():
+            held = Source(
+                tenant_id=task.tenant_id,
+                platform_id=platform.id,
+                name="Quarantined",
+                source_type=SourceType.SEARCH if kind == "query" else SourceType.GROUP,
+                external_id=specs[0].external_id if kind == "query" else _community().external_id,
+                lane_private=True,
+                is_active=False,
+                owner_card_id=card.id if card else None,
+            )
+            db.add(held)
+            await db.flush()
+        if kind == "wall":
+            result = await apply_lane_import(stale)
+        else:
+            preview = await ensure_query_lanes(task_row, specs, platform="vk", dry_run=True)
+            assert len(preview.refused) == 1 and not preview.reused_source_ids
+            assert preview.missing == ("fresh",)
+            assert not await AgentTaskManager().get_sources(task.id)
+            result = await ensure_query_lanes(task_row, specs, platform="vk")
+        assert len(result.refused) == 1 and not result.reused_source_ids
+        assert len(result.created_source_ids) == 1
+        assert await AgentTaskManager().get_sources(task.id) == list(result.created_source_ids)
+        stored = await Source.objects.get(id=held.id)
+        assert stored.lane_private and not stored.is_active and stored.owner_task_id is None
+        assert stored.owner_card_id == held.owner_card_id
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("change", ["external_id", "source_type", "private"])
+async def test_stale_wall_reuse_is_refused_under_the_write_lock(workspace, task, platform, change):
+    from app.core.database import async_session_maker
+
+    with workspace.scope():
+        source = await Source.objects.create(
+            platform_id=platform.id, name="Shared", source_type=SourceType.GROUP, external_id="dreviz2000"
+        )
+        plan = await _planned(await _load(task.id), [_community()], platform)
+        assert plan.decisions[0].action == "reuse"
+        async with async_session_maker() as db, db.begin():
+            row = await db.get(Source, source.id)
+            if change == "external_id":
+                row.external_id = "different"
+            elif change == "source_type":
+                row.source_type = SourceType.USER
+            else:
+                row.lane_private = True
+                row.is_active = False
+        result = await apply_lane_import(plan)
+        assert result.refused and not result.reused_source_ids and not result.created_source_ids
+        assert await AgentTaskManager().get_sources(task.id) == []
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_query_reuse_validates_spec_before_matching(workspace, task, platform, dry_run):
+    from dataclasses import replace
+
+    from app.services.collection.lane_migration import ensure_query_lanes
+    from app.services.collection.planner import query_source_spec
+
+    with workspace.scope():
+        spec = query_source_spec(task_id=task.id, platform="vk", query="synthetic")
+        source = await Source.objects.create(
+            platform_id=platform.id,
+            name=spec.name,
+            source_type=SourceType.SEARCH,
+            external_id=spec.external_id,
+            params=dict(spec.params),
+        )
+        for stale in (replace(spec, owner_task_id=task.id + 1), replace(spec, platform="telegram")):
+            result = await ensure_query_lanes(task, [stale], platform="vk", dry_run=dry_run)
+            assert result.refused and not result.reused_source_ids
+            assert not await AgentTaskManager().get_sources(task.id)
+        valid = await ensure_query_lanes(task, [spec], platform="vk", dry_run=dry_run)
+        assert valid.reused_source_ids == (source.id,)
+        assert await AgentTaskManager().get_sources(task.id) == ([] if dry_run else [source.id])
+        assert (await Source.objects.get(id=source.id)).owner_task_id is None
+
+
+@pytest.mark.tenancy
+async def test_query_dry_run_stops_at_the_storage_seal(workspace, platform):
+    from app.core.config import settings
+    from app.services.collection.lane_migration import ensure_query_lanes
+    from app.services.collection.planner import query_source_spec
+    from app.tasks.schedule_storage import ScheduleRetired
+    from tests.shared.maintenance_storage import without_schedules
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("requires the disposable socket-only T85 cluster")
+    with workspace.scope():
+        row = _task(tenant_id=workspace.tenants[0].id)
+        spec = query_source_spec(task_id=row.id, platform="vk", query="synthetic")
+        async with without_schedules(seal=True, sources=True):
+            with pytest.raises(ScheduleRetired):
+                await ensure_query_lanes(row, [spec], platform="vk", dry_run=True)

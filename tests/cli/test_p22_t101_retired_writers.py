@@ -30,3 +30,30 @@ def test_all_retired_names_only_route_to_the_refusal_handler():
     assert len(commands) == len(retired)
     assert {command.name for command in commands} == retired
     assert all(command.hidden and unwrap(command.callback) is tasks._retired_write for command in commands)
+
+
+def test_collection_writes_stop_before_operator_scope_file_and_network(monkeypatch, tmp_path):
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    from typer.testing import CliRunner
+
+    from cli.commands import collection
+
+    def unexpected(coro):
+        coro.close()
+        raise AssertionError("retired command reached operator execution")
+
+    read = Mock(side_effect=AssertionError("retired command read the import file"))
+    monkeypatch.setattr(collection, "_run", unexpected)
+    monkeypatch.setattr(Path, "read_text", read)
+    for args in (
+        ["lanes", "71", "--query", "private", "--retire-source", "5"],
+        ["import", "71", "--file", str(tmp_path / "private.txt")],
+        ["import", "71", "--community", "private"],
+    ):
+        result = CliRunner().invoke(main.app, ["collection", *args, "--tenant", "private", "--apply"])
+        assert result.exit_code == tasks.EXIT_TARGET_UNRESOLVED, (result.output, result.exception)
+        assert "worktasks" in result.output and "resolve agent 71" in result.output
+        assert "private" not in result.output
+    read.assert_not_called()

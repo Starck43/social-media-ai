@@ -67,16 +67,20 @@ def test_verified_vk_return_without_a_launcher_opens_once(page, width):  # noqa:
     assert requests == ["catalog", "vk", "catalog"]
 
 
-@pytest.mark.parametrize("count,expected_open", [(1, True), (3, True), (4, False)])
-def test_account_menu_expands_only_small_workspace_lists(count, expected_open):
+@pytest.mark.parametrize("count,expected_inline", [(1, True), (3, True), (4, False)])
+def test_account_menu_expands_only_small_workspace_lists(count, expected_inline):
     ctx = _common_ctx()
     ctx["workspaces"] = [
         NS(tenant=NS(id=i, name=f"Workspace {i}"), active=i == 1, role="member") for i in range(1, count + 1)
     ]
     markup = _templates().get_template("web/_shell_nav.html").render(**ctx, menu_id="desktop")
-    menus = BeautifulSoup(markup, "html.parser").select("details.shell-workspace-switcher")
-    assert menus
-    assert all(menu.has_attr("open") == expected_open for menu in menus)
+    soup = BeautifulSoup(markup, "html.parser")
+    if expected_inline:
+        assert soup.select("section.shell-workspaces-inline")
+        assert not soup.select("details.shell-workspace-switcher")
+    else:
+        menus = soup.select("details.shell-workspace-switcher")
+        assert menus and all(not menu.has_attr("open") for menu in menus)
 
 
 def _editor_markup(embedded):
@@ -166,8 +170,7 @@ def test_task_editor_vk_result_and_cancel_preserve_the_draft(page, embedded):  #
     initial = dialog.locator("[data-vk-connect]")
     expect(initial).to_be_visible()
     # Stub only the provider boundary; the shared dialog still verifies the authenticated card.
-    dialog.evaluate(
-        """() => {
+    dialog.evaluate("""() => {
             let attempt = 0;
             window.authorizeSourceVK = async (_url, _anchor, status) => {
                 if (++attempt === 1) {
@@ -176,8 +179,7 @@ def test_task_editor_vk_result_and_cancel_preserve_the_draft(page, embedded):  #
                 }
                 return true;
             };
-        }"""
-    )
+        }""")
     initial.click()
     expect(dialog.get_by_role("alert")).to_contain_text("Вход отменён")
     initial.click()

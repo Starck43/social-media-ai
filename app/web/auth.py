@@ -33,7 +33,7 @@ from app.utils.token import create_tokens_pair
 
 from .deps import add_flash, ensure_csrf, render
 from .nav import NAV_ITEMS, PLANNER_SECTION
-from .workspace_preference import remember_workspace
+from .workspace_preference import remember_workspace, write_workspace_cookie
 
 router = APIRouter()
 
@@ -129,15 +129,22 @@ async def login_submit(
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
     request.session.pop("app_tenant_id", None)
-    return RedirectResponse(_login_target(next) or "/", status_code=302)
+    request.session.pop("_flashes", None)
+    return RedirectResponse(_login_target(next) or "/", status_code=302, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/logout")
 async def logout(request: Request, token: str = Form("", alias="_csrf")):
+    response = RedirectResponse("/login", status_code=302, headers={"Cache-Control": "no-store"})
     if ensure_csrf(request, token):
+        user = getattr(request.state, "web_user", None)
+        last_tid = request.session.get("app_tenant_id") or getattr(request.state, "tenant_id", None)
+        if user is not None and type(getattr(user, "id", None)) is int and type(last_tid) is int and last_tid > 0:
+            write_workspace_cookie(request, response, user.id, last_tid)
         request.session.pop("token", None)
         request.session.pop("app_tenant_id", None)
-    return RedirectResponse("/login", status_code=302)
+        request.session.pop("_flashes", None)
+    return response
 
 
 # ------------------------------------------------------------ register ----
@@ -263,7 +270,12 @@ async def new_workspace(request: Request, name: str = Form(""), token: str = For
 async def select_workspace(request: Request, tenant_id: int = Form(...), token: str = Form("", alias="_csrf")):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/", status_code=302)
+        return RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store"})
     if any(m.tenant_id == tenant_id for m in request.state.memberships):
-        return remember_workspace(request, RedirectResponse("/", status_code=302), _user_id_of(request), tenant_id)
-    return RedirectResponse("/", status_code=302)
+        return remember_workspace(
+            request,
+            RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store"}),
+            _user_id_of(request),
+            tenant_id,
+        )
+    return RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store"})

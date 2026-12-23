@@ -108,6 +108,8 @@
         let activeLauncher = toggleBtn;
         let dockPending = false;
         const todayDock = dock.getAttribute('data-dock-default-section') === 'dashboard';
+        const dockTitleEl = document.getElementById('chat-dock-title');
+        const defaultDockHeading = dockTitleEl?.textContent?.trim() || 'Спросить агента';
         const chipEl = dock.querySelector('[data-dock-context-chip]');
         const chipTypeEl = dock.querySelector('[data-dock-chip-type]');
         const chipTitleEl = dock.querySelector('[data-dock-chip-title]');
@@ -222,6 +224,9 @@
             const boundary = (ctx && ctx.boundary) || 'cloud';
             const title = (ctx && ctx.title) || document.getElementById('page-heading')?.textContent?.trim() || 'Текущая страница';
             const summary = (ctx && ctx.summary) || '';
+            if (dockTitleEl) {
+                dockTitleEl.textContent = (ctx && ctx.heading) || defaultDockHeading;
+            }
 
             if (typeInput) typeInput.value = cType;
             if (idInput) idInput.value = cId;
@@ -270,31 +275,44 @@
         function detectPageContext(trigger) {
             const pageData = readPageDockData();
             const liveDraft = readLiveDraftProvider();
-            const source = trigger?.hasAttribute('data-context-id')
+            const triggerSuggestions = safeJsonParse(trigger?.getAttribute('data-context-suggestions'), null);
+            const hasTriggerContext = Boolean(
+                trigger && (
+                    trigger.hasAttribute('data-context-id') ||
+                    trigger.hasAttribute('data-context-title') ||
+                    Array.isArray(triggerSuggestions)
+                )
+            );
+            const source = hasTriggerContext
                 ? trigger
                 : (todayDock ? null : document.querySelector('[data-object-context], [data-evidence-trigger][data-evidence-context-id]'));
-            const defaultSuggestions = typeof pageData?.task_chat_authorized === 'boolean'
-                ? (pageData.task_chat_authorized ? pageData.suggestions : [])
-                : (liveDraft && Array.isArray(liveDraft.suggestions) && liveDraft.suggestions.length)
-                ? liveDraft.suggestions
-                : ((pageData && Array.isArray(pageData.suggestions) && pageData.suggestions.length)
-                    ? pageData.suggestions
-                    : readSectionDefaults());
+            const defaultSuggestions = Array.isArray(triggerSuggestions) && triggerSuggestions.length
+                ? triggerSuggestions
+                : (typeof pageData?.task_chat_authorized === 'boolean'
+                    ? (pageData.task_chat_authorized ? pageData.suggestions : [])
+                    : (liveDraft && Array.isArray(liveDraft.suggestions) && liveDraft.suggestions.length)
+                    ? liveDraft.suggestions
+                    : ((pageData && Array.isArray(pageData.suggestions) && pageData.suggestions.length)
+                        ? pageData.suggestions
+                        : readSectionDefaults()));
             const draftText = liveDraft && typeof liveDraft.draftText === 'string' ? liveDraft.draftText : '';
+            const customHeading = trigger?.getAttribute('data-dock-heading') || '';
             if (source) {
                 const rawType = source.getAttribute('data-context-type') || source.getAttribute('data-evidence-context-type') || '';
                 const rawId = source.getAttribute('data-context-id') || source.getAttribute('data-evidence-context-id') || '';
                 return {
+                    heading: customHeading,
                     contextType: rawType || (pageData?.context_type || ''),
                     contextId: rawId || (pageData?.context_id || ''),
                     boundary: source.getAttribute('data-boundary') || source.getAttribute('data-evidence-boundary') || pageData?.boundary || 'cloud',
-                    title: (liveDraft && liveDraft.title) || source.getAttribute('data-context-title') || source.getAttribute('data-evidence-title') || pageData?.title || document.getElementById('page-heading')?.textContent?.trim() || 'Объект',
-                    summary: (liveDraft && liveDraft.summary) || source.getAttribute('data-context-summary') || pageData?.summary || '',
+                    title: source.getAttribute('data-context-title') || (liveDraft && liveDraft.title) || source.getAttribute('data-evidence-title') || pageData?.title || document.getElementById('page-heading')?.textContent?.trim() || 'Объект',
+                    summary: source.getAttribute('data-context-summary') || (liveDraft && liveDraft.summary) || pageData?.summary || '',
                     draftText: draftText,
                     suggestions: defaultSuggestions,
                 };
             }
             return {
+                heading: customHeading,
                 contextType: pageData?.context_type || 'page',
                 contextId: pageData?.context_id || '',
                 boundary: pageData?.boundary || 'cloud',

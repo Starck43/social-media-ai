@@ -34,7 +34,7 @@ from app.services.tenancy import member_roles
 
 from .nav import allows, section_of
 from .perms import WebPerms
-from .workspace_preference import preferred_workspace
+from .workspace_preference import COOKIE, cookie_matches, preferred_workspace, workspace_cookie_header
 
 # Paths outside the web UI: infrastructure and the operator console. The console
 # has its own scope and authentication (AdminScopeMiddleware, `PUBLIC_ADMIN_PATHS`)
@@ -202,7 +202,24 @@ class TenantUIMiddleware:
 
                     await render_section_denied(request, denied)(scope, receive, send)
                     return
-                await self.app(scope, receive, send)
+                sync_send = send
+                if user is not None and tenant_id is not None and not cookie_matches(request, user.id, tenant_id):
+                    cookie_bytes = workspace_cookie_header(request, user.id, tenant_id)
+                    cookie_prefix = f"{COOKIE}=".encode("latin-1")
+
+                    async def sync_send(message):
+                        if message["type"] == "http.response.start":
+                            raw_headers = list(message.get("headers") or [])
+                            already_set = any(
+                                k.lower() == b"set-cookie" and v.lstrip().startswith(cookie_prefix)
+                                for k, v in raw_headers
+                            )
+                            if not already_set:
+                                raw_headers.append((b"set-cookie", cookie_bytes))
+                                message = {**message, "headers": raw_headers}
+                        await send(message)
+
+                await self.app(scope, receive, sync_send)
             finally:
                 if perm_ctx is not None:
                     perm_ctx.__exit__(None, None, None)

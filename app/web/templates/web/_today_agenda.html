@@ -1,28 +1,25 @@
 {% from "web/_macros.html" import choice_check, icon with context %}
 {% from "web/_ui_components.html" import status_chip %}
-{% macro result_link(item, label="Результаты") -%}
-<a class="ui-button ui-button-small ui-button-quiet" href="{{ item.href }}/results"
-   data-task-results-open="{{ item.href }}/results" data-task-results-title="#{{ item.id }}: {{ item.title }}"
-   data-task-results-card-href="{{ item.href }}">{{ icon("chart", "today-action-icon") }}<span>{{ label }}</span></a>
-{%- endmacro %}
-{% macro agenda_list(bucket, heading, rows, empty, controls, today, csrf, show_head=true) -%}
+{% macro agenda_list(bucket, heading, rows, empty, today, csrf, show_head=true) -%}
 <div data-agenda-group="{{ bucket }}" id="today-group-{{ bucket }}"
      class="today-group today-group--{{ bucket }}" role="region" aria-label="{{ heading }}">
     {% if show_head %}
     <div class="today-group-head">
         <div class="today-group-title-wrap">
-            {{ icon({'overdue':'alert','today':'calendar','snoozed':'clock','current':'list','dismissed':'eye-off'}.get(bucket, 'calendar'), 'today-group-icon') }}
+            {{ icon({'overdue':'alert','today':'calendar','completed':'circle-check'}.get(bucket, 'calendar'), 'today-group-icon') }}
             <h3 class="today-group-title">{{ heading }}</h3>
             <span class="today-count{% if bucket == 'overdue' and rows %} today-count--danger{% endif %}">{{ rows|length }}</span>
         </div>
     </div>
     {% endif %}
     {% if rows %}
-    <ul class="today-list">
+    <ul class="today-list today-task-cards">
         {% for item in rows %}
-        {% set _item_href = (item.href ~ '?tab=manage') if (item.get('canonical') and '?' not in item.href) else item.href %}
-        <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row{% if item.get('is_done') %} today-done-row{% endif %}">
-            {% if item.get('is_done') %}
+        {% set _is_done = item.get('is_done') or item.get('task_status') == 'done' %}
+        {% set _sched_done = (not _is_done) and item.get('schedule_run_done') %}
+        {% set _manage_href = (item.href ~ '?tab=manage') if (item.get('canonical') and '?' not in item.href) else item.href %}
+        <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row today-task-card{% if _is_done %} today-done-row{% endif %}">
+            {% if _is_done %}
                 {% if item.get('can_reopen') and item.get('task_version') %}
                 <label class="today-check-wrap" title="Вернуть задачу в открытые">
                     <input type="checkbox"
@@ -31,7 +28,7 @@
                            data-today-reopen="{{ item.id }}"
                            data-task-version="{{ item.get('task_version') }}"
                            data-task-label="{{ item.title }}"
-                           aria-label="Открыть задачу #{{ item.id }} снова: {{ item.title }}"
+                           aria-label="Открыть задачу снова: {{ item.title }}"
                            aria-haspopup="dialog">
                     {{ choice_check() }}
                 </label>
@@ -42,61 +39,114 @@
                 </label>
                 {% endif %}
             {% elif item.get('can_complete') and item.get('task_version') %}
-            <label class="today-check-wrap" title="Отметить задачу выполненной">
+            <label class="today-check-wrap" title="{{ 'Выполнено по расписанию — нажмите, чтобы закрыть задачу' if _sched_done else 'Отметить задачу выполненной' }}">
                 <input type="checkbox"
+                       {% if _sched_done %}checked data-schedule-checked="1"{% endif %}
                        class="today-complete-checkbox"
                        data-today-complete="{{ item.id }}"
                        data-task-version="{{ item.get('task_version') }}"
                        data-task-label="{{ item.title }}"
                        data-recurring="{{ 1 if item.get('recurring') else 0 }}"
-                       aria-label="Закрыть задачу #{{ item.id }}: {{ item.title }}"
+                       aria-label="Закрыть задачу: {{ item.title }}"
                        aria-haspopup="dialog">
+                {{ choice_check() }}
+            </label>
+            {% elif _sched_done %}
+            <label class="today-check-wrap today-check-wrap--done">
+                <input type="checkbox" checked disabled data-schedule-checked="1" aria-label="Выполнено по расписанию: {{ item.title }}">
                 {{ choice_check() }}
             </label>
             {% else %}
             <span class="today-agenda-marker" aria-hidden="true">{{ icon('refresh' if item.get('recurring') else 'calendar', 'today-action-icon') }}</span>
             {% endif %}
+
             <div class="today-row-body">
-                <div class="today-row-head">
-                    <a class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}" href="{{ _item_href }}">{% if item.get('canonical') %}<span class="today-task-id">#{{ item.id }}</span> {% endif %}{{ item.title }}</a>
-                    {% if item.get('stale_or_unavailable') and item.get('marker_label') %}
-                    {{ status_chip(item.get('marker_label'), tone='warning', icon_name='alert', data_attrs={'data-today-stale-marker': true}) }}
+                <div class="today-task-head">
+                    <div class="today-task-title-group">
+                        {% if item.get('canonical') and not item.get('setup_draft') %}
+                        <a class="today-row-title today-task-title{% if _is_done %} today-done-title{% endif %}"
+                           href="{{ item.href }}/results"
+                           data-task-results-open="{{ item.href }}/results"
+                           data-task-results-title="{{ item.title }}"
+                           data-task-results-card-href="{{ item.href }}"
+                           data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary">
+                            <span>{{ item.title }}</span>
+                        </a>
+                        {% elif item.get('canonical') %}
+                        <a class="today-row-title today-task-title{% if _is_done %} today-done-title{% endif %}"
+                           href="{{ item.href }}"
+                           data-unified-task-editor
+                           data-unified-task-title="{{ item.title }}">
+                            <span>{{ item.title }}</span>
+                        </a>
+                        {% else %}
+                        <a class="today-row-title today-task-title{% if _is_done %} today-done-title{% endif %}" href="{{ item.href }}">
+                            <span>{{ item.title }}</span>
+                        </a>
+                        {% endif %}
+
+                        {% if item.get('setup_draft') %}
+                            {% if item.get('can_resume_setup') %}
+                            <a class="ui-button ui-button-soft ui-button-icon today-agent-icon-btn"
+                               href="/web/chat?conversation=task:{{ item.id }}"
+                               aria-haspopup="dialog"
+                               aria-controls="task-chat-drawer"
+                               data-task-chat-open
+                               data-task-chat-title="{{ item.title }}"
+                               data-today-delegate
+                               aria-label="Завершить настройку с агентом: {{ item.title }}"
+                               title="Завершить настройку с агентом">{{ icon('chat') }}</a>
+                            {% else %}
+                            {{ status_chip('Не настроено', tone='muted', extra_class='today-meta-chip') }}
+                            {% endif %}
+                        {% elif item.get('can_delegate') %}
+                        <a class="ui-button ui-button-soft ui-button-icon today-agent-icon-btn"
+                           href="/web/chat?conversation=task:{{ item.id }}"
+                           aria-haspopup="dialog"
+                           aria-controls="task-chat-drawer"
+                           data-task-chat-open
+                           data-task-chat-title="{{ item.title }}"
+                           data-today-delegate
+                           aria-label="Поручить агенту: {{ item.title }}"
+                           title="Поручить агенту">{{ icon('chat') }}</a>
+                        {% endif %}
+
+                        {% if item.get('stale_or_unavailable') and item.get('marker_label') %}
+                        {{ status_chip(item.get('marker_label'), tone='warning', icon_name='alert', extra_class='today-meta-chip', data_attrs={'data-today-stale-marker': true}) }}
+                        {% endif %}
+                    </div>
+
+                    {% if item.get('canonical') %}
+                    <a class="ui-button ui-button-small ui-button-quiet today-manage-btn"
+                       href="{{ _manage_href }}"
+                       data-unified-task-editor
+                       data-unified-task-title="{{ item.title }}"
+                       data-today-manage="{{ item.id }}">
+                        {{ icon('sliders', 'today-action-icon') }}<span>Управление</span>
+                    </a>
                     {% endif %}
                 </div>
+
+                {% set _has_meta = (_is_done and item.get('time_label') and item.get('time_label') != '—') or (not _is_done and item.get('canonical') and (item.get('deadline_label') or bucket == 'overdue' or item.get('recurring') or item.get('is_team'))) or (not _is_done and not item.get('canonical') and (item.get('time_label') or item.get('summary'))) %}
+                {% if _has_meta %}
                 <div class="today-row-meta-line">
-                    {% if item.get('is_done') or item.get('task_status') == 'done' %}
-                        {{ status_chip('Закрыта сегодня', tone='success', icon_name='circle-check', extra_class='today-meta-chip', data_attrs={'data-today-task-status': 'done'}) }}
-                    {% else %}
-                        {% if item.get('task_status') == 'in_progress' %}
-                        {{ status_chip('В работе', tone='accent', icon_name='play', extra_class='today-meta-chip', data_attrs={'data-today-task-status': 'in_progress'}) }}
-                        {% endif %}
-                        {% if item.get('is_paused') %}
-                        {{ status_chip('Приостановлена', tone='warning', icon_name='clock', extra_class='today-meta-chip', data_attrs={'data-today-task-status': 'paused'}) }}
-                        {% endif %}
-                        {% if item.get('canonical') and item.get('priority_rank', 4) <= 1 %}
-                        {{ status_chip(item.priority_label ~ ' приоритет', tone='warning', extra_class='today-meta-chip') }}
-                        {% endif %}
-                        {% if item.get('recurring') %}
-                        {{ status_chip('По расписанию', tone='muted', icon_name='refresh', extra_class='today-meta-chip') }}
-                        {% endif %}
-                    {% endif %}
-                    {% if item.get('is_team') %}
-                    {{ status_chip('Командная', tone='muted', icon_name='users', extra_class='today-meta-chip', data_attrs={'data-today-task-team': true}) }}
-                    {% endif %}
-                    {% if item.get('actor_state') %}
-                    <span data-today-actor-state="{{ item.get('actor_state') }}" class="ui-status-chip ui-status-chip--muted today-meta-chip">{{ {'seen':'Просмотрено','snoozed':'Отложено','dismissed':'Скрыто'}.get(item.get('actor_state'), '') }}</span>
-                    {% endif %}
                     <p class="today-row-meta">
-                    {%- if item.get('is_done') -%}
-                        {%- if item.time_label %}{{ item.time_label }}{% endif -%}
+                    {%- if _is_done -%}
+                        {%- if item.time_label and item.time_label != '—' %}{{ item.time_label }}{% endif -%}
                     {%- elif item.get('canonical') -%}
-                        {%- if item.deadline_label -%}<span{% if bucket == 'overdue' %} class="today-late"{% endif %}>Срок: {{ item.deadline_label }}</span>{%- elif bucket == 'overdue' -%}<span class="today-late">Просрочено</span>{%- endif -%}
+                        {%- set _parts = namespace(has=false) -%}
+                        {%- if item.deadline_label -%}<span{% if bucket == 'overdue' %} class="today-late"{% endif %}>Срок: {{ item.deadline_label }}</span>{%- set _parts.has = true -%}
+                        {%- elif bucket == 'overdue' -%}<span class="today-late">Просрочено</span>{%- set _parts.has = true -%}{%- endif -%}
                         {%- if item.get('recurring') -%}
-                            {%- if item.deadline_label or bucket == 'overdue' %} · {% endif -%}
-                            {%- if item.get('last_run_exists') %}Последний запуск: {% endif -%}{{ item.last_run_label }}
+                            {%- if _parts.has %} · {% endif -%}
+                            <span>По расписанию</span>
+                            {%- if item.get('last_run_exists') %} · Последний запуск: {{ item.last_run_label }}{% endif -%}
                             {%- if item.get('next_run_label') %} · Следующий: {{ item.get('next_run_label') }}{% endif -%}
-                        {%- elif not item.deadline_label and bucket != 'overdue' and item.get('priority_rank', 4) > 1 -%}
-                            <span>{{ item.priority_label }} приоритет</span>
+                            {%- set _parts.has = true -%}
+                        {%- endif -%}
+                        {%- if item.get('is_team') -%}
+                            {%- if _parts.has %} · {% endif -%}
+                            <span data-today-task-team>Командная</span>
                         {%- endif -%}
                     {%- else -%}
                         {%- if item.time_label %}<span class="today-event-time">{{ item.time_label }}</span>{% endif -%}
@@ -105,15 +155,7 @@
                     {%- endif -%}
                     </p>
                 </div>
-            </div>
-            <div class="today-row-actions">
-                {% if item.get('setup_draft') %}
-                    {% if item.get('can_resume_setup') %}
-                    <a class="ui-button ui-button-small ui-button-soft" href="{{ item.href }}?tab=agent">{{ icon('chat', 'today-action-icon') }}<span>Завершить настройку с агентом</span></a>
-                    {% else %}{{ status_chip('Не настроено', tone='muted') }}{% endif %}
-                {% elif item.get('canonical') %}{{ result_link(item) }}{% endif %}
-                {% if item.get('can_delegate') %}<a class="ui-button ui-button-small ui-button-soft" href="{{ item.href }}?tab=agent" data-today-delegate>{{ icon('sparkles', 'today-action-icon') }}<span>Поручить агенту</span></a>{% endif %}
-                {% if not item.get('is_done') %}{{ controls(item, today, csrf) }}{% endif %}
+                {% endif %}
             </div>
         </li>
         {% endfor %}

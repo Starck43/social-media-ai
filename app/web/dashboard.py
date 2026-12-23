@@ -671,12 +671,25 @@ async def dashboard(request: Request):
         create_section = section_of("/web/tasks/new")
         open_task_create = create_section is None or allows(create_section, perms)
         today_dock.update(
-            summary="С чего начать в этом пространстве",
+            title="Новая задача",
+            summary="Подбор типа задачи, источников и расписания",
             suggestions=[
                 {
-                    "label": "Помоги начать",
+                    "label": "Мониторинг соцсетей",
+                    "prompt": "Помоги создать задачу мониторинга соцсетей: какие источники подключить и как настроить расписание? Пока ничего не запускай.",
+                },
+                {
+                    "label": "Разбор почты и переписки",
+                    "prompt": "Помоги настроить задачу разбора входящих писем и сообщений по важным контактам. Пока ничего не запускай.",
+                },
+                {
+                    "label": "Поиск и обзор в интернете",
+                    "prompt": "Помоги создать задачу веб-исследования по теме или ссылкам с регулярной сводкой. Пока ничего не запускай.",
+                },
+                {
+                    "label": "Подобрать первую задачу",
                     "prompt": "Помоги выбрать первую задачу и источник для этого пространства. Ничего не запускай.",
-                }
+                },
             ],
         )
     elif next_step:
@@ -854,6 +867,13 @@ async def today_open_other_task(request: Request, workspace_id: int, task_id: in
         return JSONResponse({"error": "storage_unavailable"}, status_code=503)
     if not allowed:
         return JSONResponse({"error": "not_found"}, status_code=404)
+    if result_id is not None:
+        try:
+            from app.services.workspace.today_feed import mark_result_seen
+
+            await mark_result_seen(request, workspace_id, result_id)
+        except (SQLAlchemyError, ImportError):
+            logger.warning("Could not record seen state while opening cross-workspace result", exc_info=True)
     # Only allow these two fixed, re-authorizing project routes. No redirect input or automatic POST.
     suffix = "/results" if result_id is not None else ""
     response = RedirectResponse(f"/web/tasks/{task_id}{suffix}", status_code=303, headers={"Cache-Control": "no-store"})

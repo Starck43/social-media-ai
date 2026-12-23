@@ -489,7 +489,7 @@ class TodayRepository:
 
         from app.core.database import async_session_maker
         from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.models.planner import Task, TaskTrigger
+        from app.models.planner import Task, TaskRun, TaskTrigger
         from app.models.planner.today_result_read import today_task_dispositions as state
         from app.services.planner.canonical_tasks import task_service
         from app.services.workspace.task_queries import day_bounds
@@ -505,6 +505,15 @@ class TodayRepository:
             trigger = select(TaskTrigger.id).where(
                 TaskTrigger.tenant_id == workspace_id, TaskTrigger.task_id == Task.id
             )
+            latest_scheduled_run = (
+                select(TaskRun.trigger_id.is_not(None))
+                .where(TaskRun.tenant_id == workspace_id, TaskRun.task_id == Task.id)
+                .order_by(TaskRun.created_at.desc(), TaskRun.id.desc())
+                .limit(1)
+                .correlate(Task)
+                .scalar_subquery()
+            )
+            has_scheduled_last_run = func.coalesce(latest_scheduled_run, False)
             any_schedule = or_(Task.recurrence.is_not(None), Task.recurrence_source != "planner", exists(trigger))
             late = or_(Task.due_at < now, Task.due_date < day)
             late = func.coalesce(late, False)
@@ -517,6 +526,7 @@ class TodayRepository:
                         TaskTrigger.enabled.is_(True), TaskTrigger.next_due_at >= start, TaskTrigger.next_due_at < end
                     )
                 ),
+                and_(exists(trigger.where(TaskTrigger.enabled.is_(True))), has_scheduled_last_run),
             )
             today_due = func.coalesce(today_due, False)
             marked = select(state.c.task_id).where(
@@ -531,7 +541,7 @@ class TodayRepository:
                 or_(
                     ~exists(trigger), exists(trigger.where(TaskTrigger.enabled.is_(True))), Task.paused_at.is_not(None)
                 ),
-                ~(and_(exists(trigger), Task.recurrence.is_(None), late)),
+                or_(~(and_(exists(trigger), Task.recurrence.is_(None), late)), has_scheduled_last_run),
             )
             if view == "mine":
                 query = task_service.filter_list(query, identity, "mine")

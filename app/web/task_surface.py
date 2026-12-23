@@ -1733,10 +1733,28 @@ async def _render_create(
         query["from"] = "chat"
     if parent:
         query["return_to"] = parent
+    from app.web.source_catalog import source_service_specs
+
+    connector_states: dict[str, str] = {}
+    if (
+        getattr(getattr(request, "state", None), "web_user", None) is not None
+        and getattr(getattr(request, "state", None), "tenant_id", None) is not None
+    ):
+        try:
+            from app.services.social.vk_connections import without_vk_renewal
+            from app.web.source_connect import panel_states
+
+            with without_vk_renewal():
+                connector_states = await panel_states(request)
+        except Exception:
+            connector_states = {}
+
     return render(
         request,
         "web/task_quick_create.html",
         status_code=status or (422 if error else 200),
+        connectors=source_service_specs(),
+        connector_states=connector_states,
         form_values=values,
         form_error=error,
         form_notice=notice,

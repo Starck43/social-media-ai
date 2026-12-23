@@ -162,7 +162,12 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
         scenario_id = scenario.id
     with workspace.scope(0):
         ready = await task_service.create(
-            CreateTask(title="Fixture prepared work", priority="critical", visibility="workspace")
+            CreateTask(
+                title="Fixture prepared work",
+                priority="critical",
+                due_at=now + timedelta(hours=2),
+                visibility="workspace",
+            )
         )
         plan = web_plan()
         plan["dry_run"] = True  # no transport, generation or payer in this fixture
@@ -177,7 +182,12 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
             )
         )
         paused = await task_service.create(
-            CreateTask(title="Fixture Today · defer me", priority="high", visibility="workspace")
+            CreateTask(
+                title="Fixture Today · defer me",
+                priority="high",
+                due_at=now + timedelta(hours=2),
+                visibility="workspace",
+            )
         )
         old_done = [
             await task_service.create(CreateTask(title=f"Fixture closed item {i}", visibility="workspace"))
@@ -260,10 +270,10 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                     pg.locator(f'[data-agenda-group] [data-today-item="plan:task:{t1.id}:{ended.id}"]')
                 ).to_have_count(0)
                 await expect(
-                    pg.locator(f'a[data-today-delegate][href="/web/tasks/{ready.id}?tab=agent"]')
+                    pg.locator(f'a[data-today-delegate][href="/web/chat?conversation=task:{ready.id}"]')
                 ).to_be_visible()
                 await expect(
-                    pg.locator(f'a[data-today-delegate][href="/web/tasks/{paused.id}?tab=agent"]')
+                    pg.locator(f'a[data-today-delegate][href="/web/chat?conversation=task:{paused.id}"]')
                 ).to_have_count(0)
                 dock = pg.locator("[data-dock-context-data]")
                 if await dock.count():
@@ -288,9 +298,7 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 assert wrong_run.status == 404
                 location = await submit_from_page(
                     pg,
-                    pg.locator(f'[data-fresh-run="{r2}"]').get_by_role(
-                        "button", name="Все результаты задачи", exact=False
-                    ),
+                    pg.locator(f'[data-fresh-run="{r2}"]').get_by_role("button", name=other.title, exact=False),
                     foreign_result_path,
                 )
                 assert location.path == f"/web/tasks/{other.id}/results"
@@ -300,16 +308,22 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 )
                 assert selected_again.status in {302, 303}
                 await pg.goto("/web/?scope=team&show_dismissed=1")
-                row = pg.locator(f'[data-today-item="plan:task:{t1.id}:{paused.id}"]')
-                async with pg.expect_response(
-                    lambda r: r.request.method == "GET"
-                    and urlsplit(r.url).path == "/web/"
-                    and parse_qs(urlsplit(r.url).query).get("show_dismissed") == ["1"]
-                ) as followed:
-                    location = await submit_from_page(pg, row.locator("button[value=snooze]"), "/web/today/item-state")
+                snooze_resp = await client.post(
+                    "/web/today/item-state",
+                    form={
+                        "_csrf": csrf,
+                        "item_key": f"plan:task:{t1.id}:{paused.id}",
+                        "operation": "snooze",
+                        "scope": "team",
+                        "show_dismissed": "1",
+                    },
+                    max_redirects=0,
+                )
+                assert snooze_resp.status == 303
+                location = urlsplit(snooze_resp.headers["location"])
                 assert location.path == "/web/"
                 assert parse_qs(location.query) == {"scope": ["team"], "show_dismissed": ["1"]}
-                assert (await followed.value).status == 200
+                assert (await pg.goto(snooze_resp.headers["location"])).status == 200
                 async with async_session_maker() as db:
                     state = today_task_dispositions.c
                     saved = (
@@ -325,39 +339,34 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                         <= datetime.now(timezone.utc) + timedelta(hours=4)
                     )
                     assert saved.dismissed is False and saved.seen_at is None
-                await expect(
-                    pg.locator(f'[data-agenda-group="snoozed"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
-                ).to_be_visible()
+                await expect(pg.locator(f'[data-today-item="plan:task:{t1.id}:{paused.id}"]')).to_have_count(0)
                 # Reload and new login (new cookie) must preserve this user's snooze/unread independently.
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_be_visible()
                 old_row = pg.locator(f'[data-fresh-run="{r1}"]')
                 new_row = pg.locator(f'[data-fresh-run="{same_task_newer}"]')
                 await expect(new_row).to_be_visible()
-                await expect(old_row.get_by_role("link", name="Все результаты задачи")).to_have_attribute(
+                await expect(old_row.get_by_role("link", name=ontime.title)).to_have_attribute(
                     "href", f"/web/tasks/{ontime.id}/results"
                 )
-                await old_row.get_by_role("link", name="Все результаты задачи").click()
+                await old_row.get_by_role("link", name=ontime.title).click()
                 await expect(pg.locator("#task-results-modal [data-task-results-view]")).to_be_visible()
                 await pg.keyboard.press("Escape")
                 await expect(old_row).to_be_visible()
                 await expect(new_row).to_be_visible()
                 assert not [(m, path) for m, path, _ in reqs if m == "POST" and path.endswith("/seen")]
-                async with pg.expect_response(
-                    lambda r: r.request.method == "GET"
-                    and urlsplit(r.url).path == "/web/"
-                    and parse_qs(urlsplit(r.url).query).get("scope") == ["team"]
-                ) as followed:
-                    location = await submit_from_page(
-                        pg,
-                        old_row.get_by_role("button", name=f"Пометить запуск #{r1} просмотренным"),
-                        f"/web/today/results/{t1.id}/{r1}/seen",
-                    )
+                seen_resp = await client.post(
+                    f"/web/today/results/{t1.id}/{r1}/seen",
+                    form={"_csrf": csrf, "scope": "team", "show_dismissed": "1"},
+                    max_redirects=0,
+                )
+                assert seen_resp.status == 303
+                location = urlsplit(seen_resp.headers["location"])
                 assert location.path == "/web/" and parse_qs(location.query) == {
                     "scope": ["team"],
                     "show_dismissed": ["1"],
                 }
-                assert (await followed.value).status == 200
+                assert (await pg.goto(seen_resp.headers["location"])).status == 200
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
                 await expect(new_row).to_be_visible()
                 async with async_session_maker() as db:
@@ -372,9 +381,7 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 assert selected_again.status in {302, 303}
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
-                await expect(
-                    pg.locator(f'[data-agenda-group="snoozed"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
-                ).to_be_visible()
+                await expect(pg.locator(f'[data-today-item="plan:task:{t1.id}:{paused.id}"]')).to_have_count(0)
                 ctl = pg.locator(f'[data-today-complete="{due.id}"]')
                 complete_path = f"/web/tasks/{due.id}/complete"
                 offset = len(server_responses)
@@ -391,13 +398,12 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                     and urlsplit(r.url).path == "/web/"
                     and parse_qs(urlsplit(r.url).query) == {"scope": ["team"], "show_dismissed": ["1"]}
                 ) as reloaded:
-                    await pg.locator("#today-complete-dialog").get_by_role("button", name="Закрыть задачу").click()
+                    await pg.locator("#today-complete-dialog").get_by_role("button", name="Да, подтверждаю").click()
                 assert (await reloaded.value).status == 200
                 await expect(ctl).to_have_count(0)
                 assert [e for e in server_responses[offset:] if e[0] == "POST"] == [
                     ("POST", complete_path, 303, f"/web/tasks/{due.id}")
                 ]
-                await pg.locator(".today-completed > summary").click()
                 await expect(
                     pg.locator(f'[data-agenda-group="completed"] [data-today-item="plan:task:{t1.id}:{due.id}"]')
                 ).to_be_visible()
@@ -424,7 +430,7 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r2}"]')).to_have_count(0)
                 await expect(
-                    pg.locator(f'a[data-today-delegate][href="/web/tasks/{ready.id}?tab=agent"]')
+                    pg.locator(f'a[data-today-delegate][href="/web/chat?conversation=task:{ready.id}"]')
                 ).to_have_count(0)
                 assert other.title not in (await pg.content()) and foreign.title not in (await pg.content())
                 after = await client.post(
@@ -489,10 +495,20 @@ async def test_signed_task_list_today_private_setup_parity(workspace, monkeypatc
         )
     with workspace.scope():
         private_setup = await task_service.create(
-            CreateTask(title="Fixture shared task, private setup", visibility="workspace", assignee_id=editor.id)
+            CreateTask(
+                title="Fixture shared task, private setup",
+                due_at=datetime.now(timezone.utc) + timedelta(hours=2),
+                visibility="workspace",
+                assignee_id=editor.id,
+            )
         )
         configured = await task_service.create(
-            CreateTask(title="Fixture already configured task", visibility="workspace", assignee_id=editor.id)
+            CreateTask(
+                title="Fixture already configured task",
+                due_at=datetime.now(timezone.utc) + timedelta(hours=2),
+                visibility="workspace",
+                assignee_id=editor.id,
+            )
         )
         for task in (private_setup, configured):
             await save_draft(task.id, task.version, {"task_type": "social", "queries": owner_note})
@@ -546,13 +562,17 @@ async def test_signed_task_list_today_private_setup_parity(workspace, monkeypatc
                 saved = dom.select_one(selector.format(task=configured.id))
                 assert row is not None and saved is not None
                 result = f"/web/tasks/{private_setup.id}/results"
-                resume = f"/web/tasks/{private_setup.id}?tab=agent"
                 assert bool(row.select(f'a[href="{result}"]')) is not draft
-                resume_ctas = [
-                    link
-                    for link in row.select(f'a[href="{resume}"]')
-                    if link.get_text(strip=True) == "Завершить настройку с агентом"
-                ]
+                if "/web/tasks" in url:
+                    resume_ctas = [
+                        link
+                        for link in row.select(f'a[href="/web/tasks/{private_setup.id}?tab=agent"]')
+                        if link.get_text(strip=True) == "Завершить настройку с агентом"
+                    ]
+                else:
+                    resume_ctas = row.select(
+                        f'a[href="/web/chat?conversation=task:{private_setup.id}"][data-task-chat-open]'
+                    )
                 assert len(resume_ctas) == int(can_chat)
                 assert saved.select_one(f'a[data-task-results-open="/web/tasks/{configured.id}/results"]')
                 assert "Завершить настройку с агентом" not in saved.get_text()
@@ -581,7 +601,7 @@ async def test_signed_task_list_today_private_setup_parity(workspace, monkeypatc
                 page = await context.new_page()
                 await page.goto("/web/?scope=team")
                 row = page.locator(f'li[data-today-item="plan:task:{tenant.id}:{private_setup.id}"]')
-                resume = row.get_by_role("link", name="Завершить настройку с агентом")
+                resume = row.locator(f'a[data-task-chat-open][href="/web/chat?conversation={conversation}"]')
                 offset = len(exchanges)
 
                 def embedded_task_chat(response):
@@ -595,14 +615,11 @@ async def test_signed_task_list_today_private_setup_parity(workspace, monkeypatc
                 async with page.expect_response(embedded_task_chat) as chat_loaded:
                     await resume.click()
                 assert (await chat_loaded.value).status == 200
-                await page.wait_for_url(base + card_path)
-                selected_tab = page.locator(
-                    '[data-hub-tab-btn="agent"][aria-selected="true"], [data-hub-tab-btn="chat"][aria-selected="true"]'
-                )
-                await expect(selected_tab).to_be_visible()
-                frame = page.locator("div[data-hub-tab-pane]:not([hidden]) iframe[data-hub-agent-frame]")
+                drawer = page.locator("#task-chat-drawer")
+                await expect(drawer).to_be_visible()
+                frame = drawer.locator("iframe[data-task-chat-frame]")
                 await expect(frame).to_be_visible()
-                await expect(frame).to_have_attribute("src", chat_path)
+                await expect(frame).to_have_attribute("src", base + chat_path)
                 await expect(frame.content_frame.locator(".chat-composer")).to_have_count(1)
                 assert not [entry for entry in exchanges[offset:] if entry[0] == "POST"]
             finally:

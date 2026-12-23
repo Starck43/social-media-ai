@@ -94,16 +94,16 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
             await select_workspace(home, csrf)
             await expect(only).to_have_attribute("data-workspace-id", str(home.id))
             create = only.get_by_role("link", name="Создать задачу")
-            sources = only.get_by_role("link", name="Подключить источник")
+            agent_cta = only.get_by_role("button", name="Поручить агенту")
             await expect(create).to_have_attribute("href", "/web/tasks/new")
-            await expect(sources).to_have_attribute("href", "/web/sources")
+            await expect(only.get_by_role("link", name="Подключить источник")).to_have_count(0)
             for w, h in ((1440, 900), (390, 844)):
                 await page.set_viewport_size({"width": w, "height": h})
                 for theme in ("light", "dark"):
                     await page.evaluate("(mode) => window.AppTheme.setMode(mode)", theme)
                     assert await page.evaluate("window.AppTheme.isDark") is (theme == "dark")
                     await expect(create).to_be_visible()
-                    await expect(sources).to_be_visible()
+                    await expect(agent_cta).to_be_visible()
                     await expect(brief).to_have_count(0)
                     await expect(attention).to_have_count(0)
                     await expect(abroad).to_have_count(0)
@@ -148,14 +148,18 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
             ).to_have_count(0)
             row = abroad.locator(f'[data-fresh-run="{run_id}"]')
             await expect(row).to_contain_text(recurring.title)
+            await expect(row.get_by_role("button", name="Просмотрено")).to_have_count(0)
             await expect(brief).to_have_count(0)
             await expect(warning).to_have_count(0)
             assert not posts
-            location = await submit_from_page(
-                page,
-                row.get_by_role("button", name=f"Пометить запуск #{run_id} просмотренным"),
+            seen_resp = await client.post(
                 f"/web/today/results/{other.id}/{run_id}/seen",
+                form={"_csrf": csrf, "scope": "team"},
+                max_redirects=0,
             )
+            assert seen_resp.status == 303
+            location = urlsplit(seen_resp.headers["location"])
+            assert (await page.goto(seen_resp.headers["location"])).status == 200
             assert location.path == "/web/" and "scope=team" in location.query
             await expect(row).to_have_count(0)
             await expect(only).to_have_attribute("data-workspace-id", str(home.id))

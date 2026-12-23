@@ -12,7 +12,11 @@ def test_legacy_launch_schema_is_not_an_agent_write_command() -> None:
     from app.agent.tools import get_tool
     from app.services.task_contracts import TaskLaunchArguments
 
+    from app.services import task_contracts
+
     assert get_tool("task_execute_once") is None
+    assert not hasattr(task_contracts, "TaskLaunchArguments")
+    assert task_contracts.agent_task_url(42) == "/web/tasks/legacy/agent/42"
     job_type = TaskLaunchArguments.model_json_schema()["properties"]["job_type"]
     assert job_type["enum"] == ["collect", "analyze"] and job_type["default"] == "analyze"
     assert set(TaskLaunchArguments.model_json_schema()["properties"]) == {"request_id", "plan", "job_type"}

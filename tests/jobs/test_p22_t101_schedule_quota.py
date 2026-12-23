@@ -21,7 +21,7 @@ from app.services.tenancy.limits import check_task_limit, enabled_schedule_count
 from app.tasks.bootstrap import ensure_default_tasks
 from app.web.settings import _plan_usage
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
-from tests.jobs.test_p22_t12_system_schedules import _seed
+from tests.jobs.test_p22_t12_system_schedules import NOW, _seed
 from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -179,6 +179,21 @@ async def test_both_morning_brief_writers_refuse_new_slot_at_capacity(drill, wor
         with pytest.raises(ExecutionPlanError, match="workspace_task_limit"):
             await save_settings(**args, expected_revision=0, enabled=True, inbox_consent=True)
         assert await enabled_schedule_count(tenant) == 3
+
+
+async def test_schedule_manager_cannot_issue_an_old_keyed_receipt(drill, workspace):
+    from app.models import Job
+    from app.models.managers.agent_task_manager import AgentTaskManager
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        key = "synthetic-receipt-101"
+        task = await _seed(tenant, cron_expr="@once", is_active=False, launch_key=key)
+        with pytest.raises(TypeError, match="launch_request_key"):
+            await AgentTaskManager()._admit_task_run(task, now=NOW, launch_request_key=key)
+        async with async_session_maker() as db:
+            assert (await db.get(AgentTask, task)).launch_job_id is None
+            assert await db.scalar(select(Job.id).where(Job.agent_task_id == task)) is None
 
 
 async def test_once_only_admission_does_not_spend_a_schedule_slot(drill, workspace, vk_sources, monkeypatch):

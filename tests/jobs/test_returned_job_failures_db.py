@@ -33,7 +33,11 @@ async def claimed_job(tenant, job_type="learn"):
     with tenant_scope(tenant.id):
         with service_permission_scope("agenttask", "create"):
             task = await create_legacy_schedule(
-                name=f"returned-failure-{uuid4().hex}", cron_expr="0 0 * * *", job_type=job_type, payload={}, is_active=False
+                name=f"returned-failure-{uuid4().hex}",
+                cron_expr="0 0 * * *",
+                job_type=job_type,
+                payload={},
+                is_active=False,
             )
         assert not has_permission(get_current_user(), "agenttask", "create")
         job = await Job.objects.create(

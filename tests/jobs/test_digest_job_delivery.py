@@ -338,6 +338,7 @@ async def test_force_cannot_overwrite_or_create_a_new_generation(workspace, fake
 
 async def test_same_schedule_jobs_share_build_lock_before_any_llm(workspace, fake_build):
     from tests.shared.legacy_task_creation import create_legacy_schedule
+
     with tenant_scope(workspace.id):
         with service_permission_scope("agenttask", "create"):
             task = await create_legacy_schedule(name="serialized", job_type="digest", cron_expr="0 9 * * *")

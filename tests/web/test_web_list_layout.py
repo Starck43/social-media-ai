@@ -191,8 +191,7 @@ async def _task(tenant_id: int, name: str, **overrides) -> int:
         "is_active": True,
     }
     fields.update(overrides)
-    # Same reason as `_scenario`: under the tenancy marker the write path is the
-    # real one, so the row is stamped from an explicit bypass scope.
+    # Stamp the historical fixture in the requested workspace under the tenancy marker.
     with tenant_scope(bypass=True):
         row = await create_legacy_schedule(tenant_id=tenant_id, **fields)
     return row.id

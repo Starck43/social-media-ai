@@ -20,7 +20,7 @@ from app.models.planner import (
     TaskLink,
 )
 from app.models.scheduling import AgentTask
-from app.tasks.schedule_storage import require_schedule_storage
+from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
 
 PLANNER_NAMESPACE = "planner"
 AGENT_NAMESPACE = "agent"
@@ -545,29 +545,9 @@ class LegacyCompatibilityWriter:
         )
 
     async def delete_agent(self, session: AsyncSession, row: AgentTask) -> None:
-        """Tombstone an agent mirror before the legacy row is physically deleted."""
-
-        if not self._database_session(session):
-            return
-        reference = _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id)
-        mapping = await self._mapping(session, reference)
-        if mapping is None or mapping.task_id is None:
-            return
-        details = dict(mapping.details or {})
-        details["deleted"] = True
-        if details.get("attached"):
-            mapping.task_id = None
-            mapping.resolution = "unresolved"
-        else:
-            task = await session.scalar(
-                select(Task).where(Task.tenant_id == row.tenant_id, Task.id == mapping.task_id).with_for_update()
-            )
-            if task is None:
-                raise LegacyMappingConflict("canonical_task_missing")
-            task.deleted_at = datetime.now(timezone.utc)
-        mapping.details = details
-        mapping.resolution_reason = "legacy_deleted"
-        await session.flush()
+        """Reject stale deletion after checking storage and the current execution owner."""
+        await self.require_agent_writer(session, row)
+        raise ScheduleRetired("retired_schedule_delete")
 
     async def _alias_unresolved(self, session, *, row: AgentTask, reason: str, details: dict):
         reference = _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id)

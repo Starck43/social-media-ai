@@ -21,6 +21,7 @@ from app.services.monitoring.collector import ContentCollector
 from app.services.planner.legacy_migration import (
     LegacyMappingConflict,
     _agent_fingerprint,
+    compatibility_writer,
 )
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
@@ -136,6 +137,14 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
             await delete_legacy_schedules(id=schedule_id)
         row = await AgentTask.objects.get(id=schedule_id)
         assert not row.is_active and row.next_run_at is None
+        async with async_session_maker() as db, db.begin():
+            with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+                await compatibility_writer.delete_agent(db, row)
+        assert await reverse(schedule_id, expected_task_id=armed.task_id) == armed.next_due_at
+        async with async_session_maker() as db, db.begin():
+            with pytest.raises(ScheduleRetired, match="retired_schedule_delete"):
+                await compatibility_writer.delete_agent(db, row)
+        assert (await AgentTask.objects.get(id=schedule_id)).is_active
 
 
 async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sources, monkeypatch):

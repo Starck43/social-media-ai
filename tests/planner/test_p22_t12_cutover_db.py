@@ -492,6 +492,8 @@ async def test_completed_report_survives_committed_removal(workspace, capsys):
 
 
 async def test_delete_attached_agent_retires_only_the_agent_alias(workspace):
+    from tests.shared.legacy_task_deletion import delete_legacy_schedule
+
     tenant = workspace.tenants[0].id
     with workspace.scope():
         card = await task_service.create(CreateTask(title="Keep this title"))
@@ -504,9 +506,8 @@ async def test_delete_attached_agent_retires_only_the_agent_alias(workspace):
             )
             assert target.id == card.id
         async with async_session_maker() as db, db.begin():
-            stored = await db.get(AgentTask, old.id, with_for_update=True)
-            await compatibility_writer.delete_agent(db, stored)
-            await db.delete(stored)
+            assert await delete_legacy_schedule(old.id, session=db)
+            assert await db.get(AgentTask, old.id) is None
         async with async_session_maker() as db:
             mapping = (
                 await db.scalars(

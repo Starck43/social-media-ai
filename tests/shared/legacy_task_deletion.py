@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.core.permissions import require_permission
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager
-from app.services.planner.legacy_migration import compatibility_writer
+from app.models.planner import Task
+from app.services.planner.legacy_migration import (
+    AGENT_NAMESPACE,
+    LegacyMappingConflict,
+    _validate_reference,
+    compatibility_writer,
+)
 from app.tasks.schedule_storage import require_schedule_storage
 from app.types import ActionType
 
@@ -19,12 +26,37 @@ if TYPE_CHECKING:
     from app.models.scheduling.agent_task import AgentTask
 
 
+async def _tombstone_legacy_alias(session: AsyncSession, row: AgentTask) -> None:
+    """Reproduce the pre-retirement mirror write under the caller's schedule lock."""
+    if not compatibility_writer._database_session(session):
+        return
+    reference = _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id)
+    mapping = await compatibility_writer._mapping(session, reference)
+    if mapping is None or mapping.task_id is None:
+        return
+    details = dict(mapping.details or {})
+    details["deleted"] = True
+    if details.get("attached"):
+        mapping.task_id = None
+        mapping.resolution = "unresolved"
+    else:
+        task = await session.scalar(
+            select(Task).where(Task.tenant_id == row.tenant_id, Task.id == mapping.task_id).with_for_update()
+        )
+        if task is None:
+            raise LegacyMappingConflict("canonical_task_missing")
+        task.deleted_at = datetime.now(timezone.utc)
+    mapping.details = details
+    mapping.resolution_reason = "legacy_deleted"
+    await session.flush()
+
+
 async def _delete_locked(session: AsyncSession, task: AgentTask) -> None:
     from app.models import Source
 
     # Do not leave a detached queued run or expose an orphan lane to all-active collection.
     await JobManager().delete_pending_for_task(session, tenant_id=task.tenant_id, task_id=task.id)
-    await compatibility_writer.delete_agent(session, task)
+    await _tombstone_legacy_alias(session, task)
     await session.execute(
         update(Source)
         .where(Source.tenant_id == task.tenant_id, Source.owner_task_id == task.id)

@@ -250,6 +250,10 @@ async def test_retired_delete_preserves_schedule_alias_lane_and_queue(workspace,
 
 @pytest.mark.parametrize("filtered", [False, True])
 async def test_historical_delete_keeps_caller_rollback_and_grants(workspace, filtered):
+    from sqlalchemy import select
+
+    from app.models.planner import LegacyTaskId, Task
+    from app.services.planner.legacy_migration import compatibility_writer, project_legacy_task
     from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
     task, job = await _schedule(workspace)
@@ -266,6 +270,9 @@ async def test_historical_delete_keeps_caller_rollback_and_grants(workspace, fil
             assert not await delete_legacy_schedule(task.id)
             assert not await AgentTask.objects.delete_by_id(task.id)
     with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            mirror = await compatibility_writer.agent(db, task, owner_user_id=workspace.user.id)
+        lookup = select(LegacyTaskId).filter_by(tenant_id=task.tenant_id, legacy_namespace="agent", legacy_id=task.id)
         async with async_session_maker() as db:
             if filtered:
                 assert await delete_legacy_schedules(id=task.id, session=db) == 1
@@ -273,5 +280,10 @@ async def test_historical_delete_keeps_caller_rollback_and_grants(workspace, fil
                 assert await delete_legacy_schedule(task.id, session=db)
             assert await db.get(AgentTask, task.id) is None
             assert await db.get(Job, job.id) is None
+            alias = (await db.scalars(lookup)).one()
+            assert alias.task_id == mirror.id and alias.resolution == "mapped"
+            assert alias.resolution_reason == "legacy_deleted" and alias.details["deleted"] is True
+            assert (await db.get(Task, mirror.id)).deleted_at is not None
             await db.rollback()
         await _check_pair(workspace, (task, job), present=True)
+        assert (await project_legacy_task(task.tenant_id, "agent", task.id)).id == mirror.id

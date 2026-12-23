@@ -365,3 +365,47 @@ async def test_scheduled_read_and_retirement_share_local_midnights(workspace, dr
                 selected = set(await db.scalars(select(CollectedItem.content_hash).where(CollectedItem.id.in_(ids))))
             assert await _retire(tenant, source, *hashes) == 2
             assert selected == await _left(source) == expected
+
+
+async def test_staged_retirement_survives_physical_contraction_and_rollback(workspace, drill, vk_sources):
+    from sqlalchemy import text
+
+    from app.services.collection.source_deletion import SourceDeleteScopeError, verified_source_contraction
+    from tests.shared.maintenance_storage import contract_schedules
+
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        await _publish(tenant, source, scheduled=True, window=FIXED, queries=["orchid"])
+        needed = await _stage(tenant, source, "White orchid")
+        spent = await _stage(tenant, source, "Rose")
+        async with async_session_maker() as db:
+
+            async def retire():
+                return await CollectedItem.objects.delete_hashes(
+                    db, source, [needed, spent], tenant_id=tenant, analysis_fingerprint=CURRENT
+                )
+
+            async def remaining():
+                return set(await db.scalars(select(CollectedItem.content_hash).filter_by(source_id=source)))
+
+            point = await db.begin_nested()
+            await db.execute(
+                text("ALTER TABLE t12_drill.agent_task_sources ADD CONSTRAINT t101_no_links CHECK (false)")
+            )
+            async with verified_source_contraction(db):
+                await contract_schedules(db)
+                queued = Job(tenant_id=tenant, job_type="analyze", run_at=datetime.now(timezone.utc))
+                db.add(queued)
+                await db.flush()
+                assert await retire() == 0
+                assert await remaining() == {needed, spent}
+                await db.delete(queued)
+                await db.flush()
+                assert await retire() == 1
+                assert await remaining() == {needed}
+            with pytest.raises(SourceDeleteScopeError):
+                await retire()
+            await point.rollback()
+            assert await remaining() == {needed, spent}
+        assert await _retire(tenant, source, needed, spent) == 1
+        assert await _left(source) == {needed}

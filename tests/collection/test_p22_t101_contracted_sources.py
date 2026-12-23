@@ -104,3 +104,24 @@ async def test_owner_seal_cannot_be_removed_after_drop(drill, workspace, vk_sour
                 with pytest.raises(SourceDeleteScopeError):
                     await reviewed_source_delete(db, tenant_id=tenant, source_id=vk_sources[0])
             await point.rollback()
+
+
+async def test_renaming_the_relations_is_not_a_physical_contraction(drill, workspace, vk_sources):
+    async with async_session_maker() as db:
+        point = await db.begin_nested()
+        await db.execute(text(_SEAL))
+        async with verified_source_contraction(db):
+            await db.execute(
+                text("ALTER TABLE t12_drill.sources ADD CONSTRAINT t101_no_owner CHECK (owner_task_id IS NULL)")
+            )
+            await db.execute(
+                text(
+                    "ALTER TABLE t12_drill.jobs ADD CONSTRAINT t101_jobs_without_schedules CHECK (agent_task_id IS NULL)"
+                )
+            )
+            await db.execute(text("CREATE SCHEMA t101_renamed"))
+            await db.execute(text("ALTER TABLE t12_drill.agent_task_sources SET SCHEMA t101_renamed"))
+            await db.execute(text("ALTER TABLE t12_drill.agent_tasks SET SCHEMA t101_renamed"))
+            with pytest.raises(SourceDeleteScopeError):
+                await current_source_reader_keys(db, workspace.tenants[0].id, [vk_sources[0]])
+        await point.rollback()

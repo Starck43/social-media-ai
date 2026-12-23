@@ -273,6 +273,7 @@ async def _snapshot(
     tenant_id: int,
     actor_id: int,
     include_credential: bool = False,
+    include_refresh_status: bool = False,
 ) -> tuple[VKAccessSnapshot | None, Any | None]:
     """Load exact connection metadata; second result is the exact vault row."""
     from app.core.config import settings
@@ -303,17 +304,21 @@ async def _snapshot(
     if include_credential:
         row = await query.first()
     else:
-        row = await query.values(
+        columns = [
             UserCredential.id,
             UserCredential.user_id,
             UserCredential.is_active,
             UserCredential.expires_at,
             UserCredential.meta,
-            # Observe only boolean storage presence at read/preflight boundaries.
-            and_(
-                UserCredential.refresh_secret_encrypted.is_not(None), UserCredential.refresh_secret_encrypted != ""
-            ).label("has_refresh_secret"),
-        ).first_row()
+        ]
+        if include_refresh_status:
+            # Only the canonical renewal probe needs storage presence, never ciphertext.
+            columns.append(
+                and_(
+                    UserCredential.refresh_secret_encrypted.is_not(None), UserCredential.refresh_secret_encrypted != ""
+                ).label("has_refresh_secret")
+            )
+        row = await query.values(*columns).first_row()
     if row is None:
         return None, None
     meta = row.meta if isinstance(row.meta, Mapping) else {}
@@ -356,6 +361,7 @@ async def _authorized_snapshot(
             tenant_id=tenant_id,
             actor_id=actor_id,
             include_credential=include_credential,
+            include_refresh_status=canonical_read and _run_probe.get() is not None and not _read_only.get(),
         )
     except Exception:
         raise _deny("vk_access_connection_unavailable") from None

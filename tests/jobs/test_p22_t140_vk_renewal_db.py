@@ -284,13 +284,19 @@ async def test_authorization_projection_exposes_presence_not_ciphertext(lane):
     projected = {"id", "user_id", "is_active", "expires_at", "meta", "has_refresh_secret"}
     selection = VKSelection("user", lane.pin)
     with lane.scope():
-        _, vault_status = await vk_connections._snapshot(selection, tenant_id=lane.tenant, actor_id=lane.owner)
+        _, ordinary = await vk_connections._snapshot(selection, tenant_id=lane.tenant, actor_id=lane.owner)
+        assert set(ordinary._mapping) == projected - {"has_refresh_secret"}
+        _, vault_status = await vk_connections._snapshot(
+            selection, tenant_id=lane.tenant, actor_id=lane.owner, include_refresh_status=True
+        )
         assert set(vault_status._mapping) == projected and vault_status.has_refresh_secret is True
         async with async_session_maker() as db, db.begin():
             await db.execute(
                 update(UserCredential).where(UserCredential.id == lane.pin).values(refresh_secret_encrypted="")
             )
-        _, missing = await vk_connections._snapshot(selection, tenant_id=lane.tenant, actor_id=lane.owner)
+        _, missing = await vk_connections._snapshot(
+            selection, tenant_id=lane.tenant, actor_id=lane.owner, include_refresh_status=True
+        )
         assert set(missing._mapping) == projected and missing.has_refresh_secret is False
 
 

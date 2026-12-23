@@ -11,9 +11,6 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from cryptography.fernet import Fernet
-from sqlalchemy import func, select, update
-
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
@@ -22,15 +19,18 @@ from app.models import Job, Source, Tenant, TenantUser, User
 from app.models.identity.user_credential import UserCredential
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun, TaskTrigger
+from app.utils.crypto import decrypt_secret, encrypt_secret
+from cryptography.fernet import Fernet
+from sqlalchemy import func, select, update
+from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
+from tests.support.schema_guard import require_isolated_schema
+
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.social import vk_oauth
 from app.services.social.vk_client import BaseClient
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_triggers import task_trigger_service
-from app.utils.crypto import decrypt_secret, encrypt_secret
-from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
-from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
@@ -327,6 +327,126 @@ async def test_concurrent_tick_defers_live_claim_without_consuming_due(lane, mon
         assert (await db.scalars(select(Job.id).where(Job.task_run_id == run.id))).one() == run.job_id
     await _run_job(lane, run.job_id)
     assert lane.refresh == [lane.pin] and lane.reads == [("wall.get", "test-rotated")]
+
+
+@pytest.mark.parametrize("second_denied", [False, True])
+async def test_two_pin_concurrent_ticks_distinguish_pending_from_permanent_denial(lane, monkeypatch, second_denied):
+    async with async_session_maker() as db, db.begin():
+        base = await db.get(Source, lane.source)
+        sibling = Source(
+            tenant_id=lane.tenant,
+            platform_id=base.platform_id,
+            name="Second synthetic VK source",
+            external_id="-102",
+            source_type=base.source_type,
+            owner_user_id=lane.owner,
+            params={},
+            is_active=True,
+        )
+        db.add(sibling)
+        await db.flush()
+        sibling_id = sibling.id
+    plan = json.loads(json.dumps(lane.plan))
+    plan["bindings"].append(
+        {
+            **plan["bindings"][0],
+            "name": "second",
+            "resource_id": sibling_id,
+            "vk_access": {"mode": "user", "credential_id": lane.other},
+        }
+    )
+    plan["steps"][0]["bindings"].append("second")
+    with lane.scope():
+        ref = await execution_plan_service.publish(lane.task, lane.ref.task_version, json.dumps(plan))
+        trigger = await task_trigger_service.configure(
+            lane.task, revision=ref.revision, expected_version=ref.task_version, enabled=True
+        )
+    due = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(TaskTrigger).where(TaskTrigger.id == trigger.trigger_id).values(next_due_at=due))
+        await db.execute(
+            update(UserCredential)
+            .where(UserCredential.id.in_((lane.pin, lane.other)))
+            .values(expires_at=due - timedelta(hours=2))
+        )
+    entered, release = asyncio.Event(), asyncio.Event()
+    loser_preflight, let_loser_contend = asyncio.Event(), asyncio.Event()
+    first_post = vk_oauth._post_form
+    exact_renew = vk_oauth.renew_pinned_access
+    contenders = []
+
+    async def align_after_both_preflights(owner, pin):
+        name = asyncio.current_task().get_name()
+        contenders.append((name, pin))
+        if pin == lane.pin:
+            if name == "winner":
+                await asyncio.wait_for(loser_preflight.wait(), 8)
+            else:
+                loser_preflight.set()
+                await asyncio.wait_for(let_loser_contend.wait(), 10)
+        return await exact_renew(owner, pin)
+
+    async def provider(form):
+        if form["refresh_token"] == "test-refresh-1":
+            result = await first_post(form)
+            entered.set()
+            await asyncio.wait_for(release.wait(), 15)
+            return result
+        assert form["refresh_token"] == "test-refresh-2"
+        assert release.is_set()
+        async with async_session_maker() as db, db.begin():
+            await db.scalar(select(User.id).where(User.id == lane.owner).with_for_update(nowait=True))
+            assert (await db.get(UserCredential, lane.other)).meta["refresh_attempt"]["state"] == "pending"
+        lane.refresh.append(lane.other)
+        return {"access_token": "test-rotated", "refresh_token": "test-next-2", "expires_in": 3600}
+
+    monkeypatch.setattr(vk_oauth, "_post_form", provider)
+    monkeypatch.setattr(vk_oauth, "renew_pinned_access", align_after_both_preflights)
+    with tenant_scope(lane.tenant):
+        first = asyncio.create_task(task_trigger_service.tick(lane.tenant, due), name="winner")
+        second = asyncio.create_task(task_trigger_service.tick(lane.tenant, due), name="loser")
+        try:
+            await asyncio.wait_for(entered.wait(), 10)
+            if second_denied:
+                async with async_session_maker() as db, db.begin():
+                    second = await db.get(UserCredential, lane.other)
+                    second.meta = {**second.meta, "refresh_available": False}
+                    second.refresh_secret_encrypted = None
+            let_loser_contend.set()
+            assert await asyncio.wait_for(second, 5) == {"due": 1, "enqueued": 0, "failed": int(second_denied)}
+            async with async_session_maker() as db:
+                next_due = (await db.get(TaskTrigger, trigger.trigger_id)).next_due_at
+                if second_denied:
+                    assert next_due > due
+                else:
+                    assert next_due == due
+                assert not await db.scalar(select(TaskRun.id).where(TaskRun.task_id == lane.task))
+                assert (await db.get(UserCredential, lane.pin)).meta["refresh_attempt"]["state"] == "pending"
+                assert not (await db.get(UserCredential, lane.other)).meta.get("refresh_attempt")
+                assert lane.refresh == [lane.pin]
+        finally:
+            let_loser_contend.set()
+            release.set()
+            first_result = await first
+            await second
+        assert sorted(contenders) == sorted(
+            [("winner", lane.pin), ("loser", lane.pin)] + ([] if second_denied else [("winner", lane.other)])
+        )
+        assert first_result == {"due": 1, "enqueued": int(not second_denied), "failed": 0}
+        assert await task_trigger_service.tick(lane.tenant, due) == {"due": 0, "enqueued": 0, "failed": 0}
+    async with async_session_maker() as db:
+        runs = (await db.scalars(select(TaskRun).where(TaskRun.task_id == lane.task))).all()
+        if second_denied:
+            assert runs == []
+            assert not await db.scalar(select(Job.id).where(Job.tenant_id == lane.tenant))
+            assert lane.refresh == [lane.pin] and not lane.reads
+            return
+        (run,) = runs
+        assert run.trigger_id == trigger.trigger_id and run.occurrence_at == due
+        assert (await db.scalars(select(Job.id).where(Job.task_run_id == run.id))).one() == run.job_id
+    await _run_job(lane, run.job_id)
+    assert lane.refresh == [lane.pin, lane.other]
+    assert lane.reads == [("wall.get", "test-rotated"), ("wall.get", "test-rotated")]
 
 
 async def test_draft_publish_and_run_does_not_renew_an_unsaved_selection(lane):

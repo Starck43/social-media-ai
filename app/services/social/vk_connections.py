@@ -58,6 +58,8 @@ class _RunRenewalProbe:
     pins: set[tuple[int, int, int]] = field(default_factory=set)
     expected: tuple | None = None
     busy: set[tuple[int, int, int]] = field(default_factory=set)
+    authorized: frozenset[tuple[int, int, int]] | None = None
+    attempted: frozenset[tuple[int, int, int]] = frozenset()
 
 
 def run_vk_recheck_needed() -> bool:
@@ -68,9 +70,10 @@ def run_vk_recheck_needed() -> bool:
 class CanonicalVKRefreshPending(ValueError):
     """A peer owns a recent durable claim; not a reason for browser reauthorization."""
 
-    def __init__(self, binding):
+    def __init__(self, binding, candidates=()):
         super().__init__("vk_refresh_pending")
         self.binding = binding
+        self.candidates = frozenset(candidates)
 
 
 def _recent_pending(row) -> bool:
@@ -91,6 +94,7 @@ class _RestartAfterVKRefresh(Exception):
     def __init__(self, pins, binding):
         super().__init__("canonical_vk_refresh_required")
         self.pins = tuple(sorted(pins))
+        self.candidates = frozenset(pins)
         self.binding = binding
 
 
@@ -108,7 +112,7 @@ def fence_run_vk_renewal(binding: tuple, *, will_execute: bool = True, eligible:
         raise VKConnectionDenied("vk_access_connection_unavailable")
     if probe.busy:
         if will_execute:
-            raise CanonicalVKRefreshPending(binding)
+            raise CanonicalVKRefreshPending(binding, probe.busy | probe.pins)
         raise VKConnectionDenied("vk_access_connection_unavailable")
     if probe.pins:
         # The first pass may look through expiry *only* to finish ALL other
@@ -117,44 +121,49 @@ def fence_run_vk_renewal(binding: tuple, *, will_execute: bool = True, eligible:
 
 
 async def with_run_vk_renewal(transaction, *, wait_for_peer: bool = True):
-    """Unwind the owned transaction; refresh at most once, outside its locks."""
-    probe = _RunRenewalProbe()
-    token = _run_probe.set(probe)
-    try:
-        try:
-            return await transaction()
-        except _RestartAfterVKRefresh as pending:
-            pins, binding = pending.pins, pending.binding
-        except CanonicalVKRefreshPending as busy:
-            if not wait_for_peer:
-                raise
-            pins, binding = (), busy.binding
-    finally:
-        _run_probe.reset(token)
+    """Recheck the whole binding around each bounded, exact refresh."""
     from app.services.social.vk_oauth import renew_pinned_access
 
-    for _tenant, owner, credential in pins:
+    binding, authorized = None, None
+    attempted = set()
+    delays = iter((0.25, 0.5, 1.0, 2.0) if wait_for_peer else ())
+    while True:
+        token = _run_probe.set(
+            _RunRenewalProbe(expected=binding, authorized=authorized, attempted=frozenset(attempted))
+        )
         try:
-            if not await renew_pinned_access(owner, credential):
-                break
-        except Exception:
-            # Re-run the normal policy for the user-facing, bounded denial.
-            # A durable ambiguous claim may not be reclaimed or replayed.
-            break
-    delays = (0, 0.25, 0.5, 1.0, 2.0) if wait_for_peer else (0,)
-    for index, delay in enumerate(delays):
-        if delay:
-            await asyncio.sleep(delay)  # Never wait while holding DB locks.
-        token = _run_probe.set(_RunRenewalProbe(expected=binding))
-        try:
-            # This strict pass may defer to a live peer; it cannot refresh or
-            # use an expired grant. Other refusals keep their existing policy.
-            return await transaction()
-        except CanonicalVKRefreshPending:
-            if index + 1 == len(delays):
-                raise
+            try:
+                return await transaction()
+            except (_RestartAfterVKRefresh, CanonicalVKRefreshPending) as error:
+                outcome = error
         finally:
             _run_probe.reset(token)
+        if binding is None:
+            binding = outcome.binding
+            authorized = outcome.candidates
+        if isinstance(outcome, CanonicalVKRefreshPending):
+            # Unclaimed siblings are not failures: the peer may be moving
+            # through the same binding. No OAuth or due advance while it holds
+            # a live claim. Genuine authorization denials never reach this branch.
+            delay = next(delays, None)
+            if delay is None:
+                raise outcome
+            await asyncio.sleep(delay)  # Never wait while holding DB locks.
+        elif outcome.pins:
+            # Renew just one then recheck authorization anew before the next.
+            # The initial fence bounds the set; no second attempt or fallback.
+            pin = outcome.pins[0]
+            attempted.add(pin)
+            _tenant, owner, credential = pin
+            try:
+                await renew_pinned_access(owner, credential)
+            except Exception:
+                # The next transaction sees either a usable row, a live
+                # peer claim, or a genuine refusal. Never clear/reclaim a marker.
+                pass
+        else:
+            # Dry/no-provider paths can do a final strict read, never refresh.
+            authorized = frozenset()
 
 
 _outbound = ContextVar("canonical_vk_outbound", default=None)
@@ -492,18 +501,20 @@ async def check_canonical_read_access(
         )
         if not otherwise.allowed:
             return otherwise
+        key = (tenant_id, actor_id, selection.credential_id)
         meta = getattr(row, "meta", None)
-        if _recent_pending(row):
-            probe.busy.add((tenant_id, actor_id, selection.credential_id))
-            return otherwise
         if (
-            probe.expected is None
+            (probe.authorized is None or key in probe.authorized)
             and isinstance(meta, Mapping)
             and meta.get("refresh_available") is True
-            and not meta.get("refresh_attempt")
+            and getattr(row, "refresh_secret_encrypted", None)
         ):
-            probe.pins.add((tenant_id, actor_id, selection.credential_id))
-            return otherwise
+            if _recent_pending(row):
+                probe.busy.add(key)
+                return otherwise
+            if key not in probe.attempted and not meta.get("refresh_attempt"):
+                probe.pins.add(key)
+                return otherwise
     return decision
 
 

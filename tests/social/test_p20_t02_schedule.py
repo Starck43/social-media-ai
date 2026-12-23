@@ -6,11 +6,19 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from app.core.permissions import permission_scope
+from app.core.tenant_context import tenant_scope
 from app.services.social import brief_schedule
 
 __source_only__ = True
 
 UTC = timezone.utc
+
+
+@pytest.fixture
+def signing_actor():
+    with tenant_scope(12), permission_scope(SimpleNamespace(id=34, is_active=True), is_owner=True):
+        yield
 
 
 def test_configure_validates_local_time_zone_and_window():
@@ -51,9 +59,8 @@ def test_next_occurrence_uses_configured_timezone_across_dst():
         brief_schedule.next_occurrence(schedule, after=datetime(2026, 3, 7, 14, 0))
 
 
-def test_signed_config_rejects_tampering_and_cross_task_or_tenant(monkeypatch):
+def test_signed_config_rejects_tampering_and_cross_task_or_tenant(signing_actor, monkeypatch):
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=3)
     signed = schedule.signed_payload(56)
 
@@ -96,15 +103,12 @@ def test_signed_occurrence_rejects_timestamp_tampering(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_handler_rejects_edited_occurrence_before_publish(monkeypatch):
+async def test_handler_rejects_edited_occurrence_before_publish(signing_actor, monkeypatch):
     # Exercise the signed historical contract independently of the temporary hold.
     monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     from tests.shared import legacy_brief_dispatch as social_brief
 
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
-    monkeypatch.setattr(social_brief, "current_tenant_id", lambda: 12)
-    monkeypatch.setattr(social_brief, "is_bypass", lambda: False)
     monkeypatch.setattr(social_brief, "_recipient", lambda *args: None)
 
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=1)
@@ -140,9 +144,8 @@ async def _return(value):
     return value
 
 
-def test_schedule_for_task_requires_signed_config_and_matching_cron(monkeypatch):
+def test_schedule_for_task_requires_signed_config_and_matching_cron(signing_actor, monkeypatch):
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=3)
     task = SimpleNamespace(
         tenant_id=12,
@@ -161,19 +164,20 @@ def test_schedule_for_task_requires_signed_config_and_matching_cron(monkeypatch)
         brief_schedule.schedule_for_task(task)
 
 
-def test_require_configuring_actor_requires_recipient_identity_and_rights(monkeypatch):
+def test_require_configuring_actor_requires_recipient_identity_and_rights(signing_actor):
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=3)
-    actor = SimpleNamespace(id=34)
-    monkeypatch.setattr("app.core.permissions.get_current_user", lambda: actor)
-    monkeypatch.setattr("app.core.tenant_context.current_tenant_id", lambda: 12)
-    monkeypatch.setattr("app.core.tenant_context.is_bypass", lambda: False)
-    monkeypatch.setattr("app.core.permissions.has_permission", lambda *args: True)
-
     brief_schedule.require_configuring_actor(schedule)
 
-    monkeypatch.setattr("app.core.permissions.get_current_user", lambda: SimpleNamespace(id=99))
-    with pytest.raises(PermissionError, match="social_brief_schedule_denied"):
-        brief_schedule.require_configuring_actor(schedule)
+    actor = SimpleNamespace(id=34, is_active=True)
+    with permission_scope(SimpleNamespace(id=99, is_active=True), is_owner=True):
+        with pytest.raises(PermissionError, match="social_brief_schedule_denied"):
+            brief_schedule.require_configuring_actor(schedule)
+    with permission_scope(actor, member_grants=frozenset()):
+        with pytest.raises(PermissionError, match="social_brief_schedule_denied"):
+            schedule.signed_payload(56)
+    with tenant_scope(13), permission_scope(actor, is_owner=True):
+        with pytest.raises(PermissionError, match="social_brief_schedule_denied"):
+            schedule.signed_payload(56)
 
 
 @pytest.mark.asyncio
@@ -194,10 +198,9 @@ async def test_delivery_window_delegates_quiet_hours_policy(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_prepare_dispatch_pins_window_and_emits_only_generic_link(monkeypatch):
+async def test_prepare_dispatch_pins_window_and_emits_only_generic_link(signing_actor, monkeypatch):
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=3)
     task_id = 56
     signed = schedule.signed_payload(task_id)
@@ -306,10 +309,9 @@ def test_telegram_link_requires_valid_public_base_url(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_telegram_message_is_absolute_only_with_valid_public_base(monkeypatch):
+async def test_telegram_message_is_absolute_only_with_valid_public_base(signing_actor, monkeypatch):
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
     schedule = brief_schedule.configure(
         12,
         34,

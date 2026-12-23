@@ -24,10 +24,10 @@ from .relation_loading import Prefetch, RelationLoadingMixin, prefetch, relation
 M = TypeVar("M")
 
 
-def _require_bulk_save(model: type) -> None:
-    """QuerySet edits and bulk inserts bypass per-row manager checks."""
-    if not getattr(model, "__allow_bulk_save__", True):
-        raise PermissionError(f"Bulk inserts and updates are disabled for {model.__name__}")
+def _require_bulk_write(model: type) -> None:
+    """Direct queryset writes and bulk inserts bypass per-row manager checks."""
+    if not getattr(model, "__allow_bulk_write__", True):
+        raise PermissionError(f"Direct bulk writes are disabled for {model.__name__}")
 
 
 class QuerySet(QueryCompilationMixin, Generic[M]):
@@ -340,7 +340,7 @@ class QuerySet(QueryCompilationMixin, Generic[M]):
         """
         from sqlalchemy import update as sa_update
 
-        _require_bulk_save(self._manager.model)
+        _require_bulk_write(self._manager.model)
         if "tenant_id" in values and getattr(self._manager.model, "__tenant_scoped__", False):
             raise ValueError("Workspace ownership is immutable")
         if getattr(self._manager.model, "__personal_scoped__", False) and set(values) & {
@@ -457,6 +457,7 @@ class QuerySet(QueryCompilationMixin, Generic[M]):
         """
         from sqlalchemy import delete
 
+        _require_bulk_write(self._manager.model)
         # Build WHERE conditions from current filters
         conditions = []
 
@@ -911,7 +912,7 @@ class BaseManager(RelationLoadingMixin, Generic[M]):
         if not objects:
             return [] if return_instances else 0
 
-        _require_bulk_save(self.model)
+        _require_bulk_write(self.model)
         stamped = [self._personal_values(await self._apply_tenant(session, dict(obj))) for obj in objects]
         instances = [self.model(**obj) for obj in stamped]
         session.add_all(instances)

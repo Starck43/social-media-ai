@@ -20,7 +20,6 @@ from app.models import (
     CollectedItem,
     Platform,
     Source,
-    Tenant,
 )
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.ai.analysis_context import analysis_fingerprint
@@ -28,14 +27,15 @@ from app.services.ai.dedup import item_hash
 from app.services.ai.scenario_schema import compile_scenario_output
 from app.types import PeriodType, PlatformType, SourceType
 
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy
 
 
 @pytest.fixture
-async def retry_context():
+async def retry_context(workspace):
     """Own tenant, source and scenario; reuse the seeded Telegram platform."""
     token = uuid.uuid4().hex[:12]
-    tenant = await Tenant.objects.create(name=f"Retry tenant {token}", slug=f"retry-{token}")
+    tenant = workspace.tenants[0]
     with operator_permission_scope(), tenant_scope(tenant.id):
         platform = await Platform.objects.filter(platform_type=PlatformType.TELEGRAM).first()
         assert platform is not None
@@ -67,13 +67,12 @@ async def retry_context():
         )
     yield source, scenario
     with operator_permission_scope(), tenant_scope(tenant.id):
-        await AgentTask.objects.filter(agent_scenario_id=scenario.id).delete()
+        await AgentTask.objects.delete(agent_scenario_id=scenario.id)
         await AnalyzedContentReceipt.objects.filter(source_id=source.id).delete()
         await AIAnalytics.objects.filter(source_id=source.id).delete()
         await CollectedItem.objects.filter(source_id=source.id).delete()
         await Source.objects.filter(id=source.id).delete()
         await AgentScenario.objects.filter(id=scenario.id).delete()
-    await Tenant.objects.filter(id=tenant.id).delete()
 
 
 def _text_analyzer(monkeypatch, new_body: str, sample_size=None):

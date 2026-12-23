@@ -46,16 +46,21 @@ async def _clean_state():
     """
     with tenant_scope(bypass=True):
         before = {s.id for s in await AgentScenario.objects.all()}
-        tasks_before = {t.id for t in await AgentTask.objects.all()}
     yield
     with tenant_scope(bypass=True):
         created = [s.id for s in await AgentScenario.objects.all() if s.id not in before]
         if created:
             await AgentScenario.objects.filter(id__in=created).delete()
-        created_tasks = [t.id for t in await AgentTask.objects.all() if t.id not in tasks_before]
-        if created_tasks:
-            await AgentTask.objects.filter(id__in=created_tasks).delete()
         await agent_memory.filter(scope=scenario_prefs.SCOPE).delete()
+
+
+@pytest.fixture
+async def owned_schedules():
+    ids = []
+    yield ids
+    with tenant_scope(bypass=True):
+        for task_id in ids:
+            await AgentTask.objects.delete_by_id(task_id)
 
 
 async def _scenario(**fields) -> AgentScenario:
@@ -321,7 +326,7 @@ async def test_clone_copies_fields_and_never_the_default_flag() -> None:
     assert original.name == "Оригинал"
 
 
-async def test_delete_reports_the_tasks_that_lose_their_scenario() -> None:
+async def test_delete_reports_the_tasks_that_lose_their_scenario(owned_schedules) -> None:
     row = await _scenario()
     task = await AgentTask.objects.create(
         name=_name("task-"),
@@ -331,6 +336,7 @@ async def test_delete_reports_the_tasks_that_lose_their_scenario() -> None:
         agent_scenario_id=row.id,
     )
 
+    owned_schedules.append(task.id)
     result = await tools.scenario_delete(row.id)
     assert result["status"] == "deleted"
     assert result["tasks_left_without_scenario"] == 1
@@ -465,7 +471,7 @@ async def test_update_rejects_targets_in_scope() -> None:
     assert "brands" not in str(stored.scope), "the refused edit must not be persisted"
 
 
-async def test_task_add_stores_targets_in_payload_and_warns() -> None:
+async def test_task_add_stores_targets_in_payload_and_warns(owned_schedules) -> None:
     """The chat-created task carries its targets in `payload`, not the scenario.
 
     `brands` etc. flow into `AgentTask.payload` so the scheduled analyze job
@@ -494,6 +500,7 @@ async def test_task_add_stores_targets_in_payload_and_warns() -> None:
             start_date="2026-07-01",
             brands=["Арт-Сервис"],
         )
+        owned_schedules.append(ok["id"])
         stored = await AgentTask.objects.get(name=name)
         stored_payload = dict(stored.payload or {})
 
@@ -513,5 +520,6 @@ async def test_task_add_stores_targets_in_payload_and_warns() -> None:
             start_date="2026-07-01",
         )
     assert hinted["status"] == "created"
+    owned_schedules.append(hinted["id"])
     assert hinted.get("warnings"), "the missing target must surface as a warning"
     assert any("бренды" in w for w in hinted["warnings"])

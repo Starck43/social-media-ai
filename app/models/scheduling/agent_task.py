@@ -50,8 +50,8 @@ agent_task_sources = Table(
 class AgentTask(Base, TenantScopedMixin, TimestampMixin):
     """Cron-based task that enqueues background jobs (collect/prune/digest/analyze/learn/reflect)."""
 
-    # Inserts and edits need per-schedule checks, including transfer ownership.
-    __allow_bulk_save__ = False
+    # Direct writes bypass transfer checks and queued-job cleanup.
+    __allow_bulk_write__ = False
     __tablename__ = "agent_tasks"
     __table_args__ = (
         UniqueConstraint("tenant_id", "name", name="uq_agent_task_tenant_name"),

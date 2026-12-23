@@ -401,7 +401,7 @@ async def test_safe_delete_pauses_detaches_active_tasks_and_preserves_history(mo
             if source_id:
                 await Source.objects.filter(id=source_id).delete()
             if legacy_task_id:
-                await AgentTask.objects.filter(id=legacy_task_id).delete()
+                await AgentTask.objects.delete_by_id(legacy_task_id)
             if scenario_id:
                 await AgentScenario.objects.filter(id=scenario_id).delete()
         await _drop(viewer, owner_tid)

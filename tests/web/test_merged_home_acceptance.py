@@ -416,7 +416,7 @@ async def test_empty_owner_home_has_one_permitted_setup_step(home):
     with tenant_scope(bypass=True), operator_permission_scope():
         await AIAnalytics.objects.filter(source_id=sources[0].id).delete()
         await DigestRun.objects.filter(tenant_id=sources[0].tenant_id).delete()
-        await AgentTask.objects.filter(tenant_id=sources[0].tenant_id).delete()
+        await AgentTask.objects.delete(tenant_id=sources[0].tenant_id)
         await Source.objects.filter(tenant_id=sources[0].tenant_id).delete()
     async with await _client() as client:
         await _login(client, users[0].username)

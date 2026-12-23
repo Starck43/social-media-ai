@@ -74,6 +74,80 @@
         container.replaceChildren(box);
     }
 
+    function clearAckNotice(scope) {
+        if (!scope) return;
+        const host = scope.closest?.("[data-task-results-modal]") || scope.parentElement || document;
+        host?.querySelectorAll?.("[data-results-ack-error]").forEach((node) => node.remove());
+    }
+
+    function showAckError(scope, message) {
+        if (!scope) return;
+        const modalHost = scope.closest?.("[data-task-results-modal]");
+        const host = modalHost || scope.parentElement || scope;
+        clearAckNotice(scope);
+        const alert = document.createElement("p");
+        alert.className = "task-results-ack-error";
+        alert.setAttribute("role", "alert");
+        alert.setAttribute("data-results-ack-error", "");
+        alert.textContent = message;
+        if (modalHost && modalBody && modalBody.parentElement === host) {
+            host.insertBefore(alert, modalBody);
+        } else if (host && typeof host.insertBefore === "function") {
+            host.insertBefore(alert, scope);
+        } else {
+            scope.append(alert);
+        }
+    }
+
+    function markFreshRunSeen(runId) {
+        if (runId === undefined || runId === null || String(runId) === "") return;
+        document.querySelectorAll("[data-fresh-run]").forEach((row) => {
+            if (row.getAttribute("data-fresh-run") === String(runId)) {
+                row.remove();
+            }
+        });
+    }
+
+    async function acknowledgeRun({ url, csrf, taskId, runId, scope, signal, onSuccess }) {
+        if (!url || !csrf || !taskId) return false;
+        const body = new URLSearchParams();
+        body.set("_csrf", csrf);
+        body.set("task_id", String(taskId));
+        if (runId !== undefined && runId !== null && String(runId) !== "") body.set("run_id", String(runId));
+        try {
+            const response = await fetch(url, {
+                method: "POST",
+                credentials: "same-origin",
+                signal,
+                headers: {
+                    "X-Requested-With": "XMLHttpRequest",
+                    Accept: "application/json",
+                    "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                },
+                body,
+            });
+            const payload = await response.json().catch(() => null);
+            if (signal?.aborted) return false;
+            if (!response.ok || !payload || payload.ok !== true) {
+                let message = "Не удалось отметить результат просмотренным. Попробуйте ещё раз.";
+                if (response.status === 403 || response.status === 404) {
+                    message = "Доступ к результату изменился. Результат не отмечен просмотренным.";
+                } else if (response.status === 503 || payload?.error === "storage_unavailable") {
+                    message = "Хранилище временно недоступно. Результат не отмечен просмотренным.";
+                }
+                showAckError(scope, message);
+                return false;
+            }
+            clearAckNotice(scope);
+            if (typeof onSuccess === "function") onSuccess();
+            return true;
+        } catch (err) {
+            if (err && err.name === "AbortError") return false;
+            showAckError(scope, "Не удалось отметить результат просмотренным. Проверьте соединение и попробуйте ещё раз.");
+            return false;
+        }
+    }
+
     function disconnectPagers(container) {
         if (!container) return;
         const set = pagerObservers.get(container);
@@ -203,12 +277,15 @@
         });
     }
 
-    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded } = {}) {
+    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded, selectedRunId } = {}) {
         if (!container || !resultsUrl) return false;
         disconnectPagers(container);
         container.replaceChildren(loadingMarkup());
         const targetUrl = new URL(resultsUrl, window.location.origin);
         targetUrl.searchParams.set("partial", "1");
+        if (selectedRunId !== undefined && selectedRunId !== null && String(selectedRunId) !== "") {
+            targetUrl.searchParams.set("run_id", String(selectedRunId));
+        }
 
         try {
             const response = await fetch(targetUrl.href, {
@@ -251,22 +328,52 @@
         }
     }
 
-    async function loadResultsIntoModal(resultsUrl, { title, editHref, cardHref } = {}) {
+    async function loadResultsIntoModal(resultsUrl, { title, editHref, cardHref, runId, taskId, workspaceId, csrf } = {}) {
         if (!modal || !modalBody) return;
         if (activeController) {
             activeController.abort();
         }
         activeController = new AbortController();
+        const signal = activeController.signal;
         try {
-            await loadResultsPartial(modalBody, resultsUrl, {
-                signal: activeController.signal,
+            const loaded = await loadResultsPartial(modalBody, resultsUrl, {
+                signal,
+                selectedRunId: runId,
                 onLoaded: () => {
                     syncModalHeaderFromView(title, editHref, cardHref);
                     modalBody.scrollTop = 0;
                 },
             });
+            if (!loaded || signal.aborted) return;
+            const view = modalBody.querySelector("[data-task-results-view]");
+            if (runId !== undefined && runId !== null && String(runId) !== "") {
+                const marker = view?.getAttribute("data-results-selected-run") || "";
+                const viewTask = view?.getAttribute("data-results-task-id") || "";
+                if (marker !== String(runId) || (taskId && viewTask !== String(taskId))) {
+                    renderResultsError(modalBody, "Не удалось подтвердить выбранный запуск задачи.", resultsUrl);
+                    return;
+                }
+                const ackUrl =
+                    view?.getAttribute("data-results-ack-url") ||
+                    (workspaceId
+                        ? `/web/today/results/${encodeURIComponent(String(workspaceId))}/${encodeURIComponent(String(runId))}/seen`
+                        : "");
+                const ackCsrf = view?.getAttribute("data-results-ack-csrf") || csrf || "";
+                const ackTask = view?.getAttribute("data-results-ack-task") || taskId || "";
+                if (ackUrl && ackCsrf && ackTask) {
+                    await acknowledgeRun({
+                        url: ackUrl,
+                        csrf: ackCsrf,
+                        taskId: ackTask,
+                        runId,
+                        scope: modalBody,
+                        signal,
+                        onSuccess: () => markFreshRunSeen(runId),
+                    });
+                }
+            }
         } finally {
-            activeController = null;
+            if (activeController?.signal === signal) activeController = null;
         }
     }
 
@@ -305,7 +412,9 @@
 
     function openResultsModal(resultsUrl, options = {}, triggerEl = null) {
         if (!modal || typeof modal.showModal !== "function") {
-            window.location.assign(resultsUrl);
+            const fallback = new URL(resultsUrl, window.location.origin);
+            if (options.runId) fallback.searchParams.set("run_id", String(options.runId));
+            window.location.assign(fallback.pathname + fallback.search);
             return;
         }
         const calendarModal = document.querySelector("[data-calendar-task-dialog][open]");
@@ -671,6 +780,10 @@
                     title: trigger.getAttribute("data-task-results-title") || trigger.textContent.trim(),
                     editHref: trigger.getAttribute("data-task-edit-href") || "",
                     cardHref: trigger.getAttribute("data-task-results-card-href") || "",
+                    runId: trigger.getAttribute("data-task-results-run-id") || "",
+                    taskId: trigger.getAttribute("data-task-results-task-id") || "",
+                    workspaceId: trigger.getAttribute("data-task-results-workspace-id") || "",
+                    csrf: trigger.getAttribute("data-task-results-csrf") || "",
                 },
                 trigger
             );
@@ -960,5 +1073,32 @@
             }
             lightboxOpener = null;
         });
+    }
+
+    async function initSelectedRunAck() {
+        const view = document.querySelector("[data-task-results-view][data-results-ack-url]");
+        if (!view) return;
+        const url = view.getAttribute("data-results-ack-url");
+        const csrf = view.getAttribute("data-results-ack-csrf");
+        const taskId = view.getAttribute("data-results-ack-task");
+        if (!url || !csrf || !taskId) return;
+        const runId = view.getAttribute("data-results-selected-run") || "";
+        await acknowledgeRun({
+            url,
+            csrf,
+            taskId,
+            runId,
+            scope: view,
+            onSuccess: () => {
+                markFreshRunSeen(runId);
+                view.setAttribute("data-results-ack-state", "done");
+            },
+        });
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initSelectedRunAck);
+    } else {
+        initSelectedRunAck();
     }
 })();

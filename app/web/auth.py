@@ -37,6 +37,8 @@ from .workspace_preference import remember_workspace, write_workspace_cookie
 
 router = APIRouter()
 
+_NO_STORE = {"Cache-Control": "private, no-store"}
+
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
@@ -87,7 +89,7 @@ def _login_target(raw: str | None) -> str | None:
 @router.get("/login")
 async def login_page(request: Request):
     if getattr(request.state, "web_user", None) is not None:
-        return RedirectResponse("/", status_code=302)
+        return RedirectResponse("/", status_code=302, headers=_NO_STORE)
     return render(request, "web/login.html", next=_login_target(request.query_params.get("next")))
 
 
@@ -130,12 +132,12 @@ async def login_submit(
     request.session["token"] = tokens["access_token"]
     request.session.pop("app_tenant_id", None)
     request.session.pop("_flashes", None)
-    return RedirectResponse(_login_target(next) or "/", status_code=302, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(_login_target(next) or "/", status_code=302, headers=_NO_STORE)
 
 
 @router.post("/logout")
 async def logout(request: Request, token: str = Form("", alias="_csrf")):
-    response = RedirectResponse("/login", status_code=302, headers={"Cache-Control": "no-store"})
+    response = RedirectResponse("/login", status_code=302, headers=_NO_STORE)
     if ensure_csrf(request, token):
         user = getattr(request.state, "web_user", None)
         last_tid = request.session.get("app_tenant_id") or getattr(request.state, "tenant_id", None)
@@ -153,7 +155,7 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
 @router.get("/register")
 async def register_page(request: Request):
     if getattr(request.state, "web_user", None) is not None:
-        return RedirectResponse("/", status_code=302)
+        return RedirectResponse("/", status_code=302, headers=_NO_STORE)
     return render(request, "web/register.html")
 
 
@@ -203,7 +205,7 @@ async def register_submit(
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
     add_flash(request, "success", "Workspace создан. Добавьте первый источник, когда будете готовы.")
-    return remember_workspace(request, RedirectResponse("/", status_code=302), user.id, tenant_id)
+    return remember_workspace(request, RedirectResponse("/", status_code=302, headers=_NO_STORE), user.id, tenant_id)
 
 
 # -------------------------------------------------------------- invite ----
@@ -243,7 +245,10 @@ async def invite_submit(request: Request, code: str = Form(...), token: str = Fo
         )
     add_flash(request, "success", "Вы присоединены к workspace.")
     return remember_workspace(
-        request, RedirectResponse("/", status_code=302), _user_id_of(request), result["tenant_id"]
+        request,
+        RedirectResponse("/", status_code=302, headers=_NO_STORE),
+        _user_id_of(request),
+        result["tenant_id"],
     )
 
 
@@ -254,28 +259,30 @@ async def invite_submit(request: Request, code: str = Form(...), token: str = Fo
 async def new_workspace(request: Request, name: str = Form(""), token: str = Form("", alias="_csrf")):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/invite", status_code=302)
+        return RedirectResponse("/invite", status_code=302, headers=_NO_STORE)
     from app.models.managers.tenant_manager import PlanLimitError
 
     try:
         tenant_id = await _create_workspace(request.state.web_user, name)
     except PlanLimitError as error:
         add_flash(request, "error", str(error))
-        return RedirectResponse("/invite", status_code=302)
+        return RedirectResponse("/invite", status_code=302, headers=_NO_STORE)
     add_flash(request, "success", "Workspace создан.")
-    return remember_workspace(request, RedirectResponse("/", status_code=302), _user_id_of(request), tenant_id)
+    return remember_workspace(
+        request, RedirectResponse("/", status_code=302, headers=_NO_STORE), _user_id_of(request), tenant_id
+    )
 
 
 @router.post("/workspaces/select")
 async def select_workspace(request: Request, tenant_id: int = Form(...), token: str = Form("", alias="_csrf")):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store"})
+        return RedirectResponse("/", status_code=302, headers=_NO_STORE)
     if any(m.tenant_id == tenant_id for m in request.state.memberships):
         return remember_workspace(
             request,
-            RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store"}),
+            RedirectResponse("/", status_code=302, headers=_NO_STORE),
             _user_id_of(request),
             tenant_id,
         )
-    return RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store"})
+    return RedirectResponse("/", status_code=302, headers=_NO_STORE)

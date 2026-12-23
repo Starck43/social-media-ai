@@ -46,6 +46,22 @@ MAX_CONNECTOR_SEARCH_FORM_BYTES = 65_536
 # P22-T14: the global conversation lives at `/chat`, and `/chat` stays a
 # compatible entry to the same page and endpoints. The selector is server-side.
 CHAT_ENTRY_PATHS = ("/chat", "/chat")
+# Page intents are non-evidence handoffs: they never resolve catalog records or widen data access.
+PAGE_CONTEXTS = frozenset({"new_task"})
+NEW_TASK_PAGE_CONTEXT = "new_task"
+_NEW_TASK_PAGE_PREFIX = (
+    "[Контекст страницы: Новая задача — подбор типа задачи, источников и расписания. "
+    "Помоги создать задачу; пока не запускай выполнение без подтверждения.]\n"
+)
+
+
+def _clean_page_context(raw: str | None) -> str:
+    value = raw.strip() if isinstance(raw, str) else ""
+    if not value:
+        return ""
+    if value not in PAGE_CONTEXTS:
+        raise HTTPException(400, "Некорректный контекст страницы")
+    return value
 
 
 def _chat_path(request: Request) -> str:
@@ -457,6 +473,7 @@ async def chat_page(
     context_title: str | None = None,
     context_ref: str | None = None,
     conversation: str | None = None,
+    page_context: str | None = None,
 ):
     """Render the transcript; opens no session and spends nothing.
 
@@ -472,6 +489,7 @@ async def chat_page(
     if denied is not None:
         return denied
 
+    clean_page_context = _clean_page_context(page_context)
     scoped_context = None
     if context_type or context_id or boundary:
         from app.services.knowledge.workspace import resolve_context
@@ -501,6 +519,7 @@ async def chat_page(
                     "scoped_context": scoped_context,
                     "active_boundary": active_boundary,
                     "connector_search": connector_search,
+                    "page_context": clean_page_context,
                 }
             )
         return render(
@@ -516,6 +535,7 @@ async def chat_page(
             conversation=_scope_public(None),
             conversation_value="main",
             conversation_tabs=[],
+            page_context=clean_page_context,
         )
 
     connector_search = await _company_connector_search_options(user.id)
@@ -552,6 +572,7 @@ async def chat_page(
                 "connector_search": connector_search,
                 "conversation": _scope_public(scope),
                 "conversation_value": _conversation_value(scope),
+                "page_context": clean_page_context,
                 **await _tabs(request),
             }
         )
@@ -578,6 +599,7 @@ async def chat_page(
         scoped_context=scoped_context,
         active_boundary=active_boundary,
         connector_search=connector_search,
+        page_context=clean_page_context,
         chat_model=_chat_model_context(request, policy_dict, chat_models),
         chat_model_choices=chat_models,
         can_select_chat_model=bool(can_manage is not None and can_manage(tenant_id)),
@@ -817,6 +839,7 @@ async def chat_send(
     boundary: str | None = Form(None),
     conversation: Annotated[str, Form()] = "",
     draft_context: str | None = Form(None),
+    page_context: str | None = Form(None),
 ):
     """Run one agent turn and show the answer on the same page.
 
@@ -844,6 +867,7 @@ async def chat_send(
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
         return RedirectResponse("/chat", status_code=302)
     user, tenant_id = actor
+    clean_page_context = _clean_page_context(page_context)
 
     if task_id is not None:
         if is_ajax:
@@ -990,6 +1014,8 @@ async def chat_send(
             "не переспрашивай уже указанное]\n"
             f"{clean_draft[:4000]}\n\n{text}"
         )
+    if clean_page_context == NEW_TASK_PAGE_CONTEXT and not raw_is_slash:
+        text = f"{_NEW_TASK_PAGE_PREFIX}{text}"
 
     from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message, web_session_id
 
@@ -1084,6 +1110,7 @@ async def chat_send(
             scoped_context=selected_context,
             active_boundary=(selected_context or {}).get("boundary") or "cloud",
             connector_search=await _company_connector_search_options(user.id),
+            page_context=clean_page_context,
             chat_model={"label": "", "is_auto": True},
             conversation=_scope_public(scope),
             conversation_value=_conversation_value(scope),

@@ -1130,6 +1130,7 @@ ${text}`
                             'text': text,
                             'conversation': this.conversationParam(),
                             ...(activeContext ? {context_type: activeContext.type, context_id: activeContext.context_id, boundary: activeContext.boundary} : {}),
+                            ...(window.__chatPageContext ? {page_context: window.__chatPageContext} : {}),
                             ...(attachmentIds ? {attachment_ids: attachmentIds} : {}),
                             ...(confirmLarge ? {confirm_large: confirmLarge} : {}),
                         }),

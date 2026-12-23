@@ -1,6 +1,6 @@
 {% from "web/_macros.html" import icon %}
 {% macro workspace_role_hint(is_owner, role_label) -%}
-    {%- if is_owner or role_label == 'Владелец' -%}Владелец{%- else -%}Доступ предоставлен · {{ role_label }}{%- endif -%}
+    {%- if is_owner or role_label == 'Владелец' -%}Владелец{%- else -%}{{ role_label }}{%- endif -%}
 {%- endmacro %}
 {% macro render_workspace_items() -%}
     <ul class="shell-workspaces">

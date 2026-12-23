@@ -6,6 +6,8 @@ from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 PRIORITIES = {"critical": (0, "Критический"), "high": (1, "Высокий"), "medium": (2, "Обычный"), "low": (3, "Низкий")}
+# Scheduled admission alone is not execution: pending/skipped/cancelled work never ran.
+EXECUTED_RUN_STATUSES = ("running", "done", "failed", "unknown")
 RUN_STATES = {
     "done": "Успех",
     "failed": "Ошибка",
@@ -124,8 +126,7 @@ def pack_agenda(items, states, limit=5, include_hidden=False):
     groups = {key: [] for key in ("today", "overdue", "current", "snoozed", "completed")}
     for item in items:
         if item.get("is_done"):
-            if not item.get("recurring"):
-                groups["completed"].append(item)
+            groups["completed"].append(item)
             continue
         key = item.get("item_key")
         state = states.get(key, {}).get("state")
@@ -203,6 +204,7 @@ async def decorate_tasks(session, rows, identity, *, now):
             TaskRun.tenant_id == tenant_id,
             TaskRun.task_id.in_(task_ids),
             TaskRun.trigger_id.is_not(None),
+            TaskRun.status.in_(EXECUTED_RUN_STATUSES),
         )
         .subquery()
     )

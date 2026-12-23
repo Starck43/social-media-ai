@@ -128,9 +128,9 @@ class TenantUIMiddleware:
                     "x-source-reconnect",
                 )
             ):
-                await Response(status_code=401, headers={"X-Web-Session": "expired", "Cache-Control": "no-store"})(
-                    scope, receive, send
-                )
+                await Response(
+                    status_code=401, headers={"X-Web-Session": "expired", "Cache-Control": "private, no-store"}
+                )(scope, receive, send)
                 return
             # Keep the query so an invite link (`/invite?code=…`) survives sign-in.
             query = scope.get("query_string", b"").decode("latin-1")
@@ -276,4 +276,6 @@ class TenantUIMiddleware:
 
     @staticmethod
     async def _redirect(scope: Scope, receive: Receive, send: Send, url: str) -> None:
-        await RedirectResponse(url, status_code=302)(scope, receive, send)
+        await RedirectResponse(url, status_code=302, headers={"Cache-Control": "private, no-store"})(
+            scope, receive, send
+        )

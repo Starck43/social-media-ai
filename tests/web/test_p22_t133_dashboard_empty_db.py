@@ -40,6 +40,13 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
         return_value=[SimpleNamespace(platform="vk", state="reauth", can_connect=True, needs_action=True)]
     )
     monkeypatch.setattr(TodayRepository, "personal_connections_overview", personal)
+    agent_prompts = []
+
+    async def fake_handle_web_message(text, **kwargs):
+        agent_prompts.append(text)
+        return "Помог создать задачу"
+
+    monkeypatch.setattr("app.agent.runtime.handle_web_message", fake_handle_web_message)
     async with async_session_maker() as db, db.begin():
         await db.execute(
             update(User).where(User.id.in_([actor.id, reader.id])).values(hashed_password=get_password_hash(password))
@@ -113,6 +120,30 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
             for path in ("/web/tasks/new", "/web/sources", "/web/settings?tab=connections"):
                 assert (await client.get(path, max_redirects=0)).status == 200, path
 
+            # Real onboarding button -> dock suggestion fills composer without sending -> free-form POST reaches agent.
+            await agent_cta.click()
+            drawer = page.locator("#chat-dock-drawer")
+            await expect(drawer).to_be_visible()
+            await expect(drawer.locator("[data-dock-chip-title]")).to_have_text("Новая задача")
+            await drawer.locator("[data-dock-suggestion]").first.click()
+            composer = drawer.locator("[data-dock-input]")
+            await expect(composer).to_have_value(re.compile(r"Мониторинг соцсетей|Помоги создать задачу"))
+            assert not agent_prompts
+            await composer.fill("Помоги создать задачу: мониторинг отзывов за неделю")
+            async with page.expect_response(
+                lambda r: r.request.method == "POST" and urlsplit(r.url).path == "/web/chat"
+            ) as chat_response:
+                await drawer.locator("[data-dock-send]").click()
+            assert (await chat_response.value).status == 200
+            await expect(
+                drawer.get_by_text("Помоги создать задачу: мониторинг отзывов за неделю", exact=True)
+            ).to_be_visible()
+            assert len(agent_prompts) == 1
+            assert "Новая задача" in agent_prompts[0] and "мониторинг отзывов за неделю" in agent_prompts[0]
+            assert "page_context=new_task" in (await drawer.locator("[data-dock-open-full]").get_attribute("href"))
+            await page.keyboard.press("Escape")
+            posts.clear()
+
             with workspace.scope(1):
                 urgent = await task_service.create(
                     CreateTask(
@@ -153,18 +184,14 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
             await expect(brief).to_have_count(0)
             await expect(warning).to_have_count(0)
             assert not posts
-            seen_resp = await client.post(
-                f"/web/today/results/{other.id}/{run_id}/seen",
-                form={"_csrf": csrf, "scope": "team"},
-                max_redirects=0,
-            )
-            assert seen_resp.status == 303
-            location = urlsplit(seen_resp.headers["location"])
-            assert (await page.goto(seen_resp.headers["location"])).status == 200
-            assert location.path == "/web/" and "scope=team" in location.query
-            await expect(row).to_have_count(0)
-            await expect(only).to_have_attribute("data-workspace-id", str(home.id))
-            await expect(priority).to_be_visible()  # read receipt cannot remove a real priority
+            # Real click: foreign open POST switches workspace, GET results verifies the selected run,
+            # then the page script sends the explicit seen POST with task_id and CSRF.
+            await row.locator("button.today-result-open-btn").click()
+            await expect(page).to_have_url(re.compile(rf"/web/tasks/{recurring.id}/results\?run_id={run_id}$"))
+            foreign_view = page.locator(f'[data-task-results-view][data-results-task-id="{recurring.id}"]')
+            await expect(foreign_view).to_be_visible()
+            await expect(foreign_view).to_have_attribute("data-results-selected-run", str(run_id))
+            await expect(foreign_view).to_have_attribute("data-results-ack-state", "done")
             async with async_session_maker() as db:
                 assert (
                     await db.scalar(
@@ -180,6 +207,11 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
                     await db.scalar(select(Task.status).where(Task.tenant_id == other.id, Task.id == urgent.id))
                     == "todo"
                 )
+            await select_workspace(home, csrf)
+            assert (await page.goto("/web/?scope=team")).status == 200
+            await expect(row).to_have_count(0)
+            await expect(only).to_have_attribute("data-workspace-id", str(home.id))
+            await expect(priority).to_be_visible()  # read receipt cannot remove a real priority
 
             await select_workspace(other, csrf)
             await expect(brief).to_be_visible()
@@ -210,7 +242,9 @@ async def test_first_steps_in_new_selected_workspace_with_other_authorized_work(
             await expect(abroad).to_have_count(0)
             await expect(warning).to_have_count(0)
 
-            await login(context, reader, password)
+            signed_out = await client.post("/web/logout", form={"_csrf": csrf}, max_redirects=0)
+            assert signed_out.status == 302
+            csrf = await login(context, reader, password)
             assert (await page.goto("/web/")).status == 200
             await expect(page.locator("[data-home-next-step]")).to_have_count(0)
             await expect(page.locator('a[href="/web/tasks/new"]')).to_have_count(0)

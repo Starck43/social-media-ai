@@ -58,10 +58,14 @@
                     <div class="today-result-main">
                         {% if r.href %}
                         <a class="today-row-title today-result-title today-result-title-link"
-                           href="{{ r.href }}"
+                           href="{{ r.href }}?run_id={{ r.run_id }}"
                            data-task-results-open="{{ r.href }}"
                            data-task-results-title="{{ r.title }}"
-                           data-task-results-card-href="/web/tasks/{{ r.task_id }}">
+                           data-task-results-card-href="/web/tasks/{{ r.task_id }}"
+                           data-task-results-task-id="{{ r.task_id }}"
+                           data-task-results-run-id="{{ r.run_id }}"
+                           data-task-results-workspace-id="{{ today.workspace_id }}"
+                           data-task-results-csrf="{{ csrf }}">
                             <span>{{ r.title }}</span>
                             {{ icon('arrow-up-right', 'task-hub-title-arrow') }}
                         </a>

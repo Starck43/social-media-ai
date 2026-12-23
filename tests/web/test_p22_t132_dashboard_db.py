@@ -10,6 +10,7 @@ import socket
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import pytest
 import uvicorn
@@ -21,7 +22,7 @@ from app.core.database import async_session_maker
 from app.core.hashing import get_password_hash
 from app.main import create_application
 from app.models import AgentScenario, Tenant, TenantUser, User
-from app.models.planner import Task, TaskTrigger, today_task_dispositions
+from app.models.planner import Task, TaskRun, TaskTrigger, today_result_reads, today_task_dispositions
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from tests.jobs.test_p22_t03_execution_plan_db import workspace  # noqa: F401
@@ -71,7 +72,7 @@ def observe_http(app, responses):
 
 
 async def login(context, user, password):
-    await context.clear_cookies()
+    # Keep browser cookies: the account-bound last-workspace cookie must survive real logout/login.
     client = context.request
     login_page = await client.get("/web/login", max_redirects=0)
     assert login_page.status == 200
@@ -302,7 +303,23 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                     foreign_result_path,
                 )
                 assert location.path == f"/web/tasks/{other.id}/results"
-                await expect(pg.locator(f'[data-task-results-view][data-results-task-id="{other.id}"]')).to_be_visible()
+                foreign_view = pg.locator(f'[data-task-results-view][data-results-task-id="{other.id}"]')
+                await expect(foreign_view).to_be_visible()
+                await expect(foreign_view).to_have_attribute("data-results-ack-state", "done")
+                assert [(m, path) for m, path, _ in reqs if m == "POST" and path.endswith("/seen")] == [
+                    ("POST", f"/web/today/results/{t2.id}/{r2}/seen")
+                ]
+                async with async_session_maker() as db:
+                    assert (
+                        await db.scalar(
+                            select(today_result_reads.c.run_id).where(
+                                today_result_reads.c.tenant_id == t2.id,
+                                today_result_reads.c.user_id == user.id,
+                                today_result_reads.c.run_id == r2,
+                            )
+                        )
+                        == r2
+                    )
                 selected_again = await client.post(
                     "/web/workspaces/select", form={"_csrf": csrf, "tenant_id": t1.id}, max_redirects=0
                 )
@@ -346,39 +363,48 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 old_row = pg.locator(f'[data-fresh-run="{r1}"]')
                 new_row = pg.locator(f'[data-fresh-run="{same_task_newer}"]')
                 await expect(new_row).to_be_visible()
-                await expect(old_row.get_by_role("link", name=ontime.title)).to_have_attribute(
-                    "href", f"/web/tasks/{ontime.id}/results"
-                )
-                await old_row.get_by_role("link", name=ontime.title).click()
+                old_link = old_row.get_by_role("link", name=ontime.title)
+                await expect(old_link).to_have_attribute("href", f"/web/tasks/{ontime.id}/results?run_id={r1}")
+                await expect(old_link).to_have_attribute("data-task-results-run-id", str(r1))
+                await expect(old_link).to_have_attribute("data-task-results-workspace-id", str(t1.id))
+                await old_link.click()
                 await expect(pg.locator("#task-results-modal [data-task-results-view]")).to_be_visible()
-                await pg.keyboard.press("Escape")
-                await expect(old_row).to_be_visible()
+                await expect(
+                    pg.locator("#task-results-modal [data-task-results-view][data-results-selected-run]")
+                ).to_have_attribute("data-results-selected-run", str(r1))
+                await expect(old_row).to_have_count(0)
                 await expect(new_row).to_be_visible()
-                assert not [(m, path) for m, path, _ in reqs if m == "POST" and path.endswith("/seen")]
-                seen_resp = await client.post(
-                    f"/web/today/results/{t1.id}/{r1}/seen",
-                    form={"_csrf": csrf, "scope": "team", "show_dismissed": "1"},
-                    max_redirects=0,
-                )
-                assert seen_resp.status == 303
-                location = urlsplit(seen_resp.headers["location"])
-                assert location.path == "/web/" and parse_qs(location.query) == {
-                    "scope": ["team"],
-                    "show_dismissed": ["1"],
-                }
-                assert (await pg.goto(seen_resp.headers["location"])).status == 200
-                await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
-                await expect(new_row).to_be_visible()
+                assert [(m, path) for m, path, _ in reqs if m == "POST" and path.endswith("/seen")] == [
+                    ("POST", f"/web/today/results/{t2.id}/{r2}/seen"),
+                    ("POST", f"/web/today/results/{t1.id}/{r1}/seen"),
+                ]
                 async with async_session_maker() as db:
+                    assert (
+                        await db.scalar(
+                            select(today_result_reads.c.run_id).where(
+                                today_result_reads.c.tenant_id == t1.id,
+                                today_result_reads.c.user_id == user.id,
+                                today_result_reads.c.run_id == r1,
+                            )
+                        )
+                        == r1
+                    )
                     assert (
                         await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == ontime.id))
                         == "todo"
                     )
+                await pg.keyboard.press("Escape")
+                await pg.reload()
+                await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
+                await expect(pg.locator(f'[data-fresh-run="{same_task_newer}"]')).to_be_visible()
+                logged_out = await client.post("/web/logout", form={"_csrf": csrf}, max_redirects=0)
+                assert logged_out.status == 302
+                assert logged_out.headers.get("cache-control") == "private, no-store"
+                cookies = (await client.storage_state())["cookies"]
+                remembered = next(c for c in cookies if c["name"] == "web_last_workspace")
+                assert remembered["value"] == f"{user.id}:{t1.id}"
                 csrf = await login(context, user, pw)
-                selected_again = await client.post(
-                    "/web/workspaces/select", form={"_csrf": csrf, "tenant_id": t1.id}, max_redirects=0
-                )
-                assert selected_again.status in {302, 303}
+                await expect(pg.locator("[data-today-workspace]")).to_have_attribute("data-workspace-id", str(t1.id))
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
                 await expect(pg.locator(f'[data-today-item="plan:task:{t1.id}:{paused.id}"]')).to_have_count(0)
@@ -445,6 +471,8 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                         max_redirects=0,
                     )
                 ).status == 403
+                signed_out = await client.post("/web/logout", form={"_csrf": csrf}, max_redirects=0)
+                assert signed_out.status == 302
                 csrf = await login(context, workspace.other_user, pw)
                 await pg.reload()
                 await expect(pg.locator(f'[data-today-complete="{paused.id}"]')).to_have_count(0)
@@ -648,3 +676,235 @@ async def test_signed_task_list_today_private_setup_parity(workspace, monkeypatc
     before = await counts()
     await verify(editor, draft=True, can_chat=False)
     assert await counts() == before
+
+
+async def test_today_plan_uses_executed_schedules_latest_scheduled_outcome_and_same_day_closure(workspace):
+    from app.core.pii import encrypt_pii
+    from app.services.workspace.today import TodayProjection, TodayRepository
+    from tests.tasks.test_p22_t71_web_contracts import web_plan
+    from tests.unit_web.test_p20_t07_today_home import ALL_RIGHTS, FakePerms
+    from tests.web.test_p22_t132_feed_db import _record
+
+    require_isolated_schema()
+    tenant = workspace.tenants[0]
+    user = workspace.user
+    now = datetime.now(timezone.utc)
+    tomorrow = now + timedelta(days=1)
+
+    async def make_task(name):
+        with workspace.scope(0):
+            item = await task_service.create(CreateTask(title=name, visibility="workspace"))
+        return type("TaskRef", (), {"id": item.id, "title": item.title, "tenant_id": tenant.id})()
+
+    async def scheduled(task, status, completions):
+        run_id = await _record(task, user, completions=completions, scheduled=True, status=status)
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(TaskTrigger)
+                .where(TaskTrigger.tenant_id == tenant.id, TaskTrigger.task_id == task.id)
+                .values(enabled=True, next_due_at=tomorrow)
+            )
+        return run_id
+
+    async def later_scheduled(task, source_run_id, status):
+        async with async_session_maker() as db, db.begin():
+            source = await db.get(TaskRun, source_run_id)
+            snapshot = encrypt_pii(json.dumps({"plan": web_plan(), "resources": []}))
+            run = TaskRun(
+                tenant_id=tenant.id,
+                task_id=task.id,
+                revision=source.revision,
+                trigger_id=source.trigger_id,
+                occurrence_at=now + timedelta(minutes=1, seconds=uuid4().int % 50),
+                manual_actor_id=None,
+                request_key=None,
+                fingerprint=uuid4().hex,
+                principal_id=user.id,
+                status=status,
+                effective_at=now,
+                admitted_inputs_encrypted=snapshot,
+                result=source.result if status in {"done", "failed"} else None,
+            )
+            db.add(run)
+            await db.flush()
+            return run.id
+
+    only_pending = await make_task("Only pending scheduled admission")
+    only_skipped = await make_task("Only skipped scheduled admission")
+    scheduled_done = await make_task("Scheduled success then manual failure")
+    scheduled_failed = await make_task("Scheduled failure then manual success")
+    scheduled_done_stays = await make_task("Scheduled success then later pending admission")
+    closed_scheduled = await make_task("Closed today scheduled task")
+    closed_plain = await make_task("Closed today ordinary task")
+
+    await scheduled(only_pending, "pending", [])
+    await scheduled(only_skipped, "skipped", [])
+    done_run = await scheduled(scheduled_done, "done", [("done", "done", now)])
+    await scheduled(scheduled_failed, "failed", [("failed", "failed", now)])
+    done_run_stays = await scheduled(scheduled_done_stays, "done", [("done", "done", now)])
+    await later_scheduled(scheduled_done_stays, done_run_stays, "pending")
+    await _record(scheduled_done, user, completions=[("failed", "failed", now)], status="failed")
+    await _record(scheduled_failed, user, completions=[("done", "done", now)], status="done")
+    await _record(closed_scheduled, user, completions=[("done", "done", now)], scheduled=True, status="done")
+    async with async_session_maker() as db, db.begin():
+        await db.execute(
+            update(TaskTrigger)
+            .where(TaskTrigger.tenant_id == tenant.id, TaskTrigger.task_id == closed_scheduled.id)
+            .values(enabled=True, next_due_at=tomorrow)
+        )
+        await db.execute(
+            update(Task)
+            .where(Task.tenant_id == tenant.id, Task.id.in_([closed_scheduled.id, closed_plain.id]))
+            .values(status="done", completed_at=now)
+        )
+
+    class Repo(TodayRepository):
+        async def today_calendar_events(self, *args, **kwargs):
+            return []
+
+        async def followups(self, *args, **kwargs):
+            return []
+
+    perms = FakePerms(ALL_RIGHTS, is_owner=True, workspace_role="OWNER")
+    with workspace.scope(0):
+        section = await TodayProjection(
+            workspace_id=tenant.id,
+            user_id=user.id,
+            perms=perms,
+            repository=Repo(),
+            now=now,
+            tz="UTC",
+        ).build_today_plan_section()
+
+    agenda = section.meta["agenda"]
+    today_ids = {row["id"] for row in agenda["today"]}
+    all_ids = {row["id"] for bucket in agenda.values() for row in bucket}
+    assert only_pending.id not in today_ids and only_skipped.id not in today_ids
+    assert only_pending.id not in all_ids or only_pending.id in {row["id"] for row in agenda["current"]}
+    by_today_id = {row["id"]: row for row in agenda["today"]}
+    assert scheduled_done.id in today_ids and by_today_id[scheduled_done.id]["schedule_run_done"] is True
+    assert by_today_id[scheduled_done.id]["last_run_label"] == "Ошибка"
+    assert scheduled_failed.id in today_ids and by_today_id[scheduled_failed.id]["schedule_run_done"] is False
+    assert by_today_id[scheduled_failed.id]["last_run_label"] == "Успех"
+    assert scheduled_done_stays.id in today_ids and by_today_id[scheduled_done_stays.id]["schedule_run_done"] is True
+
+    completed = {row["id"]: row for row in agenda["completed"]}
+    assert closed_scheduled.id in completed and completed[closed_scheduled.id]["is_done"] is True
+    assert completed[closed_scheduled.id]["can_reopen"] is False
+    assert closed_plain.id in completed and completed[closed_plain.id]["can_reopen"] is True
+    assert only_pending.id not in completed and only_skipped.id not in completed
+
+
+async def test_results_get_is_read_only_and_seen_write_enforces_csrf_task_run_access_and_storage(
+    workspace, monkeypatch
+):
+    import httpx
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.services.workspace import today_feed
+    from tests.web.test_p22_t132_feed_db import _record, _task
+
+    require_isolated_schema()
+    user = workspace.user
+    tenant = workspace.tenants[0]
+    other_tenant = workspace.tenants[1]
+    password = "only-this-disposable-ack-login"
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(User).where(User.id == user.id).values(hashed_password=get_password_hash(password)))
+    task_a = await _task(workspace, 0, "Ack fixture A")
+    task_b = await _task(workspace, 0, "Ack fixture B")
+    done = [("done", "done", datetime.now(timezone.utc) - timedelta(minutes=2))]
+    run_a = await _record(task_a, user, completions=done)
+    run_b = await _record(task_b, user, completions=done)
+
+    with monkeypatch.context() as m:
+        m.setattr(settings, "ENVIRONMENT", "development")
+        app = create_application()
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        login_page = await client.get("/web/login")
+        csrf = BeautifulSoup(login_page.text, "html.parser").select_one('input[name="_csrf"]')["value"]
+        logged = await client.post(
+            "/web/login",
+            data={"username": user.username, "password": password, "_csrf": csrf},
+            follow_redirects=False,
+        )
+        assert logged.status_code == 302 and logged.headers["cache-control"] == "private, no-store"
+        home = await client.get("/web/")
+        assert home.status_code == 200 and home.headers["cache-control"] == "private, no-store"
+        csrf = BeautifulSoup(home.text, "html.parser").select_one('input[name="_csrf"]')["value"]
+
+        async def read_count(run_id):
+            async with async_session_maker() as db:
+                return await db.scalar(
+                    select(today_result_reads.c.run_id).where(
+                        today_result_reads.c.tenant_id == tenant.id,
+                        today_result_reads.c.user_id == user.id,
+                        today_result_reads.c.run_id == run_id,
+                    )
+                )
+
+        partial = await client.get(
+            f"/web/tasks/{task_a.id}/results",
+            params={"partial": 1, "run_id": run_a},
+            headers={"accept": "text/html"},
+        )
+        assert partial.status_code == 200
+        view = BeautifulSoup(partial.text, "html.parser").select_one("[data-task-results-view]")
+        assert view["data-results-selected-run"] == str(run_a)
+        assert view["data-results-ack-url"] == f"/web/today/results/{tenant.id}/{run_a}/seen"
+        assert view["data-results-ack-task"] == str(task_a.id)
+        assert view["data-results-ack-csrf"]
+        assert await read_count(run_a) is None  # GET never writes seen state
+
+        mismatched = await client.get(f"/web/tasks/{task_a.id}/results", params={"partial": 1, "run_id": run_b})
+        assert mismatched.status_code == 404
+        missing = await client.get(f"/web/tasks/{task_a.id}/results", params={"partial": 1, "run_id": 2_000_000_000})
+        assert missing.status_code == 404
+        assert await read_count(run_a) is None
+
+        seen_url = f"/web/today/results/{tenant.id}/{run_a}/seen"
+        ajax = {"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"}
+        invalid_csrf = await client.post(seen_url, data={"_csrf": "invalid", "task_id": str(task_a.id)}, headers=ajax)
+        assert invalid_csrf.status_code == 403 and await read_count(run_a) is None
+        missing_task = await client.post(seen_url, data={"_csrf": csrf}, headers=ajax)
+        assert missing_task.status_code == 404 and await read_count(run_a) is None
+        mismatched_task = await client.post(seen_url, data={"_csrf": csrf, "task_id": str(task_b.id)}, headers=ajax)
+        assert mismatched_task.status_code == 404 and await read_count(run_a) is None
+        wrong_workspace = await client.post(
+            f"/web/today/results/{other_tenant.id}/{run_a}/seen",
+            data={"_csrf": csrf, "task_id": str(task_a.id)},
+            headers=ajax,
+        )
+        assert wrong_workspace.status_code == 404 and await read_count(run_a) is None
+
+        def unavailable():
+            raise SQLAlchemyError("synthetic storage failure")
+
+        with monkeypatch.context() as m:
+            m.setattr(today_feed, "async_session_maker", unavailable)
+            failed_storage = await client.post(seen_url, data={"_csrf": csrf, "task_id": str(task_a.id)}, headers=ajax)
+        assert failed_storage.status_code == 503
+        assert failed_storage.json()["error"] == "storage_unavailable"
+        assert await read_count(run_a) is None
+
+        saved = await client.post(seen_url, data={"_csrf": csrf, "task_id": str(task_a.id)}, headers=ajax)
+        assert saved.status_code == 200 and saved.json()["ok"] is True
+        assert await read_count(run_a) == run_a
+
+        # Membership revocation conceals both the results view and the explicit seen write.
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(TenantUser)
+                .where(TenantUser.tenant_id == tenant.id, TenantUser.user_id == user.id)
+                .values(is_active=False)
+            )
+        revoked_view = await client.get(f"/web/tasks/{task_b.id}/results", params={"partial": 1, "run_id": run_b})
+        assert revoked_view.status_code == 404
+        revoked_write = await client.post(
+            f"/web/today/results/{tenant.id}/{run_b}/seen",
+            data={"_csrf": csrf, "task_id": str(task_b.id)},
+            headers=ajax,
+        )
+        assert revoked_write.status_code == 404
+        assert await read_count(run_b) is None

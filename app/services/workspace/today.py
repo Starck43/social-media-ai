@@ -493,7 +493,7 @@ class TodayRepository:
         from app.models.planner.today_result_read import today_task_dispositions as state
         from app.services.planner.canonical_tasks import task_service
         from app.services.workspace.task_queries import day_bounds
-        from app.services.workspace.today_agenda import PRIORITIES, decorate_tasks
+        from app.services.workspace.today_agenda import EXECUTED_RUN_STATUSES, PRIORITIES, decorate_tasks
         from app.types import ActionType
 
         if is_bypass() or current_tenant_id() != workspace_id:
@@ -510,6 +510,7 @@ class TodayRepository:
                     TaskRun.tenant_id == workspace_id,
                     TaskRun.task_id == Task.id,
                     TaskRun.trigger_id.is_not(None),
+                    TaskRun.status.in_(EXECUTED_RUN_STATUSES),
                 )
             )
             any_schedule = or_(Task.recurrence.is_not(None), Task.recurrence_source != "planner", exists(trigger))
@@ -561,15 +562,14 @@ class TodayRepository:
                 hidden,
             ):
                 rows.update((r.id, r) for r in await session.scalars(query.where(category).limit(min(limit * 2, 100))))
-            # Keep ordinary tasks closed today discoverable without crowding any open bucket.
-            # A completed recurring series disappears from the agenda, not from unread run history.
+            # Keep authorized tasks closed today discoverable (strikethrough in Today),
+            # while reopenability is still restricted to ordinary single tasks.
             closed = select(Task).where(
                 Task.tenant_id == workspace_id,
                 task_service.visibility(identity[1], identity[2]),
                 Task.status == "done",
                 Task.completed_at >= start,
                 Task.completed_at < end,
-                ~any_schedule,
             )
             closed = task_service.filter_list(closed, identity, "mine").order_by(Task.completed_at.desc(), Task.id)
             rows.update((r.id, r) for r in await session.scalars(closed.limit(limit)))
@@ -1247,9 +1247,7 @@ class TodayProjection:
                     from app.services.workspace.today_agenda import describe
 
                     agenda = describe(ptask, schedule, local_now)
-                    if agenda is None and (
-                        not is_done or getattr(ptask, "recurrence", None) or getattr(ptask, "trigger_exists", False)
-                    ):
+                    if agenda is None and not is_done:
                         continue
                     is_overdue = bool(agenda and agenda["agenda_bucket"] == "overdue")
                     next_run = _to_local_dt(getattr(ptask, "trigger_next", None), local_now.tzinfo)

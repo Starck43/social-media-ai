@@ -1009,11 +1009,27 @@ async def build_task_results_payload(
     }
 
 
-async def task_results_payload(task_id: int, *, sort: str = "desc") -> dict[str, Any]:
-    """Load task and return its authorized results view."""
+async def task_results_payload(task_id: int, *, sort: str = "desc", run_id: int | None = None) -> dict[str, Any]:
+    """Load task and return its authorized results view.
+
+    When run_id is supplied, the view proves that this terminal run belongs to
+    this authorized task before rendering any run-specific acknowledgement data.
+    """
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.VIEW)
         row = await task_service._task(session, task_id, identity)
+        if run_id is not None:
+            matched = await session.scalar(
+                select(TaskRun.id).where(
+                    TaskRun.tenant_id == row.tenant_id,
+                    TaskRun.task_id == row.id,
+                    TaskRun.id == run_id,
+                    TaskRun.status == "done",
+                    TaskRun.admitted_inputs_encrypted != "",
+                )
+            )
+            if matched is None:
+                raise ValueError("run_unavailable")
         return await build_task_results_payload(session, identity, row, sort=sort)
 
 

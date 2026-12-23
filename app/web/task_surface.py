@@ -2090,15 +2090,24 @@ async def task_hub_results(
     task_id: int = Path(gt=0),
     partial: int = Query(0),
     sort: Literal["asc", "desc"] = Query("desc"),
+    run_id: str | None = Query(None),
 ):
     from app.services.workspace.task_results_view import task_results_payload
 
+    selected_run_id = None
+    if run_id not in (None, ""):
+        if not run_id.isascii() or not run_id.isdecimal() or len(run_id) > 18 or not 0 < int(run_id) < 2**63:
+            raise HTTPException(404, "Task results unavailable")
+        selected_run_id = int(run_id)
     try:
-        payload = await task_results_payload(task_id, sort=sort)
+        if selected_run_id is None:
+            payload = await task_results_payload(task_id, sort=sort)
+        else:
+            payload = await task_results_payload(task_id, sort=sort, run_id=selected_run_id)
     except PermissionError:
         raise HTTPException(403, "Task results unavailable") from None
     except (PlannerUnavailable, ValueError):
-        raise HTTPException(404, "Task unavailable") from None
+        raise HTTPException(404, "Task results unavailable") from None
 
     from app.web.digests import task_digest_link
 
@@ -2109,6 +2118,8 @@ async def task_hub_results(
         digest_link=await task_digest_link(task_id),
         section="tasks",
         is_partial=(partial == 1),
+        selected_run_id=selected_run_id,
+        selected_run_workspace_id=getattr(request.state, "tenant_id", None),
         **payload,
     )
 

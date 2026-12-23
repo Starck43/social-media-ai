@@ -3,12 +3,17 @@
 {% from "web/_icons.html" import icon %}
 {% from "web/_result_answer.html" import answer_body, answer_tools %}
 {% from "web/_task_result_delete_form.html" import monitoring_result_delete_form, monitoring_analysis_delete %}
+{% set _selected_run = selected_run_id|default(none) %}
 <div class="task-results-view"
      data-task-results-view
      data-results-mode="{{ mode }}"
      data-results-task-id="{{ task.id }}"
      data-results-task-title="#{{ task.id }}: {{ task.title }}"
      data-results-card-href="{{ task.href }}"
+     {% if _selected_run %}data-results-selected-run="{{ _selected_run }}"
+     {% if selected_run_workspace_id|default(none) %}data-results-ack-url="/web/today/results/{{ selected_run_workspace_id }}/{{ _selected_run }}/seen"{% endif %}
+     data-results-ack-task="{{ task.id }}"
+     data-results-ack-csrf="{{ csrf }}"{% endif %}
      {% if task.can_edit %}data-results-edit-href="{{ task.edit_href }}"{% endif %}>
     <section class="ui-card task-results-summary" aria-label="Сводка по задаче">
         <div class="task-results-summary-main">

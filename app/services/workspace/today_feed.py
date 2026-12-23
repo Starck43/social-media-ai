@@ -246,14 +246,17 @@ async def personal_fresh_feed(request, *, older=False):
     return result
 
 
-async def mark_result_seen(request, workspace_id, run_id):
+async def mark_result_seen(request, workspace_id, run_id, *, task_id=None):
     """Mark one authorized run. Re-check access even on an idempotent repeat.
 
     False means concealed/missing. A storage failure propagates to the caller to
     report unavailable, not success. No notification, task edit or provider I/O.
+    When task_id is supplied, the selected run must belong to that exact task.
     """
     actor = _viewer(request)
     if actor is None or any(type(value) is not int or value < 1 for value in (workspace_id, run_id)):
+        return False
+    if task_id is not None and (type(task_id) is not int or task_id < 1):
         return False
     try:
         async with (
@@ -262,7 +265,11 @@ async def mark_result_seen(request, workspace_id, run_id):
             personal_workspace_member(session, request, workspace_id) as who,
         ):
             row = (await session.execute(_candidates(who, run_id=run_id))).first()
-            if row is None or not await _can_show(session, row[0], who):
+            if (
+                row is None
+                or (task_id is not None and row[0].task_id != task_id)
+                or not await _can_show(session, row[0], who)
+            ):
                 return False
             await session.execute(
                 insert(today_result_reads)

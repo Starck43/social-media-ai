@@ -96,6 +96,143 @@ def test_fresh_results_grouped_by_workspace_without_duplicate_buttons():
     assert "·  ·" not in groups[0].get_text()
 
 
+def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures():
+    import os
+
+    from playwright.sync_api import expect, sync_playwright
+
+    snapshot = {
+        "workspace_id": 7,
+        "user_id": 10,
+        "scope": "mine",
+        "include_dismissed": False,
+        "by_key": {
+            "brief": {"status": "ok", "brief": {"status": "ok", "time_label": "12:04", "warnings": []}},
+            "today_plan": {"status": "ok", "items": [], "hidden_count": 0, "meta": {"agenda": {}}},
+            "needs_action": {"status": "ok", "meta": {}},
+            "awaiting_reply": {"title": "Ждут ответа", "status": "ok", "items": []},
+            "decisions": {"title": "Ждут решения", "status": "ok", "items": []},
+            "attention": {"status": "ok", "items": []},
+        },
+    }
+    raw_html = _render_dashboard(
+        snapshot,
+        personal_feed={
+            "status": "ok",
+            "window_label": "Завершены за последние 24 часа",
+            "has_older": False,
+            "items": [
+                {
+                    "workspace_id": 7,
+                    "workspace_label": "Workspace 7",
+                    "task_id": 21,
+                    "title": "Первый результат",
+                    "origin_label": "Ручной запуск",
+                    "run_id": 501,
+                    "finished_at": NOW,
+                    "href": "/web/tasks/21/results",
+                },
+                {
+                    "workspace_id": 7,
+                    "workspace_label": "Workspace 7",
+                    "task_id": 21,
+                    "title": "Второй результат",
+                    "origin_label": "Ручной запуск",
+                    "run_id": 502,
+                    "finished_at": NOW,
+                    "href": "/web/tasks/21/results",
+                },
+            ],
+        },
+    )
+    doc = raw_html.replace(
+        "<html>",
+        '<html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+        + "".join(
+            f'<script defer src="/static/js/{asset}.js"></script>'
+            for asset in ("shell", "today-actions", "task-results-modal", "task-editor-dialog")
+        )
+        + "</head>",
+    )
+    assert 'data-task-results-run-id="501"' in doc
+    assert 'href="/web/tasks/21/results?run_id=501"' in doc
+    assert 'data-task-results-workspace-id="7"' in doc
+    assert 'data-task-results-csrf="csrf-token-123"' in doc
+
+    snippet = """<div class="task-results-view" data-task-results-view data-results-mode="analysis"
+        data-results-task-id="21" data-results-task-title="#21: Fresh" data-results-card-href="/web/tasks/21"
+        data-results-selected-run="__RUN__" data-results-ack-url="/web/today/results/7/__RUN__/seen"
+        data-results-ack-task="21" data-results-ack-csrf="csrf-token-123">Результат</div>"""
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        for mode in ("success", "load_fail", "mismatch", "ack_fail"):
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            posts, gets = [], []
+
+            def make_serve(scenario):
+                def serve(route, request=None):
+                    url = urlsplit(route.request.url)
+                    if url.netloc != "today.invalid":
+                        return route.abort()
+                    if url.path.startswith("/static/"):
+                        asset = ROOT / "app" / url.path.lstrip("/")
+                        return route.fulfill(path=str(asset)) if asset.is_file() else route.fulfill(status=404)
+                    if url.path == "/web/tasks/21/results":
+                        gets.append(url)
+                        if scenario == "load_fail":
+                            return route.fulfill(status=500, body="error")
+                        run_id = parse_qs(url.query).get("run_id", [""])[0]
+                        selected = "999" if scenario == "mismatch" else run_id
+                        return route.fulfill(
+                            content_type="text/html; charset=utf-8",
+                            body=snippet.replace("__RUN__", selected or "999"),
+                        )
+                    if url.path.startswith("/web/today/results/7/") and url.path.endswith("/seen"):
+                        posts.append((url.path, route.request.post_data or ""))
+                        if scenario == "ack_fail":
+                            return route.fulfill(status=503, json={"ok": False, "error": "storage_unavailable"})
+                        return route.fulfill(json={"ok": True, "run_id": 501, "task_id": 21})
+                    if url.path == "/web/":
+                        return route.fulfill(content_type="text/html; charset=utf-8", body=doc)
+                    return route.fulfill(content_type="text/html; charset=utf-8", body=doc)
+
+                return serve
+
+            page.route("**/*", make_serve(mode))
+            page.goto("https://today.invalid/web/")
+            row = page.locator('[data-fresh-run="501"]')
+            other_row = page.locator('[data-fresh-run="502"]')
+            expect(row).to_be_visible()
+            row.get_by_role("link", name="Первый результат").click()
+            modal = page.locator("#task-results-modal")
+            expect(modal).to_be_visible()
+            if mode == "success":
+                expect(modal.locator("[data-task-results-view]")).to_be_visible()
+                expect(row).to_have_count(0)
+                expect(other_row).to_be_visible()
+                assert gets and parse_qs(gets[-1].query) == {"partial": ["1"], "run_id": ["501"]}
+                assert len(posts) == 1 and posts[0][0] == "/web/today/results/7/501/seen"
+                assert "_csrf=csrf-token-123" in posts[0][1] and "task_id=21" in posts[0][1]
+            elif mode == "load_fail":
+                expect(modal.locator(".task-results-error")).to_contain_text("Не удалось загрузить результаты задачи")
+                expect(row).to_have_count(1)
+                assert posts == []
+            elif mode == "mismatch":
+                expect(modal.locator(".task-results-error")).to_contain_text(
+                    "Не удалось подтвердить выбранный запуск задачи"
+                )
+                expect(row).to_have_count(1)
+                assert posts == []
+            else:
+                expect(modal.locator("[data-task-results-view]")).to_be_visible()
+                expect(modal.locator("[data-results-ack-error]")).to_contain_text("не отмечен просмотренным")
+                expect(row).to_have_count(1)
+                assert len(posts) == 1
+            page.close()
+        browser.close()
+
+
 # ── AC 2: "С чего начать" agent drawer & task-type source connection panel ──
 
 
@@ -122,6 +259,9 @@ def test_onboarding_start_here_replaces_connect_source_with_agent_drawer_and_tas
     assert agent_btn is not None
     assert agent_btn.get_text(strip=True) == "Поручить агенту"
     assert agent_btn["data-context-title"] == "Новая задача"
+    assert agent_btn.get("data-page-context") == "new_task"
+    assert not agent_btn.get("data-context-id")
+    assert not agent_btn.get("data-context-type")
     import json
 
     suggestions = json.loads(agent_btn["data-context-suggestions"])
@@ -168,6 +308,240 @@ def test_onboarding_start_here_replaces_connect_source_with_agent_drawer_and_tas
     assert "Группа ВК" in right_panel.get_text()
 
 
+@pytest.mark.asyncio
+async def test_new_task_page_context_reaches_agent_boundary_without_evidence_resolution():
+    from test_p20_t08_chat_workspace import _load_chat_module
+
+    async def forbidden_resolve(*_args):
+        raise AssertionError("new-task page context must not be resolved as evidence")
+
+    chat_mod, turns = _load_chat_module(resolve_fn=forbidden_resolve)
+    req = NS(
+        headers={"x-requested-with": "XMLHttpRequest", "accept": "application/json"},
+        state=NS(
+            web_user=NS(id=7),
+            tenant_id=12,
+            memberships=[],
+            web_perms=NS(can_open_chat=True),
+        ),
+        session={},
+    )
+    response = await chat_mod.chat_send(
+        req,
+        text="Создай задачу мониторинга отзывов за неделю",
+        token="valid-csrf",
+        page_context="new_task",
+        context_type="",
+        context_id="",
+        boundary="cloud",
+        conversation="main",
+    )
+    assert response.status_code == 200
+    assert len(turns) == 1
+    assert "Новая задача" in turns[0]["text"]
+    assert "Создай задачу мониторинга отзывов за неделю" in turns[0]["text"]
+    assert "evidence_context" not in req.session
+
+    with pytest.raises(Exception) as exc_info:
+        await chat_mod.chat_send(
+            req,
+            text="Неизвестный контекст",
+            token="valid-csrf",
+            page_context="today",
+            context_type="",
+            context_id="",
+            boundary="cloud",
+            conversation="main",
+        )
+    assert getattr(exc_info.value, "status_code", None) == 400
+    assert len(turns) == 1
+
+
+def test_onboarding_new_task_dock_preserves_intent_to_agent_request():
+    import os
+
+    from playwright.sync_api import expect, sync_playwright
+
+    page_template = """{% extends "web/base.html" %}
+{% block content %}
+<div class="ui-home" data-object-context data-context-type="page" data-context-id="today" data-boundary="cloud">
+  <button type="button" data-ask-agent-trigger data-dock-heading="Поручить агенту"
+          data-page-context="new_task" data-context-title="Новая задача"
+          data-context-summary="Подбор типа задачи, источников и расписания"
+          data-context-suggestions='[{"label":"Мониторинг соцсетей","prompt":"Помоги создать задачу мониторинга соцсетей"}]'>Поручить агенту</button>
+</div>
+{% endblock %}"""
+    from tests.shared.settings_layout_fixtures import ROOT as SHARED_ROOT
+    from tests.shared.settings_layout_fixtures import context, environment
+
+    ctx = context("member-workspace")
+    ctx.update(section="dashboard", request=NS(query_params={}, url=NS(path="/web/")))
+    html = environment().from_string(page_template).render(**ctx)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        posts = []
+
+        def serve(route):
+            url = urlsplit(route.request.url)
+            if url.netloc == "fixture.test":
+                if url.path == "/web/":
+                    return route.fulfill(content_type="text/html; charset=utf-8", body=html)
+                if url.path.startswith("/static/"):
+                    asset = SHARED_ROOT / "app" / url.path.lstrip("/")
+                    return route.fulfill(path=str(asset)) if asset.is_file() else route.fulfill(status=404)
+                if url.path == "/web/chat" and route.request.method == "POST":
+                    posts.append(route.request.post_data or "")
+                    return route.fulfill(json={"messages": [{"role": "assistant", "content": "Ответ агента"}]})
+            return route.abort()
+
+        page.route("**/*", serve)
+        page.goto("http://fixture.test/web/")
+        page.locator("[data-ask-agent-trigger]").click()
+        drawer = page.locator("#chat-dock-drawer")
+        expect(drawer).to_be_visible()
+        expect(drawer.locator("[data-dock-chip-title]")).to_have_text("Новая задача")
+        suggestion = drawer.get_by_role("button", name="Мониторинг соцсетей")
+        suggestion.click()
+        composer = drawer.locator("[data-dock-input]")
+        expect(composer).to_have_value("Помоги создать задачу мониторинга соцсетей")
+        assert posts == []
+        composer.fill("Помоги создать задачу: мониторинг отзывов за неделю")
+        drawer.locator("[data-dock-send]").click()
+        expect(drawer.get_by_text("Ответ агента", exact=True)).to_be_visible()
+        assert len(posts) == 1
+        body = posts[0]
+        assert 'name="page_context"\r\n\r\nnew_task' in body
+        assert 'name="context_type"' not in body and 'name="context_id"' not in body
+        assert "мониторинг отзывов за неделю" in body
+        assert drawer.locator("[data-dock-open-full]").get_attribute("href").find("page_context=new_task") >= 0
+        browser.close()
+
+
+def _embedded_editor_markup(*, can_connect=True):
+    from app.web.source_catalog import source_service_specs
+
+    ctx = _common_ctx()
+    ctx["perms"] = NS(
+        can=lambda resource, action: bool(can_connect or (resource == "plannertask" and action == "view")),
+        can_manage_workspace=lambda *_a: False,
+        is_owner=can_connect,
+        workspace_role="owner" if can_connect else "viewer",
+        can_open_chat=False,
+    )
+    ctx["request"] = NS(query_params={"embedded": "1"})
+    return (
+        _templates()
+        .get_template("web/task_quick_create.html")
+        .render(
+            **ctx,
+            embedded_editor=True,
+            form_values={},
+            connectors=source_service_specs(),
+            connector_states={"vk": "add", "telegram": "add"},
+            automation={
+                "platforms": {"vk": "ВКонтакте", "telegram": "Telegram"},
+                "sources": [
+                    {
+                        "id": 1,
+                        "name": "Группа ВК",
+                        "platform": "vk",
+                        "platform_label": "ВКонтакте",
+                    }
+                ],
+                "scenarios": [],
+                "can_digest": False,
+                "can_create_scenario": False,
+            },
+            selected_sources=set(),
+            context=None,
+            members=[{"id": 8, "username": "starck"}],
+            current_actor_id=8,
+            can_assist=True,
+            timezone_name="Europe/Moscow",
+            origin=None,
+            origin_id=None,
+            boundary="cloud",
+            thread_id=None,
+        )
+    )
+
+
+def test_embedded_editor_create_type_connect_sources_configured_permissions_and_draft():
+    import os
+
+    from playwright.sync_api import expect, sync_playwright
+
+    allowed = _embedded_editor_markup(can_connect=True)
+    denied = _embedded_editor_markup(can_connect=False)
+    denied_dom = BeautifulSoup(denied, "html.parser")
+    denied_panel = denied_dom.select_one("dialog#context-panel.shell-right-panel")
+    assert denied_panel is not None
+    assert "Группа ВК" in denied_panel.get_text()
+    assert not denied_panel.select("[data-source-connect]")
+
+    from tests.shared.settings_layout_fixtures import ROOT as SHARED_ROOT
+    from tests.shared.settings_layout_fixtures import context, environment
+
+    host_template = """{% extends "web/base.html" %}
+{% block extra_head %}<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>{% endblock %}
+{% block content %}
+<a class="ui-button" href="/web/tasks/new" data-unified-task-editor data-unified-task-title="Новая задача">Создать задачу</a>
+{% include "web/_task_editor_dialog.html" %}
+{% endblock %}"""
+    host_ctx = context("owner-workspace")
+    host_ctx.update(section="dashboard", request=NS(query_params={}, url=NS(path="/web/")))
+    host_html = environment().from_string(host_template).render(**host_ctx)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        posts = []
+
+        def serve(route):
+            url = urlsplit(route.request.url)
+            if url.netloc != "fixture.test":
+                return route.abort()
+            if route.request.method != "GET":
+                posts.append(url.path)
+                return route.abort()
+            if url.path == "/web/":
+                return route.fulfill(content_type="text/html; charset=utf-8", body=host_html)
+            if url.path == "/web/tasks/new":
+                return route.fulfill(content_type="text/html; charset=utf-8", body=allowed)
+            asset = SHARED_ROOT / "app" / url.path.lstrip("/")
+            if url.path.startswith("/static/") and asset.is_file():
+                return route.fulfill(path=str(asset))
+            return route.abort()
+
+        page.route("**/*", serve)
+        page.goto("http://fixture.test/web/")
+        page.get_by_role("link", name="Создать задачу").click()
+        editor_dialog = page.locator("dialog[data-unified-editor-dialog]")
+        expect(editor_dialog).to_be_visible()
+        surface = page.frame_locator("dialog[data-unified-editor-dialog] iframe")
+        title = surface.locator("#create-title")
+        expect(title).to_be_visible()
+        title.fill("Черновик новой задачи")
+        surface.get_by_role("button", name="Мастер настройки", exact=True).click()
+        type_step = surface.locator('[data-task-step="type"]')
+        expect(type_step).to_be_visible()
+        connect = type_step.locator("[data-task-type-connect-sources]")
+        expect(connect).to_be_visible()
+        connect.click()
+        panel = surface.locator("dialog#context-panel.shell-right-panel")
+        expect(panel).to_be_visible()
+        expect(panel).to_contain_text("Подключить источники")
+        expect(panel).to_contain_text("Группа ВК")
+        expect(panel.locator('[data-source-connect="vk"]')).to_be_visible()
+        panel.locator("[data-dialog-close]").click()
+        expect(panel).to_be_hidden()
+        expect(title).to_have_value("Черновик новой задачи")
+        assert posts == []
+        browser.close()
+
+
 # ── AC 3 & AC 5: Last workspace persistence across logout/login + 24h CSRF ──
 
 
@@ -176,12 +550,14 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
     import httpx
     from starlette.applications import Starlette
     from starlette.middleware.sessions import SessionMiddleware
-    from starlette.responses import PlainTextResponse
+    from starlette.responses import JSONResponse
     from starlette.routing import Route
+    from starlette.staticfiles import StaticFiles
 
     from app.admin.csrf import CSRFTokenManager
     from app.main import create_application
     from app.web import auth as auth_mod
+    from app.web.deps import render
     from app.web.middleware import TenantUIMiddleware
     from app.web.workspace_preference import write_workspace_cookie
 
@@ -201,38 +577,60 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
     real_app = create_application()
     assert real_app.state.csrf_manager.expire_seconds == 60 * 60 * 24
 
-    # 3. Full middleware + logout + login cycle restores the exact last active workspace and clears stale flashes.
-    fake_user = NS(id=42, username="starck", is_active=True, role=None)
-    memberships = [
-        NS(tenant_id=101, is_active=True, role=NS(codename="owner"), is_owner=True),
-        NS(tenant_id=202, is_active=True, role=NS(codename="owner"), is_owner=True),
-    ]
+    # 3. Full middleware + logout + login cycle restores the exact last active workspace, clears stale flashes,
+    # revalidates revoked membership, isolates accounts and applies private, no-store to HTML and redirects.
+    users_by_token = {
+        "jwt-42": NS(id=42, username="starck", is_active=True, role=None),
+        "jwt-43": NS(id=43, username="other", is_active=True, role=None),
+    }
+    memberships_by_user = {
+        42: [
+            NS(tenant_id=101, is_active=True, role=NS(codename="owner"), is_owner=True),
+            NS(tenant_id=202, is_active=True, role=NS(codename="owner"), is_owner=True),
+        ],
+        43: [NS(tenant_id=303, is_active=True, role=NS(codename="owner"), is_owner=True)],
+    }
     tenants_map = {
         101: NS(id=101, name="test", timezone="Europe/Moscow"),
         202: NS(id=202, name="work", timezone="Europe/Moscow"),
+        303: NS(id=303, name="other", timezone="Europe/Moscow"),
     }
 
-    monkeypatch.setattr(
-        TenantUIMiddleware,
-        "_resolve_user",
-        staticmethod(lambda r: _async_val(fake_user if r.session.get("token") else None)),
-    )
-    monkeypatch.setattr(
-        "app.web.middleware.TenantUserManager.web_memberships", lambda _self, _uid: _async_val(memberships)
-    )
+    def resolved_user(request):
+        return _async_val(users_by_token.get(request.session.get("token")))
+
+    def memberships_for(_self, user_id):
+        return _async_val(list(memberships_by_user.get(user_id, [])))
+
+    monkeypatch.setattr(TenantUIMiddleware, "_resolve_user", staticmethod(resolved_user))
+    monkeypatch.setattr("app.web.middleware.TenantUserManager.web_memberships", memberships_for)
     monkeypatch.setattr("app.web.middleware.TenantUserManager.member_grants", lambda _self, _m: _async_val(frozenset()))
     monkeypatch.setattr("app.web.middleware.tenants.get", lambda **_kw: _async_val(tenants_map.get(_kw.get("id"))))
     monkeypatch.setattr(auth_mod, "guard_login", lambda *_a: _async_val(None))
     monkeypatch.setattr(auth_mod, "clear_login_failures", lambda *_a: _async_val(None))
-    monkeypatch.setattr(auth_mod, "authenticate", lambda *_a: _async_val(fake_user))
+
+    async def authenticate(username, _password, _verify):
+        if username == "starck":
+            return users_by_token["jwt-42"]
+        if username == "other":
+            return users_by_token["jwt-43"]
+        raise ValueError("bad credentials")
+
+    monkeypatch.setattr(auth_mod, "authenticate", authenticate)
     monkeypatch.setattr(auth_mod, "create_tokens_pair", lambda subject: {"access_token": f"jwt-{subject}"})
 
-    async def current_ws(request):
-        flashes = request.session.pop("_flashes", [])
-        return PlainTextResponse(
-            f"ws={request.state.tenant_id};flashes={len(flashes)};csrf={request.app.state.csrf_manager.generate_token()}",
-            headers={"Cache-Control": "no-store"},
+    async def inspector(request):
+        # Reads only: does not pop flashes or mutate the session.
+        return JSONResponse(
+            {
+                "ws": getattr(request.state, "tenant_id", None),
+                "flashes": len(request.session.get("_flashes", [])),
+                "authenticated": bool(request.session.get("token")),
+            }
         )
+
+    async def rendered_home(request):
+        return render(request, "web/login.html", next="")
 
     async def select_workspace_route(request):
         form = await request.form()
@@ -256,53 +654,113 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
 
     mini = Starlette(
         routes=[
-            Route("/web/", current_ws, methods=["GET"]),
+            Route("/login", inspector, methods=["GET"]),
+            Route("/web/", rendered_home, methods=["GET"]),
             Route("/workspaces/select", select_workspace_route, methods=["POST"]),
             Route("/web/logout", logout_route, methods=["POST"]),
             Route("/web/login", login_route, methods=["POST"]),
         ]
     )
+    mini.mount("/static", StaticFiles(directory=str(ROOT / "app" / "static")), name="static")
     mini.state.csrf_manager = CSRFTokenManager(secret_key="test-secret-p22-t141", expire_minutes=60 * 24)
     mini.add_middleware(TenantUIMiddleware)
     mini.add_middleware(SessionMiddleware, secret_key="test-secret-p22-t141", https_only=False)
 
-    # Seed an already-active session in workspace 202 ("work") WITHOUT any initial web_last_workspace cookie.
+    # Seed an active session in workspace 202 ("work") with a stale flash, no workspace cookie.
     async def seed_work_session(request):
         request.session["token"] = "jwt-42"
         request.session["app_tenant_id"] = 202
         request.session["_flashes"] = [{"kind": "error", "text": "Сессия истекла, попробуйте ещё раз"}]
-        return PlainTextResponse(request.app.state.csrf_manager.generate_token())
+        return JSONResponse({"csrf": request.app.state.csrf_manager.generate_token()})
 
     mini.router.routes.append(Route("/api/seed", seed_work_session, methods=["GET"]))
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mini), base_url="http://localhost") as client:
-        csrf_tok = (await client.get("/api/seed")).text
-        # Visiting /web/ in workspace 202 automatically syncs the persistent web_last_workspace cookie.
-        home1 = await client.get("/web/")
-        assert home1.status_code == 200 and home1.text.startswith("ws=202;")
+        csrf_tok = (await client.get("/api/seed")).json()["csrf"]
+        # Visiting an authenticated path syncs the persistent workspace cookie without consuming the flash.
+        before = await client.get("/login")
+        assert before.json() == {"ws": 202, "flashes": 1, "authenticated": True}
         assert client.cookies.get(COOKIE) == "42:202"
 
-        # Logout preserves workspace 202 in cookie and clears session token & flashes.
+        # An expired CSRF token cannot log out: the stale flash is still present at the transition.
+        mini.state.csrf_manager.expire_seconds = -1
+        expired_logout = await client.post("/web/logout", data={"_csrf": csrf_tok})
+        assert expired_logout.status_code == 302
+        assert expired_logout.headers["cache-control"] == "private, no-store"
+        assert (await client.get("/login")).json() == {"ws": 202, "flashes": 1, "authenticated": True}
+        mini.state.csrf_manager.expire_seconds = 60 * 60 * 24
+
+        # Logout preserves workspace 202 in the account-bound cookie and clears token and stale flashes.
         out = await client.post("/web/logout", data={"_csrf": csrf_tok})
-        assert out.status_code == 302 and out.headers["cache-control"] == "no-store"
+        assert out.status_code == 302 and out.headers["cache-control"] == "private, no-store"
         assert client.cookies.get(COOKIE) == "42:202"
+        assert (await client.get("/login")).json() == {"ws": None, "flashes": 0, "authenticated": False}
 
-        # Fresh login restores workspace 202 ("work"), NOT workspace 101 ("test"), with zero stale error flashes.
+        # Unauthenticated redirect is also private, no-store.
+        anon = await client.get("/web/", headers={"accept": "text/html"})
+        assert anon.status_code == 302 and anon.headers["cache-control"] == "private, no-store"
+
+        # Expired CSRF login is refused with uncacheable rendered HTML and leaves the session signed out.
+        mini.state.csrf_manager.expire_seconds = -1
+        expired_login = await client.post(
+            "/web/login", data={"username": "starck", "password": "pw", "_csrf": csrf_tok, "next": "/web/"}
+        )
+        assert expired_login.status_code == 403
+        assert expired_login.headers["cache-control"] == "private, no-store"
+        assert "Сессия истекла, попробуйте ещё раз" in expired_login.text
+        assert (await client.get("/login")).json() == {"ws": None, "flashes": 0, "authenticated": False}
+        mini.state.csrf_manager.expire_seconds = 60 * 60 * 24
+
+        # Fresh login with the retained cookie restores workspace 202 ("work"), never 101 ("test"), no reselect.
         csrf_login = mini.state.csrf_manager.generate_token()
         logged_in = await client.post(
             "/web/login",
             data={"username": "starck", "password": "pw", "_csrf": csrf_login, "next": "/web/"},
         )
-        assert logged_in.status_code == 302 and logged_in.headers["cache-control"] == "no-store"
-        home2 = await client.get("/web/")
-        assert home2.text.startswith("ws=202;flashes=0;")
+        assert logged_in.status_code == 302 and logged_in.headers["cache-control"] == "private, no-store"
+        assert client.cookies.get(COOKIE) == "42:202"
+        assert (await client.get("/login")).json() == {"ws": 202, "flashes": 0, "authenticated": True}
+        rendered = await client.get("/web/")
+        assert rendered.status_code == 200 and rendered.headers["cache-control"] == "private, no-store"
+        assert "Сессия истекла, попробуйте ещё раз" not in rendered.text
 
-        # Workspace switch succeeds cleanly with Cache-Control: no-store and updates preference to 101 ("test").
-        fresh_csrf = home2.text.split("csrf=", 1)[1]
+        # Workspace switch succeeds cleanly, updates preference to 101 and rejects a non-member as uncacheable redirect.
+        fresh_csrf = mini.state.csrf_manager.generate_token()
         sw = await client.post("/workspaces/select", data={"tenant_id": "101", "_csrf": fresh_csrf})
-        assert sw.status_code == 302 and sw.headers["cache-control"] == "no-store"
-        home3 = await client.get("/web/")
-        assert home3.text.startswith("ws=101;flashes=0;")
+        assert sw.status_code == 302 and sw.headers["cache-control"] == "private, no-store"
+        assert client.cookies.get(COOKIE) == "42:101"
+        assert (await client.get("/login")).json() == {"ws": 101, "flashes": 0, "authenticated": True}
+        failed_switch = await client.post("/workspaces/select", data={"tenant_id": "999", "_csrf": fresh_csrf})
+        assert failed_switch.status_code == 302 and failed_switch.headers["cache-control"] == "private, no-store"
+        assert (await client.get("/login")).json() == {"ws": 101, "flashes": 0, "authenticated": True}
+        assert client.cookies.get(COOKIE) == "42:101"
+
+        # Expired CSRF workspace switch is refused with an explicit flash and no workspace change.
+        mini.state.csrf_manager.expire_seconds = -1
+        expired_switch = await client.post("/workspaces/select", data={"tenant_id": "202", "_csrf": fresh_csrf})
+        assert expired_switch.status_code == 302
+        assert expired_switch.headers["cache-control"] == "private, no-store"
+        assert (await client.get("/login")).json() == {"ws": 101, "flashes": 1, "authenticated": True}
+        assert client.cookies.get(COOKIE) == "42:101"
+        mini.state.csrf_manager.expire_seconds = 60 * 60 * 24
+        cleared = await client.get("/web/")
+        assert cleared.status_code == 200 and cleared.headers["cache-control"] == "private, no-store"
+
+        # Revoked membership falls back fail-closed to the remaining workspace and syncs the cookie.
+        memberships_by_user[42] = [memberships_by_user[42][1]]
+        revoked = await client.get("/login")
+        assert revoked.json()["ws"] == 202
+        assert client.cookies.get(COOKIE) == "42:202"
+
+        # Account isolation: a second account keeps its remembered workspace in the shared cookie.
+        second_csrf = mini.state.csrf_manager.generate_token()
+        assert (await client.post("/web/logout", data={"_csrf": second_csrf})).status_code == 302
+        second_login = await client.post(
+            "/web/login", data={"username": "other", "password": "pw", "_csrf": second_csrf, "next": "/"}
+        )
+        assert second_login.status_code == 302
+        assert (await client.get("/login")).json()["ws"] == 303
+        assert client.cookies.get(COOKIE) == "42:202.43:303"
 
 
 async def _async_val(val):
@@ -329,11 +787,81 @@ def test_shell_workspaces_inline_up_to_three_visual_active_and_clean_roles():
     assert "Активное" not in ws_text
     assert "Своё пространство" not in ws_text
     assert "Владелец" in ws_text
-    assert "Доступ предоставлен · Менеджер" in ws_text
+    assert "Менеджер" in ws_text
+    assert "Доступ предоставлен" not in ws_text
 
     current = dom.select_one('.shell-workspace-current[aria-current="true"]')
     assert current is not None
     assert current.select_one(".shell-workspace-active-mark svg") is not None
+
+
+@pytest.mark.parametrize("count", [3, 4])
+@pytest.mark.parametrize("active_is_owner", [False, True])
+def test_shell_role_labels_alone_for_active_and_inactive_non_owners(count, active_is_owner):
+    ctx = _common_ctx()
+    ctx["perms"] = NS(
+        can=lambda *_a: True,
+        can_manage_workspace=lambda _id: False,
+        is_owner=active_is_owner,
+        workspace_role="owner" if active_is_owner else "manager",
+    )
+    workspaces = [
+        NS(
+            tenant=NS(id=1, name="active"),
+            active=True,
+            is_owner=active_is_owner,
+            role="owner" if active_is_owner else "manager",
+            role_label="Владелец" if active_is_owner else "Менеджер",
+        )
+    ]
+    for number in range(2, count + 1):
+        workspaces.append(
+            NS(
+                tenant=NS(id=number, name=f"workspace-{number}"),
+                active=False,
+                is_owner=False,
+                role="member" if number % 2 else "manager",
+                role_label="Участник" if number % 2 else "Менеджер",
+            )
+        )
+    ctx["workspaces"] = workspaces
+    html = _templates().get_template("web/_shell_nav.html").render(**ctx, menu_id="desktop")
+    dom = BeautifulSoup(html, "html.parser")
+    if count <= 3:
+        container = dom.select_one("section.shell-workspaces-inline")
+        assert container is not None and dom.select_one("details.shell-workspace-switcher") is None
+    else:
+        container = dom.select_one("details.shell-workspace-switcher")
+        assert container is not None and dom.select_one("section.shell-workspaces-inline") is None
+    text = container.get_text(" ", strip=True)
+    assert "Доступ предоставлен" not in text
+    assert "Активное" not in text and "Своё пространство" not in text
+    assert ("Владелец" if active_is_owner else "Менеджер") in text
+    assert "Менеджер" in text and "Участник" in text
+    current = container.select_one('.shell-workspace-current[aria-current="true"]')
+    assert current is not None
+    if not active_is_owner:
+        assert "Менеджер" in current.get_text(" ", strip=True)
+        assert "Владелец" not in current.get_text(" ", strip=True)
+    inactive = container.select(f'button[aria-label*="workspace-"] .shell-menu-hint')
+    assert [node.get_text(strip=True) for node in inactive] == [
+        ("Участник" if number % 2 else "Менеджер") for number in range(2, count + 1)
+    ]
+
+
+def test_pack_agenda_keeps_closed_recurring_tasks_today_without_reopen_restriction():
+    item = {
+        "item_key": "plan:task:7:23",
+        "id": 23,
+        "title": "Закрытый повтор",
+        "is_done": True,
+        "recurring": True,
+        "can_reopen": False,
+        "completed_sort": 1,
+    }
+    groups = pack_agenda([item], {})
+    assert [row["id"] for row in groups["completed"]] == [23]
+    assert groups["completed"][0]["can_reopen"] is False
 
 
 # ── AC 6, 7, 8, 9, 10: My Plan scope, scheduled check, centered dialog, right drawers ──

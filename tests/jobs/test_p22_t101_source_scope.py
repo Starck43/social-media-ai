@@ -194,12 +194,29 @@ async def test_all_plan_preserves_only_its_own_private_source(drill, workspace, 
             await _lane(db, workspace, shared, external_id="other", owner_task_id=other)
             await db.execute(agent_task_sources.insert().values(agent_task_id=owner, source_id=lane))
             row = await db.get(AgentTask, owner)
-            row.payload = apply_task_plan(
-                {}, {"platforms": ["vk"], "source_scope": "all", "trigger": {"type": "once"}}, job_type="collect"
-            )
-        receipt = await AgentTaskManager()._admit_task_run(owner, now=NOW)
+            plan = {
+                "platforms": ["vk"],
+                "source_scope": "all",
+                "trigger": {"type": "once"},
+                "vk_access": {"mode": "api"},
+            }
+            row.payload = apply_task_plan({}, plan, job_type="collect")
+            saved = row.payload
+        manager = AgentTaskManager()
+        for override in (
+            {"task_plan": {**plan, "vk_access": {"mode": "user", "credential_id": 87}}},
+            {"source_ids": [shared]},
+            {"cli_dates": {"start_date": "2026-01-01"}},
+            {"force_refresh": True},
+        ):
+            with pytest.raises(TypeError, match="extra_payload"):
+                await manager._admit_task_run(owner, now=NOW, extra_payload=override)
+        receipt = await manager._admit_task_run(owner, now=NOW)
         assert receipt["status"] == "enqueued"
         payload = receipt["job"].payload
+        assert payload["task_plan"]["vk_access"] == {"mode": "api"}
+        assert payload["cli_dates"]["start_date"] == payload["cli_dates"]["end_date"]
+        assert (await _loaded(owner)).payload == saved
         assert set(payload["source_ids"]) == {shared, lane}
         assert payload["_effective_snapshot"]["generated_source_ids"] == [lane]
         assert {r.id for r in await _resolve_sources(await _loaded(owner), payload)} == {shared, lane}

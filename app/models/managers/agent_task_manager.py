@@ -17,20 +17,11 @@ if TYPE_CHECKING:
     from ..scheduling.agent_task import AgentTask
 
 
-class _RetryAdmissionBusy(Exception):
-    """Sentinel that rolls back retry resets before a busy receipt is returned."""
-
-    def __init__(self, job: Any) -> None:
-        self.job = job
-        super().__init__("Analysis retry admission was busy")
-
-
-class _RetryAdmissionTransaction:
-    """Convert retry-busy only after the database transaction rolls back."""
+class _AdmissionTransaction:
+    """Report admission failures after the transaction resolves."""
 
     def __init__(self, session: Any, *, audit_context: dict[str, Any] | None = None) -> None:
         self.transaction = session.begin()
-        self.busy_job = None
         self.audit_context = audit_context
 
     def _log(self, method: str, reason_code: str) -> None:
@@ -48,27 +39,13 @@ class _RetryAdmissionTransaction:
         return self
 
     async def __aexit__(self, exc_type, exc, traceback):
-        if isinstance(exc, _RetryAdmissionBusy):
-            try:
-                await self.transaction.__aexit__(exc_type, exc, traceback)
-            except BaseException:
-                self._log("log_unknown", "commit_ack_unknown")
-                raise
-            self.busy_job = exc.job
-            self._log("log_rolled_back", "admission_busy")
-            return True
-        if exc_type is None:
-            try:
-                return await self.transaction.__aexit__(exc_type, exc, traceback)
-            except BaseException:
-                # A failed commit acknowledgement does not prove rollback.
-                self._log("log_unknown", "commit_ack_unknown")
-                raise
         try:
             result = await self.transaction.__aexit__(exc_type, exc, traceback)
         except BaseException:
             self._log("log_unknown", "commit_ack_unknown")
             raise
+        if exc_type is None:
+            return result
         if isinstance(exc, PermissionError):
             self._log("log_denied", "permission_denied")
         elif isinstance(exc, ValueError):
@@ -782,7 +759,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         initiated_by_user_id: Optional[int] = None,
         timezone_name: Optional[str] = None,
         extra_payload: Optional[dict[str, Any]] = None,
-        retry_exhausted: bool = False,
         _scheduled_digest: bool = False,
     ) -> Optional[dict[str, Any]]:
         """Internal trigger boundary: insert and schedule advancement commit together.
@@ -828,7 +804,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             "task_id": task_id,
         }
         async with async_session_maker() as session:
-            async with _RetryAdmissionTransaction(session, audit_context=audit_context) as retry_transaction:
+            async with _AdmissionTransaction(session, audit_context=audit_context):
                 # A poll may have read the due row before the exclusive switch.
                 if not await legacy_schedules_available(session):
                     return None
@@ -872,14 +848,11 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                     initiated_by_user_id=initiated_by_user_id,
                     timezone_name=timezone_name,
                     extra_payload=extra_payload,
-                    retry_exhausted=retry_exhausted,
                     protected_digest_guard=protected_digest_guard,
                 )
                 if receipt is not None and receipt["status"] in {"enqueued", "invalid_schedule"}:
                     await session.flush()
                     await compatibility_writer.refresh_agent(session, row)
-            if retry_transaction.busy_job is not None:
-                return _busy_admission_receipt(task_id, retry_transaction.busy_job)
             # Return only after the owning transaction's commit acknowledgement.
         return receipt
 
@@ -895,7 +868,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         initiated_by_user_id: Optional[int],
         timezone_name: Optional[str],
         extra_payload: Optional[dict[str, Any]],
-        retry_exhausted: bool,
         protected_digest_guard: Any,
     ) -> Optional[dict[str, Any]]:
         """Process an authorized schedule under the workspace and task locks in the admission transaction."""
@@ -1027,48 +999,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                     return None
             if restored_digest is not None and payload != row.payload:
                 return None
-            retry_reset_count = 0
-            if retry_exhausted:
-                if row.job_type != "analyze":
-                    raise ValueError("Exhausted staged content can only be retried by an analysis task")
-                from ..collection.collected_item import CollectedItem
-                from .collected_item_manager import CollectedItemManager
-
-                source_rows = list(row.sources or [])
-                if source_rows:
-                    source_rows = [source for source in source_rows if source.tenant_id == tenant_id]
-                else:
-                    source_rows = list(
-                        (await session.execute(select(Source).where(Source.available_for_task_binding(tenant_id))))
-                        .scalars()
-                        .all()
-                    )
-                source_ids = list(dict.fromkeys(source.id for source in source_rows))
-                payload["source_ids"] = source_ids
-                source_windows = []
-                task_dates = payload.get("cli_dates")
-                for source in source_rows:
-                    source_params = source.params if isinstance(source.params, dict) else {}
-                    start_date, end_date = self.resolve_cli_date_window(task_dates, source_params.get("cli_dates"))
-                    source_windows.append((source, start_date, end_date))
-                staged_exists = False
-                for source, start_date, end_date in source_windows:
-                    conditions = [CollectedItem.tenant_id == tenant_id, CollectedItem.source_id == source.id]
-                    if start_date is not None:
-                        conditions.append(CollectedItem.published_at >= start_date)
-                    if end_date is not None:
-                        conditions.append(CollectedItem.published_at <= end_date)
-                    exists = await session.execute(
-                        select(CollectedItem.id).where(*conditions).limit(1).with_for_update()
-                    )
-                    if exists.scalar_one_or_none() is None:
-                        continue
-                    staged_exists = True
-                    retry_reset_count += await CollectedItemManager().reset_attempts(
-                        session, source.id, start_date=start_date, end_date=end_date
-                    )
-                if not staged_exists:
-                    return {"status": "no_staged_content", "task_id": row.id, "reset_count": 0}
             from app.jobs.source_activity import SOURCE_JOB_TYPES, SourceJobBusy
 
             if row.job_type in SOURCE_JOB_TYPES:
@@ -1267,10 +1197,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             except SourceJobBusy as busy:
                 # No trigger/schedule/once-state writes: the existing
                 # job may belong to a different task or methodology.
-                # A retry may already have reset staged attempt counts;
-                # let the transaction roll back before returning a receipt.
-                if retry_exhausted:
-                    raise _RetryAdmissionBusy(busy.job) from busy
                 return _busy_admission_receipt(row.id, busy.job)
             if brief_writer_lease is not None:
                 brief_writer.record_admission(brief_writer_lease, job, next_fire)
@@ -1296,7 +1222,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 "task_id": row.id,
                 "job": job,
                 "once": once,
-                "retry_reset_count": retry_reset_count,
             }
         row.last_run_at = now
         row.next_run_at = next_fire

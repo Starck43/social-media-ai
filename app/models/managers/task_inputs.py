@@ -73,26 +73,6 @@ class TaskInputsMixin:
         parsed = universal_date_parser(value)
         return parsed.date() if parsed else None
 
-    @classmethod
-    def resolve_cli_date_window(cls, primary: Any, fallback: Any = None) -> tuple[Any, Any]:
-        """Resolve optional date bounds and reject malformed or reversed windows."""
-        dates = primary if primary not in (None, "", {}) else fallback
-        if dates in (None, "", {}):
-            dates = {}
-        if not isinstance(dates, dict):
-            raise ValueError("Invalid content date window")
-        start_raw = dates.get("start_date")
-        end_raw = dates.get("end_date")
-        if any(value not in (None, "") and not isinstance(value, str) for value in (start_raw, end_raw)):
-            raise ValueError("Invalid content date window")
-        start = cls.parse_date(start_raw)
-        end = cls.parse_date(end_raw)
-        if (start_raw and start is None) or (end_raw and end is None):
-            raise ValueError("Invalid content date window")
-        if start is not None and end is not None and start > end:
-            raise ValueError("Invalid content date window")
-        return start, end
-
     @staticmethod
     def build_selection_payload(
         *,

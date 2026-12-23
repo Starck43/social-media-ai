@@ -255,7 +255,6 @@
   "tests/unit_web/test_analytics_inline_progress.py": {"sha256":"d0c9303ca29de5ad7502c76d99f5af0cddb1cd42bc9dc3de82ba2f932ea36393","tools":["black"]},
   "tests/unit_web/test_segmented_task_progress.py": {"sha256":"627bbd9ac4354e0e350572e3e01fa847ab02b873032b12d07121649093189e31","tools":["black","isort"]},
   "tests/unit_web/test_settings_scopes.py": {"sha256":"97138f8f58dc9a43b11719352c6c2ca2a0d820cf74d5bcbde632d01e75dbd396","tools":["black"]},
-  "tests/unit_web/test_task_detail_progress.py": {"sha256":"a7fc6bec704d86df34060e10e60b6b69d2ca96c2426d24a5738fb27148e555c6","tools":["black"]},
   "tests/unit_web/test_template_autoescape.py": {"sha256":"3935ff60af1b3c7a165c3bf72d029d04fda7adcbab9cda424ff7b487cc22c203","tools":["black"]},
   "tests/unit_web/test_workspace_access.py": {"sha256":"1537a3595d80551363ab90f0885d6df939413bed76852498180e0cf156f749a6","tools":["black"]},
   "tests/web/test_operator_signals_acceptance.py": {"sha256":"35b31a549d5e21f786957263c874de4c511c4fb9618a9a296d79232dfa0e2a5b","tools":["black"]},

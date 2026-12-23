@@ -23,6 +23,7 @@ from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.types import ActionType
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+from tests.shared.legacy_delivery import configure_subscription
 from tests.shared.legacy_enqueue import tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -53,7 +54,7 @@ async def prepare(workspace, vk_sources, *, analyses=True):
             task.id, expected_revision=revision.revision, request_key="initial"
         )
         async with async_session_maker() as session, session.begin():
-            subscription = await module.configure(session, task.id, "day", timezone_name="UTC")
+            subscription = await configure_subscription(session, task.id, "day", timezone_name="UTC")
             sid, schedule_id = subscription.id, subscription.schedule_id
     async with async_session_maker() as session, session.begin():
         run = await session.get(TaskRun, receipt.run_id)
@@ -123,7 +124,7 @@ async def test_lifecycle_reuses_one_subscription_without_scenario_or_plan_step(w
             schedule = await session.get(AgentTask, sub.schedule_id)
             assert not schedule.is_active and schedule.next_run_at is None
         async with async_session_maker() as session, session.begin():
-            sub = await module.configure(session, prepared.task.id, "month", timezone_name="UTC")
+            sub = await configure_subscription(session, prepared.task.id, "month", timezone_name="UTC")
             assert sub.id == prepared.sid and sub.is_active
             schedule = await session.get(AgentTask, sub.schedule_id)
             assert schedule.cron_expr == module.PRESETS["month"] and schedule.next_run_at is not None
@@ -136,14 +137,14 @@ async def test_tenant_and_permission_isolation(workspace, vk_sources):
     with workspace.scope(1):
         async with async_session_maker() as session, session.begin():
             with pytest.raises(PlannerUnavailable):
-                await module.configure(session, prepared.task.id, "week", timezone_name="UTC")
+                await configure_subscription(session, prepared.task.id, "week", timezone_name="UTC")
         async with async_session_maker() as session:
             with pytest.raises(PlannerUnavailable):
                 await module.for_task(session, prepared.task.id)
     with workspace.scope(grants=workspace_grants("owner") - {("digestrun", ActionType.CREATE)}):
         async with async_session_maker() as session, session.begin():
             with pytest.raises(PermissionError, match="digest_create_denied"):
-                await module.configure(session, prepared.task.id, "week", timezone_name="UTC")
+                await configure_subscription(session, prepared.task.id, "week", timezone_name="UTC")
     with workspace.scope(grants=workspace_grants("owner") - {("digestrun", ActionType.VIEW)}):
         async with async_session_maker() as session:
             assert await module.for_task(session, prepared.task.id) is None

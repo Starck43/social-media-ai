@@ -11,9 +11,10 @@ from app.models import AgentTask, Job, Notification, NotificationDelivery, Notif
 from app.services.notifications.inbox import PersonalInbox
 from app.services.social.brief_delivery_status import inbox_status
 from app.services.social.brief_history import _message_token, delivered_window
-from app.services.social.brief_schedule import configure_schedule, publish_dispatch, schedule_for_task
+from app.services.social.brief_schedule import publish_dispatch, schedule_for_task
 from app.services.social.native_morning_brief import admit_due
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
+from tests.shared.legacy_delivery import configure_schedule
 from tests.shared.maintenance_storage import without_schedules
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope

@@ -8,7 +8,6 @@ from app.core.permissions import require_permission
 from app.tasks.schedule_storage import (
     ScheduleRetired,
     delivery_paused,
-    legacy_schedules_available,
     require_schedule_storage,
 )
 from app.types import ActionType

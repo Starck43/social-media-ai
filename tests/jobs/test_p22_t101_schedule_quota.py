@@ -12,7 +12,6 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import TenantContextError, tenant_scope
 from app.models import AgentTask, Tenant
 from app.models.planner import TaskTrigger
-from app.services.digest import subscriptions
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
@@ -22,6 +21,7 @@ from app.tasks.bootstrap import ensure_default_tasks
 from app.web.settings import _plan_usage
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.jobs.test_p22_t12_system_schedules import NOW, _seed
+from tests.shared.legacy_delivery import configure_subscription
 from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -107,7 +107,7 @@ async def test_subscription_and_trigger_share_capacity(drill, workspace, vk_sour
 
         async def digest(period):
             async with async_session_maker() as db, db.begin():
-                return await subscriptions.configure(db, plans[0]["task_id"], period, timezone_name="UTC")
+                return await configure_subscription(db, plans[0]["task_id"], period, timezone_name="UTC")
 
         await digest("day")
         for values in plans[:2]:
@@ -167,8 +167,8 @@ async def test_both_morning_brief_writers_refuse_new_slot_at_capacity(drill, wor
     # Only the historical fixture exercises the delivery protocol behind the T101 hold.
     monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     from app.core.config import settings
-    from app.services.social.brief_schedule import configure_schedule
     from app.services.social.native_morning_brief import save_settings
+    from tests.shared.legacy_delivery import configure_schedule
 
     tenant = workspace.tenants[0].id
     with workspace.scope():

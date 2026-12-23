@@ -91,6 +91,8 @@ class AttemptBudgetDatabaseTests(unittest.IsolatedAsyncioTestCase):
             job = await self.make_job(attempts=attempts)
             claimed = await JobManager.claim_job(job.id, now=NOW)
             self.assertEqual(claimed.attempts, attempts + 1)
+            stored = await self.read(job)
+            self.assertEqual((stored.status, stored.attempts), ("running", attempts + 1))
         for changes in ({"attempts": 3}, {"attempts": 4}, {"max_attempts": 0}, {"max_attempts": -1}, {"attempts": -1}):
             with self.subTest(changes=changes):
                 job = await self.make_job(**changes)
@@ -106,14 +108,6 @@ class AttemptBudgetDatabaseTests(unittest.IsolatedAsyncioTestCase):
         claimed = await JobManager._claim(Job.id.in_([exhausted.id, eligible.id]), now=NOW)
         self.assertEqual((claimed.id, claimed.attempts), (eligible.id, 3))
         self.assertEqual((await self.read(exhausted)).status, "pending")
-
-    async def test_legacy_start_running_uses_the_same_cap(self):
-        for attempts, expected in ((2, True), (3, False)):
-            job = await self.make_job(attempts=attempts)
-            self.assertEqual(await JobManager.start_running(job.id, now=NOW), expected)
-            stored = await self.read(job)
-            self.assertEqual(stored.attempts, attempts + int(expected))
-            self.assertEqual(stored.status, "running" if expected else "pending")
 
     async def test_stale_requeue_then_final_budget_stop_retains_evidence_and_rejects_old_worker(self):
         job = await self.make_job(status="running", attempts=2, locked_at=STALE, started_at=STALE)

@@ -668,12 +668,7 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
 
 
 async def test_a_direct_run_job_is_never_claimable_by_the_worker(client: AsyncClient) -> None:
-    """`start_running` must leave nothing a worker's `claim_next` could take.
-
-    This is the property that makes the direct run safe: the row is `running`
-    before the handler is invoked, so there is no window in which a concurrent
-    worker sees it as pending work and duplicates the side effects.
-    """
+    """The retired web launch fixture claims its exact job before running the handler."""
     from app.models.managers.job_manager import JobManager
     from tests.shared.legacy_web_launch import run_task_now
 

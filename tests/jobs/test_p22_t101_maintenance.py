@@ -460,6 +460,8 @@ async def test_claimed_retry_rejects_late_outcomes_and_keeps_cost(drill, workspa
                 await method(job.id + 1, *args, claim=second)
             stale = await method(job.id, *args, claim=first, llm_cost=7)
             assert stale.acknowledgement == OutcomeAck.CLAIM_LOST
+        with pytest.raises(ValueError, match="error string"):
+            await manager.mark_failed(job.id, None, claim=second)
         metadata = {"status": "failed", "error": "invalid_structured_output"}
         failed = await manager.mark_failed(
             job.id, metadata["error"], False, result=metadata, llm_cost=cost, claim=second

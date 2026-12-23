@@ -488,49 +488,6 @@ class JobLifecycleMixin:
 
         await AgentTaskManager().record_result(job.agent_task_id, status=status, error=error)
 
-    @classmethod
-    async def start_running(cls, job_id: int, now: Optional[datetime] = None) -> bool:
-        """Atomically flip one `pending` job to `running`, without claiming it.
-
-        The direct-run path ("Выполнить сейчас" must not queue) needs the row to
-        leave `pending` before anyone else can take it, but it is already
-        *running* — the caller is the one about to execute it. So unlike
-        `claim_job`, which returns the row, this is a single conditional UPDATE:
-
-            UPDATE jobs SET status='running' ... WHERE id=:id AND status='pending'
-
-        One statement, so there is no window in which a worker could observe the
-        row as claimable. Returns False if the job was not pending (already
-        claimed by a worker, finished, or its attempt budget is unavailable).
-        """
-        from sqlalchemy import update
-
-        from app.core.database import async_session_maker
-        from app.jobs.attempt_budget import available_attempt_budget
-
-        from ..scheduling.job import Job as JobModel
-
-        now = now or datetime.now(timezone.utc)
-        async with async_session_maker() as session:
-            async with session.begin():
-                result = await session.execute(
-                    update(JobModel)
-                    .where(
-                        JobModel.id == job_id,
-                        JobModel.status == "pending",
-                        JobModel.task_run_id.is_(None),
-                        available_attempt_budget(JobModel),
-                    )
-                    .values(
-                        status="running",
-                        locked_at=now,
-                        started_at=now,
-                        attempts=JobModel.attempts + 1,
-                        updated_at=now,
-                    )
-                )
-                return bool(result.rowcount)
-
     @staticmethod
     async def _write_task_outcome(
         session: "AsyncSession",
@@ -572,6 +529,7 @@ class JobLifecycleMixin:
 
     async def _finalize_claim(
         self,
+        job_id: int,
         claim: "JobClaim",
         *,
         result: Optional[dict] = None,
@@ -590,28 +548,21 @@ class JobLifecycleMixin:
 
         from app.core.config import settings
         from app.core.database import async_session_maker
-        from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
-        from app.jobs.claim_outcomes import JobClaim, JobOutcomeReceipt, OutcomeAck
+        from app.jobs.claim_outcomes import JobOutcomeReceipt, OutcomeAck
 
         from ..scheduling.job import Job as JobModel
 
-        if not isinstance(claim, JobClaim):
-            raise ValueError("A validated acquired claim is required")
-        if not is_bypass() and current_tenant_id() != claim.tenant_id:
-            raise TenantContextError("Outcome claim does not match the current tenant")
+        self._require_claim_tenant(claim, "Outcome claim does not match the current tenant")
+        if type(job_id) is not int or job_id != claim.job_id:
+            raise ValueError("Job ID does not match the acquired claim")
         async with async_session_maker() as session:
             async with session.begin():
                 row = (
                     await session.execute(
                         select(JobModel)
                         .where(
-                            JobModel.id == claim.job_id,
-                            JobModel.tenant_id == claim.tenant_id,
-                            JobModel.job_type == claim.job_type,
-                            JobModel.agent_task_id.is_not_distinct_from(claim.agent_task_id),
+                            *self._claim_predicates(JobModel, claim),
                             JobModel.status == "running",
-                            JobModel.attempts == claim.attempts,
-                            JobModel.started_at == claim.started_at,
                         )
                         .with_for_update()
                     )
@@ -667,29 +618,10 @@ class JobLifecycleMixin:
         result: Optional[dict] = None,
         llm_cost: Optional[float] = None,
         *,
-        claim: Optional["JobClaim"] = None,
-    ) -> Optional["JobOutcomeReceipt"]:
-        """Ordinary workers supply claim; the ID-only form is a legacy API."""
-        if claim is not None:
-            if job_id != claim.job_id:
-                raise ValueError("Job ID does not match the acquired claim")
-            return await self._finalize_claim(claim, result=result, llm_cost=llm_cost)
-        job = await self.get(id=job_id)
-        if job is not None and job.task_run_id is not None:
-            raise ValueError("Canonical job outcomes require an acquired claim")
-        now = datetime.now(timezone.utc)
-        updates: dict = {
-            "status": "done",
-            "result": result,
-            "error": None,
-            "finished_at": now,
-        }
-        if llm_cost is not None:
-            updates["llm_cost"] = float(llm_cost)
-        await self.update_by_id(job_id, **updates)
-        if job:
-            await self._record_task_result(job, status="ok")
-            await self._stop_trial_task(job.agent_task_id)
+        claim: "JobClaim",
+    ) -> "JobOutcomeReceipt":
+        """Commit success only for the acquired running generation."""
+        return await self._finalize_claim(job_id, claim, result=result, llm_cost=llm_cost)
 
     async def mark_failed(
         self,
@@ -699,78 +631,14 @@ class JobLifecycleMixin:
         *,
         result: Optional[dict] = None,
         llm_cost: Optional[float] = None,
-        claim: Optional["JobClaim"] = None,
-    ) -> "bool | JobOutcomeReceipt":
-        """
-        Record failure. Re-schedule with backoff if attempts to remain, else mark failed.
-        With a claim, returns a committed/lost receipt; the legacy ID-only form returns
-        True if the job will be retried.
-
-        `allow_retry=False` marks it terminal instead. An inline run ("выполнить
-        сейчас") must not leave a retry behind: the caller asked for the work to
-        happen now and get an answer, and a re-scheduled job would silently repeat
-        the whole collection minutes later, on its own, with nobody watching.
-        Optional result/cost are stored together with the failure update; they
-        do not provide a billing ledger or atomic task/job transaction.
-        """
-        if claim is not None:
-            if job_id != claim.job_id:
-                raise ValueError("Job ID does not match the acquired claim")
-            return await self._finalize_claim(
-                claim,
-                error=error,
-                allow_retry=allow_retry,
-                result=result,
-                llm_cost=llm_cost,
-            )
-        from app.core.config import settings
-
-        job = await self.get(id=job_id)
-        if not job:
-            return False
-        if job.task_run_id is not None:
-            raise ValueError("Canonical job outcomes require an acquired claim")
-        metadata: dict = {}
-        if result is not None:
-            metadata["result"] = result
-        if llm_cost is not None:
-            metadata["llm_cost"] = float(llm_cost)
-        if allow_retry and job.attempts < job.max_attempts:
-            delay = settings.JOB_RETRY_BACKOFF_SECONDS * (2 ** (job.attempts - 1))
-            await self.update_by_id(
-                job_id,
-                status="pending",
-                run_at=datetime.now(timezone.utc) + timedelta(seconds=delay),
-                error=error[:2000],
-                **metadata,
-            )
-            return True
-        now = datetime.now(timezone.utc)
-        await self.update_by_id(
-            job_id,
-            status="failed",
-            error=error[:2000],
-            finished_at=now,
-            **metadata,
+        claim: "JobClaim",
+    ) -> "JobOutcomeReceipt":
+        """Commit failure or schedule backoff for the acquired running generation."""
+        if not isinstance(error, str):
+            raise ValueError("Job failure requires an error string")
+        return await self._finalize_claim(
+            job_id, claim, error=error, allow_retry=allow_retry, result=result, llm_cost=llm_cost
         )
-        await self._record_task_result(job, status="failed", error=error[:2000])
-        return False
-
-    async def _stop_trial_task(self, task_id: Optional[int]) -> None:
-        """Close a trial task after its success in the legacy ID-only path.
-
-        The claimed path does this in `_write_task_outcome`'s transaction; this
-        covers the compatibility entry points that write separately.
-        """
-        if not task_id:
-            return
-        from app.models.managers.agent_task_manager import AgentTaskManager
-        from app.models.scheduling.agent_task import AgentTask
-
-        task = await AgentTask.objects.get(id=task_id)
-        if task is None or not AgentTaskManager.wants_deactivate_after_success(task.payload):
-            return
-        await AgentTask.objects.update_by_id(task_id, is_active=False, next_run_at=None)
 
     async def reap_stale(self, timeout_minutes: int = 30) -> int:
         """Stop unavailable budgets and quarantine stale owned executions.

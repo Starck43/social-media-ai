@@ -1,8 +1,6 @@
-"""Standalone policy/mocked-source tests; no application, DB or live sends.
+"""Returned failures through the dispatcher with isolated infrastructure imports.
 
-Run: python tests/test_returned_job_failures.py.
-Actual dispatcher/manager source is loaded with infrastructure imports mocked.
-This is not PostgreSQL, lease/concurrency or full-suite acceptance.
+PostgreSQL claim and metadata checks live in test_p22_t101_maintenance.py.
 """
 
 import types
@@ -296,65 +294,6 @@ class DispatcherTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(self.scopes, [31])
-
-
-class ManagerTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        class BaseManager:
-            def __class_getitem__(cls, item):
-                return cls
-
-        modules = {
-            "app.models.managers.base_manager": module_with(BaseManager=BaseManager),
-            "app.core.config": module_with(settings=SimpleNamespace(JOB_RETRY_BACKOFF_SECONDS=300)),
-        }
-        module = load_source(
-            "app.models.managers._failure_manager_test",
-            "app/models/managers/job_manager.py",
-            imports=modules,
-        )
-        self.manager = module.JobManager.__new__(module.JobManager)
-        self.job = SimpleNamespace(id=7, attempts=1, max_attempts=3, task_run_id=None)
-        self.manager.get = AsyncMock(return_value=self.job)
-        self.manager.update_by_id = AsyncMock()
-        self.manager._record_task_result = AsyncMock()
-
-    async def test_canonical_job_cannot_use_id_only_failure(self):
-        self.job.task_run_id = 13
-        with self.assertRaisesRegex(ValueError, "require an acquired claim"):
-            await self.manager.mark_failed(7, "failed")
-        self.manager.update_by_id.assert_not_awaited()
-        self.manager._record_task_result.assert_not_awaited()
-
-    async def test_terminal_failure_metadata_written_with_status(self):
-        result = {"status": "failed", "error": "invalid_structured_output", "llm_cost": 0.12}
-        retried = await self.manager.mark_failed(7, "invalid_structured_output", False, result=result, llm_cost=0.12)
-        self.assertFalse(retried)
-        update = self.manager.update_by_id.await_args.kwargs
-        self.assertEqual((update["status"], update["result"], update["llm_cost"]), ("failed", result, 0.12))
-        self.assertIn("finished_at", update)
-        self.manager._record_task_result.assert_awaited_once_with(
-            self.job, status="failed", error="invalid_structured_output"
-        )
-
-    async def test_zero_cost_written_and_unknown_not_invented(self):
-        await self.manager.mark_failed(7, "failed", False, llm_cost=0)
-        self.assertEqual(self.manager.update_by_id.await_args.kwargs["llm_cost"], 0.0)
-        await self.manager.mark_failed(7, "failed", False, llm_cost=None)
-        self.assertNotIn("llm_cost", self.manager.update_by_id.await_args.kwargs)
-
-    async def test_legacy_exception_retry_keeps_backoff(self):
-        self.assertTrue(await self.manager.mark_failed(7, "failed"))
-        update = self.manager.update_by_id.await_args.kwargs
-        self.assertEqual(update["status"], "pending")
-        self.assertIn("run_at", update)
-        self.assertNotIn("result", update)
-        self.manager._record_task_result.assert_not_awaited()
-
-    async def test_missing_row_does_not_write(self):
-        self.manager.get.return_value = None
-        self.assertFalse(await self.manager.mark_failed(7, "failed", False))
-        self.manager.update_by_id.assert_not_awaited()
 
 
 if __name__ == "__main__":

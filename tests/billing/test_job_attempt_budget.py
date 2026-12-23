@@ -73,22 +73,21 @@ class BudgetPredicateTests(unittest.TestCase):
         self.assertNotIn("%", prefix)
         self.assertNotIn("_", prefix)
 
-    def test_both_acquisition_paths_apply_same_helper_inside_where(self):
+    def test_claim_applies_attempt_budget_inside_where(self):
         tree = ast.parse((ROOT / "app/models/managers/job_lifecycle.py").read_text())
-        for name in ("_claim", "start_running"):
-            method = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
-            wheres = [
-                n
-                for n in ast.walk(method)
-                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "where"
-            ]
-            uses = [
-                n
-                for where in wheres
-                for n in ast.walk(where)
-                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "available_attempt_budget"
-            ]
-            self.assertEqual(len(uses), 1, name)
+        method = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_claim")
+        wheres = [
+            n
+            for n in ast.walk(method)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "where"
+        ]
+        uses = [
+            n
+            for where in wheres
+            for n in ast.walk(where)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "available_attempt_budget"
+        ]
+        self.assertEqual(len(uses), 1)
 
 
 class PrunePredicateTests(unittest.IsolatedAsyncioTestCase):

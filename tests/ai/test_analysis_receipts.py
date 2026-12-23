@@ -41,7 +41,8 @@ pytestmark = pytest.mark.tenancy
 async def receipt_source(workspace):
     """Keep the receipt context in one workspace with an active plan holder."""
     token = uuid.uuid4().hex[:12]
-    tenant = workspace.tenants[0]
+    # Leave one membership slot for the authenticated deletion probe.
+    tenant = workspace.tenants[1]
     platform = await Platform.objects.filter(platform_type=PlatformType.TELEGRAM).first()
     assert platform is not None
     with operator_permission_scope(), tenant_scope(tenant.id):

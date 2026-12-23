@@ -136,7 +136,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
     - [P22-T94-F3 — Today first-task prompt from visible canonical tasks](../audit/p22/p22-t94-f3.md). **DONE** (2026-12-16 MSK, `aca9122a`).
     - [P22-T94-F4 — Create tasks and discuss saved analyses](../audit/p22/p22-t94-f4.md). **DONE** (2026-12-16, `f358349a`).
     - [P22-T94-F6 — Discuss saved scenarios from their cards](../audit/p22/p22-t94-f6.md). **DONE** (2026-12-15, `72da6839`).
-    - [P22-T94-F7 — Cases comparison workspace and version-bound approvals](../tasks/p22-t94-f7.md). Depends on F2; external purchases and live providers are out of scope.
+    - [P22-T94-F7 — Cases comparison workspace and version-bound approvals](../audit/p22/p22-t94-f7.md). **DONE** (2026-12-24 MSK; accepted `5535bc7d`, integrated `8e1d5cc8`, [#752](https://github.com/Starck43/social-media-ai/pull/752)). No external purchase or provider rollout.
 95. [P22-T95 — Image generation as a typed draft artifact operation](../audit/p22/p22-t95.md). **DONE** (2026-12-15, `28d86eb0`). Depends on T86.
 96. [P22-T96 — Source isolation and independent lifetime](../audit/p22/p22-t96.md). **DONE** (2026-12-16 MSK; Variant A only, effective on verified #669 landing). Accepted C9 rehearsal `241118f4`; archived exact C6/C8/C9 evidence, no private activation or migration integration.
 97. [P22-T97 — Independent maintenance identity and bounded dispatch](../audit/p22/p22-t97.md). **DONE** (2026-12-16 MSK, accepted `cfefb2dc`, merged `b260b945`). Numbered 0177–0178, bounded maintenance checks and claim-bound payer consent; no production rollout.

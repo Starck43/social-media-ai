@@ -16,6 +16,10 @@ if TYPE_CHECKING:
     from ..scheduling.agent_task import AgentTask
 
 
+class ScheduleRetired(PermissionError):
+    """An obsolete schedule reference cannot authorize execution."""
+
+
 class _RetryAdmissionBusy(Exception):
     """Sentinel that rolls back retry resets before a busy receipt is returned."""
 
@@ -538,6 +542,27 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
                 await compatibility_writer.refresh_agent(db, task)
             return len(values)
+
+    @with_db_session
+    async def for_execution(
+        self,
+        task_id: int,
+        *,
+        session: "AsyncSession",
+        tenant_id: int | None = None,
+        include_inputs: bool = False,
+    ) -> "AgentTask | None":
+        """Distinguish a missing live row from a retired reference before any fallback."""
+        from app.services.notifications.attention import legacy_schedules_available
+
+        if not await legacy_schedules_available(session):
+            raise ScheduleRetired("retired_schedule_reference")
+        query = self.filter(session=session, id=task_id)
+        if tenant_id is not None:
+            query = query.filter(tenant_id=tenant_id)
+        if include_inputs:
+            query = query.prefetch_related("sources", "sources.platform", "agent_scenario")
+        return await query.first()
 
     async def get_active(self) -> list["AgentTask"]:
         """All active tasks."""

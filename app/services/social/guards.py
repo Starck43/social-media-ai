@@ -1,10 +1,12 @@
 """Guards checker for bot action safety."""
 
 import logging
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from app.models import AgentTask
 from app.models.managers.bot_action_manager import BotActionManager
+
+if TYPE_CHECKING:
+    from app.models import AgentTask
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +33,7 @@ class GuardsChecker:
 
     async def check(
         self,
-        task: Optional[AgentTask],
+        task: Optional["AgentTask"],
         target_user: Optional[str] = None,
     ) -> tuple[bool, Optional[str]]:
         """Check all guards for a task.
@@ -82,7 +84,12 @@ class GuardsChecker:
         task_id = getattr(action, "agent_task_id", None)
         if not task_id:
             return True, None
-        task = await AgentTask.objects.get(id=task_id)
+        from app.models.managers.agent_task_manager import AgentTaskManager, ScheduleRetired
+
+        try:
+            task = await AgentTaskManager().for_execution(task_id)
+        except ScheduleRetired:
+            return False, "retired_schedule_reference"
         if not task:
             return True, None
         return await self.check(task, target_user=target_user)

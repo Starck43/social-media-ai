@@ -212,14 +212,15 @@ async def _authorized_task(task, payload: dict, *, stage: str) -> int:
     """Resolve a current workspace member and recheck stage grants and task payer."""
     from app.core.permissions import has_permission, permission_scope
     from app.core.tenant_context import current_tenant_id
-    from app.models import AgentTask, User
+    from app.models import User
+    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.tenant_manager import tenant_users
     from app.types import ActionType
 
     tenant_id = current_tenant_id()
     if tenant_id != task.tenant_id:
         raise PermissionError("pipeline_workspace_mismatch")
-    live_task = await AgentTask.objects.filter(id=task.id, tenant_id=tenant_id).first()
+    live_task = await AgentTaskManager().for_execution(task.id, tenant_id=tenant_id)
     if live_task is None:
         raise PermissionError("pipeline_task_inactive")
     if not live_task.is_active:

@@ -193,15 +193,14 @@ async def _load_task(task_id: int | None):
     if not task_id:
         return None
     from app.core.tenant_context import tenant_scope
-    from app.models import AgentTask
+    from app.models.managers.agent_task_manager import AgentTaskManager
 
-    task = await (
-        AgentTask.objects.filter(id=task_id).prefetch_related("sources", "sources.platform", "agent_scenario").first()
-    )
+    schedules = AgentTaskManager()
+    task = await schedules.for_execution(task_id, include_inputs=True)
     if task is not None:
         return task
     with tenant_scope(bypass=True):
-        other = await AgentTask.objects.get(id=task_id)
+        other = await schedules.for_execution(task_id)
     if other is not None:
         raise ValueError(f"Task {task_id} belongs to workspace {other.tenant_id}, not to the job's workspace")
     logger.warning(f"Job points at task {task_id}, which no longer exists; falling back to payload sources")

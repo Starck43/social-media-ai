@@ -22,13 +22,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-
-
-
-
-
-
-
+- [P22-T141](docs/tasks/p22-t141.md) Today dashboard, workspace switcher and session continuity UX refinements — **IN_PROGRESS** · Antigravity · `conversation://b97f8f59-a745-435a-872a-2598d5dc84e6` · `P1` · `C3`
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
 
 

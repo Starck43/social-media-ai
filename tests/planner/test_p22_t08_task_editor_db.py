@@ -203,13 +203,15 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
             await browser.close()
 
 
-async def test_editor_creates_an_optional_scenario_and_subscription(workspace, vk_sources, editor_client, monkeypatch):
+async def test_editor_publishes_an_optional_scenario_but_refuses_a_paused_subscription(
+    workspace, vk_sources, editor_client, monkeypatch
+):
     from datetime import datetime, timezone
     from decimal import Decimal
 
     from sqlalchemy import delete
 
-    from app.models import PersonalBillingAccount
+    from app.models import DigestSubscription, PersonalBillingAccount
     from app.services.task_execution_plans import execution_plan_service
 
     _allow_phrase_search(monkeypatch)
@@ -249,10 +251,27 @@ async def test_editor_creates_an_optional_scenario_and_subscription(workspace, v
                 "pay_with_own_account": "yes",
             }
             preview = await editor_client.post("/web/tasks/new", data=preview_data)
-            assert preview.status_code == 200 and "Рассылка" in preview.text
+            # CR removed the subscription control. A stale form cannot arm one either.
+            assert preview.status_code == 200 and 'name="digest_period"' not in preview.text
             editor = re.search(
                 r'<form method="post" action="(/web/tasks/\d+/(?:automation|compose))"', preview.text
             ).group(1)
+            token = re.search(r'name="confirmation" value="([^"]+)"', preview.text).group(1)
+            blocked = await editor_client.post(
+                editor,
+                data={**preview_data, "intent": "publish", "expected_version": "1", "confirmation": token},
+            )
+            assert blocked.status_code == 403
+            original_id = int(editor.split("/")[-2])
+            assert await _state(original_id) == (0, 0, None)
+            async with async_session_maker() as session:
+                assert await session.scalar(select(DigestSubscription.id).filter_by(task_id=original_id)) is None
+
+            # Preview again on the same card, with only the supported scenario settings.
+            preview_data.pop("digest_period")
+            editor = f"/web/tasks/{original_id}/automation"
+            preview = await editor_client.post(editor, data={**preview_data, "expected_version": "1"})
+            assert preview.status_code == 200 and 'name="confirmation"' in preview.text
             token = re.search(r'name="confirmation" value="([^"]+)"', preview.text).group(1)
             saved = await editor_client.post(
                 editor,
@@ -260,6 +279,9 @@ async def test_editor_creates_an_optional_scenario_and_subscription(workspace, v
             )
             assert saved.status_code == 303
             task_id = int(saved.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
+            assert task_id == original_id
+            async with async_session_maker() as session:
+                assert await session.scalar(select(DigestSubscription.id).filter_by(task_id=task_id)) is None
             admitted = await execution_plan_service.load_for_admission(task_id, 1)
             assert [step.operation for step in admitted.plan.steps] == [
                 "social.collect",
@@ -368,7 +390,7 @@ async def test_review_step_republishes_the_previewed_plan(workspace, vk_sources,
         preview_data["window_type"] = ["since"]
         preview_data["start_date"] = ["2026-04-01"]
         denied = await editor_client.post(editor, data=preview_data)
-        assert denied.status_code == 422 and "подключите личный аккаунт VK" in denied.text
+        assert denied.status_code == 422 and "Для поиска людей и сообществ нужен личный аккаунт VK." in denied.text
         assert await _state(int(target.rsplit("/", 1)[1])) == (0, 0, None)
 
         from app.models.identity.user_credential import UserCredential

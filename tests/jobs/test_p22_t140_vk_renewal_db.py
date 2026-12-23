@@ -11,6 +11,9 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy import func, select, update
+
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
@@ -19,18 +22,15 @@ from app.models import Job, Source, Tenant, TenantUser, User
 from app.models.identity.user_credential import UserCredential
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun, TaskTrigger
-from app.utils.crypto import decrypt_secret, encrypt_secret
-from cryptography.fernet import Fernet
-from sqlalchemy import func, select, update
-from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
-from tests.support.schema_guard import require_isolated_schema
-
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.social import vk_oauth
+from app.services.social import vk_connections, vk_oauth
 from app.services.social.vk_client import BaseClient
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_triggers import task_trigger_service
+from app.utils.crypto import decrypt_secret, encrypt_secret
+from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
+from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
@@ -278,6 +278,22 @@ async def test_denied_or_ambiguous_never_queues_or_falls_back(lane, p22_t41_clie
             assert (await db.get(UserCredential, lane.pin)).meta["refresh_attempt"]["state"] == "failed"
 
 
+async def test_authorization_projection_exposes_presence_not_ciphertext(lane):
+    from app.services.social.vk_access import VKSelection
+
+    projected = {"id", "user_id", "is_active", "expires_at", "meta", "has_refresh_secret"}
+    selection = VKSelection("user", lane.pin)
+    with lane.scope():
+        _, vault_status = await vk_connections._snapshot(selection, tenant_id=lane.tenant, actor_id=lane.owner)
+        assert set(vault_status._mapping) == projected and vault_status.has_refresh_secret is True
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(UserCredential).where(UserCredential.id == lane.pin).values(refresh_secret_encrypted="")
+            )
+        _, missing = await vk_connections._snapshot(selection, tenant_id=lane.tenant, actor_id=lane.owner)
+        assert set(missing._mapping) == projected and missing.has_refresh_secret is False
+
+
 async def test_inspection_of_expired_pin_never_rotates(lane):
     await _expire(lane)
     with lane.scope(), pytest.raises(ValueError):
@@ -409,9 +425,9 @@ async def test_two_pin_concurrent_ticks_distinguish_pending_from_permanent_denia
             await asyncio.wait_for(entered.wait(), 10)
             if second_denied:
                 async with async_session_maker() as db, db.begin():
-                    second = await db.get(UserCredential, lane.other)
-                    second.meta = {**second.meta, "refresh_available": False}
-                    second.refresh_secret_encrypted = None
+                    denied_row = await db.get(UserCredential, lane.other)
+                    denied_row.meta = {**denied_row.meta, "refresh_available": False}
+                    denied_row.refresh_secret_encrypted = None
             let_loser_contend.set()
             assert await asyncio.wait_for(second, 5) == {"due": 1, "enqueued": 0, "failed": int(second_denied)}
             async with async_session_maker() as db:

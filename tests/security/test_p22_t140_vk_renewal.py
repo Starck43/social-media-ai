@@ -5,11 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
 
 from app.services.social import vk_connections as conn
 from app.services.social import vk_oauth
 from app.services.social.vk_access import VKAccessSnapshot, VKSelection
+from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
 
 __source_only__ = True
 pytestmark = pytest.mark.asyncio
@@ -40,7 +40,7 @@ async def test_canonical_refresh_at_complete_authorization_boundary(monkeypatch,
         )
         return (
             snapshot,
-            SimpleNamespace(meta={"refresh_available": True}, refresh_secret_encrypted="synthetic"),
+            SimpleNamespace(meta={"refresh_available": True}, has_refresh_secret=True),
             frozenset({11}),
         )
 
@@ -135,7 +135,7 @@ async def test_recent_claim_does_not_hide_other_pin_denial(monkeypatch, second):
             expires_at=expired,
             allowed_methods=frozenset() if pin == 14 and second == "denied_method" else frozenset({"wall.get"}),
         )
-        return snapshot, SimpleNamespace(meta=meta, refresh_secret_encrypted="synthetic"), frozenset({11})
+        return snapshot, SimpleNamespace(meta=meta, has_refresh_secret=True), frozenset({11})
 
     monkeypatch.setattr(conn, "_authorized_snapshot", read)
     refresh = AsyncMock()
@@ -176,15 +176,15 @@ async def test_peer_wait_is_bounded_and_leaves_exact_claim_untouched(monkeypatch
 
 
 async def test_manual_retryable_contention_is_typed_on_admin_web_api_and_agent(monkeypatch, p22_t41_client):
-    from app.admin import work_task_ops
-    from app.core.tenant_context import tenant_scope
     from fastapi import HTTPException
     from starlette.datastructures import FormData
-    from tests.admin.test_p22_t09_work_task_ops import _confirmation
 
+    from app.admin import work_task_ops
     from app.agent.toolset import work_tasks
     from app.api.v2 import tasks as api
+    from app.core.tenant_context import tenant_scope
     from app.services import task_run_admission as admission
+    from tests.admin.test_p22_t09_work_task_ops import _confirmation
 
     pending = AsyncMock(side_effect=conn.CanonicalVKRefreshPending((4, 3, 5), {(4, 7, 13)}))
     monkeypatch.setattr(admission, "with_run_vk_renewal", pending)

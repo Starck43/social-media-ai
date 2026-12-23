@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
+from sqlalchemy import and_
+
 from app.services.social.refresh_status import refresh_failure_blocks
 from app.services.social.vk_access import (
     METHOD_MODES,
@@ -307,6 +309,10 @@ async def _snapshot(
             UserCredential.is_active,
             UserCredential.expires_at,
             UserCredential.meta,
+            # Observe only boolean storage presence at read/preflight boundaries.
+            and_(
+                UserCredential.refresh_secret_encrypted.is_not(None), UserCredential.refresh_secret_encrypted != ""
+            ).label("has_refresh_secret"),
         ).first_row()
     if row is None:
         return None, None
@@ -507,7 +513,7 @@ async def check_canonical_read_access(
             (probe.authorized is None or key in probe.authorized)
             and isinstance(meta, Mapping)
             and meta.get("refresh_available") is True
-            and getattr(row, "refresh_secret_encrypted", None)
+            and getattr(row, "has_refresh_secret", False) is True
         ):
             if _recent_pending(row):
                 probe.busy.add(key)

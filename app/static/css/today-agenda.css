@@ -110,6 +110,10 @@
         padding: 0 1.5rem 0 0;
     }
 
+    .today-workspace-grid.has-open-sidebar:not(:has(.today-decisions-slot:not([hidden]))) .today-plan-slot {
+        padding-bottom: calc(3rem + env(safe-area-inset-bottom));
+    }
+
     .today-workspace-grid.has-open-sidebar .today-decisions-slot {
         grid-column: 1;
         grid-row: 3;

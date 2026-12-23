@@ -274,6 +274,9 @@ def test_single_primary_cta_and_theme_safe_markup():
         src = (ROOT / tpl).read_text(encoding="utf-8")
         assert "ui-sidebar-close" in src, f"Missing ui-sidebar-close in {tpl}"
         assert "sidebar-collapse" not in src, f"Leftover sidebar-collapse in {tpl}"
+    sidebar_js = (ROOT / "app/static/js/task-methodology-sidebar.js").read_text(encoding="utf-8")
+    assert ".ui-sidebar-close" in sidebar_js
+    assert ".task-methodology-close" not in sidebar_js
 
     # No hardcoded amber Tailwind colors; unavailable plan renders calm plain note (no warning box).
     degraded_html = _render_state(

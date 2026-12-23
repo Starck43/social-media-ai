@@ -497,6 +497,11 @@
                     <a href="/web/settings?tab=connections" class="today-section-link">Настройки →</a>
                 </div>
                 <p data-today-section-unavailable="attention" role="status" class="ui-callout ui-callout--warning mt-3">{{ attention_sec.get('reason') or 'Сигналы внимания временно недоступны.' }}</p>
+                {% elif attention_sec.get('status') == 'denied' %}
+                <div class="today-section-head">
+                    <h2>Подключения и доставка</h2>
+                </div>
+                <p data-today-section-denied="attention" class="mt-3 text-sm ui-muted">{{ attention_sec.get('reason') or 'Нет доступа к статусу подключений и доставки.' }}</p>
                 {% elif attention_sec['items'] %}
                 <div class="today-section-head">
                     <h2>Подключения и доставка <span class="today-count today-count--warn">{{ attention_sec['items']|length }}</span></h2>

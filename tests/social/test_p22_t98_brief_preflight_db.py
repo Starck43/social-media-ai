@@ -8,6 +8,7 @@ from sqlalchemy import event, select
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.models import MorningBriefOccurrence, NotificationDelivery, TenantUser
+from app.services.social import brief_writer
 from app.services.social.native_morning_brief import admit_due, save_settings
 from scripts.inspect_brief_custody import BriefPreflight, inspect_brief_custody
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
@@ -155,3 +156,16 @@ async def test_inbox_preflight_cannot_prove_writer_through_missing_aliases(isola
                     "HOLD", "writer_identity_unbound"
                 )
             assert await _inspect(tenant, user, as_of=BEFORE, observed_due=DUE) == before
+
+
+async def test_orphan_enrollment_is_not_an_unused_native_setting(isolated, brief_world, monkeypatch):
+    monkeypatch.setattr(settings, "BRIEF_WRITER_SELECTOR_ENABLED", True)
+    tenant, user = brief_world.tenants[0].id, brief_world.users[0].id
+    with owner_scope(brief_world):
+        alias = await configure_schedule(tenant, user, **DEFINITION, channel="inbox", notify_confirmed=True, now=BEFORE)
+        await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        async with async_session_maker() as db, db.begin():
+            await db.delete(alias)
+        assert await _inspect(tenant, user, as_of=BEFORE, observed_due=DUE) == BriefPreflight(
+            "HOLD", "writer_identity_unbound"
+        )

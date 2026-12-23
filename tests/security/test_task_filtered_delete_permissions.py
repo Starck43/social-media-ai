@@ -124,3 +124,50 @@ async def test_operator_cleanup_by_tenant_removes_only_its_queued_jobs(workspace
         assert await AgentTask.objects.delete(tenant_id=target[0].tenant_id) == 1
     await _check_pair(workspace, target, present=False)
     await _check_pair(workspace, foreign, present=True, index=1)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"is_active": True}, id="rearm"),
+        pytest.param({"is_active": False, "payload": {"period": "week"}}, id="mixed-stop"),
+        pytest.param({"is_active": 0}, id="zero"),
+        pytest.param({"cron_expr": "0 7 * * *"}, id="plan"),
+        pytest.param({"last_status": "done"}, id="outcome"),
+        pytest.param({}, id="empty"),
+    ],
+)
+async def test_retired_single_edit_keeps_schedule_and_queue(workspace, changes):
+    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.tasks.schedule_storage import ScheduleRetired
+
+    task, job = await _schedule(workspace)
+    if changes.get("is_active") is True:
+        with workspace.scope():
+            assert not (await AgentTask.objects.update_by_id(task.id, is_active=False)).is_active
+    with workspace.scope(), pytest.raises(ScheduleRetired, match="retired_schedule_update"):
+        await AgentTask.objects.update_by_id(task.id, **changes)
+    with tenant_scope(bypass=True), pytest.raises(ScheduleRetired, match="retired_schedule_update"):
+        await AgentTaskManager().update_by_id(task.id, **changes)
+    with workspace.scope():
+        stored = await AgentTask.objects.get(id=task.id)
+        assert stored.is_active is (changes.get("is_active") is not True)
+        assert (stored.payload, stored.cron_expr, stored.last_status) == (task.payload, task.cron_expr, task.last_status)
+        assert await Job.objects.filter(id=job.id).exists() is (changes.get("is_active") is not True)
+
+
+async def test_stop_preserves_actor_scope_and_caller_rollback(workspace):
+    task, job = await _schedule(workspace)
+    with workspace.scope(grants=workspace_grants("viewer")):
+        with pytest.raises(PermissionDeniedError, match="agenttask.update"):
+            await AgentTask.objects.update_by_id(task.id, session=object(), is_active=False)
+    with workspace.scope(1):
+        assert await AgentTask.objects.update_by_id(task.id, is_active=False) is None
+    with workspace.scope():
+        async with async_session_maker() as db:
+            stopped = await AgentTask.objects.update_by_id(task.id, session=db, is_active=False)
+            assert stopped.is_active is False
+            assert await db.get(Job, job.id) is None
+            await db.rollback()
+        assert (await AgentTask.objects.get(id=task.id)).is_active
+        assert (await Job.objects.get(id=job.id)).agent_task_id == task.id

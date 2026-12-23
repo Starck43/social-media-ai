@@ -147,6 +147,14 @@ def test_legacy_manager_has_no_admission_operations():
         assert not hasattr(AgentTask.objects, name)
 
 
+@pytest.mark.parametrize("name", ["set_sources", "_mutate_task_sources"])
+def test_legacy_manager_has_no_source_replacement(name):
+    from app.models import AgentTask
+
+    assert not hasattr(AgentTaskManager, name)
+    assert not hasattr(AgentTask.objects, name)
+
+
 # --- AgentScenarioManager ----------------------------------------------
 
 

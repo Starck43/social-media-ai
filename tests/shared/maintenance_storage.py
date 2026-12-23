@@ -260,7 +260,8 @@ async def committed_contraction(*, reviewed=None):
             if os.environ.get("T101_SETTLED_REHEARSAL") != name:
                 raise RuntimeError("settled alias rehearsal requires separate opt-in")
             tenant, _, _ = reviewed
-            slug = await db.scalar(text("SELECT slug FROM t12_drill.tenants WHERE id=:id"), {"id": tenant})
+            await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+            slug = await db.scalar(text("SELECT slug FROM t12_drill.tenants WHERE id=:id FOR SHARE"), {"id": tenant})
             if not re.fullmatch(r"plan-[a-f0-9]{32}-0", slug or ""):
                 raise RuntimeError("synthetic planner workspace required")
         if await db.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")):

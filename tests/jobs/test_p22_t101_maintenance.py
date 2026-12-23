@@ -369,6 +369,55 @@ async def _advance_without_alias(tenant, task, cursor, prior, due, zone):
     return new.id, current.next_run_at
 
 
+async def _recover_committed_alias(workspace, monkeypatch, reviewed, cursor, job, before):
+    from app.tasks.cron import resolve_tz
+
+    tenant, task, watermark = reviewed
+    due, zone = cursor.next_run_at, resolve_tz(workspace.tenants[0])
+    wrong = (workspace.tenants[1].id, task, watermark)
+    with pytest.raises(RuntimeError, match="synthetic planner workspace"):
+        async with committed_contraction(reviewed=wrong):
+            pytest.fail("unreviewed workspace")
+    with pytest.raises(RuntimeError, match="expected empty schedule store"):
+        async with committed_contraction():
+            pytest.fail("default contraction accepted an alias")
+    with monkeypatch.context() as patch:
+        patch.delenv("T101_SETTLED_REHEARSAL")
+        with pytest.raises(RuntimeError, match="separate opt-in"):
+            async with committed_contraction(reviewed=reviewed):
+                pytest.fail("missing opt-in")
+    async with committed_contraction(reviewed=reviewed):
+        assert await admission_audit(tenant) == {**before, "unresolved_schedule": 1}
+        new_id, following = await _advance_without_alias(tenant, task, cursor, job, due, zone)
+    assert await admission_audit(tenant) == {**before, "legacy_cursor_reference": 0}
+    async with async_session_maker() as db:
+        restored = await db.get(AgentTask, task)
+        assert not restored.is_active and restored.next_run_at is None
+        current = await _transferred(db, task)
+        assert current.id == cursor.id and current.next_run_at == following
+        assert (await previous_job(db, current, full_history=True)).id == new_id
+    with pytest.raises(ValueError, match="schedule changed"):
+        await _move(tenant, task, rollback=True, expected=watermark)
+    await _move(tenant, task, rollback=True)
+    async with async_session_maker() as db:
+        restored = await db.get(AgentTask, task)
+        assert restored.is_active and restored.next_run_at == following and restored.last_status == "ok"
+        assert await _transferred(db, task) is None
+        assert (await db.get(Job, job.id)).status == "done"
+        assert (await db.get(Job, new_id)).result == {"synthetic": True}
+    assert (await tick_tenant(tenant, due, zone))["enqueued"] == 0
+    async with async_session_maker() as db:
+        events = await db.execute(
+            select(ActionAuditEvent.action, ActionAuditEvent.resource_id, ActionAuditEvent.job_id)
+            .where(ActionAuditEvent.tenant_id == tenant, ActionAuditEvent.job_id.in_((job.id, new_id)))
+            .order_by(ActionAuditEvent.id)
+        )
+        assert events.all() == [
+            ("scheduling.task_admit", str(task), job.id),
+            ("scheduling.maintenance_admit", str(cursor.id), new_id),
+        ]
+
+
 @pytest.mark.parametrize("committed", [False, True], ids=["savepoint", "committed"])
 @pytest.mark.parametrize("drift", [None, "watermark", "occurrence", "definition", "extra_alias", "pending"])
 async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, workspace, drift, committed, monkeypatch):
@@ -432,35 +481,7 @@ async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, worksp
                 else:
                     await rehearse_settled_alias(tenant, task, watermark)
         elif committed:
-            reviewed = (tenant, task, watermark)
-            with pytest.raises(RuntimeError, match="expected empty schedule store"):
-                async with committed_contraction():
-                    pytest.fail("default contraction accepted an alias")
-            with monkeypatch.context() as patch:
-                patch.delenv("T101_SETTLED_REHEARSAL")
-                with pytest.raises(RuntimeError, match="separate opt-in"):
-                    async with committed_contraction(reviewed=reviewed):
-                        pytest.fail("missing opt-in")
-            async with committed_contraction(reviewed=reviewed):
-                assert await admission_audit(tenant) == {**before, "unresolved_schedule": 1}
-                new_id, following = await _advance_without_alias(tenant, task, cursor, job, due, zone)
-            assert await admission_audit(tenant) == {**before, "legacy_cursor_reference": 0}
-            async with async_session_maker() as db:
-                restored = await db.get(AgentTask, task)
-                assert not restored.is_active and restored.next_run_at is None
-                current = await _transferred(db, task)
-                assert current.id == cursor.id and current.next_run_at == following
-                assert (await previous_job(db, current, full_history=True)).id == new_id
-            with pytest.raises(ValueError, match="schedule changed"):
-                await _move(tenant, task, rollback=True, expected=watermark)
-            await _move(tenant, task, rollback=True)
-            async with async_session_maker() as db:
-                restored = await db.get(AgentTask, task)
-                assert restored.is_active and restored.next_run_at == following and restored.last_status == "ok"
-                assert await _transferred(db, task) is None
-                assert (await db.get(Job, job.id)).status == "done"
-                assert (await db.get(Job, new_id)).result == {"synthetic": True}
-            assert (await tick_tenant(tenant, due, zone))["enqueued"] == 0
+            await _recover_committed_alias(workspace, monkeypatch, (tenant, task, watermark), cursor, job, before)
             return
         else:
             assert await rehearse_settled_alias(tenant, task, watermark) == (cursor.id, job.id, due)
@@ -571,7 +592,6 @@ async def test_claimed_trial_stops_only_after_owned_success(drill, workspace):
 
 @pytest.mark.parametrize("operation", ["inventory", "inspect", "park", "transfer", "restore"])
 async def test_legacy_operator_stops_before_missing_tables(drill, workspace, operation):
-
     from app.tasks.schedule_storage import ScheduleRetired
     from scripts.inspect_legacy_tasks import inventory, schedule_review
     from scripts.transfer_system_schedule import inspect_schedule, park, transfer

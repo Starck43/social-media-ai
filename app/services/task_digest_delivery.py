@@ -73,13 +73,17 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
                 )
                 .with_for_update()
             )
+            # A verified schedule contraction rules out every matching job.
+            # Do not look up a schedule for a missing or foreign report.
+            if job is None:
+                raise ValueError("Retained task run unavailable")
             task = await session.scalar(
                 select(AgentTask.id).where(
                     AgentTask.id == task_id,
                     AgentTask.tenant_id == current_tenant_id(),
                 )
             )
-            if job is None or task is None:
+            if task is None:
                 raise ValueError("Retained task run unavailable")
             report = _report(job)
             result = dict(job.result)

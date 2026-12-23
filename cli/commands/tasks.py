@@ -366,15 +366,32 @@ def task_list():
 
     from rich.table import Table
 
-    from app.models import AgentTask
+    from app.core.database import async_session_maker
+    from app.models import AgentTask, Tenant
+    from app.services.notifications.attention import legacy_schedules_available
 
     from .task_output import task_print as rprint
 
     async def _run():
-        from app.models.managers.tenant_manager import tenants
-
-        slugs = {t.id: t.slug for t in await tenants.all()}
-        rows: list[AgentTask] = await AgentTask.objects.order_by(AgentTask.id)  # type: ignore[misc]
+        rows = []
+        async with async_session_maker() as db:
+            if await legacy_schedules_available(db):
+                rows = await (
+                    AgentTask.objects.filter(session=db)
+                    .outerjoin(Tenant, Tenant.id == AgentTask.tenant_id)
+                    .values(
+                        AgentTask.id,
+                        Tenant.slug,
+                        AgentTask.name,
+                        AgentTask.cron_expr,
+                        AgentTask.job_type,
+                        AgentTask.is_active,
+                        AgentTask.next_run_at,
+                        AgentTask.last_status,
+                    )
+                    .order_by(AgentTask.id)
+                    .rows()
+                )
         table = Table(title="AgentTasks (all workspaces)")
         json_rows = []
         for col in ("id", "workspace", "name", "cron", "job", "active", "next_run_at", "last_status"):
@@ -385,7 +402,7 @@ def task_list():
             json_rows.append(
                 {
                     "id": s.id,
-                    "workspace": slugs.get(s.tenant_id, "?"),
+                    "workspace": s.slug or "?",
                     "name": s.name,
                     "cron": s.cron_expr,
                     "job": s.job_type,
@@ -396,7 +413,7 @@ def task_list():
             )
             table.add_row(
                 str(s.id),
-                slugs.get(s.tenant_id, "?"),
+                s.slug or "?",
                 s.name,
                 s.cron_expr,
                 s.job_type,
@@ -479,9 +496,17 @@ def _retired_write(
     async def resolve():
         tenant_id = await _require_explicit_tenant(tenant)
         if command in {"pause", "remove", "update"} and name:
+            from app.core.database import async_session_maker
+            from app.services.notifications.attention import legacy_schedules_available
+
             with tenant_scope(tenant_id):
-                row = await AgentTask.objects.filter(name=name, tenant_id=tenant_id).first()
-                return row.id if row else None
+                async with async_session_maker() as db:
+                    if await legacy_schedules_available(db):
+                        return (
+                            await AgentTask.objects.filter(session=db, name=name, tenant_id=tenant_id)
+                            .values(AgentTask.id)
+                            .scalar()
+                        )
         return None
 
     schedule_id = _run_task_platform(resolve())

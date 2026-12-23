@@ -1,17 +1,4 @@
-"""CLI: `--tracked` / `--keywords` вместо `--monitored`, payload — через один writer.
-
-Owner command:
-`.venv/bin/python -m pytest tests/test_cli_selection_flags.py -q --noconftest -o addopts=`
-
-Контракт из `docs/connectors/COLLECTION.md#task-selection-contract`: автор выбирается ключом задачи
-`tracked_users` (`platform:external_id`), текстовый скоуп — `keywords_list`, а
-payload пишет единственный писатель `AgentTaskManager.build_selection_payload`.
-`--monitored` удаляется без совместимого флага.
-
-Проверяется исходник (AST/текст), без запуска typer и без БД: так тест не
-зависит от того, какие команды требуют подключения и как называются локальные
-переменные внутри тела команды.
-"""
+"""Current manual collection and historical CLI selection contracts."""
 
 import ast
 from pathlib import Path
@@ -115,10 +102,10 @@ class TestSelectionGoesThroughTheSingleWriter:
 
     def test_manual_collect_uses_build_selection_payload(self):
         body = ast.unparse(_functions(_tree(COLLECT))["collect_cmd"])
-        assert "build_selection_payload" in body
+        assert "TaskInputsMixin.build_selection_payload" in body
+        assert "agent_task_manager" not in body
 
-    def test_writer_lives_in_the_task_manager(self):
-        """Единственный писатель — `AgentTaskManager.build_selection_payload`."""
+    def test_writer_lives_in_the_shared_task_inputs(self):
         assert "def build_selection_payload" in WRITER_MODULE.read_text(encoding="utf-8")
 
     def test_cli_does_not_write_tracked_users_by_hand(self, main_tree):

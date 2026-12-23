@@ -131,11 +131,11 @@ def collect_cmd(
         if dry_on:
             payload["dry_run"] = True
         if tracked or keywords:
-            from app.models.managers.agent_task_manager import AgentTaskManager
+            from app.models.managers.task_inputs import TaskInputsMixin
             from app.services.monitoring.selection import SelectionError
 
             try:
-                payload = AgentTaskManager.build_selection_payload(
+                payload = TaskInputsMixin.build_selection_payload(
                     tracked_users=parse_usernames(tracked) if tracked else None,
                     keywords=[v.strip() for v in (keywords or "").split(",") if v.strip()] or None,
                     existing=payload,

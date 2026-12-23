@@ -1,16 +1,12 @@
 """Tests for the manual collection CLI (cli/commands/collect.py)."""
 
-import secrets
-import uuid
-
 import pytest
 
 from app.core.tenant_context import tenant_scope
-from app.models import CollectedItem, Job, Platform, Source
-from app.models.managers.tenant_manager import tenants
-from app.types import SourceType
+from app.models import CollectedItem, Job
 from cli.commands.collect import _parse_date
-from tests.shared.platform_catalog import shared_platform
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 
 
 @pytest.mark.parametrize(
@@ -35,65 +31,26 @@ def test_parse_date_invalid():
 
 
 @pytest.mark.tenancy
-async def test_a_tenant_scoped_collect_gets_a_job_and_stamps_run_id(monkeypatch):
-    """The CLI's tenant-resolved path runs through `run_job_inline`.
+async def test_a_tenant_scoped_collect_gets_a_job_and_stamps_run_id(monkeypatch, workspace, vk_sources):
+    """The manual CLI branch stages raw rows under its acquired job."""
+    from app.jobs.dispatcher import run_job_inline
 
-    That is the point of the wiring: a collection that goes through a job row
-    stamps `run_id` on its staged raw items, so the run is not invisible in the
-    source page's «Что собрано» preview (the old direct `run_handler` call had
-    no job and left every staged row with `run_id` NULL).
-    """
-    tenant = await tenants.create(name=f"CLI {secrets.token_hex(4)}", slug=f"cl{secrets.token_hex(4)}")
-    job_id = None
-    try:
-        # The CLI runs with the tenant guard off and resolves the workspace
-        # explicitly (see cli/commands/collect.py::_run), so set up the same way.
-        with tenant_scope(bypass=True):
-            platform = await shared_platform("vk")
-            source = await Source.objects.create(
-                tenant_id=tenant.id,
-                platform_id=platform.id,
-                name="cli-src",
-                source_type=SourceType.CHANNEL.name,
-                external_id="cli-src-ext",
-                is_active=True,
-            )
+    tenant, source_id = workspace.tenants[0], vk_sources[0]
 
-            class _FakeClient:
-                async def collect_data(self, source, content_type):
-                    return [{"id": "item-1", "text": "hello", "published_at": "2026-10-01", "platform": "vk"}]
+    class FakeClient:
+        async def collect_data(self, source, content_type):
+            assert source.id == source_id
+            return [{"id": "item-1", "text": "hello", "published_at": "2026-10-01", "platform": "vk"}]
 
-            monkeypatch.setattr(
-                "app.services.monitoring.collector.get_social_client", lambda platform_obj: _FakeClient()
-            )
-
-            from app.jobs.dispatcher import run_job_inline
-
-            # The CLI's tenant branch calls exactly this (see cli/commands/collect.py).
-            outcome = await run_job_inline("collect", {"source_ids": [source.id]}, tenant_id=tenant.id)
-
-            assert outcome and outcome.get("status") == "done", outcome
-            job_id = outcome["job_id"]
-
-            job = await Job.objects.get(id=job_id)
-            assert job is not None
-            assert job.job_type == "collect"
-            assert job.tenant_id == tenant.id
-
-            item = await CollectedItem.objects.filter(source_id=source.id).first()
-            assert item is not None, "a collection must stage its raw rows"
-            assert item.run_id == job_id, "a job-backed collect must stamp run_id on the staged rows"
-
-            await CollectedItem.objects.delete(run_id=job_id)
-            await Job.objects.delete_by_id(job_id)
-            job_id = None
-            await Source.objects.delete_by_id(source.id)
-    finally:
-        with tenant_scope(bypass=True):
-            if job_id is not None:
-                await CollectedItem.objects.delete(run_id=job_id)
-                await Job.objects.delete_by_id(job_id)
-        await tenants.delete_by_id(tenant.id)
+    monkeypatch.setattr("app.services.monitoring.collector.get_social_client", lambda platform_obj: FakeClient())
+    with tenant_scope(bypass=True):
+        outcome = await run_job_inline("collect", {"source_ids": [source_id]}, tenant_id=tenant.id)
+    assert outcome and outcome.get("status") == "done", outcome
+    with workspace.scope():
+        job = await Job.objects.get(id=outcome["job_id"])
+        assert job is not None and job.job_type == "collect" and job.tenant_id == tenant.id
+        item = await CollectedItem.objects.filter(source_id=source_id).first()
+        assert item is not None and item.run_id == job.id
 
 
 def test_collect_cmd_has_dry_on_and_writes_dry_run_payload():

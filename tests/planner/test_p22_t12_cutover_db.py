@@ -520,3 +520,42 @@ async def test_delete_attached_agent_retires_only_the_agent_alias(workspace):
         assert (await task_service.get(card.id)).title == card.title
         with pytest.raises(PlannerUnavailable):
             await project_legacy_task(tenant, "agent", old.id)
+
+
+@pytest.mark.parametrize("attached", [False, True], ids=["standalone", "attached"])
+async def test_retired_alias_delete_preserves_the_target_and_the_mapping(workspace, attached):
+    from app.tasks.schedule_storage import ScheduleRetired
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        card = await task_service.create(CreateTask(title="Keep this title")) if attached else None
+        async with async_session_maker() as db, db.begin():
+            old = AgentTask(tenant_id=tenant, name="Standalone", job_type="collect", cron_expr="@once", is_active=False)
+            db.add(old)
+            await db.flush()
+            target = await compatibility_writer.agent(
+                db, old, owner_user_id=workspace.user.id, attach_to_task_id=card.id if card else None
+            )
+            lookup = select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=old.id)
+            before = (await db.scalars(lookup)).one()
+            assert before.details["attached"] is attached and before.task_id == target.id
+
+        async with async_session_maker() as db, db.begin():
+            with pytest.raises(ScheduleRetired, match="retired_schedule_delete"):
+                await compatibility_writer.delete_agent(db, old)
+            assert not db.new and not db.dirty and not db.deleted
+            # Retain the transfer fence. A denied command must leave the card available to other writers.
+            with pytest.raises(DBAPIError) as conflict:
+                async with async_session_maker() as other, other.begin():
+                    await other.scalar(lookup.with_for_update(nowait=True))
+            assert conflict.value.orig.sqlstate == "55P03"
+            async with async_session_maker() as other, other.begin():
+                assert await other.get(Task, target.id, with_for_update={"nowait": True})
+            assert (await db.get(Task, target.id)).deleted_at is None
+
+        async with async_session_maker() as db:
+            after = (await db.scalars(lookup)).one()
+            assert after.task_id == target.id and after.resolution == "mapped"
+            assert after.resolution_reason is None and after.details == before.details
+            assert await db.get(AgentTask, old.id)
+        assert (await project_legacy_task(tenant, "agent", old.id)).id == target.id

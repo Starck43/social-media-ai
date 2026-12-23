@@ -444,7 +444,7 @@ async def source_add(
     # filled in (validating, so `?next=` cannot become an open redirect).
     next: str = Form(""),
 ):
-    back = safe_next(next) or "/sources"
+    back = next if next in ("/web/onboarding", "/onboarding") else safe_next(next) or "/sources"
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")

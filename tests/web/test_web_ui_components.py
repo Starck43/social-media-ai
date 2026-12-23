@@ -155,7 +155,11 @@ def test_chat_and_notification_presentation_contracts():
     assert '<template x-teleport="body">' in notifications and '@click.self="close()"' in notifications
     assert "trapFocus($event)" in notifications
     run_modal = Path("app/web/templates/web/_task_run_modal.html").read_text()
-    assert '<dialog class="task-run-modal" data-task-run-modal aria-labelledby="task-run-modal-title">' in run_modal
+    dialog = run_modal.split(">", 1)[0]
+    assert dialog.startswith('<dialog class="task-run-modal" data-task-run-modal ')
+    assert 'data-task-run-csrf="' in dialog
+    assert 'aria-labelledby="task-run-modal-title"' in dialog
+    assert 'id="task-run-modal-title"' in run_modal
     assert "document.body.style.overflow = 'hidden'" in Path("app/static/js/shell.js").read_text()
     for path in Path("app/templates").rglob("*.html"):
         assert "alert(" not in path.read_text(), path
@@ -164,9 +168,9 @@ def test_chat_and_notification_presentation_contracts():
 def test_chat_head_has_real_assets_and_css_contains_no_script_fragments():
     from html.parser import HTMLParser
 
-    from jinja2 import ChoiceLoader, DictLoader, Environment
+    from jinja2 import ChoiceLoader, DictLoader
 
-    env = Environment(
+    env = templates.env.overlay(
         loader=ChoiceLoader(
             [
                 DictLoader(
@@ -179,6 +183,7 @@ def test_chat_head_has_real_assets_and_css_contains_no_script_fragments():
         )
     )
     html = env.get_template("web/chat.html").render(
+        request=Request({"type": "http", "query_string": b""}),
         messages=[],
         csrf="fixture",
         is_owner=True,

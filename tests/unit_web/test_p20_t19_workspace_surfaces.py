@@ -33,7 +33,7 @@ def test_popover_macros_and_shell_runtime_support_work_pickers():
     assert "{% macro workspace_picker(" in pickers
     assert "{% macro work_picker(" in macros
     assert "shell:popover-mount" in shell_js
-    assert "popover.closest('dialog, [role=\"dialog\"]')" in shell_js
+    assert "popover.closest('dialog:modal, [role=\"dialog\"]')" in shell_js
 
     template = _jinja_env().from_string(
         '{% from "web/_macros.html" import work_picker, workspace_picker %}'

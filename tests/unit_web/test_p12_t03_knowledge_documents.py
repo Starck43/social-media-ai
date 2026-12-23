@@ -255,7 +255,7 @@ def test_knowledge_jinja_template_strict_rendering():
     template = env.get_template("web/knowledge.html")
     context = _build_base_template_context()
 
-    retrieval = _load_knowledge_retrieval()
+    context.update(entry_result=None, entry_error=None, can_create_task=False)
     context["evidence_rows"] = [evidence_row()]
     context["q"] = "полимерного"
     context["boundary"] = "cloud"

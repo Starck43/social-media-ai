@@ -14,8 +14,9 @@ from app.services.collection.intent import (
     apply_collection,
     collection_error_message,
 )
-from app.services.monitoring.selection import SelectionError
+from app.services.monitoring.selection import SelectionError, build_selection_payload
 from app.types import AgentActionType, BotTriggerType
+from app.utils.date_parsing import parse_date
 from tests.shared.legacy_task_inputs import build_dates_payload
 
 
@@ -66,7 +67,7 @@ def apply_selection(payload: dict, tracked_users: str, keywords: list[str], keyw
     # absent fields must not resurrect values the operator just cleared.
     existing = {key: value for key, value in payload.items() if key not in _SELECTION_KEYS}
     try:
-        merged = AgentTaskManager.build_selection_payload(
+        merged = build_selection_payload(
             tracked_users=_split_names(tracked_users),
             keywords=list(dict.fromkeys(keywords)),
             keywords_match=keywords_match or "any",
@@ -283,10 +284,10 @@ def _payload_from_form(
         return payload
     payload: dict = {}
     if AgentTaskManager.requires_sources(job_type) and window_type != "rolling":
-        start = AgentTaskManager.parse_date(start_date)
+        start = parse_date(start_date)
         if start is None:
             raise ValueError("Укажите дату начала сбора контента — иначе первый запуск вытянет всё с первого поста")
-        end = AgentTaskManager.parse_date(end_date)
+        end = parse_date(end_date)
         payload.update(build_dates_payload(start, end, force_refresh=False))
         payload["force_reanalyze"] = False
         payload["collect_before_analyze"] = True

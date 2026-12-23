@@ -256,7 +256,6 @@ def task_add(
     """Add a task."""
     import json as _json
 
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.cron import validate_cron
     from cli.commands.task_output import task_print as rprint
     from tests.shared.legacy_task_inputs import build_dates_payload
@@ -310,10 +309,10 @@ def task_add(
         except (ValueError, TypeError) as error:
             rprint(f"[red]Invalid task plan: {error}[/red]")
             raise typer.Exit(1) from error
-    from app.services.monitoring.selection import SelectionError
+    from app.services.monitoring.selection import SelectionError, build_selection_payload
 
     try:
-        parsed_payload = AgentTaskManager.build_selection_payload(
+        parsed_payload = build_selection_payload(
             tracked_users=_split_names(tracked_users) if tracked_users is not None else None,
             keywords=_split_phrases(keywords) if keywords is not None else None,
             existing=parsed_payload,
@@ -336,10 +335,10 @@ def task_add(
     # without a `cli_dates.start_date` would drain a fresh source from the first
     # post. `--force-refresh` marks the whole window for overwrite on each run.
     if start_date or end_date or force_refresh:
-        from app.models.managers.agent_task_manager import AgentTaskManager
+        from app.utils.date_parsing import parse_date
 
-        start = AgentTaskManager.parse_date(start_date) if start_date else None
-        end = AgentTaskManager.parse_date(end_date) if end_date else None
+        start = parse_date(start_date) if start_date else None
+        end = parse_date(end_date) if end_date else None
         parsed_payload.update(build_dates_payload(start, end, force_refresh=force_refresh))
 
     task = _run_task_platform(
@@ -474,7 +473,9 @@ def task_update(
         apply_collection,
         collection_error_message,
     )
+    from app.services.monitoring.selection import build_selection_payload
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
+    from app.utils.date_parsing import parse_date
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
     from tests.shared.legacy_task_inputs import build_dates_payload
@@ -525,7 +526,7 @@ def task_update(
                 stored_plan = updated_payload.get("task_plan")
                 if tracked_users is not None or keywords is not None:
                     try:
-                        updated_payload = AgentTaskManager.build_selection_payload(
+                        updated_payload = build_selection_payload(
                             tracked_users=_split_names(tracked_users) if tracked_users is not None else None,
                             keywords=_split_phrases(keywords) if keywords is not None else None,
                             existing=updated_payload,
@@ -549,15 +550,15 @@ def task_update(
                 # Handle date fields for collect/analyze
                 new_job_type = job_type if job_type is not None else task.job_type
                 if stored_plan is None and AgentTaskManager.requires_sources(new_job_type):
-                    start = AgentTaskManager.parse_date(start_date) if start_date else None
-                    end = AgentTaskManager.parse_date(end_date) if end_date else None
+                    start = parse_date(start_date) if start_date else None
+                    end = parse_date(end_date) if end_date else None
                     fr = force_refresh if force_refresh is not None else task.payload.get("force_refresh", False)
                     updated_payload.update(build_dates_payload(start, end, force_refresh=fr))
                     if force_reanalyze is not None:
                         updated_payload["force_reanalyze"] = force_reanalyze
                 elif stored_plan is None and (start_date or end_date or force_refresh is not None):
-                    start = AgentTaskManager.parse_date(start_date) if start_date else None
-                    end = AgentTaskManager.parse_date(end_date) if end_date else None
+                    start = parse_date(start_date) if start_date else None
+                    end = parse_date(end_date) if end_date else None
                     fr = force_refresh if force_refresh is not None else task.payload.get("force_refresh", False)
                     updated_payload.update(build_dates_payload(start, end, force_refresh=fr))
                     if force_reanalyze is not None:
@@ -724,10 +725,10 @@ async def _run_task(
 
         payload: dict = {}
         if tracked:
-            from app.services.monitoring.selection import SelectionError
+            from app.services.monitoring.selection import SelectionError, build_selection_payload
 
             try:
-                payload = AgentTaskManager.build_selection_payload(
+                payload = build_selection_payload(
                     tracked_users=_split_names(tracked), keywords=_split_phrases(keywords), existing=payload
                 )
             except SelectionError as error:
@@ -736,10 +737,10 @@ async def _run_task(
         if period:
             payload["period"] = period
         if start_date or end_date:
-            from app.models.managers.agent_task_manager import AgentTaskManager
+            from app.utils.date_parsing import parse_date
 
-            start = AgentTaskManager.parse_date(start_date) if start_date else None
-            end = AgentTaskManager.parse_date(end_date) if end_date else None
+            start = parse_date(start_date) if start_date else None
+            end = parse_date(end_date) if end_date else None
             payload.update(build_dates_payload(start, end, force_refresh=force_refresh))
         elif force_refresh:
             payload["force_refresh"] = True

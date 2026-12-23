@@ -14,9 +14,7 @@ def _with_utc_if_naive(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
-def parse_datetime(
-    date_input: Any, target_timezone: str = "UTC+3"
-) -> Optional[datetime]:
+def parse_datetime(date_input: Any, target_timezone: str = "UTC+3") -> Optional[datetime]:
     """Parse a supported input, returning an aware datetime or None.
 
     Accepts datetime/date objects, Unix timestamps, DD-MM-YYYY, DD.MM.YYYY
@@ -47,9 +45,7 @@ def parse_datetime(
                 except ValueError:
                     pass
             try:
-                return _with_utc_if_naive(
-                    datetime.fromisoformat(date_input.replace("Z", "+00:00"))
-                )
+                return _with_utc_if_naive(datetime.fromisoformat(date_input.replace("Z", "+00:00")))
             except ValueError:
                 pass
             logger.warning(f"Unsupported date string format: {date_input}")
@@ -64,6 +60,14 @@ def parse_datetime(
 
 # Keep the established import path and signature without a second implementation.
 universal_date_parser = parse_datetime
+
+
+def parse_date(value: str | None) -> date | None:
+    """Read the calendar date without shifting a supplied UTC offset."""
+    if not value:
+        return None
+    parsed = universal_date_parser(value)
+    return parsed.date() if parsed else None
 
 
 def to_unix_timestamp(date_input: Any, target_timezone: str = "UTC+3") -> Optional[int]:

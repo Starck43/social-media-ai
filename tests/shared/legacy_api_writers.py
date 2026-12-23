@@ -35,11 +35,10 @@ def _selection_payload(request, existing: dict | None) -> dict:
     `None` means "not supplied, keep what the task has"; an empty list clears.
     A malformed identity is a 400, never a stored filter that selects nothing.
     """
-    from app.models.managers.agent_task_manager import AgentTaskManager
-    from app.services.monitoring.selection import SelectionError
+    from app.services.monitoring.selection import SelectionError, build_selection_payload
 
     try:
-        return AgentTaskManager.build_selection_payload(
+        return build_selection_payload(
             tracked_users=getattr(request, "tracked_users", None),
             keywords=getattr(request, "keywords_list", None),
             keywords_match=getattr(request, "keywords_match", None),

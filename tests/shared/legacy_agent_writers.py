@@ -45,13 +45,14 @@ def _missing_task_fields(
 ) -> list[str]:
     """Names of the fields this task must carry but does not."""
     from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.utils.date_parsing import parse_date
 
     missing: list[str] = []
     if not str(job_type or "").strip():
         missing.append("job_type (что запускать)")
     if not str(cron or "").strip():
         missing.append("cron (расписание)")
-    if job_type and AgentTaskManager.requires_sources(job_type) and not AgentTaskManager.parse_date(start_date):
+    if job_type and AgentTaskManager.requires_sources(job_type) and not parse_date(start_date):
         missing.append(_REQUIRED_START_DATE[0] + " (YYYY-MM-DD — " + _REQUIRED_START_DATE[1] + ")")
     return missing
 
@@ -85,6 +86,7 @@ async def task_add(
     from app.models import AgentTask, Tenant
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
+    from app.utils.date_parsing import parse_date
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     plan_block = None
@@ -142,11 +144,11 @@ async def task_add(
     if await AgentTask.objects.get(name=name):
         return {"error": f"Task {name!r} already exists"}
 
-    from app.services.monitoring.selection import SelectionError
+    from app.services.monitoring.selection import SelectionError, build_selection_payload
 
     payload: dict[str, Any] = {}
     try:
-        payload = AgentTaskManager.build_selection_payload(
+        payload = build_selection_payload(
             tracked_users=tracked_users,
             keywords=keywords_list,
             keywords_match=keywords_match,
@@ -174,10 +176,10 @@ async def task_add(
     # collect/analyze need a content start date — without it a fresh source
     # drains the whole history from the first post (same rule as the web form).
     if AgentTaskManager.requires_sources(job_type) and plan_block is None:
-        start = AgentTaskManager.parse_date(start_date)
+        start = parse_date(start_date)
         if start is None:
             return {"error": "Для задачи этого типа укажите start_date (с какой даты собирать контент, YYYY-MM-DD)"}
-        end = AgentTaskManager.parse_date(end_date)
+        end = parse_date(end_date)
         payload.update(build_dates_payload(start, end, force_refresh=bool(force_refresh)))
         if force_reanalyze:
             payload["force_reanalyze"] = True
@@ -323,6 +325,7 @@ async def task_update(
     from app.models import AgentTask, Tenant
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
+    from app.utils.date_parsing import parse_date
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     session = new_session()
@@ -384,13 +387,13 @@ async def task_update(
             if clear_scenario and scenario_id is not None:
                 return {"error": "Нельзя одновременно передать scenario_id и clear_scenario=true"}
 
-            from app.services.monitoring.selection import SelectionError
+            from app.services.monitoring.selection import SelectionError, build_selection_payload
 
             # Build updated payload by merging into existing payload
             updated_payload = dict(task.payload) if task.payload else {}
             # The removed author-selection key never survives a task update.
             try:
-                updated_payload = AgentTaskManager.build_selection_payload(
+                updated_payload = build_selection_payload(
                     tracked_users=tracked_users,
                     keywords=keywords_list,
                     keywords_match=keywords_match,
@@ -411,21 +414,15 @@ async def task_update(
                     updated_payload[key] = list(value)
 
             for field, value in (("start_date", start_date), ("end_date", end_date)):
-                if value is not None and AgentTaskManager.parse_date(value) is None:
+                if value is not None and parse_date(value) is None:
                     return {"error": f"Некорректная {field}: {value!r} (ожидается YYYY-MM-DD)"}
             new_job_type = job_type if job_type is not None else task.job_type
             existing_dates = (task.payload or {}).get("cli_dates") or {}
             if AgentTaskManager.requires_sources(new_job_type) and parsed_plan is None and existing_plan is None:
                 start = (
-                    AgentTaskManager.parse_date(start_date)
-                    if start_date is not None
-                    else AgentTaskManager.parse_date(existing_dates.get("start_date"))
+                    parse_date(start_date) if start_date is not None else parse_date(existing_dates.get("start_date"))
                 )
-                end = (
-                    AgentTaskManager.parse_date(end_date)
-                    if end_date is not None
-                    else AgentTaskManager.parse_date(existing_dates.get("end_date"))
-                )
+                end = parse_date(end_date) if end_date is not None else parse_date(existing_dates.get("end_date"))
                 changed_type = job_type is not None and new_job_type != task.job_type
                 changed_window = start_date is not None or end_date is not None or force_refresh is not None
                 if start is None and (changed_type or changed_window):

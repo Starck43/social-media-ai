@@ -40,14 +40,14 @@ def _parse_date(value: Optional[str]):
     A `date` object is not JSON-serializable and this value is stored on the job
     payload, which is a JSON column — keep the wire format.
     """
-    from app.utils.date_parsing import universal_date_parser
+    from app.utils.date_parsing import parse_date
 
     if not value:
         return None
-    parsed = universal_date_parser(value)
+    parsed = parse_date(value)
     if parsed is None:
         raise typer.BadParameter(f"Invalid date: {value!r}. Use DD-MM-YYYY (e.g. 01-05-2025)")
-    return parsed.date().isoformat()
+    return parsed.isoformat()
 
 
 def _report(stats: dict) -> None:
@@ -131,11 +131,10 @@ def collect_cmd(
         if dry_on:
             payload["dry_run"] = True
         if tracked or keywords:
-            from app.models.managers.task_inputs import TaskInputsMixin
-            from app.services.monitoring.selection import SelectionError
+            from app.services.monitoring.selection import SelectionError, build_selection_payload
 
             try:
-                payload = TaskInputsMixin.build_selection_payload(
+                payload = build_selection_payload(
                     tracked_users=parse_usernames(tracked) if tracked else None,
                     keywords=[v.strip() for v in (keywords or "").split(",") if v.strip()] or None,
                     existing=payload,

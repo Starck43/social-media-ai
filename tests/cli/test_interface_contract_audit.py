@@ -305,11 +305,6 @@ def _task_module(path=TASKS):
 
     class TaskManager:
         requires_sources = staticmethod(lambda job_type: False)
-        parse_date = staticmethod(lambda value: value)
-
-        @staticmethod
-        def build_selection_payload(*, tracked_users, keywords, keywords_match, existing):
-            return dict(existing)
 
         async def add_sources(self, task_id, source_ids, session=None):
             await manager.add_sources(task_id, source_ids, session=session)
@@ -319,9 +314,6 @@ def _task_module(path=TASKS):
 
         async def _lock_task_for_mutation(self, session, task_id):
             return await manager._lock_task_for_mutation(session, task_id)
-
-    class SelectionError(Exception):
-        pass
 
     class CollectionIntentError(Exception):
         pass
@@ -347,7 +339,8 @@ def _task_module(path=TASKS):
                 next_run_at=lambda cron, tz: "next-fixture",
                 resolve_tz=lambda tenant: "UTC",
             ),
-            "app.services.monitoring.selection": NS(SelectionError=SelectionError),
+            "app.services.monitoring.selection": _load(ROOT / "app/services/monitoring/selection.py"),
+            "app.utils.date_parsing": _load(ROOT / "app/utils/date_parsing.py"),
             "app.services.collection.intent": NS(
                 CollectionIntentError=CollectionIntentError,
                 apply_collection=lambda payload, collection, job_type=None: payload,

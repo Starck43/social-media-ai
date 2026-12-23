@@ -4,7 +4,7 @@ import ast
 import asyncio
 import builtins
 from contextlib import asynccontextmanager, nullcontext
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -135,8 +135,6 @@ def adapter_update(surface, payload, changes):
             "_lock_task_for_mutation": AsyncMock(return_value=row),
             "set_sources": AsyncMock(),
             "requires_sources": staticmethod(lambda value: value in {"collect", "analyze"}),
-            "parse_date": staticmethod(lambda value: date.fromisoformat(value) if value else None),
-            "build_selection_payload": staticmethod(lambda **kw: dict(kw.get("existing") or {})),
         },
     )
     imports = {
@@ -148,7 +146,10 @@ def adapter_update(surface, payload, changes):
         "app.models": NS(AgentTask=model, Tenant=NS(objects=NS(get=AsyncMock(return_value=NS(timezone="UTC"))))),
         "app.models.managers.agent_task_manager": NS(AgentTaskManager=manager),
         "app.models.managers.tenant_manager": NS(tenants=NS(get=AsyncMock(return_value=NS(timezone="UTC")))),
-        "app.services.monitoring.selection": NS(SelectionError=ValueError),
+        "app.services.monitoring.selection": load_isolated_source(
+            "_plan_selection", ROOT / "app/services/monitoring/selection.py"
+        ),
+        "app.utils.date_parsing": load_isolated_source("_plan_dates", ROOT / "app/utils/date_parsing.py"),
         "app.tasks.cron": NS(
             validate_cron=lambda cron: True,
             next_run_at=lambda cron, zone: NS(cron=cron, zone=zone),

@@ -47,7 +47,7 @@ def _model_fields(model):
 def _accepts_selection(payload_schema):
     """Схема либо объявляет поля отбора, либо принимает свободный payload.
 
-    Задача хранит отбор в `payload` (см. `AgentTaskManager.build_selection_payload`).
+    Задача хранит отбор в `payload` (см. `app.services.monitoring.selection.build_selection_payload`).
     Свободная форма значения ещё не значит, что схема его принимает: `dict[str, Any]`
     пропустит что угодно, а вот `Optional[dict[str, int]]` — уже нет. Поэтому
     проверяется именно форма аннотации: голый dict/`Any`/`Mapping`.

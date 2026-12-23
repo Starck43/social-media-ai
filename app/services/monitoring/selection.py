@@ -219,6 +219,43 @@ def build_scope(payload: Mapping[str, Any] | None) -> SelectionScope:
     )
 
 
+def build_selection_payload(
+    *,
+    tracked_users: Any = None,
+    keywords: Any = None,
+    topics: Any = None,
+    keywords_match: str | None = None,
+    existing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Merge explicit selection fields, preserving omitted fields and unrelated payload keys."""
+    payload = dict(existing or {})
+    if tracked_users is not None:
+        # Validate through the same parser the runtime uses.
+        payload[TRACKED_USERS_KEY] = [user.key() for user in parse_tracked_users(tracked_users)]
+        if not payload[TRACKED_USERS_KEY]:
+            payload.pop(TRACKED_USERS_KEY)
+    for raw, key in ((keywords, KEYWORDS_KEY), (topics, TOPICS_KEY)):
+        if raw is None:
+            continue
+        values = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+        phrases = [" ".join(str(value).split()) for value in values if value and str(value).strip()]
+        if phrases:
+            payload[key] = phrases
+        else:
+            payload.pop(key, None)
+    if keywords_match is not None:
+        if keywords_match not in MATCH_MODES:
+            raise SelectionError("keywords_match_invalid")
+        if keywords_match == MATCH_ANY:
+            # "any" is the default the reader applies: not storing it keeps
+            # the payload (and its analysis fingerprint) stable.
+            payload.pop(MATCH_KEY, None)
+        else:
+            payload[MATCH_KEY] = keywords_match
+    build_scope(payload)
+    return payload
+
+
 def _normalise(text: str) -> str:
     return " ".join((text or "").lower().replace("ё", "е").split())
 

@@ -455,10 +455,10 @@ def _resolve_content_window(task_payload: dict[str, Any], payload: dict[str, Any
     )
     if not cli_dates:
         return {}
-    from app.models.managers.task_inputs import TaskInputsMixin
+    from app.utils.date_parsing import parse_date
 
-    start = TaskInputsMixin.parse_date(cli_dates.get("start_date"))
-    end = TaskInputsMixin.parse_date(cli_dates.get("end_date"))
+    start = parse_date(cli_dates.get("start_date"))
+    end = parse_date(cli_dates.get("end_date"))
     return {"start_date": start, "end_date": end}
 
 

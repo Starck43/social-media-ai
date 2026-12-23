@@ -684,25 +684,32 @@ def test_canonical_registered_views_compile_without_database_connections(monkeyp
         }
     )
     request.state.admin_user = actor()
-    compiled = []
-    fk_pairs = 0
-    with tenant_scope(bypass=True):  # match the existing PlatformScopeMiddleware
-        for view in admin._views:
-            if not getattr(view, "model", None):
-                continue
+    views = [view for view in admin._views if getattr(view, "model", None)]
+    tables = {view.model.__table__ for view in views}
+    assert len(tables) == len(views) == 18
+    # Compare each registered relationship to SQLAlchemy metadata, including
+    # composite keys and multiple links to the same table.
+    expected = [
+        (fk.referred_table.name, table.name, ", ".join(fk.column_keys))
+        for table in tables
+        for fk in table.foreign_key_constraints
+        if fk.referred_table in tables
+    ]
+    assert ("agent_tasks", "jobs", "agent_task_id") in expected
+    referenced = {fk.column for table in tables for fk in table.foreign_keys}
+    actual = []
+    with tenant_scope(bypass=True):
+        for view in views:
             names = projection_columns(view)
             assert names, view.identity
             scoped_projection(view, request, request.state.admin_user, names, true()).compile(dialect=dialect())
-            compiled.append(view.identity)
             obj = view.model()
-            for column in view.pk_columns:
-                setattr(obj, column.key, 1)
-            if hasattr(obj, "owner_user_id"):
-                obj.owner_user_id = 1
-            for target in admin._views:
-                if getattr(target, "model", None):
-                    fk_pairs += len(list(reverse_foreign_keys(obj, target.model)))
-    assert len(compiled) == 16
-    # Keep compiling every relationship exposed by the current canonical models.
-    assert fk_pairs == 29
+            for column in view.model.__table__.columns:
+                if column in referenced:
+                    setattr(obj, view.model.__mapper__.get_property_by_column(column).key, 1)
+            for target in views:
+                for key, predicate in reverse_foreign_keys(obj, target.model):
+                    predicate.compile(dialect=dialect())
+                    actual.append((view.model.__tablename__, target.model.__tablename__, key))
+    assert sorted(actual) == sorted(expected)
     assert admin.templates.env.globals["related_inlines"].__name__ == "related_inlines"

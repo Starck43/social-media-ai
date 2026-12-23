@@ -182,7 +182,7 @@ async def test_stale_schedule_cannot_rearm_or_advance(workspace, kind):
             db.add(old)
             await db.flush()
             schedule_id = old.id
-        assert not await manager.get_due(now)
+        assert not hasattr(manager, "get_due")
         assert await manager._admit_task_run(schedule_id, now=now, scheduled=True, expected_next_run_at=due) is None
         assert await manager._admit_task_run(schedule_id, now=now) is None
         async with async_session_maker() as db:

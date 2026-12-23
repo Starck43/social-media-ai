@@ -128,12 +128,9 @@ async def test_worker_can_record_an_outcome_without_user_write_grants(workspace)
         assert recorded.last_run_at is not None
 
 
-async def test_due_read_stays_open_without_obsolete_manager_operations(workspace):
-    with tenant_scope(workspace.tenants[0].id), _member(workspace.other_user, "viewer"):
-        manager = AgentTaskManager()
-        assert await manager.get_due() == []
-        for name in ("get_active", "get_sources_map", "mark_triggered"):
-            assert not hasattr(manager, name)
+def test_legacy_manager_has_no_polling_operations():
+    for name in ("get_due", "get_active", "get_sources_map", "mark_triggered"):
+        assert not hasattr(AgentTaskManager, name)
 
 
 # --- AgentScenarioManager ----------------------------------------------

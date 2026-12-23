@@ -34,8 +34,8 @@ from app.services.notifications.messenger import messenger_service
 from app.services.social import protected_brief_handoff as protected
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import JOB_TYPE, admit_due, save_settings
-from app.tasks.runner import tick_tenant
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
+from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.payer_cleanup import purge_task_payer_consents
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope

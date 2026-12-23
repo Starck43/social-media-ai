@@ -505,7 +505,7 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
     from app.models.managers.job_manager import JobManager
     from app.services.notifications.inbox import PersonalInbox
     from app.services.social.brief_schedule import next_occurrence, schedule_for_task
-    from app.tasks.runner import tick_tenant
+    from tests.shared.legacy_enqueue import tick_tenant
 
     world = brief_world
     tenant, recipient = world.tenants[0].id, world.users[0].id

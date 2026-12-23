@@ -27,11 +27,11 @@ from app.models.planner import TaskRun
 from app.services.digest import subscriptions
 from app.services.digest.native_custody import move_digest_custody
 from app.services.digest.native_subscriptions import admit_due_subscription
-from app.tasks.runner import tick_tenant
 from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
+from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.payer_cleanup import purge_task_payer_consents
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -606,6 +606,7 @@ async def test_two_window_reversal_holds_incomplete_extra_or_revoked_history(
     assert await _state(custody) == state
     assert await _native_history(custody) == history
     assert delivery.send.await_count == delivered
+
 
 async def test_first_restored_slot_holds_without_matching_evidence(custody, workspace, delivery, monkeypatch):
     from app.services.digest.restored_subscriptions import MARKER

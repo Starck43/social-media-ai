@@ -431,7 +431,10 @@ class Fixture:
             }
         )
         self.imports["app.tasks.schedule_storage"] = load_isolated_source(
-            "app.tasks.isolated_source_storage", ROOT / "app/tasks/schedule_storage.py", {"app.core.config": config}
+            "app.tasks.isolated_source_storage",
+            ROOT / "app/tasks/schedule_storage.py",
+            # This in-memory transaction models an intact pre-switch store.
+            {"app.tasks.maintenance": NS(check_guards=AsyncMock(return_value=True))},
         )
         self.task_module = load_isolated_source(
             "app.models.managers.isolated_source_tasks",
@@ -668,21 +671,6 @@ async def test_manual_wrapper_does_not_return_or_execute_conflicting_task_job():
     with pytest.raises(activity.SourceJobBusy):
         await wrapper.enqueue_task_run(task)
     assert len(f.jobs) == 1
-
-
-@pytest.mark.asyncio
-async def test_scheduler_does_not_count_busy_occurrence_as_enqueued():
-    f = Fixture()
-    task = f.task()
-    f.old_job(payload={"source_ids": [1]})
-    f.task_manager.get_due = AsyncMock(return_value=[task])
-    runner = load_isolated_source(
-        "app.tasks.isolated_busy_runner",
-        ROOT / "app/tasks/runner.py",
-        f.imports | {"app.models.managers.agent_task_manager": NS(AgentTaskManager=lambda: f.task_manager)},
-    )
-    assert await runner.tick_tenant(7, now=NOW) == {"due": 1, "enqueued": 0, "failed": 0}
-    assert task.next_run_at == NOW
 
 
 @pytest.mark.asyncio

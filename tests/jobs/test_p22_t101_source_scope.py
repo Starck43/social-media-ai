@@ -15,6 +15,7 @@ from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_plans import apply_task_plan
 from tests.jobs.test_p22_t12_system_schedules import NOW
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+from tests.shared.legacy_enqueue import get_due
 from tests.shared.maintenance_storage import without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -75,7 +76,7 @@ async def test_due_explicit_source_requires_active_inputs(
             await db.flush()
             task = await _schedule(db, tenant, "Explicit", scenario_id=scenario.id if scenario else None)
             assert await AgentTask.objects.add_sources(task, [linked.id], session=db) == 1
-        due = await AgentTask.objects.get_due(NOW)
+        due = await get_due(NOW)
         assert [row.id for row in due] == ([task] if expected else [])
 
 
@@ -86,9 +87,9 @@ async def test_due_without_any_source_respects_job_type_and_workspace(workspace,
         task = await _schedule(db, tenant, "No sources", kind)
         neighbor = await _schedule(db, other, "Foreign", "reflect")
     with workspace.scope():
-        assert [row.id for row in await AgentTask.objects.get_due(NOW)] == ([task] if expected else [])
+        assert [row.id for row in await get_due(NOW)] == ([task] if expected else [])
     with workspace.scope(1):
-        assert [row.id for row in await AgentTask.objects.get_due(NOW)] == [neighbor]
+        assert [row.id for row in await get_due(NOW)] == [neighbor]
 
 
 @pytest.mark.parametrize("kind", ["collect", "analyze"])

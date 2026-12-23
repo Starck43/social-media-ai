@@ -8,9 +8,9 @@ from app.core.tenant_context import tenant_scope
 from app.models import Job, MorningBriefOccurrence, Notification
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social.native_brief_intent import NATIVE_EVENT
-from app.tasks.runner import tick_tenant
 from tests.shared.delivery_retention import expire_first_delivery, payer_snapshot
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
+from tests.shared.legacy_enqueue import tick_tenant
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 from tests.social.test_p22_t98_brief_custody_db import DUE, NEXT

@@ -23,11 +23,11 @@ from app.services.planner.legacy_migration import LegacyMappingConflict
 from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import handle_task_run
 from app.tasks.cron import next_run_at
-from app.tasks.runner import tick_tenant
 from scripts.rehearse_collect_handoff import reverse
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
+from tests.shared.legacy_enqueue import tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

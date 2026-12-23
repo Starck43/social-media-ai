@@ -438,7 +438,10 @@ class Fixture:
             "app.tasks.cron": SimpleNamespace(next_run_at=cron),
         }
         imports["app.tasks.schedule_storage"] = load(
-            "app.tasks._closure_storage", "app/tasks/schedule_storage.py", {"app.core.config": config}
+            "app.tasks._closure_storage",
+            "app/tasks/schedule_storage.py",
+            # This in-memory transaction models an intact pre-switch store.
+            {"app.tasks.maintenance": SimpleNamespace(check_guards=AsyncMock(return_value=True))},
         )
         self.module = load("app.models.managers._closure_tasks", "app/models/managers/agent_task_manager.py", imports)
         self.manager = self.module.AgentTaskManager()
@@ -615,31 +618,6 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(task, return_exceptions=True)
         self.assertEqual(vars(f.row), before)
         self.assertEqual(f.jobs, [])
-
-    async def test_actual_runner_counts_only_committed_admissions(self):
-        f = self.fixture
-
-        async def get_due(now):
-            return [copy.deepcopy(f.row)] if f.row.next_run_at is not None and f.row.next_run_at <= now else []
-
-        f.manager.get_due = get_due
-        module = load(
-            "app.tasks._closure_runner",
-            "app/tasks/runner.py",
-            {
-                "app.core.config": SimpleNamespace(settings=SimpleNamespace(SCHEDULER_TIMEZONE="UTC")),
-                "app.core.tenant_context": SimpleNamespace(
-                    tenant_scope=lambda *a, **k: __import__("contextlib").nullcontext()
-                ),
-                "app.models.managers.agent_task_manager": SimpleNamespace(AgentTaskManager=lambda: f.manager),
-                "app.tasks.cron": SimpleNamespace(resolve_tz=lambda *a: "UTC"),
-            },
-        )
-        self.assertEqual(
-            await module.tick_tenant(31, now=NOW, tz="Europe/Kirov"), {"due": 1, "enqueued": 1, "failed": 0}
-        )
-        self.assertEqual(await module.tick_tenant(31, now=NOW), {"due": 0, "enqueued": 0, "failed": 0})
-        self.assertEqual(len(f.jobs), 1)
 
     async def test_actual_manual_wrapper_uses_locked_fresh_task_not_stale_snapshot(self):
         f = self.fixture

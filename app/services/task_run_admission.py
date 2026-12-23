@@ -5,6 +5,7 @@ import logging
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from functools import wraps
 from hashlib import sha256
 from itertools import islice
 
@@ -20,6 +21,7 @@ from app.models.planner import Task, TaskRun, TaskTrigger
 from app.models.planner.execution_plan import TaskPlanRevision
 from app.services.execution_plan_contracts import parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
+from app.services.social.vk_connections import fence_run_vk_renewal, with_run_vk_renewal
 from app.services.task_execution_plans import execution_plan_service
 from app.types import ActionType
 
@@ -199,6 +201,11 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
             TaskRun.status.in_(ACTIVE_RUN_STATUSES),
         )
     )
+    fence_run_vk_renewal(
+        (task.tenant_id, task.id, admitted.reference.revision, principal_id, fingerprint, tuple(admitted.resources)),
+        will_execute=active_run_id is None and not getattr(plan, "dry_run", False)
+        and any(step.operation == "social.collect" for step in plan.steps),
+    )
     run = TaskRun(
         tenant_id=task.tenant_id,
         task_id=task.id,
@@ -315,6 +322,18 @@ async def _supersede_waiting(session, task, run_id):
     await project_job_status(session, task.tenant_id, run.id, job.id, "cancelled", code="task_cancelled")
     run.result = {**(run.result or {}), "reason": "superseded"}
     await session.flush()
+
+
+def _owned_manual_renewal(method):
+    @wraps(method)
+    async def wrapped(*args, **kwargs):
+        # A caller-owned transaction may have locks or uncommitted changes.
+        # Never commit/release it on behalf of the caller or renew inside it.
+        if kwargs.get("session") is not None:
+            return await method(*args, **kwargs)
+        return await with_run_vk_renewal(lambda: method(*args, **kwargs))
+
+    return wrapped
 
 
 class TaskRunService:
@@ -434,6 +453,7 @@ class TaskRunService:
             run=_receipt(existing, replayed=True),
         )
 
+    @_owned_manual_renewal
     @with_db_session
     async def admit_manual(
         self, task_id: int, *, expected_revision: int, request_key: str, replace_run_id: int | None = None, session=None

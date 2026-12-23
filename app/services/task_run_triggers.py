@@ -212,11 +212,15 @@ class TaskTriggerService:
             due = [_DueTrigger(*row) for row in rows]
 
         stats = {"due": len(due), "enqueued": 0, "failed": 0}
+        from app.services.social.vk_connections import with_run_vk_renewal
+
+        async def consume(observed):
+            async with async_session_maker() as session, session.begin():
+                return await self._consume(session, tenant_id, observed, now)
+
         for observed in due:
             try:
-                async with async_session_maker() as session:
-                    async with session.begin():
-                        outcome = await self._consume(session, tenant_id, observed, now)
+                outcome = await with_run_vk_renewal(lambda: consume(observed))
                 if outcome in {"enqueued", "failed"}:
                     stats[outcome] += 1
             except Exception as exc:

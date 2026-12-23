@@ -812,8 +812,15 @@ async def _validate_plan_resources(session, identity, plan):
         pin = selection.credential_pin
         if capability is not None and capability.provider == "vk" and isinstance(pin, VKCredentialPin):
             required = binding_methods.get(binding.name, frozenset())
-            if required and not vk_mode_covers(pin.selection.mode, required):
-                raise ExecutionPlanError("population_auth_required")
+            if required:
+                if not vk_mode_covers(pin.selection.mode, required):
+                    raise ExecutionPlanError("population_auth_required")
+                # Mode alone is not a method or scope grant. Check every method
+                # needed by the bound step before allowing a refresh attempt.
+                if not (await check_canonical_read_access(
+                    pin.selection, tenant_id=identity[0], actor_id=identity[1], required_methods=required
+                )).allowed:
+                    raise ExecutionPlanError("resource_unavailable")
         resolved.append(resource)
     return tuple(resolved)
 

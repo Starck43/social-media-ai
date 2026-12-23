@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -48,6 +49,75 @@ def without_vk_renewal():
         yield
     finally:
         _read_only.reset(token)
+
+
+@dataclass
+class _RunRenewalProbe:
+    # Metadata only. Never carry an ORM row, decrypted credential or transaction.
+    pins: set[tuple[int, int, int]] = field(default_factory=set)
+    expected: tuple | None = None
+
+
+def run_vk_recheck_needed() -> bool:
+    probe = _run_probe.get()
+    return probe is not None and bool(probe.pins or probe.expected is not None)
+
+
+class _RestartAfterVKRefresh(Exception):
+    def __init__(self, pins, binding):
+        super().__init__("canonical_vk_refresh_required")
+        self.pins = tuple(sorted(pins))
+        self.binding = binding
+
+
+_run_probe: ContextVar[_RunRenewalProbe | None] = ContextVar("canonical_run_vk_probe", default=None)
+
+
+def fence_run_vk_renewal(binding: tuple, *, will_execute: bool = True) -> None:
+    """Final barrier before creating work or using provider resources."""
+    probe = _run_probe.get()
+    if probe is None:
+        return
+    if probe.expected is not None and probe.expected != binding:
+        raise VKConnectionDenied("vk_access_connection_changed")
+    if probe.pins:
+        # The first pass may look through expiry *only* to finish ALL other
+        # authorization checks. It cannot write a receipt or dispatch anything.
+        raise _RestartAfterVKRefresh(probe.pins if will_execute else (), binding)
+
+
+async def with_run_vk_renewal(transaction):
+    """Retry one owning transaction after an authorized, exact-pin refresh.
+
+    The sentinel unwinds the entire transaction, including User FOR SHARE and
+    the trigger cursor. A new transaction must re-read normal authorization;
+    it cannot ignore expiry. No retries of ambiguous provider outcomes.
+    """
+    probe = _RunRenewalProbe()
+    token = _run_probe.set(probe)
+    try:
+        try:
+            return await transaction()
+        except _RestartAfterVKRefresh as pending:
+            pins, binding = pending.pins, pending.binding
+    finally:
+        _run_probe.reset(token)
+    from app.services.social.vk_oauth import renew_pinned_access
+
+    for _tenant, owner, credential in pins:
+        try:
+            if not await renew_pinned_access(owner, credential):
+                break
+        except Exception:
+            # Re-run the normal policy for the user-facing, bounded denial.
+            # A durable ambiguous claim may not be reclaimed or replayed.
+            break
+    token = _run_probe.set(_RunRenewalProbe(expected=binding))
+    try:
+        with without_vk_renewal():
+            return await transaction()
+    finally:
+        _run_probe.reset(token)
 
 
 class VKConnectionDenied(PermissionError):
@@ -351,19 +421,26 @@ async def check_canonical_read_access(
         required_methods=required_methods,
         allow_expired=allow_expired,
     )
-    if not allow_expired and not decision.allowed and decision.reason == "connection_expired":
-        retried = await _renew_expired_selection(
-            selection, tenant_id=tenant_id, actor_id=actor_id, include_credential=False, canonical_read=True
+    probe = _run_probe.get()
+    if (
+        not allow_expired
+        and not _read_only.get()
+        and probe is not None
+        and probe.expected is None
+        and selection.mode == "user"
+        and decision.reason == "connection_expired"
+    ):
+        otherwise = decide_vk_access(
+            selection,
+            _canonical_read_snapshot(snapshot),
+            tenant_id=tenant_id,
+            active_member_ids=members,
+            required_methods=required_methods,
+            allow_expired=True,
         )
-        if retried is not None:
-            snapshot, _, members = retried
-            decision = decide_vk_access(
-                selection,
-                _canonical_read_snapshot(snapshot),
-                tenant_id=tenant_id,
-                active_member_ids=members,
-                required_methods=required_methods,
-            )
+        if otherwise.allowed:
+            probe.pins.add((tenant_id, actor_id, selection.credential_id))
+            return otherwise
     return decision
 
 
@@ -393,7 +470,7 @@ async def resolve_selected_token(
         required_methods=required_methods,
         required_scopes=required_scopes,
     )
-    if not decision.allowed and decision.reason == "connection_expired":
+    if not canonical_read and not decision.allowed and decision.reason == "connection_expired":
         retried = await _renew_expired_selection(
             parsed,
             tenant_id=tenant_id,

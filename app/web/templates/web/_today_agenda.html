@@ -50,7 +50,15 @@
                     {% endif %}
                 </div>
                 <div class="today-row-meta-line">
-                    {% if not item.get('is_done') %}
+                    {% if item.get('is_done') or item.get('task_status') == 'done' %}
+                        {{ status_chip('Закрыта сегодня', tone='success', icon_name='circle-check', extra_class='today-meta-chip', data_attrs={'data-today-task-status': 'done'}) }}
+                    {% else %}
+                        {% if item.get('task_status') == 'in_progress' %}
+                        {{ status_chip('В работе', tone='accent', icon_name='play', extra_class='today-meta-chip', data_attrs={'data-today-task-status': 'in_progress'}) }}
+                        {% endif %}
+                        {% if item.get('is_paused') %}
+                        {{ status_chip('Приостановлена', tone='warning', icon_name='clock', extra_class='today-meta-chip', data_attrs={'data-today-task-status': 'paused'}) }}
+                        {% endif %}
                         {% if item.get('canonical') and item.get('priority_rank', 4) <= 1 %}
                         {{ status_chip(item.priority_label ~ ' приоритет', tone='warning', extra_class='today-meta-chip') }}
                         {% endif %}
@@ -58,12 +66,15 @@
                         {{ status_chip('По расписанию', tone='muted', icon_name='refresh', extra_class='today-meta-chip') }}
                         {% endif %}
                     {% endif %}
+                    {% if item.get('is_team') %}
+                    {{ status_chip('Командная', tone='muted', icon_name='users', extra_class='today-meta-chip', data_attrs={'data-today-task-team': true}) }}
+                    {% endif %}
                     {% if item.get('actor_state') %}
                     <span data-today-actor-state="{{ item.get('actor_state') }}" class="ui-status-chip ui-status-chip--muted today-meta-chip">{{ {'seen':'Просмотрено','snoozed':'Отложено','dismissed':'Скрыто'}.get(item.get('actor_state'), '') }}</span>
                     {% endif %}
                     <p class="today-row-meta">
                     {%- if item.get('is_done') -%}
-                        Закрыта сегодня{% if item.time_label %} · {{ item.time_label }}{% endif %}
+                        {%- if item.time_label %}{{ item.time_label }}{% endif -%}
                     {%- elif item.get('canonical') -%}
                         {%- if item.deadline_label -%}<span{% if bucket == 'overdue' %} class="today-late"{% endif %}>Срок: {{ item.deadline_label }}</span>{%- elif bucket == 'overdue' -%}<span class="today-late">Просрочено</span>{%- endif -%}
                         {%- if item.get('recurring') -%}

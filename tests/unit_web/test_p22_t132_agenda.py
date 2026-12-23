@@ -166,9 +166,8 @@ def test_markup_groups_rechecked_cross_workspace_and_no_implicit_actions():
     dom = BeautifulSoup(rendered(), "html.parser")
     assert dom.select_one('[data-today-section="recent_results"]').find_parent(attrs={"data-today-section": "brief"})
     assert len(dom.select("[data-home-results]")) == 1 and "Собрано за последние 24 часа" not in dom.get_text()
-    assert dom.select_one('.today-cols-rail [data-today-section="awaiting_reply"]') and dom.select_one(
-        '.today-cols-rail [data-today-section="decisions"]'
-    )
+    assert dom.select_one('.today-cols-rail [data-today-section="awaiting_reply"]')
+    assert dom.select_one('.today-decisions-slot [data-today-section="decisions"]')
     assert dom.select_one('[data-agenda-group="overdue"] [data-today-item="plan:task:7:3"]')
     assert dom.select_one('[data-agenda-group="today"] [data-today-delegate]')["href"] == "/web/tasks/5?tab=agent"
     assert not dom.select('[data-fresh-run="55"] a[href*="tasks/22"]')

@@ -93,6 +93,7 @@ Keep visual weight restrained — **at most one solid primary button per screen*
 | `.ui-button.ui-button-soft` | Repeated positive actions in lists or secondary header CTAs (e.g. «Создать задачу» in list rows) | Calm accent-tinted fill (`--ui-accent-soft` blended with `--color-surface`), subtle accent border, `--ui-accent` text. Never competes with the primary button. |
 | `.ui-button` | Standard neutral actions (e.g. «Дублировать», «Действия») | Surface background, `--color-border-strong` outline, `--color-text` label. |
 | `.ui-button.ui-button-quiet` | Low-emphasis navigation, cancel, expand, or sidebar toggle icons | Transparent border/background until hover. |
+| `.ui-sidebar-close` | Closing right-hand docked sidebars and slide-over panels | Medium `20px` `icon('close')` without border/ring, muted secondary color, subtle surface hover (`40px` hit target). |
 | `.ui-button.ui-button-danger-quiet` | Destructive actions («Удалить») | Muted rose label/icon on transparent surface; tinted rose hover. Always paired with `ui-confirm` (`data-confirm`, `data-confirm-title`, `data-confirm-label`). |
 
 ## 2. Compact Status Pills & Filter Pills

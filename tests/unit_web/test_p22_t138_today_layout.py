@@ -21,6 +21,8 @@ def _render_state(
     include_overdue=True,
     include_decisions=True,
     include_completed=False,
+    include_in_progress=False,
+    include_paused=False,
     include_vk_warning=False,
     unavailable_sections=(),
     extra_attention=(),
@@ -39,17 +41,28 @@ def _render_state(
             "time_label": "10:00",
             "summary": "",
             "is_done": False,
-            "can_complete": not item["recurring"],
+            "can_complete": not item["recurring"] and not item["is_paused"],
             "can_delegate": task_id == 7,
         }
 
-    rows = [row(7, "Согласовать тираж", due_date=date(2026, 12, 20), priority="high")]
+    rows = [
+        row(
+            7,
+            "Согласовать тираж",
+            due_date=date(2026, 12, 20),
+            priority="high",
+            status="in_progress" if include_in_progress else "todo",
+            visibility="shared" if include_in_progress else "private",
+        )
+    ]
     if include_overdue:
         rows.append(row(3, "Просроченный счёт", due_date=date(2026, 12, 19), priority="high"))
     if include_completed:
         done = row(4, "Отправить макет", due_date=date(2026, 12, 20))
-        done.update(is_done=True, can_complete=False, time_label="09:15")
+        done.update(is_done=True, task_status="done", can_complete=False, time_label="09:15")
         rows.append(done)
+    if include_paused:
+        rows.append(row(5, "Подождать правки от клиента", due_date=date(2026, 12, 22), paused_at=NOW))
     ag = pack_agenda(rows, {})
 
     plan_status = "unavailable" if "today_plan" in unavailable_sections else "ok"
@@ -184,7 +197,14 @@ def test_single_primary_cta_and_theme_safe_markup():
     assert "<style>" not in template_src
     assert "Мой план на день" not in template_src
 
-    html = _render_state(include_overdue=True, include_decisions=True, include_completed=True, include_vk_warning=True)
+    html = _render_state(
+        include_overdue=True,
+        include_decisions=True,
+        include_completed=True,
+        include_in_progress=True,
+        include_paused=True,
+        include_vk_warning=True,
+    )
     dom = BeautifulSoup(html, "html.parser")
 
     # Brief VK warning launches the source-connect dialog directly (like /sources sidebar).
@@ -198,13 +218,19 @@ def test_single_primary_cta_and_theme_safe_markup():
     assert len(visible_primaries) == 1
     assert "Перейти в чат" in visible_primaries[0].get_text()
 
-    # Decision cards omit noisy origin_label kicker and use soft buttons.
-    decision_card = dom.select_one('[data-today-section="decisions"] .today-decision-card')
-    assert decision_card is not None
-    assert "social.legacy" not in decision_card.get_text()
+    # Decision rows live in the main container (scenario-row style), omit origin_label, and use soft buttons.
+    decision_sec = dom.select_one(".today-decisions-slot #today-decisions")
+    assert decision_sec is not None
+    assert decision_sec.find_parent("aside") is None
+    decision_row = decision_sec.select_one(".today-decision-row")
+    assert decision_row is not None
+    assert "social.legacy" not in decision_row.get_text()
     decision_btns = dom.select('[data-today-section="decisions"] [data-today-decision-review]')
     assert len(decision_btns) == 2
     assert all("ui-button-soft" in (btn.get("class") or []) for btn in decision_btns)
+
+    # Attention ("Подключения и доставка") lives inside the right sidebar.
+    assert dom.select_one("[data-today-sidebar] #today-attention") is not None
 
     # Open canonical tasks use circular choice checkboxes and link to the Manage tab.
     cb = dom.select_one('input[type="checkbox"][data-today-complete="7"]')
@@ -213,6 +239,44 @@ def test_single_primary_cta_and_theme_safe_markup():
     assert title_link is not None and title_link["href"] == "/web/tasks/7?tab=manage"
     done_cb = dom.select_one('[data-agenda-group="completed"] input[type="checkbox"][checked][disabled]')
     assert done_cb is not None and done_cb.find_next_sibling(class_="sc-choice-circle") is not None
+
+    # Scope tabs removed; team tasks display a compact "Командная" badge instead.
+    assert dom.select_one("[data-today-scope-switch]") is None
+    assert "Командная" in dom.select_one('[data-today-item="plan:task:7:7"] [data-today-task-team]').get_text()
+
+    # Status chips render for in_progress, paused, and completed today tasks.
+    assert "В работе" in dom.select_one('[data-today-task-status="in_progress"]').get_text()
+    assert "Приостановлена" in dom.select_one('[data-today-task-status="paused"]').get_text()
+    assert "Закрыта сегодня" in dom.select_one('[data-today-task-status="done"]').get_text()
+    completed_details = dom.select_one("details.today-completed")
+    assert completed_details is not None and completed_details.has_attr("open")
+
+    # Deferred ("Отложенные") sits at the end inside "Мой план", after completed today.
+    plan = dom.select_one('[data-today-section="today_plan"]')
+    assert [g["data-agenda-group"] for g in plan.select("[data-agenda-group]")] == [
+        "overdue",
+        "today",
+        "completed",
+        "snoozed",
+    ]
+
+    # Unified borderless X close button on right sidebars across templates.
+    sidebar_close = dom.select_one("[data-today-sidebar-close]")
+    assert sidebar_close is not None and "ui-sidebar-close" in (sidebar_close.get("class") or [])
+    for tpl in (
+        "app/web/templates/web/dashboard.html",
+        "app/web/templates/web/_task_methodology_sidebar.html",
+        "app/web/templates/web/_task_tab_context.html",
+        "app/web/templates/web/task_hub_detail.html",
+        "app/web/templates/web/scenario_wizard.html",
+        "app/web/templates/web/_empty_services_sidebar.html",
+    ):
+        src = (ROOT / tpl).read_text(encoding="utf-8")
+        assert "ui-sidebar-close" in src, f"Missing ui-sidebar-close in {tpl}"
+        assert "sidebar-collapse" not in src, f"Leftover sidebar-collapse in {tpl}"
+    sidebar_js = (ROOT / "app/static/js/task-methodology-sidebar.js").read_text(encoding="utf-8")
+    assert ".ui-sidebar-close" in sidebar_js
+    assert ".task-methodology-close" not in sidebar_js
 
     # No hardcoded amber Tailwind colors; unavailable plan renders calm plain note (no warning box).
     degraded_html = _render_state(
@@ -229,21 +293,28 @@ def test_single_primary_cta_and_theme_safe_markup():
 
 
 def test_unified_plan_and_conditional_right_sidebar():
-    busy = BeautifulSoup(_render_state(include_overdue=True, include_decisions=True), "html.parser")
+    busy = BeautifulSoup(
+        _render_state(include_overdue=True, include_decisions=True, include_vk_warning=True), "html.parser"
+    )
     plan = busy.select_one('[data-today-section="today_plan"]')
     assert [g["data-agenda-group"] for g in plan.select("[data-agenda-group]")] == ["overdue", "today"]
     assert not plan.select('[data-agenda-group="current"], [data-agenda-group="snoozed"]')
     sidebar = busy.select_one("[data-today-sidebar]")
     assert sidebar is not None and not sidebar.has_attr("hidden")
     assert sidebar["data-has-content"] == "1"
+    assert sidebar.select_one("#today-attention") is not None
+    assert sidebar.select_one("#today-decisions") is None
 
-    # When neither Replies nor Decisions has anything to display, right sidebar stays hidden.
-    calm = BeautifulSoup(_render_state(include_overdue=False, include_decisions=False), "html.parser")
+    # When neither Replies nor Connections has anything to display, right sidebar stays hidden even if Decisions exist.
+    calm = BeautifulSoup(
+        _render_state(include_overdue=False, include_decisions=True, include_vk_warning=False), "html.parser"
+    )
     calm_plan = calm.select_one('[data-today-section="today_plan"]')
     assert [g["data-agenda-group"] for g in calm_plan.select("[data-agenda-group]")] == ["today"]
     calm_sidebar = calm.select_one("[data-today-sidebar]")
     assert calm_sidebar is not None and calm_sidebar.has_attr("hidden")
     assert calm_sidebar["data-has-content"] == "0"
+    assert calm.select_one(".today-decisions-slot #today-decisions") is not None
 
 
 @pytest.mark.parametrize("width,theme", [(1440, "light"), (1440, "dark"), (390, "light"), (390, "dark")])
@@ -251,7 +322,14 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
     from playwright.sync_api import expect, sync_playwright
 
     doc = (
-        _render_state(include_overdue=True, include_decisions=True, include_completed=True, include_vk_warning=True)
+        _render_state(
+            include_overdue=True,
+            include_decisions=True,
+            include_completed=True,
+            include_in_progress=True,
+            include_paused=True,
+            include_vk_warning=True,
+        )
         .replace(
             "<html>",
             f'<html lang="ru" data-theme="{theme}" class="{theme}"><head>'
@@ -285,16 +363,46 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
 
         overdue_box = page.locator('[data-agenda-group="overdue"]').bounding_box()
         today_box = page.locator('[data-agenda-group="today"]').bounding_box()
-        assert overdue_box and today_box and overdue_box["y"] < today_box["y"]
+        completed_box = page.locator('[data-agenda-group="completed"]').bounding_box()
+        snoozed_box = page.locator('[data-agenda-group="snoozed"]').bounding_box()
+        assert overdue_box and today_box and completed_box and snoozed_box
+        assert overdue_box["y"] < today_box["y"] < completed_box["y"] < snoozed_box["y"]
+        assert snoozed_box["y"] - (completed_box["y"] + completed_box["height"]) >= 20
 
-        # Desktop places sidebar on the right; narrow screens place it below My Plan.
+        # Nested plan blocks have no borders.
+        for sel in (
+            '[data-agenda-group="overdue"]',
+            '[data-agenda-group="today"]',
+            ".today-completed",
+            ".today-snoozed-wrap",
+        ):
+            bw = page.locator(sel).evaluate(
+                "el => { const s = getComputedStyle(el); return [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth]; }"
+            )
+            assert bw == ["0px", "0px", "0px", "0px"], f"Unexpected border on {sel}: {bw}"
+
+        # Desktop places sidebar (with Attention) on the right and Decisions in main column below My Plan.
         plan_box = page.locator('[data-today-section="today_plan"]').bounding_box()
+        decisions_box = page.locator("#today-decisions").bounding_box()
         sidebar_box = page.locator("[data-today-sidebar]").bounding_box()
-        assert plan_box and sidebar_box
+        assert plan_box and decisions_box and sidebar_box
+        assert decisions_box["y"] >= plan_box["y"] + plan_box["height"] - 1
         if width >= 1024:
             assert sidebar_box["x"] >= plan_box["x"] + plan_box["width"] - 1
+            assert sidebar_box["x"] >= decisions_box["x"] + decisions_box["width"] - 1
+            # Sidebar close button renders borderless medium X.
+            close_style = page.locator("[data-today-sidebar-close]").evaluate(
+                "el => { const s = getComputedStyle(el); const svg = el.querySelector('svg'); const r = svg.getBoundingClientRect(); return {bt: s.borderTopWidth, br: s.borderRightWidth, bb: s.borderBottomWidth, bl: s.borderLeftWidth, bg: s.backgroundColor, w: r.width}; }"
+            )
+            assert [close_style["bt"], close_style["br"], close_style["bb"], close_style["bl"]] == [
+                "0px",
+                "0px",
+                "0px",
+                "0px",
+            ]
+            assert 18 <= close_style["w"] <= 22
         else:
-            assert sidebar_box["y"] >= plan_box["y"] + plan_box["height"] - 1
+            assert sidebar_box["y"] >= decisions_box["y"] + decisions_box["height"] - 1
 
         # Clicking checkbox opens confirmation dialog without prematurely checking the box.
         cb = page.locator('input[type="checkbox"][data-today-complete="3"]')

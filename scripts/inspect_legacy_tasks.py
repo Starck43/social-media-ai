@@ -42,6 +42,13 @@ SCHEDULE_FOREIGN_KEYS = {
     "digest_runs": ("agent_task_id", "fk_digest_runs_agent_task", "n"),
     "digest_subscriptions": ("schedule_id", "digest_subscriptions_schedule_id_fkey", "a"),
 }
+# DROP RESTRICT will not complain about losing these references. The fourth
+# outbound key (association to schedule) is already in SCHEDULE_FOREIGN_KEYS.
+_EXTERNAL_TARGETS = {
+    ("agent_task_sources", "source_id", "agent_task_sources_source_id_fkey", "c", "sources"),
+    ("agent_tasks", "agent_scenario_id", "fk_agent_tasks_agent_scenario", "n", "agent_scenarios"),
+    ("agent_tasks", "tenant_id", "schedules_tenant_id_fkey", "c", "tenants"),
+}
 _SCHEDULE_TRIGGERS = {
     ("agent_tasks", "guard_task_scenario_binding", "guard_task_binding", 23, ""),
     ("agent_task_sources", "guard_task_source_binding", "guard_task_binding", 23, ""),
@@ -77,15 +84,19 @@ async def storage_dependencies(db):
         return (await db.execute(text(targets + sql), {"schema": settings.DB_SCHEMA})).all()
 
     foreign_keys = await rows("""
-        SELECT c.relname, a.attname, k.conname, k.confdeltype::text,
-               c.relnamespace = t.relnamespace AND t.relname = 'agent_tasks'
+        SELECT k.confrelid IN (SELECT oid FROM targets) AS inbound,
+               c.relname, a.attname, k.conname, k.confdeltype::text, p.relname,
+               c.relnamespace = p.relnamespace
                AND b.attname = 'id' AND cardinality(k.conkey) = 1 AND cardinality(k.confkey) = 1
                AND k.convalidated AND NOT k.condeferrable AND k.confupdtype = 'a'
                AND k.confmatchtype = 's'
-        FROM targets t JOIN pg_catalog.pg_constraint k ON k.confrelid = t.oid AND k.contype = 'f'
+        FROM pg_catalog.pg_constraint k
         JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+        JOIN pg_catalog.pg_class p ON p.oid = k.confrelid
         LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.conkey[1]
-        LEFT JOIN pg_catalog.pg_attribute b ON b.attrelid = t.oid AND b.attnum = k.confkey[1]
+        LEFT JOIN pg_catalog.pg_attribute b ON b.attrelid = p.oid AND b.attnum = k.confkey[1]
+        WHERE k.contype = 'f' AND (k.confrelid IN (SELECT oid FROM targets)
+                                  OR k.conrelid IN (SELECT oid FROM targets))
     """)
     triggers = await rows("""
         SELECT t.relname, g.tgname, p.proname, g.tgtype,
@@ -116,20 +127,20 @@ async def storage_dependencies(db):
               WHERE d.classid = 'pg_trigger'::regclass AND g.oid = d.objid
                 AND g.tgrelid = t.oid AND NOT g.tgisinternal)
     """)
-    expected = {(table, *spec) for table, spec in SCHEDULE_FOREIGN_KEYS.items()}
+    expected = {(table, *spec, "agent_tasks") for table, spec in SCHEDULE_FOREIGN_KEYS.items()}
 
     def matches(actual, reviewed):
         return len(actual) == len(reviewed) and {tuple(row[:-1]) for row in actual if row[-1]} == reviewed
 
     return {
         "stores": stores,
-        "foreign_keys": len(foreign_keys),
+        "foreign_keys": sum(row.inbound for row in foreign_keys),
         "triggers": len(triggers),
         "routine_leads": len(routines),
         "other_normal_dependencies": other,
         "catalog_matches": stores == 2
         and not other
-        and matches(foreign_keys, expected)
+        and matches([row[1:] for row in foreign_keys], expected | _EXTERNAL_TARGETS)
         and matches(triggers, _SCHEDULE_TRIGGERS)
         and matches(routines, {(name,) for name in _ROUTINE_LEADS}),
     }

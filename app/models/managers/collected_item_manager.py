@@ -768,7 +768,7 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
             fingerprints = list({fingerprint for fingerprint, _ in context_hashes})
             all_hashes = set().union(*context_hashes.values())
             completed = await AnalyzedContentReceipt.objects.covered_by_contexts(
-                source_id, fingerprints, list(all_hashes), tenant_id=tenant_id
+                source_id, fingerprints, list(all_hashes), tenant_id=tenant_id, session=session
             )
             scenario_ids = {scenario_id for _, scenario_id in context_hashes if scenario_id is not None}
             completed_by_scenario: dict[int, set[str]] = {}
@@ -777,6 +777,7 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
                     await AnalyzedContentReceipt.objects.filter(
                         AnalyzedContentReceipt.scenario_id.in_(scenario_ids),
                         AnalyzedContentReceipt.content_hash.in_(all_hashes),
+                        session=session,
                         source_id=source_id,
                         tenant_id=tenant_id,
                     )

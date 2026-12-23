@@ -1,5 +1,6 @@
 """Staged analysis inputs shared across canonical and historical schedules."""
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -375,15 +376,18 @@ async def test_staged_retirement_survives_physical_contraction_and_rollback(work
 
     tenant, source = workspace.tenants[0].id, vk_sources[0]
     with workspace.scope():
-        await _publish(tenant, source, scheduled=True, window=FIXED, queries=["orchid"])
+        _, _, scenario = await _publish(tenant, source, scheduled=True, window=FIXED, queries=["orchid"])
         needed = await _stage(tenant, source, "White orchid")
+        covered = await _stage(tenant, source, "Red orchid")
         spent = await _stage(tenant, source, "Rose")
         async with async_session_maker() as db:
 
             async def retire():
-                return await CollectedItem.objects.delete_hashes(
-                    db, source, [needed, spent], tenant_id=tenant, analysis_fingerprint=CURRENT
-                )
+                # A second session would wait on the sources lock held by this savepoint.
+                async with asyncio.timeout(5):
+                    return await CollectedItem.objects.delete_hashes(
+                        db, source, [needed, spent, covered], tenant_id=tenant, analysis_fingerprint=CURRENT
+                    )
 
             async def remaining():
                 return set(await db.scalars(select(CollectedItem.content_hash).filter_by(source_id=source)))
@@ -394,18 +398,29 @@ async def test_staged_retirement_survives_physical_contraction_and_rollback(work
             )
             async with verified_source_contraction(db):
                 await contract_schedules(db)
+                # Only the caller can see this scenario receipt before rollback.
+                db.add(
+                    AnalyzedContentReceipt(
+                        tenant_id=tenant,
+                        source_id=source,
+                        content_hash=covered,
+                        analysis_fingerprint="b" * 64,
+                        scenario_id=scenario.id,
+                        analytics_id=None,
+                    )
+                )
                 queued = Job(tenant_id=tenant, job_type="analyze", run_at=datetime.now(timezone.utc))
                 db.add(queued)
                 await db.flush()
                 assert await retire() == 0
-                assert await remaining() == {needed, spent}
+                assert await remaining() == {needed, spent, covered}
                 await db.delete(queued)
                 await db.flush()
-                assert await retire() == 1
+                assert await retire() == 2
                 assert await remaining() == {needed}
             with pytest.raises(SourceDeleteScopeError):
                 await retire()
             await point.rollback()
-            assert await remaining() == {needed, spent}
-        assert await _retire(tenant, source, needed, spent) == 1
-        assert await _left(source) == {needed}
+            assert await remaining() == {needed, spent, covered}
+        assert await _retire(tenant, source, needed, spent, covered) == 1
+        assert await _left(source) == {needed, covered}

@@ -275,3 +275,57 @@ async def test_live_task_proposal_checks_workspace_and_replays_once(drill, works
         assert created and action.dry_run and action.agent_task_id == schedule
         replay, created = await BotAction.objects.propose(**proposal)
         assert not created and replay.id == action.id and replay.origin_snapshot["agent_task_id"] == schedule
+
+
+@pytest.mark.parametrize("consumer", ["collect", "analyze", "stage", "preview"])
+async def test_retired_reference_stops_before_source_resolution(drill, workspace, monkeypatch, consumer):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.jobs import handlers
+    from app.services.social.guards import guards_checker
+    from app.services.task_pipeline import _authorized_task
+
+    resolve = AsyncMock(side_effect=AssertionError("Stale job reached source resolution"))
+    monkeypatch.setattr(handlers, "_resolve_sources", resolve)
+    stale = SimpleNamespace(id=71, tenant_id=workspace.tenants[0].id, agent_task_id=71)
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True):
+            if consumer == "preview":
+                assert await guards_checker.check_for_action(stale) == (False, "retired_schedule_reference")
+                assert await guards_checker.check_for_action(SimpleNamespace(agent_task_id=None)) == (True, None)
+            else:
+                with pytest.raises(PermissionError, match="retired_schedule_reference"):
+                    if consumer == "stage":
+                        await _authorized_task(stale, {}, stage="analyze")
+                    else:
+                        handler = handlers.handle_collect if consumer == "collect" else handlers.handle_analyze
+                        await handler({"agent_task_id": stale.id, "dry_run": True})
+            assert await handlers._load_task(None) is None
+        resolve.assert_not_awaited()
+        assert await handlers._load_task(stale.id) is None
+
+
+async def test_schedule_handback_prefetch_scope_and_limits(drill, workspace, vk_sources):
+    from types import SimpleNamespace
+
+    from app.jobs.handlers import _load_task
+    from app.services.social.guards import guards_checker
+
+    tenant, foreign = (row.id for row in workspace.tenants)
+    with workspace.scope():
+        async with without_schedules():
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await _load_task(71)
+        async with async_session_maker() as db, db.begin():
+            own = await _schedule(db, tenant, "Own")
+            other = await _schedule(db, foreign, "Other")
+            await db.execute(update(AgentTask).where(AgentTask.id == own).values(rate_limit_per_hour=0))
+            await db.execute(agent_task_sources.insert().values(agent_task_id=own, source_id=vk_sources[0]))
+        restored = await _load_task(own)
+        assert restored.agent_scenario is None
+        assert [source.id for source in restored.sources if source.platform] == [vk_sources[0]]
+        with pytest.raises(ValueError, match="belongs to workspace"):
+            await _load_task(other)
+        allowed, reason = await guards_checker.check_for_action(SimpleNamespace(agent_task_id=own))
+        assert not allowed and "Rate limit exceeded" in reason

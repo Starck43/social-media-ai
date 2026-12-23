@@ -3,11 +3,11 @@
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
-from app.core.database import async_session_maker
+from app.core.database import async_engine, async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, NotificationReceipt, TenantUser
@@ -40,6 +40,28 @@ async def _rights(event, user):
         return await reminder_notifications._rights(db, delivery)
 
 
+@pytest.mark.parametrize("invalid_id", [True, -1, 0, None, "1", 2**31])
+async def test_invalid_single_read_never_queries_receipts(personal_world, invalid_id):
+    tenant, owner = personal_world.tenants[0], personal_world.users[0]
+    with tenant_scope(tenant.id), permission_scope(owner):
+        notice = await _notice(owner, None, None)
+        inbox = PersonalInbox(owner)
+        issued = []
+
+        def trace(conn, cursor, statement, parameters, context, many):
+            issued.append(True)
+
+        event.listen(async_engine.sync_engine, "before_cursor_execute", trace)
+        try:
+            assert not await inbox.read(invalid_id)
+            assert await inbox.read_window([notice.id, invalid_id]) == 0
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", trace)
+        assert not issued
+        (entry,) = await inbox.entries(is_read=False)
+        assert entry.event.id == notice.id
+
+
 async def test_mapped_notices_survive_parking_and_revocation(personal_world):
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("Requires the socket-only T85 cluster")
@@ -64,6 +86,14 @@ async def test_mapped_notices_survive_parking_and_revocation(personal_world):
             page, more = await inbox.history(1, size=10)
             assert not more
             assert {e.event.id: e.destination for e in page} == {n.id: f"/web/tasks/{target.id}" for n in notices}
+            snapshot = await inbox.snapshot(foreign.id)
+            items = [item for item in snapshot["notifications"] if item["kind"] == "notification"]
+            assert {item["read_id"] for item in items} == {
+                entry.event.id for entry in page if entry.receipt.read_at is None
+            }
+            assert all(item["workspace_id"] == tenant.id and item["user_id"] == owner.id for item in items)
+            assert all(item["destination"] == f"/notifications/open/{item['id']}" for item in items)
+            assert not any(item["kind"] == "task" for item in snapshot["notifications"])
             assert not await inbox.read(invalid.id)
 
         await compare()

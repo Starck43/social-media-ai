@@ -72,8 +72,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
-* [P22-T101 DE](docs/audit/p22/p22-t101.md#de-verification) — Investigate HTTP 422 for the owned source preview at `tests/planner/test_p22_t08_task_editor_db.py:83` on both base and candidate. Verify confirmation, publication and launch.
-
 * [P22-T101 DB4](docs/audit/p22/p22-t101.md#db-verification) — Investigate detached `Source.platform` in `tests/collection/test_collected_items.py`. Verify the staged receipt prevents action replay and the published date window filters analysis. Both tests stop before the schedule edits.
 
 * [P22-T101 DB6](docs/audit/p22/p22-t101.md#db-verification) — Reproduce the digest lease timeout and teardown workspace error in `tests/jobs/test_digest_lease_loss.py` only on a disposable database. Verify loss of the claim prevents resend and parked schedules resume. Scope cleanup to fixture-owned jobs and schedules before using shared data.

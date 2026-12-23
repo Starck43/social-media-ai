@@ -461,16 +461,62 @@ async def test_completed_report_survives_committed_removal(workspace, capsys):
     tenant = workspace.tenants[0].id
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
+            old = AgentTask(
+                tenant_id=tenant, name="Issued report", job_type="collect", cron_expr="@once", is_active=False
+            )
+            db.add(old)
+            await db.flush()
+            mirror = await compatibility_writer.agent(db, old, owner_user_id=workspace.user.id)
             run = await legacy_backfill_service.start(db, tenant_id=tenant)
             assert (await legacy_backfill_service.process(db, run))["status"] == "completed"
+            await db.delete(old)
         existing = _parser().parse_args(["--tenant-id", str(tenant), "--run-id", str(run.id), "--report"])
         start = _parser().parse_args(["--tenant-id", str(tenant), "--once"])
+
+        async def report():
+            capsys.readouterr()
+            assert await _run(existing) == 0
+            summary, record = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+            assert summary == {"run_id": run.id, "status": "completed", "processed": 0, "counts": run.counts}
+            assert record["namespace"] == "agent" and record["legacy_id"] == old.id
+            assert record["task_id"] == mirror.id and record["outcome"] == "mapped"
+            assert record["source_fingerprint"] and record["access_fingerprint"]
+            return summary, record
+
+        before = await report()
         async with committed_contraction():
             with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
                 await _run(start)
-            capsys.readouterr()
-            assert await _run(existing) == 0
-            result = json.loads(capsys.readouterr().out)
-            assert result == {"run_id": run.id, "status": "completed", "processed": 0, "counts": run.counts}
-        assert await _run(existing) == 0
-        assert json.loads(capsys.readouterr().out) == result
+            assert await report() == before
+        assert await report() == before
+
+
+async def test_delete_attached_agent_retires_only_the_agent_alias(workspace):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        card = await task_service.create(CreateTask(title="Keep this title"))
+        async with async_session_maker() as db, db.begin():
+            old = AgentTask(tenant_id=tenant, name="Attached", job_type="collect", cron_expr="@once", is_active=False)
+            db.add(old)
+            await db.flush()
+            target = await compatibility_writer.agent(
+                db, old, owner_user_id=workspace.user.id, attach_to_task_id=card.id
+            )
+            assert target.id == card.id
+        async with async_session_maker() as db, db.begin():
+            stored = await db.get(AgentTask, old.id, with_for_update=True)
+            await compatibility_writer.delete_agent(db, stored)
+            await db.delete(stored)
+        async with async_session_maker() as db:
+            mapping = (
+                await db.scalars(
+                    select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=old.id)
+                )
+            ).one()
+            assert mapping.task_id is None
+            assert mapping.resolution == "unresolved"
+            assert mapping.resolution_reason == "legacy_deleted"
+            assert mapping.details["deleted"] is True
+        assert (await task_service.get(card.id)).title == card.title
+        with pytest.raises(PlannerUnavailable):
+            await project_legacy_task(tenant, "agent", old.id)

@@ -241,6 +241,9 @@ async def test_ordinary_schema_requires_the_complete_contraction(drill, workspac
                     "ALTER TABLE isolated_release.sources DROP CONSTRAINT t101_no_owner",
                     "ALTER TABLE isolated_release.jobs DISABLE TRIGGER maintenance_admission_fence",
                     "ALTER TABLE isolated_release.task_billing_payers DISABLE TRIGGER a_t101_retired",
+                    "CREATE OR REPLACE TRIGGER a_t101_retired BEFORE INSERT OR UPDATE OF id ON "
+                    "isolated_release.sources FOR EACH ROW WHEN (NEW.owner_task_id IS NOT NULL) "
+                    "EXECUTE FUNCTION isolated_release.t101_refuse_legacy()",
                     "DROP TRIGGER b_t101_receipt ON isolated_release.personal_llm_dispatches",
                     "CREATE TABLE isolated_release.agent_task_sources (id int)",
                     "CREATE TABLE isolated_release.agent_tasks (id int)",

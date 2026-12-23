@@ -105,6 +105,11 @@ async def _contracted_storage(db) -> bool:
               OR (k.confrelid IN (SELECT oid FROM local_tables) AND k.conname IN (
                     'fk_agent_tasks_agent_scenario', 'schedules_tenant_id_fkey', 'agent_task_sources_source_id_fkey')))
           )
+          AND NOT EXISTS (
+            SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+            WHERE p.pronamespace = CAST(:schema AS regnamespace)
+              AND t.tgname IN ('maintenance_legacy_fence', 'maintenance_shadow_fence', 'guard_task_source_binding')
+          )
           AND 5 = (
             SELECT count(*) FROM pg_constraint k JOIN local_tables c ON c.oid = k.conrelid
             WHERE k.contype = 'c' AND k.convalidated
@@ -119,7 +124,11 @@ async def _contracted_storage(db) -> bool:
             SELECT count(*) FROM pg_trigger t JOIN local_tables c ON c.oid = t.tgrelid
             JOIN pg_proc p ON p.oid = t.tgfoid AND p.pronamespace = c.relnamespace
             WHERE t.tgenabled IN ('O','A') AND t.tgnargs = 0
-              AND (c.relname, t.tgname, p.proname, t.tgtype, coalesce(substring(pg_get_triggerdef(t.oid) FROM ' WHEN (.+) EXECUTE FUNCTION'), '')) IN (
+              AND (c.relname <> 'sources' OR t.tgattr::text = (
+                SELECT attnum::text FROM pg_attribute
+                WHERE attrelid = c.oid AND attname = 'owner_task_id' AND NOT attisdropped))
+              AND (c.relname, t.tgname, p.proname, t.tgtype,
+                   coalesce(substring(pg_get_triggerdef(t.oid) FROM ' WHEN (.+) EXECUTE FUNCTION'), '')) IN (
                 ('sources','a_t101_retired','t101_refuse_legacy',23,'((new.owner_task_id IS NOT NULL))'),
                 ('task_billing_payers','a_t101_retired','t101_refuse_legacy',7,''),
                 ('llm_dispatch_receipts','a_t101_retired','t101_refuse_legacy',7,'((new.agent_task_id IS NOT NULL))'),

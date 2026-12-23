@@ -137,7 +137,11 @@ async def _social_issue(session, tenant_id, actor_id, capability, selection, *, 
             check_kwargs["allow_expired"] = True
         decision = await check_access(vk_access, **check_kwargs)
         if not decision.allowed:
-            if canonical_vk and decision.reason not in {"connection_expired", "connection_revoked", "connection_missing"}:
+            if canonical_vk and decision.reason not in {
+                "connection_expired",
+                "connection_revoked",
+                "connection_missing",
+            }:
                 return ResolutionIssue.UNAVAILABLE
             return ResolutionIssue.REAUTH if vk_access.mode == "user" else ResolutionIssue.UNAVAILABLE
     elif isinstance(pin, TelegramGrantPin):

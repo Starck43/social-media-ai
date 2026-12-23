@@ -62,7 +62,7 @@ class Vault:
             before = copy.deepcopy(self.row)
             self.in_transaction = True
             try:
-                eligible = self.row.user_id == user_id and credential_id in (None, self.row.id)
+                eligible = self.row is not None and self.row.user_id == user_id and credential_id in (None, self.row.id)
                 yield self, self.row if eligible else None
                 if self.fail_claim and (self.row.meta or {}).get("refresh_attempt"):
                     raise RuntimeError("claim commit failure")

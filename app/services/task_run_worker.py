@@ -278,11 +278,17 @@ async def _authorize_step(session, run, plan, step, outputs):
 
                 methods = _step_vk_required_methods(step)
                 for resource in resources:
-                    if resource.selection.vk_access is not None and not (
-                        await check_canonical_read_access(
-                            resource.selection.vk_access, tenant_id=run.tenant_id, actor_id=user.id, required_methods=methods
-                        )
-                    ).allowed:
+                    if (
+                        resource.selection.vk_access is not None
+                        and not (
+                            await check_canonical_read_access(
+                                resource.selection.vk_access,
+                                tenant_id=run.tenant_id,
+                                actor_id=user.id,
+                                required_methods=methods,
+                            )
+                        ).allowed
+                    ):
                         raise TaskRunStopped("resource_unavailable")
         required = None
         if step.operation.startswith("social.") and not plan.dry_run and plan.effect_rehearsal is None:
@@ -333,13 +339,18 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
         if (
             step.operation.startswith(("social.", "web.")) or step.operation in {"disk.list_folder", "crm.read"}
         ) and not plan.dry_run:
-            from app.services.social.vk_connections import with_run_vk_renewal
+            from app.services.social.vk_connections import CanonicalVKRefreshPending, with_run_vk_renewal
 
             async def authorize():
                 async with async_session_maker() as authorization, authorization.begin():
                     return await _authorize_step(authorization, run, plan, step, outputs)
 
-            user, identity, payer, resources, required = await with_run_vk_renewal(authorize)
+            try:
+                user, identity, payer, resources, required = await with_run_vk_renewal(authorize)
+            except CanonicalVKRefreshPending:
+                # No collection/paid dispatch started. Let the existing bounded
+                # queue retry policy decide when the same job may run again.
+                raise TaskStepRetry from None
         else:
             user, identity, payer, resources, required = await _authorize_step(session, run, plan, step, outputs)
         if plan.dry_run and plan.effect_preview is None:
@@ -368,7 +379,30 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
 
             scope = catalog_execution_scope(payer) if payer is not None else without_catalog_access()
             with scope:
-                return await runtime_operations[step.operation](session, context, step, inputs, resources)
+                operation = runtime_operations[step.operation]
+                if step.operation == "social.collect" and not plan.dry_run:
+                    from app.services.social.vk_connections import canonical_collection_renewal
+
+                    async def recheck():
+                        # No planner/User lock is held during collection. Never
+                        # repeat a previous provider request or dispatch the step.
+                        try:
+                            again = await with_run_vk_renewal(authorize)
+                        except CanonicalVKRefreshPending:
+                            # Earlier pages may have been dispatched; do not
+                            # retry the whole step after an outbound boundary.
+                            raise TaskStepUnavailable("vk_refresh_pending") from None
+                        if again[1] != identity or again[2] != payer or tuple(again[3]) != tuple(resources):
+                            raise TaskRunStopped("task_authorization_lost")
+
+                    pins = {
+                        (run.tenant_id, run.principal_id, pin.credential_id)
+                        for resource in resources
+                        if (pin := resource.selection.vk_access) is not None and pin.mode == "user"
+                    }
+                    with canonical_collection_renewal(recheck, pins):
+                        return await operation(session, context, step, inputs, resources)
+                return await operation(session, context, step, inputs, resources)
     except (PermissionError, PlannerUnavailable):
         raise TaskRunStopped("task_authorization_lost") from None
 

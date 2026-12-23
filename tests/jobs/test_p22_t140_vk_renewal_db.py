@@ -5,6 +5,7 @@ and notification delivery are replaced; application authorization, job writes,
 fresh credentials, collection and durable claim/finalization are not mocked.
 """
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -49,28 +50,52 @@ async def lane(workspace, vk_sources, monkeypatch):
         rows = []
         for index in (1, 2):
             row = UserCredential(
-                user_id=owner, platform="vk", kind="user_token", is_active=True,
+                user_id=owner,
+                platform="vk",
+                kind="user_token",
+                is_active=True,
                 secret_encrypted=encrypt_secret(f"test-access-{index}"),
                 refresh_secret_encrypted=encrypt_secret(f"test-refresh-{index}"),
                 expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
-                meta={"refresh_available": True, "vk_method_grants": methods,
-                      "vk_method_scopes": {name: [] for name in methods}},
+                meta={
+                    "refresh_available": True,
+                    "vk_method_grants": methods,
+                    "vk_method_scopes": {name: [] for name in methods},
+                },
             )
             db.add(row)
             await db.flush()
             rows.append(row.id)
     pin, other = rows
     plan = {
-        "bindings": [{"name": "wall", "resource_id": source, "capability": "vk.posts.read",
-                      "vk_access": {"mode": "user", "credential_id": pin}}],
+        "bindings": [
+            {
+                "name": "wall",
+                "resource_id": source,
+                "capability": "vk.posts.read",
+                "vk_access": {"mode": "user", "credential_id": pin},
+            }
+        ],
         "steps": [{"name": "collect", "operation": "social.collect", "bindings": ["wall"], "max_items": 2}],
         "trigger": {"type": "schedule", "cron": "* * * * *", "timezone": "UTC"},
     }
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Synthetic silent VK renewal"))
         ref = await execution_plan_service.publish(task.id, task.version, json.dumps(plan))
-    case = SimpleNamespace(tenant=tenant, owner=owner, task=task.id, ref=ref, pin=pin, other=other, source=source,
-                           scope=workspace.scope, refresh=[], reads=[], during=None, plan=plan)
+    case = SimpleNamespace(
+        tenant=tenant,
+        owner=owner,
+        task=task.id,
+        ref=ref,
+        pin=pin,
+        other=other,
+        source=source,
+        scope=workspace.scope,
+        refresh=[],
+        reads=[],
+        during=None,
+        plan=plan,
+    )
 
     async def post(form):
         assert form["grant_type"] == "refresh_token" and form["refresh_token"] == "test-refresh-1"
@@ -106,8 +131,11 @@ async def _expire(lane):
     # The original selected row is expired, not implicitly replaced.
     now = datetime.now(timezone.utc)
     async with async_session_maker() as db, db.begin():
-        await db.execute(update(UserCredential).where(UserCredential.id == lane.pin)
-                         .values(expires_at=now - timedelta(hours=2), updated_at=now - timedelta(days=1)))
+        await db.execute(
+            update(UserCredential)
+            .where(UserCredential.id == lane.pin)
+            .values(expires_at=now - timedelta(hours=2), updated_at=now - timedelta(days=1))
+        )
         await db.execute(update(UserCredential).where(UserCredential.id == lane.other).values(updated_at=now))
 
 
@@ -133,7 +161,9 @@ async def _assert_rotated(lane):
         second = await db.get(UserCredential, lane.other)
         assert first.reveal() == "test-rotated" and decrypt_secret(first.refresh_secret_encrypted) == "test-next"
         assert not first.meta.get("refresh_attempt")
-        assert second.reveal() == "test-access-2" and decrypt_secret(second.refresh_secret_encrypted) == "test-refresh-2"
+        assert (
+            second.reveal() == "test-access-2" and decrypt_secret(second.refresh_secret_encrypted) == "test-refresh-2"
+        )
         assert not second.meta.get("refresh_attempt")
 
 
@@ -167,9 +197,13 @@ async def test_due_after_previous_success_uses_new_receipt_and_one_job(lane, p22
         assert (await task_trigger_service.tick(lane.tenant, due)) == {"due": 1, "enqueued": 1, "failed": 0}
         assert (await task_trigger_service.tick(lane.tenant, due)) == {"due": 0, "enqueued": 0, "failed": 0}
     async with async_session_maker() as db:
-        receipt = (await db.scalars(select(TaskRun).where(
-            TaskRun.task_id == lane.task, TaskRun.trigger_id == trigger.trigger_id, TaskRun.occurrence_at == due
-        ))).one()
+        receipt = (
+            await db.scalars(
+                select(TaskRun).where(
+                    TaskRun.task_id == lane.task, TaskRun.trigger_id == trigger.trigger_id, TaskRun.occurrence_at == due
+                )
+            )
+        ).one()
         assert receipt.id != first.json()["run_id"] and receipt.job_id != first.json()["job_id"]
         assert (await db.scalars(select(Job.id).where(Job.task_run_id == receipt.id))).one() == receipt.job_id
         assert (await db.get(TaskTrigger, trigger.trigger_id)).next_due_at > due
@@ -187,25 +221,40 @@ async def test_credential_expires_between_enqueue_and_worker(lane, p22_t41_clien
     await _assert_rotated(lane)
 
 
-@pytest.mark.parametrize("change", ["membership", "credential", "source_owner", "missing_refresh", "lost_response", "methods"])
+@pytest.mark.parametrize(
+    "change",
+    ["membership", "credential", "source_owner", "new_revision", "missing_refresh", "lost_response", "methods"],
+)
 async def test_denied_or_ambiguous_never_queues_or_falls_back(lane, p22_t41_client, change, monkeypatch):
     await _expire(lane)
+
     async def revoke(db, row):
         if change == "membership":
-            await db.execute(update(TenantUser).where(
-                TenantUser.user_id == lane.owner, TenantUser.tenant_id == lane.tenant
-            ).values(is_active=False))
+            await db.execute(
+                update(TenantUser)
+                .where(TenantUser.user_id == lane.owner, TenantUser.tenant_id == lane.tenant)
+                .values(is_active=False)
+            )
         elif change == "credential":
             row.is_active = False
+        elif change == "new_revision":
+            changed = json.loads(json.dumps(lane.plan))
+            changed["bindings"][0]["vk_access"]["credential_id"] = lane.other
+            await execution_plan_service.publish(lane.task, lane.ref.task_version, json.dumps(changed), session=db)
         else:
-            await db.execute(update(Source).where(Source.id == lane.source).values(params={"token_owner": lane.owner+1}))
-    if change in {"membership", "credential", "source_owner"}:
+            await db.execute(
+                update(Source).where(Source.id == lane.source).values(params={"token_owner": lane.owner + 1})
+            )
+
+    if change in {"membership", "credential", "source_owner", "new_revision"}:
         lane.during = revoke
     elif change == "lost_response":
+
         async def consumed_no_reply(form):
             assert form["refresh_token"] == "test-refresh-1"
             lane.refresh.append(lane.pin)
             raise TimeoutError("synthetic response lost")
+
         monkeypatch.setattr(vk_oauth, "_post_form", consumed_no_reply)
     else:
         async with async_session_maker() as db, db.begin():
@@ -234,3 +283,95 @@ async def test_inspection_of_expired_pin_never_rotates(lane):
     with lane.scope(), pytest.raises(ValueError):
         await execution_plan_service.preview(lane.task, json.dumps(lane.plan))
     assert lane.refresh == [] and lane.reads == []
+
+
+async def test_concurrent_tick_defers_live_claim_without_consuming_due(lane, monkeypatch):
+    with lane.scope():
+        trigger = await task_trigger_service.configure(
+            lane.task, revision=lane.ref.revision, expected_version=lane.ref.task_version, enabled=True
+        )
+    due = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(TaskTrigger).where(TaskTrigger.id == trigger.trigger_id).values(next_due_at=due))
+    await _expire(lane)
+    entered, release = asyncio.Event(), asyncio.Event()
+    post = vk_oauth._post_form
+
+    async def hold(form):
+        result = await post(form)
+        entered.set()
+        await asyncio.wait_for(release.wait(), 15)
+        return result
+
+    monkeypatch.setattr(vk_oauth, "_post_form", hold)
+    with tenant_scope(lane.tenant):
+        first = asyncio.create_task(task_trigger_service.tick(lane.tenant, due))
+        try:
+            await asyncio.wait_for(entered.wait(), 10)
+            assert await asyncio.wait_for(task_trigger_service.tick(lane.tenant, due), 5) == {
+                "due": 1,
+                "enqueued": 0,
+                "failed": 0,
+            }
+            async with async_session_maker() as db:
+                assert (await db.get(TaskTrigger, trigger.trigger_id)).next_due_at == due
+                assert not await db.scalar(select(TaskRun.id).where(TaskRun.task_id == lane.task))
+        finally:
+            release.set()
+            first_result = await first
+        assert first_result == {"due": 1, "enqueued": 1, "failed": 0}
+        assert await task_trigger_service.tick(lane.tenant, due) == {"due": 0, "enqueued": 0, "failed": 0}
+    async with async_session_maker() as db:
+        run = (await db.scalars(select(TaskRun).where(TaskRun.task_id == lane.task))).one()
+        assert run.trigger_id == trigger.trigger_id and run.occurrence_at == due
+        assert (await db.scalars(select(Job.id).where(Job.task_run_id == run.id))).one() == run.job_id
+    await _run_job(lane, run.job_id)
+    assert lane.refresh == [lane.pin] and lane.reads == [("wall.get", "test-rotated")]
+
+
+async def test_draft_publish_and_run_does_not_renew_an_unsaved_selection(lane):
+    await _expire(lane)
+    with lane.scope(), pytest.raises((ValueError, PermissionError)):
+        await task_run_service.publish_and_admit_manual(
+            lane.task, expected_version=lane.ref.task_version, raw_json=json.dumps(lane.plan), request_key="atomic"
+        )
+    with lane.scope():
+        assert await execution_plan_service.get_reference(lane.task) == lane.ref
+    assert not lane.refresh and not lane.reads
+
+
+async def test_different_collect_cannot_refresh_cached_only_pin(lane):
+    # Publish two legitimate bindings while both are valid; then expire only
+    # the cached binding. The other collect is not permission to renew this pin.
+    plan = json.loads(json.dumps(lane.plan))
+    sibling = {**plan["bindings"][0], "name": "other", "vk_access": {"mode": "user", "credential_id": lane.other}}
+    plan["bindings"].append(sibling)
+    plan["steps"] = [
+        {"name": "readcache", "operation": "social.cached", "bindings": ["wall"], "max_items": 2},
+        {"name": "collect", "operation": "social.collect", "bindings": ["other"], "max_items": 2},
+    ]
+    with lane.scope():
+        ref = await execution_plan_service.publish(lane.task, lane.ref.task_version, json.dumps(plan))
+    await _expire(lane)
+    with lane.scope(), pytest.raises((ValueError, PermissionError)):
+        await task_run_service.admit_manual(lane.task, expected_revision=ref.revision, request_key="mixed")
+    assert not lane.refresh and not lane.reads
+
+
+async def test_expiry_after_worker_preflight_refreshes_before_pending_vk_request(lane, p22_t41_client, monkeypatch):
+    from app.services.social import vk_task_access
+
+    real = vk_task_access.selected_request_token
+    calls = []
+
+    async def expire_at_request(method):
+        calls.append(method)
+        if len(calls) == 1:
+            await _expire(lane)
+        return await real(method)
+
+    monkeypatch.setattr(vk_task_access, "selected_request_token", expire_at_request)
+    response = await _manual(lane, "outbound", p22_t41_client)
+    assert response.status_code == 200 and not lane.refresh
+    await _run_job(lane, response.json()["job_id"])
+    assert calls == ["wall.get"] and lane.refresh == [lane.pin] and lane.reads == [("wall.get", "test-rotated")]

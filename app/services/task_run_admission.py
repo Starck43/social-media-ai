@@ -21,7 +21,7 @@ from app.models.planner import Task, TaskRun, TaskTrigger
 from app.models.planner.execution_plan import TaskPlanRevision
 from app.services.execution_plan_contracts import parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
-from app.services.social.vk_connections import fence_run_vk_renewal, with_run_vk_renewal
+from app.services.social.vk_connections import fence_run_vk_renewal, run_vk_recheck_needed, with_run_vk_renewal
 from app.services.task_execution_plans import execution_plan_service
 from app.types import ActionType
 
@@ -201,11 +201,34 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
             TaskRun.status.in_(ACTIVE_RUN_STATUSES),
         )
     )
-    fence_run_vk_renewal(
-        (task.tenant_id, task.id, admitted.reference.revision, principal_id, fingerprint, tuple(admitted.resources)),
-        will_execute=active_run_id is None and not getattr(plan, "dry_run", False)
-        and any(step.operation == "social.collect" for step in plan.steps),
-    )
+    if run_vk_recheck_needed():
+        from app.services.social.vk_access import parse_vk_selection
+
+        live = [step for step in plan.steps if step.operation == "social.collect"]
+        names = {name for step in live for name in step.bindings}
+        pins = {
+            selected.credential_id
+            for binding in plan.bindings
+            if binding.name in names
+            and (selected := binding.selection().vk_access) is not None
+            and selected.mode == "user"
+        }
+        if plan.social_plan and any(not step.bindings and not step.inputs for step in live):
+            raw = plan.social_plan.get("vk_access")
+            if raw and (selected := parse_vk_selection(raw)).mode == "user":
+                pins.add(selected.credential_id)
+        fence_run_vk_renewal(
+            (
+                task.tenant_id,
+                task.id,
+                admitted.reference.revision,
+                principal_id,
+                fingerprint,
+                tuple(admitted.resources),
+            ),
+            will_execute=active_run_id is None and not plan.dry_run,
+            eligible={(task.tenant_id, principal_id, pin) for pin in pins},
+        )
     run = TaskRun(
         tenant_id=task.tenant_id,
         task_id=task.id,

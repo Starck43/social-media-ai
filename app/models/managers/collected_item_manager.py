@@ -858,7 +858,9 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
                         id=job_payload["scenario_id"], tenant_id=tenant_id
                     ).first()
                 if scenario is None:
-                    scenario = await AgentTaskManager().get_source_scenario(source_id)
+                    from app.services.ai.scenario import linked_source_scenario
+
+                    scenario = await linked_source_scenario(source_id, tenant_id)
                 task_payload = {}
             else:
                 scenario = task.agent_scenario

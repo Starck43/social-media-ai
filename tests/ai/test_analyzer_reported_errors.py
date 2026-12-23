@@ -374,13 +374,7 @@ class StagedSignalTests(unittest.IsolatedAsyncioTestCase):
                     intent_capabilities=lambda *_args, **_kwargs: frozenset(),
                     source_capabilities=lambda _sources: frozenset({"analysis.text"}),
                 ),
-                "app.models.managers.agent_task_manager": SimpleNamespace(
-                    AgentTaskManager=lambda: SimpleNamespace(
-                        # A taskless run with no owning-task scenario falls through to the
-                        # tenant default — the resolution these tests assert.
-                        get_source_scenario=AsyncMock(return_value=None)
-                    )
-                ),
+                "app.services.ai.scenario": SimpleNamespace(linked_source_scenario=AsyncMock(return_value=None)),
                 "app.services.ai.dedup": SimpleNamespace(analysed_hashes=dedup.analysed_hashes),
                 "app.services.ai.trigger_evaluator": SimpleNamespace(trigger_evaluator=self.trigger_evaluator),
                 "app.services.social.guards": SimpleNamespace(extract_target_user=Mock(), guards_checker=Mock()),

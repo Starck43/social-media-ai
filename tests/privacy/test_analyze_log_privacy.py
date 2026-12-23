@@ -143,14 +143,7 @@ class AnalyzeLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
             ),
             "app.services.ai.dedup": module_with(analysed_hashes=lambda analytics: []),
             "app.core.database": module_with(new_session=AsyncMock()),
-            "app.models.managers.agent_task_manager": module_with(
-                # The handler resolves the scenario of a taskless run through
-                # the manager, so the double must be callable.
-                AgentTaskManager=lambda: SimpleNamespace(
-                    parse_date=lambda v: v,
-                    get_source_scenario=AsyncMock(return_value=self.scenario),
-                )
-            ),
+            "app.services.ai.scenario": module_with(linked_source_scenario=AsyncMock(return_value=self.scenario)),
         }
         patcher = patch.dict("sys.modules", modules)
         patcher.start()

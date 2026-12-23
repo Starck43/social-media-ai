@@ -1,218 +1,150 @@
-"""Taskless analyze must use the source's owning task scenario.
+"""Source pins, ambiguity and taskless staging across schedule retirement."""
 
-A staging-triggered analyze job has no `agent_task_id`: content admission wakes
-an `analyze` run for a single source. That run used to fall straight to the
-tenant default scenario, so a user whose task pinned a personal model on the
-source watched the default scenario's model pay for the analysis. The source's
-owner task owns the analysis — its scenario (and model) must win.
-
-Covers:
-- `AgentTaskManager.get_source_scenario` picks the single pinned scenario;
-- falls back to None (tenant default) when no task or several tasks disagree;
-- `handle_analyze` without a task passes the owning task's scenario to the
-  analyzer instead of the workspace default scenario.
-"""
-
-from __future__ import annotations
-
-import uuid
+from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
+from sqlalchemy import delete
 
-from app.core.config import settings
-from app.core.tenant_context import tenant_scope
-from app.jobs.handlers import handle_analyze
-from app.models import (
-    AgentScenario,
-    AgentTask,
-    CollectedItem,
-    Platform,
-    Source,
-)
-from app.models.managers.agent_task_manager import AgentTaskManager
-from app.types import SourceType
-from tests.shared.platform_catalog import shared_platform
+from app.core.database import async_session_maker
+from app.jobs.handlers import _resolve_content_window, handle_analyze
+from app.models import AgentScenario, AgentTask, CollectedItem, LLMCatalog, LLMModel, LLMProvider
+from app.models.managers.job_manager import JobManager
+from app.models.scheduling.agent_task import agent_task_sources
+from app.services.ai.scenario import linked_source_scenario
+from tests.shared.maintenance_storage import without_schedules
 
-
-def _name(prefix: str) -> str:
-    return f"{prefix}{uuid.uuid4().hex[:8]}"
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 
 
 @pytest.fixture
-async def platform():
-    """The shared catalog row; a per-test platform is no longer possible."""
-    return await shared_platform("vk")
-
-
-@pytest.fixture
-async def tenant_id():
-    """Bootstrap workspace: the tenant the seeded catalog belongs to."""
-    from app.models import Tenant
-
-    tenant = await Tenant.objects.filter(slug=settings.DEFAULT_TENANT_SLUG).first()
-    assert tenant is not None, "bootstrap workspace is missing — run `python -m scripts.setup_test_db`"
-    return tenant.id
-
-
-@pytest.fixture
-async def source(platform, tenant_id):
-    """A source owned by the bootstrap workspace.
-
-    `Source` is tenant-scoped, so it is created inside an explicit tenant
-    context; a task can only link sources from its own workspace.
-    """
-    with tenant_scope(tenant_id):
-        s = await Source.objects.create(
-            platform_id=platform.id,
-            name=_name("src"),
-            source_type=SourceType.USER,
-            external_id=_name("ext"),
-            is_active=True,
+async def model_ids(workspace):
+    """Use disposable model IDs even on an empty catalog."""
+    async with async_session_maker() as db, db.begin():
+        catalog = LLMCatalog(kind="personal", owner_user_id=workspace.user.id)
+        db.add(catalog)
+        await db.flush()
+        provider = LLMProvider(
+            name="Offline",
+            uid=uuid4().hex,
+            base_url="https://offline.invalid",
+            api_format="openai",
+            catalog_id=catalog.id,
         )
-    yield s
-    with tenant_scope(tenant_id):
-        await Source.objects.delete_by_id(s.id)
+        db.add(provider)
+        await db.flush()
+        models = [
+            LLMModel(name=name, model_id=name, provider_id=provider.id, catalog_id=catalog.id)
+            for name in ("pinned", "default")
+        ]
+        db.add_all(models)
+        await db.flush()
+    try:
+        yield tuple(model.id for model in models)
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(LLMProvider).where(LLMProvider.id == provider.id))
+            await db.execute(delete(LLMCatalog).where(LLMCatalog.id == catalog.id))
 
 
-async def _scenario(name: str, tenant_id: int, *, default: bool = False, model_id: int | None = None) -> AgentScenario:
-    with tenant_scope(tenant_id):
-        return await AgentScenario.objects.create(
-            name=name, is_active=True, is_default=default, text_llm_model_id=model_id
+async def _scenario(tenant, model=None, *, default=False, active=True):
+    async with async_session_maker() as db, db.begin():
+        scenario = AgentScenario(
+            tenant_id=tenant, name=uuid4().hex, is_default=default, is_active=active, text_llm_model_id=model
         )
+        db.add(scenario)
+        await db.flush()
+        return scenario.id
 
 
-async def _task(scenario_id: int, source_id: int, tenant_id: int) -> AgentTask:
-    with tenant_scope(tenant_id):
-        t = await AgentTask.objects.create(
-            name=_name("task"),
+async def _link(tenant, source, scenario, *, paused=False):
+    async with async_session_maker() as db, db.begin():
+        task = AgentTask(
+            tenant_id=tenant,
+            name=uuid4().hex,
             cron_expr="0 * * * *",
             job_type="analyze",
-            agent_scenario_id=scenario_id,
-            is_active=True,
+            agent_scenario_id=scenario,
+            is_active=not paused,
         )
-        await AgentTaskManager().set_sources(t.id, [source_id])
-    return t
+        db.add(task)
+        await db.flush()
+        await db.execute(agent_task_sources.insert().values(agent_task_id=task.id, source_id=source))
 
 
-async def _staged_row(source_id: int, tenant_id: int, i: int) -> CollectedItem:
-    with tenant_scope(tenant_id):
-        return await CollectedItem.objects.create(
-            source_id=source_id,
-            external_id=f"ext-{i}",
-            content_hash=f"hash-{source_id}-{i}",
-            platform="vk",
-            text=f"sample text {i}",
-            media_type="text",
-            metrics={},
-            author={},
-            attachments=[],
-            tenant_id=tenant_id,
-        )
+async def test_only_one_distinct_active_pin_in_this_workspace(workspace, vk_sources, model_ids):
+    tenant, foreign = (row.id for row in workspace.tenants)
+    source, other = vk_sources
+    with workspace.scope():
+        assert await linked_source_scenario(source, tenant) is None
+        pinned = await _scenario(tenant, model_ids[0])
+        await _link(tenant, source, pinned, paused=True)
+        assert (await linked_source_scenario(source, tenant)).text_llm_model_id == model_ids[0]
+        await _link(tenant, source, pinned)
+        await _link(tenant, source, await _scenario(tenant, active=False))
+        await _link(foreign, other, await _scenario(foreign))
+        assert await linked_source_scenario(other, tenant) is None
+        assert await linked_source_scenario(other, foreign) is None
+        assert (await linked_source_scenario(source, tenant)).id == pinned
+        await _link(tenant, source, await _scenario(tenant, model_ids[1]))
+        assert await linked_source_scenario(source, tenant) is None
 
 
-class TestGetSourceScenario:
-    async def test_returns_scenario_of_single_owning_task(self, source, tenant_id):
-        pinned = await _scenario("pinned", tenant_id, model_id=8)
-        t = await _task(pinned.id, source.id, tenant_id)
-        try:
-            result = await AgentTaskManager().get_source_scenario(source.id)
-            assert result is not None
-            assert result.id == pinned.id
-            assert result.text_llm_model_id == 8
-        finally:
-            with tenant_scope(tenant_id):
-                await AgentTask.objects.delete_by_id(t.id)
-                await AgentScenario.objects.delete_by_id(pinned.id)
-
-    async def test_none_when_source_has_no_task(self, source):
-        result = await AgentTaskManager().get_source_scenario(source.id)
-        assert result is None
-
-    async def test_none_when_owning_tasks_disagree(self, source, tenant_id):
-        a = await _scenario("scen-a", tenant_id, model_id=8)
-        b = await _scenario("scen-b", tenant_id, model_id=9)
-        ta = await _task(a.id, source.id, tenant_id)
-        tb = await _task(b.id, source.id, tenant_id)
-        try:
-            result = await AgentTaskManager().get_source_scenario(source.id)
-            assert result is None
-        finally:
-            with tenant_scope(tenant_id):
-                await AgentTask.objects.delete_by_id(ta.id)
-                await AgentTask.objects.delete_by_id(tb.id)
-                await AgentScenario.objects.delete_by_id(a.id)
-                await AgentScenario.objects.delete_by_id(b.id)
+async def _analyze(source, expected, model, monkeypatch):
+    await CollectedItem.objects.create(
+        source_id=source,
+        external_id=uuid4().hex,
+        content_hash=uuid4().hex,
+        platform="vk",
+        text="sample",
+        media_type="text",
+        metrics={},
+        author={},
+        attachments=[],
+    )
+    analyze = AsyncMock(return_value=[])
+    monkeypatch.setattr("app.services.ai.analyzer.AIAnalyzer", lambda: SimpleNamespace(analyze_content=analyze))
+    payload = {"source_ids": [source]}
+    job = await JobManager().enqueue("analyze", payload)
+    stats = await handle_analyze({**payload, "job_id": job.id})
+    assert stats["sources"] == 1
+    analyze.assert_awaited_once()
+    assert analyze.await_args.args[1].id == source
+    scenario = analyze.await_args.kwargs["agent_scenario"]
+    assert (scenario.id, scenario.text_llm_model_id) == (expected, model)
 
 
-class TestHandleAnalyzeScenario:
-    async def test_taskless_analyze_uses_owning_task_scenario(self, source, tenant_id, monkeypatch):
-        default_sc = await _scenario("default-scen", tenant_id, default=True, model_id=9)
-        pinned = await _scenario("pinned", tenant_id, model_id=8)
-        t = await _task(pinned.id, source.id, tenant_id)
-        rows = [await _staged_row(source.id, tenant_id, i) for i in range(2)]
+@pytest.mark.parametrize("linked", [False, True])
+async def test_taskless_analysis(workspace, vk_sources, model_ids, monkeypatch, linked):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        default = await _scenario(tenant, model_ids[1], default=True)
+        pinned = await _scenario(tenant, model_ids[0])
+        if linked:
+            await _link(tenant, source, pinned)
+        await _analyze(source, pinned if linked else default, model_ids[0] if linked else model_ids[1], monkeypatch)
 
-        captured: dict = {}
 
-        async def _analyze_content(*args, **kwargs):
-            scenario = kwargs.get("agent_scenario")
-            captured["scenario_id"] = scenario.id if scenario else None
-            src = next((a for a in args[2:] if a is not None and getattr(a, "id", None) is not None), None)
-            captured["source_id"] = getattr(src, "id", None)
-            return []
+async def test_only_verified_retirement_allows_default(workspace, drill, vk_sources, model_ids, monkeypatch):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        default = await _scenario(tenant, model_ids[1], default=True)
+        async with without_schedules(seal=True):
+            with pytest.raises(RuntimeError, match="scenario guard missing"):
+                await linked_source_scenario(source, tenant)
+        async with without_schedules(seal=True, sources=True, scenarios=True):
+            await _analyze(source, default, model_ids[1], monkeypatch)
+        pinned = await _scenario(tenant, model_ids[0])
+        await _link(tenant, source, pinned)
+        assert (await linked_source_scenario(source, tenant)).id == pinned
 
-        monkeypatch.setattr(
-            "app.services.ai.analyzer.AIAnalyzer",
-            type("StubbedAnalyzer", (), {"__init__": lambda self: None, "analyze_content": _analyze_content}),
-        )
-        monkeypatch.setattr("app.services.ai.dedup.analysed_hashes", lambda fresh: set())
 
-        try:
-            with tenant_scope(tenant_id):
-                stats = await handle_analyze({"source_ids": [source.id]})
-            assert stats["sources"] == 1
-        finally:
-            with tenant_scope(tenant_id):
-                for row in rows:
-                    await CollectedItem.objects.delete_by_id(row.id)
-                await AgentTask.objects.delete_by_id(t.id)
-                await AgentScenario.objects.delete_by_id(pinned.id)
-                await AgentScenario.objects.delete_by_id(default_sc.id)
-
-        assert captured.get("source_id") == source.id
-        # The owning task's scenario (model 8), not the workspace default (model 9).
-        assert captured.get("scenario_id") == pinned.id
-
-    async def test_taskless_analyze_falls_back_when_no_owning_task(self, source, tenant_id, monkeypatch):
-        rows = [await _staged_row(source.id, tenant_id, i) for i in range(2)]
-
-        captured: dict = {}
-
-        async def _analyze_content(*args, **kwargs):
-            scenario = kwargs.get("agent_scenario")
-            captured["scenario_id"] = scenario.id if scenario else None
-            return []
-
-        monkeypatch.setattr(
-            "app.services.ai.analyzer.AIAnalyzer",
-            type("StubbedAnalyzer", (), {"__init__": lambda self: None, "analyze_content": _analyze_content}),
-        )
-        monkeypatch.setattr("app.services.ai.dedup.analysed_hashes", lambda fresh: set())
-
-        # The workspace default scenario (seeded or created earlier in this run)
-        # is what the handler must fall back to without an owning task.
-        from app.models.managers.agent_scenario_manager import AgentScenarioManager
-
-        expected_default = await AgentScenarioManager().get_default_scenario(tenant_id=source.tenant_id)
-
-        try:
-            with tenant_scope(tenant_id):
-                stats = await handle_analyze({"source_ids": [source.id]})
-            assert stats["sources"] == 1
-        finally:
-            with tenant_scope(tenant_id):
-                for row in rows:
-                    await CollectedItem.objects.delete_by_id(row.id)
-
-        # No owning task → tenant default scenario (pre-change behaviour).
-        assert expected_default is not None
-        assert captured.get("scenario_id") == expected_default.id
+def test_window_priority():
+    source = SimpleNamespace(params={"cli_dates": {"start_date": "2026-01-01"}})
+    task = {"cli_dates": {"start_date": "2026-01-02"}}
+    job = {"cli_dates": {"start_date": "03.01.2026"}}
+    assert _resolve_content_window(task, job, source)["start_date"] == date(2026, 1, 3)
+    assert _resolve_content_window(task, {}, source)["start_date"] == date(2026, 1, 2)
+    assert _resolve_content_window({}, {}, source)["start_date"] == date(2026, 1, 1)

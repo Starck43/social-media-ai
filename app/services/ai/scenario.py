@@ -279,6 +279,35 @@ async def _legacy_scenario_storage(session) -> bool:
     return False
 
 
+async def linked_source_scenario(source_id: int, tenant_id: int) -> AgentScenario | None:
+    """A taskless run inherits a pin only when all active explicit pins agree.
+
+    Include paused schedules as before. Native task plans are private to their
+    runs and never supply a shared source default.
+    """
+    if any(type(value) is not int or value <= 0 for value in (source_id, tenant_id)):
+        return None
+
+    from app.core.database import async_session_maker
+    from app.models import AgentTask, Source
+    from app.models.scheduling.agent_task import agent_task_sources
+
+    async with async_session_maker() as session:
+        if not await _legacy_scenario_storage(session):
+            return None
+        links = agent_task_sources.c
+        pins = (
+            select(AgentTask.agent_scenario_id)
+            .join(agent_task_sources, links.agent_task_id == AgentTask.id)
+            .join(Source, Source.id == links.source_id)
+            .where(AgentTask.tenant_id == tenant_id, Source.tenant_id == tenant_id, Source.id == source_id)
+        )
+        scenarios = await AgentScenario.objects.filter(
+            AgentScenario.id.in_(pins), session=session, tenant_id=tenant_id, is_active=True
+        ).limit(2)
+        return scenarios[0] if len(scenarios) == 1 else None
+
+
 async def active_scenario_schedules(tenant_id: int, scenario_id: int | None):
     """Historical usage for callers with the separate schedule view grant."""
     from app.core.database import async_session_maker

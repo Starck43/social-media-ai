@@ -448,7 +448,6 @@ def _resolve_content_window(task_payload: dict[str, Any], payload: dict[str, Any
     An empty result means "no window" — collection falls back to incremental
     (last_checked) and analysis drains whatever is staged.
     """
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
     cli_dates = (
         (payload or {}).get("cli_dates")
@@ -457,8 +456,10 @@ def _resolve_content_window(task_payload: dict[str, Any], payload: dict[str, Any
     )
     if not cli_dates:
         return {}
-    start = AgentTaskManager.parse_date(cli_dates.get("start_date"))
-    end = AgentTaskManager.parse_date(cli_dates.get("end_date"))
+    from app.models.managers.task_inputs import TaskInputsMixin
+
+    start = TaskInputsMixin.parse_date(cli_dates.get("start_date"))
+    end = TaskInputsMixin.parse_date(cli_dates.get("end_date"))
     return {"start_date": start, "end_date": end}
 
 
@@ -1614,7 +1615,6 @@ async def handle_analyze(
             return await execute_task_pipeline(payload)
 
     from app.models import AgentScenario, AIAnalytics, BotAction, CollectedItem
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.services.ai.trigger_evaluator import trigger_evaluator
     from app.services.social.guards import guards_checker
     from app.types import BotActionStatus
@@ -1763,10 +1763,9 @@ async def handle_analyze(
             elif scenario_id:
                 scenario = await AgentScenario.objects.get(id=scenario_id)
             elif task is None:
-                # A staging-triggered analyze has no task of its own; if a task
-                # pinned a scenario on this source, that task owns the analysis
-                # and its model must win over the workspace default.
-                scenario = await AgentTaskManager().get_source_scenario(source.id)
+                from app.services.ai.scenario import linked_source_scenario
+
+                scenario = await linked_source_scenario(source.id, source.tenant_id)
             else:
                 scenario = None
 

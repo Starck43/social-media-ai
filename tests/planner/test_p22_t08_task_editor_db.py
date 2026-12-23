@@ -11,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models.planner import Task, TaskRun, TaskTrigger
 from app.models.planner.execution_plan import TaskPlanRevision
@@ -61,7 +62,17 @@ def _preview_form(source_id, **values):
     }
 
 
-async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, vk_sources, editor_client):
+def _allow_phrase_search(monkeypatch):
+    """Add only the search method missing from the synthetic wall-only connection."""
+    grants = settings.VK_SERVICE_METHOD_GRANTS
+    assert "newsfeed.search" not in grants
+    monkeypatch.setattr(settings, "VK_SERVICE_METHOD_GRANTS", [*grants, "newsfeed.search"])
+    monkeypatch.setattr(
+        settings, "VK_SERVICE_METHOD_SCOPES", {**settings.VK_SERVICE_METHOD_SCOPES, "newsfeed.search": []}
+    )
+
+
+async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, vk_sources, editor_client, monkeypatch):
     own, foreign = vk_sources
     with workspace.scope():
         entry = await editor_client.get("/web/tasks/new")
@@ -79,12 +90,26 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         editor = f"{target}/automation"
         invalid = await editor_client.post(editor, data=_preview_form(foreign, expected_version="1"))
         assert invalid.status_code == 422 and "Выбранный источник недоступен" in invalid.text
+        denied = await editor_client.post(editor, data=_preview_form(own, expected_version="1"))
+        assert denied.status_code == 422 and "Выбранный источник недоступен" in denied.text
+        assert 'name="confirmation"' not in denied.text
+        assert await _state(task_id) == (0, 0, None)
+
+        wall_only = settings.VK_SERVICE_METHOD_GRANTS
+        _allow_phrase_search(monkeypatch)
+        foreign_retry = await editor_client.post(editor, data=_preview_form(foreign, expected_version="1"))
+        assert foreign_retry.status_code == 422 and "Выбранный источник недоступен" in foreign_retry.text
         info = await editor_client.post(editor, data=_preview_form(own, expected_version="1"))
         assert info.status_code == 200 and 'name="confirmation"' in info.text
         confirmation = re.search(r'name="confirmation" value="([^"]+)"', info.text).group(1)
         assert await _state(task_id) == (0, 0, None)
 
         data = _preview_form(own, expected_version="1", intent="publish", confirmation=confirmation)
+        with monkeypatch.context() as revoked:
+            revoked.setattr(settings, "VK_SERVICE_METHOD_GRANTS", wall_only)
+            refused = await editor_client.post(editor, data=data)
+            assert refused.status_code == 422 and "Выбранный источник недоступен" in refused.text
+            assert await _state(task_id) == (0, 0, None)
         changed = await editor_client.post(editor, data={**data, "schedule_time": "12:00"})
         assert changed.status_code == 422
         assert await _state(task_id) == (0, 0, None)
@@ -108,7 +133,10 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         assert (await task_service.get(task_id)).status == "in_progress"
 
 
-async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(workspace, vk_sources, editor_client):
+async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(
+    workspace, vk_sources, editor_client, monkeypatch
+):
+    _allow_phrase_search(monkeypatch)
     own, foreign = vk_sources
     with workspace.scope():
         title = "Synthetic draft"
@@ -175,18 +203,16 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
             await browser.close()
 
 
-async def test_editor_creates_an_optional_scenario_and_subscription(
-    workspace, vk_sources, editor_client, monkeypatch
-):
+async def test_editor_creates_an_optional_scenario_and_subscription(workspace, vk_sources, editor_client, monkeypatch):
     from datetime import datetime, timezone
     from decimal import Decimal
 
     from sqlalchemy import delete
 
-    from app.core.config import settings
     from app.models import PersonalBillingAccount
     from app.services.task_execution_plans import execution_plan_service
 
+    _allow_phrase_search(monkeypatch)
     monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
     account = PersonalBillingAccount(
         user_id=workspace.user.id,
@@ -248,7 +274,7 @@ async def test_editor_creates_an_optional_scenario_and_subscription(
             )
 
 
-async def test_published_phrases_filter_existing_post_references(workspace, vk_sources):
+async def test_published_phrases_filter_existing_post_references(workspace, vk_sources, monkeypatch):
     from app.api.v2 import tasks as api
     from app.jobs.dispatcher import _execute_claimed
     from app.models import CollectedItem
@@ -256,6 +282,7 @@ async def test_published_phrases_filter_existing_post_references(workspace, vk_s
     from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
     from app.services.task_parameters import parse_collection_parameters
 
+    _allow_phrase_search(monkeypatch)
     source_id, _ = vk_sources
     async with async_session_maker() as session, session.begin():
         expected = CollectedItem(
@@ -336,10 +363,28 @@ async def test_review_step_republishes_the_previewed_plan(workspace, vk_sources,
         target = created.headers["location"].split("?", 1)[0]
         editor = f"{target}/automation"
         preview_data = {name: [value] for name, value in _preview_form(own, expected_version="1").items()}
-        # The wizard submits the checked chips in DOM order; the last one is «Пользователь».
+        # A saved multi-type draft includes discovery. Service access alone must refuse it.
         preview_data["source_types"] = ["group", "public", "page", "search", "user"]
         preview_data["window_type"] = ["since"]
         preview_data["start_date"] = ["2026-04-01"]
+        denied = await editor_client.post(editor, data=preview_data)
+        assert denied.status_code == 422 and "подключите личный аккаунт VK" in denied.text
+        assert await _state(int(target.rsplit("/", 1)[1])) == (0, 0, None)
+
+        from app.models.identity.user_credential import UserCredential
+        from app.utils.crypto import encrypt_secret
+
+        methods = [*settings.VK_SERVICE_METHOD_GRANTS, "newsfeed.search", "users.search", "groups.search"]
+        async with async_session_maker() as db, db.begin():
+            db.add(
+                UserCredential(
+                    user_id=workspace.user.id,
+                    platform="vk",
+                    kind="user_token",
+                    secret_encrypted=encrypt_secret("synthetic-discovery"),
+                    meta={"vk_method_grants": methods, "vk_method_scopes": {name: [] for name in methods}},
+                )
+            )
         preview = await editor_client.post(editor, data=preview_data)
         assert preview.status_code == 200 and 'name="confirmation"' in preview.text
         publish_data = _browser_form(preview.text)

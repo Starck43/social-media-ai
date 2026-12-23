@@ -103,6 +103,8 @@ async def task_create(
     # every failure below has to come back to the page that was filled in.
     next: str = Form(""),
 ):
+    from tests.shared.legacy_task_edits import update_legacy_schedule
+
     back = safe_next(next) or "/tasks"
     # `None` when the caller stayed on /tasks; the run-status modal only
     # exists there, so an external caller (onboarding) takes the plain flash.
@@ -397,7 +399,7 @@ async def task_create(
                 f"Задача «{name}» сохранена неактивной. Настройте личный AI-бюджет и подтвердите оплату для активации.",
             )
             return RedirectResponse(back, status_code=302)
-        await AgentTask.objects.update_by_id(task.id, is_active=True)
+        await update_legacy_schedule(task.id, is_active=True)
         task = await AgentTask.objects.get(id=task.id, tenant_id=tenant_id)
 
     # "Создать и выполнить" only queues the job. It used to run the handler

@@ -25,6 +25,7 @@ from app.services.social.guards import GuardsChecker
 from app.types import AgentActionType, BotActionStatus, BotTriggerType, PlatformType, SourceType, WorkspaceRoleType
 from tests.shared.fixtures.personal_workspace import personal_world
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_edits import update_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 
@@ -404,7 +405,7 @@ class TestAnalyzeHandler:
         from app.jobs.handlers import handle_analyze
         from app.models import AIAnalytics
 
-        await AgentTask.objects.update_by_id(task.id, action_type=None)
+        await update_legacy_schedule(task.id, action_type=None)
 
         analytics = await AIAnalytics.objects.create(
             source_id=source.id,
@@ -427,7 +428,7 @@ class TestAnalyzeHandler:
         from app.jobs.handlers import handle_analyze
         from app.models import AIAnalytics
 
-        await AgentTask.objects.update_by_id(task.id, rate_limit_per_hour=0)
+        await update_legacy_schedule(task.id, rate_limit_per_hour=0)
 
         analytics = await AIAnalytics.objects.create(
             source_id=source.id,

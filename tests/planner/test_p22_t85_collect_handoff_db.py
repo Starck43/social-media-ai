@@ -34,6 +34,7 @@ from tests.shared.collect_handoff import switch_collection as _switch
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.legacy_source_links import LegacySourceLinks
+from tests.shared.legacy_task_edits import update_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -44,16 +45,14 @@ async def test_reject_drift_without_disarming_old_schedule(drill, workspace, vk_
         schedule_id, expected = await _prepare(workspace, vk_sources[0])
         with pytest.raises(LegacyMappingConflict, match="stale_handoff"):
             await switch(schedule_id, **{**expected, "expected_version": expected["expected_version"] + 1})
-        await AgentTask.objects.update_by_id(schedule_id, dry_run=True)
+        await update_legacy_schedule(schedule_id, dry_run=True)
         with pytest.raises(LegacyMappingConflict, match="stale_handoff"):
             await switch(schedule_id, **expected)
         row = await AgentTask.objects.get(id=schedule_id)
         with pytest.raises(LegacyMappingConflict, match="unsupported_collection"):
             await switch(schedule_id, **{**expected, "expected_fingerprint": _agent_fingerprint(row)})
         assert row.is_active and row.next_run_at is not None
-        await AgentTask.objects.update_by_id(
-            schedule_id, dry_run=False, next_run_at=row.next_run_at + timedelta(minutes=1)
-        )
+        await update_legacy_schedule(schedule_id, dry_run=False, next_run_at=row.next_run_at + timedelta(minutes=1))
         changed = await AgentTask.objects.get(id=schedule_id)
         with pytest.raises(LegacyMappingConflict, match="cursor_drift"):
             await switch(schedule_id, **{**expected, "expected_fingerprint": _agent_fingerprint(changed)})

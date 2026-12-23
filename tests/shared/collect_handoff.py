@@ -23,6 +23,7 @@ from scripts.rehearse_collect_handoff import switch
 from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.legacy_task_creation import create_task_with_sources
+from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.payer_cleanup import purge_task_payer_consents
 
 
@@ -72,7 +73,7 @@ async def prepare_collection(workspace, source_id):
     with pytest.raises(PersonalBillingUnavailable, match="consent"):
         await resolve_scheduled_task_payer(task_id=schedule.id, tenant_id=tenant)
     await consent_current_user_as_task_payer(schedule.id)
-    await AgentTask.objects.update_by_id(schedule.id, name="Edited collection")
+    await update_legacy_schedule(schedule.id, name="Edited collection")
     projection = await project_legacy_task(tenant, "agent", schedule.id)
     assert projection.title == "Edited collection"
     row = await AgentTask.objects.get(id=schedule.id)

@@ -403,6 +403,7 @@ def task_pause(
     from app.core.tenant_context import tenant_scope
     from app.models import AgentTask
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_task_edits import update_legacy_schedule
 
     async def _run():
         tenant_id = await _require_explicit_tenant(tenant)
@@ -416,7 +417,7 @@ def task_pause(
             if len(matches) != 1:
                 rprint("[red]Task name is ambiguous in the selected workspace[/red]")
                 raise typer.Exit(EXIT_TARGET_UNRESOLVED)
-            await AgentTask.objects.update_by_id(matches[0].id, is_active=resume)
+            await update_legacy_schedule(matches[0].id, is_active=resume)
             where = await tenant_label(tenant_id)
         rprint(f"[green]{'Resumed' if resume else 'Paused'} '{name}'[/green] in {where}")
         return {
@@ -478,6 +479,7 @@ def task_update(
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
     from tests.shared.legacy_source_links import LegacySourceLinks
+    from tests.shared.legacy_task_edits import update_legacy_schedule
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     parsed_patch: dict | None = None
@@ -631,13 +633,13 @@ def task_update(
                     session = new_session()
                     try:
                         async with session.begin():
-                            await AgentTask.objects.update_by_id(task.id, session=session, **updates)
+                            await update_legacy_schedule(task.id, session=session, **updates)
                             with service_permission_scope("agenttask", "update"):
                                 await LegacySourceLinks().set_sources(task.id, planned_sources or [], session=session)
                     finally:
                         await session.close()
                 else:
-                    await AgentTask.objects.update_by_id(task.id, **updates)
+                    await update_legacy_schedule(task.id, **updates)
                     if source_ids is not None:
                         parsed = _split_ints(source_ids)
                         await _check_task_sources(parsed, task.tenant_id)

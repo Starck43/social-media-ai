@@ -334,6 +334,7 @@ def _task_module(path=TASKS):
             ),
             "app.models.managers.agent_task_manager": NS(AgentTaskManager=TaskManager),
             "tests.shared.legacy_source_links": NS(LegacySourceLinks=TaskManager),
+            "tests.shared.legacy_task_edits": NS(update_legacy_schedule=manager.update_by_id),
             "app.models.managers.job_manager": NS(JobManager=NS(lock_source_admission=AsyncMock())),
             "app.tasks.cron": NS(
                 validate_cron=lambda cron: True,

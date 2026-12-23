@@ -121,11 +121,11 @@ async def _pause(tenant_id: int, task_id: int) -> None:
 
 
 async def _activate(tenant_id: int, task_id: int) -> None:
-    """Resume a task the way the task form does — the operator's own move."""
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    """Reproduce the historical operator resume after a scoped deletion."""
+    from tests.shared.legacy_task_edits import update_legacy_schedule
 
     with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-        await AgentTaskManager().update_by_id(task_id, is_active=True)
+        await update_legacy_schedule(task_id, is_active=True)
 
 
 async def _delete(tenant_id: int, source_id: int):

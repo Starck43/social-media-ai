@@ -87,6 +87,7 @@ async def task_add(
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
     from app.utils.date_parsing import parse_date
+    from tests.shared.legacy_task_edits import update_legacy_schedule
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     plan_block = None
@@ -255,7 +256,7 @@ async def task_add(
             from app.services.billing.payer import consent_current_user_as_task_payer
 
             await consent_current_user_as_task_payer(task.id)
-            await AgentTask.objects.update_by_id(task.id, is_active=True)
+            await update_legacy_schedule(task.id, is_active=True)
             result["active"] = True
         except Exception:
             # Keep the task available for explicit setup, but never activate an
@@ -327,6 +328,7 @@ async def task_update(
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
     from app.utils.date_parsing import parse_date
     from tests.shared.legacy_source_links import LegacySourceLinks
+    from tests.shared.legacy_task_edits import update_legacy_schedule
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     session = new_session()
@@ -518,7 +520,7 @@ async def task_update(
                 if cron is None or cron == task.cron_expr:
                     updates["next_run_at"] = next_run_at(new_cron, resolve_tz(tenant))
 
-            await AgentTask.objects.update_by_id(task.id, session=session, **updates)
+            await update_legacy_schedule(task.id, session=session, **updates)
             if source_ids is not None:
                 await LegacySourceLinks().set_sources(task.id, source_ids, session=session)
 
@@ -547,12 +549,13 @@ async def task_update(
 
 async def task_pause(name: str, pause: bool = True) -> dict[str, Any]:
     from app.models import AgentTask
+    from tests.shared.legacy_task_edits import update_legacy_schedule
 
     task = await AgentTask.objects.get(name=name)
     if task is None:
         return {"error": f"Task {name!r} not found"}
     try:
-        updated = await AgentTask.objects.update_by_id(task.id, is_active=not pause)
+        updated = await update_legacy_schedule(task.id, is_active=not pause)
     except LegacyExecutionTransferred as error:
         return _transferred_schedule(error)
     if updated is None:

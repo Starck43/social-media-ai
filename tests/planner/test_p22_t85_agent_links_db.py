@@ -21,6 +21,7 @@ from app.services.user.auth import get_authenticated_user
 from app.web import task_routes, task_surface
 from scripts.rehearse_task_fence import _check_target
 from tests.shared import legacy_agent_writers
+from tests.shared.legacy_task_edits import update_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -150,8 +151,8 @@ async def test_mutations_and_results_stay_in_the_reviewed_namespace(workspace):
             stale = await client.patch(old + "/pause?resume=true")
             assert stale.status_code == 409 and stale.json()["detail"]["code"] == "legacy_write_retired"
             assert not (await AgentTask.objects.get(id=schedule.id)).is_active
-            # Retained manager behavior still matters for reversal, independent of HTTP retirement.
-            await AgentTask.objects.update_by_id(schedule.id, is_active=True)
+            # Exercise the historical edit for reversal, independent of HTTP retirement.
+            await update_legacy_schedule(schedule.id, is_active=True)
             assert (await AgentTask.objects.get(id=schedule.id)).is_active
             projected = await work_tasks.work_task_get(mirror.id)
             refusal = await work_tasks.work_task_pause(mirror.id, projected["version"], "Legacy schedule")

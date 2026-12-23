@@ -17,6 +17,7 @@ from app.models import AgentTask, DigestRun, Job
 from app.models.managers.digest_run_manager import DIGEST_RUN_IN_PROGRESS, FORCED_TAKEOVER_AFTER
 from app.services.digest import builder
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_edits import update_legacy_schedule
 
 SCHEDULE_NAME = "it-digest-lease"
 
@@ -39,7 +40,7 @@ async def _cleanup():
     finally:
         await wipe()
         for task_id in foreign:
-            await AgentTask.objects.update_by_id(task_id, is_active=True)
+            await update_legacy_schedule(task_id, is_active=True)
 
 
 @pytest.fixture(autouse=True)

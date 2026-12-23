@@ -26,6 +26,7 @@ from app.models import Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import PlatformRoleType, WorkspaceRoleType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_edits import update_legacy_schedule
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав для этого действия"
@@ -440,7 +441,7 @@ async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
         from app.jobs.handlers import _resolve_sources
 
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().update_by_id(task.id, is_active=True)
+            await update_legacy_schedule(task.id, is_active=True)
         with tenant_scope(tenant_id):
             resolved = await _resolve_sources(SimpleNamespace(id=task.id, tenant_id=tenant_id, sources=[], payload={}))
         assert {row.id for row in resolved} == {source.id}

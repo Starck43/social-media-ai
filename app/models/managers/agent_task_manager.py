@@ -67,33 +67,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         await require_schedule_storage(session)
         raise ScheduleRetired("retired_schedule_create")
 
-    # Fields that define what the next occurrence will do. A change to any of
-    # them makes an already queued occurrence a stale plan: it carries the
-    # payload/schedule snapshot taken at admission time.
-    PENDING_OCCURRENCE_FIELDS = (
-        "job_type",
-        "cron_expr",
-        "payload",
-        "agent_scenario_id",
-        "next_run_at",
-        "trigger_type",
-        "trigger_config",
-        "action_type",
-        "rate_limit_per_hour",
-        "cooldown_seconds",
-        "dry_run",
-    )
-
-    @classmethod
-    def _replaces_pending_occurrence(cls, current: "AgentTask", values: dict[str, Any]) -> bool:
-        """Whether this update invalidates the task's queued occurrence."""
-        if values.get("is_active") is False and current.is_active is not False:
-            return True
-        return any(
-            field in values and values[field] != getattr(current, field, None)
-            for field in cls.PENDING_OCCURRENCE_FIELDS
-        )
-
     async def _lock_task_for_mutation(self, session: "AsyncSession", task_id: int):
         """Take the admission gate before a task row lock and refresh identity state."""
         from sqlalchemy import select
@@ -120,9 +93,9 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             await compatibility_writer.require_agent_writer(session, row)
         return row
 
-    @require_permission("agenttask", ActionType.UPDATE)
-    @with_db_session
-    async def update_by_id(self, instance_id: int, session: "AsyncSession", **kwargs: Any) -> Optional["AgentTask"]:
+    async def _lock_and_validate_update(
+        self, session: "AsyncSession", instance_id: int, kwargs: dict[str, Any]
+    ) -> Optional["AgentTask"]:
         if {"id", "tenant_id"}.intersection(kwargs):
             raise ValueError("AgentTask identity fields cannot be updated")
         self._validate_write_fields(kwargs)
@@ -160,17 +133,34 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             current.tenant_id,
             kwargs.get("agent_scenario_id", current.agent_scenario_id),
         )
-        replaces_pending = self._replaces_pending_occurrence(current, kwargs)
-        updated = await super()._update_row(instance_id, session=session, **kwargs)
-        if replaces_pending and updated is not None:
+        return current
+
+    @staticmethod
+    async def _refresh_after_update(session: "AsyncSession", updated: "AgentTask", *, replaces_pending: bool) -> None:
+        if replaces_pending:
             from .job_manager import JobManager
 
             await JobManager().delete_pending_for_task(session, tenant_id=updated.tenant_id, task_id=updated.id)
-        if updated is not None:
-            from app.services.planner.legacy_migration import compatibility_writer
+        from app.services.planner.legacy_migration import compatibility_writer
 
-            await compatibility_writer.refresh_agent(session, updated)
-        return updated
+        await compatibility_writer.refresh_agent(session, updated)
+
+    @require_permission("agenttask", ActionType.UPDATE)
+    @with_db_session
+    async def update_by_id(self, instance_id: int, session: "AsyncSession", **kwargs: Any) -> Optional["AgentTask"]:
+        """Allow a scoped stop, never a new plan, reactivation or worker outcome."""
+        current = await self._lock_and_validate_update(session, instance_id, kwargs)
+        if current is None:
+            return None
+        if len(kwargs) != 1 or kwargs.get("is_active") is not False:
+            raise ScheduleRetired("retired_schedule_update")
+
+        was_active = current.is_active
+        current.is_active = False
+        await session.flush()
+        await session.refresh(current)
+        await self._refresh_after_update(session, current, replaces_pending=was_active)
+        return current
 
     @require_permission("agenttask", ActionType.UPDATE)
     async def update(self, **values: Any) -> int:

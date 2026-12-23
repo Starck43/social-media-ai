@@ -38,6 +38,7 @@ from app.services.collection.mention_lanes import mention_lane_queries, mention_
 from app.services.collection.planner import query_source_spec
 from app.types import SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 # --- phrase derivation (no database) ----------------------------------------
@@ -326,7 +327,7 @@ async def test_a_collected_wall_source_writes_one_evidence_row(workspace, task, 
         },
     )
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        await AgentTaskManager().update_by_id(task.id, payload={"collection": {"limit": 2}})
+        await update_legacy_schedule(task.id, payload={"collection": {"limit": 2}})
         assert await AgentTaskManager().add_sources(task.id, [wall_source.id]) == 1
 
         payload = await _claimed_payload(task)

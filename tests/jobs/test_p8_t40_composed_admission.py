@@ -39,6 +39,7 @@ from app.services.billing.payer import configure_current_personal_account
 from app.services.task_plans import apply_task_plan
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.legacy_task_launch import launch_social_task
 from tests.support.schema_guard import require_isolated_schema
 
@@ -191,7 +192,7 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
     with tenant_scope(launch_workspace.tenant.id):
         assert await Job.objects.filter(agent_task_id=task.id) == []
     with launch_workspace.actor_scope():
-        await AgentTask.objects.update_by_id(task.id, is_active=True)
+        await update_legacy_schedule(task.id, is_active=True)
         resumed = await AgentTask.objects.get(id=task.id)
         assert resumed is not None
         resumed_due = resumed.next_run_at
@@ -209,6 +210,6 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
             {**plan, "digest": {**plan["digest"], "window": {"type": "rolling", "days": 8}}},
             job_type="analyze",
         )
-        await AgentTask.objects.update_by_id(task.id, payload=edited)
+        await update_legacy_schedule(task.id, payload=edited)
     with tenant_scope(launch_workspace.tenant.id):
         assert await Job.objects.filter(agent_task_id=task.id) == []

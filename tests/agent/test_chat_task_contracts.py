@@ -31,7 +31,7 @@ from app.core import database as database_module
 from app.core.config import settings
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.tasks import cron as cron_module
-from tests.shared import legacy_agent_writers, legacy_task_creation
+from tests.shared import legacy_agent_writers, legacy_task_creation, legacy_task_edits
 from tests.shared.legacy_source_links import LegacySourceLinks
 
 TASK_NAME = "chat-task"
@@ -234,6 +234,7 @@ def install(monkeypatch):
 
         monkeypatch.setattr(model_package, "AgentTask", _model(task_store))
         monkeypatch.setattr(legacy_task_creation, "create_legacy_schedule", task_store.create)
+        monkeypatch.setattr(legacy_task_edits, "update_legacy_schedule", task_store.update_by_id)
         monkeypatch.setattr(model_package, "Source", _model(source_store))
         monkeypatch.setattr(model_package, "Tenant", _model(tenant_store))
         monkeypatch.setattr(model_package, "AgentScenario", _model(scenario_store))

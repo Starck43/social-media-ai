@@ -27,6 +27,7 @@ from app.services.social import connections
 from app.types import WorkspaceRoleType
 
 from tests.web.test_web_settings import _client, _csrf, _invitee, _login
+from tests.shared.legacy_task_edits import update_legacy_schedule
 
 # isort: on
 
@@ -190,7 +191,7 @@ async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(atte
     users, workspaces, _ = data
     with tenant_scope(bypass=True), operator_permission_scope():
         task = await AgentTask.objects.filter(tenant_id=workspaces[0]).first()
-        await AgentTask.objects.update_by_id(
+        await update_legacy_schedule(
             task.id, last_status="failed", last_run_at=datetime.now(timezone.utc) - timedelta(minutes=1)
         )
     failure = await event(workspaces[0], "task", task.id, "API_ERROR")
@@ -231,7 +232,7 @@ async def test_partial_feed_reports_fresh_task_identity_and_recovery(attention, 
     _, workspaces, _ = data
     with tenant_scope(bypass=True), operator_permission_scope():
         task = await AgentTask.objects.filter(tenant_id=workspaces[0]).first()
-        await AgentTask.objects.update_by_id(
+        await update_legacy_schedule(
             task.id, last_status="failed", last_run_at=datetime.now(timezone.utc) - timedelta(minutes=1)
         )
     row = await create_event(workspaces[0], "task", task.id, "API_ERROR")

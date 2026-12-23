@@ -152,7 +152,11 @@ async def test_retired_single_edit_keeps_schedule_and_queue(workspace, changes):
     with workspace.scope():
         stored = await AgentTask.objects.get(id=task.id)
         assert stored.is_active is (changes.get("is_active") is not True)
-        assert (stored.payload, stored.cron_expr, stored.last_status) == (task.payload, task.cron_expr, task.last_status)
+        assert (stored.payload, stored.cron_expr, stored.last_status) == (
+            task.payload,
+            task.cron_expr,
+            task.last_status,
+        )
         assert await Job.objects.filter(id=job.id).exists() is (changes.get("is_active") is not True)
 
 
@@ -170,4 +174,24 @@ async def test_stop_preserves_actor_scope_and_caller_rollback(workspace):
             assert await db.get(Job, job.id) is None
             await db.rollback()
         assert (await AgentTask.objects.get(id=task.id)).is_active
+        assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
+
+
+async def test_historical_edits_preserve_update_grants_and_transaction(workspace):
+    from tests.shared.legacy_task_edits import update_legacy_schedule
+
+    task, job = await _schedule(workspace)
+    with workspace.scope(grants=workspace_grants("viewer")):
+        with pytest.raises(PermissionDeniedError, match="agenttask.update"):
+            await update_legacy_schedule(task.id, session=object(), is_active=True)
+    with workspace.scope(1):
+        assert await update_legacy_schedule(task.id, name="foreign") is None
+    with workspace.scope():
+        async with async_session_maker() as db:
+            edited = await update_legacy_schedule(task.id, session=db, cron_expr="0 7 * * *")
+            assert edited.cron_expr == "0 7 * * *"
+            assert await db.get(Job, job.id) is None
+            await db.rollback()
+        stored = await AgentTask.objects.get(id=task.id)
+        assert (stored.name, stored.cron_expr) == (task.name, task.cron_expr)
         assert (await Job.objects.get(id=job.id)).agent_task_id == task.id

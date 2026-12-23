@@ -31,6 +31,7 @@ from app.services.collection.pages import Page
 from app.services.monitoring.selection import SelectionScope
 from app.types import SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 
@@ -786,7 +787,7 @@ async def test_receipt_only_staged_skip_does_not_replay_old_analytics_actions(so
     items = _items(1)
     await _collector(items).collect_from_source(source, analyze=False, run_id=667)
     task, _scenario = await _task_with_scenario()
-    await AgentTask.objects.update_by_id(task.id, action_type=AgentActionType.COMMENT)
+    await update_legacy_schedule(task.id, action_type=AgentActionType.COMMENT)
     old = await AIAnalytics.objects.create(
         source_id=source.id,
         analysis_date=date.today(),
@@ -915,7 +916,7 @@ async def test_analyze_window_filters_staged_items_by_published_at(source, monke
     monkeypatch.setattr(analyzer_mod.AIAnalyzer, "analyze_content", fake_analyze)
     task, scenario = await _task_with_scenario()
     # Window: only 2026-06-01 onward.
-    await AgentTask.objects.update_by_id(task.id, payload={"cli_dates": {"start_date": "2026-06-01"}})
+    await update_legacy_schedule(task.id, payload={"cli_dates": {"start_date": "2026-06-01"}})
     task = await AgentTask.objects.get(id=task.id)
     try:
         await handlers.handle_analyze({"agent_task_id": task.id})

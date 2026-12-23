@@ -138,6 +138,7 @@ async def create_task(
     """Create a new scheduled task."""
     from app.models.managers.tenant_manager import tenants
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
+    from tests.shared.legacy_task_edits import update_legacy_schedule
 
     # Check for duplicate name in workspace
     existing = await AgentTask.objects.filter(name=request.name).first()
@@ -281,7 +282,7 @@ async def create_task(
                     status_code=409,
                     detail=f"Task {task.id} was saved inactive; configure personal billing and consent before activation.",
                 ) from error
-            await AgentTask.objects.update_by_id(task.id, is_active=True)
+            await update_legacy_schedule(task.id, is_active=True)
             task = await AgentTask.objects.get(id=task.id)
 
     return _task_response(task)
@@ -293,6 +294,8 @@ async def update_task(
     _user=Depends(require_model_perm("agenttask", ActionType.UPDATE)),
 ):
     """Update a task — only provided fields are changed."""
+    from tests.shared.legacy_task_edits import update_legacy_schedule
+
     task = await AgentTask.objects.get(id=task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -388,7 +391,7 @@ async def update_task(
         with tenant_scope(task.tenant_id):
             async with session.begin():
                 if updates or task_plan_supplied:
-                    await AgentTask.objects.update_by_id(task_id, session=session, **updates)
+                    await update_legacy_schedule(task_id, session=session, **updates)
                 if task_plan_supplied:
                     with service_permission_scope("agenttask", "update"):
                         await LegacySourceLinks().set_sources(task_id, source_ids or [], session=session)
@@ -428,6 +431,8 @@ async def pause_task(
     _user=Depends(require_model_perm("agenttask", ActionType.UPDATE)),
 ):
     """Pause or resume a task."""
+    from tests.shared.legacy_task_edits import update_legacy_schedule
+
     task = await AgentTask.objects.get(id=task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -436,7 +441,7 @@ async def pause_task(
     # the persisted tenant of the already-scoped task for that lock.
     try:
         with tenant_scope(task.tenant_id):
-            await AgentTask.objects.update_by_id(task_id, is_active=resume)
+            await update_legacy_schedule(task_id, is_active=resume)
     except LegacyExecutionTransferred as error:
         raise _write_conflict(error.schedule_id, "POST /api/v2/tasks/{task_id}/schedule") from None
     task = await AgentTask.objects.get(id=task_id)

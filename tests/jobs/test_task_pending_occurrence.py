@@ -48,6 +48,7 @@ from app.types import AgentActionType, BotTriggerType, SourceType
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_edits import update_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 
@@ -132,7 +133,9 @@ async def stored_task(tenant: Tenant, task: AgentTask) -> AgentTask | None:
 
 async def update_task(tenant: Tenant, task: AgentTask, **changes) -> AgentTask | None:
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
-        return await AgentTask.objects.update_by_id(task.id, **changes)
+        if len(changes) == 1 and changes.get("is_active") is False:
+            return await AgentTask.objects.update_by_id(task.id, **changes)
+        return await update_legacy_schedule(task.id, **changes)
 
 
 async def make_source(tenant: Tenant, name: str) -> Source:

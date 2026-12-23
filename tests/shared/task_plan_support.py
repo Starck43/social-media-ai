@@ -125,7 +125,6 @@ def adapter_update(surface, payload, changes):
     objects = NS(
         get=AsyncMock(return_value=row),
         filter=AsyncMock(return_value=[row]),
-        update_by_id=update,
     )
     model = NS(objects=objects)
     manager = type(
@@ -146,6 +145,7 @@ def adapter_update(surface, payload, changes):
         "app.models": NS(AgentTask=model, Tenant=NS(objects=NS(get=AsyncMock(return_value=NS(timezone="UTC"))))),
         "app.models.managers.agent_task_manager": NS(AgentTaskManager=manager),
         "tests.shared.legacy_source_links": NS(LegacySourceLinks=manager),
+        "tests.shared.legacy_task_edits": NS(update_legacy_schedule=update),
         "app.models.managers.tenant_manager": NS(tenants=NS(get=AsyncMock(return_value=NS(timezone="UTC")))),
         "app.services.monitoring.selection": load_isolated_source(
             "_plan_selection", ROOT / "app/services/monitoring/selection.py"

@@ -25,6 +25,7 @@ from app.jobs import dispatcher
 from app.jobs.claim_outcomes import OutcomeAck
 from app.models import AgentTask, TenantUser, WorkspaceRole
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_edits import update_legacy_schedule
 
 
 def _load_dep(name, path):
@@ -65,7 +66,7 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def seed_summary(self):
         with tenant_scope(self.own.id), service_permission_scope("agenttask", "update"):
-            await AgentTask.objects.update_by_id(
+            await update_legacy_schedule(
                 self.task.id,
                 last_status="prior",
                 last_error="prior",
@@ -297,9 +298,7 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
         its schedule even when the run succeeds.
         """
         with tenant_scope(self.own.id), service_permission_scope("agenttask", "update"):
-            await AgentTask.objects.update_by_id(
-                self.task.id, payload={"deactivate_after_success": True}, is_active=True
-            )
+            await update_legacy_schedule(self.task.id, payload={"deactivate_after_success": True}, is_active=True)
         job, claim = await self.acquired(task_id=self.task.id)
         await self.done(claim, result={"ok": True})
 
@@ -311,7 +310,7 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_regular_task_stays_scheduled_after_success(self):
         with tenant_scope(self.own.id), service_permission_scope("agenttask", "update"):
-            await AgentTask.objects.update_by_id(self.task.id, payload={}, is_active=True)
+            await update_legacy_schedule(self.task.id, payload={}, is_active=True)
         job, claim = await self.acquired(task_id=self.task.id)
         await self.done(claim, result={"ok": True})
 

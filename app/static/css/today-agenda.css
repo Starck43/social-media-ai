@@ -616,9 +616,10 @@ a.today-signal-lead:hover,
 }
 
 dialog.shell-dialog.today-confirm-dialog {
+    inset: 0;
     margin: auto;
     width: min(28rem, calc(100vw - 2rem));
-    height: auto;
+    height: fit-content;
     max-height: calc(100dvh - 2rem);
     border-radius: var(--ui-radius-card);
     padding: 1.25rem 1.35rem;

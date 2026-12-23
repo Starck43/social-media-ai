@@ -39,6 +39,10 @@ def describe(row, schedule, now):
     paused = getattr(row, "paused_at", None)
     last_status = getattr(row, "last_run_status", None)
     last_by_schedule = bool(getattr(row, "last_run_by_schedule", False))
+    scheduled_status = getattr(row, "last_scheduled_run_status", None)
+    if scheduled_status is None and last_by_schedule:
+        scheduled_status = last_status
+    last_by_schedule = last_by_schedule or scheduled_status is not None
     today = now.date()
     late = (due_at < now if due_at else due_day < today) if due_day else False
     if (
@@ -87,7 +91,7 @@ def describe(row, schedule, now):
     deadline = due_at.strftime("%d.%m, %H:%M") if due_at else due_day.strftime("%d.%m.%Y") if due_day else ""
     deadline_at = due_at or (datetime.combine(due_day, time.max, tzinfo=now.tzinfo) if due_day else None)
     last = RUN_STATES.get(last_status)
-    schedule_run_done = bool(recurring and last_by_schedule and last_status == "done")
+    schedule_run_done = bool(recurring and last_by_schedule and scheduled_status == "done")
     visibility = str(getattr(row, "visibility", "private") or "private")
     return {
         "agenda_bucket": bucket,
@@ -178,7 +182,6 @@ async def decorate_tasks(session, rows, identity, *, now):
         select(
             TaskRun.task_id,
             TaskRun.status,
-            TaskRun.trigger_id.is_not(None).label("by_schedule"),
             func.row_number()
             .over(partition_by=TaskRun.task_id, order_by=(TaskRun.created_at.desc(), TaskRun.id.desc()))
             .label("n"),
@@ -186,13 +189,29 @@ async def decorate_tasks(session, rows, identity, *, now):
         .where(TaskRun.tenant_id == tenant_id, TaskRun.task_id.in_(task_ids))
         .subquery()
     )
-    last_rows = (
+    last_rows = (await session.execute(select(ordered.c.task_id, ordered.c.status).where(ordered.c.n == 1))).all()
+    last = {tid: status for tid, status in last_rows}
+    scheduled_ordered = (
+        select(
+            TaskRun.task_id,
+            TaskRun.status,
+            func.row_number()
+            .over(partition_by=TaskRun.task_id, order_by=(TaskRun.created_at.desc(), TaskRun.id.desc()))
+            .label("n"),
+        )
+        .where(
+            TaskRun.tenant_id == tenant_id,
+            TaskRun.task_id.in_(task_ids),
+            TaskRun.trigger_id.is_not(None),
+        )
+        .subquery()
+    )
+    scheduled_rows = (
         await session.execute(
-            select(ordered.c.task_id, ordered.c.status, ordered.c.by_schedule).where(ordered.c.n == 1)
+            select(scheduled_ordered.c.task_id, scheduled_ordered.c.status).where(scheduled_ordered.c.n == 1)
         )
     ).all()
-    last = {tid: status for tid, status, _ in last_rows}
-    last_by_schedule = {tid: bool(by_sched) for tid, _, by_sched in last_rows}
+    last_scheduled = {tid: status for tid, status in scheduled_rows}
     plans = dict(
         (
             await session.execute(
@@ -274,7 +293,8 @@ async def decorate_tasks(session, rows, identity, *, now):
             trigger_enabled=bool(trigger and trigger.enabled),
             trigger_next=trigger.next_due_at if trigger else None,
             last_run_status=last.get(row.id),
-            last_run_by_schedule=last_by_schedule.get(row.id, False),
+            last_run_by_schedule=row.id in last_scheduled,
+            last_scheduled_run_status=last_scheduled.get(row.id),
             occurrence_index=row.occurrence_index,
             may_complete=can_edit,
             may_reopen=row.id in reopenable,

@@ -72,7 +72,11 @@ def write_workspace_cookie(request: Request, response: Response, user_id: int, t
 def workspace_cookie_header(request: Request, user_id: int, tenant_id: int) -> bytes:
     carrier = Response()
     write_workspace_cookie(request, carrier, user_id, tenant_id)
-    return carrier.raw_headers[0][1]
+    prefix = f"{COOKIE}=".encode("latin-1")
+    for name, value in carrier.raw_headers:
+        if name.lower() == b"set-cookie" and value.startswith(prefix):
+            return value
+    raise RuntimeError("workspace preference cookie header missing")
 
 
 def remember_workspace(request: Request, response: Response, user_id: int, tenant_id: int):

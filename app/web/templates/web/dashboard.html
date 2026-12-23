@@ -130,7 +130,7 @@
                 "data-context-id": "new_task",
                 "data-context-title": "Новая задача",
                 "data-context-summary": "Подбор типа задачи, источников и расписания",
-                "data-context-suggestions": _new_task_suggestions | tojson
+                "data-context-suggestions": _new_task_suggestions | tojson | forceescape
             } if can_open_chat else {},
             attrs={"data-home-next-step": ""},
         ) }}

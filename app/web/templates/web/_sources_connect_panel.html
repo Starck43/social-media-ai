@@ -6,9 +6,11 @@
     <h3 class="text-xs font-semibold">Настроенные источники</h3>
     <ul class="space-y-1 text-xs">
         {% for src in configured_sources_preview %}
+        {% set _src_name = src.get('name') or src.get('title') or src.get('external_id') or '' %}
+        {% set _src_kind = src.get('platform_label') or src.get('platform') or src.get('kind') or '' %}
         <li class="flex items-center justify-between gap-2 py-1">
-            <span class="truncate font-medium">{{ src.name or src.title or src.external_id }}</span>
-            <span class="ui-muted shrink-0">{{ src.platform_label or src.platform or src.kind }}</span>
+            <span class="truncate font-medium">{{ _src_name }}</span>
+            <span class="ui-muted shrink-0">{{ _src_kind }}</span>
         </li>
         {% endfor %}
     </ul>

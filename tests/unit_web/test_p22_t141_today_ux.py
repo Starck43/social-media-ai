@@ -122,7 +122,10 @@ def test_onboarding_start_here_replaces_connect_source_with_agent_drawer_and_tas
     assert agent_btn is not None
     assert agent_btn.get_text(strip=True) == "Поручить агенту"
     assert agent_btn["data-context-title"] == "Новая задача"
-    assert "Мониторинг соцсетей" in agent_btn["data-context-suggestions"]
+    import json
+
+    suggestions = json.loads(agent_btn["data-context-suggestions"])
+    assert any(item.get("label") == "Мониторинг соцсетей" for item in suggestions)
     assert dom.select_one("[data-unified-editor-dialog]") is not None
 
     # Inside task creation, step "type" offers "Подключить источники" opening right sidebar reusing _sources_connect_panel.html.
@@ -137,7 +140,7 @@ def test_onboarding_start_here_replaces_connect_source_with_agent_drawer_and_tas
             form_values={},
             automation={
                 "platforms": {"vk": "ВКонтакте", "telegram": "Telegram"},
-                "sources": [{"id": 1, "name": "Группа ВК", "platform_label": "ВКонтакте"}],
+                "sources": [{"id": 1, "name": "Группа ВК", "platform": "vk", "platform_label": "ВКонтакте"}],
                 "scenarios": [],
                 "can_digest": False,
                 "can_create_scenario": False,
@@ -231,12 +234,32 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
             headers={"Cache-Control": "no-store"},
         )
 
+    async def select_workspace_route(request):
+        form = await request.form()
+        return await auth_mod.select_workspace(
+            request, tenant_id=int(form.get("tenant_id") or 0), token=str(form.get("_csrf", ""))
+        )
+
+    async def logout_route(request):
+        form = await request.form()
+        return await auth_mod.logout(request, token=str(form.get("_csrf", "")))
+
+    async def login_route(request):
+        form = await request.form()
+        return await auth_mod.login_submit(
+            request,
+            username=str(form.get("username", "")),
+            password=str(form.get("password", "")),
+            next=str(form.get("next", "")),
+            token=str(form.get("_csrf", "")),
+        )
+
     mini = Starlette(
         routes=[
             Route("/web/", current_ws, methods=["GET"]),
-            Route("/workspaces/select", auth_mod.select_workspace, methods=["POST"]),
-            Route("/web/logout", auth_mod.logout, methods=["POST"]),
-            Route("/web/login", auth_mod.login_submit, methods=["POST"]),
+            Route("/workspaces/select", select_workspace_route, methods=["POST"]),
+            Route("/web/logout", logout_route, methods=["POST"]),
+            Route("/web/login", login_route, methods=["POST"]),
         ]
     )
     mini.state.csrf_manager = CSRFTokenManager(secret_key="test-secret-p22-t141", expire_minutes=60 * 24)
@@ -452,7 +475,7 @@ def test_today_plan_minimal_cards_centered_confirm_and_right_drawers(width, them
     for unwanted in ("#21", "#17", "#1", "#22", "В работе", "Критический приоритет", "Закрыта сегодня"):
         assert unwanted not in plan_text
     assert not plan.select('button[value="snooze"], button[value="dismiss"]')
-    assert not plan.select("a.ui-button", string=lambda s: s and "Результаты" in s)
+    assert not [a for a in plan.select("a.ui-button") if "Результаты" in a.get_text(" ", strip=True)]
 
     # Interactive Chromium verification of borderless plan, baseline-aligned "Управление", icon agent drawer, results title click, and centered confirm.
     doc = raw_html.replace(

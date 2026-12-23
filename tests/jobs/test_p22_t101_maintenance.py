@@ -1,14 +1,15 @@
 """T101 private maintenance rehearsal with real admission and synthetic outcomes."""
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
+from app.core.config import settings
 from app.core.database import async_session_maker
-from app.jobs.claim_outcomes import JobClaim
+from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.models import AgentTask, Job, MaintenanceSchedule
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
@@ -419,3 +420,89 @@ async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, worksp
                 assert await _transferred(db, task) is None
                 assert (await db.get(Job, job.id)).status == "done"
             assert await admission_audit(tenant) == {**before, "legacy_cursor_reference": 0}
+
+
+@pytest.mark.parametrize("cost", [None, 0, 0.12])
+async def test_claimed_retry_rejects_late_outcomes_and_keeps_cost(drill, workspace, cost):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, payload={"deactivate_after_success": True})
+        async with async_session_maker() as db, db.begin():
+            job = Job(
+                tenant_id=tenant,
+                agent_task_id=task,
+                job_type="planner.events.daily",
+                payload={},
+                status="pending",
+                run_at=NOW,
+                max_attempts=3,
+            )
+            db.add(job)
+            await db.flush()
+        manager = JobManager()
+        first = JobClaim.capture(await manager.claim_job(job.id, now=NOW))
+        before = datetime.now(timezone.utc)
+        retry = await manager.mark_failed(job.id, "retry", claim=first)
+        assert retry.acknowledgement == OutcomeAck.RETRY
+        async with async_session_maker() as db:
+            pending = await db.get(Job, job.id)
+            assert pending.status == "pending" and pending.result is None
+            assert pending.run_at >= before + timedelta(seconds=settings.JOB_RETRY_BACKOFF_SECONDS)
+            assert (await db.get(AgentTask, task)).last_status is None
+        second = JobClaim.capture(await manager.claim_job(job.id, now=pending.run_at))
+        assert second.attempts == first.attempts + 1
+        for method, args in ((manager.mark_failed, ("late", False)), (manager.mark_done, ())):
+            with pytest.raises(TypeError, match="claim"):
+                await method(job.id, *args)
+            with pytest.raises(ValueError, match="claim"):
+                await method(job.id, *args, claim=None)
+            with pytest.raises(ValueError, match="Job ID"):
+                await method(job.id + 1, *args, claim=second)
+            stale = await method(job.id, *args, claim=first, llm_cost=7)
+            assert stale.acknowledgement == OutcomeAck.CLAIM_LOST
+        metadata = {"status": "failed", "error": "invalid_structured_output"}
+        failed = await manager.mark_failed(
+            job.id, metadata["error"], False, result=metadata, llm_cost=cost, claim=second
+        )
+        assert failed.acknowledgement == OutcomeAck.FAILED
+        async with async_session_maker() as db:
+            stored = await db.get(Job, job.id)
+            summary = await db.get(AgentTask, task)
+            assert (stored.status, stored.result, stored.llm_cost) == ("failed", metadata, cost)
+            assert stored.finished_at is not None and stored.finished_at == summary.last_run_at
+            assert summary.is_active and summary.last_status == "failed"
+            assert stored.error == summary.last_error == metadata["error"]
+
+
+async def test_claimed_trial_stops_only_after_owned_success(drill, workspace):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, payload={"deactivate_after_success": True})
+        async with async_session_maker() as db, db.begin():
+            job = Job(
+                tenant_id=tenant,
+                agent_task_id=task,
+                job_type="planner.events.daily",
+                payload={},
+                status="pending",
+                run_at=NOW,
+            )
+            db.add(job)
+            await db.flush()
+        manager = JobManager()
+        first, other = await asyncio.gather(*(manager.claim_job(job.id, now=NOW) for _ in range(2)))
+        assert (first is None) != (other is None)
+        claim = JobClaim.capture(first or other)
+        done = await manager.mark_done(job.id, {"ok": True}, claim=claim)
+        assert done.acknowledgement == OutcomeAck.DONE
+        async with async_session_maker() as db, db.begin():
+            stored = await db.get(Job, job.id)
+            summary = await db.get(AgentTask, task)
+            assert stored.status == "done" and stored.result == {"ok": True}
+            assert summary.last_status == "ok" and summary.last_run_at == stored.finished_at
+            assert not summary.is_active and summary.next_run_at is None
+            await db.delete(stored)
+        missing = await manager.mark_failed(job.id, "late", False, claim=claim)
+        assert missing.acknowledgement == OutcomeAck.CLAIM_LOST
+        async with async_session_maker() as db:
+            assert (await db.get(AgentTask, task)).last_status == "ok"

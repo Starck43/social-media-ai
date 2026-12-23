@@ -259,7 +259,10 @@ async def test_supported_worker_completes_with_mocked_mail(workspace, monkeypatc
     )
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
-    assert not await JobManager.start_running(receipt.job_id)
+    with pytest.raises(TypeError, match="claim"):
+        await JobManager().mark_done(receipt.job_id)
+    with pytest.raises(TypeError, match="claim"):
+        await JobManager().mark_failed(receipt.job_id, "late")
     job = await JobManager.claim_job(receipt.job_id)
     assert job is not None
     outcome = await _execute_claimed(job)

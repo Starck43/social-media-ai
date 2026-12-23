@@ -1,12 +1,6 @@
-"""Веб-форма задачи: поля отбора вместо «отслеживаемых пользователей» источника.
+"""Check historical selection writer fixtures and the current source form boundary.
 
-Owner command:
-`.venv/bin/python -m pytest tests/test_web_task_selection_form.py -q --noconftest -o addopts=`
-
-Контракт из `docs/connectors/COLLECTION.md#task-selection-contract`: люди и фразы живут в задаче
-(`tracked_users`, `keywords_list` + `keywords_match`), а не в `Source.params`
-и не в `monitored_users`. Форма и шаблоны проверяются по исходнику (AST/текст):
-запуск FastAPI и БД не нужны, поэтому тест не зависит от шаблонизатора и роутинга.
+Run with `.venv/bin/python -m pytest tests/web/test_web_task_selection_form.py -q --noconftest -o addopts=`.
 """
 
 import ast

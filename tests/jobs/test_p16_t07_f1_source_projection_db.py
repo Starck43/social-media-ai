@@ -34,6 +34,11 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
 async def projection_lane(workspace, vk_sources, monkeypatch):
     require_isolated_schema()
     monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
+    # The current preflight grants newsfeed.search for a phrase-filtered VK
+    # plan even when this selected wall only calls wall.get at runtime.
+    methods = [*settings.VK_SERVICE_METHOD_GRANTS, "newsfeed.search"]
+    monkeypatch.setattr(settings, "VK_SERVICE_METHOD_GRANTS", methods)
+    monkeypatch.setattr(settings, "VK_SERVICE_METHOD_SCOPES", {method: [] for method in methods})
     tenant = workspace.tenants[0].id
     source = vk_sources[0]
     async with async_session_maker() as db, db.begin():

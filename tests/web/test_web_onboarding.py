@@ -49,12 +49,7 @@ LABEL_FOR_RE = re.compile(r'<label[^>]*\bfor="([^"]+)"')
 
 
 def _form_fields(html: str, action: str) -> set[str]:
-    """Every field name a given form posts.
-
-    Used to compare the wizard against the page it mirrors: both post to the
-    same endpoint, so a field that exists in one and not the other is drift,
-    not a design choice.
-    """
+    """Read submitted names from the rendered wizard, including CSRF and the return path."""
     for found_action, body in FORM_FIELD_RE.findall(html):
         if found_action == action:
             return set(FIELD_NAME_RE.findall(body))
@@ -393,45 +388,34 @@ async def test_next_cannot_be_an_open_redirect() -> None:
             await _drop(user, tenant_id)
 
 
-# ── the wizard and the pages it mirrors share one form definition ──────────
+def test_wizard_posts_the_fields_accepted_by_source_add() -> None:
+    """The source catalog now connects providers. The wizard still posts to the source handler."""
+    from inspect import signature
 
+    from fastapi.params import Form
 
-async def test_wizard_posts_exactly_the_fields_the_list_pages_expose() -> None:
-    """The regression this refactor exists to prevent.
+    from app.web.sources import source_add
 
-    The wizard step and the list-page modal post to `/sources`, and both
-    draw their fields from `_macros.source_fields`. The wizard's fields must
-    therefore be a *subset* of the list page's — if someone adds a field to the
-    modal and forgets the wizard (or renames one), the fresh-workspace path
-    silently stops being able to set it and nothing else fails.
-
-    `mode` and `token_owner` are the documented exception: they tune a source
-    that already exists, so the wizard takes the endpoint defaults.
-    """
     wizard = _render("web/onboarding.html")
-
-    wizard_source = _form_fields(wizard, "/sources")
-    list_source = _form_fields(_render("web/sources.html"), "/sources")
-    # `next` is the wizard's own addition — it is what sends the POST back here
-    # instead of to the list page — so it is the one field allowed to exist
-    # only in the wizard.
-    assert wizard_source - {"next"} <= list_source, f"wizard-only fields: {wizard_source - list_source}"
-    assert list_source - wizard_source == {"mode", "token_owner"}
+    fields = _form_fields(wizard, "/web/sources")
+    assert fields == {"name", "platform", "external_id", "source_type", "_csrf", "next"}
+    assert WIZARD_MARKER in wizard
+    form = {
+        param.default.alias or param.name: param.default
+        for param in signature(source_add).parameters.values()
+        if isinstance(param.default, Form)
+    }
+    assert fields <= form.keys()
+    assert form.keys() - fields == {"tenant_id", "mode", "token_owner"}
+    assert all(not form[key].is_required() for key in form.keys() - fields)
 
 
 def test_wizard_labels_point_at_real_inputs() -> None:
-    """The shared macro renders `label for=` next to the id it names.
-
-    `idp` is what keeps the two copies apart; a prefix that collides would
-    leave a label bound to the wrong input, which an assertion on field names
-    would not catch.
-    """
-    for name in ("web/onboarding.html", "web/sources.html"):
-        page = _render(name)
-        targets = set(LABEL_FOR_RE.findall(page))
-        assert targets, f"{name} renders no labelled field"
-        for target in targets:
-            assert f'id="{target}"' in page, f"{name}: label points at a missing id: {target}"
+    page = _render("web/onboarding.html")
+    targets = set(LABEL_FOR_RE.findall(page))
+    assert {"ob-name", "ob-platform", "ob-source_type", "ob-external_id"} <= targets
+    for target in targets:
+        assert page.count(f'id="{target}"') == 1, f"wizard label needs one input: {target}"
 
 
 def test_form_controls_come_from_one_macro() -> None:

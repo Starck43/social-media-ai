@@ -27,6 +27,7 @@ from app.services.social import protected_brief_handoff as protected
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import JOB_TYPE
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 from tests.social.test_p22_t98_brief_custody_db import DUE, LATE, NEXT
@@ -147,7 +148,7 @@ async def _child(kind, tenant, object_id, due, clock):
         _report("armed", due=due.isoformat())
         assert sys.stdin.buffer.readline() == GO
         if kind in ("legacy", "legacy-replay"):
-            result = await AgentTask.objects._admit_task_run(
+            result = await LegacyAdmission()._admit_task_run(
                 object_id, now=clock, scheduled=True, expected_next_run_at=due, timezone_name="Europe/Kirov"
             )
             if result is not None:

@@ -7,11 +7,12 @@ from sqlalchemy import event, select
 
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
-from app.models import AgentTask, MorningBriefOccurrence, NotificationDelivery, TenantUser
+from app.models import MorningBriefOccurrence, NotificationDelivery, TenantUser
 from app.services.social.brief_schedule import configure_schedule
 from app.services.social.native_morning_brief import admit_due, save_settings
 from scripts.inspect_brief_custody import BriefPreflight, inspect_brief_custody
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 from tests.social.test_p22_t98_brief_custody_db import BEFORE, DEFINITION, DUE, LATE, NEXT, _execute
@@ -45,7 +46,7 @@ async def test_legacy_unused_pending_and_settled_same_signed_definition(isolated
             "EVIDENCE_ONLY", "matching_due", "legacy", DUE, "unused"
         )
         assert await _inspect(tenant, user, as_of=BEFORE, observed_due=NEXT) == BriefPreflight("HOLD", "due_changed")
-        admitted = await AgentTask.objects._admit_task_run(alias.id, now=LATE, scheduled=True, expected_next_run_at=DUE)
+        admitted = await LegacyAdmission()._admit_task_run(alias.id, now=LATE, scheduled=True, expected_next_run_at=DUE)
         assert await _inspect(tenant, user, as_of=LATE, observed_due=NEXT) == BriefPreflight(
             "HOLD", "predecessor_unsettled"
         )

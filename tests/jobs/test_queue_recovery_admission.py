@@ -443,8 +443,8 @@ class Fixture:
             # This in-memory transaction models an intact pre-switch store.
             {"app.tasks.maintenance": SimpleNamespace(check_guards=AsyncMock(return_value=True))},
         )
-        self.module = load("app.models.managers._closure_tasks", "app/models/managers/agent_task_manager.py", imports)
-        self.manager = self.module.AgentTaskManager()
+        self.module = load("app.models.managers._closure_tasks", "tests/shared/legacy_admission.py", imports)
+        self.manager = self.module.LegacyAdmission()
 
     async def admit(self, **kwargs):
         return await self.manager._admit_task_run(7, now=NOW, scheduled=True, expected_next_run_at=NOW, **kwargs)
@@ -637,7 +637,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             "tests/shared/legacy_enqueue.py",
             {
                 "app.core.tenant_context": SimpleNamespace(tenant_scope=scope),
-                "app.models.managers.agent_task_manager": f.module,
+                "tests.shared.legacy_admission": f.module,
             },
         )
         stale = SimpleNamespace(id=7, tenant_id=31, payload={"stale": True}, job_type="prune", cron_expr="@once")

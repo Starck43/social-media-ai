@@ -122,7 +122,7 @@ def test_retired_run_now_get_never_offers_or_dispatches_the_old_action(monkeypat
 
     monkeypatch.setattr("app.models.AgentTask.objects.get", fake_get)
     monkeypatch.setattr("app.admin.actions.render_action_confirmation", fake_render)
-    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
+    monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
 
     result = _run(_unwrap(AgentTaskAdmin.run_now_action)(AgentTaskAdmin(), _Request(pks="7", admin_user=_actor())))
 

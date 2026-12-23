@@ -35,9 +35,9 @@ from test_p8_t29_social_launch import Workspace
 from app.core.config import settings
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.billing.payer import configure_current_personal_account
 from app.services.task_plans import apply_task_plan
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_task_launch import launch_social_task
 from tests.support.schema_guard import require_isolated_schema
 
@@ -146,7 +146,7 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
         )
         launch_workspace.task_ids.append(task.id)
         await AgentTask.objects.set_sources(task.id, [source.id])
-        first = await AgentTaskManager()._admit_task_run(
+        first = await LegacyAdmission()._admit_task_run(
             task.id, now=fixed_now, expected_next_run_at=due, scheduled=True, timezone_name="UTC"
         )
     assert first is not None and first["status"] == "enqueued"
@@ -176,7 +176,7 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
     assert next_due is not None
     later = next_due + timedelta(minutes=1)
     with launch_workspace.actor_scope():
-        overlap = await AgentTaskManager()._admit_task_run(
+        overlap = await LegacyAdmission()._admit_task_run(
             task.id, now=later, expected_next_run_at=next_due, scheduled=True, timezone_name="UTC"
         )
     assert overlap is not None and overlap["status"] == "busy"
@@ -195,7 +195,7 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
         assert resumed is not None
         resumed_due = resumed.next_run_at
         assert resumed_due is not None
-        second = await AgentTaskManager()._admit_task_run(
+        second = await LegacyAdmission()._admit_task_run(
             task.id,
             now=resumed_due + timedelta(minutes=1),
             expected_next_run_at=resumed_due,

@@ -17,6 +17,7 @@ from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS, ensure_d
 from app.tasks.cron import next_run_at
 from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.maintenance_queues import approval, outbox, reminder
 
@@ -93,9 +94,9 @@ async def test_handoff_serializes_bootstrap_stale_writer_replay_and_recovery(dri
         assert (await _inspect(tenant, task))["owner"] == "maintenance"
         assert await ensure_default_tasks(tenant) == len(DEFAULT_TASKS) - 1
         assert await ensure_default_tasks(tenant) == 0
-        assert await AgentTaskManager()._admit_task_run(task, scheduled=True, now=NOW, expected_next_run_at=NOW) is None
+        assert await LegacyAdmission()._admit_task_run(task, scheduled=True, now=NOW, expected_next_run_at=NOW) is None
         with pytest.raises(DBAPIError, match="maintenance"):
-            await AgentTaskManager()._admit_task_run(task, now=NOW)
+            await LegacyAdmission()._admit_task_run(task, now=NOW)
         for statement in (
             update(AgentTask).where(AgentTask.id == task).values(is_active=True),
             delete(AgentTask).where(AgentTask.id == task),

@@ -28,6 +28,7 @@ from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import JOB_TYPE, admit_due, save_settings
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 
@@ -86,7 +87,7 @@ async def test_retained_signed_v1_alias_holds_native_configuration_and_preserves
             await save_settings(
                 user_id=user.id, expected_revision=0, enabled=True, inbox_consent=True, now=BEFORE, **DEFINITION
             )
-        admitted = await AgentTask.objects._admit_task_run(task.id, now=LATE, scheduled=True, expected_next_run_at=DUE)
+        admitted = await LegacyAdmission()._admit_task_run(task.id, now=LATE, scheduled=True, expected_next_run_at=DUE)
         assert admitted is not None and admitted["job"].agent_task_id == task.id
         notification_id = await _execute(admitted["job"].id, now=LATE)
         event = await _receipt(tenant, notification_id, user.id)

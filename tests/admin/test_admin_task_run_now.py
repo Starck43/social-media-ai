@@ -51,7 +51,7 @@ async def test_a_trusted_active_operator_cannot_replay_an_old_action(monkeypatch
     seen: dict = {}
     request = _StubRequest(admin_user=_admin_user())
     _patch_task_get(monkeypatch, seen)
-    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
+    monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
 
     await _run_now_action()(AgentTaskAdmin(), request, 7)
 
@@ -67,7 +67,7 @@ async def test_the_owner_reads_the_task_across_workspaces(monkeypatch):
     admission = AsyncMock()
     seen: dict = {}
     _patch_task_get(monkeypatch, seen)
-    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
+    monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
 
     await _run_now_action()(AgentTaskAdmin(), _StubRequest(admin_user=_admin_user(superuser=True)), 7)
 
@@ -81,7 +81,7 @@ async def test_an_absent_or_inactive_operator_is_denied(monkeypatch):
     admission = AsyncMock()
     seen: dict = {}
     _patch_task_get(monkeypatch, seen)
-    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
+    monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
 
     with pytest.raises(HTTPException) as exc:
         await _run_now_action()(AgentTaskAdmin(), _StubRequest(admin_user=None), 7)

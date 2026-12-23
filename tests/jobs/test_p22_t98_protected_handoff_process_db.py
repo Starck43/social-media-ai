@@ -36,6 +36,7 @@ from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admissi
 from tests.jobs.test_p22_t98_digest_custody_db import ZONE, _execute, _native_history
 from tests.jobs.test_p22_t98_protected_handoff_db import _stage
 from tests.jobs.test_p22_t98_protected_handoff_db import protected as protected
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -258,7 +259,7 @@ async def _child(kind, tenant, object_id, due, *, vk_visibility, expected_analys
         sys.settrace(trace)
         try:
             if kind == "legacy":
-                result = await AgentTask.objects._admit_task_run(
+                result = await LegacyAdmission()._admit_task_run(
                     object_id,
                     now=due,
                     scheduled=True,

@@ -31,6 +31,7 @@ from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.payer_cleanup import purge_task_payer_consents
 
@@ -103,7 +104,7 @@ async def _state(case):
 
 
 async def _legacy_tick(case, due):
-    return await AgentTask.objects._admit_task_run(
+    return await LegacyAdmission()._admit_task_run(
         task_id=case.schedule_id, now=due, scheduled=True, expected_next_run_at=due, timezone_name=ZONE
     )
 

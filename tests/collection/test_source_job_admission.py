@@ -438,10 +438,10 @@ class Fixture:
         )
         self.task_module = load_isolated_source(
             "app.models.managers.isolated_source_tasks",
-            ROOT / "app/models/managers/agent_task_manager.py",
+            ROOT / "tests/shared/legacy_admission.py",
             self.imports,
         )
-        self.task_manager = self.task_module.AgentTaskManager()
+        self.task_manager = self.task_module.LegacyAdmission()
         self.source(1)
         self.source(2)
         self.source(3, tenant=8)
@@ -666,7 +666,7 @@ async def test_manual_wrapper_does_not_return_or_execute_conflicting_task_job():
     wrapper = load_isolated_source(
         "isolated_busy_wrapper",
         ROOT / "tests/shared/legacy_enqueue.py",
-        f.imports | {"app.models.managers.agent_task_manager": f.task_module},
+        f.imports | {"tests.shared.legacy_admission": f.task_module},
     )
     with pytest.raises(activity.SourceJobBusy):
         await wrapper.enqueue_task_run(task)

@@ -22,6 +22,7 @@ from app.services.social.brief_schedule import configure_schedule, publish_dispa
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import admit_due, save_settings
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 from tests.social.test_p22_t98_brief_custody_db import BEFORE, DEFINITION, DUE, LATE, NEXT, _execute, _receipt
@@ -42,7 +43,7 @@ async def _state(tenant, user):
 
 
 async def _legacy_tick(alias, due, now):
-    return await AgentTask.objects._admit_task_run(alias, now=now, scheduled=True, expected_next_run_at=due)
+    return await LegacyAdmission()._admit_task_run(alias, now=now, scheduled=True, expected_next_run_at=due)
 
 
 async def _configure(tenant, user, before=BEFORE):

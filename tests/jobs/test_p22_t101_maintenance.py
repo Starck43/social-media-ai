@@ -19,6 +19,7 @@ from app.tasks.cron import next_run_at
 from app.tasks.maintenance import check_guards, previous_job, tick_maintenance
 from scripts.inspect_legacy_tasks import admission_audit
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import get_due, tick_tenant
 from tests.shared.maintenance_storage import committed_contraction, observe_private_restart, without_schedules
 
@@ -164,8 +165,8 @@ async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace
         await _move(tenant, task_id)
         args = dict(scheduled=True, expected_next_run_at=observed.next_run_at, now=NOW)
         async with without_schedules(alias=(tenant, task_id), seal=True):
-            assert await manager._admit_task_run(task_id, **args) is None
-            assert await manager._admit_task_run(task_id, **args, _scheduled_digest=True) is None
+            assert await LegacyAdmission()._admit_task_run(task_id, **args) is None
+            assert await LegacyAdmission()._admit_task_run(task_id, **args, _scheduled_digest=True) is None
             with pytest.raises(ScheduleRetired):
                 await manager.record_result(task_id, "failed")
             async with async_session_maker() as db:
@@ -174,9 +175,9 @@ async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace
                 assert cursor.last_job_id is None
         async with without_schedules(alias=(tenant, task_id)):
             with pytest.raises(RuntimeError, match="maintenance guard missing"):
-                await manager._admit_task_run(task_id, **args)
+                await LegacyAdmission()._admit_task_run(task_id, **args)
         await _move(tenant, task_id, rollback=True)
-        results = await asyncio.gather(*(manager._admit_task_run(task_id, **args) for _ in range(2)))
+        results = await asyncio.gather(*(LegacyAdmission()._admit_task_run(task_id, **args) for _ in range(2)))
         assert [r["status"] for r in results if r] == ["enqueued"]
         async with async_session_maker() as db:
             jobs = (await db.scalars(select(Job).where(Job.agent_task_id == task_id))).all()

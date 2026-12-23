@@ -90,10 +90,10 @@ async def admit_keyed_task_run(task_id: int, *, now: datetime, launch_request_ke
     """Rehearse the retired key, quota and receipt inside the actual schedule transaction."""
     from sqlalchemy import func, select
 
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.scheduling.job import Job as JobModel
+    from tests.shared.legacy_admission import LegacyAdmission
 
-    class KeyedAdmission(AgentTaskManager):
+    class KeyedAdmission(LegacyAdmission):
         async def _admit_locked_task(self, session, row, **options):
             tenant_id = options["audit_context"]["tenant_id"]
             initiated_by_user_id = options["initiated_by_user_id"]

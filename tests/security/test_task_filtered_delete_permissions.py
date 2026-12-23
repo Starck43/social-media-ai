@@ -1,4 +1,4 @@
-"""Filtered schedule deletion against real scoped rows and pending jobs."""
+"""Schedule write boundaries against real scoped rows and pending jobs."""
 
 from datetime import datetime, timezone
 
@@ -95,6 +95,25 @@ async def test_direct_delete_cannot_detach_a_pending_job(workspace, route, role)
                 await BaseManager(AgentTask).delete(id=task.id)
         assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
     await _check_pair(workspace, (task, job), present=True)
+
+
+@pytest.mark.parametrize("operation", ["create", "update_by_id", "delete_by_id"])
+@pytest.mark.parametrize("role", ["owner", "viewer"])
+async def test_generic_single_write_preserves_schedule_and_pending_job(workspace, operation, role):
+    task, job = await _schedule(workspace)
+    manager = BaseManager(AgentTask)
+    with workspace.scope(grants=workspace_grants(role)):
+        with pytest.raises(PermissionError, match="AgentTask"):
+            if operation == "create":
+                await manager.create(name="other", job_type="digest", cron_expr="@once")
+            elif operation == "update_by_id":
+                await manager.update_by_id(task.id, cron_expr="0 7 * * *")
+            else:
+                await manager.delete_by_id(task.id)
+    with workspace.scope():
+        assert not await AgentTask.objects.filter(name="other").exists()
+        assert (await AgentTask.objects.get(id=task.id)).cron_expr == "@once"
+        assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
 
 
 async def test_operator_cleanup_by_tenant_removes_only_its_queued_jobs(workspace):

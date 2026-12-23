@@ -252,3 +252,26 @@ async def test_unlinked_proposal_survives_handback(drill, workspace, vk_sources)
         assert not created and replay.id == action.id and replay.payload_hash == action.payload_hash
         with pytest.raises(PermissionError, match="outside origin workspace"):
             await BotAction.objects.propose(**{**proposal, "source_id": vk_sources[1]})
+
+
+async def test_live_task_proposal_checks_workspace_and_replays_once(drill, workspace):
+    from app.models import BotAction
+
+    async with async_session_maker() as db, db.begin():
+        schedule = await _schedule(db, workspace.tenants[0].id, "Live")
+
+    proposal = dict(
+        idempotency_key="synthetic-task-action",
+        agent_task_id=schedule,
+        origin="task",
+        capability="synthetic.queue",
+        target_ref="opaque",
+        payload={"simulation": True},
+    )
+    with workspace.scope(1), pytest.raises(PermissionError, match="outside origin workspace"):
+        await BotAction.objects.propose(**proposal)
+    with workspace.scope():
+        action, created = await BotAction.objects.propose(**proposal)
+        assert created and action.dry_run and action.agent_task_id == schedule
+        replay, created = await BotAction.objects.propose(**proposal)
+        assert not created and replay.id == action.id and replay.origin_snapshot["agent_task_id"] == schedule

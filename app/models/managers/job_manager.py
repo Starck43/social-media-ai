@@ -374,7 +374,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         from sqlalchemy.orm import selectinload
 
         from app.models.collection.source import Source
-        from app.models.scheduling.agent_task import AgentTask
         from app.models.scheduling.job import Job
 
         jobs = list(
@@ -396,17 +395,16 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         task_ids = {job.agent_task_id for job in jobs if job.agent_task_id is not None}
         if task_id is not None:
             task_ids.add(task_id)
+        tasks = []
         if task_ids:
             await _require_schedule_storage(session)
-        tasks = (
-            list(
+            from app.models.scheduling.agent_task import AgentTask
+
+            tasks = (
                 (
                     await session.execute(
                         select(AgentTask)
-                        .where(
-                            AgentTask.tenant_id == tenant_id,
-                            AgentTask.id.in_(task_ids),
-                        )
+                        .where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(task_ids))
                         .options(selectinload(AgentTask.sources))
                         .execution_options(populate_existing=True)
                     )
@@ -414,9 +412,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                 .scalars()
                 .all()
             )
-            if task_ids
-            else []
-        )
         task_sources = {
             task.id: {source.id for source in task.sources if source.tenant_id == tenant_id} for task in tasks
         }

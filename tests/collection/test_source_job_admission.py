@@ -408,6 +408,8 @@ class Fixture:
         self.module = load_isolated_source(
             "app.models.managers.isolated_source_jobs", ROOT / "app/models/managers/job_manager.py", self.imports
         )
+        # This double exercises live schedule conflicts without a PostgreSQL guard catalog.
+        self.module._require_schedule_storage = AsyncMock()
         self.manager = self.module.JobManager()
         self.imports.update(
             {

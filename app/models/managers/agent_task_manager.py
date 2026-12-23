@@ -1132,8 +1132,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         from app.services.planner.legacy_migration import compatibility_writer
 
         await require_schedule_storage(session)
-        row = await BaseManager.update_by_id(
-            self, task_id, session=session, last_run_at=datetime.now(timezone.utc), last_status=status, last_error=error
+        row = await super()._update_row(
+            task_id, session=session, last_run_at=datetime.now(timezone.utc), last_status=status, last_error=error
         )
         if row is not None:
             await compatibility_writer.refresh_agent(session, row)

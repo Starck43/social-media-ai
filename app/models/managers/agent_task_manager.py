@@ -784,7 +784,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         extra_payload: Optional[dict[str, Any]] = None,
         retry_exhausted: bool = False,
         supersede_unfinished: bool = False,
-        launch_request_key: Optional[str] = None,
         _scheduled_digest: bool = False,
     ) -> Optional[dict[str, Any]]:
         """Internal trigger boundary: insert and schedule advancement commit together.
@@ -794,13 +793,11 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         the schedule backwards. Source-work conflicts return a busy receipt
         without recording a trigger or consuming the scheduled occurrence.
         """
-        from sqlalchemy import func, select
+        from sqlalchemy import select
         from sqlalchemy.orm import selectinload
 
-        from app.core.config import settings
         from app.core.database import async_session_maker
         from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
-        from app.tasks.cron import next_run_at
 
         from ..collection.source import Source
         from ..scheduling.agent_task import AgentTask
@@ -851,7 +848,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 await JobManager.lock_source_admission(session, tenant_id)
                 query = select(AgentTask).where(AgentTask.id == task_id, AgentTask.tenant_id == tenant_id)
                 if scheduled:
-                    initiated_by_user_id = None
                     query = query.where(
                         AgentTask.is_active.is_(True),
                         AgentTask.next_run_at == expected_next_run_at,
@@ -867,513 +863,453 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 from app.services.planner.legacy_migration import compatibility_writer
 
                 await compatibility_writer.require_agent_writer(session, row)
-                if launch_request_key is not None and row.launch_key != launch_request_key:
-                    raise ValueError("Launch receipt key does not match this task")
-                if launch_request_key is not None and row.launch_job_id is not None:
-                    from ..scheduling.job import Job as JobModel
-
-                    existing_job = (
-                        await session.execute(
-                            select(JobModel).where(
-                                JobModel.id == row.launch_job_id,
-                                JobModel.tenant_id == tenant_id,
-                                JobModel.agent_task_id == row.id,
-                            )
-                        )
-                    ).scalar_one_or_none()
-                    return {
-                        "status": "replayed",
-                        "task_id": row.id,
-                        "job_id": row.launch_job_id,
-                        "job": existing_job,
-                        "once": True,
-                    }
-                if launch_request_key is not None:
-                    # Typed HTTP launches use a stable receipt key. Enforce
-                    # actor and workspace concurrency in the same PostgreSQL
-                    # transaction that inserts the job, after receipt replay
-                    # handling and while the shared workspace gate is held.
-                    from app.models import Tenant
-                    from app.services.task_contracts import (
-                        MAX_ACTIVE_TASK_LAUNCHES_PER_ACTOR,
-                        MAX_ACTIVE_TASK_LAUNCHES_PER_WORKSPACE,
-                        TaskLaunchError,
-                    )
-
-                    from ..scheduling.job import Job as JobModel
-
-                    if initiated_by_user_id is None:
-                        raise ValueError("Keyed task admission requires an authenticated actor")
-                    active_actor = (
-                        await session.execute(
-                            select(func.count(JobModel.id)).where(
-                                JobModel.tenant_id == tenant_id,
-                                JobModel.initiated_by_user_id == initiated_by_user_id,
-                                JobModel.status.in_(("pending", "running")),
-                            )
-                        )
-                    ).scalar_one()
-                    active_workspace = (
-                        await session.execute(
-                            select(func.count(JobModel.id)).where(
-                                JobModel.tenant_id == tenant_id,
-                                JobModel.status.in_(("pending", "running")),
-                            )
-                        )
-                    ).scalar_one()
-                    workspace = (
-                        await session.execute(select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)))
-                    ).scalar_one_or_none()
-                    if workspace is None:
-                        raise PermissionError("Workspace is inactive")
-                    configured_limit = workspace.effective_limits().get("max_tasks")
-                    workspace_limit = (
-                        min(MAX_ACTIVE_TASK_LAUNCHES_PER_WORKSPACE, configured_limit)
-                        if type(configured_limit) is int
-                        else MAX_ACTIVE_TASK_LAUNCHES_PER_WORKSPACE
-                    )
-                    if active_actor >= MAX_ACTIVE_TASK_LAUNCHES_PER_ACTOR:
-                        raise TaskLaunchError("actor_task_limit")
-                    if active_workspace >= workspace_limit:
-                        raise TaskLaunchError("workspace_admission_limit")
-                if scheduled:
-                    initiated_by_user_id = None
-                if not scheduled:
-                    self._require_job_retention_permission(row.job_type)
-                self._validate_job_retention_schedule(row.job_type, row.payload, row.cron_expr)
-                self._validate_task_plan_binding(row.job_type, row.payload, row.cron_expr, row.agent_scenario_id)
-                if scheduled:
-                    active_source_ids = set()
-                    if self.requires_sources(row.job_type) and not row.sources:
-                        active_source_ids = set(
-                            (
-                                await session.execute(
-                                    select(Source.id).where(Source.available_for_task_binding(tenant_id))
-                                )
-                            )
-                            .scalars()
-                            .all()
-                        )
-                    if not self._task_effectively_active(row, active_source_ids):
-                        return None
-                restored_digest = None
-                if row.job_type == "digest.subscription":
-                    from app.services.digest import restored_subscriptions
-
-                    try:
-                        restored_digest = await restored_subscriptions.for_admission(
-                            session,
-                            row,
-                            scheduled=scheduled,
-                            expected_due=expected_next_run_at,
-                            now=now,
-                            fixture=settings.DB_SCHEMA == "t12_drill",
-                            protected_guard=protected_digest_guard,
-                        )
-                    except PermissionError:
-                        return None
-                once = row.cron_expr == "@once"
-                schedule_error = None
-                if scheduled and not once:
-                    try:
-                        if row.job_type == "social.brief":
-                            from app.services.social.brief_schedule import schedule_for_task
-
-                            effective_timezone = schedule_for_task(row).timezone
-                        else:
-                            from app.services.task_plans import task_plan_timezone
-
-                            task_plan = (row.payload or {}).get("task_plan") if isinstance(row.payload, dict) else None
-                            effective_timezone = task_plan_timezone(
-                                task_plan, timezone_name or settings.SCHEDULER_TIMEZONE
-                            )
-                        next_fire = next_run_at(row.cron_expr, effective_timezone, after=now)
-                    except (ValueError, KeyError) as error:
-                        schedule_error = str(error)
-                        next_fire = now
-                else:
-                    next_fire = None if once else row.next_run_at
-                if restored_digest is not None and (
-                    schedule_error or next_fire != restored_digest[1].occurrence.next_due
-                ):
-                    return None
-                if schedule_error is not None:
-                    receipt = {"status": "invalid_schedule", "task_id": row.id}
-                    row.last_status = "failed"
-                    row.last_error = schedule_error
-                else:
-                    brief_writer_lease = None
-                    payload = dict(row.payload or {})
-                    if extra_payload:
-                        persisted_plan = payload.get("task_plan")
-                        protected = {"source_ids", "collection", "cli_dates"}
-                        requested_protected = protected.intersection(extra_payload)
-                        requested_plan = extra_payload.get("task_plan")
-                        override_keys = set(extra_payload) - {"task_plan"}
-                        if isinstance(persisted_plan, dict):
-                            if requested_protected:
-                                raise ValueError(
-                                    "Task plan run overrides must use task_plan for source, collection, "
-                                    "and window fields"
-                                )
-                            override_keys -= protected
-                            if requested_plan is not None:
-                                from app.services.task_plans import apply_task_plan_override
-
-                                payload = apply_task_plan_override(payload, requested_plan, job_type=row.job_type)
-                                self._validate_task_plan_binding(
-                                    row.job_type, payload, row.cron_expr, row.agent_scenario_id
-                                )
-                        elif requested_plan is not None:
-                            raise ValueError("A task without a saved plan cannot accept a per-run task_plan override")
-                        payload.update(
-                            {
-                                key: value
-                                for key, value in extra_payload.items()
-                                if value is not None and key in override_keys
-                            }
-                        )
-                    if isinstance(payload.get("task_plan"), dict):
-                        from app.models.tenancy.tenant import Tenant
-                        from app.services.task_plans import materialize_task_plan_window, task_plan_timezone
-
-                        workspace_timezone = (
-                            timezone_name
-                            or (
-                                await session.execute(select(Tenant.timezone).where(Tenant.id == tenant_id))
-                            ).scalar_one_or_none()
-                        )
-                        effective_timezone = task_plan_timezone(
-                            payload["task_plan"], workspace_timezone or settings.SCHEDULER_TIMEZONE
-                        )
-                        payload = materialize_task_plan_window(payload, now, timezone=effective_timezone)
-                    if row.job_type == "social.brief":
-                        from app.services.social import brief_writer
-                        from app.services.social.brief_schedule import occurrence_token, schedule_for_task
-
-                        schedule = schedule_for_task(row)
-                        occurrence = expected_next_run_at if scheduled else now
-                        if occurrence is None or occurrence.utcoffset() is None:
-                            raise ValueError("Morning brief requires an aware occurrence")
-                        occurrence = occurrence.astimezone(timezone.utc)
-                        payload["scheduled_for"] = occurrence.isoformat()
-                        payload["occurrence_token"] = occurrence_token(
-                            tenant_id, row.id, row.payload["signed_config"], occurrence
-                        )
-                        from app.services.social.protected_brief_handoff import ProtectedBriefHeld
-
-                        try:
-                            brief_writer_lease = await brief_writer.legacy_admission(
-                                session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
-                            )
-                        except ProtectedBriefHeld:
-                            return None
-                    if restored_digest is not None and payload != row.payload:
-                        return None
-                    retry_reset_count = 0
-                    if retry_exhausted:
-                        if row.job_type != "analyze":
-                            raise ValueError("Exhausted staged content can only be retried by an analysis task")
-                        from ..collection.collected_item import CollectedItem
-                        from ..collection.source import Source
-                        from .collected_item_manager import CollectedItemManager
-
-                        source_rows = list(row.sources or [])
-                        if source_rows:
-                            source_rows = [source for source in source_rows if source.tenant_id == tenant_id]
-                        else:
-                            source_rows = list(
-                                (
-                                    await session.execute(
-                                        select(Source).where(Source.available_for_task_binding(tenant_id))
-                                    )
-                                )
-                                .scalars()
-                                .all()
-                            )
-                        source_ids = list(dict.fromkeys(source.id for source in source_rows))
-                        payload["source_ids"] = source_ids
-                        source_windows = []
-                        task_dates = payload.get("cli_dates")
-                        for source in source_rows:
-                            source_params = source.params if isinstance(source.params, dict) else {}
-                            start_date, end_date = self.resolve_cli_date_window(
-                                task_dates, source_params.get("cli_dates")
-                            )
-                            source_windows.append((source, start_date, end_date))
-                        staged_exists = False
-                        for source, start_date, end_date in source_windows:
-                            conditions = [CollectedItem.tenant_id == tenant_id, CollectedItem.source_id == source.id]
-                            if start_date is not None:
-                                conditions.append(CollectedItem.published_at >= start_date)
-                            if end_date is not None:
-                                conditions.append(CollectedItem.published_at <= end_date)
-                            exists = await session.execute(
-                                select(CollectedItem.id).where(*conditions).limit(1).with_for_update()
-                            )
-                            if exists.scalar_one_or_none() is None:
-                                continue
-                            staged_exists = True
-                            retry_reset_count += await CollectedItemManager().reset_attempts(
-                                session, source.id, start_date=start_date, end_date=end_date
-                            )
-                        if not staged_exists:
-                            return {"status": "no_staged_content", "task_id": row.id, "reset_count": 0}
-                    from app.jobs.source_activity import SOURCE_JOB_TYPES, SourceJobBusy
-
-                    if row.job_type in SOURCE_JOB_TYPES:
-                        # A future replay must use this admission-time scope,
-                        # even if the reusable task is edited or deleted later.
-                        linked_sources = list(row.sources or [])
-                        if any(source.tenant_id != tenant_id for source in linked_sources):
-                            raise TenantContextError("Task source snapshot contains a foreign workspace source")
-                        if any(source.lane_private and source.owner_task_id != row.id for source in linked_sources):
-                            raise ValueError("Task source snapshot contains an unavailable private lane")
-                        plan = payload.get("task_plan")
-                        plan = plan if isinstance(plan, dict) else None
-                        source_scope = plan.get("source_scope") if plan else None
-                        if source_scope == "selected":
-                            selected_ids = plan.get("source_ids")
-                            if not isinstance(selected_ids, list) or any(
-                                type(value) is not int for value in selected_ids
-                            ):
-                                raise ValueError("Selected task source scope is malformed")
-                            selected_set = set(selected_ids)
-                            linked_ids = {source.id for source in linked_sources}
-                            if not selected_set.issubset(linked_ids):
-                                raise ValueError("Selected task sources must be linked before task admission")
-                            unexpected = [
-                                source.id
-                                for source in linked_sources
-                                if source.id not in selected_set and source.owner_task_id != row.id
-                            ]
-                            if unexpected:
-                                # Population may link a verified, reusable source
-                                # to this task. Existing persisted links outside
-                                # the selected IDs have no such provenance.
-                                raise ValueError("Task links sources outside its explicit selected scope")
-                            source_rows = [source for source in linked_sources if source.is_active]
-                        elif source_scope == "discovery":
-                            # Discovery links may include manually selected or
-                            # previously imported workspace sources. This run
-                            # resolves exact population matches dynamically;
-                            # only this task's generated lanes are safe to put
-                            # in the detached replay snapshot up front.
-                            source_rows = [
-                                source
-                                for source in linked_sources
-                                if source.is_active and source.owner_task_id == row.id
-                            ]
-                        elif source_scope == "all":
-                            from sqlalchemy import and_, or_
-
-                            source_rows = list(
-                                (
-                                    await session.execute(
-                                        select(Source)
-                                        .where(
-                                            or_(
-                                                Source.available_for_task_binding(tenant_id),
-                                                and_(
-                                                    Source.tenant_id == tenant_id,
-                                                    Source.is_active.is_(True),
-                                                    Source.owner_task_id == row.id,
-                                                ),
-                                            ),
-                                        )
-                                        .options(selectinload(Source.platform))
-                                    )
-                                )
-                                .scalars()
-                                .all()
-                            )
-                        else:
-                            source_rows = linked_sources
-                        collection_plan = plan.get("collection") if plan else None
-                        discovery = collection_plan.get("discovery") if isinstance(collection_plan, dict) else None
-                        can_discover_without_existing_source = (
-                            source_scope == "discovery"
-                            and isinstance(collection_plan, dict)
-                            and (
-                                bool(collection_plan.get("queries"))
-                                or (
-                                    isinstance(discovery, dict)
-                                    and bool(discovery.get("queries"))
-                                    and bool(discovery.get("communities") or discovery.get("people"))
-                                )
-                            )
-                        )
-                        if not source_rows and not can_discover_without_existing_source and source_scope is None:
-                            source_rows = list(
-                                (
-                                    await session.execute(
-                                        select(Source)
-                                        .where(Source.available_for_task_binding(tenant_id))
-                                        .options(selectinload(Source.platform))
-                                    )
-                                )
-                                .scalars()
-                                .all()
-                            )
-                        source_ids = list(dict.fromkeys(source.id for source in source_rows))
-                        if source_scope in {"selected", "discovery", "all"}:
-                            platform_keys = set(plan.get("platforms") or [])
-                            if not platform_keys or not platform_keys.issubset({"vk", "telegram"}):
-                                raise ValueError("Task plan platform scope is malformed")
-
-                            from app.jobs.source_activity import source_in_task_platform_scope
-
-                            source_rows = [
-                                source for source in source_rows if source_in_task_platform_scope(source, platform_keys)
-                            ]
-                            source_ids = list(dict.fromkeys(source.id for source in source_rows))
-                        if not source_ids and not can_discover_without_existing_source:
-                            raise ValueError("Source task has no effective sources to snapshot")
-                        if plan and "vk_access" in plan:
-                            from app.services.social.vk_task_access import authorized_vk_task_scope
-
-                            connection_actor_id = initiated_by_user_id
-                            if scheduled or connection_actor_id is None:
-                                from app.services.billing.payer import resolve_scheduled_task_payer
-
-                                payer = await resolve_scheduled_task_payer(task_id=row.id, tenant_id=tenant_id)
-                                connection_actor_id = payer.user_id
-                            async with authorized_vk_task_scope(
-                                plan, tenant_id=tenant_id, actor_id=connection_actor_id
-                            ):
-                                pass  # Admission is a check, never a cached execution permit.
-                        from app.models.managers.entitlement_manager import EntitlementManager
-                        from app.services.tenancy.entitlements import EntitlementDenied
-
-                        entitlements = EntitlementManager()
-                        from app.services.collection.entitlement_policy import required_capabilities
-
-                        required = await required_capabilities(session, payload, sources=source_rows)
-                        decision = await entitlements.evaluate(session, required)
-                        if not decision.allowed:
-                            raise EntitlementDenied(decision)
-                        payload["source_ids"] = source_ids
-                        trigger_type = getattr(row.trigger_type, "name", None)
-                        action_type = getattr(row.action_type, "name", None)
-                        payload["_effective_snapshot"] = {
-                            "version": 1,
-                            "task_id": row.id,
-                            "once": once,
-                            "task_payload": dict(payload),
-                            "generated_source_ids": [
-                                source.id for source in source_rows if source.owner_task_id == row.id
-                            ],
-                            "scenario_id": row.agent_scenario_id or payload.get("scenario_id"),
-                            "trigger_type": trigger_type,
-                            "trigger_config": dict(row.trigger_config or {}) if row.trigger_config else None,
-                            "action_type": action_type,
-                            "rate_limit_per_hour": row.rate_limit_per_hour,
-                            "cooldown_seconds": row.cooldown_seconds,
-                            "dry_run": bool(row.dry_run),
-                        }
-
-                    if scheduled and row.job_type not in SOURCE_JOB_TYPES:
-                        # Source job types already answer a scheduled overlap
-                        # through `source_conflict`; workspace-level types
-                        # (digest/prune/learn/reflect) had no equivalent, so a
-                        # stopped worker let one pending copy accumulate per
-                        # schedule tick. A task keeps at most one queued or
-                        # running occurrence; the current one is retained.
-                        from ..scheduling.job import Job as JobModel
-
-                        active_own = (
-                            (
-                                await session.execute(
-                                    select(JobModel)
-                                    .where(
-                                        JobModel.tenant_id == tenant_id,
-                                        JobModel.agent_task_id == row.id,
-                                        JobModel.status.in_(("pending", "running")),
-                                    )
-                                    .order_by(JobModel.id)
-                                    .limit(1)
-                                )
-                            )
-                            .scalars()
-                            .first()
-                        )
-                        if active_own is not None:
-                            return _busy_admission_receipt(row.id, active_own)
-
-                    jobs = JobManager()
-                    # A manual re-run replaces this task's unfinished jobs. The
-                    # workspace admission lock above is already held, so the
-                    # delete and the insert commit as one boundary. Source
-                    # admission checks other tasks first: if a foreign source
-                    # run is busy, nothing is deleted and the receipt says so.
-                    supersede = supersede_unfinished and not scheduled
-                    try:
-                        if row.job_type in SOURCE_JOB_TYPES:
-                            job = await jobs.admit_source_job(
-                                job_type=row.job_type,
-                                payload=payload,
-                                agent_task_id=row.id,
-                                tenant_id=tenant_id,
-                                initiated_by_user_id=initiated_by_user_id,
-                                run_at=now,
-                                session=session,
-                                supersede_unfinished=supersede,
-                            )
-                        else:
-                            if supersede:
-                                await jobs.delete_unfinished_for_task(session, tenant_id=tenant_id, task_id=row.id)
-                            job = await jobs.enqueue(
-                                job_type=row.job_type,
-                                payload=payload,
-                                agent_task_id=row.id,
-                                tenant_id=tenant_id,
-                                initiated_by_user_id=initiated_by_user_id,
-                                run_at=now,
-                                session=session,
-                            )
-                    except SourceJobBusy as busy:
-                        # No trigger/schedule/once-state writes: the existing
-                        # job may belong to a different task or methodology.
-                        # A retry may already have reset staged attempt counts;
-                        # let the transaction roll back before returning a receipt.
-                        if retry_exhausted:
-                            raise _RetryAdmissionBusy(busy.job) from busy
-                        return _busy_admission_receipt(row.id, busy.job)
-                    if brief_writer_lease is not None:
-                        brief_writer.record_admission(brief_writer_lease, job, next_fire)
-                    if restored_digest is not None:
-                        restored_subscriptions.record_admission(session, restored_digest, job)
-                    if launch_request_key is not None:
-                        row.launch_job_id = job.id
-                    row.last_status = "queued"
-                    row.last_error = None
-                    if once:
-                        row.is_active = False
-                    from ..audit.action_audit_event import ActionAuditEvent
-
-                    await ActionAuditEvent.objects.record_success(
-                        session=session,
-                        actor_kind=audit_context["actor_kind"],
-                        actor_id=audit_context["actor_id"],
-                        action="scheduling.task_admit",
-                        resource_kind="agent_task",
-                        resource_id=row.id,
-                        job_id=job.id,
-                    )
-                    receipt = {
-                        "status": "enqueued",
-                        "task_id": row.id,
-                        "job": job,
-                        "once": once,
-                        "retry_reset_count": retry_reset_count,
-                    }
-                row.last_run_at = now
-                row.next_run_at = next_fire
-                await session.flush()
-                await compatibility_writer.refresh_agent(session, row)
+                receipt = await self._admit_locked_task(
+                    session,
+                    row,
+                    audit_context=audit_context,
+                    now=now,
+                    scheduled=scheduled,
+                    expected_next_run_at=expected_next_run_at,
+                    initiated_by_user_id=initiated_by_user_id,
+                    timezone_name=timezone_name,
+                    extra_payload=extra_payload,
+                    retry_exhausted=retry_exhausted,
+                    supersede_unfinished=supersede_unfinished,
+                    protected_digest_guard=protected_digest_guard,
+                )
+                if receipt is not None and receipt["status"] in {"enqueued", "invalid_schedule"}:
+                    await session.flush()
+                    await compatibility_writer.refresh_agent(session, row)
             if retry_transaction.busy_job is not None:
                 return _busy_admission_receipt(task_id, retry_transaction.busy_job)
             # Return only after the owning transaction's commit acknowledgement.
+        return receipt
+
+    async def _admit_locked_task(
+        self,
+        session: "AsyncSession",
+        row: "AgentTask",
+        *,
+        audit_context: dict[str, Any],
+        now: datetime,
+        scheduled: bool,
+        expected_next_run_at: Optional[datetime],
+        initiated_by_user_id: Optional[int],
+        timezone_name: Optional[str],
+        extra_payload: Optional[dict[str, Any]],
+        retry_exhausted: bool,
+        supersede_unfinished: bool,
+        protected_digest_guard: Any,
+    ) -> Optional[dict[str, Any]]:
+        """Process an authorized schedule under the workspace and task locks in the admission transaction."""
+        from sqlalchemy import select
+
+        from app.core.config import settings
+        from app.tasks.cron import next_run_at
+
+        from ..collection.source import Source
+        from .job_manager import JobManager
+
+        tenant_id = audit_context["tenant_id"]
+        if not scheduled:
+            self._require_job_retention_permission(row.job_type)
+        self._validate_job_retention_schedule(row.job_type, row.payload, row.cron_expr)
+        self._validate_task_plan_binding(row.job_type, row.payload, row.cron_expr, row.agent_scenario_id)
+        if scheduled:
+            active_source_ids = set()
+            if self.requires_sources(row.job_type) and not row.sources:
+                active_source_ids = set(
+                    (await session.execute(select(Source.id).where(Source.available_for_task_binding(tenant_id))))
+                    .scalars()
+                    .all()
+                )
+            if not self._task_effectively_active(row, active_source_ids):
+                return None
+        restored_digest = None
+        if row.job_type == "digest.subscription":
+            from app.services.digest import restored_subscriptions
+
+            try:
+                restored_digest = await restored_subscriptions.for_admission(
+                    session,
+                    row,
+                    scheduled=scheduled,
+                    expected_due=expected_next_run_at,
+                    now=now,
+                    fixture=settings.DB_SCHEMA == "t12_drill",
+                    protected_guard=protected_digest_guard,
+                )
+            except PermissionError:
+                return None
+        once = row.cron_expr == "@once"
+        schedule_error = None
+        if scheduled and not once:
+            try:
+                if row.job_type == "social.brief":
+                    from app.services.social.brief_schedule import schedule_for_task
+
+                    effective_timezone = schedule_for_task(row).timezone
+                else:
+                    from app.services.task_plans import task_plan_timezone
+
+                    task_plan = (row.payload or {}).get("task_plan") if isinstance(row.payload, dict) else None
+                    effective_timezone = task_plan_timezone(task_plan, timezone_name or settings.SCHEDULER_TIMEZONE)
+                next_fire = next_run_at(row.cron_expr, effective_timezone, after=now)
+            except (ValueError, KeyError) as error:
+                schedule_error = str(error)
+                next_fire = now
+        else:
+            next_fire = None if once else row.next_run_at
+        if restored_digest is not None and (schedule_error or next_fire != restored_digest[1].occurrence.next_due):
+            return None
+        if schedule_error is not None:
+            receipt = {"status": "invalid_schedule", "task_id": row.id}
+            row.last_status = "failed"
+            row.last_error = schedule_error
+        else:
+            brief_writer_lease = None
+            payload = dict(row.payload or {})
+            if extra_payload:
+                persisted_plan = payload.get("task_plan")
+                protected = {"source_ids", "collection", "cli_dates"}
+                requested_protected = protected.intersection(extra_payload)
+                requested_plan = extra_payload.get("task_plan")
+                override_keys = set(extra_payload) - {"task_plan"}
+                if isinstance(persisted_plan, dict):
+                    if requested_protected:
+                        raise ValueError(
+                            "Task plan run overrides must use task_plan for source, collection, " "and window fields"
+                        )
+                    override_keys -= protected
+                    if requested_plan is not None:
+                        from app.services.task_plans import apply_task_plan_override
+
+                        payload = apply_task_plan_override(payload, requested_plan, job_type=row.job_type)
+                        self._validate_task_plan_binding(row.job_type, payload, row.cron_expr, row.agent_scenario_id)
+                elif requested_plan is not None:
+                    raise ValueError("A task without a saved plan cannot accept a per-run task_plan override")
+                payload.update(
+                    {key: value for key, value in extra_payload.items() if value is not None and key in override_keys}
+                )
+            if isinstance(payload.get("task_plan"), dict):
+                from app.models.tenancy.tenant import Tenant
+                from app.services.task_plans import materialize_task_plan_window, task_plan_timezone
+
+                workspace_timezone = (
+                    timezone_name
+                    or (
+                        await session.execute(select(Tenant.timezone).where(Tenant.id == tenant_id))
+                    ).scalar_one_or_none()
+                )
+                effective_timezone = task_plan_timezone(
+                    payload["task_plan"], workspace_timezone or settings.SCHEDULER_TIMEZONE
+                )
+                payload = materialize_task_plan_window(payload, now, timezone=effective_timezone)
+            if row.job_type == "social.brief":
+                from app.services.social import brief_writer
+                from app.services.social.brief_schedule import occurrence_token, schedule_for_task
+
+                schedule = schedule_for_task(row)
+                occurrence = expected_next_run_at if scheduled else now
+                if occurrence is None or occurrence.utcoffset() is None:
+                    raise ValueError("Morning brief requires an aware occurrence")
+                occurrence = occurrence.astimezone(timezone.utc)
+                payload["scheduled_for"] = occurrence.isoformat()
+                payload["occurrence_token"] = occurrence_token(
+                    tenant_id, row.id, row.payload["signed_config"], occurrence
+                )
+                from app.services.social.protected_brief_handoff import ProtectedBriefHeld
+
+                try:
+                    brief_writer_lease = await brief_writer.legacy_admission(
+                        session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
+                    )
+                except ProtectedBriefHeld:
+                    return None
+            if restored_digest is not None and payload != row.payload:
+                return None
+            retry_reset_count = 0
+            if retry_exhausted:
+                if row.job_type != "analyze":
+                    raise ValueError("Exhausted staged content can only be retried by an analysis task")
+                from ..collection.collected_item import CollectedItem
+                from .collected_item_manager import CollectedItemManager
+
+                source_rows = list(row.sources or [])
+                if source_rows:
+                    source_rows = [source for source in source_rows if source.tenant_id == tenant_id]
+                else:
+                    source_rows = list(
+                        (await session.execute(select(Source).where(Source.available_for_task_binding(tenant_id))))
+                        .scalars()
+                        .all()
+                    )
+                source_ids = list(dict.fromkeys(source.id for source in source_rows))
+                payload["source_ids"] = source_ids
+                source_windows = []
+                task_dates = payload.get("cli_dates")
+                for source in source_rows:
+                    source_params = source.params if isinstance(source.params, dict) else {}
+                    start_date, end_date = self.resolve_cli_date_window(task_dates, source_params.get("cli_dates"))
+                    source_windows.append((source, start_date, end_date))
+                staged_exists = False
+                for source, start_date, end_date in source_windows:
+                    conditions = [CollectedItem.tenant_id == tenant_id, CollectedItem.source_id == source.id]
+                    if start_date is not None:
+                        conditions.append(CollectedItem.published_at >= start_date)
+                    if end_date is not None:
+                        conditions.append(CollectedItem.published_at <= end_date)
+                    exists = await session.execute(
+                        select(CollectedItem.id).where(*conditions).limit(1).with_for_update()
+                    )
+                    if exists.scalar_one_or_none() is None:
+                        continue
+                    staged_exists = True
+                    retry_reset_count += await CollectedItemManager().reset_attempts(
+                        session, source.id, start_date=start_date, end_date=end_date
+                    )
+                if not staged_exists:
+                    return {"status": "no_staged_content", "task_id": row.id, "reset_count": 0}
+            from app.jobs.source_activity import SOURCE_JOB_TYPES, SourceJobBusy
+
+            if row.job_type in SOURCE_JOB_TYPES:
+                # A future replay must use this admission-time scope,
+                # even if the reusable task is edited or deleted later.
+                linked_sources = list(row.sources or [])
+                if any(source.tenant_id != tenant_id for source in linked_sources):
+                    raise TenantContextError("Task source snapshot contains a foreign workspace source")
+                if any(source.lane_private and source.owner_task_id != row.id for source in linked_sources):
+                    raise ValueError("Task source snapshot contains an unavailable private lane")
+                plan = payload.get("task_plan")
+                plan = plan if isinstance(plan, dict) else None
+                source_scope = plan.get("source_scope") if plan else None
+                if source_scope == "selected":
+                    selected_ids = plan.get("source_ids")
+                    if not isinstance(selected_ids, list) or any(type(value) is not int for value in selected_ids):
+                        raise ValueError("Selected task source scope is malformed")
+                    selected_set = set(selected_ids)
+                    linked_ids = {source.id for source in linked_sources}
+                    if not selected_set.issubset(linked_ids):
+                        raise ValueError("Selected task sources must be linked before task admission")
+                    unexpected = [
+                        source.id
+                        for source in linked_sources
+                        if source.id not in selected_set and source.owner_task_id != row.id
+                    ]
+                    if unexpected:
+                        # Population may link a verified, reusable source
+                        # to this task. Existing persisted links outside
+                        # the selected IDs have no such provenance.
+                        raise ValueError("Task links sources outside its explicit selected scope")
+                    source_rows = [source for source in linked_sources if source.is_active]
+                elif source_scope == "discovery":
+                    # Discovery links may include manually selected or
+                    # previously imported workspace sources. This run
+                    # resolves exact population matches dynamically;
+                    # only this task's generated lanes are safe to put
+                    # in the detached replay snapshot up front.
+                    source_rows = [
+                        source for source in linked_sources if source.is_active and source.owner_task_id == row.id
+                    ]
+                elif source_scope == "all":
+                    from sqlalchemy import and_, or_
+
+                    source_rows = list(
+                        (
+                            await session.execute(
+                                select(Source)
+                                .where(
+                                    or_(
+                                        Source.available_for_task_binding(tenant_id),
+                                        and_(
+                                            Source.tenant_id == tenant_id,
+                                            Source.is_active.is_(True),
+                                            Source.owner_task_id == row.id,
+                                        ),
+                                    ),
+                                )
+                                .options(selectinload(Source.platform))
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                else:
+                    source_rows = linked_sources
+                collection_plan = plan.get("collection") if plan else None
+                discovery = collection_plan.get("discovery") if isinstance(collection_plan, dict) else None
+                can_discover_without_existing_source = (
+                    source_scope == "discovery"
+                    and isinstance(collection_plan, dict)
+                    and (
+                        bool(collection_plan.get("queries"))
+                        or (
+                            isinstance(discovery, dict)
+                            and bool(discovery.get("queries"))
+                            and bool(discovery.get("communities") or discovery.get("people"))
+                        )
+                    )
+                )
+                if not source_rows and not can_discover_without_existing_source and source_scope is None:
+                    source_rows = list(
+                        (
+                            await session.execute(
+                                select(Source)
+                                .where(Source.available_for_task_binding(tenant_id))
+                                .options(selectinload(Source.platform))
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                source_ids = list(dict.fromkeys(source.id for source in source_rows))
+                if source_scope in {"selected", "discovery", "all"}:
+                    platform_keys = set(plan.get("platforms") or [])
+                    if not platform_keys or not platform_keys.issubset({"vk", "telegram"}):
+                        raise ValueError("Task plan platform scope is malformed")
+
+                    from app.jobs.source_activity import source_in_task_platform_scope
+
+                    source_rows = [
+                        source for source in source_rows if source_in_task_platform_scope(source, platform_keys)
+                    ]
+                    source_ids = list(dict.fromkeys(source.id for source in source_rows))
+                if not source_ids and not can_discover_without_existing_source:
+                    raise ValueError("Source task has no effective sources to snapshot")
+                if plan and "vk_access" in plan:
+                    from app.services.social.vk_task_access import authorized_vk_task_scope
+
+                    connection_actor_id = initiated_by_user_id
+                    if scheduled or connection_actor_id is None:
+                        from app.services.billing.payer import resolve_scheduled_task_payer
+
+                        payer = await resolve_scheduled_task_payer(task_id=row.id, tenant_id=tenant_id)
+                        connection_actor_id = payer.user_id
+                    async with authorized_vk_task_scope(plan, tenant_id=tenant_id, actor_id=connection_actor_id):
+                        pass  # Admission is a check, never a cached execution permit.
+                from app.models.managers.entitlement_manager import EntitlementManager
+                from app.services.tenancy.entitlements import EntitlementDenied
+
+                entitlements = EntitlementManager()
+                from app.services.collection.entitlement_policy import required_capabilities
+
+                required = await required_capabilities(session, payload, sources=source_rows)
+                decision = await entitlements.evaluate(session, required)
+                if not decision.allowed:
+                    raise EntitlementDenied(decision)
+                payload["source_ids"] = source_ids
+                trigger_type = getattr(row.trigger_type, "name", None)
+                action_type = getattr(row.action_type, "name", None)
+                payload["_effective_snapshot"] = {
+                    "version": 1,
+                    "task_id": row.id,
+                    "once": once,
+                    "task_payload": dict(payload),
+                    "generated_source_ids": [source.id for source in source_rows if source.owner_task_id == row.id],
+                    "scenario_id": row.agent_scenario_id or payload.get("scenario_id"),
+                    "trigger_type": trigger_type,
+                    "trigger_config": dict(row.trigger_config or {}) if row.trigger_config else None,
+                    "action_type": action_type,
+                    "rate_limit_per_hour": row.rate_limit_per_hour,
+                    "cooldown_seconds": row.cooldown_seconds,
+                    "dry_run": bool(row.dry_run),
+                }
+
+            if scheduled and row.job_type not in SOURCE_JOB_TYPES:
+                # Source job types already answer a scheduled overlap
+                # through `source_conflict`; workspace-level types
+                # (digest/prune/learn/reflect) had no equivalent, so a
+                # stopped worker let one pending copy accumulate per
+                # schedule tick. A task keeps at most one queued or
+                # running occurrence; the current one is retained.
+                from ..scheduling.job import Job as JobModel
+
+                active_own = (
+                    (
+                        await session.execute(
+                            select(JobModel)
+                            .where(
+                                JobModel.tenant_id == tenant_id,
+                                JobModel.agent_task_id == row.id,
+                                JobModel.status.in_(("pending", "running")),
+                            )
+                            .order_by(JobModel.id)
+                            .limit(1)
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
+                if active_own is not None:
+                    return _busy_admission_receipt(row.id, active_own)
+
+            jobs = JobManager()
+            # A manual re-run replaces this task's unfinished jobs. The
+            # workspace admission lock above is already held, so the
+            # delete and the insert commit as one boundary. Source
+            # admission checks other tasks first: if a foreign source
+            # run is busy, nothing is deleted and the receipt says so.
+            supersede = supersede_unfinished and not scheduled
+            try:
+                if row.job_type in SOURCE_JOB_TYPES:
+                    job = await jobs.admit_source_job(
+                        job_type=row.job_type,
+                        payload=payload,
+                        agent_task_id=row.id,
+                        tenant_id=tenant_id,
+                        initiated_by_user_id=initiated_by_user_id,
+                        run_at=now,
+                        session=session,
+                        supersede_unfinished=supersede,
+                    )
+                else:
+                    if supersede:
+                        await jobs.delete_unfinished_for_task(session, tenant_id=tenant_id, task_id=row.id)
+                    job = await jobs.enqueue(
+                        job_type=row.job_type,
+                        payload=payload,
+                        agent_task_id=row.id,
+                        tenant_id=tenant_id,
+                        initiated_by_user_id=initiated_by_user_id,
+                        run_at=now,
+                        session=session,
+                    )
+            except SourceJobBusy as busy:
+                # No trigger/schedule/once-state writes: the existing
+                # job may belong to a different task or methodology.
+                # A retry may already have reset staged attempt counts;
+                # let the transaction roll back before returning a receipt.
+                if retry_exhausted:
+                    raise _RetryAdmissionBusy(busy.job) from busy
+                return _busy_admission_receipt(row.id, busy.job)
+            if brief_writer_lease is not None:
+                brief_writer.record_admission(brief_writer_lease, job, next_fire)
+            if restored_digest is not None:
+                restored_subscriptions.record_admission(session, restored_digest, job)
+            row.last_status = "queued"
+            row.last_error = None
+            if once:
+                row.is_active = False
+            from ..audit.action_audit_event import ActionAuditEvent
+
+            await ActionAuditEvent.objects.record_success(
+                session=session,
+                actor_kind=audit_context["actor_kind"],
+                actor_id=audit_context["actor_id"],
+                action="scheduling.task_admit",
+                resource_kind="agent_task",
+                resource_id=row.id,
+                job_id=job.id,
+            )
+            receipt = {
+                "status": "enqueued",
+                "task_id": row.id,
+                "job": job,
+                "once": once,
+                "retry_reset_count": retry_reset_count,
+            }
+        row.last_run_at = now
+        row.next_run_at = next_fire
         return receipt
 
     @with_db_session

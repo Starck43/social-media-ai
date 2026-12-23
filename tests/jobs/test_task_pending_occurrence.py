@@ -624,6 +624,8 @@ async def test_task_admission_and_audit_event_commit_or_rollback_together(worksp
 
 async def test_replayed_launch_receipt_does_not_duplicate_the_audit_event(workspace, replay_actor):
     """A replay returns the stored job before the success write, so evidence stays single."""
+    from tests.shared.legacy_task_launch import admit_keyed_task_run
+
     tenant = workspace
     key = f"p11t12-replay-{uuid4().hex[:12]}"
     task = await make_task(tenant, cron_expr="@once", is_active=False)
@@ -635,8 +637,8 @@ async def test_replayed_launch_receipt_does_not_duplicate_the_audit_event(worksp
                 await session.execute(update(AgentTask).where(AgentTask.id == task.id).values(launch_key=key))
 
     with tenant_scope(tenant.id), permission_scope(replay_actor, is_owner=True):
-        first = await AgentTaskManager()._admit_task_run(task.id, now=utc_now(), launch_request_key=key)
-        replay = await AgentTaskManager()._admit_task_run(task.id, now=utc_now(), launch_request_key=key)
+        first = await admit_keyed_task_run(task.id, now=utc_now(), launch_request_key=key)
+        replay = await admit_keyed_task_run(task.id, now=utc_now(), launch_request_key=key)
     assert first["status"] == "enqueued"
     assert replay["status"] == "replayed" and replay["job_id"] == first["job"].id
 

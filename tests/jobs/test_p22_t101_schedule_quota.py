@@ -196,6 +196,45 @@ async def test_schedule_manager_cannot_issue_an_old_keyed_receipt(drill, workspa
             assert await db.scalar(select(Job.id).where(Job.agent_task_id == task)) is None
 
 
+async def test_historical_receipt_replays_before_capacity_and_survives_job_pruning(drill, workspace):
+    from app.models import Job
+    from tests.shared.legacy_task_contracts import TaskLaunchError
+    from tests.shared.legacy_task_launch import admit_keyed_task_run
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        key = "retained-key-101"
+        task = await _seed(tenant, cron_expr="@once", is_active=False, launch_key=key)
+        first, second = await asyncio.gather(
+            *(admit_keyed_task_run(task, now=NOW, launch_request_key=key) for _ in range(2))
+        )
+        assert {first["status"], second["status"]} == {"enqueued", "replayed"}
+        assert first["job"].id == second["job"].id
+        original = first["job"].id
+        async with async_session_maker() as db, db.begin():
+            for _ in range(2):
+                db.add(
+                    Job(
+                        tenant_id=tenant,
+                        initiated_by_user_id=workspace.user.id,
+                        job_type="planner.events.daily",
+                        payload={},
+                        status="pending",
+                        run_at=NOW,
+                    )
+                )
+        other = await _seed(tenant, "calendar-sync", cron_expr="@once", is_active=False, launch_key="other-key-101")
+        with pytest.raises(TaskLaunchError) as error:
+            await admit_keyed_task_run(other, now=NOW, launch_request_key="other-key-101")
+        assert error.value.code == "actor_task_limit"
+        assert (await admit_keyed_task_run(task, now=NOW, launch_request_key=key))["job_id"] == original
+        async with async_session_maker() as db, db.begin():
+            assert (await db.get(AgentTask, other)).launch_job_id is None
+            await db.delete(await db.get(Job, original))
+        replay = await admit_keyed_task_run(task, now=NOW, launch_request_key=key)
+        assert replay["status"] == "replayed" and replay["job_id"] == original and replay["job"] is None
+
+
 async def test_once_only_admission_does_not_spend_a_schedule_slot(drill, workspace, vk_sources, monkeypatch):
     from app.core.config import settings
     from tests.shared.legacy_task_launch import launch_social_task

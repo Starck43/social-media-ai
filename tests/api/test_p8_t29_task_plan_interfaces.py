@@ -136,7 +136,7 @@ async def test_one_off_plan_forwards_request_id_and_returns_launch_receipt(monke
     ],
 )
 async def test_one_off_plan_maps_launch_rejections_to_http(failure, status_code, monkeypatch) -> None:
-    from app.services.task_contracts import TaskLaunchError
+    from tests.shared.legacy_task_contracts import TaskLaunchError
 
     if failure == "request_invalid":
         failure = TaskLaunchError("request_invalid")
@@ -159,7 +159,7 @@ async def test_one_off_plan_maps_launch_rejections_to_http(failure, status_code,
 
 
 async def test_one_off_plan_maps_typed_error_to_fixed_safe_http_detail(monkeypatch) -> None:
-    from app.services.task_contracts import TaskLaunchError
+    from tests.shared.legacy_task_contracts import TaskLaunchError
 
     marker = "provider secret must not escape"
 

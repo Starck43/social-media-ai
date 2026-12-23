@@ -366,14 +366,12 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[2]
-        launch = load_source("_p11_t09_launch", "app/services/task_contracts.py")
         namespace = {
             "__name__": "_p11_t09_declarations",
             "_UNSET": object(),
             "tool": self.tools.tool,
             "Any": Any,
             "Optional": Optional,
-            "TaskLaunchArguments": launch.TaskLaunchArguments,
             "require_permission": self.perms.require_permission,
             "_get_job_types": lambda: ("collect", "analyze", "digest", "prune", "learn", "reflect"),
         }

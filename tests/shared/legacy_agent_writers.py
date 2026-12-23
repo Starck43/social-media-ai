@@ -7,7 +7,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.services.planner.legacy_migration import LegacyExecutionTransferred
-from app.services.task_contracts import TaskLaunchArguments, agent_task_url, task_launch_tool_error
+from app.services.task_contracts import agent_task_url
+from tests.shared.legacy_task_contracts import TaskLaunchArguments, task_launch_tool_error
 
 
 def _get_job_types() -> tuple[str, ...]:
@@ -575,9 +576,9 @@ async def task_execute_once(
 
     from app.jobs.source_activity import SourceJobBusy
     from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
-    from app.services.task_contracts import TaskLaunchError, task_plan_tool_error
     from app.services.task_plans import TaskPlanError
     from app.services.tenancy.entitlements import EntitlementDenied
+    from tests.shared.legacy_task_contracts import TaskLaunchError, task_plan_tool_error
     from tests.shared.legacy_task_launch import launch_social_task
 
     try:

@@ -37,7 +37,6 @@ RUNTIME = ROOT / "app" / "agent" / "runtime.py"
 TASKS = ROOT / "app" / "agent" / "toolset" / "tasks.py"
 TOOLS = ROOT / "app" / "agent" / "tools.py"
 TOOLSET = ROOT / "app" / "agent" / "toolset"
-TASK_CONTRACTS = ROOT / "app" / "services" / "task_contracts.py"
 ENTRY = ROOT / "app" / "api" / "v1" / "entry.py"
 CREDENTIALS = ROOT / "app" / "api" / "v1" / "endpoints" / "credentials.py"
 PROVIDER = ROOT / "app" / "models" / "llm" / "llm_provider.py"
@@ -100,36 +99,6 @@ def _tool_contract(path, name):
     raise AssertionError(f"missing tool handler {name} in {path}")
 
 
-def _model_schema_properties(model_name):
-    """Property names of a Pydantic contract, read from its source without imports.
-
-    A tool may declare `parameters={**Model.model_json_schema()}` (P11-T06)
-    instead of a literal `properties` map. The JSON property names are the
-    model's annotated fields; an alias would rename them, so refuse one rather
-    than silently checking the wrong names.
-    """
-    tree = _tree(TASK_CONTRACTS)
-    model = next(
-        (node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == model_name),
-        None,
-    )
-    assert model is not None, f"missing contract model {model_name} in {TASK_CONTRACTS}"
-    names = []
-    for field in model.body:
-        if not isinstance(field, ast.AnnAssign) or not isinstance(field.target, ast.Name):
-            continue
-        assert not field.target.id.startswith("_")
-        assert not ast.unparse(field.annotation).startswith("ClassVar")
-        if isinstance(field.value, ast.Call) and isinstance(field.value.func, ast.Attribute):
-            assert field.value.func.attr == "Field", f"unsupported field factory in {model_name}"
-            assert not any(
-                keyword.arg == "alias" for keyword in field.value.keywords
-            ), f"{model_name}.{field.target.id} aliases its JSON property"
-        names.append(ast.Constant(value=field.target.id))
-    assert names, f"no declared JSON properties in {model_name}"
-    return ast.Dict(keys=names, values=[ast.Constant(value={}) for _ in names])
-
-
 def _properties(decorator_keywords):
     parameters = decorator_keywords["parameters"]
     assert isinstance(parameters, ast.Dict)
@@ -141,15 +110,8 @@ def _properties(decorator_keywords):
         ),
         None,
     )
-    if literal is not None:
-        assert isinstance(literal, ast.Dict)
-        return literal
-    spread = [value for key, value in zip(parameters.keys, parameters.values) if key is None]
-    assert len(spread) == 1, "parameters need a literal properties map or one model JSON schema"
-    call = spread[0]
-    assert isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-    assert call.func.attr == "model_json_schema" and not call.args and not call.keywords
-    return _model_schema_properties(ast.unparse(call.func.value))
+    assert isinstance(literal, ast.Dict), "expected explicit tool properties"
+    return literal
 
 
 # ──────────────────────────────────────────────────────────────────────────────

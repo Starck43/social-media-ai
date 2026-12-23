@@ -50,13 +50,12 @@ from app.models import (
     WorkspaceRole,
 )
 from app.models.managers.action_audit_event_manager import ActionAuditEventManager
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.tenant_manager import tenant_users, tenants
 from app.services.billing.payer import configure_current_personal_account
-from app.services.task_contracts import TaskLaunchError
 from app.services.task_plans import apply_task_plan, parse_task_plan, task_plan_block
 from app.types import SourceType
-from tests.shared.legacy_task_launch import launch_identity, launch_social_task
+from tests.shared.legacy_task_contracts import TaskLaunchError
+from tests.shared.legacy_task_launch import admit_keyed_task_run, launch_identity, launch_social_task
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -275,7 +274,7 @@ async def _prepare_receipt_task(
 
 async def _admit(workspace: AdmissionWorkspace, user: User, task: AgentTask, launch_key: str):
     with workspace.actor_scope(user):
-        return await AgentTaskManager()._admit_task_run(
+        return await admit_keyed_task_run(
             task.id,
             now=datetime.now(timezone.utc),
             initiated_by_user_id=user.id,

@@ -381,8 +381,8 @@ async def test_invalid_list_bounds_return_422_without_running_list_queries(monke
 async def test_task_admission_429_has_retry_hint_and_safe_detail(monkeypatch) -> None:
     from fastapi import HTTPException
 
-    from app.services.task_contracts import TaskLaunchError
     from tests.shared.legacy_api_writers import run_task_plan
+    from tests.shared.legacy_task_contracts import TaskLaunchError
 
     monkeypatch.setattr("app.core.permissions.has_permission", lambda *_args: True)
 

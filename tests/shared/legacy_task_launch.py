@@ -16,7 +16,9 @@ from pydantic import ValidationError
 
 from app.core.permissions import get_current_user, has_permission, permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.services.task_contracts import (
+from app.services.task_plans import apply_task_plan, parse_task_plan, task_plan_block
+from app.types import ActionType
+from tests.shared.legacy_task_contracts import (
     TASK_REQUEST_ID_PATTERN,
     TaskLaunchArguments,
     TaskLaunchCommand,
@@ -24,8 +26,6 @@ from app.services.task_contracts import (
     TaskLaunchResult,
     present_task_launch_result,
 )
-from app.services.task_plans import apply_task_plan, parse_task_plan, task_plan_block
-from app.types import ActionType
 
 _REQUEST_KEY = re.compile(TASK_REQUEST_ID_PATTERN.removeprefix("^").removesuffix("$"))
 
@@ -86,6 +86,88 @@ async def _fresh_actor():
     return user, tenant, grants
 
 
+async def admit_keyed_task_run(task_id: int, *, now: datetime, launch_request_key: str, initiated_by_user_id=None):
+    """Rehearse the retired key, quota and receipt inside the actual schedule transaction."""
+    from sqlalchemy import func, select
+
+    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.models.scheduling.job import Job as JobModel
+
+    class KeyedAdmission(AgentTaskManager):
+        async def _admit_locked_task(self, session, row, **options):
+            tenant_id = options["audit_context"]["tenant_id"]
+            initiated_by_user_id = options["initiated_by_user_id"]
+            if row.launch_key != launch_request_key:
+                raise ValueError("Launch receipt key does not match this task")
+            if row.launch_job_id is not None:
+                existing_job = (
+                    await session.execute(
+                        select(JobModel).where(
+                            JobModel.id == row.launch_job_id,
+                            JobModel.tenant_id == tenant_id,
+                            JobModel.agent_task_id == row.id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                return {
+                    "status": "replayed",
+                    "task_id": row.id,
+                    "job_id": row.launch_job_id,
+                    "job": existing_job,
+                    "once": True,
+                }
+            # Typed HTTP launches use a stable receipt key. Enforce
+            # actor and workspace concurrency in the same PostgreSQL
+            # transaction that inserts the job, after receipt replay
+            # handling and while the shared workspace gate is held.
+            from app.models import Tenant
+            from tests.shared.legacy_task_contracts import (
+                MAX_ACTIVE_TASK_LAUNCHES_PER_ACTOR,
+                MAX_ACTIVE_TASK_LAUNCHES_PER_WORKSPACE,
+            )
+
+            if initiated_by_user_id is None:
+                raise ValueError("Keyed task admission requires an authenticated actor")
+            active_actor = (
+                await session.execute(
+                    select(func.count(JobModel.id)).where(
+                        JobModel.tenant_id == tenant_id,
+                        JobModel.initiated_by_user_id == initiated_by_user_id,
+                        JobModel.status.in_(("pending", "running")),
+                    )
+                )
+            ).scalar_one()
+            active_workspace = (
+                await session.execute(
+                    select(func.count(JobModel.id)).where(
+                        JobModel.tenant_id == tenant_id,
+                        JobModel.status.in_(("pending", "running")),
+                    )
+                )
+            ).scalar_one()
+            workspace = (
+                await session.execute(select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)))
+            ).scalar_one_or_none()
+            if workspace is None:
+                raise PermissionError("Workspace is inactive")
+            configured_limit = workspace.effective_limits().get("max_tasks")
+            workspace_limit = (
+                min(MAX_ACTIVE_TASK_LAUNCHES_PER_WORKSPACE, configured_limit)
+                if type(configured_limit) is int
+                else MAX_ACTIVE_TASK_LAUNCHES_PER_WORKSPACE
+            )
+            if active_actor >= MAX_ACTIVE_TASK_LAUNCHES_PER_ACTOR:
+                raise TaskLaunchError("actor_task_limit")
+            if active_workspace >= workspace_limit:
+                raise TaskLaunchError("workspace_admission_limit")
+            receipt = await super()._admit_locked_task(session, row, **options)
+            if receipt is not None and receipt["status"] == "enqueued":
+                row.launch_job_id = receipt["job"].id
+            return receipt
+
+    return await KeyedAdmission()._admit_task_run(task_id, now=now, initiated_by_user_id=initiated_by_user_id)
+
+
 async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
     """Save and queue one typed bounded task command, or return its receipt.
 
@@ -110,7 +192,6 @@ async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
     from app.core.database import async_session_maker
     from app.jobs.source_activity import SourceJobBusy
     from app.models import AgentScenario, AgentTask, Platform, Source, Tenant
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.job_manager import JobManager
     from app.services.billing.payer import consent_current_user_as_task_payer
 
@@ -210,7 +291,7 @@ async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
             # This is the existing personal-account consent path. It rechecks
             # active membership and task rights and never guesses another payer.
             await consent_current_user_as_task_payer(task_id)
-        receipt = await AgentTaskManager()._admit_task_run(
+        receipt = await admit_keyed_task_run(
             task_id, now=datetime.now(timezone.utc), initiated_by_user_id=actor.id, launch_request_key=key
         )
         if receipt is None:

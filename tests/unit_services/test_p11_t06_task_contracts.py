@@ -10,9 +10,8 @@ __source_only__ = True
 
 def test_legacy_launch_schema_is_not_an_agent_write_command() -> None:
     from app.agent.tools import get_tool
-    from app.services.task_contracts import TaskLaunchArguments
-
     from app.services import task_contracts
+    from tests.shared.legacy_task_contracts import TaskLaunchArguments
 
     assert get_tool("task_execute_once") is None
     assert not hasattr(task_contracts, "TaskLaunchArguments")
@@ -37,14 +36,14 @@ def test_legacy_launch_schema_is_not_an_agent_write_command() -> None:
     ],
 )
 def test_launch_arguments_reject_missing_extra_and_invalid_request_ids(payload: dict) -> None:
-    from app.services.task_contracts import TaskLaunchArguments
+    from tests.shared.legacy_task_contracts import TaskLaunchArguments
 
     with pytest.raises(ValidationError):
         TaskLaunchArguments.model_validate(payload)
 
 
 def test_launch_arguments_build_a_fixed_job_command() -> None:
-    from app.services.task_contracts import TaskLaunchArguments, TaskLaunchCommand
+    from tests.shared.legacy_task_contracts import TaskLaunchArguments, TaskLaunchCommand
 
     request = TaskLaunchArguments.model_validate({"request_id": "request-123", "plan": {"version": 1}})
 
@@ -52,7 +51,7 @@ def test_launch_arguments_build_a_fixed_job_command() -> None:
 
 
 def test_launch_arguments_allow_collect_only_without_changing_the_default() -> None:
-    from app.services.task_contracts import TaskLaunchArguments, TaskLaunchCommand
+    from tests.shared.legacy_task_contracts import TaskLaunchArguments, TaskLaunchCommand
 
     request = TaskLaunchArguments.model_validate(
         {"request_id": "request-123", "plan": {"version": 1}, "job_type": "collect"}
@@ -63,14 +62,14 @@ def test_launch_arguments_allow_collect_only_without_changing_the_default() -> N
 
 
 def test_launch_arguments_reject_unsupported_job_type() -> None:
-    from app.services.task_contracts import TaskLaunchArguments
+    from tests.shared.legacy_task_contracts import TaskLaunchArguments
 
     with pytest.raises(ValidationError):
         TaskLaunchArguments.model_validate({"request_id": "request-123", "plan": {"version": 1}, "job_type": "digest"})
 
 
 def test_launch_result_presenter_returns_only_the_transport_allowlist() -> None:
-    from app.services.task_contracts import TaskLaunchResult, present_task_launch_result
+    from tests.shared.legacy_task_contracts import TaskLaunchResult, present_task_launch_result
 
     result = TaskLaunchResult(
         task_id=17,
@@ -175,7 +174,7 @@ def test_saved_plan_errors_have_stable_codes_without_echoing_unknown_fields(plan
 
 
 def test_task_launch_error_uses_fixed_safe_message() -> None:
-    from app.services.task_contracts import TaskLaunchError, task_launch_tool_error
+    from tests.shared.legacy_task_contracts import TaskLaunchError, task_launch_tool_error
 
     marker = "provider credential leaked"
     error = TaskLaunchError("billing_unavailable", cause=RuntimeError(marker))
@@ -196,8 +195,8 @@ def test_task_launch_error_uses_fixed_safe_message() -> None:
 
 
 def test_dynamic_task_plan_error_codes_are_reduced_before_presentation() -> None:
-    from app.services.task_contracts import task_plan_tool_error
     from app.services.task_plans import TaskPlanError
+    from tests.shared.legacy_task_contracts import task_plan_tool_error
 
     marker = "provider credential must not be exposed"
     safe = task_plan_tool_error(TaskPlanError(marker).code)

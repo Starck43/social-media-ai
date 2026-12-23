@@ -96,8 +96,8 @@ async def test_execute_once_surfaces_a_replayed_request(monkeypatch) -> None:
 
 
 async def test_execute_once_rejects_a_recurring_trigger_through_shared_guard(monkeypatch) -> None:
-    from app.services.task_contracts import TaskLaunchError
     from tests.shared import legacy_agent_writers as tasks
+    from tests.shared.legacy_task_contracts import TaskLaunchError
 
     async def launch(plan, *, request_id, job_type):
         assert job_type == "analyze"
@@ -131,8 +131,8 @@ async def test_execute_once_maps_plan_validation_to_a_bounded_error_code(monkeyp
 
 
 async def test_execute_once_hides_known_and_unknown_external_error_text(monkeypatch) -> None:
-    from app.services.task_contracts import TaskLaunchError
     from tests.shared import legacy_agent_writers as tasks
+    from tests.shared.legacy_task_contracts import TaskLaunchError
 
     marker = "provider credential detail"
 

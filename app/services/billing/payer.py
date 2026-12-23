@@ -95,8 +95,10 @@ async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
 
     from app.core.database import async_session_maker
     from app.models import Job
+    from app.models.managers.personal_billing_manager import require_schedule_payer_storage
 
     async with async_session_maker() as session:
+        await require_schedule_payer_storage(session)
         value = (
             await session.execute(
                 select(Job.initiated_by_user_id)
@@ -138,11 +140,15 @@ async def current_personal_spend_summary(*, utc_day=None):
 async def consent_current_user_as_task_payer(task_id: int):
     """Bind the authenticated user as payer, or resolve the owner in owner mode."""
     if _owner_mode_enabled():
+        from app.core.database import async_session_maker
         from app.core.permissions import get_current_user
         from app.core.tenant_context import current_tenant_id
+        from app.models.managers.personal_billing_manager import require_schedule_payer_storage
 
         actor = get_current_user()
         user_id = await _active_actor_in_tenant(getattr(actor, "id", None), current_tenant_id())
+        async with async_session_maker() as session:
+            await require_schedule_payer_storage(session)
         return OwnerModePayer(user_id=user_id, payer_user_id=user_id, agent_task_id=task_id)
     from app.models import PersonalBillingAccount
 

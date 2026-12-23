@@ -217,7 +217,6 @@ class PersonalLLMBillingManager(BaseManager):
         from ..identity.user import User
         from ..llm.llm_model import LLMModel
         from ..managers.llm_dispatch_receipt_manager import LLMDispatchReceiptManager
-        from ..scheduling.agent_task import AgentTask
         from ..tenancy.tenant import Tenant
         from ..tenancy.tenant_user import TenantUser
 
@@ -253,6 +252,9 @@ class PersonalLLMBillingManager(BaseManager):
                 raise PersonalBillingUnavailable("Workspace is inactive")
             payer_hint = actor_id
             if task_id is not None:
+                from .personal_billing_manager import require_schedule_payer_storage
+
+                await require_schedule_payer_storage(session)
                 consent_hint = (
                     await session.execute(
                         select(TaskBillingPayer)
@@ -312,6 +314,8 @@ class PersonalLLMBillingManager(BaseManager):
             if initiated_by_id is not None:
                 receipt["initiated_by_user_id"] = initiated_by_id
             if task_id is not None:
+                from ..scheduling.agent_task import AgentTask
+
                 task = (
                     await session.execute(
                         select(AgentTask)

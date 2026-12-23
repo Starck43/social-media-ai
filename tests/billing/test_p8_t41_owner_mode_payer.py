@@ -35,6 +35,7 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
             "job_initiator": 7,
             "owner_memberships": [],
         }
+        self.schedule_storage = AsyncMock()
         self.manager = SimpleNamespace(
             consent_task_payer=AsyncMock(return_value=SimpleNamespace(user_id=7)),
             resolve_task_payer=AsyncMock(return_value=SimpleNamespace(user_id=7)),
@@ -57,11 +58,16 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 PersonalBillingAccount=SimpleNamespace(objects=self.manager),
             ),
+            "app.models.managers.personal_billing_manager": _module(
+                "personal_billing_manager", require_schedule_payer_storage=self.schedule_storage
+            ),
             "app.models.managers.tenant_manager": _module(
                 "tenant_manager",
                 tenant_users=SimpleNamespace(
                     web_memberships=AsyncMock(side_effect=self._memberships),
-                    web_memberships_for_tenant=AsyncMock(side_effect=lambda _tenant_id: self.state["owner_memberships"]),
+                    web_memberships_for_tenant=AsyncMock(
+                        side_effect=lambda _tenant_id: self.state["owner_memberships"]
+                    ),
                 ),
             ),
             "app.services.billing": _module("billing"),
@@ -113,6 +119,7 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.payer_user_id, 7)
         self.assertEqual(result.agent_task_id, 42)
         self.manager.consent_task_payer.assert_not_awaited()
+        self.schedule_storage.assert_awaited_once()
 
     async def test_consent_refuses_inactive_actor(self):
         self.state["actor"] = None
@@ -123,6 +130,7 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.payer.resolve_scheduled_task_payer(task_id=42, tenant_id=3)
         self.assertEqual(result.user_id, 7)
         self.manager.resolve_task_payer.assert_not_awaited()
+        self.schedule_storage.assert_awaited_once()
 
     async def test_worker_resolves_manual_initiator_behind_a_scheduled_job(self):
         # Scheduled admission stores no initiator, so the newest job is NULL and

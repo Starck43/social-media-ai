@@ -25,6 +25,14 @@ POLICY_VERSION = "personal-daily-cap-v1"
 MAX_USD = Decimal("999999999.999999999")
 
 
+async def require_schedule_payer_storage(session) -> None:
+    """A retained consent or job initiator alone cannot authorize a retired schedule."""
+    from app.services.notifications.attention import legacy_schedules_available
+
+    if not await legacy_schedules_available(session):
+        raise PersonalBillingError("retired_schedule_reference")
+
+
 def validated_daily_limit(value: Decimal | int | str) -> Decimal:
     """Return a bounded exact cap; zero is an explicit unlimited setting."""
     if type(value) not in (Decimal, int, str):
@@ -117,8 +125,8 @@ class PersonalBillingManager(BaseManager):
         from ..billing.billing import PersonalBillingAccount
         from ..billing.dispatch import PersonalLLMDispatch
         from ..billing.ledger import PersonalLLMReservation, PersonalLLMReservationState
-        from ..tenancy.tenant import Tenant
         from ..llm.llm_outcome_event import LLMOutcomeEvent
+        from ..tenancy.tenant import Tenant
 
         actor_id = self._actor_id()
         day = utc_day or datetime.now(timezone.utc).date()
@@ -236,18 +244,12 @@ class PersonalBillingManager(BaseManager):
             "scope": "payer_bound_personal_dispatches",
             "utc_day": day.isoformat(),
             "currency": "USD",
-            **{
-                key: str(value) if isinstance(value, Decimal) else value
-                for key, value in totals.items()
-            },
+            **{key: str(value) if isinstance(value, Decimal) else value for key, value in totals.items()},
             "estimated_usd": None,
             "legacy_history_included": False,
             "complete": totals["pending_count"] == 0 and totals["unknown_count"] == 0,
             "by_workspace": [
-                {
-                    key: str(value) if isinstance(value, Decimal) else value
-                    for key, value in workspace.items()
-                }
+                {key: str(value) if isinstance(value, Decimal) else value for key, value in workspace.items()}
                 for workspace in by_workspace
             ],
         }
@@ -359,7 +361,6 @@ class PersonalBillingManager(BaseManager):
 
         from ..billing.billing import PersonalBillingAccount, TaskBillingPayer
         from ..identity.user import User
-        from ..scheduling.agent_task import AgentTask
         from ..tenancy.tenant import Tenant
         from ..tenancy.tenant_user import TenantUser
         from ..tenancy.workspace_role import WorkspaceRole
@@ -369,6 +370,9 @@ class PersonalBillingManager(BaseManager):
         if type(task_id) is not int or task_id <= 0 or type(tenant_id) is not int or tenant_id <= 0:
             raise PersonalBillingError("Workspace task scope is required")
         async with self._get_owned_session() as session:
+            await require_schedule_payer_storage(session)
+            from ..scheduling.agent_task import AgentTask
+
             workspace = (
                 await session.execute(
                     select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update()
@@ -452,13 +456,15 @@ class PersonalBillingManager(BaseManager):
         """Worker lookup: resolve stored consent without relying on ambient actor identity."""
         from ..billing.billing import PersonalBillingAccount, TaskBillingPayer
         from ..identity.user import User
-        from ..scheduling.agent_task import AgentTask
         from ..tenancy.tenant import Tenant
         from ..tenancy.tenant_user import TenantUser
 
         if type(task_id) is not int or task_id <= 0 or type(tenant_id) is not int or tenant_id <= 0:
             raise PersonalBillingError("Explicit task and workspace ids are required")
         async with self._get_owned_session() as session:
+            await require_schedule_payer_storage(session)
+            from ..scheduling.agent_task import AgentTask
+
             task = (
                 await session.execute(
                     select(AgentTask.id).where(AgentTask.id == task_id, AgentTask.tenant_id == tenant_id)

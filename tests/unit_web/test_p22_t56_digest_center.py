@@ -71,70 +71,33 @@ def test_subscription_list_links_task_and_displays_schedule_delivery_and_targets
     assert task_link is not None
     assert task_link["href"].rstrip("/").endswith("/108")
     text = page.get_text(" ", strip=True)
-    for value in (subscription["schedule"], subscription["next_run"], subscription["outcome_at"], "Supplier alerts"):
+    for value in (subscription["schedule"], subscription["outcome_at"], "Supplier alerts"):
         assert value in text
     assert "Доставлено" in page.select_one("[data-digest-outcome]").get_text()
 
 
-def test_add_offers_eligible_tasks_and_all_periods(render, subscription):
-    page = render(subscriptions=[subscription], available_tasks=[{"id": 109, "title": "Unsubscribed task"}])
-    task_option = page.find("option", string="Unsubscribed task")
-    assert task_option is not None
-    assert task_option["value"] == "109"
-    form = task_option.find_parent("form")
-    assert form["method"].lower() == "post"
-    assert form["action"] == "/web/digests/subscriptions"
-    assert form.find("option", value="108") is None
-    assert set(option["value"] for option in form.select('[name="period"] option[value]')) == {
-        "day",
-        "week",
-        "month",
-    }
-    assert "Добавить рассылку" in page.get_text(" ", strip=True)
+@pytest.mark.parametrize("active,editable", [(True, True), (True, False), (False, True)])
+def test_history_preview_and_stop_are_the_only_delivery_controls(render, subscription, active, editable):
+    subscription.update(active=active, can_edit=editable)
+    page = render(subscriptions=[subscription], available_tasks=[{"id": 109, "title": "Other task"}])
+    assert "временно приостановлены" in page.get_text()
+    assert subscription["next_run"] not in page.get_text()
+    assert page.find("a", href="/web/digests/preview?subscription_id=31")
+    forms = page.select('form[action^="/web/digests"]')
+    if active and editable:
+        assert len(forms) == 1
+        assert forms[0]["action"] == "/web/digests/subscriptions/31/toggle"
+        assert forms[0].select_one('input[name="enabled"]')["value"] == "0"
+        assert forms[0].select_one('input[name="_csrf"]')["value"] == "test-csrf"
+    else:
+        assert not forms
 
 
-@pytest.mark.parametrize(("active", "next_enabled"), [(True, "0"), (False, "1")])
-def test_subscription_toggle_submits_opposite_state(render, subscription, active, next_enabled):
-    subscription.update(active=active, status="active" if active else "paused")
-    page = render(subscriptions=[subscription])
-    form = page.find("form", action="/web/digests/subscriptions/31/toggle")
-    assert form is not None
-    assert form["method"].lower() == "post"
-    assert form.find(attrs={"name": "enabled", "value": next_enabled}) is not None
-    assert form.find("button", disabled=True) is None
-
-
-def test_period_edit_preview_and_send_are_scoped_to_subscription(render, subscription):
-    page = render(subscriptions=[subscription])
-    edit = page.find("form", action="/web/digests/subscriptions/31/edit")
-    assert edit is not None
-    assert edit["method"].lower() == "post"
-    assert edit.select_one('[name="period"] option[selected]')["value"] == "week"
-    assert page.find("a", href="/web/digests/preview?subscription_id=31") is not None
-    send = page.find("form", action="/web/digests/send-now")
-    assert send is not None
-    assert send.find("input", attrs={"name": "subscription_id", "value": "31"}) is not None
-
-
-def test_read_only_user_sees_subscription_and_create_permission_reason(render, subscription):
-    subscription.update(active=False, status="paused", can_edit=False)
-    page = render(
-        can_create=False,
-        subscriptions=[subscription],
-        available_tasks=[{"id": 109, "title": "Unsubscribed task"}],
-    )
-    text = page.get_text(" ", strip=True)
-    assert subscription["title"] in text
-    assert "digestrun.create" in text
-    for action in ("/web/digests/subscriptions", "/web/digests/subscriptions/31/toggle"):
-        form = page.find("form", action=action)
-        assert form is None or form.find("button", disabled=True) is not None
-
-
-def test_empty_state_explains_when_there_are_no_subscriptions_or_eligible_tasks(render):
-    text = render().get_text(" ", strip=True)
-    assert "Рассылок пока нет" in text
-    assert "Нет задач с доступными результатами без рассылки" in text
+def test_empty_state_explains_the_pause(render):
+    page = render()
+    assert "Рассылок пока нет" in page.get_text()
+    assert "временно приостановлены" in page.get_text()
+    assert not page.select('form[action^="/web/digests"]')
 
 
 def test_missing_view_permission_hides_subscriptions(render, subscription):
@@ -184,7 +147,7 @@ def test_delivery_failure_history_displays_task_period_and_error(render):
     assert "ошибка" in text.lower()
 
 
-def test_linkage_toggles_digest_and_no_subscription_links_to_center():
+def test_task_link_can_only_stop_an_existing_subscription():
     env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=select_autoescape())
     env.filters["human_dt"] = lambda value, **kwargs: str(value)
     template = env.get_template("web/_task_digest_link.html")
@@ -203,8 +166,7 @@ def test_linkage_toggles_digest_and_no_subscription_links_to_center():
         ),
         "html.parser",
     )
-    assert "Рассылка:" in page.get_text() and "Включить рассылку" in page.get_text()
-    assert page.find("a")["href"] == "/web/digests"
+    assert not page.get_text(strip=True)
     assert not page.find("form")
 
     active = BeautifulSoup(
@@ -242,5 +204,5 @@ def test_linkage_toggles_digest_and_no_subscription_links_to_center():
         ),
         "html.parser",
     )
-    assert paused.find("input", {"name": "enabled"})["value"] == "1"
-    assert "Включить рассылку" in paused.find("form").get_text()
+    assert not paused.find("form")
+    assert "Включить рассылку" not in paused.get_text()

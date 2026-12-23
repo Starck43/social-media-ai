@@ -17,6 +17,7 @@ from app.services.digest.delivery_outcomes import summarize_delivery
 from app.services.digest.html_parts import SPLITTER_VERSION
 from app.services.digest.subscription_occurrence import DigestOccurrence
 from app.tasks.cron import resolve_tz
+from app.tasks.schedule_storage import delivery_paused
 
 
 def _require(condition, code="subscription_occurrence_unavailable"):
@@ -312,7 +313,7 @@ async def admit_due_subscription(
     subscription_id: int, observed_due: datetime, *, now: datetime, _isolated_tick: bool = False
 ) -> int | None:
     """Application queue producer for a preprepared slot. Never changes a legacy alias."""
-    if not settings.DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED:
+    if delivery_paused(subscriptions.JOB_TYPE) or not settings.DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED:
         return None
     _require(type(subscription_id) is int and subscription_id > 0)
     _require(isinstance(now, datetime) and now.utcoffset() is not None)
@@ -372,7 +373,11 @@ async def _admit_locked(session, sub, now, *, protected_authority=None):
 async def tick_isolated_subscription(tenant_id: int, subscription_id: int, *, now: datetime) -> dict[str, int]:
     """Observe one explicitly nominated cursor; ordinary scheduler ticks do not call this."""
     stats = {"due": 0, "enqueued": 0, "failed": 0}
-    if not settings.DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED or settings.DB_SCHEMA != "t12_drill":
+    if (
+        delivery_paused(subscriptions.JOB_TYPE)
+        or not settings.DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED
+        or settings.DB_SCHEMA != "t12_drill"
+    ):
         return stats
     _require(type(subscription_id) is int and subscription_id > 0 and tenant_id == subscriptions._tenant())
     _require(isinstance(now, datetime) and now.utcoffset() is not None)

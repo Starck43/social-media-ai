@@ -257,7 +257,9 @@ async def bind_native_worker(db, tenant_id, subscription_id):
 async def tick_subscription(tenant_id, subscription_id, *, now):
     """Admit only the explicitly nominated, authorized cursor; no discovery."""
     stats = {"due": 0, "enqueued": 0, "failed": 0}
-    if not settings.DIGEST_PROTECTED_HANDOFF_ENABLED:
+    from app.tasks.schedule_storage import delivery_paused
+
+    if delivery_paused(subscriptions.JOB_TYPE) or not settings.DIGEST_PROTECTED_HANDOFF_ENABLED:
         return stats
     _require(type(subscription_id) is int and subscription_id > 0 and tenant_id == subscriptions._tenant())
     try:

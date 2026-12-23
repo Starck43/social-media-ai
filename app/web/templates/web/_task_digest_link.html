@@ -1,18 +1,14 @@
-{% if digest_link %}
-<p class="mt-2 text-sm ui-muted" data-task-digest-link>
-    Рассылка:
-    {% if digest_link.subscription_id and digest_link.can_toggle %}
+{% if digest_link and digest_link.subscription_id %}
+<div class="mt-2 text-sm ui-muted" data-task-digest-link>
+    Рассылка {{ 'приостановлена' if digest_link.active else 'выключена' }}.
+    {% if digest_link.active and digest_link.period_label %}Периодичность — {{ digest_link.period_label }}.{% endif %}
+    {% if digest_link.last_sent %}Последняя доставка: {{ digest_link.last_sent|human_dt(tz=_tz|default('UTC')) }}.{% endif %}
+    {% if digest_link.active and digest_link.can_toggle %}
     <form method="post" action="/web/digests/subscriptions/{{ digest_link.subscription_id }}/toggle" class="task-digest-toggle-form" data-task-digest-toggle>
         <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
-        <input type="hidden" name="enabled" value="{{ '0' if digest_link.active else '1' }}">
-        <button type="submit" class="task-digest-toggle-link">{{ digest_link.action_label | default(digest_link.label) }}</button>
+        <input type="hidden" name="enabled" value="0">
+        <button type="submit" class="task-digest-toggle-link">Отключить рассылку</button>
     </form>
-    {% elif digest_link.subscription_id %}
-    <span>{{ digest_link.label }}</span>
-    {% else %}
-    <a class="underline" href="{{ digest_link.href }}">{{ digest_link.action_label | default(digest_link.label) }}</a>
     {% endif %}
-    {% if digest_link.active %}{% if digest_link.period_label %}({{ digest_link.period_label }}) {% endif %}Результаты этой задачи поступают в рассылку.{% endif %}
-    {% if digest_link.last_sent %}Последняя доставка: {{ digest_link.last_sent|human_dt(tz=_tz|default('UTC')) }}.{% endif %}
-</p>
+</div>
 {% endif %}

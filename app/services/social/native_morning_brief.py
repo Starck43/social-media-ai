@@ -43,6 +43,7 @@ from app.services.social.native_brief_intent import (
     sign_intent,
     verify_intent,
 )
+from app.tasks.schedule_storage import delivery_paused
 from app.types import NotificationType
 
 JOB_TYPE = "social.brief.native"
@@ -227,6 +228,9 @@ async def save_settings(
 ):
     """Only the recipient may opt in or revoke. Saving creates no job or event."""
 
+    if enabled is not False and delivery_paused(JOB_TYPE):
+        raise PermissionError("scheduled_delivery_paused")
+
     def requested_schedule(tenant_id):
         return configure(
             tenant_id,
@@ -317,7 +321,7 @@ async def admit_due(
     settings_id: int, observed_due: datetime, *, now: datetime, _protected_tick: bool = False
 ) -> int | None:
     """Freeze one due slot and one alias-free job in the same workspace transaction."""
-    if not settings.NATIVE_MORNING_BRIEF_ENABLED:
+    if delivery_paused(JOB_TYPE) or not settings.NATIVE_MORNING_BRIEF_ENABLED:
         return None
     _require(
         type(settings_id) is int
@@ -386,7 +390,7 @@ async def admit_due(
 
 async def handle_native_brief(_payload):
     """Only a current real JobClaim and its stored signed occurrence authorize publication."""
-    if not settings.NATIVE_MORNING_BRIEF_ENABLED:
+    if delivery_paused(JOB_TYPE) or not settings.NATIVE_MORNING_BRIEF_ENABLED:
         return {"status": "skipped", "reason": "native_brief_disabled"}
     tenant_id = _tenant()
     claim = current_claim()

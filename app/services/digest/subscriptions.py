@@ -30,6 +30,7 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts
 from app.tasks.cron import next_run_at
+from app.tasks.schedule_storage import delivery_paused
 from app.types import ActionType
 
 PRESETS = {"day": "0 9 * * *", "week": "0 9 * * 1", "month": "0 9 1 * *"}
@@ -45,6 +46,8 @@ def _tenant():
 
 async def configure(session, task_id, period, *, timezone_name):
     """Set or pause one subscription within the editor's transaction."""
+    if period != "no" and delivery_paused(JOB_TYPE):
+        raise PermissionError("scheduled_delivery_paused")
     identity = await task_service.action_actor(session, ActionType.UPDATE)
     task = await task_service._task(session, task_id, identity, lock=True)
     if period not in ("no", *PRESETS):
@@ -278,6 +281,8 @@ async def _still_owned(session, binding, *, lock):
 
 async def handle_subscription(_payload):
     """Use the claimed legacy schedule or durable native receipt, never payload IDs."""
+    if delivery_paused(JOB_TYPE):
+        return {"status": "skipped", "reason": "scheduled_delivery_paused"}
     from app.services.digest.builder import _summarize, period_bounds
     from app.services.digest.delivery_outcomes import DeliveryFailure
     from app.services.digest.job_delivery import publish_checkpoint

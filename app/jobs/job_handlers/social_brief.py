@@ -52,6 +52,10 @@ async def _recipient(tenant_id: int, user_id: int):
 
 async def handle_social_brief(payload, *, load_task):
     """Recheck current task signature and actor/source rights before publishing."""
+    from app.tasks.schedule_storage import delivery_paused
+
+    if delivery_paused("social.brief"):
+        return {"status": "skipped", "reason": "scheduled_delivery_paused"}
     tenant_id = current_tenant_id()
     task_id = payload.get("agent_task_id") if isinstance(payload, dict) else None
     if type(task_id) is not int or task_id <= 0:

@@ -6,68 +6,43 @@
 {% block page_actions %}{% if (can_view|default(true)) and not subscriptions %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block content %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
-{% set periods = periods|default([('day', 'День'), ('week', 'Неделя'), ('month', 'Месяц')]) %}
 {% set may_view = can_view|default(true) %}
-<p class="mb-4 text-sm ui-muted">Рассылки отправляют новые результаты выбранной задачи. <a class="underline" href="/web/settings?tab=channels">Каналы доставки</a></p>
+<p class="mb-4 text-sm ui-muted">Создание и отправка рассылок временно приостановлены. История и предпросмотр доступны. <a class="underline" href="/web/settings?tab=channels">Каналы доставки</a></p>
 {% if not may_view %}
 <p class="ui-card" role="status">Недостаточно прав: требуется digestrun.view. Обратитесь к владельцу пространства.</p>
 {% else %}
-{% if not can_create %}<p class="mb-4 text-sm ui-muted">Требуется digestrun.create, чтобы добавить, возобновить или изменить рассылку.</p>{% endif %}
 <section aria-label="Подписки" class="space-y-4">
 {% for sub in subscriptions %}
 <article class="ui-card" id="subscription-{{ sub.id }}">
     <h2 class="font-semibold"><a class="underline" href="/web/tasks/{{ sub.task_id }}">{{ sub.title }}</a></h2>
     <p class="mt-2 text-sm">
-        {{ {'paused': 'Выключена', 'staged': 'Автоотправка не запущена', 'off': 'Автоотправка выключена', 'active': 'Активна'}.get(sub.status, 'Расписание недоступно') }}
-        {% if sub.status in ('active', 'paused', 'off') and sub.schedule %} · {% if sub.status != 'active' %}Настроено: {% endif %}{{ sub.schedule }} ({{ sub.schedule_timezone|default('часовой пояс пространства') }}){% endif %}
+        {{ 'Отправка приостановлена' if sub.active else 'Выключена' }}
+        {% if sub.schedule %} · {{ sub.schedule }} ({{ sub.schedule_timezone|default('часовой пояс пространства') }}){% endif %}
     </p>
     <dl class="mt-2 text-sm space-y-1" aria-label="Статус доставки">
-        <div><dt class="inline">Следующая отправка:</dt> <dd class="inline" data-digest-next>{% if sub.next_run %}{{ sub.next_run|human_dt(tz=_tz) }}{% elif sub.status != 'unavailable' %}не запланирована{% else %}недоступно{% endif %}</dd></div>
-        {% if sub.saved_run %}<div><dt class="inline">Сохранённый срок, без автоотправки:</dt> <dd class="inline">{{ sub.saved_run|human_dt(tz=_tz) }}</dd></div>{% endif %}
+        <div><dt class="inline">Следующая отправка:</dt> <dd class="inline" data-digest-next>не запланирована</dd></div>
         <div><dt class="inline">Последний результат:</dt> <dd class="inline" data-digest-outcome>{{ {'sent': 'Доставлено', 'skipped': 'Нет новых результатов', 'verify': 'Требуется проверка доставки'}.get(sub.last_outcome|default(none), 'Нет подтверждённых данных') }}{% if sub.outcome_at %} · {{ sub.outcome_at|human_dt(tz=_tz) }}{% endif %}</dd></div>
         <div><dt class="inline">Каналы:</dt> <dd class="inline">{{ sub.targets|join(', ') or 'Нет активных каналов доставки' }}</dd></div>
     </dl>
     {% if not sub.can_edit %}<p class="mt-2 text-sm ui-muted">Изменение требует права редактирования задачи.</p>{% endif %}
     <div class="mt-3 flex flex-wrap items-end gap-3">
+        {% if sub.active and sub.can_edit %}
         <form method="post" action="/web/digests/subscriptions/{{ sub.id }}/toggle">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <input type="hidden" name="enabled" value="{{ '0' if sub.active else '1' }}">
-            <button class="ui-control" {% if not sub.can_edit or (not sub.active and not can_create) %}disabled{% endif %}>{{ 'Выключить' if sub.active else 'Включить' }}</button>
+            <input type="hidden" name="enabled" value="0">
+            <button class="ui-button" type="submit">Выключить</button>
         </form>
-        <form method="post" action="/web/digests/subscriptions/{{ sub.id }}/edit" class="flex flex-wrap items-end gap-2">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <label class="text-sm">Период и расписание
-                <select class="ui-control" name="period" {% if not sub.can_edit or not can_create %}disabled{% endif %}>
-                    {% for value, label in periods %}<option value="{{ value }}" {% if sub.period == value %}selected{% endif %}>{{ label }} · 09:00{% if value == 'week' %}, пн{% elif value == 'month' %}, 1-е число{% endif %}</option>{% endfor %}
-                </select>
-            </label>
-            <button class="ui-control" {% if not sub.can_edit or not can_create %}disabled{% endif %}>Сохранить</button>
-        </form>
+        {% endif %}
         <a class="ui-control" href="/web/digests/preview?subscription_id={{ sub.id }}">Предпросмотр</a>
-        <form method="post" action="/web/digests/send-now">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <input type="hidden" name="subscription_id" value="{{ sub.id }}">
-            <button class="ui-control" {% if not sub.can_edit or not can_create or not sub.active or sub.manual_unavailable %}disabled{% endif %}{% if sub.manual_unavailable %} aria-describedby="digest-manual-{{ sub.id }}"{% endif %}>Отправить сейчас</button>
-        </form>
     </div>
-    {% if sub.manual_unavailable %}<p class="mt-2 text-xs ui-muted" id="digest-manual-{{ sub.id }}">Для этой подписки ручная отправка пока недоступна.</p>{% endif %}
-    <p class="mt-2 text-xs ui-muted">Отправка идёт через очередь. Уже отправленные результаты повторно не отправляются; неподтверждённая доставка требует сверки.</p>
 </article>
 {% else %}
 <div class="empty-services-layout" data-empty-services-layout>
     <div class="empty-services-main">
         {{ empty_state_card(
             "Рассылок пока нет",
-            eyebrow="Первый шаг · Рассылки",
-            hint="Подключите каналы доставки и добавьте рассылку для задачи с результатами — сводки будут приходить по расписанию без лишнего шума.",
-            cta_label="Создать задачу" if (not available_tasks and perms is defined and perms and perms.can('plannertask', 'create')) else "",
-            cta_href="/web/tasks/new",
+            hint="Здесь появится история доставки ваших рассылок.",
             mobile_services_label="Подключить каналы",
-            steps=(
-                ("Подключите каналы", "Настройте Telegram, почту или Slack в панели сервисов."),
-                ("Выберите задачу", "Подключите рассылку к задаче с результатами анализа."),
-                ("Получайте дайджесты", "Контролируйте историю и статус каждой доставки."),
-            ),
             welcome=true,
             art="messages",
             attrs={"data-digests-empty": ""},
@@ -77,26 +52,11 @@
         section_services|default([]),
         connector_states|default({}),
         title=services_panel_title|default('Каналы для рассылок'),
-        hint=services_panel_hint|default('Подключите мессенджеры и почту для сбора данных и доставки регулярных сводок.'),
+        hint=services_panel_hint|default('Подключите мессенджеры и почту для сбора данных.'),
         fallback_platforms=('telegram', 'email', 'vk', 'slack'),
     ) }}
 </div>
 {% endfor %}
-</section>
-<section class="mt-6 ui-card" aria-labelledby="digest-add-heading">
-    <h2 id="digest-add-heading" class="font-semibold">Добавить рассылку</h2>
-    {% if available_tasks %}
-    <form method="post" action="/web/digests/subscriptions" class="mt-3 flex flex-wrap items-end gap-3">
-        <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <label class="text-sm">Задача <select class="ui-control" name="task_id" {% if not can_create %}disabled{% endif %}>
-            {% for task in available_tasks %}<option value="{{ task.id }}">{{ task.title }}</option>{% endfor %}
-        </select></label>
-        <label class="text-sm">Период <select class="ui-control" name="period" {% if not can_create %}disabled{% endif %}>
-            {% for value, label in periods %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-        </select></label>
-        <button class="ui-control" {% if not can_create %}disabled{% endif %}>Добавить рассылку</button>
-    </form>
-    {% else %}<p class="mt-2 text-sm ui-muted">Нет задач с доступными результатами без рассылки.</p>{% endif %}
 </section>
 {% if preview_text is not none %}
 <section class="mt-6 ui-card" aria-label="Предпросмотр">

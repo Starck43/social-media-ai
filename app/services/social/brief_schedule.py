@@ -222,6 +222,11 @@ async def configure_schedule(
     from sqlalchemy import select
     from sqlalchemy.exc import IntegrityError
 
+    from app.tasks.schedule_storage import delivery_paused
+
+    if delivery_paused("social.brief"):
+        raise PermissionError("scheduled_delivery_paused")
+
     from app.core.database import async_session_maker
     from app.core.tenant_context import current_tenant_id
     from app.models import AgentTask, MorningBriefSettings
@@ -558,8 +563,11 @@ async def publish_dispatch(
     from app.models import AgentTask, NotificationDelivery, NotificationReceipt
     from app.models.managers.job_manager import JobManager
     from app.services.social import brief_writer
+    from app.tasks.schedule_storage import delivery_paused
     from app.types import NotificationType
 
+    if delivery_paused("social.brief"):
+        return None
     prepared = await prepare_dispatch(
         schedule,
         task_id=task_id,

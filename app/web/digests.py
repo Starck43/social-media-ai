@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import DigestSubscription, DigestSubscriptionBatch, Job, Tenant, TenantChannel
+from app.models import DigestSubscription, DigestSubscriptionBatch, Tenant, TenantChannel
 from app.models.notifications.digest_run import DigestRun
 from app.models.planner import Task, TaskRun
 from app.services.digest import delivery_status, subscriptions
@@ -256,8 +256,6 @@ async def morning_brief_schedule(
 ):
     from fastapi import HTTPException
 
-    from app.services.social.brief_schedule import configure_schedule
-
     if not ensure_csrf(request, token):
         raise HTTPException(403, "Invalid CSRF")
     actor = getattr(request.state, "web_user", None)
@@ -266,26 +264,7 @@ async def morning_brief_schedule(
         raise HTTPException(403, "Workspace and actor required")
     if channel != "inbox" and not confirm_external:
         raise HTTPException(400, "Explicit notification permission required")
-    zone = _brief_timezone(tz)
-    if zone is None:
-        raise HTTPException(400, "Timezone required")
-    try:
-        await configure_schedule(
-            tenant_id,
-            actor.id,
-            local_time=local_time,
-            timezone_name=zone,
-            days=days,
-            channel=channel,
-            notify_confirmed=confirm_external,
-        )
-    except PermissionError:
-        raise HTTPException(403, "Social schedule unavailable") from None
-    except ValueError:
-        raise HTTPException(400, "Invalid schedule or conflicting task") from None
-    add_flash(request, "success", "Расписание уведомлений сохранено. Тихие часы применяются перед внешней доставкой.")
-    query = urlencode({"days": days, "tz": zone})
-    return RedirectResponse(f"/digests/morning?{query}", status_code=303)
+    raise HTTPException(409, "Расписание утренних сводок временно недоступно.")
 
 
 PERIOD_LABELS = {"day": "ежедневно", "week": "еженедельно", "month": "ежемесячно"}
@@ -340,30 +319,6 @@ async def _visible_analysis_ids(session, task_id, identity):
     return ids
 
 
-async def _schedule_timings(session, tenant_id, rows):
-    """An absent alias cannot prove a due time. Batch history has its own receipts."""
-    from app.tasks.schedule_storage import legacy_schedules_available
-
-    ids = [row.schedule_id for row in rows if row.is_active]
-    if not ids or not await legacy_schedules_available(session):
-        return {}
-
-    from app.models import AgentTask
-
-    aliases = await session.execute(
-        select(
-            AgentTask.id,
-            AgentTask.tenant_id,
-            AgentTask.job_type,
-            AgentTask.name,
-            AgentTask.cron_expr,
-            AgentTask.is_active,
-            AgentTask.next_run_at,
-        ).where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(ids))
-    )
-    return {row.id: row for row in aliases}
-
-
 async def _center_data(session, identity):
     tasks = list(
         await session.scalars(
@@ -380,7 +335,6 @@ async def _center_data(session, identity):
             .order_by(DigestSubscription.id.desc())
         )
     )
-    schedules = await _schedule_timings(session, identity[0], subscriptions_rows)
     channels = list(
         await session.scalars(
             select(TenantChannel).where(
@@ -391,22 +345,14 @@ async def _center_data(session, identity):
         )
     )
     targets = [f"{row.channel} · {row.chat_id}" for row in channels]
-    result, available, history = [], [], []
-    subscribed = {row.task_id for row in subscriptions_rows}
-    visible = {}
-    for task in tasks:
-        visible[task.id] = await _visible_analysis_ids(session, task.id, identity)
-        if task.id not in subscribed and visible[task.id] and await task_service._can_edit(session, task, identity):
-            available.append({"id": task.id, "title": task_service.project(task).title})
+    result, history = [], []
+    visible = {row.task_id: await _visible_analysis_ids(session, row.task_id, identity) for row in subscriptions_rows}
     workspace = await session.get(Tenant, identity[0]) if subscriptions_rows else None
     timezone_name = resolve_tz(workspace) if workspace is not None and workspace.is_active else None
     owned_ids = {row.id for row in subscriptions_rows if row.creator_id == identity[1] and row.native_epoch is not None}
     latest = await delivery_status.latest_batches(session, identity[0], owned_ids)
     for row in subscriptions_rows:
         task = by_task[row.task_id]
-        state, next_run, saved_run = delivery_status.timing(
-            row, schedules.get(row.schedule_id), owner=row.creator_id == identity[1], timezone_name=timezone_name
-        )
         outcome, outcome_at = delivery_status.outcome(
             row, latest.get(row.id), visible[row.task_id], viewer_id=identity[1]
         )
@@ -417,13 +363,9 @@ async def _center_data(session, identity):
                 "title": task_service.project(task).title,
                 "period": row.period,
                 "active": row.is_active,
-                "status": state,
                 "schedule": SCHEDULE_LABELS.get(row.period),
                 "schedule_timezone": timezone_name,
-                "next_run": next_run,
-                "saved_run": saved_run,
                 "last_outcome": outcome,
-                "manual_unavailable": row.native_epoch is not None,
                 "outcome_at": outcome_at,
                 "targets": targets,
                 "can_edit": task_service.action_allowed(identity, ActionType.UPDATE)
@@ -486,14 +428,12 @@ async def _center_data(session, identity):
     history = history[:HISTORY_LIMIT]
     return {
         "subscriptions": result,
-        "available_tasks": available,
         "history": history,
-        "can_create": _permits(identity, "digestrun", ActionType.CREATE),
     }
 
 
 async def _page(request: Request, *, preview_text=None):
-    data = {"subscriptions": [], "available_tasks": [], "history": [], "can_create": False, "can_view": False}
+    data = {"subscriptions": [], "history": [], "can_view": False}
     if perms_can(request, "digestrun", "view"):
         async with async_session_maker() as session:
             try:
@@ -547,11 +487,8 @@ def _check_form(request, form):
         raise HTTPException(403, "Invalid form")
 
 
-def _period(form):
-    period = form.get("period")
-    if period not in subscriptions.PRESETS:
-        raise HTTPException(422, "Invalid digest period")
-    return period
+def _delivery_paused():
+    raise HTTPException(409, "Создание и отправка рассылок временно недоступны.")
 
 
 @router.post("/subscriptions")
@@ -562,38 +499,27 @@ async def digest_add(request: Request):
         task_id = int(form.get("task_id", ""))
     except ValueError:
         raise HTTPException(422, "Invalid task") from None
-    period = _period(form)
-    async with async_session_maker() as session, session.begin():
+    async with async_session_maker() as session:
         identity = await _identity(session, edit=True)
         try:
-            task = await task_service._task(session, task_id, identity, lock=True)
-            if await subscriptions.for_task(session, task_id) is not None:
-                raise HTTPException(409, "Subscription already exists")
-            if not await _visible_analysis_ids(session, task.id, identity):
-                raise HTTPException(422, "Task has no available analyses")
-            await subscriptions.configure(session, task_id, period, timezone_name=request_timezone(request))
+            await task_service._task(session, task_id, identity)
         except PermissionError:
-            raise HTTPException(403, "Subscription edit denied") from None
+            raise HTTPException(403, "Task access required") from None
         except (LookupError, PlannerUnavailable):
             raise HTTPException(404, "Task unavailable") from None
-    return RedirectResponse("/digests", status_code=303)
+        if not _permits(identity, "digestrun", ActionType.CREATE):
+            raise HTTPException(403, "Subscription edit denied")
+    _delivery_paused()
 
 
 @router.post("/subscriptions/{subscription_id}/edit")
 async def digest_edit(request: Request, subscription_id: int):
-    form = await request.form()
-    _check_form(request, form)
-    period = _period(form)
-    async with async_session_maker() as session, session.begin():
-        _, row = await _subscription(session, subscription_id, edit=True)
-        active = row.is_active
-        try:
-            await subscriptions.configure(session, row.task_id, period, timezone_name=request_timezone(request))
-            if not active:
-                await subscriptions.configure(session, row.task_id, "no", timezone_name=request_timezone(request))
-        except PermissionError:
-            raise HTTPException(403, "Subscription edit denied") from None
-    return RedirectResponse("/digests", status_code=303)
+    _check_form(request, await request.form())
+    async with async_session_maker() as session:
+        identity, _ = await _subscription(session, subscription_id, edit=True)
+        if not _permits(identity, "digestrun", ActionType.CREATE):
+            raise HTTPException(403, "Subscription edit denied")
+    _delivery_paused()
 
 
 def _task_return_url(request: Request) -> str:
@@ -614,12 +540,16 @@ async def digest_toggle(request: Request, subscription_id: int):
     if form.get("enabled") not in {"0", "1"}:
         raise HTTPException(422, "Invalid toggle")
     async with async_session_maker() as session, session.begin():
-        _, row = await _subscription(session, subscription_id, edit=True)
+        identity, row = await _subscription(session, subscription_id, edit=True)
+        if form["enabled"] == "1":
+            if not _permits(identity, "digestrun", ActionType.CREATE):
+                raise HTTPException(403, "Subscription edit denied")
+            _delivery_paused()
         try:
             await subscriptions.configure(
                 session,
                 row.task_id,
-                row.period if form["enabled"] == "1" else "no",
+                "no",
                 timezone_name=request_timezone(request),
             )
         except PermissionError:
@@ -628,7 +558,7 @@ async def digest_toggle(request: Request, subscription_id: int):
     if wants_json:
         from fastapi.responses import JSONResponse
 
-        return JSONResponse({"active": form["enabled"] == "1"})
+        return JSONResponse({"active": False})
     return RedirectResponse(_task_return_url(request), status_code=303)
 
 
@@ -651,41 +581,7 @@ async def digest_send_now(request: Request):
         identity, row = await _subscription(session, subscription_id, edit=True)
         if not row.is_active or not _permits(identity, "digestrun", ActionType.CREATE):
             raise HTTPException(403, "Active subscription and digestrun.create required")
-        cutoff = datetime.now(timezone.utc)
-        viewer_rows = await subscriptions._analyses(session, row, identity, cutoff)
-        try:
-            async with subscriptions._principal(session, row) as principal:
-                sender_rows = await subscriptions._analyses(session, row, principal, cutoff)
-        except PermissionError:
-            raise HTTPException(403, "Subscription principal unavailable") from None
-        if not {item.id for item in sender_rows}.issubset({item.id for item in viewer_rows}):
-            raise HTTPException(403, "Delivery evidence unavailable")
-        if row.native_epoch is not None:
-            # The locked native cursor cannot use the legacy manual worker.
-            raise HTTPException(409, "Для этой подписки ручная отправка пока недоступна.")
-        # Never change the background principal as a side effect of sending.
-        # The worker rechecks that principal and all frozen evidence before delivery.
-        pending = await session.scalar(
-            select(Job.id)
-            .where(
-                Job.tenant_id == identity[0],
-                Job.agent_task_id == row.schedule_id,
-                Job.status.in_(("pending", "running")),
-            )
-            .limit(1)
-        )
-        if pending is None:
-            await Job.objects.enqueue(
-                subscriptions.JOB_TYPE,
-                {},
-                agent_task_id=row.schedule_id,
-                initiated_by_user_id=identity[1],
-                session=session,
-            )
-    add_flash(
-        request, "success", "Рассылка поставлена в очередь. Уже отправленные результаты повторно не отправляются."
-    )
-    return RedirectResponse("/digests", status_code=303)
+        _delivery_paused()
 
 
 async def task_digest_link(task_id):
@@ -699,21 +595,22 @@ async def task_digest_link(task_id):
             raise
         task = await task_service._task(session, task_id, identity)
         row = await subscriptions.for_task(session, task_id)
-        active = bool(row is not None and row.is_active)
-        can_edit = task_service.action_allowed(identity, ActionType.UPDATE) and await task_service._can_edit(
-            session, task, identity
+        if row is None:
+            return None
+        active = row.is_active
+        can_toggle = (
+            active
+            and task_service.action_allowed(identity, ActionType.UPDATE)
+            and await task_service._can_edit(session, task, identity)
         )
-        # Enabling needs digestrun.create (mirrors the digests page buttons);
-        # pausing an existing subscription does not.
-        can_toggle = bool(can_edit and (active or _permits(identity, "digestrun", ActionType.CREATE)))
         return {
-            "label": PERIOD_LABELS[row.period] if active else "выключена",
-            "period_label": PERIOD_LABELS[row.period] if row is not None else None,
+            "label": "отправка приостановлена" if active else "выключена",
+            "period_label": PERIOD_LABELS[row.period],
             "active": active,
-            "last_sent": row.last_sent_at if row is not None else None,
-            "href": f"/web/digests#subscription-{row.id}" if row is not None else "/web/digests",
-            "subscription_id": row.id if row is not None else None,
+            "last_sent": row.last_sent_at,
+            "href": f"/web/digests#subscription-{row.id}",
+            "subscription_id": row.id,
             "task_id": task_id,
             "can_toggle": can_toggle,
-            "action_label": "Отключить рассылку" if active else "Включить рассылку",
+            "action_label": "Отключить рассылку",
         }

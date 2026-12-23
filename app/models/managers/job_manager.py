@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 
-from app.tasks.schedule_storage import require_schedule_storage
+from app.tasks.schedule_storage import delivery_paused, require_schedule_storage
 
 from .base_manager import BaseManager
 from .job_lifecycle import JobLifecycleMixin
@@ -209,6 +209,8 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         """
         from app.core.config import settings
 
+        if delivery_paused(job_type):
+            raise PermissionError("scheduled_delivery_paused")
         fields = dict(
             job_type=job_type,
             agent_task_id=agent_task_id,

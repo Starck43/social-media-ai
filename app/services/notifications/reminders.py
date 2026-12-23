@@ -267,7 +267,7 @@ class ReminderNotifications:
         from types import SimpleNamespace
 
         from app.services.social.brief_schedule import report_window_from_message, schedule_for_task
-        from app.tasks.schedule_storage import legacy_schedules_available
+        from app.tasks.schedule_storage import delivery_paused, legacy_schedules_available
 
         if (
             user is None
@@ -283,7 +283,7 @@ class ReminderNotifications:
             return None
         # The signed v1 token is bound to its original schedule. A Task or
         # historical inbox receipt cannot authorize a new external delivery.
-        if not await legacy_schedules_available(session):
+        if delivery_paused("social.brief") or not await legacy_schedules_available(session):
             return None
         from app.models import AgentTask
 

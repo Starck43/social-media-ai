@@ -52,34 +52,13 @@
 <section class="ui-card my-3" aria-labelledby="brief-inbox-status-heading">
 <h2 class="font-semibold" id="brief-inbox-status-heading">Доставка во входящие</h2>
 <dl class="mt-2 text-sm space-y-1">
-  <div><dt class="inline">Следующая доставка:</dt> <dd class="inline" data-brief-next>{% if inbox_delivery.next_at %}{{ inbox_delivery.next_at|human_dt(tz=_tz) }}{% else %}{{ {'paused': 'расписание выключено', 'staged': 'автоотправка не запущена', 'off': 'автоотправка выключена'}.get(inbox_delivery.state, 'недоступно') }}{% endif %}</dd></div>
-  {% if inbox_delivery.saved_at %}<div><dt class="inline">Сохранённый срок, без автоотправки:</dt> <dd class="inline">{{ inbox_delivery.saved_at|human_dt(tz=_tz) }}</dd></div>{% endif %}
+  <div><dt class="inline">Следующая доставка:</dt> <dd class="inline" data-brief-next>не запланирована</dd></div>
   <div><dt class="inline">Последний результат:</dt> <dd class="inline" data-brief-outcome>{% if inbox_delivery.last_at %}Во входящих · {{ inbox_delivery.last_at|human_dt(tz=_tz) }}{% else %}Нет подтверждённых данных{% endif %}</dd></div>
 </dl>
 </section>
 {% endif %}
 {% if can_schedule %}
-<details>
-<summary>Настроить утреннее уведомление</summary>
-<p>Расписание использует сохранённые результаты, без сбора источников и обращения к модели.
-Во внешнем уведомлении будет только ссылка. В тихие часы доставка откладывается.
-Telegram требует действующего личного подключения. MAX пока недоступен.</p>
-<form method="post" action="/web/digests/morning/schedule">
-  <input type="hidden" name="_csrf" value="{{ csrf }}">
-  <label>Местное время <input name="local_time" type="time" value="08:00" required></label>
-  <label>Часовой пояс <input name="tz" value="{{ brief.timezone }}" maxlength="64" required></label>
-  <label>Окно, дней <input name="days" type="number" value="{{ days }}" min="1" max="31" required></label>
-  <label>Уведомление
-    <select name="channel">
-      <option value="inbox">В приложении</option>
-      <option value="telegram">Telegram</option>
-      <option value="max" disabled>MAX — пока недоступен</option>
-    </select>
-  </label>
-  <label><input type="checkbox" name="confirm_external" value="true">Разрешаю отправлять уведомление в выбранный внешний канал</label>
-  <button type="submit">Сохранить расписание уведомлений</button>
-</form>
-</details>
+<p class="ui-muted text-sm" role="status">Настройка и отправка утренних уведомлений временно приостановлены.</p>
 {% endif %}
 {% endif %}
 {% endblock %}

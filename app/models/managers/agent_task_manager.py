@@ -5,7 +5,12 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
-from app.tasks.schedule_storage import ScheduleRetired, legacy_schedules_available, require_schedule_storage
+from app.tasks.schedule_storage import (
+    ScheduleRetired,
+    delivery_paused,
+    legacy_schedules_available,
+    require_schedule_storage,
+)
 from app.types import ActionType
 
 from .base_manager import BaseManager
@@ -91,6 +96,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
     @with_db_session
     async def create(self, session: "AsyncSession", **kwargs: Any) -> "AgentTask":
         self._validate_write_fields(kwargs)
+        if delivery_paused(kwargs.get("job_type")):
+            raise ScheduleRetired("scheduled_delivery_paused")
         if kwargs.get("job_type") == "social.brief":
             raise ValueError("Use the signed morning brief schedule service")
         self._require_job_retention_permission(kwargs.get("job_type"))
@@ -169,6 +176,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             return None
         if kwargs.get("job_type") == "social.brief":
             raise ValueError("Use the signed morning brief schedule service")
+        if delivery_paused(kwargs.get("job_type")) or (
+            delivery_paused(current.job_type) and kwargs != {"is_active": False}
+        ):
+            raise ScheduleRetired("scheduled_delivery_paused")
         if current.job_type == "social.brief" and set(kwargs) - {"is_active"}:
             raise ValueError("Morning brief tasks are managed by their schedule form")
         self._require_job_retention_permission(getattr(current, "job_type", None))
@@ -659,6 +670,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             due = await self.filter(session=db, is_active=True, next_run_at__lte=now).prefetch_related(
                 "sources", "agent_scenario"
             )
+        due = [row for row in due if not delivery_paused(row.job_type)]
         if not due:
             return []
         active = await self.get_workspace_active_source_ids()
@@ -747,7 +759,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                     selectinload(AgentTask.agent_scenario),
                 )
                 row = (await session.execute(query.with_for_update(skip_locked=scheduled))).scalar_one_or_none()
-                if row is None:
+                if row is None or delivery_paused(row.job_type):
                     return None
                 from app.services.planner.legacy_migration import compatibility_writer
 

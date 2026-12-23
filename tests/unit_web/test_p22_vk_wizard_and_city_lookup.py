@@ -248,7 +248,6 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             "data-vk-city-lookup",
             'data-vk-cities-endpoint="/web/tasks/vk-cities"',
             'name="city_id"',
-            'name="digest_period"',
             "social.sources(",
             "social.period(",
             "legacy_schedule_block",

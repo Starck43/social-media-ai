@@ -38,12 +38,11 @@ def test_wizard_period_control_is_independent_of_scenario_and_explains_denial():
         "request": SimpleNamespace(),
         "csrf": "synthetic",
     }
-    output = template.render(**context)
-    assert 'name="digest_period"' in output and 'value="month" selected' in output
-    assert 'name="digest"' not in output and "Сценарий необязателен" in output
-    context["automation"]["can_digest"] = False
-    output = template.render(**context)
-    assert 'name="digest_period" disabled' in output and "digestrun.create" in output
+    for can_digest in [True, False]:
+        context["automation"]["can_digest"] = can_digest
+        output = template.render(**context)
+        assert 'name="digest_period"' not in output
+        assert 'name="digest"' not in output
 
 
 def test_delivery_history_labels_legacy_built_rows_as_unsent_task_summaries():

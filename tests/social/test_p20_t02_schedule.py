@@ -97,6 +97,8 @@ def test_signed_occurrence_rejects_timestamp_tampering(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_handler_rejects_edited_occurrence_before_publish(monkeypatch):
+    # Exercise the signed historical contract independently of the temporary hold.
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     from app.jobs.job_handlers import social_brief
 
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
@@ -381,25 +383,15 @@ async def test_schedule_form_requires_csrf_and_explicit_external_confirmation(mo
     assert confirmation_error.value.status_code == 400
     assert calls == []
 
-    response = await digests.morning_brief_schedule(
-        request,
-        local_time="07:05",
-        tz="Europe/Kirov",
-        days=3,
-        channel="telegram",
-        confirm_external=True,
-        token="valid",
-    )
-    assert response.status_code == 303
-    assert calls == [
-        (
-            (12, 34),
-            {
-                "local_time": "07:05",
-                "timezone_name": "Europe/Kirov",
-                "days": 3,
-                "channel": "telegram",
-                "notify_confirmed": True,
-            },
+    with pytest.raises(HTTPException) as paused:
+        await digests.morning_brief_schedule(
+            request,
+            local_time="07:05",
+            tz="Europe/Kirov",
+            days=3,
+            channel="telegram",
+            confirm_external=True,
+            token="valid",
         )
-    ]
+    assert paused.value.status_code == 409
+    assert calls == []

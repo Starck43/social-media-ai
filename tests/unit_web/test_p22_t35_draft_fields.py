@@ -47,8 +47,7 @@ def test_cleaned_draft_renders_its_controls_selected():
         return_href="/web/tasks/1",
         embedded_editor=False,
     )
-    assert 'name="digest_period"' in html
-    assert 'value="week" selected' in html
+    assert 'name="digest_period"' not in html
     assert 'name="search_everywhere"' in html
     assert 'name="source_types" value="user"' in html
     assert 'name="source_types" value="group"' in html

@@ -166,7 +166,8 @@ def _task_operator_boundary(
         task_print("[red]--output must be human or json[/red]")
         raise typer.Exit(EXIT_USAGE)
     set_task_output_format(output_format)
-    if isinstance(operator_user, int) and not isinstance(operator_user, bool):
+    explicit_operator = isinstance(operator_user, int) and not isinstance(operator_user, bool)
+    if explicit_operator:
         import asyncio
 
         from app.core.database import async_engine
@@ -182,9 +183,12 @@ def _task_operator_boundary(
                 await async_engine.dispose()
 
         actor = asyncio.run(_load_operator())
-        if actor is not None and getattr(actor, "is_platform_admin", False):
-            set_current_user(actor)
     try:
+        if explicit_operator:
+            # An invalid explicit choice must not inherit the host operator.
+            if actor is None or not actor.is_platform_admin:
+                raise OperatorIdentityRequired
+            set_current_user(actor)
         _require_operator_context()
     except OperatorIdentityRequired:
         if is_json_output():

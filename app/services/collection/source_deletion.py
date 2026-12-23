@@ -146,7 +146,7 @@ def plan_source_readers(tenant_id: int, source_ids: list[int]):
 
 @asynccontextmanager
 async def verified_source_contraction(session: AsyncSession):
-    """Keep proof of a validated empty link set only for this private savepoint."""
+    """Witness both empty tables under exclusive locks for this private savepoint."""
     from sqlalchemy import text
 
     from app.core.config import settings
@@ -161,7 +161,9 @@ async def verified_source_contraction(session: AsyncSession):
         )
     ):
         raise SourceDeleteScopeError()
-    await session.execute(text("LOCK TABLE t12_drill.agent_task_sources IN ACCESS EXCLUSIVE MODE"))
+    await session.execute(
+        text("LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources IN ACCESS EXCLUSIVE MODE")
+    )
     if not await check_guards(session) or not await session.scalar(text("""
         SELECT EXISTS (
             SELECT FROM pg_constraint
@@ -169,18 +171,22 @@ async def verified_source_contraction(session: AsyncSession):
               AND conname = 't101_no_links' AND contype = 'c' AND convalidated
               AND pg_get_expr(conbin, conrelid) = 'false'
         ) AND NOT EXISTS (SELECT FROM t12_drill.agent_task_sources)
+          AND NOT EXISTS (SELECT FROM t12_drill.agent_tasks)
     """)):
         raise SourceDeleteScopeError()
     if verified_source_contraction in session.info:
         raise SourceDeleteScopeError()
-    session.info[verified_source_contraction] = savepoint
+    tasks, links = (await session.execute(text("""
+        SELECT 't12_drill.agent_tasks'::regclass::oid, 't12_drill.agent_task_sources'::regclass::oid
+    """))).one()
+    session.info[verified_source_contraction] = (savepoint, tasks, links)
     try:
         yield
     finally:
         session.info.pop(verified_source_contraction, None)
 
 
-async def legacy_source_storage(session: AsyncSession) -> bool:
+async def legacy_source_storage(session: AsyncSession, *, staged: bool = False) -> bool:
     """Only the private reversal drill can prove both legacy link sets empty and sealed."""
     from app.core.config import settings
 
@@ -201,11 +207,20 @@ async def legacy_source_storage(session: AsyncSession) -> bool:
             AND contype = 'c' AND convalidated AND pg_get_expr(conbin, conrelid) = '(owner_task_id IS NULL)')
     """)):
         raise SourceDeleteScopeError()
-    if await session.scalar(text("SELECT to_regnamespace('t101_hold') IS NULL")):
-        proof = session.info.get(verified_source_contraction)
-        if proof is None or proof is not session.get_nested_transaction() or not proof.is_active:
+    proof = session.info.get(verified_source_contraction)
+    if proof is not None:
+        point, tasks, links = proof
+        if point is not session.get_nested_transaction() or not point.is_active:
+            raise SourceDeleteScopeError()
+        # Renaming either table preserves its OID, even outside the expected parking schema.
+        if await session.scalar(
+            text("SELECT EXISTS (SELECT FROM pg_class WHERE oid IN (:tasks, :links))"),
+            {"tasks": tasks, "links": links},
+        ):
             raise SourceDeleteScopeError()
         return False
+    if not await session.scalar(text("SELECT to_regclass('t101_hold.agent_task_sources') IS NOT NULL")):
+        raise SourceDeleteScopeError()
     await session.execute(text("LOCK TABLE t101_hold.agent_task_sources IN ACCESS SHARE MODE"))
     if not await session.scalar(text("""
         SELECT EXISTS (SELECT FROM pg_constraint
@@ -213,6 +228,12 @@ async def legacy_source_storage(session: AsyncSession) -> bool:
             AND contype = 'c' AND convalidated AND pg_get_expr(conbin, conrelid) = 'false')
     """)):
         raise SourceDeleteScopeError()
+    if staged:
+        # An unlinked schedule can consume every active source. Keep the parked
+        # store empty through the caller's deletion and commit.
+        await session.execute(text("LOCK TABLE t101_hold.agent_tasks IN SHARE MODE"))
+        if await session.scalar(text("SELECT EXISTS (SELECT FROM t101_hold.agent_tasks)")):
+            raise RuntimeError("staged_schedule_guard_missing")
     return False
 
 

@@ -730,7 +730,8 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
     ) -> set[str]:
         """Keep staged rows needed by another active or queued context in its date window."""
         from app.models import AnalyzedContentReceipt, CollectedItem, Job
-        from app.services.collection.staged_consumers import canonical_consumers, needs_legacy_consumers
+        from app.services.collection.source_deletion import legacy_source_storage
+        from app.services.collection.staged_consumers import canonical_consumers
 
         rows = (
             await session.scalars(
@@ -750,7 +751,7 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
         # Never delete a later arrival missing from the locked candidate set.
         dates = {row.content_hash: row.published_at.date() if row.published_at is not None else None for row in rows}
         pending.update(set(hashes) - dates.keys())
-        if await needs_legacy_consumers(session):
+        if await legacy_source_storage(session, staged=True):
             await self._legacy_consumers(source_id, tenant_id, dates, current_fingerprint, pending, context_hashes)
         elif await session.scalar(
             select(Job.id)

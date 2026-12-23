@@ -3,7 +3,7 @@
 import json
 from types import SimpleNamespace
 
-from sqlalchemy import and_, literal, select, text
+from sqlalchemy import and_, literal, select
 
 from app.core.pii import decrypt_pii
 from app.integrations.catalog.task_capabilities import ResourceKind
@@ -12,22 +12,9 @@ from app.models import CollectedItem
 from app.models.planner import Task, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.ai.analysis_context import analysis_fingerprint
 from app.services.ai.scenario_schema import compile_scenario_output
-from app.services.collection.source_deletion import legacy_source_storage
 from app.services.execution_plan_contracts import parse_execution_plan
 from app.services.task_parameters import parse_step_parameters
 from app.services.task_run_social import pinned_scenario, select_read_rows, social_read_settings, social_window_bounds
-
-
-async def needs_legacy_consumers(session):
-    """Require the existing link and job seals plus an empty, locked schedule store."""
-    if await legacy_source_storage(session):
-        return True
-    # A schedule with no source links can still target all sources. This
-    # private rehearsal must prove no such writer can appear before commit.
-    await session.execute(text("LOCK TABLE t101_hold.agent_tasks IN SHARE MODE"))
-    if await session.scalar(text("SELECT EXISTS (SELECT FROM t101_hold.agent_tasks)")):
-        raise RuntimeError("staged_schedule_guard_missing")
-    return False
 
 
 def _consumers(tenant_id):

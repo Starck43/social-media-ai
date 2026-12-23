@@ -251,3 +251,88 @@ async def test_physical_drop_without_prior_launch_proof_refuses_operations():
                     await again.rollback()
                 assert await available_operations(db, manual) == ("replay", "delete")
                 assert await available_operations(db, issued) == ()
+
+
+async def test_registered_details_survive_schedule_removal_and_keep_history():
+    import os
+
+    from bs4 import BeautifulSoup
+
+    from app.models import AgentScenario, BotAction, Platform, Source
+    from app.types import PlatformType, SourceType
+    from tests.shared.maintenance_storage import committed_contraction
+
+    if not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone for committed removal")
+
+    async with console() as (client, user, tenant):
+        async with async_session_maker() as db, db.begin():
+            platform = await db.scalar(select(Platform.id).where(Platform.platform_type == PlatformType.VK))
+            source = Source(
+                tenant_id=tenant,
+                platform_id=platform,
+                name="Archive group",
+                source_type=SourceType.GROUP,
+                external_id="40215",
+                params={},
+            )
+            scenario = AgentScenario(tenant_id=tenant, name="Archive methodology", base_prompt="Synthetic")
+            db.add_all([source, scenario])
+            await db.flush()
+            action = BotAction(
+                tenant_id=tenant, source_id=source.id, agent_scenario_id=scenario.id, capability="synthetic.preview"
+            )
+            db.add(action)
+            await db.flush()
+
+        async def details(identity, pk, marker):
+            response = await client.get(f"/admin/{identity}/details/{pk}")
+            assert response.status_code == 200 and response.url.path == f"/admin/{identity}/details/{pk}"
+            body = BeautifulSoup(response.text, "html.parser")
+            assert marker in body.get_text()
+            return body
+
+        async def compare():
+            await details("source", source.id, source.name)
+            await details("agent-scenario", scenario.id, scenario.name)
+            await details("bot-action", action.id, action.capability)
+
+        await compare()
+        async with committed_contraction():
+            await compare()
+        await compare()
+
+        async with async_session_maker() as db, db.begin():
+            history = AgentTask(
+                tenant_id=tenant,
+                name="Issued schedule",
+                job_type="analyze",
+                cron_expr="@once",
+                is_active=False,
+                agent_scenario_id=scenario.id,
+                sources=[await db.get(Source, source.id)],
+            )
+            db.add(history)
+            await db.flush()
+            origin = BotAction(tenant_id=tenant, agent_task_id=history.id, capability="retained.preview")
+            db.add(origin)
+            await db.flush()
+
+        card = await details("agent-task", history.id, history.name)
+        assert card.select_one(f'a[href$="/admin/source/details/{source.id}"]')
+        assert card.select_one(f'a[href$="/admin/agent-scenario/details/{scenario.id}"]')
+        method = await details("agent-scenario", scenario.id, scenario.name)
+        assert method.select_one(f'[data-admin-related-inlines] a[href$="/admin/agent-task/details/{history.id}"]')
+        ledger = await details("bot-action", origin.id, origin.capability)
+        assert history.name not in ledger.get_text()
+        assert any(
+            [cell.get_text(strip=True) for cell in row.select("td")] == ["Задача", str(history.id)]
+            for row in ledger.select("table.admin-detail-table tbody tr")
+        )
+
+
+async def test_native_mappers_do_not_traverse_schedules():
+    from app.models import AgentScenario, BotAction, Source
+
+    for model in (AgentScenario, Source, BotAction):
+        assert all(relation.mapper.class_ is not AgentTask for relation in model.__mapper__.relationships)

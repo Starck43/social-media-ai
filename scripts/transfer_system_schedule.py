@@ -264,9 +264,11 @@ if __name__ == "__main__":
     parser.add_argument("--tenant-id", type=int, required=True)
     parser.add_argument("--task-id", type=int, required=True)
     parser.add_argument("--watermark")
+    args = parser.parse_args()
     try:
-        print(json.dumps(asyncio.run(_run(parser.parse_args())), sort_keys=True))
+        print(json.dumps(asyncio.run(_run(args)), sort_keys=True))
     except ScheduleRetired:
         raise SystemExit(
-            "Legacy transfer unavailable. Review the current owner with inspect_legacy_tasks --schedule-review."
+            "Legacy transfer unavailable. Review the current owner with "
+            f"python -m scripts.inspect_legacy_tasks --tenant-id {args.tenant_id} --schedule-review"
         ) from None

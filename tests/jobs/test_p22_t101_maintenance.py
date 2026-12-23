@@ -560,3 +560,24 @@ async def test_legacy_operator_stops_before_missing_tables(drill, workspace, ope
         async with async_session_maker() as db:
             assert await _transferred(db, task) is None
             assert (await db.get(AgentTask, task)).is_active
+
+
+async def test_retired_operator_cli_points_to_live_review(drill, workspace):
+    import os
+    import subprocess
+    import sys
+
+    tenant = str(workspace.tenants[0].id)
+    env = {**os.environ, "POSTGRES_URL": settings.POSTGRES_URL, "DB_SCHEMA": settings.DB_SCHEMA}
+    async with without_schedules(seal=True):
+        for module, args in (("inspect_legacy_tasks", []), ("transfer_system_schedule", ["inspect", "--task-id", "1"])):
+            result = subprocess.run(
+                [sys.executable, "-B", "-m", f"scripts.{module}", "--tenant-id", tenant, *args],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=env,
+            )
+            assert result.returncode == 1
+            assert "--schedule-review" in result.stderr
+            assert "Traceback" not in result.stderr and '"schedules"' not in result.stdout

@@ -72,6 +72,10 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
+* [P22-T101 DB4](docs/audit/p22/p22-t101.md#db-verification) — Investigate detached `Source.platform` in `tests/collection/test_collected_items.py`. Verify the staged receipt prevents action replay and the published date window filters analysis. Both tests stop before the schedule edits.
+
+* [P22-T101 DB6](docs/audit/p22/p22-t101.md#db-verification) — Reproduce the digest lease timeout and teardown workspace error in `tests/jobs/test_digest_lease_loss.py` only on a disposable database. Verify loss of the claim prevents resend and parked schedules resume. Scope cleanup to fixture-owned jobs and schedules before using shared data.
+
 * [P22-T101 DA](docs/audit/p22/p22-t101.md#da-verification) — Investigate three existing `done` results where `tests/jobs/test_returned_job_failures_db.py` expects `failed`. Verify payer eligibility and whether the handler ran before checking cost, error privacy and the inline result.
 
 * [P22-T101 CR0a and CZ](docs/audit/p22/p22-t101.md#cz-verification) — Compare the Home owner and workspace isolation checks with the personal feed contract. Investigate the missing source names while preserving isolation assertions.

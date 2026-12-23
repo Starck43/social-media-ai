@@ -135,3 +135,71 @@ async def test_contraction_stops_on_retained_schedule(drill, workspace):
         assert await check_guards(db) is True
         assert await db.scalar(select(AgentTask.id).where(AgentTask.id == task.id)) == task.id
         await db.rollback()
+
+
+@pytest.mark.parametrize("personal", [True, False])
+@pytest.mark.parametrize("operation", ["consent", "worker"])
+async def test_retired_schedule_has_no_payer(drill, workspace, monkeypatch, personal, operation):
+    from app.core.config import settings
+    from app.models.managers.personal_billing_manager import PersonalBillingError
+    from app.services.billing.payer import consent_current_user_as_task_payer, resolve_scheduled_task_payer
+    from tests.shared.maintenance_storage import without_schedules
+
+    tenant = workspace.tenants[0].id
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", personal)
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            with pytest.raises(PersonalBillingError, match="retired_schedule_reference"):
+                if operation == "consent":
+                    await consent_current_user_as_task_payer(71)
+                else:
+                    await resolve_scheduled_task_payer(task_id=71, tenant_id=tenant)
+        async with async_session_maker() as db:
+            assert await db.scalar(select(TaskBillingPayer.id).where(TaskBillingPayer.tenant_id == tenant)) is None
+
+
+async def test_retained_consent_cannot_reserve_after_contraction(drill, workspace, monkeypatch):
+    from app.core.config import settings
+    from app.models import PersonalLLMBudgetDay
+    from app.models.managers.personal_billing_manager import PersonalBillingError
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
+    tenant = workspace.tenants[0].id
+    user = workspace.user.id
+    with workspace.scope():
+        async with async_session_maker() as db:
+            task = AgentTask(tenant_id=tenant, name="Synthetic payer", cron_expr="0 8 * * *", job_type="collect")
+            db.add(task)
+            await db.flush()
+            key = task.id
+            await db.execute(
+                insert(TaskBillingPayer).values(
+                    tenant_id=tenant,
+                    agent_task_id=key,
+                    payer_user_id=user,
+                    consented_by_user_id=user,
+                    consent_version=1,
+                )
+            )
+            await db.execute(delete(AgentTask).where(AgentTask.id == key))
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            dispatch = uuid4().hex
+            with pytest.raises(PersonalBillingError, match="retired_schedule_reference"):
+                await PersonalLLMBudgetDay.objects.reserve_dispatch(
+                    None,
+                    purpose="analysis",
+                    stage="text_analysis",
+                    execution={"agent_task_id": key},
+                    dispatch_id=dispatch,
+                    session=db,
+                )
+            for model in (LLMDispatchReceipt, PersonalLLMDispatch):
+                assert await db.scalar(select(model.dispatch_id).where(model.dispatch_id == dispatch)) is None
+            await point.rollback()
+            assert await check_guards(db)
+            assert (
+                await db.scalar(select(TaskBillingPayer.agent_task_id).where(TaskBillingPayer.tenant_id == tenant))
+                == key
+            )
+            await db.rollback()

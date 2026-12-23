@@ -118,6 +118,8 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
             await AgentTask.objects.update_by_id(schedule_id, is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.set_sources(schedule_id, [])
+        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+            await AgentTask.objects.add_sources(schedule_id, [vk_sources[0]])
         with pytest.raises(ScheduleRetired, match="retired_schedule_bulk_update"):
             await AgentTask.objects.update(is_active=True)
         with pytest.raises(PermissionError, match="AgentTask"):

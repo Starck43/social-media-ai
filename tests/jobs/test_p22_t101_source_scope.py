@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import async_session_maker
 from app.jobs.handlers import _resolve_sources
-from app.models import AgentTask, CollectedItem, Job, Source
+from app.models import AgentScenario, AgentTask, CollectedItem, Job, Source, Tenant
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.entitlement_policy import required_capabilities
@@ -478,6 +478,38 @@ async def test_link_projection_preserves_order_and_visibility_across_restore(dri
     with workspace.scope(1):
         assert await manager.get_sources(hidden) == [other]
         assert await manager.get_sources(own) == []
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+@pytest.mark.parametrize("field", ["tenant", "agent_scenario", "sources"])
+async def test_schedule_scalar_writes_reject_relationships(drill, workspace, vk_sources, operation, field):
+    tenant, shared = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task = await _schedule(db, tenant, "Linked")
+            await db.execute(agent_task_sources.insert().values(agent_task_id=task, source_id=shared))
+            job = Job(tenant_id=tenant, agent_task_id=task, job_type="collect", status="pending", run_at=NOW)
+            scenario = AgentScenario(tenant_id=tenant, name="Synthetic", base_prompt="Synthetic only")
+            db.add_all([job, scenario])
+            await db.flush()
+            values = {
+                "tenant": await db.get(Tenant, tenant),
+                "agent_scenario": scenario,
+                "sources": [await db.get(Source, shared)] if operation == "create" else [],
+            }
+            with pytest.raises(ValueError, match="AgentTask relationships"):
+                if operation == "create":
+                    await AgentTask.objects.create(
+                        name="Other", job_type="collect", cron_expr="@once", session=db, **{field: values[field]}
+                    )
+                else:
+                    await AgentTask.objects.update_by_id(task, session=db, **{field: values[field]})
+
+        assert not await AgentTask.objects.filter(name="Other").exists()
+        row = await _loaded(task)
+        assert (row.tenant_id, row.agent_scenario_id) == (tenant, None)
+        assert [source.id for source in row.sources] == [shared]
+        assert (await Job.objects.get(id=job.id)).agent_task_id == task
 
 
 async def test_source_edits_validate_before_replacing_or_invalidating(drill, workspace, vk_sources):

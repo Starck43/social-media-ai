@@ -600,7 +600,18 @@ async def test_hidden_schedule_does_not_consume_page(history):
 
 @pytest.mark.parametrize(
     "state",
-    ["mapped", "transferred", "missing", "tombstone", "malformed", "restricted", "hidden", "deleted", "revoked"],
+    [
+        "mapped",
+        "transferred",
+        "missing",
+        "tombstone",
+        "malformed",
+        "restricted",
+        "hidden",
+        "deleted",
+        "revoked",
+        "demoted",
+    ],
 )
 async def test_retired_writes_during_parking(history, workspace, state):
     old, mirror, jobs = history
@@ -625,9 +636,10 @@ async def test_retired_writes_during_parking(history, workspace, state):
             )
         elif state == "deleted":
             await db.execute(update(Task).filter_by(id=mirror.id).values(deleted_at=datetime.now(timezone.utc)))
-        elif state == "revoked":
+        elif state in ("revoked", "demoted"):
+            change = {"is_active": False} if state == "revoked" else {"role_id": workspace.viewer_role}
             await db.execute(
-                update(TenantUser).filter_by(tenant_id=old.tenant_id, user_id=workspace.user.id).values(is_active=False)
+                update(TenantUser).filter_by(tenant_id=old.tenant_id, user_id=workspace.user.id).values(**change)
             )
 
     async def snapshot():

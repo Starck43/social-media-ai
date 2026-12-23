@@ -5,7 +5,6 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import require_model_perm
-from app.models import AgentTask
 from app.schemas.task import (
     TaskPlanPreviewRequest,
     TaskPlanPreviewResponse,
@@ -56,32 +55,55 @@ async def retired_oneoff(
 
 
 async def _refuse_schedule_write(task_id: int, *commands: str):
-    from sqlalchemy import select
+    from sqlalchemy import and_, select
 
+    from app.core.access_catalog import workspace_grants
     from app.core.database import new_session
     from app.core.tenant_context import current_tenant_id
-    from app.models.planner import LegacyTaskId
+    from app.models.planner import LegacyTaskId, Task
+    from app.services.notifications.attention import legacy_schedules_available
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
 
     tenant = current_tenant_id()
+    missing = HTTPException(404, detail="Task not found")
     if not tenant or not 0 < task_id <= 2_147_483_647:
-        raise HTTPException(404, detail="Task not found")
+        raise missing
+    scope = and_(
+        LegacyTaskId.tenant_id == tenant,
+        LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+        LegacyTaskId.legacy_id == task_id,
+    )
+    owner = LegacyTaskId.details["execution_owner"].as_string()
     async with new_session() as db:
-        row = (
-            await db.execute(
-                select(AgentTask.id, LegacyTaskId.details)
-                .outerjoin(
-                    LegacyTaskId,
-                    (LegacyTaskId.tenant_id == AgentTask.tenant_id)
-                    & (LegacyTaskId.legacy_namespace == "agent")
-                    & (LegacyTaskId.legacy_id == AgentTask.id),
-                )
+        if await legacy_schedules_available(db):
+            # The original row still blocks writes before mapping and after a transferred card is deleted.
+            from app.models import AgentTask
+
+            query = (
+                select(owner)
+                .select_from(AgentTask)
+                .outerjoin(LegacyTaskId, scope)
                 .where(AgentTask.id == task_id, AgentTask.tenant_id == tenant)
             )
-        ).one_or_none()
-    if not row:
-        raise HTTPException(404, detail="Task not found")
-    transferred = (row.details or {}).get("execution_owner") == "task_trigger"
-    raise _write_conflict(task_id, *commands, transferred=transferred)
+        else:
+            # After parking, only a currently visible mapping can supply resolver guidance.
+            try:
+                _, actor, role = await task_service.action_actor(db, ActionType.VIEW, member_channel="web")
+            except PermissionError:
+                raise missing from None
+            if ("agenttask", ActionType.VIEW) not in workspace_grants(role):
+                raise missing
+            query = (
+                select(owner)
+                .select_from(LegacyTaskId)
+                .join(Task, (Task.tenant_id == tenant) & (Task.id == LegacyTaskId.task_id))
+                .where(scope, LegacyTaskId.readable_mapping(), task_service.visibility(actor, role))
+            )
+        row = (await db.execute(query)).one_or_none()
+    if row is None:
+        raise missing
+    raise _write_conflict(task_id, *commands, transferred=row[0] == "task_trigger")
 
 
 @router.patch("/{task_id}", include_in_schema=False)

@@ -1,7 +1,10 @@
 """Committed synthetic legacy/native writer transitions on private PostgreSQL."""
 
 import asyncio
+import json
 import os
+import subprocess
+import sys
 from datetime import timedelta
 
 import pytest
@@ -10,6 +13,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
+from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim
 from app.jobs.dispatcher import _execute_claimed
 from app.jobs.handlers import HANDLERS
@@ -22,6 +26,7 @@ from app.services.social.brief_history import _message_token, delivered_window
 from app.services.social.brief_schedule import schedule_for_task
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import admit_due, save_settings
+from scripts.inspect_legacy_tasks import brief_writer_audit
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief_dispatch import execute_comparison_job, publish_dispatch
@@ -64,6 +69,46 @@ async def _opened(tenant, user, notification_id, *, expected_origin, due):
     return event.message, opened
 
 
+async def test_writer_audit_retains_held_references_in_their_own_workspace(pilot):
+    world, tenant, user = pilot
+    other = world.tenants[1].id
+    empty = dict(references=0, legacy=0, native=0, hold=0, claimed=0)
+
+    def audit_cli(workspace, expected_exit):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-m",
+                "scripts.inspect_legacy_tasks",
+                "--tenant-id",
+                str(workspace),
+                "--brief-writer-audit",
+            ],
+            env={**os.environ, "POSTGRES_URL": settings.POSTGRES_URL, "DB_SCHEMA": settings.DB_SCHEMA},
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        assert result.returncode == expected_exit
+        return json.loads(result.stdout)
+
+    with owner_scope(world):
+        with pytest.raises(ValueError, match="invalid scope"):
+            await brief_writer_audit(other)
+        with tenant_scope(bypass=True), pytest.raises(ValueError, match="invalid scope"):
+            await brief_writer_audit(tenant)
+        assert await brief_writer_audit(tenant) == empty
+        await _configure(tenant, user)
+        await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        assert await brief_writer_audit(tenant) == {**empty, "references": 1, "native": 1}
+        await save_settings(
+            user_id=user, expected_revision=1, enabled=False, inbox_consent=False, now=BEFORE, **DEFINITION
+        )
+        assert audit_cli(tenant, 1) == {**empty, "references": 1, "hold": 1}
+        assert audit_cli(other, 0) == empty
+
+
 @pytest.mark.parametrize("committed", [False, True])
 @pytest.mark.parametrize("enrolled", [False, True])
 async def test_removed_alias_is_not_a_new_handoff_or_an_enrolled_writer(pilot, committed, enrolled):
@@ -85,6 +130,7 @@ async def test_removed_alias_is_not_a_new_handoff_or_an_enrolled_writer(pilot, c
         async with async_session_maker() as db, db.begin():
             await db.delete(await db.get(AgentTask, alias.id))
         async with committed_contraction() if committed else without_schedules(seal=True):
+            assert await brief_writer_audit(tenant) == dict(references=1, legacy=0, native=1, hold=0, claimed=0)
             with pytest.raises(PermissionError, match="brief_writer_alias_unproven"):
                 await admit_due(sid, DUE, now=LATE)
             with pytest.raises(PermissionError, match="brief_writer_alias_unproven"):
@@ -134,6 +180,7 @@ async def test_reverse_unused_restores_identical_due_and_publishes_once_on_old_p
         await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE, reverse=True)
         data = await _state(tenant, user)
         assert (data.writer, data.generation, data.next_due_at) == ("legacy", 2, DUE)
+        assert await brief_writer_audit(tenant) == dict(references=1, legacy=1, native=0, hold=0, claimed=0)
         assert await admit_due(sid, DUE, now=LATE) is None
         admitted = await _legacy_tick(alias.id, DUE, LATE)
         assert admitted is not None
@@ -162,6 +209,7 @@ async def test_contended_native_slot_then_confirmed_reverse_preserves_both_recei
             admit_due(sid, DUE, now=LATE), admit_due(sid, DUE, now=LATE), _legacy_tick(alias.id, DUE, LATE)
         )
         assert old is None and (one is None) != (two is None)
+        assert await brief_writer_audit(tenant) == dict(references=1, legacy=0, native=1, hold=0, claimed=1)
         job_id = one or two
         selected = await _state(tenant, user)
         assert (selected.claim_job_id, selected.claim_generation, selected.next_due_at) == (job_id, 1, NEXT)

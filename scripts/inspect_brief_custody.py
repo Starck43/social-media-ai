@@ -23,6 +23,7 @@ from app.models import (
     User,
     WorkspaceRole,
 )
+from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_schedule as legacy
 from app.services.social import native_morning_brief as native
 from app.services.social.brief_history import _decode_published_window, _message_token
@@ -187,6 +188,10 @@ async def _inspect(db, tenant, user, actor, as_of, observed_due):
         except RuntimeError as error:
             raise _Hold("writer_identity_unbound") from error
         _require(live, "writer_identity_unbound")
+        # The one-recipient comparison cannot prove exclusivity for an
+        # enrolled or held writer, even when its alias or settings are gone.
+        enrolled = select(MorningBriefWriter.user_id).where(MorningBriefWriter.tenant_id == tenant).exists()
+        _require(not await db.scalar(select(enrolled)), "writer_identity_unbound")
         slots = list(
             await db.scalars(select(MorningBriefOccurrence).filter_by(tenant_id=tenant, user_id=user).limit(2))
         )

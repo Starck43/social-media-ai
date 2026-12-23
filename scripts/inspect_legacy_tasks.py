@@ -397,10 +397,7 @@ def _receipt(workspace, cursor, job):
     return job.status if job.status in ("pending", "running", "done", "failed") else "receipt_mismatch"
 
 
-async def admission_audit(tenant_id):
-    """Overlapping historical counts only. Job and cursor IDs do not prove settlement."""
-    from app.tasks.maintenance import check_guards
-
+def _require_audit_scope(tenant_id):
     if (
         type(tenant_id) is not int
         or not 0 < tenant_id <= 2_147_483_647
@@ -408,6 +405,33 @@ async def admission_audit(tenant_id):
         or current_tenant_id() != tenant_id
     ):
         raise ValueError("invalid scope")
+
+
+async def brief_writer_audit(tenant_id):
+    """Every selector retains a non-FK schedule reference, even after an alias is lost."""
+    from app.models.notifications.morning_brief import MorningBriefWriter
+
+    _require_audit_scope(tenant_id)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        # Count ownership directly. Joining through schedules would hide orphans.
+        total = func.count()
+        owner = MorningBriefWriter.writer
+        query = select(
+            total.label("references"),
+            total.filter(owner == "legacy").label("legacy"),
+            total.filter(owner == "native").label("native"),
+            total.filter(owner == "hold").label("hold"),
+            total.filter(MorningBriefWriter.claim_job_id.is_not(None)).label("claimed"),
+        ).where(MorningBriefWriter.tenant_id == tenant_id)
+        return dict((await db.execute(query)).mappings().one())
+
+
+async def admission_audit(tenant_id):
+    """Overlapping historical counts only. Job and cursor IDs do not prove settlement."""
+    from app.tasks.maintenance import check_guards
+
+    _require_audit_scope(tenant_id)
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
         live = await check_guards(db)
@@ -553,9 +577,23 @@ def main():
         "--storage-review", action="store_true", help="Compare schema dependencies without reading tenant data"
     )
     scoped = parser.add_mutually_exclusive_group()
+    scoped.add_argument(
+        "--brief-writer-audit",
+        action="store_true",
+        help="Count retained Inbox writer references and exit 1 if any remain",
+    )
     scoped.add_argument("--admission-audit", action="store_true", help="Count retained schedule admission references")
     scoped.add_argument("--schedule-review", action="store_true", help="Review system defaults on 0175 or newer")
     args = parser.parse_args()
+    if args.brief_writer_audit:
+        if args.tenant_id is None:
+            parser.error("--brief-writer-audit requires --tenant-id")
+        with tenant_scope(args.tenant_id):
+            report = asyncio.run(brief_writer_audit(args.tenant_id))
+        print(json.dumps(report, sort_keys=True))
+        if report["references"]:
+            raise SystemExit(1)
+        return
     if args.admission_audit:
         if args.tenant_id is None:
             parser.error("--admission-audit requires --tenant-id")

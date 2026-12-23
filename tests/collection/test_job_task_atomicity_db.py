@@ -23,7 +23,7 @@ from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
 from app.jobs.claim_outcomes import OutcomeAck
-from app.models import AgentTask
+from app.models import AgentTask, TenantUser, WorkspaceRole
 
 
 def _load_dep(name, path):
@@ -148,6 +148,16 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.task_state(self.other, foreign.id), foreign_before)
 
     async def test_coupled_commit_ack_loss_stops_dispatch_without_replay_or_notification(self):
+        # The scheduled learn handler needs an active catalog owner. Without
+        # that membership the real catalog boundary returns a skip before dispatch.
+        owner = await WorkspaceRole.objects.get(codename="owner")
+        holder = self.own.plan_holder_user_id
+        async with async_session_maker() as session, session.begin():
+            session.add(
+                TenantUser(
+                    tenant_id=self.own.id, channel="web", user_id=holder, external_user_id=str(holder), role_id=owner.id
+                )
+            )
         await self.seed_summary()
         job, claim = await self.acquired(task_id=self.task.id)
 

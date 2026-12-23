@@ -12,6 +12,8 @@ from unittest.mock import AsyncMock
 
 from source_import_isolation import load_isolated_source
 
+from tests.shared.job_catalog_double import run_with_job_catalog
+
 ROOT = Path(__file__).resolve().parents[2]
 CLAIMS = load_isolated_source('_ordinary_heartbeat_claims', ROOT / 'app/jobs/claim_outcomes.py')
 RESULTS = load_isolated_source('_ordinary_heartbeat_results', ROOT / 'app/jobs/result_outcomes.py')
@@ -109,6 +111,7 @@ class HeartbeatTests(unittest.IsolatedAsyncioTestCase):
             'app.core.tenant_context': SimpleNamespace(tenant_scope=scope),
             'app.jobs.claim_outcomes': CLAIMS,
             'app.jobs.result_outcomes': RESULTS,
+            "app.services.ai.catalog_execution": SimpleNamespace(run_with_job_catalog=run_with_job_catalog),
             'app.jobs.handlers': SimpleNamespace(HANDLERS={}),
             'app.models.managers.job_manager': SimpleNamespace(JobManager=lambda: self.jobs),
             'app.services.digest.delivery_outcomes': SimpleNamespace(DeliveryFailure=DeliveryFailure),

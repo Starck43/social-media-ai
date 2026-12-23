@@ -198,10 +198,14 @@ def load_prune(query, fields, sqlalchemy):
             "sqlalchemy": sqlalchemy,
             "app.core.config": SimpleNamespace(settings=SimpleNamespace(DATA_RETENTION_MONTHS=1)),
             "app.core.database": SimpleNamespace(new_session=Session),
+            "app.core.tenant_context": SimpleNamespace(current_tenant_id=lambda: 31),
+            "app.services.communications.ingest": SimpleNamespace(prune_expired_messages=AsyncMock(return_value=2)),
             "app.jobs.attempt_budget": BUDGET,
             "app.jobs.recovery_policy": POLICY,
             "app.models": SimpleNamespace(
                 Job=SimpleNamespace(objects=query, **fields),
+                Tenant=SimpleNamespace(objects=SimpleNamespace(get=AsyncMock(return_value=None))),
+                ActionAuditEvent=SimpleNamespace(objects=SimpleNamespace(delete_expired=AsyncMock(return_value=3))),
                 CollectedItem=SimpleNamespace(objects=SimpleNamespace(delete_older_than=AsyncMock(return_value=0))),
                 AIAnalytics=SimpleNamespace(objects=SimpleNamespace(delete_expired=AsyncMock(return_value=0))),
             ),
@@ -259,6 +263,8 @@ class PruneTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(not_=sql_not, or_=sql_or),
         )
         result = await prune({"days": 7})
+        self.assertEqual(result["action_audit_deleted"], 3)
+        self.assertEqual(result["messages_deleted"], 2)
         self.assertEqual(query.deleted, [])
         self.assertEqual(result["deleted"], 0)
         self.assertEqual([vars(row) for row in rows], before)

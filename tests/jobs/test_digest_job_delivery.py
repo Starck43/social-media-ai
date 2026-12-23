@@ -14,12 +14,14 @@ import pytest
 from sqlalchemy import UniqueConstraint
 from sqlalchemy.exc import IntegrityError
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission, service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import DigestRun, Job, Tenant, TenantChannel
 from app.models.managers.job_manager import JobManager
-from app.services.digest import builder, job_delivery as module
+from app.services.digest import builder
+from app.services.digest import job_delivery as module
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.digest.snapshot_factory import create_snapshot_in_session
 
@@ -29,7 +31,13 @@ DAY = date(2026, 10, 9)
 
 @pytest.fixture
 async def workspace():
-    tenant = await Tenant.objects.create(slug=f"job-delivery-{uuid4().hex}", name="Delivery", plan="business")
+    seed = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
+    tenant = await Tenant.objects.create(
+        slug=f"job-delivery-{uuid4().hex}",
+        name="Delivery",
+        plan="business",
+        plan_holder_user_id=seed.plan_holder_user_id,
+    )
     try:
         yield tenant
     finally:
@@ -289,7 +297,12 @@ async def test_rate_limit_without_retry_after_requires_operator_delay(workspace,
 
 
 async def test_foreign_run_reference_cannot_authorize_http(workspace, fake_build, monkeypatch):
-    other = await Tenant.objects.create(slug=f"foreign-delivery-{uuid4().hex}", name="Other", plan="business")
+    other = await Tenant.objects.create(
+        slug=f"foreign-delivery-{uuid4().hex}",
+        name="Other",
+        plan="business",
+        plan_holder_user_id=workspace.plan_holder_user_id,
+    )
     channel = transport(monkeypatch, AsyncMock(return_value={"outcome": "sent", "message_id": "ok"}))
     try:
         own_target = await target(workspace)
@@ -358,7 +371,12 @@ def test_tenant_channel_constraint_keeps_global_chat_ownership():
 
 
 async def test_database_rejects_same_chat_bound_to_two_workspaces(workspace):
-    other = await Tenant.objects.create(slug=f"duplicate-chat-{uuid4().hex}", name="Other", plan="business")
+    other = await Tenant.objects.create(
+        slug=f"duplicate-chat-{uuid4().hex}",
+        name="Other",
+        plan="business",
+        plan_holder_user_id=workspace.plan_holder_user_id,
+    )
     try:
         original = await target(workspace)
         with pytest.raises(IntegrityError) as failure:

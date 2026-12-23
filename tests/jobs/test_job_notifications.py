@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from app.core.config import settings
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.dispatcher import _notify_job_result, execute_job
@@ -52,7 +53,10 @@ async def _make_job(tenant_id: int, task_id: int | None, *, max_attempts: int = 
 @pytest.fixture
 async def _tenant():
     with tenant_scope(bypass=True):
-        t = await tenants.create(name=f"JobNotify {secrets.token_hex(4)}", slug=f"jn{secrets.token_hex(4)}")
+        seed = await tenants.get(slug=settings.DEFAULT_TENANT_SLUG)
+        t = await tenants.create(
+            name=_name("JobNotify "), slug=_name("jn"), plan_holder_user_id=seed.plan_holder_user_id
+        )
         yield t.id
         await tenants.delete_by_id(t.id)
 

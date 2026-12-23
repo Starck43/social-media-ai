@@ -136,3 +136,21 @@ async def test_preflight_refuses_outside_fixture_before_access(monkeypatch):
     assert await inspect_brief_custody(1, 2, as_of=BEFORE, observed_due=DUE) == BriefPreflight(
         "HOLD", "private_fixture_required"
     )
+
+
+async def test_inbox_preflight_cannot_prove_writer_through_missing_aliases(isolated, brief_world):
+    from tests.shared.maintenance_storage import without_schedules
+
+    tenant, user = brief_world.tenants[0].id, brief_world.users[0].id
+    with owner_scope(brief_world):
+        await save_settings(
+            user_id=user, expected_revision=0, enabled=True, inbox_consent=True, now=BEFORE, **DEFINITION
+        )
+        before = await _inspect(tenant, user, as_of=BEFORE, observed_due=DUE)
+        assert before == BriefPreflight("EVIDENCE_ONLY", "matching_due", "native", DUE, "unused")
+        for sealed in (True, False):
+            async with without_schedules(seal=sealed):
+                assert await _inspect(tenant, user, as_of=BEFORE, observed_due=DUE) == BriefPreflight(
+                    "HOLD", "writer_identity_unbound"
+                )
+            assert await _inspect(tenant, user, as_of=BEFORE, observed_due=DUE) == before

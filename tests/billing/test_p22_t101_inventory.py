@@ -5,10 +5,12 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import delete
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import AgentTask, Job, PersonalBillingAccount, TaskBillingPayer
 from app.models.llm.llm_attempt import LLMAttempt
 from scripts.inspect_task_billing import _counts, billing_review
+from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -69,5 +71,29 @@ async def test_scope_and_reversal(workspace):
             retained = await _counts(db, tenant)
             assert retained["task_billing_payers"] == dict(direct=1, unresolved_direct=1)
             assert retained["llm_attempts"]["unresolved_direct"] == 2
+            if settings.DB_SCHEMA == "t12_drill":
+                point = await db.begin_nested()
+                await contract_schedules(db)
+                assert await _counts(db, tenant) == retained
+                with workspace.scope(1):
+                    assert all(not any(row.values()) for row in (await _counts(db, other)).values())
+                await point.rollback()
+                assert await _counts(db, tenant) == retained
             await db.rollback()
+        assert await billing_review(tenant) == before
+
+
+async def test_billing_review_requires_proof_before_skipping_aliases(workspace):
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("requires private t12_drill")
+    tenant, other = (item.id for item in workspace.tenants)
+    with workspace.scope():
+        before = await billing_review(tenant)
+        async with without_schedules():
+            with pytest.raises(ValueError, match="invalid scope"):
+                await billing_review(other)
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await billing_review(tenant)
+        async with without_schedules(seal=True):
+            assert await billing_review(tenant) == before
         assert await billing_review(tenant) == before

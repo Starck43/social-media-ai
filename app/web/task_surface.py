@@ -870,6 +870,30 @@ async def task_hub_complete(request: Request, task_id: int = Path(gt=0), expecte
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
+@router.post("/tasks/{task_id}/reopen")
+async def task_hub_reopen(request: Request, task_id: int = Path(gt=0), expected_version: int = Form(...)):
+    form = await request.form()
+    _form_checked(request, form)
+    from app.services.planner.canonical_tasks import task_service as canonical_tasks
+
+    tenant_obj = getattr(getattr(request, "state", None), "tenant", None)
+    tz_name = (
+        getattr(tenant_obj, "timezone", None)
+        or getattr(getattr(request, "state", None), "_tenant_tz", None)
+        or "Europe/Moscow"
+    )
+    try:
+        await canonical_tasks.reopen(task_id, expected_version, tz_name=tz_name)
+    except PermissionError:
+        raise HTTPException(403, "Task update denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, ValueError):
+        raise HTTPException(409, "Task cannot be reopened; reload before retrying") from None
+    add_flash(request, "success", "Задача снова открыта")
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
+
+
 def _confirm_page(request, task_id, kind, heading, description, lines, action, confirmation, submit, **extra):
     embedded_editor = bool(extra.pop("embedded_editor", False) or _is_embedded(request))
     return render(

@@ -112,7 +112,8 @@ async def test_today_uses_one_action_section_with_per_item_actions():
     assert "Ждут ответа" in html
     assert "Согласовать" in html
     assert "Ответить" in html
-    assert "Открыть →" in html
+    assert "Отложить" in html
+    assert 'class="today-decision-row-title"' in html
     assert 'id="today-reply-drawer"' in html
     assert 'id="today-decision-dialog"' in html
 

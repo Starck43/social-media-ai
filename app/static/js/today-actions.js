@@ -127,12 +127,17 @@
     });
   }
 
-  // Reuse the versioned canonical completion endpoint. Opening, Escape or Cancel
+  // Reuse the versioned canonical completion/reopen endpoints. Opening, Escape or Cancel
   // never submits or flips the checkbox. Only a confirmed success refreshes Today.
   document.addEventListener('click', (event) => {
-    const trigger = event.target.closest('[data-today-complete]');
+    const completeTrigger = event.target.closest('[data-today-complete]');
+    const reopenTrigger = completeTrigger ? null : event.target.closest('[data-today-reopen]');
+    const trigger = completeTrigger || reopenTrigger;
     const dialog = document.getElementById('today-complete-dialog');
-    if (!trigger || !dialog || dialog.open || !/^\d+$/.test(trigger.dataset.todayComplete)) return;
+    if (!trigger || !dialog || dialog.open) return;
+    const isReopen = Boolean(reopenTrigger);
+    const taskId = isReopen ? trigger.dataset.todayReopen : trigger.dataset.todayComplete;
+    if (!/^\d+$/.test(taskId)) return;
     if (trigger.matches('input[type="checkbox"]')) {
       event.preventDefault();
     }
@@ -140,12 +145,24 @@
     const version = trigger.dataset.taskVersion;
     if (!form || !/^[1-9]\d*$/.test(version)) return;
     wireDialogClose(dialog);
-    form.action = '/web/tasks/' + trigger.dataset.todayComplete + '/complete';
+    form.action = '/web/tasks/' + taskId + (isReopen ? '/reopen' : '/complete');
+    form.dataset.mode = isReopen ? 'reopen' : 'complete';
     form.elements.expected_version.value = version;
-    form.querySelector('[type=submit]').disabled = false;
+    const submitBtn = form.querySelector('[type=submit]');
+    submitBtn.disabled = false;
+    submitBtn.textContent = isReopen ? 'Открыть задачу' : 'Закрыть задачу';
     form.querySelector('[role=status]').textContent = '';
-    dialog.querySelector('[data-today-complete-label]').textContent = trigger.dataset.taskLabel || '';
-    dialog.querySelector('[data-today-recurring-note]').hidden = trigger.dataset.recurring !== '1';
+    const titleEl = dialog.querySelector('#today-complete-title');
+    if (titleEl) titleEl.textContent = isReopen ? 'Открыть задачу снова?' : 'Закрыть задачу?';
+    const labelEl = dialog.querySelector('[data-today-complete-label]');
+    if (labelEl) labelEl.textContent = trigger.dataset.taskLabel || '';
+    const actionEl = dialog.querySelector('[data-today-complete-action]');
+    if (actionEl) {
+      actionEl.textContent = isReopen
+        ? ' вернётся в список открытых дел.'
+        : ' будет отмечена как выполненная.';
+    }
+    dialog.querySelector('[data-today-recurring-note]').hidden = isReopen || trigger.dataset.recurring !== '1';
     dialog.showModal();
   });
 
@@ -157,6 +174,7 @@
     if (button.disabled || !form.closest('dialog')?.open) return;
     button.disabled = true;
     const status = form.querySelector('[role=status]');
+    const isReopen = form.dataset.mode === 'reopen';
     try {
       const response = await fetch(form.action, {
         method: 'POST', body: new FormData(form), credentials: 'same-origin', redirect: 'manual'
@@ -165,7 +183,15 @@
         window.location.reload();
         return;
       }
-      status.textContent = response.status === 409 ? 'Задача изменилась. Обновите страницу.' : 'Не удалось закрыть задачу. Проверьте доступ и обновите страницу.';
+      if (response.status === 409) {
+        status.textContent = isReopen
+          ? 'Нельзя открыть задачу — возможно, день уже сменился или задача изменилась. Обновите страницу.'
+          : 'Задача изменилась. Обновите страницу.';
+      } else {
+        status.textContent = isReopen
+          ? 'Не удалось открыть задачу. Проверьте доступ и обновите страницу.'
+          : 'Не удалось закрыть задачу. Проверьте доступ и обновите страницу.';
+      }
     } catch (_) { status.textContent = 'Ответ не получен. Проверьте состояние задачи перед повтором.'; }
   });
 

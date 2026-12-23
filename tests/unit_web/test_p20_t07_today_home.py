@@ -197,7 +197,8 @@ def _render_dashboard(today_snapshot: dict, *, perms=None, recent_results=(), re
                 DictLoader(
                     {
                         "web/base.html": (
-                            "<html>{% block page_actions %}{% endblock %}" "{% block content %}{% endblock %}</html>"
+                            "<html>{% block page_context %}{% endblock %}{% block page_actions %}{% endblock %}"
+                            "{% block content %}{% endblock %}</html>"
                         ),
                     }
                 ),

@@ -142,7 +142,7 @@ async def decorate_tasks(session, rows, identity, *, now):
     """Batch metadata only for already authorized canonical tasks; no artifact bodies."""
     from sqlalchemy import func, select
 
-    from app.models.planner import TaskPlanRevision, TaskRun, TaskTrigger
+    from app.models.planner import Task, TaskPlanRevision, TaskRun, TaskTrigger
     from app.services.planner.canonical_tasks import task_service
     from app.services.task_chat import task_chat_service
     from app.services.task_editor_drafts import setup_draft_affordances
@@ -190,6 +190,31 @@ async def decorate_tasks(session, rows, identity, *, now):
         for row in rows
         if may_update and row.status in {"todo", "in_progress"} and await task_service._can_edit(session, row, identity)
     }
+    done_ids = [row.id for row in rows if row.status == "done"]
+    successors = (
+        set(
+            (
+                await session.scalars(
+                    select(Task.previous_occurrence_id).where(
+                        Task.tenant_id == tenant_id, Task.previous_occurrence_id.in_(done_ids)
+                    )
+                )
+            ).all()
+        )
+        if done_ids
+        else set()
+    )
+    reopenable = {
+        row.id
+        for row in rows
+        if may_update
+        and row.status == "done"
+        and not row.recurrence
+        and row.recurrence_source == "planner"
+        and row.id not in triggers
+        and row.id not in successors
+        and await task_service._can_edit(session, row, identity)
+    }
     drafts, chat_available = await setup_draft_affordances(
         session, identity, rows, planned_ids=plans, editable_ids=editable
     )
@@ -233,6 +258,7 @@ async def decorate_tasks(session, rows, identity, *, now):
             last_run_status=last.get(row.id),
             occurrence_index=row.occurrence_index,
             may_complete=can_edit,
+            may_reopen=row.id in reopenable,
             delegable=delegable,
             setup_draft=row.id in drafts,
             can_resume_setup=row.id in drafts and chat_available,

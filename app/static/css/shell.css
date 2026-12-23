@@ -849,24 +849,25 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-nav-group {
     font-family: var(--cn-mono);
 }
 
-/* Page heading inside the scrollable content. */
+/* Page heading inside the scrollable content (unified across all /web sections). */
 
 .shell-page-title h1 {
-    font-size: 1.05rem;
-    letter-spacing: -.01em;
+    font-size: 1.375rem;
+    font-weight: 650;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+    color: var(--color-text);
+}
+
+@media (max-width: 767px) {
+    .shell-page-title h1 {
+        font-size: 1.25rem;
+    }
 }
 
 .shell-page-context {
     font-family: var(--cn-mono);
     font-size: .75rem;
-}
-
-body:is([data-shell-section="tasks"], [data-shell-section="sources"], [data-shell-section="scenarios"], [data-shell-section="analytics"]) .shell-page-title h1 {
-    font-size: 1.25rem;
-    font-weight: 650;
-    line-height: 1.15;
-    letter-spacing: -0.025em;
-    color: var(--color-text);
 }
 
 /* --- Content density --- */

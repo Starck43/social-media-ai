@@ -195,7 +195,11 @@ async def test_source_replacement_cannot_bypass_an_owned_job(drill, workspace, v
             await manager.admit_source_job(kind, payload, agent_task_id=task, supersede_unfinished=True)
         with pytest.raises(SourceJobBusy) as conflict:
             await manager.admit_source_job(kind, payload, agent_task_id=task)
-        assert conflict.value.job.id == first.id
+        assert conflict.value.job.id == first.id and conflict.value.job.status == "running"
+        async with async_session_maker() as db, db.begin():
+            with pytest.raises(SourceJobBusy) as owned:
+                await manager.admit_source_job(kind, payload, agent_task_id=task, session=db)
+            assert owned.value.job in db and owned.value.job is await db.get(Job, first.id)
         finished = await manager.mark_done(first.id, {"kept": True}, claim=claim)
         assert finished.acknowledgement == OutcomeAck.DONE
         async with async_session_maker() as db:

@@ -169,6 +169,10 @@ class Session:
     async def __aexit__(self, *args):
         return False
 
+    def expunge(self, job):
+        assert self.locked == job.tenant_id and job in self.f.jobs
+        self.f.events.append("expunge")
+
     def begin(self):
         return self.Transaction(self)
 
@@ -485,6 +489,7 @@ async def test_task_link_or_all_active_blocks_direct_source(kind, status, task_s
     with pytest.raises(activity.SourceJobBusy) as caught:
         await f.manager.admit_source_job("analyze", {"source_ids": [1]})
     assert caught.value.job is existing
+    assert f.events.count("expunge") == 1
     assert f.jobs == [existing] and "insert" not in f.events
     assert await f.manager.source_activity(1) == {"collect": kind == "collect", "analyze": kind == "analyze"}
 

@@ -264,16 +264,22 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
 
             async with async_session_maker() as owned:
                 async with owned.begin():
-                    return await self.admit_source_job(
-                        job_type,
-                        payload,
-                        agent_task_id=agent_task_id,
-                        tenant_id=tenant_id,
-                        initiated_by_user_id=initiated_by_user_id,
-                        run_at=run_at,
-                        max_attempts=max_attempts,
-                        session=owned,
-                    )
+                    try:
+                        return await self.admit_source_job(
+                            job_type,
+                            payload,
+                            agent_task_id=agent_task_id,
+                            tenant_id=tenant_id,
+                            initiated_by_user_id=initiated_by_user_id,
+                            run_at=run_at,
+                            max_attempts=max_attempts,
+                            session=owned,
+                        )
+                    except SourceJobBusy as busy:
+                        # Rollback expires attached rows. Keep the loaded conflict
+                        # available after this manager-owned session closes.
+                        owned.expunge(busy.job)
+                        raise
         from app.core.tenant_context import current_tenant_id, is_bypass
 
         if tenant_id is None and not is_bypass():

@@ -97,9 +97,16 @@ async def _archive_simple(db, row, mirror):
     ).one()
     assert alias.task_id == mirror.id and alias.source_fingerprint == _agent_fingerprint(row)
     original = alias.details
-    assert not original["attached"] and "execution_owner" not in original
+    assert "execution_owner" not in original
     assert row.last_error is None and row.agent_scenario_id is None
-    if row.payload:
+    if original["attached"]:
+        task = await db.get(Task, mirror.id, with_for_update=True)
+        assert task.recurrence_source == "planner" and task.visibility == "private"
+        assert task.assignee_id in (None, task.owner_user_id)
+        assert alias.access_fingerprint == _agent_access_fingerprint(row, task.owner_user_id, links)
+        assert row.job_type == "collect" and row.payload in (None, {}) and not links
+        assert not row.launch_job_id and not await db.scalar(select(Job.id).where(Job.agent_task_id == row.id))
+    elif row.payload:
         task = await db.get(Task, mirror.id, with_for_update=True)
         plan = read_saved_task_plan(row.payload)
         assert plan and plan.source_scope == "selected" and plan.platforms == ("vk",)
@@ -124,7 +131,26 @@ async def _archive_simple(db, row, mirror):
         },
         "retained_result": {"last_status": row.last_status, "launch_job_id": row.launch_job_id},
     }
-    if row.payload:
+    if original["attached"]:
+        binding = fingerprint(
+            [
+                row.tenant_id,
+                row.id,
+                task.id,
+                task.owner_user_id,
+                task.assignee_id,
+                task.version,
+                alias.source_fingerprint,
+                alias.access_fingerprint,
+                alias.source_updated_at,
+                alias.details,
+            ]
+        )
+        alias.details = {
+            **alias.details,
+            "retained_name": encrypt_pii(f"schedule-attachment:v1:{binding}:{row.name}"),
+        }
+    elif row.payload:
         binding = fingerprint(
             [
                 row.tenant_id,
@@ -770,6 +796,71 @@ async def test_contradictory_issued_targets_never_reopen_history(history, detail
     async with _park_history(old, mirror, seal=True, archive=False):
         await denied()
     await denied()
+
+
+async def test_frozen_attachment_preserves_both_issued_names(history, workspace):
+    old, mirror, jobs = history
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
+        await db.execute(delete(LegacyTaskId).where(LegacyTaskId.task_id == mirror.id))
+        parent = await compatibility_writer.agent(
+            db, await db.get(AgentTask, old.id), owner_user_id=workspace.user.id, attach_to_task_id=old.id
+        )
+    target = (parent.id, parent.title_encrypted)
+    assert parent.id == old.id and target[1] != old.name
+    detail = await api.get_task(old.id)
+    assert detail.name == old.name
+
+    async def verify():
+        assert await api.get_task(old.id) == detail
+        assert await api.list_tasks(1, 0) == [detail]
+        assert (await tasks.task_get(old.id))["name"] == old.name
+        assert (await tasks.task_result(old.id))["task"]["name"] == old.name
+        assert [row["name"] for row in await tasks.task_list()] == [old.name]
+        await _issued_targets(old.id, target)
+
+    async def hidden():
+        assert await api.list_tasks(1, 0) == []
+        assert (await tasks.task_get(old.id))["code"] == "task_not_found"
+        with pytest.raises(api.HTTPException) as denied:
+            await api.get_task(old.id)
+        assert denied.value.status_code == 404
+
+    await verify()
+    async with _park_history(old, parent, seal=True):
+        await verify()
+        with workspace.scope(1):
+            await hidden()
+        async with async_session_maker() as db:
+            alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=parent.id))
+            original = alias.details
+            assert old.name not in str(original) and target[1] not in str(original)
+        for patch in (
+            {"cron_expr": "0 8 * * *"},
+            {"attached": False},
+            {"retained_name": encrypt_pii("schedule-attachment:v1:other:forged")},
+        ):
+            async with async_session_maker() as db, db.begin():
+                await db.execute(update(LegacyTaskId).filter_by(id=alias.id).values(details={**original, **patch}))
+            await hidden()
+        async with async_session_maker() as db, db.begin():
+            await db.execute(update(LegacyTaskId).filter_by(id=alias.id).values(details=original))
+        for changes in (
+            {"version": parent.version + 1},
+            {"visibility": "shared"},
+            {"owner_user_id": workspace.other_user.id},
+        ):
+            async with async_session_maker() as db, db.begin():
+                await db.execute(update(Task).filter_by(id=parent.id).values(**changes))
+            await hidden()
+            async with async_session_maker() as db, db.begin():
+                await db.execute(
+                    update(Task)
+                    .filter_by(id=parent.id)
+                    .values(version=parent.version, visibility=parent.visibility, owner_user_id=parent.owner_user_id)
+                )
+        await verify()
+    await verify()
 
 
 @pytest.mark.parametrize("cohort", ["saved", "attached", "unmapped"])

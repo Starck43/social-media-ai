@@ -97,7 +97,7 @@ async def _archive_simple(db, row, mirror):
     ).one()
     assert alias.task_id == mirror.id and alias.source_fingerprint == _agent_fingerprint(row)
     original = alias.details
-    assert "execution_owner" not in original
+    assert type(original["attached"]) is bool and "execution_owner" not in original
     assert row.last_error is None and row.agent_scenario_id is None
     if original["attached"]:
         task = await db.get(Task, mirror.id, with_for_update=True)
@@ -831,8 +831,13 @@ async def test_frozen_attachment_preserves_both_issued_names(history, workspace)
         await verify()
         with workspace.scope(1):
             await hidden()
-        with workspace.scope(grants=set()):
+        with workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW)})):
             await hidden()
+        with workspace.scope(grants=frozenset()):
+            for read in (tasks.task_get, tasks.task_result):
+                denied = await read(old.id)
+                assert denied["code"] == "task_read_forbidden"
+                assert old.name not in str(denied) and target[1] not in str(denied)
         async with async_session_maker() as db:
             alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=parent.id))
             original = alias.details

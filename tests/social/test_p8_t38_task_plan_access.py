@@ -108,24 +108,3 @@ class VKTaskPlanAccessTests(unittest.TestCase):
             job_type="collect",
         )
         self.assertEqual(update.changes["payload"]["task_plan"]["vk_access"], pinned)
-
-    def test_per_run_override_cannot_change_selected_connection(self):
-        persisted = self.plans.apply_task_plan(
-            {}, _plan(vk_access={"mode": "user", "credential_id": 17}), job_type="collect"
-        )
-        with self.assertRaisesRegex(self.plans.TaskPlanError, "task_plan_override_changes_persisted_scope"):
-            self.plans.apply_task_plan_override(
-                persisted,
-                _plan(vk_access={"mode": "user", "credential_id": 18}),
-                job_type="collect",
-            )
-
-    def test_per_run_override_preserves_connection_when_omitted(self):
-        pinned = {"mode": "user", "credential_id": 17}
-        persisted = self.plans.apply_task_plan({}, _plan(vk_access=pinned), job_type="collect")
-        updated = self.plans.apply_task_plan_override(
-            persisted,
-            _plan(collection={"queries": ["narrowed phrase"]}),
-            job_type="collect",
-        )
-        self.assertEqual(updated["task_plan"]["vk_access"], pinned)

@@ -586,10 +586,10 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         f = self.fixture
         await f.admit()
         advanced = f.row.next_run_at
-        receipt = await f.manager._admit_task_run(7, now=NOW, extra_payload={"original": 2, "ignored": None})
+        receipt = await f.manager._admit_task_run(7, now=NOW)
         self.assertEqual(f.row.next_run_at, advanced)
         self.assertEqual(len(f.jobs), 2)
-        self.assertEqual(receipt["job"].payload, {"original": 2})
+        self.assertEqual(receipt["job"].payload, {"original": 1})
         self.assertFalse(f.queries[-1].skip)
 
     async def test_manual_once_disarms_scheduler_in_same_transaction(self):
@@ -659,13 +659,15 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             "tests/shared/legacy_enqueue.py",
             {
                 "app.core.tenant_context": SimpleNamespace(tenant_scope=scope),
-                "app.models.managers.agent_task_manager": SimpleNamespace(AgentTaskManager=lambda: f.manager),
+                "app.models.managers.agent_task_manager": f.module,
             },
         )
         stale = SimpleNamespace(id=7, tenant_id=31, payload={"stale": True}, job_type="prune", cron_expr="@once")
-        job = await module.enqueue_task_run(stale, {"original": 2})
+        with self.assertRaisesRegex(ValueError, "Unknown manual fixture flag"):
+            await module.enqueue_task_run(stale, {"source_ids": [42]})
+        job = await module.enqueue_task_run(stale, {"manual": True})
         self.assertEqual(job.job_type, "learn")
-        self.assertEqual(job.payload, {"original": 2})
+        self.assertEqual(job.payload, {"original": 1, "manual": True})
         self.assertEqual(f.row.payload, {"original": 1})
         self.assertTrue(f.row.is_active)
 

@@ -12,23 +12,25 @@ async def enqueue_task_run(
     *,
     initiated_by_user_id: int | None = None,
 ) -> Any:
-    """Enqueue a job for an existing task and mark the task as triggered.
-
-    `extra_payload` merges one-off overrides (e.g. a manual `--force-refresh`)
-    into the job's payload without persisting them on the task row.
-
-    Returns the created `Job` so callers can track it (run it now, poll its
-    status, show it in a modal). A source-work conflict raises SourceJobBusy; callers must not
-    claim its existing job as a new run of this task.
-    """
+    """Compare historical manual launches using only their fixture flags."""
     from app.core.tenant_context import tenant_scope
     from app.models.managers.agent_task_manager import AgentTaskManager
 
+    flags = extra_payload or {}
+    if flags.keys() - {"_one_off", "force_refresh", "force_reanalyze", "synthetic", "manual"}:
+        raise ValueError("Unknown manual fixture flag")
+
+    class ManualAdmission(AgentTaskManager):
+        @staticmethod
+        async def _occurrence_payload(session, row, now, timezone_name):
+            payload = await AgentTaskManager._occurrence_payload(session, row, now, timezone_name)
+            payload.update({key: value for key, value in flags.items() if value is not None})
+            return payload
+
     with tenant_scope(task.tenant_id):
-        receipt = await AgentTaskManager()._admit_task_run(
+        receipt = await ManualAdmission()._admit_task_run(
             task.id,
             now=datetime.now(timezone.utc),
-            extra_payload=extra_payload,
             initiated_by_user_id=initiated_by_user_id,
         )
         if receipt is None:

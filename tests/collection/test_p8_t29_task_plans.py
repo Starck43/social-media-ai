@@ -8,15 +8,14 @@ import pytest
 from app.services.task_plans import (
     TaskPlanError,
     apply_task_plan,
-    apply_task_plan_override,
     materialize_task_plan_window,
     parse_task_plan,
     task_plan_block,
     task_plan_timezone,
 )
 
-
 __source_only__ = True
+
 
 def _plan(**overrides):
     value = {
@@ -145,21 +144,6 @@ def test_explicit_schedule_timezone_controls_next_fire_and_legacy_uses_fallback(
 def test_schedule_timezone_must_be_a_real_iana_zone():
     with pytest.raises(TaskPlanError, match="task_plan_timezone_invalid"):
         parse_task_plan(_plan(trigger={"type": "schedule", "cron": "0 9 * * *", "timezone": "Mars/Olympus"}))
-
-
-def test_per_run_plan_override_normalizes_window_but_cannot_change_scope():
-    persisted = apply_task_plan({}, _plan(source_scope="selected", source_ids=[12]), job_type="collect")
-    requested = _plan(
-        source_scope="selected",
-        source_ids=[12],
-        window={"type": "fixed", "start": "2026-10-20", "end": "2026-10-25"},
-    )
-
-    overridden = apply_task_plan_override(persisted, requested, job_type="collect")
-
-    assert overridden["cli_dates"] == {"start_date": "2026-10-20", "end_date": "2026-10-25"}
-    with pytest.raises(TaskPlanError, match="task_plan_override_changes_persisted_scope"):
-        apply_task_plan_override(persisted, _plan(source_scope="all"), job_type="collect")
 
 
 def test_remaining_plan_collection_context_narrows_parent_post_budget_only():

@@ -33,8 +33,6 @@ _TASK_PLAN_ERROR_CODES = frozenset(
         "task_plan_fixed_start_required",
         "task_plan_goal_invalid",
         "task_plan_invalid",
-        "task_plan_override_changes_persisted_scope",
-        "task_plan_override_requires_persisted_plan",
         "task_plan_payload_invalid",
         "task_plan_pipeline_invalid",
         "task_plan_digest_invalid",
@@ -596,41 +594,6 @@ def task_plan_timezone(raw: Mapping[str, Any] | None, fallback: str) -> str:
     if raw is None:
         return fallback
     return parse_task_plan(raw).trigger.timezone or fallback
-
-
-def apply_task_plan_override(payload: Mapping[str, Any], raw: Mapping[str, Any], *, job_type: str) -> dict[str, Any]:
-    """Normalize a per-run plan while keeping its persisted execution identity.
-
-    A run may refine its collection filters/window, but cannot change platforms,
-    source authority, selected IDs, scenario, or schedule. Source relationship
-    changes belong to the task save transaction, not an invocation payload.
-    """
-    existing_raw = payload.get("task_plan")
-    if not isinstance(existing_raw, Mapping):
-        raise TaskPlanError("task_plan_override_requires_persisted_plan")
-    existing = parse_task_plan(existing_raw)
-    if not isinstance(raw, Mapping):
-        raise TaskPlanError("task_plan_invalid")
-    if "vk_access" not in raw and existing.vk_access is not None:
-        # A per-run override may refine collection details, but omission is not
-        # a request to drop or replace the task's saved connection.
-        raw = {**raw, "vk_access": existing.vk_access.to_dict()}
-    proposed = parse_task_plan(raw)
-    fixed_fields = (
-        "platforms",
-        "source_scope",
-        "source_ids",
-        "scenario_id",
-        "trigger",
-        "vk_access",
-        "pipeline",
-        "digest_window",
-        "digest_group_by",
-        "digest_time_breakdown",
-    )
-    if any(getattr(existing, field) != getattr(proposed, field) for field in fixed_fields):
-        raise TaskPlanError("task_plan_override_changes_persisted_scope")
-    return apply_task_plan(payload, raw, job_type=job_type)
 
 
 def materialize_task_plan_window(payload: Mapping[str, Any], now: Any, *, timezone: str = "UTC") -> dict[str, Any]:

@@ -758,7 +758,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         scheduled: bool = False,
         initiated_by_user_id: Optional[int] = None,
         timezone_name: Optional[str] = None,
-        extra_payload: Optional[dict[str, Any]] = None,
         _scheduled_digest: bool = False,
     ) -> Optional[dict[str, Any]]:
         """Internal trigger boundary: insert and schedule advancement commit together.
@@ -847,7 +846,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                     expected_next_run_at=expected_next_run_at,
                     initiated_by_user_id=initiated_by_user_id,
                     timezone_name=timezone_name,
-                    extra_payload=extra_payload,
                     protected_digest_guard=protected_digest_guard,
                 )
                 if receipt is not None and receipt["status"] in {"enqueued", "invalid_schedule"}:
@@ -855,6 +853,28 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                     await compatibility_writer.refresh_agent(session, row)
             # Return only after the owning transaction's commit acknowledgement.
         return receipt
+
+    @staticmethod
+    async def _occurrence_payload(
+        session: "AsyncSession", row: "AgentTask", now: datetime, timezone_name: str | None
+    ) -> dict[str, Any]:
+        """Freeze the locked plan's rolling windows once, in its execution timezone."""
+        payload = dict(row.payload or {})
+        if not isinstance(payload.get("task_plan"), dict):
+            return payload
+
+        from sqlalchemy import select
+
+        from app.core.config import settings
+        from app.models.tenancy.tenant import Tenant
+        from app.services.task_plans import materialize_task_plan_window, task_plan_timezone
+
+        if not timezone_name:
+            timezone_name = (
+                await session.execute(select(Tenant.timezone).where(Tenant.id == row.tenant_id))
+            ).scalar_one_or_none()
+        zone = task_plan_timezone(payload["task_plan"], timezone_name or settings.SCHEDULER_TIMEZONE)
+        return materialize_task_plan_window(payload, now, timezone=zone)
 
     async def _admit_locked_task(
         self,
@@ -867,7 +887,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         expected_next_run_at: Optional[datetime],
         initiated_by_user_id: Optional[int],
         timezone_name: Optional[str],
-        extra_payload: Optional[dict[str, Any]],
         protected_digest_guard: Any,
     ) -> Optional[dict[str, Any]]:
         """Process an authorized schedule under the workspace and task locks in the admission transaction."""
@@ -939,43 +958,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             row.last_error = schedule_error
         else:
             brief_writer_lease = None
-            payload = dict(row.payload or {})
-            if extra_payload:
-                persisted_plan = payload.get("task_plan")
-                protected = {"source_ids", "collection", "cli_dates"}
-                requested_protected = protected.intersection(extra_payload)
-                requested_plan = extra_payload.get("task_plan")
-                override_keys = set(extra_payload) - {"task_plan"}
-                if isinstance(persisted_plan, dict):
-                    if requested_protected:
-                        raise ValueError(
-                            "Task plan run overrides must use task_plan for source, collection, " "and window fields"
-                        )
-                    override_keys -= protected
-                    if requested_plan is not None:
-                        from app.services.task_plans import apply_task_plan_override
-
-                        payload = apply_task_plan_override(payload, requested_plan, job_type=row.job_type)
-                        self._validate_task_plan_binding(row.job_type, payload, row.cron_expr, row.agent_scenario_id)
-                elif requested_plan is not None:
-                    raise ValueError("A task without a saved plan cannot accept a per-run task_plan override")
-                payload.update(
-                    {key: value for key, value in extra_payload.items() if value is not None and key in override_keys}
-                )
-            if isinstance(payload.get("task_plan"), dict):
-                from app.models.tenancy.tenant import Tenant
-                from app.services.task_plans import materialize_task_plan_window, task_plan_timezone
-
-                workspace_timezone = (
-                    timezone_name
-                    or (
-                        await session.execute(select(Tenant.timezone).where(Tenant.id == tenant_id))
-                    ).scalar_one_or_none()
-                )
-                effective_timezone = task_plan_timezone(
-                    payload["task_plan"], workspace_timezone or settings.SCHEDULER_TIMEZONE
-                )
-                payload = materialize_task_plan_window(payload, now, timezone=effective_timezone)
+            payload = await self._occurrence_payload(session, row, now, timezone_name)
             if row.job_type == "social.brief":
                 from app.services.social import brief_writer
                 from app.services.social.brief_schedule import occurrence_token, schedule_for_task

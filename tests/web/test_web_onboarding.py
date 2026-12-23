@@ -357,6 +357,9 @@ async def test_read_only_member_gets_no_wizard_form_and_cannot_create() -> None:
                 },
             )
             assert resp.status_code == 200
+            assert resp.history[0].status_code == 302
+            assert resp.history[0].headers["location"] == "/onboarding"
+            assert resp.url.path == "/onboarding"
             assert DENIED in resp.text
             with tenant_scope(bypass=True):
                 assert await Source.objects.filter(external_id=external_id).first() is None

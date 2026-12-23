@@ -129,12 +129,13 @@ async def test_current_tasks_and_historical_links_use_distinct_tools(monkeypatch
     if base:
         assert prompt.startswith(base)
     assert "AgentTask" not in prompt and "task_* tools" not in prompt
-    assert "work_task_list" in prompt
+    assert 'work_task_list(view="mine")' in prompt
     assert 'work_task_resolve_legacy(namespace="agent", legacy_id=...)' in prompt
     assert "Если связи нет, остановись" in prompt
     assert not RETIRED.intersection(re.findall(r"\btask_\w+", prompt))
 
     tools = {spec["function"]["name"]: spec["function"] for spec in runtime.tool_specs_for(None)}
+    assert "mine" in tools["work_task_list"]["parameters"]["properties"]["view"]["enum"]
     for name, current in (
         ("task_list", "work_task_list"),
         ("task_get", "work_task_get"),

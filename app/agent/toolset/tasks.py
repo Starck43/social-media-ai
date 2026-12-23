@@ -39,7 +39,7 @@ def _json_preview(preview: Any) -> Any:
 
 @tool(
     name="task_list",
-    description="Показать все задачи (cron): имя, выражение, тип задачи, активность, время следующего запуска.",
+    description="Показать старые расписания. Для списка задач пространства используй work_task_list.",
     parameters={"type": "object", "properties": {}, "required": []},
     required_permission="scheduling.task.view",
 )
@@ -82,8 +82,8 @@ def _schedule_rows(rows):
 @tool(
     name="task_result",
     description=(
-        "Показать состояние запуска и доступные результаты задачи. "
-        "Для старых запусков используй сохранённый task_id. Статус queued означает ожидание."
+        "Получить результаты запуска по ID старого расписания. Статус queued означает ожидание. "
+        "Для результатов карточки используй work_task_read_results с ID карточки."
     ),
     required_permission="scheduling.task.view",
     parameters={
@@ -113,8 +113,8 @@ async def task_result(task_id: int, job_id: int | None = None, limit: int = 5) -
 @tool(
     name="task_get",
     description=(
-        "Открыть сохранённое определение и состояние задачи этого workspace. Возвращает только проверенный план; "
-        "используй перед разъяснением или изменением, а полный task_plan передай на preview и новой проверке прав."
+        "Прочитать состояние и проверенный план старого расписания по его ID. "
+        "Для чтения карточки используй work_task_get с ID карточки."
     ),
     required_permission="scheduling.task.view",
     parameters={

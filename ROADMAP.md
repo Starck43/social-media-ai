@@ -72,6 +72,10 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
+* [P22-T101 DA](docs/audit/p22/p22-t101.md#da-verification) — Investigate three existing `done` results where `tests/jobs/test_returned_job_failures_db.py` expects `failed`. Verify payer eligibility and whether the handler ran before checking cost, error privacy and the inline result.
+
+* [P22-T101 CR0a and CZ](docs/audit/p22/p22-t101.md#cz-verification) — Compare the Home owner and workspace isolation checks with the personal feed contract. Investigate the missing source names while preserving isolation assertions.
+
 * [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — Owner and task-coauthor digest delivery needs a separate recipient/source authorization design and verification. Existing delivery and activation are unchanged.
 
 * [P22-T120](docs/audit/p22/p22-t120.md) — Investigate worker failures #33 (`unexpected_error`) and #34 (`value_error`). The authorized retry #35 finished with partial coverage and a truncated analysis. Check output completeness and missing job attribution in the web analysis attempt journal. No automatic replay.

@@ -38,6 +38,7 @@ from app.services.social.morning_brief import SocialBriefRepository, preview
 from app.types import PeriodType, PlatformType, SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_brief import historical_brief_notifications
 from tests.shared.legacy_delivery import configure_schedule
 from tests.support.schema_guard import require_isolated_schema
 
@@ -348,9 +349,7 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
         )
 
     with owner_scope(world):
-        schedule = __import__("app.services.social.brief_schedule", fromlist=["schedule_for_task"]).schedule_for_task(
-            task
-        )
+        schedule = schedule_for_task(task)
         token = task.payload["signed_config"]
         first_id = await publish_dispatch(
             schedule,
@@ -396,7 +395,7 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
         )
         membership.is_active = False
     with tenant_scope(tenant_id):
-        result = await reminder_notifications.dispatch_pending(now=datetime.now(UTC) + timedelta(minutes=1))
+        result = await historical_brief_notifications.dispatch_pending(now=datetime.now(UTC) + timedelta(minutes=1))
     assert result["blocked"] == 1
     transport.assert_not_awaited()
     async with async_session_maker() as session:
@@ -427,11 +426,11 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
             scheduled_for=next_occurrence,
         )
     assert second_id != first_id
-    monkeypatch.setattr(reminder_notifications, "_telegram_recipient", AsyncMock(return_value="verified-chat"))
+    monkeypatch.setattr(historical_brief_notifications, "_telegram_recipient", AsyncMock(return_value="verified-chat"))
     dispatch_now = datetime.now(UTC) + timedelta(minutes=1)
     with tenant_scope(tenant_id):
-        sent = await reminder_notifications.dispatch_pending(now=dispatch_now)
-        repeated = await reminder_notifications.dispatch_pending(now=dispatch_now + timedelta(minutes=1))
+        sent = await historical_brief_notifications.dispatch_pending(now=dispatch_now)
+        repeated = await historical_brief_notifications.dispatch_pending(now=dispatch_now + timedelta(minutes=1))
     assert sent["sent"] == 1
     assert repeated["sent"] == 0
     transport.assert_awaited_once()
@@ -572,13 +571,13 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
     from app.jobs.dispatcher import _execute_claimed
     from app.models.managers.job_manager import JobManager
     from app.services.notifications.inbox import PersonalInbox
-    from app.services.social.brief_schedule import next_occurrence, schedule_for_task
+    from app.services.social.brief_schedule import next_occurrence
     from tests.shared.legacy_enqueue import tick_tenant
 
     world = brief_world
     tenant, recipient = world.tenants[0].id, world.users[0].id
     send = AsyncMock(return_value={"telegram": {"success": ack}})
-    monkeypatch.setattr(reminder_notifications, "_telegram_recipient", AsyncMock(return_value="verified-chat"))
+    monkeypatch.setattr(historical_brief_notifications, "_telegram_recipient", AsyncMock(return_value="verified-chat"))
     monkeypatch.setattr(messenger_service, "send_notification", send)
     with owner_scope(world):
         task = await configure_schedule(
@@ -644,7 +643,7 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
             with pytest.raises(RuntimeError, match="delivery_unconfirmed"):
                 await brief_cursor.transfer(task.id, reverse=True)
             now = datetime.now(UTC) + timedelta(minutes=1)
-            dispatched = await reminder_notifications.dispatch_pending(now=now)
+            dispatched = await historical_brief_notifications.dispatch_pending(now=now)
             assert dispatched["sent" if ack else "unknown"] == 1
             if not ack:
                 with pytest.raises(RuntimeError, match="delivery_unconfirmed"):
@@ -654,7 +653,7 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
             assert await PersonalInbox(world.users[0]).destination(event) == destination
             assert (await tick_tenant(tenant, now=job.run_at))["enqueued"] == 0
         if channel == "telegram":
-            later = await reminder_notifications.dispatch_pending(now=now + timedelta(minutes=5))
+            later = await historical_brief_notifications.dispatch_pending(now=now + timedelta(minutes=5))
             assert later["sent"] == 0
             send.assert_awaited_once()
         else:

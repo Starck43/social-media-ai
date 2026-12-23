@@ -431,7 +431,10 @@ class Fixture:
             }
         )
         self.imports["app.tasks.schedule_storage"] = load_isolated_source(
-            "app.tasks.isolated_source_storage", ROOT / "app/tasks/schedule_storage.py", {"app.core.config": config}
+            "app.tasks.isolated_source_storage",
+            ROOT / "app/tasks/schedule_storage.py",
+            # This in-memory transaction models an intact pre-switch store.
+            {"app.tasks.maintenance": NS(check_guards=AsyncMock(return_value=True))},
         )
         self.task_module = load_isolated_source(
             "app.models.managers.isolated_source_tasks",

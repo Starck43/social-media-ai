@@ -44,7 +44,9 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`
 - [P22-T142](docs/tasks/p22-t142.md) Task list run state: upward action menu, failure reason, restart, status borders — **READY** · Perch · `cli-cwd-85a8a9acad367c1c` · `P2` · `C3`
-- [P22-T94-F7](docs/tasks/p22-t94-f7.md) Cases comparison workspace and version-bound approvals — **TODO** · unassigned · `Sentinel_6999dc58f5848191b0f31a4577335ad5` · `P2` · `C4`
+- [P22-T94-F7](docs/tasks/p22-t94-f7.md) Cases comparison workspace and version-bound approvals — **IN_PROGRESS** · Astra · `Sentinel_c3f6b25c7fb88191beb2cf8eee804730` · `P2` · `C4`
+- [P11-T10-F1](docs/tasks/p11-t10-f1.md) Exercise operator CLI boundaries through public commands — **IN_PROGRESS** · Sol · `Sentinel_c3f6b25c7fb88191beb2cf8eee804730` · `P2` · `C3`
+- [P16-T07-F1](docs/tasks/p16-t07-f1.md) Verify real source coverage reaches the run projection — **IN_PROGRESS** · Sol · `Sentinel_c3f6b25c7fb88191beb2cf8eee804730` · `P2` · `C3`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
@@ -94,9 +96,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 * [P22-T94](docs/archive/tasks/p22-t94.md#registered-follow-ups) — [F2 foundation accepted](docs/audit/p22/p22-t94-f2.md); F7 comparison UI and approvals; F5 digest chat context coordinated with T98.
 * [P22-T15](docs/audit/p22/p22-t15.md#non-blocking-follow-ups) — revisit tenant guard, same-window reminder re-arm and inbox timing on commitment changes.
 * [P16-T06](docs/audit/p16/p16-t06.md#limitations-and-follow-ups) — verify active owner selection, PostgreSQL schedule and live learn/reflect fallback before rollout.
-* [P16-T07](docs/audit/p16/p16-t07.md#limitations-and-follow-ups) — cover source reads through projection on next coverage change.
 * [P11-T07](docs/audit/p11/p11-t07.md#residual-debt) — migrate re-export callers together and isolate task preparation from config.
-* [P11-T10](docs/audit/p11/p11-t10.md#retained-follow-up) — replace CLI source checks with operator behaviour tests.
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — add bootstrap DB tests and prove clean first install on authorized staging.
 
 ### Owner or provider gates

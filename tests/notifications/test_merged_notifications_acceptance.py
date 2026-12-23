@@ -137,15 +137,15 @@ async def _receipt_state(user, event_ids):
     return {row.notification_id: row.read_at is not None for row in rows if row.notification_id in set(event_ids)}
 
 
-async def _member(home, role):
-    """Create a sign-in capable invitee and register it for the existing home teardown.
+async def _member(home_data, role):
+    """Register an invitee who can log in and whose account the home fixture will remove.
 
     `actor()` mints a member without a usable credential, and the fixture's
     registered owners keep their signup workspace; both facts make them wrong here.
     `tenant_users` holds one active web row per person in this fixture, so this
     invitee's only workspace is the one the assertions name.
     """
-    users, workspaces, _ = home
+    users, workspaces, _ = home_data
     member = await _invitee("NotifyMember", role, workspaces[0])
     users.append(member)
     return member

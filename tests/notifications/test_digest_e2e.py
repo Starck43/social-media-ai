@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
 from app.jobs.handlers import handle_digest
 from app.jobs.recovery_policy import outcome_unconfirmed
@@ -19,68 +18,31 @@ from tests.shared.legacy_enqueue import tick_tenant
 
 SCHEDULE_NAME = "it-e2e-digest"
 ONCE_NAME = "it-e2e-once"
-OWNED_NAMES = (SCHEDULE_NAME, ONCE_NAME)
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
 @pytest.fixture(autouse=True)
-async def _bootstrap_workspace():
-    """Enter the bootstrap workspace for the runtime's inline actor resolution.
+async def _delivery_workspace(workspace, monkeypatch):
+    """Only this fixture's workspace may receive notifications and audit events."""
+    from types import SimpleNamespace
 
-    Its owner preset left no seeded web member, so the suite acts as its own
-    synthetic owner (created in `_billing_payer`) and only the ambient scope here
-    names the workspace the digest reads.
-    """
-    from app.core.config import settings
-    from app.models import Tenant
-
-    tenant = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
-    with tenant_scope(tenant.id):
-        yield tenant
-
-
-@pytest.fixture(autouse=True)
-async def _bound_digest_recipient(_bootstrap_workspace):
-    """Legacy env addresses alone are not authorization to deliver."""
     from app.models import TenantChannel
+    from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 
-    binding = await TenantChannel.objects.create(
-        tenant_id=_bootstrap_workspace.id,
-        channel="telegram",
-        chat_id="@chan",
-        is_active=True,
-        is_digest_target=True,
-    )
+    tenant = workspace.tenants[0]
+    account = SimpleNamespace(user_id=workspace.user.id, is_active=True, configured_at=None)
+    monkeypatch.setattr("app.services.billing.payer.resolve_scheduled_task_payer", AsyncMock(return_value=account))
+    monkeypatch.setattr("app.services.billing.payer.consent_current_user_as_task_payer", AsyncMock())
     try:
-        yield
+        with workspace.scope():
+            await TenantChannel.objects.create(
+                tenant_id=tenant.id, channel="telegram", chat_id="@chan", is_active=True, is_digest_target=True
+            )
+            yield
     finally:
-        await TenantChannel.objects.delete_by_id(binding.id)
-
-
-@pytest.fixture(autouse=True)
-async def _cleanup(_bootstrap_workspace):
-    """Own this suite's rows, workspace-scoped, before and after every test.
-
-    Task deletion goes through the real admission lock, which refuses to run in an
-    ambient context that does not match the row's workspace, so the scope is set
-    explicitly here instead of bypassed.
-    """
-    tenant = _bootstrap_workspace
-
-    with tenant_scope(tenant.id):
-        if await AgentTask.objects.filter(is_active=True):
-            pytest.fail("Digest rehearsal requires an idle disposable workspace")
-        for name in OWNED_NAMES:
-            if await AgentTask.objects.filter(name=name):
-                pytest.fail("Digest rehearsal cannot replace an existing schedule")
-    try:
-        yield
-    finally:
-        with tenant_scope(tenant.id):
-            for name in OWNED_NAMES:
-                for task in await AgentTask.objects.filter(name=name):
-                    await DigestRun.objects.delete(tenant_id=tenant.id, agent_task_id=task.id)
-                    await Job.objects.delete(job_type="digest", tenant_id=tenant.id, agent_task_id=task.id)
-                    await AgentTask.objects.delete_by_id(task.id)
+        await purge_tenant_audit_events(tenant.id)
 
 
 async def _dispatch(schedule):
@@ -95,76 +57,11 @@ async def _dispatch(schedule):
     return 1
 
 
-@pytest.fixture(autouse=True)
-async def _billing_payer(_bootstrap_workspace, monkeypatch):
-    """A dispatched digest resolves its stored payer before any model call.
-
-    `task_billing_payers` and `personal_billing_accounts` are append-only by DB
-    guard, so this fixture never writes either. It owns one synthetic owner (with
-    a workspace membership, so the doubled payer names a real member of the
-    workspace) and doubles the stored-payer resolution the worker consults; the
-    "no payer stored" failure path is covered by the billing suite, not here.
-    """
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-    from uuid import uuid4
-
-    from app.models import PlatformRole, TenantUser, User, WorkspaceRole
-
-    tenant = _bootstrap_workspace
-    tag = "it-digest-e2e-" + uuid4().hex[:12]
-    role = await WorkspaceRole.objects.get(codename="owner")
-    platform_role = await PlatformRole.objects.get(codename="user")
-    owner = await User.objects.create(
-        username=tag,
-        email=f"{tag}@example.invalid",
-        hashed_password="synthetic-not-a-password",
-        role_id=platform_role.id,
-        is_active=True,
-    )
-    membership = None
-    try:
-        with tenant_scope(tenant.id):
-            membership = await TenantUser.objects.create(
-                tenant_id=tenant.id,
-                user_id=owner.id,
-                channel="web",
-                external_user_id=str(owner.id),
-                role_id=role.id,
-                is_active=True,
-            )
-        with tenant_scope(tenant.id):
-            account = SimpleNamespace(user_id=owner.id, is_active=True, configured_at=None)
-        resolve = AsyncMock(return_value=account)
-        monkeypatch.setattr("app.services.billing.payer.resolve_scheduled_task_payer", resolve)
-        # A legacy consent write during a run would break the append-only guard.
-        monkeypatch.setattr("app.services.billing.payer.consent_current_user_as_task_payer", AsyncMock())
-        yield owner
-    finally:
-        if membership is not None:
-            with tenant_scope(tenant.id):
-                await TenantUser.objects.delete_by_id(membership.id)
-        await User.objects.delete_by_id(owner.id)
+async def make_schedule(name=SCHEDULE_NAME, **fields):
+    return await AgentTask.objects.create(name=name, **fields)
 
 
-@pytest.fixture
-async def make_schedule(_billing_payer):
-    """Create an owned task whose stored payer the worker path resolves.
-
-    A real consent cannot be recorded here: `task_billing_payers` and
-    `personal_billing_accounts` are append-only by DB guard, and the consent service
-    refuses a caller without a configured daily limit before it reaches that write.
-    `_billing_payer` therefore doubles the two worker-side reads (stored payer
-    resolution and the legacy consent wrapper) instead of inserting either row.
-    """
-
-    async def create(name=SCHEDULE_NAME, **fields):
-        return await AgentTask.objects.create(name=name, **fields)
-
-    return create
-
-
-async def test_dispatcher_passes_agent_task_id_to_handler(monkeypatch, make_schedule):
+async def test_dispatcher_passes_agent_task_id_to_handler(monkeypatch):
     """Job context in columns (agent_task_id) must reach the handler payload."""
     seen = {}
 
@@ -188,7 +85,7 @@ async def test_dispatcher_passes_agent_task_id_to_handler(monkeypatch, make_sche
     assert isinstance(seen["job_id"], int)
 
 
-async def test_schedule_to_channel_end_to_end(monkeypatch, make_schedule):
+async def test_schedule_to_channel_end_to_end(monkeypatch):
     """A due schedule produces exactly one digest delivery in its channel."""
     from app.channels import registry as registry_module
 
@@ -254,7 +151,7 @@ async def test_handler_rejects_unknown_period(monkeypatch):
     assert result["status"] == "failed" and "hour" in result["error"]
 
 
-async def test_failed_delivery_stops_for_review_and_reattempt_reuses_run_row(monkeypatch, make_schedule):
+async def test_failed_delivery_stops_for_review_and_reattempt_reuses_run_row(monkeypatch):
     """A delivery nobody received is not retried blindly; a new attempt reuses the run row.
 
     The legacy path cannot tell a rejection from a lost acknowledgement, so the
@@ -319,7 +216,7 @@ async def test_failed_delivery_stops_for_review_and_reattempt_reuses_run_row(mon
     assert len(runs) == 1 and runs[0].status == "sent"
 
 
-async def test_once_task_is_deactivated_after_trigger(make_schedule):
+async def test_once_task_is_deactivated_after_trigger():
     """A @once schedule enqueues once and is deactivated, not rescheduled."""
     due = datetime.now(timezone.utc) - timedelta(minutes=1)
     schedule = await make_schedule(

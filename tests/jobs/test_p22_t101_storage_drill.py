@@ -66,6 +66,7 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
 
         with workspace.scope():
             original = await attribution()
+            results = await task_run_service.results(first.run_id)
             assert original.principal_id == original.initiated_by_user_id == workspace.user.id
             assert original.agent_task_id is None
 
@@ -77,6 +78,9 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
                 assert replay.replayed and (replay.run_id, replay.job_id) == (first.run_id, first.job_id)
                 assert await task_run_service.get_receipt(first.run_id) == before
                 assert await attribution() == original
+                assert await task_run_service.results(first.run_id) == results
+            with workspace.scope(1), pytest.raises(TaskRunAdmissionError, match="run_unavailable"):
+                await task_run_service.get_receipt(first.run_id)
             assert await JobManager.claim_job(first.job_id) is None
 
         await verify_replay()
@@ -115,6 +119,16 @@ async def test_committed_contraction_requires_named_clone_and_empty_store(worksp
             stored = await db.get(AgentTask, retained_id)
             assert stored.name == "Retained"
             await db.delete(stored)
+
+    # Even an interrupted operation must restore the pre-existing ID sequence.
+    with pytest.raises(RuntimeError, match="simulated operation failure"):
+        async with committed_contraction():
+            raise RuntimeError("simulated operation failure")
+    async with async_session_maker() as db:
+        assert await check_guards(db) is True
+        assert (
+            await db.scalar(text("SELECT nextval(pg_get_serial_sequence('t12_drill.agent_tasks', 'id'))")) > retained_id
+        )
 
 
 async def _probe_physical_reversal(workspace, settled):

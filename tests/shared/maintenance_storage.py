@@ -231,6 +231,48 @@ async def _contract(db, *, reviewed=None):
     return cursor_id
 
 
+async def observe_private_restart():
+    """Optionally wait for the disposable cluster owner, never restart a server here.
+
+    With pytest -s, the owner waits for the ready line, restarts its private
+    cluster and writes one R byte to stdin. Always verify the database itself.
+    """
+    import asyncio
+    import os
+    import select
+    import sys
+
+    from app.core.database import async_engine
+
+    expected = os.environ.get("T101_RESTART_REHEARSAL")
+    if not expected:
+        return
+
+    async def identity():
+        async with async_session_maker() as db:
+            await _check_target(db)
+            assert await check_guards(db) is False
+            assert (await storage_dependencies(db))["stores"] == 0
+            return (await db.execute(text("""
+                SELECT current_database(), oid, (pg_control_system()).system_identifier,
+                       current_setting('unix_socket_directories'), current_setting('port'),
+                       pg_postmaster_start_time()
+                FROM pg_database WHERE datname = current_database()
+            """))).one()
+
+    before = await identity()
+    if expected != before[0] or expected != os.environ.get("T101_COMMIT_REHEARSAL"):
+        raise RuntimeError("restart requires the named contraction clone")
+    await async_engine.dispose()
+    print("\nT101 ready for private restart", flush=True)
+    ready, _, _ = await asyncio.to_thread(select.select, [sys.stdin], [], [], 60)
+    if not ready or os.read(sys.stdin.fileno(), 1) != b"R":
+        raise RuntimeError("private restart acknowledgment missing")
+    after = await identity()
+    assert after[:-1] == before[:-1], "different cluster or database after restart"
+    assert after[-1] > before[-1], "postgresql did not restart"
+
+
 @asynccontextmanager
 async def committed_contraction(*, reviewed=None):
     """Restore only empty stores or a separately authorized synthetic planner alias."""

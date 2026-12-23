@@ -17,7 +17,12 @@ from app.services import task_run_operations
 from app.services.task_launch import launch_published_task
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from tests.jobs.test_p22_t04_run_admission_db import _publish
-from tests.shared.maintenance_storage import committed_contraction, contract_schedules, without_schedules
+from tests.shared.maintenance_storage import (
+    committed_contraction,
+    contract_schedules,
+    observe_private_restart,
+    without_schedules,
+)
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -83,6 +88,8 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
                 await task_run_service.get_receipt(first.run_id)
             assert await JobManager.claim_job(first.job_id) is None
 
+        if storage == "committed":
+            await observe_private_restart()
         await verify_replay()
     await verify_replay()
     if sealed:

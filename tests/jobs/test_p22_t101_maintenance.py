@@ -20,7 +20,7 @@ from app.tasks.maintenance import check_guards, previous_job, tick_maintenance
 from app.tasks.runner import tick_tenant
 from scripts.inspect_legacy_tasks import admission_audit
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
-from tests.shared.maintenance_storage import committed_contraction, without_schedules
+from tests.shared.maintenance_storage import committed_contraction, observe_private_restart, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -389,6 +389,13 @@ async def _recover_committed_alias(workspace, monkeypatch, reviewed, cursor, job
     async with committed_contraction(reviewed=reviewed):
         assert await admission_audit(tenant) == {**before, "unresolved_schedule": 1}
         new_id, following = await _advance_without_alias(tenant, task, cursor, job, due, zone)
+        await observe_private_restart()
+        async with async_session_maker() as db:
+            current = await _transferred(db, task)
+            assert current.id == cursor.id and current.next_run_at == following
+            assert (await previous_job(db, current, full_history=True)).id == new_id
+            assert (await db.get(Job, new_id)).result == {"synthetic": True}
+        assert await tick_maintenance(tenant, due, zone) == {"due": 0, "enqueued": 0, "failed": 0}
     assert await admission_audit(tenant) == {**before, "legacy_cursor_reference": 0}
     async with async_session_maker() as db:
         restored = await db.get(AgentTask, task)

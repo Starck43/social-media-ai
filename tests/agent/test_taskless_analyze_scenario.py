@@ -16,6 +16,7 @@ from app.models.scheduling.agent_task import agent_task_sources
 from app.services.ai.scenario import linked_source_scenario
 from tests.shared.maintenance_storage import without_schedules
 
+pytestmark = pytest.mark.tenancy
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 
 
@@ -88,6 +89,8 @@ async def test_only_one_distinct_active_pin_in_this_workspace(workspace, vk_sour
         assert await linked_source_scenario(source, tenant) is None
         pinned = await _scenario(tenant, model_ids[0])
         await _link(tenant, source, pinned, paused=True)
+        assert await linked_source_scenario(True, tenant) is None
+        assert await linked_source_scenario(source, 0) is None
         assert (await linked_source_scenario(source, tenant)).text_llm_model_id == model_ids[0]
         await _link(tenant, source, pinned)
         await _link(tenant, source, await _scenario(tenant, active=False))

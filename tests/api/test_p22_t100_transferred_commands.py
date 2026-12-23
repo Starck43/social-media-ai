@@ -438,3 +438,79 @@ async def test_retired_v1_never_creates_or_launches_and_preserves_reads(client, 
     async with async_session_maker() as db:
         assert not await db.scalar(select(AgentTask.id).filter_by(tenant_id=tenant, name="No copy"))
         assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))
+
+
+@pytest.mark.parametrize("operation", ["list", "name", "report"])
+async def test_operator_schedule_reads_across_retirement(drill, workspace, operator, operation):
+    from app.services.task_digest_delivery import _bind_report
+    from cli.main import app
+    from tests.shared.maintenance_storage import without_schedules
+
+    own, other = workspace.tenants
+
+    async def invoke(*args, user=operator.id):
+        return await asyncio.to_thread(CliRunner().invoke, app, ["task", "--operator-user", str(user), *args])
+
+    async def check(expected):
+        if operation == "list":
+            result = await invoke("--output", "json", "list")
+            assert result.exit_code == 0, (result.output, result.exception)
+            assert "hidden-payload" not in result.output
+            assert json.loads(result.stdout)["data"] == expected
+        elif operation == "name":
+            result = await invoke("pause", "Same name", "--tenant", str(own.id))
+            assert result.exit_code == EXIT_TARGET_UNRESOLVED and "worktasks" in result.output
+            if expected:
+                assert f"resolve agent {expected[0]['id']}" in result.output
+                assert f"resolve agent {expected[1]['id']}" not in result.output
+            else:
+                assert "resolve agent" not in result.output
+        else:
+            with pytest.raises(ValueError, match="Retained task run unavailable"):
+                await _bind_report(71, 79)
+
+    with workspace.scope():
+        await check([])
+        async with without_schedules(seal=True):
+            await check([])
+        async with async_session_maker() as db, db.begin():
+            schedules = [
+                AgentTask(
+                    tenant_id=t.id,
+                    name="Same name",
+                    is_active=False,
+                    cron_expr="0 7 * * *",
+                    job_type="collect",
+                    payload={"key": "hidden-payload"},
+                    last_status="failed",
+                )
+                for t in (own, other)
+            ]
+            db.add_all(schedules)
+            await db.flush()
+            expected = [
+                dict(
+                    id=row.id,
+                    workspace=t.slug,
+                    name=row.name,
+                    cron=row.cron_expr,
+                    job=row.job_type,
+                    active=False,
+                    next_run_at=None,
+                    last_status="failed",
+                )
+                for row, t in zip(schedules, (own, other))
+            ]
+        await check(expected)
+        denied = await invoke("--output", "json", "list", user=workspace.user.id)
+        assert denied.exit_code == 4 and "Same name" not in denied.output
+        if operation == "report":
+            from app.models.managers.job_manager import JobManager
+
+            job = await JobManager().enqueue("analyze", {}, agent_task_id=schedules[0].id)
+            async with async_session_maker() as db, db.begin():
+                await db.execute(update(Job).where(Job.id == job.id).values(status="done"))
+            with pytest.raises(ValueError, match="Generated task digest unavailable"):
+                await _bind_report(schedules[0].id, job.id)
+            with pytest.raises(ValueError, match="Retained task run unavailable"):
+                await _bind_report(schedules[1].id, job.id)

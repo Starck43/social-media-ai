@@ -695,11 +695,11 @@ async def _run_task(
     """
     from app.core.tenant_context import tenant_scope
     from app.jobs.dispatcher import run_job_now
-    from app.jobs.enqueue import enqueue_task_run
     from app.models import AgentTask
     from app.models.managers.agent_task_manager import AgentTaskManager
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_enqueue import enqueue_task_run
 
     tenant_id = await _require_explicit_tenant(tenant)
     if task:

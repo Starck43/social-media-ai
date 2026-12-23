@@ -449,7 +449,7 @@ async def run_task(
 ):
     """Run a task immediately (one-off execution)."""
     from app.jobs.dispatcher import run_job_now
-    from app.jobs.enqueue import enqueue_task_run
+    from tests.shared.legacy_enqueue import enqueue_task_run
 
     task = await AgentTask.objects.get(id=task_id)
     if not task:
@@ -499,7 +499,7 @@ async def run_task_oneoff(
     from app.core.permissions import has_permission
     from app.core.tenant_context import current_tenant_id
     from app.jobs.dispatcher import run_job_now
-    from app.jobs.enqueue import enqueue_task_run
+    from tests.shared.legacy_enqueue import enqueue_task_run
 
     if not has_permission(_user, "agenttask", ActionType.CREATE):
         raise HTTPException(status_code=403, detail="Missing permission: agenttask.create")

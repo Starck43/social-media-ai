@@ -290,7 +290,7 @@ async def test_launch_receipt_survives_job_pruning(workspace):
 
 
 async def test_manual_rerun_does_not_replace_automatic_request_receipt(workspace):
-    from app.jobs.enqueue import enqueue_task_run
+    from tests.shared.legacy_enqueue import enqueue_task_run
 
     scenario = await workspace.scenario()
     source = await workspace.source()

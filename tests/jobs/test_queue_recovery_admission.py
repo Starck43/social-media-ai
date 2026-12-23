@@ -651,7 +651,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
         module = load(
             "_closure_enqueue",
-            "app/jobs/enqueue.py",
+            "tests/shared/legacy_enqueue.py",
             {
                 "app.core.tenant_context": SimpleNamespace(tenant_scope=scope),
                 "app.models.managers.agent_task_manager": SimpleNamespace(AgentTaskManager=lambda: f.manager),

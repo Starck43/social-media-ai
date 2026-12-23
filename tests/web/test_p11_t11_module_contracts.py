@@ -64,6 +64,10 @@ def test_route_modules_register_into_the_facade_router_once():
 
 def test_retired_writers_are_absent_from_production_imports():
     from app.api.v1.endpoints import tasks as v1
+    from app.jobs import dispatcher
+
+    assert find_spec("app.jobs.enqueue") is None
+    assert not hasattr(dispatcher, "run_task_directly")
 
     assert not hasattr(tasks, "task_create")
     assert not hasattr(task_create_routes, "task_create")

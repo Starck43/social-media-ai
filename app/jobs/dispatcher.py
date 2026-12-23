@@ -720,7 +720,7 @@ async def _run_job_background(job_id: int, *, allow_retry: bool) -> Optional[dic
 async def run_job_now(job_id: int, *, allow_retry: bool = True) -> Optional[dict]:
     """Execute one specific job now and return its outcome (operator path).
 
-    Used by `cli.main task run` and any "run this exact thing" surface. The
+    Used by callers with a specific job ID. The
     difference from `run_pending_once` is the claim: it takes *this* job rather
     than the globally oldest pending one, so running a task of one workspace can
     never execute somebody else's queued work by accident.
@@ -738,23 +738,6 @@ async def _run_claimed_inline(job: Any) -> dict[str, Any]:
     """Execute a committed acquisition; ordinary receipt keeps its own generation."""
     outcome = await _execute_claimed(job, allow_retry=False)
     return {**outcome, "job_id": job.id}
-
-
-async def run_task_directly(task: Any) -> Optional[dict]:
-    """Run a task's job immediately in the caller's process — no queue hop.
-
-    Enqueue then acquire the exact due row; a competing claim runs no handler here.
-    The authoritative Job row remains the audit trail for inline execution.
-    """
-    from app.jobs.enqueue import enqueue_task_run
-    from app.models.managers.job_manager import JobManager
-
-    with tenant_scope(task.tenant_id):
-        job = await enqueue_task_run(task, supersede_unfinished=True)
-        claimed = await JobManager.claim_job(job.id)
-    if claimed is None:
-        raise JobNotAcquiredError(job.id, job.tenant_id) from None
-    return await _run_claimed_inline(claimed)
 
 
 async def run_job_inline(job_type: str, payload: dict | None = None, **enqueue_kwargs: Any) -> Optional[dict]:

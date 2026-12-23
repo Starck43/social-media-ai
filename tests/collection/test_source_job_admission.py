@@ -650,7 +650,7 @@ async def test_manual_wrapper_does_not_return_or_execute_conflicting_task_job():
     f.old_job(payload={"source_ids": [1]})
     wrapper = load_isolated_source(
         "isolated_busy_wrapper",
-        ROOT / "app/jobs/enqueue.py",
+        ROOT / "tests/shared/legacy_enqueue.py",
         f.imports | {"app.models.managers.agent_task_manager": f.task_module},
     )
     with pytest.raises(activity.SourceJobBusy):

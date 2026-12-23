@@ -53,7 +53,7 @@ async def test_retry_busy_rolls_back_before_returning_the_legacy_receipt():
 
 @pytest.mark.asyncio
 async def test_enqueue_task_run_forwards_retry_and_returns_no_staged_content(monkeypatch):
-    from app.jobs.enqueue import enqueue_task_run
+    from tests.shared.legacy_enqueue import enqueue_task_run
 
     captured = {}
 
@@ -73,8 +73,8 @@ async def test_enqueue_task_run_forwards_retry_and_returns_no_staged_content(mon
 
 @pytest.mark.asyncio
 async def test_enqueue_task_run_busy_retry_remains_a_conflict(monkeypatch):
-    from app.jobs.enqueue import enqueue_task_run
     from app.jobs.source_activity import SourceJobBusy
+    from tests.shared.legacy_enqueue import enqueue_task_run
 
     existing = SimpleNamespace(id=81, status="running")
 

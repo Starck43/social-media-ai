@@ -3,12 +3,13 @@
 import secrets
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from app.admin.views import AgentTaskAdmin
-from app.core.permissions import get_current_user, operator_permission_scope, permission_scope
-from app.core.tenant_context import current_tenant_ids, is_bypass, tenant_scope
+from app.core.permissions import operator_permission_scope, permission_scope
+from app.core.tenant_context import tenant_scope
 from app.models import AgentTask
 from app.types import ActionType
 
@@ -74,20 +75,8 @@ async def test_staff_run_now_reads_only_active_workspace_task(workspace, monkeyp
     task_b = await _task(workspace_b, "foreign-task")
     actor = _Actor()
     member_grants = frozenset({("agenttask", ActionType.UPDATE)})
-    dispatched = []
-
-    async def fake_run_task_directly(task):
-        dispatched.append(
-            {
-                "task_id": task.id,
-                "actor_id": getattr(get_current_user(), "id", None),
-                "tenant_ids": current_tenant_ids(),
-                "bypass": is_bypass(),
-            }
-        )
-        return {"status": "done"}
-
-    monkeypatch.setattr("app.jobs.dispatcher.run_task_directly", fake_run_task_directly)
+    admission = AsyncMock()
+    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
     action = _unwrapped_action()
 
     with tenant_scope(workspace_a.id), permission_scope(actor, member_grants=member_grants):
@@ -95,10 +84,10 @@ async def test_staff_run_now_reads_only_active_workspace_task(workspace, monkeyp
         foreign = _Request(task_b.id, actor)
         await action(AgentTaskAdmin(), foreign, task_b.id)
         assert not foreign.session
-        assert dispatched == []
+        admission.assert_not_called()
 
         own = _Request(task_a.id, actor)
         await action(AgentTaskAdmin(), own, task_a.id)
         assert own.session["admin_message"]["type"] == "error"
 
-    assert dispatched == []
+    admission.assert_not_called()

@@ -9,20 +9,19 @@ from tests.shared.legacy_web_form import _can_activate
 
 
 async def run_task_now(task: "AgentTask") -> dict | None:
-    """Run the task's job right now, in this process — it never sits in the queue.
+    """Replay the retired inline launch with the original claim boundary."""
+    from app.core.tenant_context import tenant_scope
+    from app.jobs.claim_outcomes import JobNotAcquiredError
+    from app.jobs.dispatcher import _run_claimed_inline
+    from app.models.managers.job_manager import JobManager
+    from tests.shared.legacy_enqueue import enqueue_task_run
 
-    "Собрать сейчас" has to feel immediate, and a queued job is not: it waits for a
-    worker, and if the worker is down or busy the user just sees a spinner that
-    times out. So the job row is written and executed in the same call — the row
-    still exists (it is the audit trail the result modal and SQLAdmin read),
-    but it is stamped `running` immediately, so the worker never picks it up.
-
-    Returns the dispatcher's outcome dict plus `job_id` (the callers redirect to
-    `/tasks?job_id=…` so the modal can render it).
-    """
-    from app.jobs.dispatcher import run_task_directly
-
-    return await run_task_directly(task)
+    with tenant_scope(task.tenant_id):
+        job = await enqueue_task_run(task, supersede_unfinished=True)
+        claimed = await JobManager.claim_job(job.id)
+    if claimed is None:
+        raise JobNotAcquiredError(job.id, job.tenant_id) from None
+    return await _run_claimed_inline(claimed)
 
 
 async def queue_task_now(task: "AgentTask", initiated_by_user_id: int | None = None) -> dict[str, Any]:
@@ -45,9 +44,9 @@ async def queue_task_now(task: "AgentTask", initiated_by_user_id: int | None = N
     Returns the same `{job_id, status}` shape so both callers read alike.
     """
     from app.jobs.dispatcher import launch_job_background
-    from app.jobs.enqueue import enqueue_task_run
     from app.jobs.source_activity import SourceJobBusy
     from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_enqueue import enqueue_task_run
 
     linked_sources = await AgentTaskManager().get_sources(task.id)
     blocked = await _can_activate(

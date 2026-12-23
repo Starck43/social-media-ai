@@ -317,7 +317,7 @@ async def execute():
             await passed('actual driver failure rolls back Job insertion and schedule together; no receipt')
 
             # Manual caller uses an old snapshot; actual API reloads the locked row.
-            from app.jobs.enqueue import enqueue_task_run
+            from tests.shared.legacy_enqueue import enqueue_task_run
             # Select the recurring one explicitly; never depend on ID set iteration.
             recurring = [row for row in await rows(AgentTask, tenant_id=own) if row.cron_expr != '@once' and row.last_status == 'queued'][0]
             previous_next = recurring.next_run_at

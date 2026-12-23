@@ -1,16 +1,4 @@
-"""Run an agent task now: enqueue its job and record the trigger.
-
-Single entry point for every surface that can start a task by hand — the CLI
-(`task run`), the web UI ("Выполнить сейчас" / "Сохранить и выполнить") and the
-sqladmin action. It used to be reimplemented three times with three different
-behaviours (the CLI version did not record the trigger at all, so a `@once`
-task stayed armed and a recurring one never advanced `last_run_at`).
-
-Tenancy: the job and the bookkeeping writes must happen inside the *task's*
-workspace. Callers pass the task row; the scope is taken from `task.tenant_id`.
-The CLI resolves it the same way — the task row is the single source of truth
-for "whose workflow is this".
-"""
+"""Manual admission for pre-T100 comparisons and rollback tests only."""
 
 from __future__ import annotations
 

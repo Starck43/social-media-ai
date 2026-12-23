@@ -24,6 +24,7 @@ __source_only__ = True
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -110,7 +111,7 @@ def test_an_action_post_with_a_session_bound_token_passes():
 
 def test_retired_run_now_get_never_offers_or_dispatches_the_old_action(monkeypatch):
     rendered: dict = {}
-    dispatched: list = []
+    admission = AsyncMock()
 
     async def fake_get(**kwargs):
         return SimpleNamespace(id=kwargs["id"], name="demo-task", tenant_id=3)
@@ -119,18 +120,15 @@ def test_retired_run_now_get_never_offers_or_dispatches_the_old_action(monkeypat
         rendered.update(kwargs)
         return SENTINEL
 
-    async def fake_dispatch(task):
-        dispatched.append(task)
-
     monkeypatch.setattr("app.models.AgentTask.objects.get", fake_get)
     monkeypatch.setattr("app.admin.actions.render_action_confirmation", fake_render)
-    monkeypatch.setattr("app.jobs.dispatcher.run_task_directly", fake_dispatch)
+    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
 
     result = _run(_unwrap(AgentTaskAdmin.run_now_action)(AgentTaskAdmin(), _Request(pks="7", admin_user=_actor())))
 
     assert result.status_code == 303
     assert not rendered
-    assert dispatched == []
+    admission.assert_not_called()
 
 
 def test_toggle_active_get_never_writes(monkeypatch):

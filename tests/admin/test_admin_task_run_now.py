@@ -1,6 +1,7 @@
 """Retired operator links require authentication but can never admit a job."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -44,28 +45,17 @@ def _patch_task_get(monkeypatch, seen):
     monkeypatch.setattr(AgentTask.objects, "get", scoped_get)
 
 
-def _patch_dispatch(monkeypatch, captured):
-    async def fake_run_directly(task):
-        from app.core.permissions import get_current_user
-
-        captured["task_id"] = task.id
-        captured["actor_id"] = getattr(get_current_user(), "id", None)
-        return {"status": "done"}
-
-    monkeypatch.setattr("app.jobs.dispatcher.run_task_directly", fake_run_directly)
-
-
 @pytest.mark.asyncio
 async def test_a_trusted_active_operator_cannot_replay_an_old_action(monkeypatch):
-    captured: dict = {}
+    admission = AsyncMock()
     seen: dict = {}
     request = _StubRequest(admin_user=_admin_user())
     _patch_task_get(monkeypatch, seen)
-    _patch_dispatch(monkeypatch, captured)
+    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
 
     await _run_now_action()(AgentTaskAdmin(), request, 7)
 
-    assert not captured
+    admission.assert_not_called()
     assert request.session["admin_message"]["type"] == "error"
     # A staff operator reads the task inside their own scope, never by bypass:
     # a guessed id from a foreign workspace would resolve to nothing.
@@ -74,31 +64,31 @@ async def test_a_trusted_active_operator_cannot_replay_an_old_action(monkeypatch
 
 @pytest.mark.asyncio
 async def test_the_owner_reads_the_task_across_workspaces(monkeypatch):
-    captured: dict = {}
+    admission = AsyncMock()
     seen: dict = {}
     _patch_task_get(monkeypatch, seen)
-    _patch_dispatch(monkeypatch, captured)
+    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
 
     await _run_now_action()(AgentTaskAdmin(), _StubRequest(admin_user=_admin_user(superuser=True)), 7)
 
-    assert not captured
+    admission.assert_not_called()
     assert seen["bypass"] is True
 
 
 @pytest.mark.asyncio
 async def test_an_absent_or_inactive_operator_is_denied(monkeypatch):
     """Fail closed: no session identity means no dispatch, whatever pks says."""
-    captured: dict = {}
+    admission = AsyncMock()
     seen: dict = {}
     _patch_task_get(monkeypatch, seen)
-    _patch_dispatch(monkeypatch, captured)
+    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
 
     with pytest.raises(HTTPException) as exc:
         await _run_now_action()(AgentTaskAdmin(), _StubRequest(admin_user=None), 7)
     assert exc.value.status_code == 403
-    assert not captured
+    admission.assert_not_called()
 
     with pytest.raises(HTTPException) as exc:
         await _run_now_action()(AgentTaskAdmin(), _StubRequest(admin_user=_admin_user(active=False)), 7)
     assert exc.value.status_code == 403
-    assert not captured
+    admission.assert_not_called()

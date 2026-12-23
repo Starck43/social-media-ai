@@ -386,7 +386,7 @@ async def test_legacy_oneoff_rolls_back_source_failure_and_keeps_inactive_task_o
             original_set_sources = AgentTaskManager.set_sources
             enqueue = AsyncMock()
             dispatch = AsyncMock()
-            monkeypatch.setattr("app.jobs.enqueue.enqueue_task_run", enqueue)
+            monkeypatch.setattr("tests.shared.legacy_enqueue.enqueue_task_run", enqueue)
             monkeypatch.setattr("app.jobs.dispatcher.run_job_now", dispatch)
 
             async def tenant_tasks() -> dict[int, AgentTask]:

@@ -131,7 +131,6 @@ class DispatcherTests(unittest.IsolatedAsyncioTestCase):
         self.DeliveryFailure = DeliveryFailure
         modules = {
             "app.core.tenant_context": module_with(tenant_scope=scope),
-            "app.jobs.enqueue": module_with(enqueue_task_run=AsyncMock(return_value=self.job)),
             "app.jobs.handlers": module_with(HANDLERS={}),
             "app.jobs.result_outcomes": OUTCOMES,
             "app.services.ai.catalog_execution": module_with(run_with_job_catalog=run_with_job_catalog),

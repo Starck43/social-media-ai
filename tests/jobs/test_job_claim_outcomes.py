@@ -413,16 +413,12 @@ class DispatcherClaimTests(unittest.IsolatedAsyncioTestCase):
         self.handler.assert_not_awaited()
         self.jobs.get.assert_not_awaited()
 
-    async def test_direct_paths_use_acquisition_return_not_bool_then_reload(self):
+    async def test_inline_claim_loss_runs_no_handler_or_reload(self):
         self.jobs.enqueue = AsyncMock(return_value=self.job)
         self.jobs.claim_job.return_value = None
-        enqueue = AsyncMock(return_value=self.job)
-        self.fixture.imports["app.jobs.enqueue"].enqueue_task_run = enqueue
         with self.assertRaises(CLAIMS.JobNotAcquiredError):
             await self.dispatcher.run_job_inline("learn")
-        with self.assertRaises(CLAIMS.JobNotAcquiredError):
-            await self.dispatcher.run_task_directly(SimpleNamespace(tenant_id=31))
-        self.assertEqual(self.jobs.claim_job.await_count, 2)
+        self.jobs.claim_job.assert_awaited_once_with(self.job.id)
         self.jobs.get.assert_not_awaited()
         self.handler.assert_not_awaited()
 

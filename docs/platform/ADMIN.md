@@ -398,7 +398,7 @@ business-workflow execution.
 | `AIAnalyticsAdmin` | `ИИ и аналитика` | `AIAnalytics` | `/admin/ai-analytics/list` | Create disabled; stored analysis view |
 | `LLMProviderAdmin` | `ИИ и аналитика` | `LLMProvider` | `/admin/llm-provider/list` | Personal catalog: API key sealed before write and blanked on edit; two-step connection test |
 | `LLMModelAdmin` | `ИИ и аналитика` | `LLMModel` | `/admin/llm-model/list` | Personal models: create/edit for roles holding `llm.model` CREATE/UPDATE, short/mock/real checks |
-| `AgentTaskAdmin` | `Задачи и операции` | `AgentTask` | `/admin/agent-task/list` | Scheduled tasks and two-step inline run action |
+| `AgentTaskAdmin` | `Задачи и операции` | `AgentTask` | `/admin/agent-task/list` | Read-only schedule history |
 | `BotActionAdmin` | `Задачи и операции` | `BotAction` | `/admin/bot-action/list` | Read-only general proposal ledger; no arbitrary status edits or deletion |
 | `JobAdmin` | `Задачи и операции` | `Job` | `/admin/job/list` | Queue inspection and guarded per-job operations; no generic create/update/delete/export |
 | `NotificationAdmin` | `Задачи и операции` | `Notification` | `/admin/notification/list` | Read-only event archive; hidden two-step messenger delivery action |
@@ -414,7 +414,7 @@ The existence of a model or permission resource never creates an admin view.
 ## Custom actions and side effects
 
 These are the **9 declared actions** across `app/admin/view_modules/`. Mutating and
-paid actions (`toggle-active`, `run-now`, `send-to-messenger`, `test-connection`)
+paid actions (`toggle-active`, `send-to-messenger`, `test-connection`)
 use a **two-step confirmation contract** (`render_action_confirmation` and
 `verified_action_form` in `app/admin/actions.py`, template
 `sqladmin/action_confirm.html`): the `@action` GET route never mutates state or
@@ -428,7 +428,7 @@ on the same path verifies the session-bound CSRF token and reads `pks` (plus
 | `SourceAdmin` / `check-source` | UPDATE | List + detail | Calls the social client synchronously for the first selected source and renders paginated posts/stats; does not enqueue a collection job |
 | `AgentScenarioAdmin` / `view-prompts` | VIEW | Detail only | Shared ScenarioBuilder/PromptBuilder preview for media and unified prompts, including scope; no LLM call |
 | `AgentScenarioAdmin` / `toggle-active` | UPDATE | List + detail | Two-step: GET renders `sqladmin/action_confirm.html`; CSRF-verified POST toggles selected scenarios' `is_active` |
-| `AgentTaskAdmin` / `run-now` | UPDATE | List + detail | Two-step: GET renders confirmation; CSRF-verified POST admits/enqueues the task run, claims that exact Job and executes inline |
+| `AgentTaskAdmin` / `run-now` | UPDATE | Hidden | GET redirects to history. A valid stale POST can show guidance for a visible schedule. Neither launches work. |
 | `AIAnalyticsAdmin` / `view-analysis` | VIEW | List + detail | Redirects to the stored analysis detail route |
 | `NotificationAdmin` / `send-to-messenger` | UPDATE | Hidden in list + detail | Two-step: GET renders confirmation with `recipient_id` field; CSRF-verified POST reads `pks` and `recipient_id` from form body only (query-string `recipient_id` is ignored) |
 | `LLMProviderAdmin` / `test-connection` | CONFIGURE | List + detail | Two-step: GET renders confirmation; CSRF-verified POST runs a real `client.analyze()` probe (`max_tokens=10`) on the first active model |
@@ -447,29 +447,12 @@ acknowledged in the user's inbox, not by the old shared admin mark-read action.
 
 ### Run task now
 
-[Dispatcher](../../app/jobs/dispatcher.py), [enqueue helper](../../app/jobs/enqueue.py).
-`run_task_directly()` admits/enqueues inside `task.tenant_id`, claims the exact
-due row and runs its handler inline; a competing claim raises rather than
-starting a second handler. The Job remains the execution audit trail. The
-shared trigger path updates task bookkeeping, including one-shot deactivation.
-This action can invoke configured job behavior: do not use it as a harmless UI
-probe. See [AGENT_TASKS_QUEUE](../agent/AGENT_TASKS_QUEUE.md) for queue/outcome boundaries.
-
-Task create/edit exposes source multi-selection (`agent_task_sources`),
-`agent_scenario`, schedule/job/payload and trigger/action controls. Scenario =
-methodology; task = execution. Empty source selection and payload semantics are
-runtime contracts, not permission grants or a new business-workflow model.
-
-**P5-T14 task-owned collection.** The task is the collection owner; a scenario
-answers only how to analyse. `AgentTaskAdmin` shows and edits the `collection`
-block inside the payload (content types, engagement types, limits, phrases,
-city/discovery, comment/candidate caps) and explains the keys in the payload
-help; the `dry_run` column/form flag is visible as a rehearsal switch. A
-task-scoped query source is labelled as a task lane through
-`sources.owner_task_id` (details show the owner task), and the collected-item
-list exposes `content_type`, `selection_status` and `media_type` while the
-collector-written lane/selection fields stay out of the edit form. See
-[collection plan](../audit/history/collection-plan-history.md).
+[Historical schedules](../../app/admin/view_modules/operations.py) are read-only.
+Old bookmarks redirect to the list. A stale POST still requires CSRF validation
+and an authenticated active operator before showing guidance about a selected
+schedule. Staff can only resolve schedules in the selected workspace.
+Use the task operations editor to review the current plan version before launch.
+See [AGENT_TASKS_QUEUE](../agent/AGENT_TASKS_QUEUE.md) for queue outcomes.
 
 **Deleting a source.** The web sources page and the source page carry a
 delete action (`source`/`delete` permission, workspace-scoped, with the
@@ -773,8 +756,6 @@ Dynamic forms may call `FilteredSelect.init(container)`; repeated calls are safe
 
 - Default `plain` mode displays complete record labels (including punctuation),
   with two-line visual clamping, full title/ARIA labels and full-text search.
-  `AgentTaskAdmin.sources` uses it on create/edit; the existing empty-selection
-  meaning (all active sources) and task save validation remain unchanged.
 - `form_args = {"permissions": {"transfer_mode": "permissions"}}` retains the
   platform role editor's code/name presentation and group filter. The same field
   and JS class drive both views. Owner-only catalog writes/CSRF are unchanged.

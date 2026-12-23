@@ -342,14 +342,14 @@ async def inventory(tenant_id):
         return list(report.values())
 
 
-def _decision(state):
+def _decision(state, receipt):
     if not state["matches_definition"]:
         return "hold_mismatch"
     if state["unconfirmed"]:
         return "hold_unconfirmed"
     if state["in_flight"]:
         return "hold_in_flight"
-    if state["busy"]:
+    if state["busy"] or receipt in {"receipt_mismatch", "occurrence_mismatch"}:
         return "hold_receipt"
     if state["owner"] == "maintenance":
         return "maintenance"
@@ -389,24 +389,26 @@ async def schedule_review(tenant_id):
         raise ValueError("invalid scope")
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
-        await check_guards(db)
+        live = await check_guards(db)
         workspace = await db.get(Tenant, tenant_id)
         if workspace is None or not workspace.is_active:
             raise ValueError("workspace missing or inactive")
         defaults = SYSTEM_NAMES.union(RETIRED_SOURCE_DEFAULTS)
-        tasks = dict(
-            (
-                await db.execute(
-                    select(AgentTask.name, AgentTask.id)
-                    .where(AgentTask.tenant_id == tenant_id, AgentTask.name.in_(defaults))
-                    .order_by(AgentTask.name)
-                )
-            ).all()
-        )
+        tasks = {}
+        if live:
+            tasks = dict(
+                (
+                    await db.execute(
+                        select(AgentTask.name, AgentTask.id)
+                        .where(AgentTask.tenant_id == tenant_id, AgentTask.name.in_(defaults))
+                        .order_by(AgentTask.name)
+                    )
+                ).all()
+            )
         cursors = (
             await db.scalars(select(MaintenanceSchedule).where(MaintenanceSchedule.tenant_id == tenant_id))
         ).all()
-        if any(row.name not in SYSTEM_NAMES or tasks.get(row.name) != row.legacy_id for row in cursors):
+        if any(row.name not in SYSTEM_NAMES or (live and tasks.get(row.name) != row.legacy_id) for row in cursors):
             raise ValueError("unmatched maintenance cursor")
         schedules = []
         for name, task in tasks.items():
@@ -415,7 +417,7 @@ async def schedule_review(tenant_id):
             schedules.append(
                 {
                     "name": name,
-                    "decision": _decision(state),
+                    "decision": _decision(state, receipt),
                     "receipt": receipt,
                     **{
                         key: state[key]
@@ -431,8 +433,10 @@ async def schedule_review(tenant_id):
                     },
                 }
             )
-        native = {row.name: row for row in cursors if row.legacy_id is None}
-        for name, cursor in sorted(native.items()):
+        # A parked alias is not independently verifiable. Review its cursor
+        # and receipt, but never expose an unchecked legacy ID or clear the hold.
+        independent = {row.name: row for row in cursors if row.name not in tasks}
+        for name, cursor in sorted(independent.items()):
             job = await previous_job(db, cursor, full_history=True)
             receipt = _receipt(workspace, cursor, job)
             state = dict(
@@ -442,10 +446,13 @@ async def schedule_review(tenant_id):
                 busy=receipt != "awaiting_first_run" and not settled(job),
                 owner="maintenance",
             )
+            decision = _decision(state, receipt)
+            if decision == "maintenance" and cursor.legacy_id is not None:
+                decision = "hold_mismatch"
             schedules.append(
                 dict(
                     name=name,
-                    decision=_decision(state),
+                    decision=decision,
                     receipt=receipt,
                     schedule_id=cursor.id,
                     legacy_id=None,
@@ -459,7 +466,7 @@ async def schedule_review(tenant_id):
             )
         return {
             "tenant_id": tenant_id,
-            "missing": sorted(SYSTEM_NAMES.difference(tasks, native)),
+            "missing": sorted(SYSTEM_NAMES.difference(tasks, independent)),
             "schedules": schedules,
         }
 

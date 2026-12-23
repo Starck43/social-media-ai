@@ -215,3 +215,66 @@ async def test_normal_schemas_never_assume_a_storage_switch(monkeypatch):
     # No session methods are available. The normal path must not probe for tables.
     assert await legacy_schedules_available(object()) is True
     await require_schedule_storage(object())
+
+
+async def test_system_review_keeps_unverified_alias_on_hold_through_native_settlement(drill, workspace):
+    from app.tasks.cron import resolve_tz
+    from scripts.inspect_legacy_tasks import schedule_review
+
+    tenant, foreign = (item.id for item in workspace.tenants)
+    name = "planner-events-daily"
+
+    async def review():
+        report = await schedule_review(tenant)
+        assert name not in report["missing"]
+        return next(row for row in report["schedules"] if row["name"] == name)
+
+    with workspace.scope():
+        task = await _seed(tenant, name)
+        await _move(tenant, task)
+        before = await review()
+        assert before["decision"] == "maintenance" and before["legacy_id"] == task
+        async with without_schedules(alias=(tenant, task)):
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await review()
+        async with without_schedules(alias=(tenant, task), seal=True):
+            with pytest.raises(ValueError, match="invalid scope"):
+                await schedule_review(foreign)
+            held = await review()
+            assert held["decision"] == "hold_mismatch" and held["legacy_id"] is None
+            assert held["receipt"] == "awaiting_first_run"
+            assert held["next_run_at"] == before["next_run_at"]
+            assert (await tick_maintenance(tenant, NOW, resolve_tz(workspace.tenants[0])))["enqueued"] == 1
+            assert (await review())["decision"] == "hold_in_flight"
+            async with async_session_maker() as db:
+                cursor = await _transferred(db, task)
+            manager = JobManager()
+            claimed = await manager.claim_job(cursor.last_job_id, now=NOW)
+            await manager.mark_done(claimed.id, {"synthetic": True}, claim=JobClaim.capture(claimed))
+            settled = await review()
+            assert settled["receipt"] == "done" and settled["decision"] == "hold_mismatch"
+            assert settled["schedule_id"] == cursor.id
+            assert settled["legacy_id"] is None
+            assert settled["next_run_at"] == cursor.next_run_at.isoformat()
+            assert await review() == settled
+        restored = await review()
+        assert restored["legacy_id"] == task and restored["decision"] == "maintenance"
+        assert restored["receipt"] == "done" and restored["next_run_at"] == settled["next_run_at"]
+        async with async_session_maker() as db, db.begin():
+            (await _transferred(db, task)).next_run_at += timedelta(minutes=1)
+        drift = await review()
+        assert drift["receipt"] == "occurrence_mismatch" and drift["decision"] == "hold_receipt"
+
+
+async def test_system_review_keeps_native_cursors_visible_without_aliases(drill, workspace):
+    from scripts.inspect_legacy_tasks import schedule_review
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        await ensure_default_tasks(tenant)
+        before = await schedule_review(tenant)
+        assert before["missing"] == [] and len(before["schedules"]) == len(DEFAULT_TASKS)
+        assert all(row["legacy_id"] is None and row["decision"] == "maintenance" for row in before["schedules"])
+        async with without_schedules(seal=True):
+            assert await schedule_review(tenant) == before
+        assert await schedule_review(tenant) == before

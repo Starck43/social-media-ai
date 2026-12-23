@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from app.web.task_shared import (
-    AgentTask,
-    AgentTaskManager,
-    Any,
-)
+from typing import Any
+
+from app.models import AgentTask
 from tests.shared.legacy_web_form import _can_activate
 
 

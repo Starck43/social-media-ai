@@ -255,7 +255,7 @@ def test_history_retention_policy_requires_recurring_schedule_but_legacy_prune_d
 
 def test_web_prune_payload_roundtrip_and_history_clear_guards():
     from app.jobs.queue_diagnostics import _safe_terminal_delete_criteria
-    from app.web.tasks import _payload_from_form
+    from tests.shared.legacy_task_forms import _payload_from_form
 
     payload = _payload_from_form("prune", "ignored", "", "", retention_success_hours=72, retention_failure_hours=96)
     assert payload == {"mode": "job_history", "success_hours": 72, "failure_hours": 96}

@@ -1,4 +1,4 @@
-"""Isolated tests of the actual task form and connection-catalog entry points."""
+"""Isolated tests of the historical form adapter and connection-catalog entry points."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ class VKTaskFormSelectionTests(unittest.TestCase):
             {"app.services.collection.intent": intent, "app.services.social.vk_access": access},
         )
         self.build = _actual_function(
-            "app/web/task_forms.py",
+            "tests/shared/legacy_task_forms.py",
             "_task_plan_from_form",
             {"__name__": "isolated_task_form"},
             {"app.services.task_plans": task_plans},

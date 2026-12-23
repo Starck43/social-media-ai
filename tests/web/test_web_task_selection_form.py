@@ -44,7 +44,7 @@ def _task_route_form_fields():
     return _form_fields(WEB / "task_routes.py") | _form_fields(ROOT / "tests/shared/legacy_web_writer.py")
 
 
-class TestTaskFormUsesSelection:
+class TestHistoricalFormSelection:
     def test_no_monitored_users_form_field(self):
         fields = _task_route_form_fields()
         assert "monitored_users" not in fields
@@ -55,27 +55,8 @@ class TestTaskFormUsesSelection:
         assert {"keywords_list", "keywords_match"} <= fields, sorted(fields)
 
     def test_payload_is_written_through_the_selection_writer(self):
-        source = _text(WEB / "task_forms.py")
+        source = _text(ROOT / "tests/shared/legacy_task_forms.py")
         assert "build_selection_payload" in source, "форма собирает payload в обход единственного writer"
-
-    def test_edit_context_exposes_tracked_users_not_monitored(self):
-        """Страница редактирования показывает сохранённый отбор задачи."""
-        source = _text(WEB / "task_routes.py") + _text(ROOT / "tests/shared/legacy_web_writer.py")
-        assert "monitored_users" not in source
-        edit_payload = next(
-            node
-            for node in _tree(WEB / "task_forms.py").body
-            if isinstance(node, ast.FunctionDef) and node.name == "_edit_payload"
-        )
-        keys = {
-            key.value
-            for node in ast.walk(edit_payload)
-            if isinstance(node, ast.Dict)
-            for key in node.keys
-            if isinstance(key, ast.Constant) and isinstance(key.value, str)
-        }
-        assert "tracked_users" in keys
-        assert "monitored_users" not in keys
 
 
 class TestSourcePagesLoseTheSetting:

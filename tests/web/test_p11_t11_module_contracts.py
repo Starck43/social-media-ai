@@ -1,9 +1,10 @@
 """Public integration seams for the split web task modules."""
 
+from importlib.util import find_spec
 from typing import get_type_hints
 
 from app.models import AgentTask, Job
-from app.web import task_create_routes, task_forms, task_presenters, task_routes, task_shared, tasks
+from app.web import task_create_routes, task_presenters, task_routes, task_shared, tasks
 from tests.shared import legacy_web_launch
 
 
@@ -18,12 +19,11 @@ def test_compatibility_facade_reexports_canonical_objects():
     assert tasks.router is task_routes.router
     assert tasks.router is task_create_routes.router
     assert tasks._job_summary is task_presenters._job_summary
-    assert tasks._check_task_sources is task_forms._check_task_sources
-    assert tasks.AgentTask is AgentTask
     assert tasks.Job is Job
 
 
 def test_mounted_web_surface_excludes_the_retired_form_parser():
+    assert find_spec("app.web.task_forms") is None
     for module in (task_shared, tasks):
         for name in (
             "AgentTask",
@@ -86,7 +86,7 @@ def test_web_facade_excludes_retired_launch_helpers():
 
 
 def test_retired_form_writes_and_activation_checks_are_absent():
-    for module in (task_forms, tasks):
+    for module in (task_shared, tasks):
         for name in (
             "_replace_task_sources",
             "_activate_selected_sources",

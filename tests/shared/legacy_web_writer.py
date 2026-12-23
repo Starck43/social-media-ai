@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from app.web.task_forms import (
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Form, Request
+from fastapi.responses import RedirectResponse
+
+from app.models import AgentScenario, AgentTask
+from app.models.managers.agent_task_manager import AgentTaskManager
+from app.web.deps import action_tenant_id, add_flash, ensure_csrf, guard_web, safe_next
+from tests.shared.legacy_task_forms import (
     _apply_targets,
     _can_manage_job_retention,
     _check_task_sources,
@@ -13,22 +21,6 @@ from app.web.task_forms import (
     _task_plan_from_form,
     _trigger_and_action_fields,
     apply_selection,
-)
-from app.web.task_shared import (
-    AgentScenario,
-    AgentTask,
-    AgentTaskManager,
-    Form,
-    RedirectResponse,
-    Request,
-    action_tenant_id,
-    add_flash,
-    datetime,
-    ensure_csrf,
-    guard_web,
-    safe_next,
-    timedelta,
-    timezone,
 )
 from tests.shared.legacy_web_form import (
     _activate_selected_sources,

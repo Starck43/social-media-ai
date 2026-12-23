@@ -3,35 +3,15 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 
 import pytest
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.services import task_results
-from app.web import task_forms as tasks
+from app.services.task_plans import read_saved_task_plan, task_plan_block
+from tests.shared import legacy_task_forms as tasks
 
-ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES = ROOT / "app/web/templates"
 __source_only__ = True
-
-
-def _task(payload):
-    return SimpleNamespace(
-        id=2,
-        name="research",
-        job_type="analyze",
-        cron_expr="0 9 * * *",
-        payload=payload,
-        agent_scenario_id=4,
-        trigger_config={},
-        trigger_type=None,
-        action_type=None,
-        rate_limit_per_hour=None,
-        cooldown_seconds=None,
-        dry_run=False,
-    )
 
 
 def _form_plan(*, digest_window, include_collection=True):
@@ -58,7 +38,7 @@ def _form_plan(*, digest_window, include_collection=True):
     )
 
 
-def test_composed_editor_keeps_collection_and_fixed_report_windows_independent():
+def test_historical_composed_form_keeps_collection_and_fixed_report_windows_independent():
     plan = _form_plan(
         digest_window={"type": "fixed", "start": "2026-01-03", "end": "2026-01-08"},
     )
@@ -73,52 +53,17 @@ def test_composed_editor_keeps_collection_and_fixed_report_windows_independent()
     assert plan["trigger"]["timezone"] == "Europe/Kirov"
 
 
-def test_editor_preserves_analyze_digest_pipeline_and_rolling_report_on_edit(monkeypatch):
+def test_saved_plan_keeps_analyze_digest_pipeline_and_rolling_report():
     original = _form_plan(
         digest_window={"type": "rolling", "days": 11},
         include_collection=False,
     )
-    monkeypatch.setattr(
-        tasks,
-        "_collection_edit",
-        lambda _payload: {"start_date": "", "end_date": ""},
-    )
-    edit = tasks._edit_payload(
-        _task({"task_plan": original}),
-        set(),
-        [],
-    )
-    assert edit["compose_digest"] is True
-    assert edit["include_collection"] is False
-    assert edit["digest_window_type"] == "rolling"
-    assert edit["digest_rolling_days"] == 11
-    assert edit["digest_group_by"] == "topic_chains"
-    assert edit["digest_time_breakdown"] is True
-
-    roundtrip = tasks._task_plan_from_form(
-        edit["task_goal"],
-        edit["platforms"],
-        edit["source_scope"],
-        edit["source_ids"],
-        edit["scenario_id"],
-        "analyze",
-        edit["cron_expr"],
-        {"collection": {"queries": ["repair"]}, "task_plan": original},
-        edit["window_type"],
-        edit["rolling_days"],
-        edit["trigger_timezone"],
-        compose_digest=edit["compose_digest"],
-        digest_window_type=edit["digest_window_type"],
-        digest_rolling_days=edit["digest_rolling_days"],
-        digest_group_by=edit["digest_group_by"],
-        digest_time_breakdown=edit["digest_time_breakdown"],
-        include_collection=edit["include_collection"],
-    )
+    roundtrip = task_plan_block(read_saved_task_plan({"task_plan": original}))
     assert roundtrip["pipeline"] == {"stages": ["analyze", "digest"]}
     assert roundtrip["digest"] == original["digest"]
 
 
-def test_composed_editor_rejects_out_of_bounds_rolling_report_window():
+def test_historical_composed_form_rejects_out_of_bounds_rolling_report_window():
     with pytest.raises(ValueError):
         _form_plan(digest_window={"type": "rolling", "days": 0})
 

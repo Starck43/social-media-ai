@@ -26,9 +26,8 @@ from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import AgentTask, Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager
-from app.types import JobType, PlatformRoleType, WorkspaceRoleType
+from app.types import PlatformRoleType, WorkspaceRoleType
 from app.web.nav import MOBILE_NAV_ITEMS, NAV_ITEMS
-from app.web.task_forms import TARGET_FIELD_DEFS, _collection_edit
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
@@ -67,13 +66,6 @@ class _Perms:
 
     def can(self, *_args, **_kwargs) -> bool:
         return True
-
-
-def _trigger_types() -> list[tuple[str, str]]:
-    from app.types import BotTriggerType
-
-    choices = [(name, name) for name, _ in BotTriggerType.choices(use_db_value=False)]
-    return [("", "не задан"), *choices]
 
 
 def _render(name: str, **extra) -> str:
@@ -123,7 +115,6 @@ def _render(name: str, **extra) -> str:
         # Shared by both pages under test.
         "platforms": platforms,
         "source_types": list(SourceType),
-        "job_types": JobType.choices(),
         "cron_to_human": cron_to_human,
         "modes": (("pull", "Через API платформы"),),
         "members": [],
@@ -132,34 +123,14 @@ def _render(name: str, **extra) -> str:
         "filter_tenant_id": None,
         "tenants": [],
         "scenarios": [],
-        # Which payload targets each scenario wants (tasks_list passes it;
-        # empty here — the list pages under test carry no scenarios).
-        "scenario_analysis": {},
         "sources": [],
-        "tasks": [],
-        # The trigger/action sections the templates render (identical to the
-        # real routes' context; they are macros, so the vars must be supplied).
-        "trigger_types": _trigger_types(),
-        "action_types": [("", "не задан")],
         "is_owner": True,
         "effective_active": set(),
-        # tasks_list supplies an empty map when no task has a queued/running job.
-        "running_jobs": {},
-        "job_id": None,
-        # The editor's row data and the task a `?task_id=` link names — both
-        # empty here: the list pages under test carry no tasks.
-        "edit_tasks": {},
-        "open_task_id": None,
         # Connection state per source row, plus a banner per blocked platform.
         # Empty here: the list pages under test carry no sources.
         "source_connections": {},
         "connection_banners": [],
         "user_sources_json": [],
-        # The routes pass the parser's defaults for the collection block.
-        "collection_defaults": _collection_edit({}),
-        # The task list page ships its target field definitions to inline JS.
-        "target_fields": TARGET_FIELD_DEFS,
-        "filter_scenario_id": None,
         # The wizard: a workspace that has neither yet.
         "has_source": False,
         "has_task": False,

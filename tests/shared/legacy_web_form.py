@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
-from app.web.task_forms import _check_task_sources
-from app.web.task_shared import AgentScenario, AgentTask, Any, RedirectResponse, Request, Response, Source, add_flash
+from typing import Any
+
+from fastapi import Request
+from fastapi.responses import RedirectResponse, Response
+
+from app.models import AgentScenario, AgentTask, Source
+from app.web.deps import add_flash
+from tests.shared.legacy_task_forms import _check_task_sources
 
 
 async def _replace_task_sources(

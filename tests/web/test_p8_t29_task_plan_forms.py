@@ -1,42 +1,14 @@
-"""Task editor defaults and search activation; no database or platform calls."""
+"""Historical form input and search activation; no database or platform calls."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from app.web import task_forms as tasks
+from tests.shared import legacy_task_forms as tasks
 from tests.shared import legacy_web_form
 
 __source_only__ = True
-
-
-def _task(payload):
-    return SimpleNamespace(
-        id=2,
-        name="research",
-        job_type="analyze",
-        cron_expr="0 0 * * *",
-        payload=payload,
-        agent_scenario_id=None,
-        trigger_config={},
-        trigger_type=None,
-        action_type=None,
-        rate_limit_per_hour=None,
-        cooldown_seconds=None,
-        dry_run=False,
-    )
-
-
-def test_edit_payload_preserves_fixed_legacy_dates_and_plan_window(monkeypatch):
-    monkeypatch.setattr(
-        tasks, "_collection_edit", lambda payload: {"start_date": "2026-01-01", "end_date": "2026-01-31"}
-    )
-    legacy = tasks._edit_payload(_task({"cli_dates": {"start_date": "2026-01-01"}}), set(), [])
-    assert legacy["window_type"] == "fixed"
-    planned = tasks._edit_payload(_task({"task_plan": {"window": {"type": "rolling", "days": 5}}}), set(), [])
-    assert planned["window_type"] == "rolling"
-    assert planned["rolling_days"] == 5
 
 
 @pytest.mark.parametrize(

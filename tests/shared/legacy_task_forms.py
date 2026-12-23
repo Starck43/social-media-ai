@@ -1,28 +1,21 @@
-"""Task form parsing, normalization, and source-selection policies."""
+"""Pre-T100 form input adapter used only by historical writer and rollback tests."""
 
 from __future__ import annotations
 
-from .task_shared import (
-    CITY_MODES,
-    CITY_PREFER,
+import re
+from typing import Any
+
+from fastapi import Request
+
+from app.models.managers.agent_task_manager import AgentTaskManager
+from app.services.collection.intent import (
     COLLECTION_JOB_TYPES,
-    CONFIRM_MODES,
-    AgentActionType,
-    AgentTask,
-    AgentTaskManager,
-    Any,
-    BotTriggerType,
-    CollectionIntent,
     CollectionIntentError,
-    JobType,
-    Request,
-    SelectionError,
     apply_collection,
     collection_error_message,
-    logger,
-    parse_collection_intent,
-    re,
 )
+from app.services.monitoring.selection import SelectionError
+from app.types import AgentActionType, BotTriggerType
 
 
 def _split_names(raw: str) -> list[str]:
@@ -40,15 +33,6 @@ def _split_phrases(raw: str) -> list[str]:
     return [" ".join(value.split()) for value in (raw or "").split(",") if value.strip()]
 
 
-def _web_job_type_choices(*, allow_retention: bool = False) -> list[tuple[str, str]]:
-    """Task types shown in the web UI; collection is part of social analysis."""
-    return [
-        (value, "📊 Анализ соцсетей" if value == "analyze" else "Хранение истории Jobs" if value == "prune" else label)
-        for value, label in JobType.choices()
-        if value != "collect" and (allow_retention or value != "prune")
-    ]
-
-
 def _can_manage_job_retention(request: Request) -> bool:
     """Only active workspace administrators and owners manage retention policy."""
     perms = getattr(request.state, "web_perms", None)
@@ -64,51 +48,6 @@ def _normalize_web_job_type(job_type: str) -> str:
 # the scenario's analysis types say *what kind* of target matters, the task
 # says *which* brands/hashtags/… to aim at.
 TARGET_KEYS = ("brands", "competitors", "hashtags", "influencer_names", "topic_list")
-
-# The target inputs the editor renders: `type` is the scenario analysis type
-# that asks for the key (param_registry.PAYLOAD_PARAMS). Shared by the edit
-# page, the add modal and their JS so the server-rendered fallback and the
-# Alpine-enhanced visibility never describe different fields. `keywords_list`
-# is deliberately absent: the payload key is written by `apply_selection`, and
-# the input lives in the selection block as «Фразы в тексте поста» — calling
-# it a target too gave the form two «Ключевые слова» boxes.
-TARGET_FIELD_DEFS = (
-    {
-        "key": "brands",
-        "type": "brand_mentions",
-        "label": "Бренды",
-        "ph": "Coca-Cola, Sprite",
-        "hint": "Какие бренды упоминать в контенте",
-    },
-    {
-        "key": "competitors",
-        "type": "competitor",
-        "label": "Конкуренты",
-        "ph": "brand-a, brand-b",
-        "hint": "Чьи упоминания считать конкурентными",
-    },
-    {
-        "key": "hashtags",
-        "type": "hashtag_analysis",
-        "label": "Хэштеги",
-        "ph": "#бренд, #акция",
-        "hint": "Хэштеги для отслеживания",
-    },
-    {
-        "key": "influencer_names",
-        "type": "influencer",
-        "label": "Авторы",
-        "ph": "author1, author2",
-        "hint": "Авторы и инфлюенсеры для анализа",
-    },
-    {
-        "key": "topic_list",
-        "type": "topics",
-        "label": "Темы",
-        "ph": "доставка, цены",
-        "hint": "Темы, которые нужно выделить",
-    },
-)
 
 # The task's selection keys, written only through `apply_selection`.
 _SELECTION_KEYS = ("tracked_users", "keywords_list", "keywords_match")
@@ -260,58 +199,6 @@ def _collection_block(
     except CollectionIntentError as exc:
         raise ValueError(collection_error_message(str(exc))) from None
     return written["collection"]
-
-
-def _collection_edit(payload: dict[str, Any] | None) -> dict[str, Any]:
-    """Flat form values for the collection block, with the parser's defaults.
-
-    A stored block the parser rejects (hand-edited payload) is shown as defaults
-    and logged: the editor must open, and the next save re-validates what it
-    writes instead of preserving an unreadable value.
-    """
-    try:
-        intent = parse_collection_intent(payload)
-    except CollectionIntentError as exc:
-        logger.warning("task_collection_intent_unreadable error_code=%s", str(exc))
-        intent = CollectionIntent()
-    return {
-        "start_date": intent.start_date.isoformat() if intent.start_date else "",
-        "end_date": intent.end_date.isoformat() if intent.end_date else "",
-        "collection_city": intent.city.name if intent.city else "",
-        "collection_city_mode": intent.city.mode if intent.city else CITY_PREFER,
-        "collection_queries_match": intent.queries_match,
-        "collection_discovery_queries_match": intent.discovery.queries_match,
-        "collection_discovery_city": intent.discovery.city.name if intent.discovery.city else "",
-        "collection_discovery_city_id": (
-            intent.discovery.city.id if intent.discovery.city and intent.discovery.city.id is not None else ""
-        ),
-        "collection_people": intent.discovery.people,
-        "collection_communities": intent.discovery.communities,
-        "collection_discovery_queries": ", ".join(intent.discovery.queries),
-        "collection_queries": ", ".join(intent.queries),
-        "collection_content_types": list(intent.content_types),
-        "collection_engagement_types": list(intent.engagement_types),
-        "collection_limit": intent.limit,
-        "collection_comments_max_per_post": intent.comments.max_per_post,
-        "collection_comments_total": intent.comments.total,
-        "collection_candidates_limit": intent.candidates.limit,
-        "collection_candidates_confirm": intent.candidates.confirm,
-        "collection_city_modes": list(CITY_MODES),
-        "collection_confirm_modes": list(CONFIRM_MODES),
-    }
-
-
-def _group_sources(sources: list[Any]) -> list[dict[str, Any]]:
-    """Task-editor catalogue grouped by source type, stable order.
-
-    Task-scoped search sources (a query lane's own `Source`) are flags on the
-    row, not pickable here: they belong to exactly one task and are rendered
-    with that task only (see the callers' `owner_task_id` filter).
-    """
-    groups: dict[str, list[Any]] = {}
-    for source in sorted(sources, key=lambda item: (item.source_type.label, item.name)):
-        groups.setdefault(source.source_type.label, []).append(source)
-    return [{"label": label, "sources": items} for label, items in groups.items()]
 
 
 def _build_trigger_config(
@@ -548,86 +435,6 @@ def _trigger_and_action_fields(
     return fields
 
 
-def _edit_payload(task: AgentTask, effective_active: set[int], source_ids: list[int]) -> dict[str, Any]:
-    """Everything the edit page binds, as the plain object Alpine edits.
-
-    One builder, because the editor opened from two places (the row's name
-    button and the `?task_id=` deep link, both landing on
-    `/tasks/{id}/edit`) must fill identically. `is_active` is the
-    *effective* flag — the one the list column shows — so reopening a task
-    that is active on paper but blocked by a deactivated source does not
-    silently activate it. The trigger/action, date and target fields are
-    bound too, so editing a task shows what it is configured with instead of
-    dropping the sections empty. `source_ids` is passed in by the caller,
-    which has already resolved the lazy m2m on the detached row.
-    """
-    payload = task.payload if isinstance(task.payload, dict) else {}
-    saved_plan = payload.get("task_plan") if isinstance(payload.get("task_plan"), dict) else {}
-    digest_plan = saved_plan.get("digest") if isinstance(saved_plan.get("digest"), dict) else {}
-    digest_window = digest_plan.get("window") if isinstance(digest_plan.get("window"), dict) else {}
-    pipeline = saved_plan.get("pipeline") if isinstance(saved_plan.get("pipeline"), dict) else {}
-    collection_edit = _collection_edit(payload)
-    trigger_config = task.trigger_config if isinstance(task.trigger_config, dict) else {}
-    edit: dict[str, Any] = {
-        "id": task.id,
-        "name": task.name,
-        "job_type": _normalize_web_job_type(task.job_type),
-        "cron_expr": task.cron_expr,
-        "is_active": task.id in effective_active,
-        "source_ids": source_ids,
-        "trigger_timezone": ((payload.get("task_plan") or {}).get("trigger") or {}).get("timezone") or "",
-        "task_goal": (payload.get("task_plan") or {}).get("goal") or "",
-        "source_scope": (payload.get("task_plan") or {}).get("source_scope", "selected" if source_ids else "all"),
-        "platforms": (payload.get("task_plan") or {}).get("platforms") or ["vk"],
-        "vk_access_json": (
-            __import__("json").dumps((payload.get("task_plan") or {}).get("vk_access"), separators=(",", ":"))
-            if (payload.get("task_plan") or {}).get("vk_access")
-            else ""
-        ),
-        "window_type": ((payload.get("task_plan") or {}).get("window") or {}).get(
-            "type", "fixed" if payload.get("cli_dates") else "rolling"
-        ),
-        "rolling_days": ((payload.get("task_plan") or {}).get("window") or {}).get("days", 1),
-        "scenario_id": task.agent_scenario_id,
-        "tracked_users": ", ".join(payload.get("tracked_users") or []),
-        "keywords_match": payload.get("keywords_match") or "any",
-        "start_date": collection_edit["start_date"],
-        "end_date": collection_edit["end_date"],
-        "digest_period": payload.get("period") or "day",
-        "compose_digest": bool(saved_plan.get("pipeline")),
-        "include_collection": "collect" in pipeline.get("stages", []),
-        "digest_window_type": digest_window.get("type", "rolling"),
-        "digest_rolling_days": digest_window.get("days", 7),
-        "digest_start_date": digest_window.get("start", "") or "",
-        "digest_end_date": digest_window.get("end", "") or "",
-        "digest_group_by": digest_plan.get("group_by", payload.get("group_by") or "themes"),
-        "digest_time_breakdown": digest_plan.get("time_breakdown", bool(payload.get("time_breakdown"))),
-        "retention_success_hours": payload.get("success_hours", 24),
-        "retention_failure_hours": payload.get("failure_hours", 24),
-        "trigger_type": getattr(task, "trigger_type", None).name if getattr(task, "trigger_type", None) else "",
-        "trigger_keywords": ", ".join(trigger_config.get("keywords") or []),
-        "trigger_match": trigger_config.get("match", "any"),
-        "trigger_usernames": ", ".join(trigger_config.get("usernames") or []),
-        "trigger_threshold": trigger_config.get("threshold", 0.5),
-        "trigger_direction": trigger_config.get("direction", "below"),
-        "trigger_baseline_hours": trigger_config.get("baseline_period_hours", 24),
-        "trigger_spike_multiplier": trigger_config.get("spike_multiplier", 3.0),
-        "action_type": getattr(task, "action_type", None).name if getattr(task, "action_type", None) else "",
-        "rate_limit_per_hour": task.rate_limit_per_hour or "",
-        "cooldown_seconds": task.cooldown_seconds or "",
-        "dry_run": bool(getattr(task, "dry_run", False)),
-    }
-    # The analysis targets live in payload under their own keys (brands, …) and
-    # are edited as comma separated strings, like the selection fields above.
-    # The selection's own phrases are edited through the keywords field, so they
-    # are appended here only when no other target uses them.
-    edit["keywords_list"] = ", ".join(payload.get("keywords_list") or [])
-    for key in TARGET_KEYS:
-        edit[key] = ", ".join(payload.get(key) or [])
-    edit.update({key: value for key, value in collection_edit.items() if key not in ("start_date", "end_date")})
-    return edit
-
-
 async def _check_task_sources(source_ids: list[int], tenant_id: int, task_id: int | None = None) -> None:
     """Reject source ids that are missing or belong to another workspace.
 
@@ -658,6 +465,3 @@ async def _check_task_sources(source_ids: list[int], tenant_id: int, task_id: in
     stolen = sorted(sid for sid, s in sources.items() if s.owner_task_id is not None and s.owner_task_id != task_id)
     if stolen:
         raise ValueError(f"Источник(и) {', '.join(map(str, stolen))} принадлежат поиску другой задачи")
-
-
-__all__ = [name for name in globals() if not name.startswith("__")]

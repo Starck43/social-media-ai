@@ -51,7 +51,7 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
     """Cron-based task that enqueues background jobs (collect/prune/digest/analyze/learn/reflect)."""
 
     # Direct writes bypass transfer checks and queued-job cleanup.
-    __allow_bulk_write__ = False
+    __allow_direct_write__ = False
     __tablename__ = "agent_tasks"
     __table_args__ = (
         UniqueConstraint("tenant_id", "name", name="uq_agent_task_tenant_name"),

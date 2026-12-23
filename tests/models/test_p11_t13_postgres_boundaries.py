@@ -148,28 +148,32 @@ async def test_filtered_prefetch_preserves_lookup_and_tenant_scope(pg_boundaries
     assert [source.id for source in rows[0].sources] == [fixture.active_source]
 
 
+def _source_values(fixture, name):
+    return dict(
+        platform_id=fixture.platform, name=name, external_id=name, source_type=SourceType.GROUP, is_active=False
+    )
+
+
 async def test_caller_session_keeps_rollback_ownership(pg_boundaries):
     fixture = pg_boundaries
     name = fixture.prefix + "-caller"
     with tenant_scope(fixture.own):
         async with fixture.factory() as session:
             await session.begin()
-            await fixture.tasks.create(
-                session=session, name=name, cron_expr="0 0 * * *", job_type="learn", payload={}, is_active=False
-            )
+            await fixture.sources.create(session=session, **_source_values(fixture, name))
             assert session.in_transaction()
             await session.rollback()
-        assert await fixture.tasks.count(name=name) == 0
+        assert await fixture.sources.count(name=name) == 0
 
 
 async def test_owned_success_and_duplicate_failure_have_separate_transactions(pg_boundaries):
     fixture = pg_boundaries
     name = fixture.prefix + "-owned"
-    values = dict(name=name, cron_expr="0 0 * * *", job_type="learn", payload={}, is_active=False)
+    values = _source_values(fixture, name)
     with tenant_scope(fixture.own):
-        row = await fixture.tasks.create(**values)
-        assert (await fixture.tasks.get(id=row.id)).name == name
+        row = await fixture.sources.create(**values)
+        assert (await fixture.sources.get(id=row.id)).name == name
         with pytest.raises(IntegrityError):
-            await fixture.tasks.create(**values)
-        assert await fixture.tasks.count(name=name) == 1
-        assert (await fixture.tasks.get(id=row.id)).name == name
+            await fixture.sources.create(**values)
+        assert await fixture.sources.count(name=name) == 1
+        assert (await fixture.sources.get(id=row.id)).name == name

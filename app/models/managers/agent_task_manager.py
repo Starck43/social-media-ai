@@ -98,7 +98,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         # before validating the scenario, so the FK failure is a domain error.
         stamped = await self._apply_tenant(session, dict(kwargs))
         await self._validate_scenario_binding(session, stamped["tenant_id"], stamped.get("agent_scenario_id"))
-        return await super().create(session=session, **stamped)
+        return await super()._create_row(session=session, **stamped)
 
     # Fields that define what the next occurrence will do. A change to any of
     # them makes an already queued occurrence a stale plan: it carries the
@@ -192,7 +192,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             kwargs.get("agent_scenario_id", current.agent_scenario_id),
         )
         replaces_pending = self._replaces_pending_occurrence(current, kwargs)
-        updated = await super().update_by_id(instance_id, session=session, **kwargs)
+        updated = await super()._update_row(instance_id, session=session, **kwargs)
         if replaces_pending and updated is not None:
             from .job_manager import JobManager
 
@@ -238,7 +238,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
         await compatibility_writer.delete_agent(session, current)
         await self._release_sources(session, current)
-        return await super().delete_by_id(instance_id, session=session)
+        return await super()._delete_row(instance_id, session=session)
 
     @require_permission("agenttask", ActionType.DELETE)
     async def delete(self, session: AsyncSession | None = None, **filters: Any) -> int:

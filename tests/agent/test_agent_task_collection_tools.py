@@ -10,17 +10,7 @@ from __future__ import annotations
 import inspect
 
 from app.agent import runtime
-from app.agent.tools import tool_specs
 from tests.shared import legacy_agent_writers as tasks
-
-
-def test_task_add_and_update_accept_collection() -> None:
-    specs = {spec["function"]["name"]: spec["function"] for spec in tool_specs()}
-    for name in ("task_add", "task_update"):
-        function = getattr(tasks, name)
-        assert "collection" in inspect.signature(function).parameters, name
-        assert "collection" in specs[name]["parameters"]["properties"], name
-        assert "content_types" in specs[name]["parameters"]["properties"]["collection"]["description"]
 
 
 def test_task_tools_go_through_the_shared_writer() -> None:

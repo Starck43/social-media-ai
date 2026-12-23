@@ -272,6 +272,24 @@ async def _authorize_step(session, run, plan, step, outputs):
                 # authorization, the local cache read and claimed checkpoint.
                 await lock_effect_preview_source(session, run.tenant_id, plan.bindings[0].resource_id)
             resources = await _resolve_bindings(session, run, plan, step, outputs)
+            if step.operation == "social.collect":
+                from app.services.social.vk_connections import check_canonical_read_access
+                from app.services.task_execution_plans import _step_vk_required_methods
+
+                methods = _step_vk_required_methods(step)
+                for resource in resources:
+                    if (
+                        resource.selection.vk_access is not None
+                        and not (
+                            await check_canonical_read_access(
+                                resource.selection.vk_access,
+                                tenant_id=run.tenant_id,
+                                actor_id=user.id,
+                                required_methods=methods,
+                            )
+                        ).allowed
+                    ):
+                        raise TaskRunStopped("resource_unavailable")
         required = None
         if step.operation.startswith("social.") and not plan.dry_run and plan.effect_rehearsal is None:
             from sqlalchemy.orm import selectinload
@@ -293,6 +311,22 @@ async def _authorize_step(session, run, plan, step, outputs):
             if step.operation == "social.collect" and step.parameters is not None:
                 payload["collection"] = step.parameters.get("collection")
             required = await required_capabilities(session, payload, sources=sources)
+        from app.services.social.vk_connections import fence_run_vk_renewal, run_vk_recheck_needed
+
+        if run_vk_recheck_needed():
+            from app.services.task_execution_plans import execution_plan_service
+
+            # A changed current revision or queue generation during refresh is
+            # not permission to continue the old approach against new bindings.
+            live = await execution_plan_service._revision(session, task)
+            if live is None or live.revision != run.revision:
+                raise TaskRunStopped("plan_revision_unavailable")
+            claim = current_claim()
+            await _locked_run(session, claim)
+            fence_run_vk_renewal(
+                (run.tenant_id, run.id, live.revision, run.principal_id, step.name, tuple(resources)),
+                will_execute=step.operation == "social.collect" and not plan.dry_run,
+            )
     return user, identity, payer, resources, required
 
 
@@ -305,10 +339,18 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
         if (
             step.operation.startswith(("social.", "web.")) or step.operation in {"disk.list_folder", "crm.read"}
         ) and not plan.dry_run:
-            async with async_session_maker() as authorization, authorization.begin():
-                user, identity, payer, resources, required = await _authorize_step(
-                    authorization, run, plan, step, outputs
-                )
+            from app.services.social.vk_connections import CanonicalVKRefreshPending, with_run_vk_renewal
+
+            async def authorize():
+                async with async_session_maker() as authorization, authorization.begin():
+                    return await _authorize_step(authorization, run, plan, step, outputs)
+
+            try:
+                user, identity, payer, resources, required = await with_run_vk_renewal(authorize)
+            except CanonicalVKRefreshPending:
+                # No collection/paid dispatch started. Let the existing bounded
+                # queue retry policy decide when the same job may run again.
+                raise TaskStepRetry from None
         else:
             user, identity, payer, resources, required = await _authorize_step(session, run, plan, step, outputs)
         if plan.dry_run and plan.effect_preview is None:
@@ -337,7 +379,30 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
 
             scope = catalog_execution_scope(payer) if payer is not None else without_catalog_access()
             with scope:
-                return await runtime_operations[step.operation](session, context, step, inputs, resources)
+                operation = runtime_operations[step.operation]
+                if step.operation == "social.collect" and not plan.dry_run:
+                    from app.services.social.vk_connections import canonical_collection_renewal
+
+                    async def recheck():
+                        # No planner/User lock is held during collection. Never
+                        # repeat a previous provider request or dispatch the step.
+                        try:
+                            again = await with_run_vk_renewal(authorize)
+                        except CanonicalVKRefreshPending:
+                            # Earlier pages may have been dispatched; do not
+                            # retry the whole step after an outbound boundary.
+                            raise TaskStepUnavailable("vk_refresh_pending") from None
+                        if again[1] != identity or again[2] != payer or tuple(again[3]) != tuple(resources):
+                            raise TaskRunStopped("task_authorization_lost")
+
+                    pins = {
+                        (run.tenant_id, run.principal_id, pin.credential_id)
+                        for resource in resources
+                        if (pin := resource.selection.vk_access) is not None and pin.mode == "user"
+                    }
+                    with canonical_collection_renewal(recheck, pins):
+                        return await operation(session, context, step, inputs, resources)
+                return await operation(session, context, step, inputs, resources)
     except (PermissionError, PlannerUnavailable):
         raise TaskRunStopped("task_authorization_lost") from None
 

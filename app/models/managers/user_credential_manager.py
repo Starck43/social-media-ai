@@ -46,11 +46,11 @@ class UserCredentialManager(BaseManager["UserCredential"]):
         return candidates[0] if candidates else None
 
     @asynccontextmanager
-    async def locked_vk_token(self, *, user_id: int):
+    async def locked_vk_token(self, *, user_id: int, credential_id: int | None = None):
         """Own a short transaction on a person's VK credential, across processes.
 
         Lock the stable user first, including when no credential exists, then
-        re-select the newest active token under a row lock. OAuth replacement
+        lock the exact selected active row, or the newest on unpinned login. OAuth replacement
         and refresh claim/finalization must all use this order. Never hold this
         context across HTTP: commit a durable refresh claim before sending it.
         The caller must pass the yielded session to every manager write.
@@ -62,6 +62,8 @@ class UserCredentialManager(BaseManager["UserCredential"]):
 
         if type(user_id) is not int or user_id <= 0:
             raise ValueError("A positive user ID is required")
+        if credential_id is not None and (type(credential_id) is not int or credential_id <= 0):
+            raise ValueError("A positive credential ID is required")
         async with self._get_owned_session() as session:
             # Bounded lock waits; this changes only the owned transaction.
             await session.execute(text("SET LOCAL lock_timeout = '5s'"))
@@ -70,15 +72,16 @@ class UserCredentialManager(BaseManager["UserCredential"]):
             )
             if owner is None:
                 raise PermissionError("An active credential owner is required")
+            query = select(UserCredential).where(
+                UserCredential.user_id == user_id,
+                UserCredential.platform == "vk",
+                UserCredential.kind == "user_token",
+                UserCredential.is_active.is_(True),
+            )
+            if credential_id is not None:
+                query = query.where(UserCredential.id == credential_id)
             row = await session.scalar(
-                select(UserCredential)
-                .where(
-                    UserCredential.user_id == user_id,
-                    UserCredential.platform == "vk",
-                    UserCredential.kind == "user_token",
-                    UserCredential.is_active.is_(True),
-                )
-                .order_by(
+                query.order_by(
                     func.coalesce(UserCredential.updated_at, UserCredential.created_at).desc(),
                     UserCredential.id.desc(),
                 )

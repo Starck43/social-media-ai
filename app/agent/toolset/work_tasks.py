@@ -38,6 +38,8 @@ async def _call(operation, *, conflict: str = "stale") -> Any:
     except PlannerConflict:
         return _failure(conflict)
     except (ExecutionPlanError, TaskRunAdmissionError) as error:
+        if isinstance(error, TaskRunAdmissionError) and error.code == "vk_refresh_pending":
+            return {"error": "The run has not started. Try again in a few seconds.", "code": error.code}
         if str(error) == "workspace_task_limit":
             return {"error": "Pause another schedule or change the workspace plan", "code": "workspace_task_limit"}
         return _failure("invalid")
@@ -397,6 +399,7 @@ async def work_task_decide(task_id: int, confirmation: str, reason: str = "") ->
 
 async def work_task_resolve_legacy(namespace: str, legacy_id: int) -> dict:
     from app.core.tenant_context import current_tenant_id
+
     from app.services.planner.legacy_migration import project_legacy_task
 
     projected = await _call(project_legacy_task(current_tenant_id(), namespace, legacy_id))

@@ -212,13 +212,21 @@ class TaskTriggerService:
             due = [_DueTrigger(*row) for row in rows]
 
         stats = {"due": len(due), "enqueued": 0, "failed": 0}
+        from app.services.social.vk_connections import CanonicalVKRefreshPending, with_run_vk_renewal
+
+        async def consume(observed):
+            async with async_session_maker() as session, session.begin():
+                return await self._consume(session, tenant_id, observed, now)
+
         for observed in due:
             try:
-                async with async_session_maker() as session:
-                    async with session.begin():
-                        outcome = await self._consume(session, tenant_id, observed, now)
+                outcome = await with_run_vk_renewal(lambda: consume(observed), wait_for_peer=False)
                 if outcome in {"enqueued", "failed"}:
                     stats[outcome] += 1
+            except CanonicalVKRefreshPending:
+                # No cursor advance, receipt, HTTP replay or failure log. The
+                # next normal tick re-reads the exact original due occurrence.
+                continue
             except Exception as exc:
                 # Keep unexpected failures retryable without exposing provider or plan details.
                 logger.error(

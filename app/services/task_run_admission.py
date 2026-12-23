@@ -5,10 +5,9 @@ import logging
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from functools import wraps
 from hashlib import sha256
 from itertools import islice
-
-from sqlalchemy import select
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import with_db_session
@@ -18,10 +17,18 @@ from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import Job, User
 from app.models.planner import Task, TaskRun, TaskTrigger
 from app.models.planner.execution_plan import TaskPlanRevision
+from app.types import ActionType
+from sqlalchemy import select
+
 from app.services.execution_plan_contracts import parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
+from app.services.social.vk_connections import (
+    CanonicalVKRefreshPending,
+    fence_run_vk_renewal,
+    run_vk_recheck_needed,
+    with_run_vk_renewal,
+)
 from app.services.task_execution_plans import execution_plan_service
-from app.types import ActionType
 
 CANONICAL_JOB_TYPE = "task.execute"
 ACTIVE_RUN_STATUSES = ("pending", "running")
@@ -199,6 +206,34 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
             TaskRun.status.in_(ACTIVE_RUN_STATUSES),
         )
     )
+    if run_vk_recheck_needed():
+        from app.services.social.vk_access import parse_vk_selection
+
+        live = [step for step in plan.steps if step.operation == "social.collect"]
+        names = {name for step in live for name in step.bindings}
+        pins = {
+            selected.credential_id
+            for binding in plan.bindings
+            if binding.name in names
+            and (selected := binding.selection().vk_access) is not None
+            and selected.mode == "user"
+        }
+        if plan.social_plan and any(not step.bindings and not step.inputs for step in live):
+            raw = plan.social_plan.get("vk_access")
+            if raw and (selected := parse_vk_selection(raw)).mode == "user":
+                pins.add(selected.credential_id)
+        fence_run_vk_renewal(
+            (
+                task.tenant_id,
+                task.id,
+                admitted.reference.revision,
+                principal_id,
+                fingerprint,
+                tuple(admitted.resources),
+            ),
+            will_execute=active_run_id is None and not plan.dry_run,
+            eligible={(task.tenant_id, principal_id, pin) for pin in pins},
+        )
     run = TaskRun(
         tenant_id=task.tenant_id,
         task_id=task.id,
@@ -267,6 +302,7 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
 async def _supersede_waiting(session, task, run_id):
     """Hold task admission lock, then queue Job -> Run locks; never wait on a worker."""
     from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR
+
     from app.services.task_run_worker import project_job_status
 
     runs = list(
@@ -315,6 +351,21 @@ async def _supersede_waiting(session, task, run_id):
     await project_job_status(session, task.tenant_id, run.id, job.id, "cancelled", code="task_cancelled")
     run.result = {**(run.result or {}), "reason": "superseded"}
     await session.flush()
+
+
+def _owned_manual_renewal(method):
+    @wraps(method)
+    async def wrapped(*args, **kwargs):
+        # A caller-owned transaction may have locks or uncommitted changes.
+        # Never commit/release it on behalf of the caller or renew inside it.
+        if kwargs.get("session") is not None:
+            return await method(*args, **kwargs)
+        try:
+            return await with_run_vk_renewal(lambda: method(*args, **kwargs))
+        except CanonicalVKRefreshPending:
+            raise TaskRunAdmissionError("vk_refresh_pending") from None
+
+    return wrapped
 
 
 class TaskRunService:
@@ -434,6 +485,7 @@ class TaskRunService:
             run=_receipt(existing, replayed=True),
         )
 
+    @_owned_manual_renewal
     @with_db_session
     async def admit_manual(
         self, task_id: int, *, expected_revision: int, request_key: str, replace_run_id: int | None = None, session=None
@@ -494,6 +546,7 @@ class TaskRunService:
             raise TaskRunAdmissionError("invalid_run")
 
         from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR, OPERATOR_CANCELLED_ERROR
+
         from app.services.task_run_worker import project_job_status
 
         task = await authorize_task_run(session, task_id, lock=True)

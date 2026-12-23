@@ -314,10 +314,17 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             imports=modules,
         )
         self.manager = module.JobManager.__new__(module.JobManager)
-        self.job = SimpleNamespace(id=7, attempts=1, max_attempts=3)
+        self.job = SimpleNamespace(id=7, attempts=1, max_attempts=3, task_run_id=None)
         self.manager.get = AsyncMock(return_value=self.job)
         self.manager.update_by_id = AsyncMock()
         self.manager._record_task_result = AsyncMock()
+
+    async def test_canonical_job_cannot_use_id_only_failure(self):
+        self.job.task_run_id = 13
+        with self.assertRaisesRegex(ValueError, "require an acquired claim"):
+            await self.manager.mark_failed(7, "failed")
+        self.manager.update_by_id.assert_not_awaited()
+        self.manager._record_task_result.assert_not_awaited()
 
     async def test_terminal_failure_metadata_written_with_status(self):
         result = {"status": "failed", "error": "invalid_structured_output", "llm_cost": 0.12}

@@ -170,6 +170,14 @@ async def test_retained_consent_cannot_reserve_after_contraction(drill, workspac
         async with async_session_maker() as db:
             task = AgentTask(tenant_id=tenant, name="Synthetic payer", cron_expr="0 8 * * *", job_type="collect")
             db.add(task)
+            db.add(
+                PersonalBillingAccount(
+                    user_id=user,
+                    configured_at=datetime.now(timezone.utc),
+                    daily_limit_usd=1,
+                    policy_version="personal-daily-cap-v1",
+                )
+            )
             await db.flush()
             key = task.id
             await db.execute(

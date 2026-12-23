@@ -49,7 +49,7 @@ async def has_maintenance_schedules(db):
     )
 
 
-async def check_guards(db) -> bool:
+async def check_guards(db, *, allow_parked: bool = True) -> bool:
     """Return whether the legacy store is required. Missing guards always stop normal operation."""
     # pg_trigger.tgtype encodes BEFORE/TRUNCATE (34) or BEFORE ROW
     # INSERT (7), INSERT/UPDATE (23), UPDATE/DELETE (27).
@@ -77,7 +77,9 @@ async def check_guards(db) -> bool:
         return True
     if guards == 4:
         if settings.DB_SCHEMA == "t12_drill":
-            if await _isolated_maintenance_only(db):
+            # Parking may hide a competing writer. A caller proving exclusive
+            # custody needs the same full contraction as an ordinary schema.
+            if await _isolated_maintenance_only(db) and (allow_parked or await _contracted_storage(db)):
                 return False
         elif await _contracted_storage(db):
             return False

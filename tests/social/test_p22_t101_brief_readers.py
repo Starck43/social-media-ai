@@ -1,15 +1,20 @@
-"""Signed personal history remains read-only while both old tables are parked."""
+"""Signed personal history and native Inbox on isolated storage transitions."""
 
+import asyncio
+import os
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event as sql_event
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job, Notification, NotificationDelivery, NotificationReceipt
 from app.services.notifications.inbox import PersonalInbox
+from app.services.notifications.messenger import messenger_service
 from app.services.social.brief_delivery_status import inbox_status
 from app.services.social.brief_history import _message_token, delivered_window
 from app.services.social.brief_schedule import schedule_for_task
@@ -18,10 +23,10 @@ from tests.shared.fixtures.personal_workspace import personal_world as personal_
 from tests.shared.legacy_brief_dispatch import publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
 from tests.shared.legacy_task_creation import create_legacy_schedule
-from tests.shared.maintenance_storage import without_schedules
+from tests.shared.maintenance_storage import committed_contraction, without_schedules
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
-from tests.social.test_p22_t98_native_brief_db import DUE, LATE, _execute, _slot
+from tests.social.test_p22_t98_native_brief_db import DUE, LATE, _execute, _save, _slot
 from tests.social.test_p22_t98_native_brief_db import case as case
 from tests.social.test_p22_t98_native_brief_db import historical_delivery as historical_delivery
 from tests.social.test_p22_t98_native_brief_db import isolated_target as isolated_target
@@ -185,3 +190,89 @@ async def test_missing_seal_never_authorizes_a_status_read(case):
         async with without_schedules():
             with pytest.raises(RuntimeError, match="maintenance guard missing"):
                 await inbox_status(row.tenant_id, row.user_id)
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+async def test_parked_aliases_never_authorize_a_native_brief(case, sealed):
+    world, row = case
+    with owner_scope(world):
+        async with without_schedules(seal=sealed):
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await admit_due(row.id, DUE, now=LATE)
+        async with async_session_maker() as db:
+            assert await db.scalar(select(Job.id).filter_by(tenant_id=row.tenant_id)) is None
+        assert (await inbox_status(row.tenant_id, row.user_id)).saved_at == DUE
+
+
+@pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires a named private contraction clone")
+async def test_native_brief_claim_and_receipt_survive_committed_removal(personal_world, monkeypatch):
+    world = personal_world
+    tenant, user = world.tenants[0].id, world.users[0].id
+    monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", True)
+    send = AsyncMock(side_effect=AssertionError("Inbox only"))
+    monkeypatch.setattr(messenger_service, "send_notification", send)
+    async with committed_contraction():
+        row = await _save(world)
+        assert row.next_due_at == DUE
+        with tenant_scope(tenant):
+            claims = await asyncio.gather(admit_due(row.id, DUE, now=LATE), admit_due(row.id, DUE, now=LATE))
+            (job_id,) = [claim for claim in claims if claim is not None]
+            result = await _execute(job_id)
+            assert result["result"]["status"] == "queued"
+            notification = result["result"]["notification_id"]
+            slot = await _slot(job_id)
+            assert slot.notification_id == notification
+            async with async_session_maker() as db, db.begin():
+                job = await db.get(Job, job_id)
+                assert job.status == "done" and job.agent_task_id is None
+                job.status = "pending"  # Replay this settled attempt on the private clone only.
+            replay = await _execute(job_id)
+            assert replay["result"] == {"status": "skipped", "reason": "native_brief_already_published"}
+        with owner_scope(world):
+            window = await delivered_window(tenant, user, notification_id=notification)
+            assert await delivered_window(tenant, user, token=slot.intent_token) == window
+            assert window.origin == ("social_morning_brief_v2", slot.id)
+
+    with owner_scope(world):
+        assert await delivered_window(tenant, user, notification_id=notification) == window
+        assert await admit_due(row.id, DUE, now=LATE) is None
+        async with async_session_maker() as db:
+            assert await db.scalar(select(AgentTask.id).filter_by(tenant_id=tenant)) is None
+            receipts = await db.scalars(select(NotificationReceipt.user_id).filter_by(notification_id=notification))
+            assert receipts.all() == [user]
+            assert await db.scalar(select(NotificationDelivery.id).filter_by(tenant_id=tenant)) is None
+            assert (await db.scalars(select(Job.id).filter_by(tenant_id=tenant))).all() == [job_id]
+            events = await db.scalars(
+                select(Notification.id).filter_by(tenant_id=tenant, related_entity_type="social_morning_brief_v2")
+            )
+            assert events.all() == [notification]
+        assert (await inbox_status(tenant, user)).saved_at == DUE + timedelta(days=1)
+    send.assert_not_awaited()
+
+
+@pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires a named private contraction clone")
+async def test_committed_removal_preserves_the_issued_v1_history_hold(brief_world, monkeypatch):
+    world = brief_world
+    tenant, user = world.tenants[0].id, world.users[0].id
+    monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", True)
+    with owner_scope(world):
+        task = await configure_schedule(
+            tenant, user, local_time="09:00", timezone_name="Europe/Kirov", days=2, now=DUE - timedelta(hours=1)
+        )
+        notice = await publish_dispatch(
+            schedule_for_task(task),
+            task_id=task.id,
+            task_config_token=task.payload["signed_config"],
+            scheduled_for=DUE,
+        )
+        before = await delivered_window(tenant, user, notification_id=notice)
+        async with async_session_maker() as db, db.begin():
+            await db.delete(await db.get(AgentTask, task.id))
+        async with committed_contraction():
+            with pytest.raises(PermissionError, match="native_brief_legacy_history_unresolved"):
+                await _save(world)
+            assert await delivered_window(tenant, user, notification_id=notice) == before
+            assert (await inbox_status(tenant, user)).saved_at is None
+        assert await delivered_window(tenant, user, notification_id=notice) == before
+        async with async_session_maker() as db:
+            assert await db.scalar(select(Job.id).filter_by(tenant_id=tenant)) is None

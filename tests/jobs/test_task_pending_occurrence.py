@@ -207,9 +207,25 @@ async def assert_still_blocked(waiter: asyncio.Task, *, timeout: float = 0.5) ->
 
 
 @pytest.fixture
-async def workspace():
+async def plan_holder():
+    role = await PlatformRole.objects.get(codename="user")
+    tag = f"occurrence-{uuid4().hex}"
+    user = await User.objects.create(
+        username=tag, email=f"{tag}@example.invalid", hashed_password="synthetic", role_id=role.id, is_active=True
+    )
+    try:
+        yield user
+    finally:
+        await User.objects.delete_by_id(user.id)
+
+
+@pytest.fixture
+async def workspace(plan_holder):
     tenant = await Tenant.objects.create(
-        name="Pending occurrence test", slug=f"occurrence-{uuid4().hex}", plan="business"
+        name="Pending occurrence test",
+        slug=f"occurrence-{uuid4().hex}",
+        plan="business",
+        plan_holder_user_id=plan_holder.id,
     )
     try:
         yield tenant
@@ -335,7 +351,10 @@ async def test_each_delete_route_drops_the_stale_pending_row_and_keeps_history_a
     neighbour = await make_task(tenant, next_run_at=utc_now() - timedelta(minutes=1))
     neighbour_pending = await make_job(tenant, neighbour)
     other = await Tenant.objects.create(
-        name="Pending occurrence delete neighbour", slug=f"occurrence-{uuid4().hex}", plan="business"
+        name="Pending occurrence delete neighbour",
+        slug=f"occurrence-{uuid4().hex}",
+        plan="business",
+        plan_holder_user_id=tenant.plan_holder_user_id,
     )
     try:
         other_task = await make_task(other, next_run_at=utc_now() - timedelta(minutes=1))
@@ -462,7 +481,10 @@ async def test_foreign_workspace_source_is_rejected_without_touching_links_or_oc
     await mutate_sources(tenant, task, "set", [linked.id])
     pending = await make_job(tenant, task)
     other = await Tenant.objects.create(
-        name="Pending occurrence stranger", slug=f"occurrence-{uuid4().hex}", plan="business"
+        name="Pending occurrence stranger",
+        slug=f"occurrence-{uuid4().hex}",
+        plan="business",
+        plan_holder_user_id=tenant.plan_holder_user_id,
     )
     try:
         foreign = await make_source(other, "foreign")
@@ -493,7 +515,10 @@ async def test_bulk_update_invalidates_pending_occurrences_within_the_tenant_onl
     done = await make_job(tenant, second, status="done")
 
     other = await Tenant.objects.create(
-        name="Pending occurrence neighbour", slug=f"occurrence-{uuid4().hex}", plan="business"
+        name="Pending occurrence neighbour",
+        slug=f"occurrence-{uuid4().hex}",
+        plan="business",
+        plan_holder_user_id=tenant.plan_holder_user_id,
     )
     try:
         other_task = await make_task(other, next_run_at=utc_now() - timedelta(minutes=1))

@@ -1,4 +1,4 @@
-"""Actual-source scope and task-link checks with local doubles, never an engine."""
+"""Personal catalog and worker scope checks with local doubles, never an engine."""
 
 from __future__ import annotations
 

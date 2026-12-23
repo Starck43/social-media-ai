@@ -1166,13 +1166,64 @@ def _retry_job_state(job, source_id: int) -> tuple[str, dict]:
     return state, progress
 
 
+async def _analysis_readers(tenant_id: int, source_id: int, *, source_is_active: bool, can_open: bool):
+    """Resolve explicit schedules and current plan readers under the same task visibility check."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models.planner import Task
+    from app.models.planner.legacy import LegacyTaskId
+    from app.services.collection.source_deletion import legacy_source_storage, plan_source_readers
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+    from app.types import ActionType
+
+    async with async_session_maker() as session:
+        schedules = []
+        if await legacy_source_storage(session):
+            from app.models.managers.agent_task_manager import AgentTaskManager
+
+            schedules = await AgentTaskManager().for_source(source_id, tenant_id, source_is_active=source_is_active)
+        if not can_open:
+            return schedules, {}, {}
+        try:
+            tenant, actor, role = await task_service.action_actor(session, ActionType.VIEW)
+        except PermissionError:
+            return schedules, {}, {}
+        if tenant != tenant_id:
+            return [], {}, {}
+
+        visible = (Task.tenant_id == tenant, task_service.visibility(actor, role))
+        plans = plan_source_readers(tenant, [source_id]).subquery()
+        rows = await session.scalars(
+            select(Task).join(plans, plans.c.task_id == Task.id).where(*visible).order_by(Task.id.desc())
+        )
+        titles = {task.id: task_service.project(task).title for task in rows}
+
+        # An all-active default is a label even if it has a canonical mirror.
+        linked = [task.id for task in schedules if any(source.id == source_id for source in task.sources)]
+        if not linked:
+            return schedules, {}, titles
+        aliases = await session.execute(
+            select(LegacyTaskId.legacy_id, Task.id)
+            .join(Task, Task.id == LegacyTaskId.task_id)
+            .where(
+                *visible,
+                LegacyTaskId.tenant_id == tenant,
+                LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+                LegacyTaskId.legacy_id.in_(linked),
+                LegacyTaskId.readable_mapping(),
+            )
+        )
+        return schedules, dict(aliases.all()), titles
+
+
 async def _analysis_retry_context(
     request, row, display, *, retry_job_id: int | None = None, origin_url: str | None = None
 ) -> dict:
     """Build a tenant/source-scoped retry view; never infer a retry from similar history."""
     from app.core.tenant_context import tenant_scope
     from app.models import AgentScenario, AIAnalytics, CollectedItem, Job
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.job_manager import JobManager
     from app.services.ai.analysis_retry import parse_staged_window
 
@@ -1286,40 +1337,25 @@ async def _analysis_retry_context(
                 context["blocking"].append(
                     {"job_id": job.id, "job_type": job.job_type, "status": status, "progress": progress}
                 )
-        if perms_can(request, "agenttask", "view"):
-            tasks = await AgentTaskManager().for_source(
-                row.source_id,
+        if row.source and row.source.tenant_id == tenant_id and perms_can(request, "agenttask", "view"):
+            schedules, aliases, titles = await _analysis_readers(
                 tenant_id,
+                row.source_id,
                 source_is_active=bool(getattr(row.source, "is_active", True)),
+                can_open=perms_can(request, "plannertask", "view"),
             )
             origin = _safe_analytics_return(origin_url) or f"/analytics/{row.id}"
-            # `/tasks/{id}` is the canonical planner-task surface, not the
-            # legacy AgentTask record: an AgentTask id is a valid link only
-            # when its `agent` legacy mapping resolves to a canonical task
-            # the viewer may open. Unlinked all-active schedules (the
-            # generated defaults), unmapped tasks and tasks the viewer
-            # cannot open stay non-clickable labels, never dead links.
-            can_open_tasks = perms_can(request, "plannertask", "view")
-            for task in tasks:
-                linked = any(
-                    getattr(source, "id", None) == row.source_id for source in (getattr(task, "sources", None) or [])
-                )
-                url = None
-                if linked and can_open_tasks and type(getattr(task, "id", None)) is int and task.id > 0:
-                    try:
-                        from app.services.planner.legacy_migration import project_legacy_task
-
-                        canonical = await project_legacy_task(tenant_id, "agent", task.id)
-                        canonical_id = getattr(canonical, "id", None)
-                        if type(canonical_id) is int and canonical_id > 0:
-                            url = _analytics_url(request, f"/tasks/{canonical_id}", return_to=origin)
-                    except Exception:  # noqa: BLE001 — unmapped/invisible tasks remain plain labels
-                        url = None
+            links = {tid: {"id": tid, "name": name, "linked": True} for tid, name in titles.items()}
+            for task in schedules:
+                linked = any(source.id == row.source_id for source in task.sources)
                 entry = {"id": task.id, "name": task.name, "linked": linked}
-                if url is not None:
-                    context["task_links"].append({**entry, "url": url})
+                if linked and task.id in aliases:
+                    links.setdefault(aliases[task.id], entry)
                 else:
                     context["task_labels"].append(entry)
+            for task_id, entry in links.items():
+                url = _analytics_url(request, f"/tasks/{task_id}", return_to=origin)
+                context["task_links"].append({**entry, "url": url})
 
     if selected_job is not None:
         raw_result = selected_job.result if isinstance(selected_job.result, dict) else {}

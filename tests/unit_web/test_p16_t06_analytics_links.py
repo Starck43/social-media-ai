@@ -1,6 +1,6 @@
 """P16-T06 analytics task links: `/tasks/{id}` is the canonical planner
-surface, so only source-linked tasks with a verified legacy mapping and
-plannertask.view render as links; generated defaults and inaccessible or
+surface. Visible native plans and explicitly linked, readable aliases
+render as links with plannertask.view. Generated defaults and inaccessible or
 unmapped tasks render as plain labels."""
 
 from __future__ import annotations
@@ -55,11 +55,11 @@ def _retry_scope(tasks, *, perms):
     from app.services.ai.analysis_retry import parse_staged_window
 
     scope = _functions("_retry_job_state", "_analysis_retry_context")
-    task_manager = NS(for_source=AsyncMock(return_value=list(tasks)))
+    readers = AsyncMock(return_value=(list(tasks), {}, {}))
     scope.update(
         AIAnalytics=NS(objects=NS()),
         AgentScenario=NS(objects=NS(filter=lambda **_kwargs: _Query(None))),
-        AgentTaskManager=lambda: task_manager,
+        _analysis_readers=readers,
         CollectedItem=NS(objects=NS(count_for_source=AsyncMock(return_value=0))),
         Job=NS(objects=NS(filter=lambda **_kwargs: _Query(None))),
         JobManager=lambda: NS(
@@ -82,7 +82,7 @@ def _retry_scope(tasks, *, perms):
         "scenario_metadata": {},
     }
     row = NS(id=1127, tenant_id=7, source_id=2939, source=NS(tenant_id=7, is_active=True, name="Source"))
-    return scope, row, display, task_manager
+    return scope, row, display, readers
 
 
 def _task(task_id, name, *, linked):
@@ -92,28 +92,42 @@ def _task(task_id, name, *, linked):
 
 @pytest.mark.asyncio
 async def test_source_linked_mapped_task_renders_canonical_link():
-    scope, row, display, _manager = _retry_scope(
+    scope, row, display, readers = _retry_scope(
         [_task(51, "Daily analysis", linked=True)],
         perms={("agenttask", "view"), ("plannertask", "view")},
     )
-    scope["project_legacy_task"] = AsyncMock(return_value=NS(id=77))
 
+    readers.return_value[1][51] = 77
     context = await scope["_analysis_retry_context"](NS(), row, display, origin_url="/analytics/1127")
 
     assert context["task_labels"] == []
     assert context["task_links"] == [
         {"id": 51, "name": "Daily analysis", "linked": True, "url": "/tasks/77?return_to=/analytics/1127"}
     ]
-    scope["project_legacy_task"].assert_awaited_once_with(7, "agent", 51)
+    readers.assert_awaited_once_with(7, 2939, source_is_active=True, can_open=True)
+
+
+@pytest.mark.asyncio
+async def test_native_readers_deduplicate_visible_aliases_and_keep_return_path():
+    scope, row, display, readers = _retry_scope(
+        [_task(51, "Legacy", linked=True)],
+        perms={("agenttask", "view"), ("plannertask", "view")},
+    )
+    readers.return_value = (readers.return_value[0], {51: 77}, {77: "Current", 51: "Other"})
+    context = await scope["_analysis_retry_context"](NS(), row, display, origin_url="/analytics/1127")
+    assert context["task_labels"] == []
+    assert [(task["name"], task["url"]) for task in context["task_links"]] == [
+        ("Current", "/tasks/77?return_to=/analytics/1127"),
+        ("Other", "/tasks/51?return_to=/analytics/1127"),
+    ]
 
 
 @pytest.mark.asyncio
 async def test_unlinked_generated_default_is_label_not_link():
-    scope, row, display, _manager = _retry_scope(
+    scope, row, display, readers = _retry_scope(
         [_task(52, "daily-analyze", linked=False)],
         perms={("agenttask", "view"), ("plannertask", "view")},
     )
-    scope["project_legacy_task"] = AsyncMock(return_value=NS(id=78))
 
     context = await scope["_analysis_retry_context"](NS(), row, display, origin_url="/analytics/1127")
 
@@ -123,23 +137,21 @@ async def test_unlinked_generated_default_is_label_not_link():
 
 @pytest.mark.asyncio
 async def test_linked_but_inaccessible_or_unmapped_task_is_label():
-    scope, row, display, _manager = _retry_scope(
+    scope, row, display, readers = _retry_scope(
         [_task(53, "Private analysis", linked=True)],
         perms={("agenttask", "view")},
     )
-    scope["project_legacy_task"] = AsyncMock(return_value=NS(id=79))
 
     context = await scope["_analysis_retry_context"](NS(), row, display, origin_url="/analytics/1127")
 
     assert context["task_links"] == []
     assert context["task_labels"][0]["name"] == "Private analysis"
-    scope["project_legacy_task"].assert_not_awaited()
+    readers.assert_awaited_once_with(7, 2939, source_is_active=True, can_open=False)
 
-    scope, row, display, _manager = _retry_scope(
+    scope, row, display, readers = _retry_scope(
         [_task(53, "Private analysis", linked=True)],
         perms={("agenttask", "view"), ("plannertask", "view")},
     )
-    scope["project_legacy_task"] = AsyncMock(side_effect=LookupError("unmapped"))
 
     context = await scope["_analysis_retry_context"](NS(), row, display, origin_url="/analytics/1127")
 
@@ -153,13 +165,12 @@ async def test_without_agenttask_view_no_task_entries_at_all():
         [_task(51, "Daily analysis", linked=True)],
         perms=set(),
     )
-    scope["project_legacy_task"] = AsyncMock(return_value=NS(id=77))
 
     context = await scope["_analysis_retry_context"](NS(), row, display, origin_url="/analytics/1127")
 
     assert context["task_links"] == []
     assert context["task_labels"] == []
-    manager.for_source.assert_not_awaited()
+    manager.assert_not_awaited()
 
 
 def test_backfill_fills_title_and_text_even_when_media_metadata_present():

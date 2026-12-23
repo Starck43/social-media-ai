@@ -67,13 +67,13 @@ def retry_scope(job, *, other_jobs=()):
     count_for_source = AsyncMock(return_value=4)
     source_jobs = AsyncMock(return_value=list(other_jobs) + [job])
     job_manager = NS(source_progress_jobs=source_jobs, pending_analysis_retry_matches=Mock(return_value=False))
-    task_manager = NS(for_source=AsyncMock(return_value=[]))
+    readers = AsyncMock(return_value=([], {}, {}))
     collected = NS(count_for_source=count_for_source)
     scope = functions("_retry_job_state", "_analysis_retry_context")
     scope.update(
         AIAnalytics=NS(objects=NS()),
         AgentScenario=NS(objects=NS(filter=lambda **_kwargs: Query(None))),
-        AgentTaskManager=lambda: task_manager,
+        _analysis_readers=readers,
         CollectedItem=NS(objects=collected),
         Job=NS(objects=NS(filter=lambda **kwargs: _capture_query(job_query, kwargs))),
         JobManager=lambda: job_manager,
@@ -103,7 +103,7 @@ def retry_scope(job, *, other_jobs=()):
         "scenario_metadata": {},
     }
     row = NS(id=1127, tenant_id=7, source_id=2939, source=NS(tenant_id=7, is_active=True, name="Source"))
-    return scope, row, display, job_query, count_for_source, source_jobs, task_manager, job_manager
+    return scope, row, display, job_query, count_for_source, source_jobs, readers, job_manager
 
 
 def _capture_query(query, kwargs):
@@ -311,16 +311,16 @@ def test_running_state_uses_job_heartbeat_not_source_projection():
 @pytest.mark.asyncio
 async def test_complete_summary_with_legacy_metrics_does_not_query_retry_backlog_or_activity():
     job = NS(id=20, tenant_id=7, job_type="analyze", status="done", payload={}, result={})
-    scope, row, display, _query, count, source_jobs, task_manager, _manager = retry_scope(job)
+    scope, row, display, _query, count, source_jobs, readers, _manager = retry_scope(job)
     display.update(coverage={"incomplete": False}, analysis_summary="complete", metrics_legacy=True)
-    task_manager.for_source = AsyncMock(return_value=[NS(id=51, name="Daily analysis")])
+    readers.return_value = ([NS(id=51, name="Daily analysis", sources=[])], {}, {})
     scope["perms_can"] = lambda _request, model, action: (model, action) == ("agenttask", "view")
     context = await scope["_analysis_retry_context"](NS(), row, display)
     assert context["needed"] is False
     assert context["available"] is False
     count.assert_not_awaited()
     source_jobs.assert_not_awaited()
-    task_manager.for_source.assert_awaited_once_with(2939, 7, source_is_active=True)
+    readers.assert_awaited_once_with(7, 2939, source_is_active=True, can_open=False)
     # An unlinked all-active schedule is a plain label, never a /tasks/{id} link:
     # that surface is canonical, and this task has no verified mapping to it.
     assert context["task_links"] == []

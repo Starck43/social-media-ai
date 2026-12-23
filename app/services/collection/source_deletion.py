@@ -101,7 +101,7 @@ class SourceDeletion:
     paused_tasks: tuple[TaskRef, ...] = ()
 
 
-def _plan_dependencies(tenant_id: int, source_ids: list[int]):
+def plan_source_readers(tenant_id: int, source_ids: list[int]):
     """Protect current plans, pinned schedules and unfinished runs. Never expose private task IDs."""
     from app.models import Source
     from app.models.planner import TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
@@ -219,7 +219,7 @@ async def legacy_source_storage(session: AsyncSession) -> bool:
 async def current_source_reader_keys(session: AsyncSession, tenant_id: int, source_ids: list[int]):
     if await legacy_source_storage(session):
         return source_reader_keys(tenant_id, source_ids)
-    plans = _plan_dependencies(tenant_id, source_ids).subquery()
+    plans = plan_source_readers(tenant_id, source_ids).subquery()
     return select(plans.c.source_id, plans.c.task_id.label("reader_id")).subquery()
 
 
@@ -257,7 +257,7 @@ def source_reader_keys(tenant_id: int, source_ids: list[int]):
         )
         .where(AgentTask.tenant_id == tenant_id)
     )
-    plans = _plan_dependencies(tenant_id, source_ids).subquery()
+    plans = plan_source_readers(tenant_id, source_ids).subquery()
     return union(readers, select(plans.c.source_id, plans.c.task_id)).subquery()
 
 
@@ -267,7 +267,7 @@ def source_usage_statement(tenant_id: int, source_ids: list[int]):
 
 
 async def plan_source_counts(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> dict[int, int]:
-    readers = _plan_dependencies(tenant_id, source_ids).subquery()
+    readers = plan_source_readers(tenant_id, source_ids).subquery()
     return dict((await session.execute(select(readers.c.source_id, func.count()).group_by(readers.c.source_id))).all())
 
 

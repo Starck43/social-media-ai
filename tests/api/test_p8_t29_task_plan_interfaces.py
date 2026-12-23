@@ -19,6 +19,15 @@ from tests.shared.legacy_api_writers import run_task_plan
 __source_only__ = True
 
 
+def test_v1_task_module_keeps_reads_and_preview_without_write_bodies():
+    from app.schemas import task
+
+    for name in ("TaskCreate", "TaskUpdate", "TaskRunRequest", "TaskPlanRunRequest"):
+        assert not hasattr(task, name)
+    assert task.TaskPlanPreviewRequest is TaskPlanPreviewRequest
+    assert "id" in task.TaskResponse.model_fields
+
+
 def _plan() -> dict:
     return {
         "version": 1,

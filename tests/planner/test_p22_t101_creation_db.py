@@ -75,3 +75,29 @@ async def test_historical_assignment_shares_card_and_keeps_result_scoped(workspa
         assert await legacy_assignment.linked_planner(agent) == {"status": "unavailable"}
         with pytest.raises(PlannerUnavailable, match="result_unavailable"):
             await legacy_assignment.result_preview(agent.id, job.id)
+
+
+@pytest.mark.parametrize("entry", ["bound", "manager", "operator"])
+async def test_retired_schedule_create_does_not_insert_even_with_grants(workspace, entry):
+    from app.core.permissions import operator_permission_scope
+    from app.core.tenant_context import tenant_scope
+    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.tasks.schedule_storage import ScheduleRetired
+
+    tenant = workspace.tenants[0].id
+    values = dict(name="Stale writer", cron_expr="@once", job_type="collect", tenant_id=tenant)
+    with workspace.scope():
+        if entry == "bound":
+            with pytest.raises(ScheduleRetired, match="retired_schedule_create"):
+                await AgentTask.objects.create(**values)
+        elif entry == "operator":
+            with tenant_scope(bypass=True), operator_permission_scope():
+                with pytest.raises(ScheduleRetired, match="retired_schedule_create"):
+                    await AgentTask.objects.create(**values)
+        else:
+            async with async_session_maker() as db, db.begin():
+                with pytest.raises(ScheduleRetired, match="retired_schedule_create"):
+                    await AgentTaskManager().create(**values, session=db)
+                assert await db.scalar(select(AgentTask.id).filter_by(tenant_id=tenant)) is None
+        assert not await AgentTask.objects.filter(tenant_id=tenant).exists()
+        assert not await Job.objects.filter(tenant_id=tenant).exists()

@@ -903,8 +903,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
     ) -> Optional[dict[str, Any]]:
         """Process an authorized schedule under the workspace and task locks in the admission transaction."""
         from sqlalchemy import select
+        from sqlalchemy.orm import selectinload
 
         from app.core.config import settings
+        from app.core.tenant_context import TenantContextError
         from app.tasks.cron import next_run_at
 
         from ..collection.source import Source

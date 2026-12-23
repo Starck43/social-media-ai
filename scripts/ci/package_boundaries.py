@@ -24,7 +24,7 @@ EXPECTED_IMPORTS = {
     "app.services.collection": set(),
     "app.services.collection.intent": {"app.core.config"},
     "app.services.social.vk_access": {"app.utils.identifiers"},
-    "app.services.task_contracts": {"app.services.task_plans"},
+    "app.services.task_contracts": set(),
     "app.services.task_plans": {
         "app.integrations.catalog.task_capabilities",
         "app.services.collection.intent",
@@ -65,7 +65,6 @@ EXPECTED_IMPORTS = {
 EXTERNAL_IMPORTS = {
     "app.core.config": {"dotenv", "pydantic", "pydantic_settings"},
     "app.core.settings_views": {"pydantic"},
-    "app.services.task_contracts": {"pydantic"},
     # The DatabaseEnum mixin is SQLAlchemy-typed by design; the library edge
     # is reviewed here, it is not an app.models persistence edge.
     "app.utils.db_enums": {"sqlalchemy", "sqlalchemy.orm"},

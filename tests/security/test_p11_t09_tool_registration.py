@@ -307,7 +307,7 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "HANDLERS" for t in n.targets)
         )
         job_names = [ast.literal_eval(k) for k in handler_map.keys]
-        launch = load_source("_p11_t09_real_launch", "app/services/task_contracts.py")
+        links = load_source("_p11_t09_schedule_links", "app/services/task_contracts.py")
         modules = {
             "app": package("app", root / "app"),
             "app.agent": package("app.agent", root / "app/agent"),
@@ -324,7 +324,7 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
             "app.models.managers.llm_model_manager": module_with(LLMModelManager=Model),
             "app.services.ai.llm_client": module_with(LLMClientFactory=Model, journal_chat_attempt=AsyncMock()),
             "app.services.ai.reporting": module_with(ReportAggregator=Model),
-            "app.services.task_contracts": launch,
+            "app.services.task_contracts": links,
             "app.jobs": package("app.jobs", root / "app/jobs"),
             "app.jobs.handlers": module_with(HANDLERS=dict.fromkeys(job_names)),
         }

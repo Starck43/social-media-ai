@@ -45,7 +45,7 @@ TZ criteria: tasks with deadlines/priorities (T01); reminders 1 day/week ahead (
 5. [P16-T05 accepted](../audit/p16/p16-t05.md) — Birthday tasks and event templates.
 6. [P16-T06](../audit/p16/p16-t06.md) — scheduled agent job failures repaired (calendar payload boundary, scoped payer fallback/skip, truthful diagnostics), analytics task links honest (verified canonical links or labels, evidence text backfill), public residue inventoried and owner-approved cleanup executed · DONE 2026-12-09, accepted `a56f7536`, merged `5475db82`
 7. [P16-T07](../audit/p16/p16-t07.md) — honest run counters (newly staged vs returned records, readable analysis-failure phase text) · DONE 2026-12-10, accepted `f1ac651e`, merged `96d7bc70`
-   - [P16-T07-F1 — Source reads through run progress projection](../tasks/p16-t07-f1.md).
+   - [P16-T07-F1 — Source reads through run progress projection](../audit/p16/p16-t07-f1.md). **DONE** (2026-12-24 MSK; accepted `f2c7c84c`, integrated `dc7babcc`, [#750](https://github.com/Starck43/social-media-ai/pull/750)).
 
 [P22-T93](../audit/p22/p22-t93.md) adds typed read selection for tasks; it does not
 replace these planner services or change calendar synchronization authority.

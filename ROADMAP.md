@@ -45,8 +45,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`
 - [P22-T142](docs/tasks/p22-t142.md) Task list run state: upward action menu, failure reason, restart, status borders — **READY** · Perch · `cli-cwd-85a8a9acad367c1c` · `P2` · `C3`
 - [P22-T94-F7](docs/tasks/p22-t94-f7.md) Cases comparison workspace and version-bound approvals — **IN_PROGRESS** · Astra · `Sentinel_c3f6b25c7fb88191beb2cf8eee804730` · `P2` · `C4`
-- [P11-T10-F1](docs/tasks/p11-t10-f1.md) Exercise operator CLI boundaries through public commands — **IN_PROGRESS** · Sol · `Sentinel_c3f6b25c7fb88191beb2cf8eee804730` · `P2` · `C3`
-- [P16-T07-F1](docs/tasks/p16-t07-f1.md) Verify real source coverage reaches the run projection — **IN_PROGRESS** · Sol · `Sentinel_c3f6b25c7fb88191beb2cf8eee804730` · `P2` · `C3`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 

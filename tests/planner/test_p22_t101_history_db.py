@@ -831,6 +831,8 @@ async def test_frozen_attachment_preserves_both_issued_names(history, workspace)
         await verify()
         with workspace.scope(1):
             await hidden()
+        with workspace.scope(grants=set()):
+            await hidden()
         async with async_session_maker() as db:
             alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=parent.id))
             original = alias.details

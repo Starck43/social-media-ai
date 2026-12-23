@@ -259,10 +259,10 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('input[name="source_types"]', js)
         self.assertIn('params.append("source_types", input.value)', js)
         # Missing access is fixed at the point of need, not only in settings.
-        self.assertIn("data-vk-connect", auto_tpl)
-        self.assertIn("/connections/vk/authorize", auto_tpl)
+        self.assertIn('connector_launcher("vk",', auto_tpl)
         self.assertIn('data.code === "population_auth_required"', js)
-        self.assertIn('connect.href = "/connections/vk/authorize"', js)
+        self.assertIn('connect.dataset.dialogOpen = "source-connect-dialog"', js)
+        self.assertIn("connect.dataset.sourceConnect = platform", js)
 
     def test_no_raw_cron_and_explicit_scope_and_concise_task_schedules(self):
         auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
@@ -373,9 +373,10 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
 
         # Verify social_plan code allows selected sources with empty queries even when city is present
         self.assertIn('if has_vk and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src)
+        self.assertIn("has_discovery_platform = has_vk or has_telegram", te_src)
         self.assertIn(
-            'elif has_vk and not queries and (global_search or has_anchor or form.get("search_everywhere") == "yes"):',
-            te_src,
+            'has_discovery_platform and not queries and (global_search or has_anchor or form.get("search_everywhere") == "yes")',
+            " ".join(te_src.split()),
         )
 
     def test_draft_persistence_and_repeated_source_types_wiring(self):

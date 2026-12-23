@@ -178,6 +178,30 @@ async def test_source_queue_keeps_transaction_and_tenant_boundaries(drill, works
             assert list(await db.scalars(select(Job.id))) == [committed.id]
 
 
+@pytest.mark.parametrize("kind", ["collect", "analyze"])
+async def test_source_replacement_cannot_bypass_an_owned_job(drill, workspace, vk_sources, kind):
+    from app.jobs.claim_outcomes import JobClaim, OutcomeAck
+    from app.jobs.source_activity import SourceJobBusy
+    from app.models.managers.job_manager import JobManager
+
+    manager = JobManager()
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task = await _schedule(db, workspace.tenants[0].id, "Owned occurrence", kind)
+        payload = {"source_ids": [vk_sources[0]]}
+        first = await manager.admit_source_job(kind, payload, agent_task_id=task, run_at=NOW)
+        claim = JobClaim.capture(await manager.claim_job(first.id, now=NOW))
+        with pytest.raises(TypeError, match="supersede_unfinished"):
+            await manager.admit_source_job(kind, payload, agent_task_id=task, supersede_unfinished=True)
+        with pytest.raises(SourceJobBusy) as conflict:
+            await manager.admit_source_job(kind, payload, agent_task_id=task)
+        assert conflict.value.job.id == first.id
+        finished = await manager.mark_done(first.id, {"kept": True}, claim=claim)
+        assert finished.acknowledgement == OutcomeAck.DONE
+        async with async_session_maker() as db:
+            assert list(await db.scalars(select(Job.id).where(Job.agent_task_id == task))) == [first.id]
+
+
 @pytest.mark.parametrize("method", ["admit", "collect", "analyze", "proposal"])
 async def test_stale_schedule_cannot_create_work(drill, workspace, vk_sources, method):
     from app.models import BotAction

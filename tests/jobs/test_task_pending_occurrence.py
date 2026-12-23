@@ -566,23 +566,26 @@ async def test_scheduled_admission_of_a_busy_workspace_task_returns_busy_without
     assert summary is not None and summary.next_run_at == due, "a busy receipt must not advance the schedule"
 
 
-async def test_two_manual_superseding_runs_of_a_once_task_leave_one_pending_job(workspace):
+@pytest.mark.parametrize("claimed", [False, True])
+async def test_retired_manual_replacement_cannot_delete_a_live_occurrence(workspace, claimed):
+    from app.jobs.claim_outcomes import JobClaim, OutcomeAck
+
     tenant = workspace
     task = await make_task(tenant, cron_expr="@once")
-    first_at = utc_now()
-    second_at = first_at + timedelta(seconds=1)
-
+    manager = AgentTaskManager()
     with tenant_scope(tenant.id):
-        first = await AgentTaskManager()._admit_task_run(task.id, now=first_at, supersede_unfinished=True)
+        first = await manager._admit_task_run(task.id, now=utc_now())
         assert first["status"] == "enqueued"
-        second = await AgentTaskManager()._admit_task_run(task.id, now=second_at, supersede_unfinished=True)
-    assert second["status"] == "enqueued"
-
-    jobs = await task_jobs(tenant, task)
-    assert len(jobs) == 1, "the re-run must replace the queued row, not add a second one"
-    assert jobs[0].status == "pending"
-    assert jobs[0].id == second["job"].id
-    assert jobs[0].id != first["job"].id
+        job_id = first["job"].id
+        if claimed:
+            claim = JobClaim.capture(await JobManager.claim_job(job_id))
+        with pytest.raises(TypeError, match="supersede_unfinished"):
+            await manager._admit_task_run(task.id, now=utc_now(), supersede_unfinished=True)
+        jobs = await task_jobs(tenant, task)
+        assert [(job.id, job.status) for job in jobs] == [(job_id, "running" if claimed else "pending")]
+        if claimed:
+            receipt = await JobManager().mark_done(job_id, {"kept": True}, claim=claim)
+            assert receipt.acknowledgement == OutcomeAck.DONE
 
 
 async def test_task_admission_and_audit_event_commit_or_rollback_together(workspace, monkeypatch):

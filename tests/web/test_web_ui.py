@@ -722,3 +722,7 @@ async def test_a_direct_run_job_is_never_claimable_by_the_worker(client: AsyncCl
 
             await purge_tenant_audit_events(tenant_id)
             await tenants.delete_by_id(tenant_id)
+
+
+async def test_surface_client_excludes_historical_creation(client: AsyncClient) -> None:
+    assert "/web/fixture-tasks" not in {getattr(route, "path", None) for route in client._transport.app.routes}

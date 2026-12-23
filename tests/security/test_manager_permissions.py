@@ -23,6 +23,7 @@ from app.models.managers.source_manager import SourceManager
 from app.types import PlatformRoleType, WorkspaceRoleType
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 TASK_WRITE_METHODS = ("create", "update_by_id", "delete_by_id", "add_sources")
 SCENARIO_WRITE_METHODS = ("create", "create_scenario", "update_by_id", "update_scenario_activity", "delete_by_id")
@@ -104,12 +105,12 @@ async def test_task_writes_deny_viewer_allow_admin_and_pass_bypass():
         assert await AgentTask.objects.update_by_id(task.id, is_active=False) is not None
         assert await LegacySourceLinks().set_sources(task.id, []) == 0
         assert await AgentTaskManager().add_sources(task.id, []) == 0
-        assert await AgentTask.objects.delete_by_id(task.id) is True
+        assert await delete_legacy_schedule(task.id) is True
 
     # Explicit operator bypass remains; an anonymous tenant write is refused.
     with tenant_scope(bypass=True):
         task = await create_legacy_schedule(name=f"sys-{secrets.token_hex(3)}", cron_expr="@once", job_type="digest")
-        assert await AgentTask.objects.delete_by_id(task.id) is True
+        assert await delete_legacy_schedule(task.id) is True
     with tenant_scope(await _workspace()), permission_scope(None):
         with pytest.raises(PermissionDeniedError):
             await AgentTask.objects.create(name=f"job-{secrets.token_hex(3)}", cron_expr="@once", job_type="digest")

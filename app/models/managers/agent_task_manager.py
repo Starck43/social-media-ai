@@ -167,19 +167,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         """An old batch edit must never rearm aliases or invalidate queued jobs."""
         raise ScheduleRetired("retired_schedule_bulk_update")
 
-    @staticmethod
-    async def _release_sources(session: "AsyncSession", task: "AgentTask") -> None:
-        """Keep owned lanes out of the all-active fallback after removing their owner."""
-        from sqlalchemy import update
-
-        from app.models import Source
-
-        await session.execute(
-            update(Source)
-            .where(Source.tenant_id == task.tenant_id, Source.owner_task_id == task.id)
-            .values(owner_task_id=None, is_active=False)
-        )
-
     @require_permission("agenttask", ActionType.DELETE)
     @with_db_session
     async def delete_by_id(self, instance_id: int, session: "AsyncSession") -> bool:
@@ -187,73 +174,14 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if current is None:
             return False
         self._require_job_retention_permission(getattr(current, "job_type", None))
-        from .job_manager import JobManager
-
-        # A deleted task must not leave a queued run behind: the job FK is
-        # SET NULL, so without this the occurrence would still execute with the
-        # removed task's payload. Claimed rows keep their own recovery policy.
-        await JobManager().delete_pending_for_task(session, tenant_id=current.tenant_id, task_id=current.id)
-        from app.services.planner.legacy_migration import compatibility_writer
-
-        await compatibility_writer.delete_agent(session, current)
-        await self._release_sources(session, current)
-        return await super()._delete_row(instance_id, session=session)
+        raise ScheduleRetired("retired_schedule_delete")
 
     @require_permission("agenttask", ActionType.DELETE)
     async def delete(self, session: AsyncSession | None = None, **filters: Any) -> int:
-        """Gate filtered deletion just like delete_by_id; preserve base semantics."""
-        from app.core.database import async_session_maker
-
-        if session is not None:
-            return await self._delete_with_queued_cleanup(session, filters)
-        async with async_session_maker() as owned:
-            try:
-                count = await self._delete_with_queued_cleanup(owned, filters)
-                await owned.commit()
-            except Exception:
-                await owned.rollback()
-                raise
-        return count
-
-    async def _delete_with_queued_cleanup(self, session: "AsyncSession", filters: dict[str, Any]) -> int:
-        from ..scheduling.agent_task import AgentTask
-        from .job_manager import JobManager
-
-        await require_schedule_storage(session)
-        matching = list(await self.get_queryset(session).filter(**filters).all())
-        tenant_ids = sorted({task.tenant_id for task in matching})
-        for tenant_id in tenant_ids:
-            await JobManager.lock_source_admission(session, tenant_id)
-        if matching:
-            matching = list(
-                (
-                    await session.execute(
-                        self.get_queryset(session)
-                        .filter(**filters)
-                        .filter(AgentTask.id.in_([task.id for task in matching]))
-                        .to_select()
-                        .order_by(AgentTask.tenant_id, AgentTask.id)
-                        .with_for_update()
-                        .execution_options(populate_existing=True)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        from app.services.planner.legacy_migration import compatibility_writer
-
-        for task in matching:
-            self._require_job_retention_permission(task.job_type)
-            await compatibility_writer.require_agent_writer(session, task)
-        job_manager = JobManager()
-
-        for task in matching:
-            await job_manager.delete_pending_for_task(session, tenant_id=task.tenant_id, task_id=task.id)
-            await compatibility_writer.delete_agent(session, task)
-            await self._release_sources(session, task)
-            await session.delete(task)
-        await session.flush()
-        return len(matching)
+        """Refuse stale bulk cleanup without selecting or locking the matching schedules."""
+        async with self._get_owned_session(session) as db:
+            await require_schedule_storage(db)
+            raise ScheduleRetired("retired_schedule_delete")
 
     @staticmethod
     async def _validate_scenario_binding(session, tenant_id: int, scenario_id: int | None) -> None:

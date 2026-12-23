@@ -42,6 +42,7 @@ from app.models.managers.job_manager import JobManager
 from app.models.managers.tenant_manager import tenant_users, tenants
 from app.services import task_pipeline
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -94,7 +95,7 @@ class Workspace:
             for job in reversed(self.jobs):
                 await Job.objects.delete_by_id(job.id)
             for task in reversed(self.tasks):
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
             await tenants.delete_by_id(self.tenant.id)
             await User.objects.delete_by_id(self.user.id)
 

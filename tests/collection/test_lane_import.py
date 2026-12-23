@@ -43,6 +43,7 @@ from app.services.collection.lane_import import (
 )
 from app.types import SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 # --- parsing (no database) --------------------------------------------------
@@ -456,7 +457,7 @@ async def task(workspace):
         )
     yield created
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        await AgentTask.objects.delete_by_id(created.id)
+        await delete_legacy_schedule(created.id)
 
 
 async def _load(task_id: int):

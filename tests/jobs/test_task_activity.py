@@ -17,6 +17,7 @@ from app.models import AgentScenario, AgentTask, User
 from app.models.managers.tenant_manager import TenantUserManager
 from tests.shared.account_cleanup import purge_account
 from tests.shared.legacy_task_adapters import historical_web_app
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -123,7 +124,7 @@ async def test_create_analyze_stores_dates_and_the_default_repeat_policy() -> No
         finally:
             if task_id is not None:
                 with tenant_scope(bypass=True):
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
             await purge_account(user.id)
@@ -171,7 +172,7 @@ async def test_create_analyze_stores_trigger_and_action() -> None:
         finally:
             if task_id is not None:
                 with tenant_scope(bypass=True):
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
             await purge_account(user.id)
@@ -205,7 +206,7 @@ async def test_create_reflect_task_starts_active_without_sources() -> None:
         finally:
             if task_id is not None:
                 with tenant_scope(bypass=True):
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             await purge_account(user.id)
 
 
@@ -239,7 +240,7 @@ async def test_create_analyze_task_without_sources_starts_inactive() -> None:
         finally:
             if task_id is not None:
                 with tenant_scope(bypass=True):
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
             await purge_account(user.id)
@@ -275,7 +276,7 @@ async def test_create_with_inactive_scenario_starts_inactive() -> None:
         finally:
             if task_id is not None:
                 with tenant_scope(bypass=True):
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             if scenario is not None:
                 with tenant_scope(bypass=True):
                     await AgentScenario.objects.delete(id=scenario.id)

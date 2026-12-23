@@ -23,6 +23,7 @@ from app.models import AgentTask, Job, Platform, PlatformRole, Source, Tenant, U
 from app.models.managers.job_manager import JobManager
 from app.types import PlatformType, SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 NOW = datetime(2026, 10, 19, 12, tzinfo=timezone.utc)
 
@@ -283,7 +284,7 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_replay_refuses_released_source_even_if_reactivated(self):
         task, parent = await self._owned_replay_parent()
         with tenant_scope(bypass=True):
-            self.assertTrue(await AgentTask.objects.delete_by_id(task.id))
+            self.assertTrue(await delete_legacy_schedule(task.id))
             retained = await Source.objects.get(id=self.source.id)
             self.assertIsNone(retained.owner_task_id)
             self.assertFalse(retained.is_active)
@@ -312,7 +313,7 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     await _resolve_sources(None, dict(replay.payload, source_ids=[]))
                 with tenant_scope(bypass=True):
-                    self.assertTrue(await AgentTask.objects.delete_by_id(task.id))
+                    self.assertTrue(await delete_legacy_schedule(task.id))
                 with self.assertRaises(ValueError):
                     await _resolve_sources(None, replay.payload)
             finally:

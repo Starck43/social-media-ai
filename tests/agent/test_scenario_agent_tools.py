@@ -29,6 +29,7 @@ from app.models.managers.agent_memory_manager import agent_memory
 from app.services.ai import scenario_prefs
 from app.services.ai.scenario_templates import TEMPLATES, expand_template, list_templates
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 
 def _name(prefix: str) -> str:
@@ -61,7 +62,7 @@ async def owned_schedules():
     yield ids
     with tenant_scope(bypass=True):
         for task_id in ids:
-            await AgentTask.objects.delete_by_id(task_id)
+            await delete_legacy_schedule(task_id)
 
 
 async def _scenario(**fields) -> AgentScenario:

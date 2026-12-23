@@ -17,6 +17,7 @@ from app.models import AgentTask, DigestRun, Job
 from app.models.managers.digest_run_manager import DIGEST_RUN_IN_PROGRESS, FORCED_TAKEOVER_AFTER
 from app.services.digest import builder
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 from tests.shared.legacy_task_edits import update_legacy_schedule
 
 SCHEDULE_NAME = "it-digest-lease"
@@ -27,7 +28,7 @@ async def _cleanup():
     async def wipe():
         await DigestRun.objects.delete()
         await Job.objects.delete(job_type="digest")
-        await AgentTask.objects.delete(name=SCHEDULE_NAME)
+        await delete_legacy_schedules(name=SCHEDULE_NAME)
 
     # Only this test's jobs may run: park foreign schedules and undrained jobs.
     foreign = [t.id for t in await AgentTask.objects.all() if t.name != SCHEDULE_NAME and t.is_active]

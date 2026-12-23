@@ -26,6 +26,7 @@ from app.services.ai.analysis_context import analysis_fingerprint
 from app.services.ai.dedup import filter_by_context_receipts, item_hash
 from app.types import ActionType, PeriodType, PlatformRoleType, PlatformType, SourceType, WorkspaceRoleType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -302,7 +303,7 @@ async def test_raw_cleanup_honors_other_context_date_window(receipt_context):
     """
     from datetime import datetime, timezone
 
-    from app.models import AgentTask, CollectedItem
+    from app.models import CollectedItem
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.services.ai.scenario_schema import compile_scenario_output
 
@@ -357,7 +358,7 @@ async def test_raw_cleanup_honors_other_context_date_window(receipt_context):
             await session.close()
 
         remaining = await CollectedItem.objects.filter(source_id=receipt_source.id)
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
         # The row inside the other context's window is still its backlog and
         # stays staged; the row outside that window is retired by this run.
         assert {row.content_hash for row in remaining} == {inside_hash}
@@ -369,7 +370,7 @@ async def test_receipt_only_handler_skip_does_not_replay_actions(receipt_context
     from unittest.mock import AsyncMock
 
     from app.jobs import handlers
-    from app.models import AgentTask, BotAction, CollectedItem
+    from app.models import BotAction, CollectedItem
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.entitlement_manager import EntitlementManager
     from app.services.ai import analyzer as analyzer_module
@@ -427,7 +428,7 @@ async def test_receipt_only_handler_skip_does_not_replay_actions(receipt_context
             result = await handlers.handle_analyze({"agent_task_id": task.id})
         finally:
             await AIAnalytics.objects.delete_by_id(old.id)
-            await AgentTask.objects.delete_by_id(task.id)
+            await delete_legacy_schedule(task.id)
             await CollectedItem.objects.filter(source_id=receipt_source.id).delete()
     assert result["actions_created"] == 0
     assert result["analyzed"] == 0

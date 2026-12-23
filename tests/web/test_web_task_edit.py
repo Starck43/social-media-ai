@@ -21,6 +21,7 @@ from app.models.managers.tenant_manager import TenantUserManager, tenants
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 from tests.shared.legacy_task_adapters import historical_web_app
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -92,7 +93,7 @@ async def _make_task(
 
 async def _delete(task: AgentTask, scenario: AgentScenario, user: User, tenant_id: int) -> None:
     with tenant_scope(bypass=True):
-        await AgentTask.objects.delete(id=task.id)
+        await delete_legacy_schedules(id=task.id)
         await AgentScenario.objects.delete(id=scenario.id)
     await purge_account(user.id)
     await tenants.delete_by_id(tenant_id)
@@ -149,7 +150,7 @@ async def test_create_stores_targets_for_the_bound_scenario(client: AsyncClient)
     finally:
         if created is not None:
             with tenant_scope(bypass=True):
-                await AgentTask.objects.delete(id=created.id)
+                await delete_legacy_schedules(id=created.id)
         if scenario is not None:
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
@@ -190,7 +191,7 @@ async def test_legacy_collect_creation_becomes_unified_analysis_and_warns(client
     finally:
         if created is not None:
             with tenant_scope(bypass=True):
-                await AgentTask.objects.delete(id=created.id)
+                await delete_legacy_schedules(id=created.id)
         if scenario is not None:
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
@@ -232,7 +233,7 @@ async def test_create_digest_task_stores_grouping_params(client: AsyncClient) ->
     finally:
         if created is not None:
             with tenant_scope(bypass=True):
-                await AgentTask.objects.delete(id=created.id)
+                await delete_legacy_schedules(id=created.id)
         if scenario is not None:
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)

@@ -11,6 +11,7 @@ from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job
 from app.models.managers.base_manager import BaseManager
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy
@@ -51,7 +52,7 @@ async def test_filtered_delete_preserves_allowed_filters_and_count(workspace, fi
     foreign = await _schedule(workspace, index=1)
     filters = {} if field == "all" else {field: getattr(target[0], field)}
     with workspace.scope():
-        assert await AgentTask.objects.delete(**filters) == (2 if field == "all" else 1)
+        assert await delete_legacy_schedules(**filters) == (2 if field == "all" else 1)
     await _check_pair(workspace, target, present=False)
     await _check_pair(workspace, neighbor, present=field != "all")
     await _check_pair(workspace, foreign, present=True, index=1)
@@ -60,14 +61,14 @@ async def test_filtered_delete_preserves_allowed_filters_and_count(workspace, fi
 async def test_filtered_delete_deletes_nothing_when_no_row_matches(workspace):
     target = await _schedule(workspace)
     with workspace.scope():
-        assert await AgentTask.objects.delete(name="missing") == 0
+        assert await delete_legacy_schedules(name="missing") == 0
     await _check_pair(workspace, target, present=True)
 
 
 async def test_filtered_delete_keeps_explicit_operator_bypass(workspace):
     target = await _schedule(workspace)
     with tenant_scope(bypass=True):
-        assert await AgentTask.objects.delete(id=target[0].id) == 1
+        assert await delete_legacy_schedules(id=target[0].id) == 1
     await _check_pair(workspace, target, present=False)
 
 
@@ -76,10 +77,10 @@ async def test_filtered_delete_rechecks_right_before_each_attempt(workspace):
     second = await _schedule(workspace, "second")
     async with async_session_maker() as session, session.begin():
         with workspace.scope():
-            assert await AgentTask.objects.delete(session=session, id=first[0].id) == 1
+            assert await delete_legacy_schedules(session=session, id=first[0].id) == 1
         with workspace.scope(grants=workspace_grants("viewer")):
             with pytest.raises(PermissionDeniedError, match="agenttask.delete"):
-                await AgentTask.objects.delete(session=session, id=second[0].id)
+                await delete_legacy_schedules(session=session, id=second[0].id)
     await _check_pair(workspace, first, present=False)
     await _check_pair(workspace, second, present=True)
 
@@ -121,7 +122,7 @@ async def test_operator_cleanup_by_tenant_removes_only_its_queued_jobs(workspace
     target = await _schedule(workspace)
     foreign = await _schedule(workspace, index=1)
     with tenant_scope(bypass=True):
-        assert await AgentTask.objects.delete(tenant_id=target[0].tenant_id) == 1
+        assert await delete_legacy_schedules(tenant_id=target[0].tenant_id) == 1
     await _check_pair(workspace, target, present=False)
     await _check_pair(workspace, foreign, present=True, index=1)
 
@@ -244,4 +245,33 @@ async def test_retired_delete_preserves_schedule_alias_lane_and_queue(workspace,
             kept = await db.get(Source, lane_id)
             assert kept.is_active and kept.owner_task_id == task.id
             assert kept.owner_user_id == workspace.user.id
+        await _check_pair(workspace, (task, job), present=True)
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+async def test_historical_delete_keeps_caller_rollback_and_grants(workspace, filtered):
+    from tests.shared.legacy_task_deletion import delete_legacy_schedule
+
+    task, job = await _schedule(workspace)
+    with workspace.scope(grants=workspace_grants("viewer")):
+        with pytest.raises(PermissionDeniedError, match="agenttask.delete"):
+            if filtered:
+                await delete_legacy_schedules(session=object(), id=task.id)
+            else:
+                await delete_legacy_schedule(task.id, session=object())
+    with workspace.scope(1):
+        if filtered:
+            assert await delete_legacy_schedules(id=task.id) == 0
+        else:
+            assert not await delete_legacy_schedule(task.id)
+            assert not await AgentTask.objects.delete_by_id(task.id)
+    with workspace.scope():
+        async with async_session_maker() as db:
+            if filtered:
+                assert await delete_legacy_schedules(id=task.id, session=db) == 1
+            else:
+                assert await delete_legacy_schedule(task.id, session=db)
+            assert await db.get(AgentTask, task.id) is None
+            assert await db.get(Job, job.id) is None
+            await db.rollback()
         await _check_pair(workspace, (task, job), present=True)

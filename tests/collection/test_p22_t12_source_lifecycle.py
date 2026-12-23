@@ -19,6 +19,7 @@ from app.services.task_execution_plans import execution_plan_service
 from app.types import SourceType
 from cli.commands import sources
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -48,9 +49,9 @@ async def test_task_removal_preserves_private_lanes_without_activating_them_glob
             for source_id in (owned.id, shared.id):
                 await db.execute(agent_task_sources.insert().values(agent_task_id=task.id, source_id=source_id))
         if bulk:
-            assert await AgentTask.objects.delete(id=task.id) == 1
+            assert await delete_legacy_schedules(id=task.id) == 1
         else:
-            assert await AgentTask.objects.delete_by_id(task.id)
+            assert await delete_legacy_schedule(task.id)
         kept = await Source.objects.get(id=owned.id)
         assert kept is not None and kept.owner_task_id is None and not kept.is_active
         assert kept.owner_user_id == workspace.user.id and kept.external_id == "lane"

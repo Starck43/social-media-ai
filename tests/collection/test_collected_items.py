@@ -31,6 +31,7 @@ from app.services.collection.pages import Page
 from app.services.monitoring.selection import SelectionScope
 from app.types import SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
@@ -736,9 +737,7 @@ async def test_analyze_retires_staged_rows_after_a_saved_analysis(source, monkey
     try:
         await handlers.handle_analyze({"agent_task_id": task.id})
     finally:
-        from app.models import AgentTask as _T
-
-        await _T.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
     # The staged batch reached the analyser...
     assert seen["count"] == 2
@@ -764,9 +763,7 @@ async def test_failed_analysis_keeps_staged_rows(source, monkeypatch):
     try:
         await handlers.handle_analyze({"agent_task_id": task.id})
     finally:
-        from app.models import AgentTask as _T
-
-        await _T.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
     assert len(await CollectedItem.objects.filter(source_id=source.id)) == 3
 
@@ -809,7 +806,7 @@ async def test_receipt_only_staged_skip_does_not_replay_old_analytics_actions(so
         result = await handlers.handle_analyze({"agent_task_id": task.id})
     finally:
         await AIAnalytics.objects.delete_by_id(old.id)
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
     assert result["actions_created"] == 0
     assert result["analyzed"] == 0
@@ -921,9 +918,7 @@ async def test_analyze_window_filters_staged_items_by_published_at(source, monke
     try:
         await handlers.handle_analyze({"agent_task_id": task.id})
     finally:
-        from app.models import AgentTask as _T
-
-        await _T.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
     # Only the two in-window rows reached the analyser...
     assert seen["count"] == 2
@@ -956,9 +951,7 @@ async def test_analyze_without_window_drains_all_staged(source, monkeypatch):
     try:
         await handlers.handle_analyze({"agent_task_id": task.id})
     finally:
-        from app.models import AgentTask as _T
-
-        await _T.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
     assert seen["count"] == 3
     assert len(await CollectedItem.objects.filter(source_id=source.id)) == 0

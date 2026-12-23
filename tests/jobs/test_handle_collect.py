@@ -11,10 +11,11 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Job, Source
+from app.models import Job, Source
 from app.types import SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_web_form import _activate_selected_sources, _replace_task_sources
 from tests.shared.platform_catalog import shared_platform
 
@@ -110,7 +111,7 @@ async def test_handle_collect_uses_m2m_sources(platform, sources, monkeypatch):
         assert stats["sources"] == 1
         assert stats["items"] == 3
     finally:
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
 
 async def test_the_collect_notification_separates_received_from_new(platform, sources, monkeypatch):
@@ -188,7 +189,7 @@ async def test_handle_collect_passes_lane_evidence_per_source(platform, sources,
         assert row["candidates"] == candidates
         assert row["profiles"] == profiles
     finally:
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
 
 async def test_handle_collect_records_a_per_source_breakdown(platform, sources, monkeypatch):
@@ -241,7 +242,7 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
         assert stats["items"] == 7
         assert stats["error"] == 1
     finally:
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
 
 async def test_handle_collect_reports_an_empty_source_as_empty(platform, sources, monkeypatch):
@@ -279,7 +280,7 @@ async def test_handle_collect_reports_an_empty_source_as_empty(platform, sources
         assert stats["per_source"][0]["outcome"] == "empty"
         assert stats["per_source"][0]["items"] == 0
     finally:
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
 
 async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, sources, monkeypatch):
@@ -323,7 +324,7 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
         assert stats["excluded"] == 0
         assert stats["sources"] == len(sources)
     finally:
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
 
 async def test_handle_collect_passes_task_collection_context(platform, sources, monkeypatch):
@@ -374,7 +375,7 @@ async def test_handle_collect_passes_task_collection_context(platform, sources, 
         assert row["collection"]["comments"] == {"enabled": True, "max_per_post": 5, "total": 40}
         assert row["collection"]["city"] == {"name": "Киров", "mode": "prefer"}
     finally:
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
 
 
 @pytest.mark.parametrize("invalid_at", ["admission", "source"])
@@ -420,4 +421,4 @@ async def test_handle_collect_rejects_a_malformed_collection_block(platform, sou
         assert stats["per_source"][0]["error_code"] == "collection_intent_invalid"
         assert stats["per_source"][0]["error_hint"] == "collection_limit_out_of_range"
     finally:
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)

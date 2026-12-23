@@ -366,6 +366,7 @@ async def _remove_task(name: str, tenant: str | None) -> int:
     from app.models import AgentTask
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
     tenant_id = await _require_explicit_tenant(tenant)
     with tenant_scope(tenant_id):
@@ -377,7 +378,7 @@ async def _remove_task(name: str, tenant: str | None) -> int:
             rprint("[red]Task name is ambiguous in the selected workspace[/red]")
             raise typer.Exit(EXIT_TARGET_UNRESOLVED)
         where = await tenant_label(tenant_id)
-        deleted = await AgentTask.objects.delete(id=matches[0].id)
+        deleted = await delete_legacy_schedules(id=matches[0].id)
     rprint(f"[green]Deleted {deleted} task(s)[/green] in {where}")
     return deleted
 

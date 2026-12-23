@@ -22,6 +22,7 @@ from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _t
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import get_due, tick_tenant
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.maintenance_storage import committed_contraction, observe_private_restart, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -211,7 +212,7 @@ async def test_stale_writes_leave_caller_transaction_usable_and_resume_after_rol
             assert await db.scalar(select(Job.id)) is None
             await point.rollback()
             restored = await create_legacy_schedule(**values, session=db)
-            assert await AgentTask.objects.delete_by_id(restored.id, session=db)
+            assert await delete_legacy_schedule(restored.id, session=db)
             await db.rollback()
 
 

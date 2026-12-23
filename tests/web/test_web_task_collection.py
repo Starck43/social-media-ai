@@ -26,6 +26,7 @@ from app.types import SourceType
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 from tests.shared.legacy_task_adapters import historical_web_app
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -131,7 +132,10 @@ async def _make_source(
 async def _cleanup(user: User, tenant_id: int, *rows) -> None:
     with tenant_scope(bypass=True):
         for model, row in rows:
-            await model.objects.delete(id=row.id)
+            if model is AgentTask:
+                await delete_legacy_schedules(id=row.id)
+            else:
+                await model.objects.delete(id=row.id)
     # The fixture account sponsors its workspace; purge_account follows the
     # accepted teardown order (payer consents, audit events, tenant, tariff,
     # account).

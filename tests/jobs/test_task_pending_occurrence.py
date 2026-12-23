@@ -48,6 +48,7 @@ from app.types import AgentActionType, BotTriggerType, SourceType
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules
 from tests.shared.legacy_task_edits import update_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
@@ -190,7 +191,7 @@ async def admit_manual(tenant: Tenant, task: AgentTask) -> dict | None:
 
 async def delete_task(tenant: Tenant, task: AgentTask) -> bool:
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "delete"):
-        return await AgentTask.objects.delete_by_id(task.id)
+        return await delete_legacy_schedule(task.id)
 
 
 async def observe_lock_request(monkeypatch, entered: asyncio.Event) -> None:
@@ -278,7 +279,7 @@ async def replay_actor(workspace):
         # fixture then clears its audit evidence and the workspace itself.
         with tenant_scope(workspace.id), service_permission_scope("agenttask", "delete"):
             for task in await AgentTask.objects.all():
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
             await Job.objects.delete()
         await User.objects.delete_by_id(user.id)
 
@@ -332,8 +333,8 @@ async def test_deleting_a_task_removes_its_pending_job_and_leaves_no_ghost_rows(
     await make_job(tenant, filtered)
 
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "delete"):
-        assert await AgentTask.objects.delete_by_id(task.id) is True
-        assert await AgentTask.objects.delete(id=filtered.id) == 1
+        assert await delete_legacy_schedule(task.id) is True
+        assert await delete_legacy_schedules(id=filtered.id) == 1
 
     assert await task_job_ids(tenant, task) == set()
     assert await task_job_ids(tenant, filtered) == set()
@@ -368,9 +369,9 @@ async def test_each_delete_route_drops_the_stale_pending_row_and_keeps_history_a
 
         with tenant_scope(tenant.id), service_permission_scope("agenttask", "delete"):
             if route == "by-id":
-                assert await AgentTask.objects.delete_by_id(task.id) is True
+                assert await delete_legacy_schedule(task.id) is True
             else:
-                assert await AgentTask.objects.delete(id=task.id) == 1
+                assert await delete_legacy_schedules(id=task.id) == 1
 
         with tenant_scope(tenant.id):
             assert await Job.objects.get(id=pending.id) is None, "the stale occurrence must not outlive the task"

@@ -56,6 +56,7 @@ from app.services.task_plans import apply_task_plan, parse_task_plan, task_plan_
 from app.types import SourceType
 from tests.shared.legacy_task_contracts import TaskLaunchError
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_launch import admit_keyed_task_run, launch_identity, launch_social_task
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -164,7 +165,7 @@ class AdmissionWorkspace:
         with tenant_scope(bypass=True):
             tasks = await AgentTask.objects.filter(tenant_id=self.tenant.id)
             for task in reversed(tasks):
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
             assert await AgentTask.objects.filter(tenant_id=self.tenant.id) == []
             assert await TaskBillingPayer.objects.filter(tenant_id=self.tenant.id).count() == 0
             jobs = await Job.objects.filter(tenant_id=self.tenant.id)

@@ -34,6 +34,7 @@ from tests.security.test_web_permissions import (
     _register,
 )
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 
 def test_clean_legacy_prompt_and_next_copy_name():
@@ -414,7 +415,7 @@ async def test_safe_delete_pauses_detaches_active_tasks_and_preserves_history(mo
             if source_id:
                 await Source.objects.filter(id=source_id).delete()
             if legacy_task_id:
-                await AgentTask.objects.delete_by_id(legacy_task_id)
+                await delete_legacy_schedule(legacy_task_id)
             if scenario_id:
                 await AgentScenario.objects.filter(id=scenario_id).delete()
         await _drop(viewer, owner_tid)

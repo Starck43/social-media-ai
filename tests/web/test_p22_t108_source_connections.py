@@ -9,10 +9,10 @@ from app.api.v1.endpoints import social
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.oauth import source_return
-from app.models import AgentTask
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.web import connections
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.web.test_p22_t102_source_catalog import catalog_owner  # noqa: F401
 
 
@@ -71,4 +71,4 @@ async def test_usage_and_type_choices_are_independent_of_delete_menu(catalog_own
             assert f'data-popover-option="{key}"' not in detail.text
     finally:
         with tenant_scope(source.tenant_id), service_permission_scope("agenttask", "delete"):
-            await AgentTask.objects.delete_by_id(task.id)
+            await delete_legacy_schedule(task.id)

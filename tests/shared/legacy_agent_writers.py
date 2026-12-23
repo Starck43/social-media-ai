@@ -286,12 +286,13 @@ async def task_add(
 
 async def task_remove(name: str) -> dict[str, Any]:
     from app.models import AgentTask
+    from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
     task = await AgentTask.objects.get(name=name)
     if task is None:
         return {"status": "not_found", "name": name}
     try:
-        deleted = await AgentTask.objects.delete(id=task.id, name=name)
+        deleted = await delete_legacy_schedules(id=task.id, name=name)
     except LegacyExecutionTransferred as error:
         return _transferred_schedule(error)
     return {"status": "deleted" if deleted else "not_found", "name": name}

@@ -10,7 +10,6 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import (
     AgentScenario,
-    AgentTask,
     BotAction,
     EntitlementUsage,
     Job,
@@ -25,6 +24,7 @@ from app.services.social.guards import GuardsChecker
 from app.types import AgentActionType, BotActionStatus, BotTriggerType, PlatformType, SourceType, WorkspaceRoleType
 from tests.shared.fixtures.personal_workspace import personal_world
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
@@ -94,7 +94,7 @@ async def task(scenario, source):
     # order rather than on this fixture.
     assert await AgentTaskManager().add_sources(t.id, [source.id]) == 1
     yield t
-    await AgentTask.objects.delete_by_id(t.id)
+    await delete_legacy_schedule(t.id)
 
 
 @pytest.fixture
@@ -217,7 +217,7 @@ class TestGuardsChecker:
             assert allowed is True
             assert reason is None
         finally:
-            await AgentTask.objects.delete_by_id(task.id)
+            await delete_legacy_schedule(task.id)
 
     async def test_rate_limit_blocks(self, task, scenario, source):
         for _ in range(5):
@@ -260,7 +260,7 @@ class TestGuardsChecker:
             assert blocked is False
             assert allowed is True, reason
         finally:
-            await AgentTask.objects.delete_by_id(other.id)
+            await delete_legacy_schedule(other.id)
 
     async def test_no_task_is_allowed_through(self):
         """An ad-hoc run has no configured guards, so it is not blocked by a
@@ -471,7 +471,7 @@ class TestBotActionManager:
             assert await manager.count_actions_in_window(agent_task_id=task.id, hours=1) == 0
             assert await manager.count_actions_in_window(agent_task_id=other.id, hours=1) == 3
         finally:
-            await AgentTask.objects.delete_by_id(other.id)
+            await delete_legacy_schedule(other.id)
 
     async def test_get_last_action_time(self, task, scenario, source):
         await _make_action(scenario.id, source.id, task.id, status=BotActionStatus.EXECUTED, dry_run=False)

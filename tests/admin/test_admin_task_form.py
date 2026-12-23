@@ -9,6 +9,7 @@ from app.admin.views import AgentTaskAdmin
 from app.models import AgentScenario, Source
 from tests.shared.legacy_admin_form import HistoricalTaskForm
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 
@@ -154,7 +155,7 @@ async def test_an_active_collect_task_saves_through_the_real_form(workspace):
     finally:
         if task_id is not None:
             with tenant_scope(bypass=True):
-                await AgentTask.objects.delete_by_id(task_id)
+                await delete_legacy_schedule(task_id)
                 await Source.objects.delete_by_id(source.id)
                 await Tenant.objects.delete_by_id(tenant.id)
 

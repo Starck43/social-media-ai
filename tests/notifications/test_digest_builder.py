@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.models import AgentTask, DigestRun
+from app.models import DigestRun
 from app.models.managers.digest_run_manager import (
     DIGEST_RUN_IN_PROGRESS,
     FORCED_TAKEOVER_AFTER,
@@ -15,6 +15,7 @@ from app.models.managers.digest_run_manager import (
 )
 from app.services.digest import builder
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules
 from tests.shared.platform_catalog import shared_platform
 
 TASK_NAMES = [
@@ -39,10 +40,10 @@ async def _cleanup():
     tenant = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
     with tenant_scope(tenant.id):
         await DigestRun.objects.delete()
-        await AgentTask.objects.delete(name__in=TASK_NAMES)
+        await delete_legacy_schedules(name__in=TASK_NAMES)
         yield
         await DigestRun.objects.delete()
-        await AgentTask.objects.delete(name__in=TASK_NAMES)
+        await delete_legacy_schedules(name__in=TASK_NAMES)
 
 
 async def test_skipped_when_no_channels(monkeypatch):
@@ -470,7 +471,7 @@ async def test_retry_accumulates_llm_cost(monkeypatch):
 async def test_handle_digest_wires_sources_and_scenario(monkeypatch):
     """The handler passes the task's sources and scenario analyze_type into the builder."""
     from app.jobs.handlers import handle_digest
-    from app.models import AgentScenario, AgentTask, Platform, Source
+    from app.models import AgentScenario, Platform, Source
     from app.types import SourceType
     from tests.shared.legacy_web_form import _replace_task_sources
 
@@ -520,7 +521,7 @@ async def test_handle_digest_wires_sources_and_scenario(monkeypatch):
         assert captured["time_breakdown"] is False
         assert captured["scenario_id"] == scenario.id
     finally:
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
         await AgentScenario.objects.delete_by_id(scenario.id)
         await Source.objects.delete_by_id(source.id)
 

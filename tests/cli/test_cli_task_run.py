@@ -17,6 +17,7 @@ from app.types.enums.platform_types import SourceType
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.legacy_cli_writers import _add_task, _remove_task, _run_task
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 # These tests call private task use-case helpers under the trusted operator
 # scope, then verify their explicit workspace targets and actual job effects.
@@ -128,6 +129,8 @@ async def clean_created_rows():
             for row_id in created[model]:
                 if model is Tenant:
                     await tenants.delete_by_id(row_id)
+                elif model is AgentTask:
+                    await delete_legacy_schedule(row_id)
                 else:
                     await model.objects.delete_by_id(row_id)
         for user_id in holders:

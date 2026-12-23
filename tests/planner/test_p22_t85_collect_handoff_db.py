@@ -34,6 +34,7 @@ from tests.shared.collect_handoff import switch_collection as _switch
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.legacy_source_links import LegacySourceLinks
+from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules
 from tests.shared.legacy_task_edits import update_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -127,6 +128,12 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
             await AgentTask.objects.filter(id=schedule_id).update(is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.delete_by_id(schedule_id)
+        with pytest.raises(ScheduleRetired, match="retired_schedule_delete"):
+            await AgentTask.objects.delete(id=schedule_id)
+        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+            await delete_legacy_schedule(schedule_id)
+        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+            await delete_legacy_schedules(id=schedule_id)
         row = await AgentTask.objects.get(id=schedule_id)
         assert not row.is_active and row.next_run_at is None
 

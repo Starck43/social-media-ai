@@ -26,6 +26,7 @@ from app.models import Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import PlatformRoleType, WorkspaceRoleType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
@@ -174,7 +175,6 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
     distinct from a workspace source: the badge names the owning task, and
     the list offers no delete for it — the lane is removed in its task.
     """
-    from app.models import AgentTask
     from app.types import SourceType
 
     client = await _client()
@@ -249,7 +249,7 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
     finally:
         with tenant_scope(bypass=True):
             if task is not None:
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
             if visible is not None:
                 await Source.objects.delete(id=visible.id)
         await _drop(user, tenant_id)
@@ -394,7 +394,7 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
             await _drop_source(source.id)
         if task is not None:
             with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
         await _drop(user, tenant_id)
 
 
@@ -450,7 +450,7 @@ async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
             await _drop_source(source.id)
         if task is not None:
             with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
         await _drop(user, tenant_id)
 
 
@@ -511,7 +511,7 @@ async def test_delete_refusal_names_every_active_task_in_the_plural():
         for task in (first, second):
             if task is not None:
                 with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
-                    await AgentTask.objects.delete_by_id(task.id)
+                    await delete_legacy_schedule(task.id)
         await _drop(user, tenant_id)
 
 
@@ -563,7 +563,6 @@ async def test_delete_refuses_a_task_owned_query_lane():
     control, and a direct POST is refused without changing the task.
     """
     from app.core.permissions import service_permission_scope
-    from app.models import AgentTask
     from app.types import SourceType
 
     client = await _client()
@@ -609,7 +608,7 @@ async def test_delete_refuses_a_task_owned_query_lane():
             await _drop_source(source.id)
         if task is not None:
             with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
         await _drop(user, tenant_id)
 
 
@@ -617,7 +616,6 @@ async def test_delete_refuses_a_task_owned_query_lane():
 async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
     """A paused owner with no explicit link leaves a deletable orphan lane."""
     from app.core.permissions import service_permission_scope
-    from app.models import AgentTask
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.types import SourceType
 
@@ -667,7 +665,7 @@ async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
             await _drop_source(source.id)
         if task is not None:
             with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
         await _drop(user, tenant_id)
 
 
@@ -681,7 +679,6 @@ async def test_delete_refuses_a_source_an_active_task_reads():
     task no longer blocks: its schedule is off, the source may be retired.
     """
     from app.core.permissions import service_permission_scope
-    from app.models import AgentTask
     from app.models.managers.agent_task_manager import AgentTaskManager
 
     client = await _client()
@@ -737,7 +734,7 @@ async def test_delete_refuses_a_source_an_active_task_reads():
             await _drop_source(source.id)
         if task is not None:
             with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
         await _drop(user, tenant_id)
 
 

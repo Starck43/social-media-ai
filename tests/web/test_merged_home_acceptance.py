@@ -93,6 +93,7 @@ from app.types import ActionType, PlatformRoleType, SourceType, WorkspaceRoleTyp
 from app.web import dashboard  # noqa: E402
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 from tests.shared.legacy_task_creation import create_legacy_schedule  # noqa: E402
+from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules  # noqa: E402
 from tests.shared.platform_catalog import shared_platform
 from tests.web.test_web_settings import PASSWORD, _client, _login, _name, _register  # noqa: E402
 
@@ -254,7 +255,7 @@ async def home():
     finally:
         with tenant_scope(bypass=True), operator_permission_scope():
             for task in tasks:
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
             for scenario in scenarios:
                 await AgentScenario.objects.delete_by_id(scenario.id)
             for digest in digests:
@@ -417,7 +418,7 @@ async def test_empty_owner_home_has_one_permitted_setup_step(home):
     with tenant_scope(bypass=True), operator_permission_scope():
         await AIAnalytics.objects.filter(source_id=sources[0].id).delete()
         await DigestRun.objects.filter(tenant_id=sources[0].tenant_id).delete()
-        await AgentTask.objects.delete(tenant_id=sources[0].tenant_id)
+        await delete_legacy_schedules(tenant_id=sources[0].tenant_id)
         await Source.objects.filter(tenant_id=sources[0].tenant_id).delete()
     async with await _client() as client:
         await _login(client, users[0].username)

@@ -41,6 +41,7 @@ from app.services.collection.intent import CollectionIntent, parse_collection_in
 from app.services.collection.population import PopulationError, resolve_population
 from app.types import SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 # --- shared fakes (no database) ----------------------------------------------
@@ -365,7 +366,7 @@ async def task(workspace):
         )
     yield created
     with tenant_scope(workspace.id), operator_permission_scope():
-        await AgentTask.objects.delete_by_id(created.id)
+        await delete_legacy_schedule(created.id)
 
 
 def _patch_db_client(monkeypatch: pytest.MonkeyPatch, client) -> None:
@@ -456,7 +457,7 @@ async def test_a_foreign_task_lane_is_refused_and_reported_not_taken(workspace, 
             assert row.id not in await AgentTaskManager().get_sources(task.id)
     finally:
         with tenant_scope(workspace.id), operator_permission_scope():
-            await AgentTask.objects.delete_by_id(other.id)
+            await delete_legacy_schedule(other.id)
 
 
 @pytest.mark.tenancy

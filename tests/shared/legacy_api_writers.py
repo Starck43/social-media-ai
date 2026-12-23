@@ -413,12 +413,14 @@ async def delete_task(
     _user=Depends(require_model_perm("agenttask", ActionType.DELETE)),
 ):
     """Delete a task."""
+    from tests.shared.legacy_task_deletion import delete_legacy_schedules
+
     task = await AgentTask.objects.get(id=task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
     try:
-        await AgentTask.objects.delete(id=task_id)
+        await delete_legacy_schedules(id=task_id)
     except LegacyExecutionTransferred as error:
         raise _write_conflict(
             error.schedule_id, "POST /api/v2/tasks/{task_id}/delete/preview", "POST /api/v2/tasks/{task_id}/delete"

@@ -28,6 +28,7 @@ from app.types import WorkspaceRoleType
 
 from tests.web.test_web_settings import _client, _csrf, _invitee, _login
 from tests.shared.legacy_task_edits import update_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
 # isort: on
 
@@ -107,7 +108,7 @@ async def _publish(attention):
     wrong_reference = await event(workspaces[0], "source", sources[1].id)
     with tenant_scope(workspaces[0]), operator_permission_scope():
         task = await AgentTask.objects.filter(tenant_id=workspaces[0]).first()
-        await AgentTask.objects.delete_by_id(task.id)
+        await delete_legacy_schedule(task.id)
     deleted = await event(workspaces[0], "task", task.id)
     assert len(rows) == 4
     return home, event, own, foreign, wrong_reference, deleted

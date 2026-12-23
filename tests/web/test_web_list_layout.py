@@ -30,6 +30,7 @@ from tests.security.test_web_permissions import (  # noqa: F401 — shared web h
     _register,
 )
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 
 def _table_rows(html: str) -> list[str]:
@@ -200,10 +201,8 @@ async def _task(tenant_id: int, name: str, **overrides) -> int:
 async def _drop_task(task_id: int | None) -> None:
     if task_id is None:
         return
-    from app.models import AgentTask
-
     with tenant_scope(bypass=True):
-        await AgentTask.objects.delete(id=task_id)
+        await delete_legacy_schedules(id=task_id)
 
 
 # ── the workspace column, everywhere it appears ────────────────────────────

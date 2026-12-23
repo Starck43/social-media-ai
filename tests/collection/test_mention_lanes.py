@@ -38,6 +38,7 @@ from app.services.collection.mention_lanes import mention_lane_queries, mention_
 from app.services.collection.planner import query_source_spec
 from app.types import SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
@@ -112,7 +113,7 @@ async def task(workspace):
         )
     yield created
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        await AgentTask.objects.delete_by_id(created.id)
+        await delete_legacy_schedule(created.id)
 
 
 async def _make_task(workspace, payload: dict[str, Any]) -> AgentTask:
@@ -225,7 +226,7 @@ async def test_a_lane_owned_by_another_task_is_refused_not_taken(workspace, task
             assert row.is_active is True
             assert foreign.id not in await AgentTaskManager().get_sources(task.id)
         finally:
-            await AgentTask.objects.delete_by_id(other.id)
+            await delete_legacy_schedule(other.id)
 
 
 @pytest.mark.tenancy
@@ -380,7 +381,7 @@ async def test_a_failed_source_writes_a_bounded_error_code(workspace, wall_sourc
             assert len(row.error_code) <= 50
             assert len(row.unsupported_reason or "") <= 255
         finally:
-            await AgentTask.objects.delete_by_id(task.id)
+            await delete_legacy_schedule(task.id)
 
 
 @pytest.mark.tenancy
@@ -417,4 +418,4 @@ async def test_a_created_search_lane_is_collected_and_reported_in_the_same_run(
             assert row.limit_count == 5 and row.limit_reached is False
             assert row.error_code is None
         finally:
-            await AgentTask.objects.delete_by_id(task.id)
+            await delete_legacy_schedule(task.id)

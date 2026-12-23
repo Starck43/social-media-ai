@@ -55,6 +55,7 @@ from app.services.billing.payer import configure_current_personal_account
 from app.services.task_plans import apply_task_plan, materialize_task_plan_window, parse_task_plan, task_plan_block
 from app.types import SourceType
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_launch import launch_identity, launch_social_task
 from tests.support.schema_guard import require_isolated_schema
 
@@ -136,7 +137,7 @@ class Workspace:
         with tenant_scope(bypass=True):
             tasks = await AgentTask.objects.filter(tenant_id=self.tenant.id)
             for task in reversed(tasks):
-                await AgentTask.objects.delete_by_id(task.id)
+                await delete_legacy_schedule(task.id)
             assert await AgentTask.objects.filter(tenant_id=self.tenant.id) == []
             for scenario_id in reversed(self.scenario_ids):
                 await AgentScenario.objects.delete_by_id(scenario_id)

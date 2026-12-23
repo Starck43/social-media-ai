@@ -19,6 +19,7 @@ from app.models import AgentTask, Job, PersonalBillingAccount, User
 from app.models.managers.tenant_manager import TenantInviteManager, TenantUserManager, tenants
 from tests.shared.legacy_task_adapters import historical_web_app
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -564,7 +565,7 @@ async def test_run_now_on_once_completes_task(client: AsyncClient) -> None:
             if task_id is not None:
                 with tenant_scope(bypass=True):
                     await Job.objects.filter(initiated_by_user_id=user.id).delete()
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             if user is not None:
                 with tenant_scope(bypass=True):
                     await PersonalBillingAccount.objects.filter(user_id=user.id).delete()
@@ -649,7 +650,7 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
             if task_id is not None:
                 with tenant_scope(bypass=True):
                     await Job.objects.filter(initiated_by_user_id=user.id).delete()
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             if user is not None:
                 with tenant_scope(bypass=True):
                     await PersonalBillingAccount.objects.filter(user_id=user.id).delete()
@@ -704,7 +705,7 @@ async def test_a_direct_run_job_is_never_claimable_by_the_worker(client: AsyncCl
             if task_id is not None:
                 with tenant_scope(bypass=True):
                     await Job.objects.filter(initiated_by_user_id=user.id).delete()
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             if user is not None:
                 with tenant_scope(bypass=True):
                     await PersonalBillingAccount.objects.filter(user_id=user.id).delete()

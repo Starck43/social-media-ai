@@ -19,10 +19,11 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import AgentTask, Platform, Source, User
+from app.models import Platform, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.web.sources import COLLECTION_MODES, _validate_token_owner
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав"
@@ -458,7 +459,7 @@ async def test_readiness_counts_a_task_that_collects_every_active_source() -> No
         finally:
             if task_id is not None:
                 with tenant_scope(bypass=True):
-                    await AgentTask.objects.delete(id=task_id)
+                    await delete_legacy_schedules(id=task_id)
             if source_id is not None:
                 with tenant_scope(bypass=True):
                     await Source.objects.delete(id=source_id)

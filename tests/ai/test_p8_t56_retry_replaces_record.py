@@ -14,7 +14,6 @@ from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import (
     AgentScenario,
-    AgentTask,
     AIAnalytics,
     AnalyzedContentReceipt,
     CollectedItem,
@@ -27,6 +26,7 @@ from app.services.ai.dedup import item_hash
 from app.services.ai.scenario_schema import compile_scenario_output
 from app.types import PeriodType, PlatformType, SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy
@@ -68,7 +68,7 @@ async def retry_context(workspace):
         )
     yield source, scenario
     with operator_permission_scope(), tenant_scope(tenant.id):
-        await AgentTask.objects.delete(agent_scenario_id=scenario.id)
+        await delete_legacy_schedules(agent_scenario_id=scenario.id)
         await AnalyzedContentReceipt.objects.filter(source_id=source.id).delete()
         await AIAnalytics.objects.filter(source_id=source.id).delete()
         await CollectedItem.objects.filter(source_id=source.id).delete()

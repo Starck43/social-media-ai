@@ -231,12 +231,19 @@ async def test_uncertain_job_never_rearms_either_authority(drill, workspace):
 async def test_real_poller_recognizes_only_the_switched_workspace(drill, workspace):
     from app.tasks.runner import tick
 
-    tenant = workspace.tenants[0].id
+    tenant, foreign = [t.id for t in workspace.tenants]
+    due = datetime.now(timezone.utc) - timedelta(minutes=1)
     with workspace.scope():
-        task = await _seed(tenant, "calendar-sync", next_run_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+        task = await _seed(tenant, "calendar-sync", next_run_at=due)
         await _move(tenant, task)
+    with workspace.scope(1):
+        stale = await _seed(foreign, "calendar-sync", next_run_at=due, is_active=True)
     assert (await tick())["enqueued"] == 1
     assert (await tick())["enqueued"] == 0
+    with workspace.scope(1):
+        async with async_session_maker() as db:
+            assert (await db.get(AgentTask, stale)).next_run_at == due
+            assert await db.scalar(select(Job.id).where(Job.tenant_id == foreign)) is None
     async with async_session_maker() as db:
         job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
         assert job.agent_task_id is None and job.job_type == "calendar.sync"

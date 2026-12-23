@@ -27,8 +27,8 @@ HTTP/API contract, never this database-bypass path.
 Put `--output json` on the `task` group, before the subcommand:
 
 ```bash
-python -m cli.main task --output json list
-python -m cli.main task --output json result 42 --tenant owner
+python -m cli.main task --operator-user <operator-id> --output json list
+python -m cli.main task --operator-user <operator-id> --output json result 42 --tenant owner
 ```
 
 For a parsed task command, JSON mode writes one versioned JSON object to
@@ -150,17 +150,16 @@ python -m cli.main collect --src 739 --force-refresh --start-date 01-05-2025
 > `collect --force-refresh` re-fetches via the API only. Durable analysis
 > receipts remain in force, so already-covered content in the same analysis
 > context is not re-analyzed. Web task force controls are removed and legacy
-> stored force flags are ignored; the task CLI options below are legacy and do
-> not authorize web/API dedup bypass.
+> stored force flags are ignored. CLI collection flags grant no web or API
+> deduplication bypass.
 
 ---
 
 ## Task
 
-P22 task commands use the shared application service within the existing operator and workspace scope. Preserve legacy command arguments and ID resolution. [P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces)
-
-Manage the cron tasks that drive the task runner. Tasks are rows in the
-`agent_tasks` table.
+Use `worktasks` as a workspace member to manage tasks. The operator
+`task` group keeps historical reads, previews and confirmed report delivery.
+See the [P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces).
 
 ### Canonical work tasks (`worktasks`)
 
@@ -216,182 +215,34 @@ python -m cli.main task [--operator-user <id>] list
 binds an explicit active `is_platform_admin` user for shell invocations without relaxing
 operator authorization.
 
-Displays all tasks in a table: `id`, `name`, `cron`, `job`, `active`,
-`next_run_at`, `last_status`.
+An explicit invalid operator ID exits with code 4 even if the host already
+has an operator. The list shows historical schedules across workspaces in
+schedule ID order. The columns are `id`, `workspace`, `name`, `cron`, `job`,
+`active`, `next_run_at` and `last_status`. Use `worktasks list` for member
+tasks. An empty operator list says nothing about member tasks.
 
-### Add Task
+### Retired schedule commands
 
-```bash
-python -m cli.main task add <name> <cron_expr> <job_type> [options]
-```
-
-**Arguments:**
-| Arg | Description |
-|---|---|
-| `name` | Unique task name |
-| `cron` | Cron expression, e.g. `0 9 * * *` |
-| `job_type` | One of the registered handlers in `app/jobs/handlers.py::HANDLERS`: `collect`, `digest`, `prune`, `analyze`, `learn`, `reflect` — the CLI validates against this list |
-
-**Options:**
-| Option | Default | Description |
-|---|---|---|
-| `--sources`, `-s` | — | Comma/space separated source IDs to link via the `agent_task_sources` m2m table (empty = all active) |
-| `--tracked` | — | Authors whose items are analysed (`platform:external_id`), filtered over the task's own sources |
-| `--keywords` | — | Text scope: phrases an item must contain (collect/analyze) |
-| `--excluded` | — | Usernames to skip (collect/analyze) |
-| `--scenario` | — | `AgentScenario` ID to apply when the task runs |
-| `--start-date` | — | Content start date `DD-MM-YYYY` (collect/analyze) — stored on the task as `cli_dates.start_date` |
-| `--end-date` | — | Content end date `DD-MM-YYYY` — stored on the task as `cli_dates.end_date` |
-| `--force-refresh` | `false` | Legacy collection option; does not bypass analysis receipts |
-| `--brands` | — | Comma/space separated brands to track (brand_mentions scenario) |
-| `--competitors` | — | Comma/space separated competitors to analyze (competitor scenario) |
-| `--hashtags` | — | Comma/space separated hashtags to track (hashtag_analysis scenario) |
-| `--influencers` | — | Comma/space separated authors/influencers (influencer scenario) |
-| `--topics` | — | Comma/space separated topics (topics scenario) |
-| `--payload`, `-p` | `{}` | Extra JSON payload, e.g. `'{"period": "week"}'` (flat keys; sources/scenario are set separately). `collection` is validated through the shared parser; a malformed block stops the command before a task is created. |
-| `--tenant` | required | Exact workspace slug or ID in which to create the task |
-
-**Examples:**
-```bash
-# Hourly collection
-python -m cli.main task add my-collection "0 * * * *" collect --tenant owner
-
-# Daily digest at 9 AM
-python -m cli.main task add daily-digest "0 9 * * *" digest --tenant owner
-
-# Weekly digest on Mondays
-python -m cli.main task add weekly-digest "0 9 * * 1" digest --tenant owner -p '{"period": "week"}'
-
-# Collect from specific sources, keeping only tracked authors and matching phrases
-python -m cli.main task add my-collection "0 * * * *" collect \
-  --tenant owner --sources "1 2" --tracked "vk:123456" --keywords "Киров, дизайн" --excluded "spam"
-
-# Analyze with a scenario
-python -m cli.main task add my-analysis "0 2 * * *" analyze --tenant owner --sources "1" --scenario 5
-
-# Collect posts and comments, with a page limit and a mention phrase
-python -m cli.main task add kirov-monitor "0 9 * * *" analyze --tenant owner --sources "3" \
-  -p '{"collection": {"content_types": ["posts", "comments"], "limit": 250, "queries": ["доставка"]}}'
-```
-
-### Remove Task
+Old `task add`, `remove`, `update`, `pause` and job-type launches are
+refused. A name can supply a resolution hint in the selected workspace.
+It never authorizes an edit or a run. Resolve the historical schedule ID
+first and stop if the reference is unavailable.
 
 ```bash
-python -m cli.main task remove <name> --tenant <workspace>
+python -m cli.main worktasks --tenant owner --user 3 resolve agent 524
 ```
 
-Only the task in the selected workspace is removed. Owned sources become
-disabled workspace sources. Shared sources keep their state and analytics.
-Use [Sources](#sources) for a separate, confirmed deletion.
-
-### Update Task
+Use the returned task ID to inspect the card and plan. Scheduling uses
+the current card version and published plan revision. For example, if the
+resolved task is 42 and its reviewed version and revision are 5 and 3,
+the following command pauses its schedule.
 
 ```bash
-python -m cli.main task update <name> --tenant <workspace> [options]
+python -m cli.main worktasks --tenant owner --user 3 schedule 42 --off --version 5 --revision 3
 ```
 
-Only provided options are changed; all others keep their current values.
-
-**Options:**
-
-| Option | Description |
-|---|---|
-| `--job-type` | New job type: `collect`, `digest`, `prune`, `analyze`, `learn`, `reflect` |
-| `--cron` | New cron expression (5 fields) or `@once` |
-| `--sources` | New comma/space separated source IDs (empty = all active) |
-| `--tracked` | New tracked authors (`platform:external_id`) |
-| `--excluded` | New comma/space separated excluded usernames (collect/analyze) |
-| `--scenario` | New `AgentScenario` ID |
-| `--period` | Period for digest: `day`, `week` |
-| `--start-date` | New start date `YYYY-MM-DD` (collect/analyze) |
-| `--end-date` | New end date `YYYY-MM-DD` |
-| `--force-refresh` | Legacy option; web task execution ignores stored force flags |
-| `--force-reanalyze` | Legacy option; web task execution ignores stored force flags |
-| `--brands` | New comma/space separated brands (brand_mentions scenario) |
-| `--competitors` | New comma/space separated competitors (competitor scenario) |
-| `--hashtags` | New comma/space separated hashtags (hashtag_analysis) |
-| `--influencers` | New comma/space separated authors/influencers (influencer scenario) |
-| `--topics` | New comma/space separated topics (topics scenario) |
-| `--payload`, `-p` | JSON object merged into the task payload. `collection` is validated by the shared parser; omit it to keep the stored block, `null` clears it, an object replaces it. |
-| `--tenant` | Required | Exact workspace slug or ID; lookup and update stay inside it |
-
-**Example:**
-
-```bash
-# Change schedule and add brands for an existing task
-python -m cli.main task update nightly-analyze --tenant owner --cron "0 3 * * *" --brands "Coca-Cola, Sprite"
-
-# Switch scenario and add competitors
-python -m cli.main task update brand-watch --tenant owner --scenario 7 --competitors "Pepsi, Fanta"
-
-# Narrow collection to comments and drop the stored mention phrase
-python -m cli.main task update kirov-monitor --tenant owner -p '{"collection": {"content_types": ["comments"], "limit": 100}}'
-```
-
-### Run Task
-
-Run an existing task now (or create a one-off run). Each job type is a
-subcommand, so the type is implicit — there is no `--job-type` flag:
-
-```bash
-python -m cli.main task <job_type> --task <name|id> [options]
-```
-
-where `<job_type>` is `collect`, `digest`, `analyze`, `prune`, `learn` or
-`reflect`.
-
-**Options:**
-| Option | Default | Description |
-|---|---|---|
-| `--task`, `-t` | — | Existing task by name or id to run (source already lives on the task) |
-| `--sources`, `-s` | — | Source IDs to link (one-off run) |
-| `--tracked` | — | Tracked authors for a one-off run (`platform:external_id`) |
-| `--keywords` | — | Text scope for a one-off run |
-| `--excluded` | — | Usernames to skip (one-off run) |
-| `--scenario` | — | `AgentScenario` ID (one-off run) |
-| `--period` | — | Period for digest/collect: `day`, `week`, `month` etc. |
-| `--tenant` | required | Exact target workspace for both named-task and one-off runs |
-| `--force-refresh` | `false` | Direct CLI collection may re-fetch a window; it does not bypass analysis receipts |
-| `--start-date` | — | Content start date `DD-MM-YYYY` (one-off only) |
-| `--end-date` | — | Content end date `DD-MM-YYYY` (one-off only) |
-
-The selected workspace must contain the named task. A cross-workspace ID or
-name is reported as not found; there is no global lookup fallback. Running a
-task executes *its own* job — it never drains an unrelated pending job.
-
-For direct collection, `--force-refresh` can re-fetch the requested window but
-does not bypass durable analysis receipts. Web task force controls were removed;
-legacy stored force values are ignored by web task admission. Analysis re-runs
-when its semantic context changes (for example, scenario or targets), not
-through a force flag. The task-run `--force-refresh` still forces digest
-resending, while it does not bypass analysis receipts for collect/analyze.
-Prune, learn and reflect retain their normal behavior. Direct
-`analyze --keep-raw` changes retention only: staged rows are preserved after a
-successful save, while normal receipt and provider rules still apply.
-
-**Examples:**
-```bash
-# Run an existing collect task
-python -m cli.main task collect --task 524 --tenant owner
-
-# Run an existing digest task with a period
-python -m cli.main task digest --task 524 --tenant owner --period week
-
-# One-off analyze run
-python -m cli.main task analyze --tenant owner --sources 739 --scenario 3
-
-# Direct collect command: re-fetch a collection window; receipts still apply
-python -m cli.main collect --src 739 --force-refresh --start-date 01-05-2025
-```
-
-### Pause / Resume Task
-
-```bash
-python -m cli.main task pause <name> --tenant <workspace>              # pause
-python -m cli.main task pause <name> --tenant <workspace> --resume      # resume
-```
-
----
+Manual runs are separate. Deleting a task requires a fresh preview and
+its confirmation token. Never replay an old launch automatically.
 
 ## Collection lanes
 
@@ -976,15 +827,17 @@ Saved legacy task payloads with `sentiment` or `content_type` normalize to theme
 
 ## Universal social task parity (P8-T29)
 
-Expose the [shared task plan](../agent/AGENT_TASKS_PLAN.md#explicit-task-plans) through existing task commands with read-only preview and canonical input. Keep explicit workspace selection, one-off and recurring tasks, source/scenario management and digest commands. CLI execution does not bypass collection rights or external-send safeguards. See P8-T29 for actual implementation and evidence.
+The operator can inspect a [shared task plan](../agent/AGENT_TASKS_PLAN.md#explicit-task-plans)
+with `task plan`. Workspace selection adds an entitlement preview.
+Use member commands for publication and execution.
 
 ### Composed research plans (P8-T40)
 
-`task plan`, `task add --task-plan` and `task update --task-plan` accept the shared
-[version-2 definition](../agent/AGENT_TASKS_PLAN.md#composed-research-and-digest-plans-p8-t40), with
-`job_type=analyze`, independent collection/report windows and once/cron triggers.
-Use existing run/pause/update commands for lifecycle control and `task result`
-for retained stage outcomes. A schedule generates a report without sending it.
+`task plan` accepts the shared
+[version-2 definition](../agent/AGENT_TASKS_PLAN.md#composed-research-and-digest-plans-p8-t40)
+for analysis with independent collection and report windows. Use
+`task result` for retained stage outcomes. Generating a report is separate
+from delivering it.
 
 `task digest-send <task-id> --job-id <run-id> --tenant <workspace> --confirm`
 sends the frozen report using the shared digest part receipts. Omitted

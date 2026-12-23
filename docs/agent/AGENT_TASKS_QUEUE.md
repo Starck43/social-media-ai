@@ -29,8 +29,8 @@ Under the [P22 target](../product/UNIVERSAL_TASKS.md), manual and scheduled laun
   belongs to one task. The web source list labels it with its task. An explicit
   link is required for collection. Task removal detaches and disables the lane
   so it cannot enter another task's all-active fallback automatically.
-  `python -m cli.main collection lanes <task_id>` moves an existing task onto
-  its own lanes (dry run unless `--apply`).
+  [Collection CLI previews](../platform/CLI.md#collection-lanes) leave both
+  sources and links unchanged. Both old `--apply` commands exit with code 3.
 - `jobs` — the queue: `job_type`, `payload`, `status`
   (`pending` | `running` | `done` | `failed`), `run_at`, `locked_at`,
   `attempts`, `max_attempts`, `result`, `error`, `llm_cost` (USD spent by the
@@ -248,132 +248,32 @@ in `Europe/Moscow` therefore means 06:00 UTC.
 
 ## Adding a task
 
-The task CLI is operator-only. These command shapes require an in-process
-authenticated active platform-admin context; a standalone shell cannot log in
-or impersonate an operator. Supply `--tenant` for every create, update, pause,
-resume, remove and manual run. Task names and IDs resolve only inside that
-workspace, so scripts must carry the workspace chosen for the operation.
+Use the [task editor](../product/TASK_AUTOMATION.md#target-storage) or
+[member CLI](../platform/CLI.md#canonical-work-tasks-worktasks). Choose
+the workspace and member first. Save a title, then publish a plan when
+the task needs automation. Source collection can run without a scenario.
+Analysis needs a reviewed method. Scheduling and a manual run are separate
+commands. Check the plan revision and card version before changing the
+schedule. Deletion requires a preview and confirmation.
 
-```bash
-python -m cli.main task add weekly-digest "0 9 * * 1" digest --tenant owner -p '{"period": "week"}'
-python -m cli.main task add hourly-collect "0 * * * *" collect \
-  --tenant owner --sources "1 2 3" --tracked "vk:123456, vk:7890" --keywords "Киров, дизайн"
-python -m cli.main task add nightly-analyze "0 2 * * *" analyze \
-  --tenant owner --sources "1" --scenario 5 --brands "Coca-Cola, Sprite"
-python -m cli.main task list
-python -m cli.main task pause weekly-digest --tenant owner
-python -m cli.main task remove weekly-digest --tenant owner
-python -m cli.main task update hourly-collect --tenant owner --brands "Coca-Cola, Fanta" --cron "0 */2 * * *"
-```
+For a historical link, resolve the namespace and issued ID before using
+a member command. An old schedule name or ID cannot serve as authorization.
+The operator can inspect [schedule history](../platform/CLI.md#list-tasks)
+and retained job results. The [JSON envelope](../platform/CLI.md#task-command-output-and-exit-codes)
+distinguishes an unresolved target from a missing operator.
 
-Task sources are linked via the `agent_task_sources` m2m table
-(`--sources`). Selection belongs to the task, not to a source or a scenario
-([task selection](../connectors/COLLECTION.md#task-selection-contract)): `--tracked` → `payload.tracked_users`
-(authors whose items are analysed, `platform:external_id`),
-`--keywords`/`--topics` → the text scope (`keywords_list` + `keywords_match`,
-`topics_list`). `--dry-on` sets the task's `dry_run` column. `--scenario` sets
-`agent_scenario_id`. Specific analysis targets (`--brands`, `--competitors`,
-`--hashtags`, `--influencers`) are run variables in the task `payload`, not the
-shared scenario. Date window: `--start-date`/`--end-date` →
-`cli_dates.start_date`/`end_date`.
-Flags: `--force-refresh` → `force_refresh`, `--force-reanalyze` → `force_reanalyze`,
-`--analyze-inline` → `analyze_inline`. Use `task update <name> --tenant <workspace>
-[options]` to change fields only on that workspace's task; only the fields you
-pass are modified. Existing automation must add its chosen `--tenant` and run
-through an authenticated operator embedding; omitting the workspace or invoking
-the standalone shell now fails closed. For machine output, place
-`--output json` after `task` and before the subcommand; consume the versioned
-envelope and stable exit codes documented in the [CLI reference](../platform/CLI.md#task-command-output-and-exit-codes).
-
-Adding a job type means adding a function to the `HANDLERS` registry in
-`app/jobs/handlers.py`; `job_type` values are otherwise free-form strings, so
-no migration is needed. CLI and agent task tools validate against the current
-registry (`cli/main.py`, `app/agent/toolset/tasks.py`); handler-specific
-permissions and input requirements still apply.
-
-In the web UI (`/app/tasks`) a task is edited on `/app/tasks/{id}/edit`.
-The `/app/tasks?task_id=<id>` compatibility link redirects there only when the
-caller has edit permission. `_edit_payload()` (`app/web/tasks.py`) loads the
-workspace-scoped task and its complete source, scenario, target and trigger
-configuration before rendering the standalone editor.
-
-The web task form presents source work as one **Анализ соцсетей** task. Saving
-it stores the existing `analyze` job type with `collect_before_analyze=true`:
-the handler first stages fresh source data without inline model calls, then
-analyzes that backlog. Any raw rows the model cannot process remain staged for
-a later run. The `collect` job type remains available to CLI/API/chat and for
-technical history compatibility, but is not offered as a separate web task.
-The source page reports raw waiting/suspended rows, recent analyses and total
-analytics cost; only users with `agenttask.view` see task names and schedules.
-
-The operator setup path is **source → scenario → task → results**. A scenario
-holds analysis methodology and can be reused; each task selects its scenario,
-sources, target filters, date window and schedule. A missing task-level scenario
-uses the workspace default. Source and scenario detail pages link directly to
-pre-filled task creation when the caller has `agenttask.create`; task links and
-usage counts are gated by `agenttask.view`.
-
-Unified web analysis requires an active selected scenario or an active workspace
-default before creation or launch. A paused task may retain its inactive
-selected scenario; missing methodology does not prevent pausing a task.
-The editor requires JavaScript and disables saving when it is unavailable,
-preventing partial parameter loss. Its shared cron builder preserves the original
-expression until an explicit schedule change; unsupported visual patterns stay
-editable as raw cron.
-
-A task's own page is `/app/tasks/{id}`. The queue links to it per row
-(`/app/tasks/{id}?from=jobs`), and `?from=jobs` swaps the card's breadcrumb for
-«← Очередь заданий» so the reader returns to the row they came from. Only the
-literal value `jobs` is honoured — the parameter names a page, never an
-arbitrary URL.
-
-The card's linked sources come from `_task_source_ids()`, which reads the
-`AgentTask.sources` relationship (`secondary=agent_task_sources`) with a
-`prefetch_related`. Reaching for the m2m table directly is what broke the page:
-the join column is `agent_task_id`, and a declarative `Table.select()` produces
-a core `Select` with no `.fetchall()`. Either mistake 500s the card for every
-task, and nothing on the task list noticed — the list never opens a card.
-
-**Content window is mandatory for collect/analyze.** A task of these types
-cannot be saved without a `cli_dates.start_date`: without it, a fresh source
-has no lower bound and the first run drains the whole history from the first
-post. The web form, the agent's `task_add` tool and the CLI's `--start-date`
-all enforce/store it the same way (`AgentTaskManager.parse_date` +
-`build_dates_payload`). `force_refresh` (collect: overwrite the window on each
-run) and `force_reanalyze` (analyze: re-run the model on stored rows) are the
-operator's explicit choices. The CLI `task <job_type>` command runs a task
-with its stored dates unless flags override — the job payload is built from
-the task payload, so a task that saved a window keeps it.
-
-The chat `task_update` tool treats omitted fields as unchanged. A supplied
-start or end date replaces only that bound and retains the other bound;
-`scenario_id` changes the binding, while `clear_scenario=true` explicitly
-removes it. Supplying `source_ids` replaces the full link set, including `[]`
-for the existing empty-link meaning (all active workspace sources). Source
-and scenario ownership is checked by `AgentTaskManager` under the workspace
-admission/task locks. The task row and link replacement commit together, and a
-rejected source or scenario leaves both unchanged. Cron edits persist both the
-expression and its next occurrence. These edits invalidate pending task runs
-through the same manager path used by other task editors.
+Historical runs keep selection, date windows and target parameters in their
+admitted payload. The worker resolves dates in job, task, then source order.
+Direct collection can refresh provider data without bypassing analysis receipts.
 
 ## Default tasks
 
-`app/tasks/bootstrap.py::ensure_all_default_tasks()` seeds every active
-workspace at startup with `hourly-collect`, `hourly-learn` and
-`weekly-reflect`. On new tenant creation the caller must call
-`ensure_all_default_tasks(tenant_id)` separately (it is **not** automatic). The
-bootstrap only inserts, never overwrites — so editing or pausing them in the
-database survives restarts.
-
-`learn` and `reflect` drive the chat-learning loop (`app/agent/learning.py`).
-`analyze` has no default task — it writes the `bot_actions` ledger, so
-it is meant to be added per workspace deliberately via `task add`.
-Both the CLI (`task add`) and the agent's `task_add` tool validate `job_type`
-against the `HANDLERS` registry dynamically, so every registered handler is
-reachable through both interfaces without code changes.
-
-`learn` self-gates on a message-count watermark, and `reflect` is a no-op when
-memory is empty — so both are cheap even when there is little to do.
+[Bootstrap](../../app/tasks/bootstrap.py) defines the system schedules in
+`DEFAULT_TASKS`. For each active workspace it checks existing aliases and
+maintenance cursors before adding missing rows to `maintenance_schedules`.
+Conflicting identities stop bootstrap. Existing schedules keep their state.
+The source defaults in `RETIRED_SOURCE_DEFAULTS` are for inspection only.
+A user must explicitly configure source work.
 
 ### Job history and one-time runs
 

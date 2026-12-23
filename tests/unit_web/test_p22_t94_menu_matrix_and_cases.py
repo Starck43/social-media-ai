@@ -466,8 +466,11 @@ def test_cases_template_renders_full_vertical_slice_and_explicit_unavailable_sta
     assert 'href="/web/tasks/305"' in html
     assert 'href="/web/tasks/305/results"' in html
     assert 'href="/web/documents/manage/88?boundary=cloud"' in html
-    assert 'data-case-capability="comparison_and_approval_workflow" data-case-capability-status="unavailable"' in html
-    assert "P22-T94-F2" in html
+    assert 'data-case-capability="comparison_and_approval_workflow" data-case-capability-status="ready"' in html
+    assert "не создаёт заказ и не проводит оплату" in html
+    from bs4 import BeautifulSoup
+
+    assert not BeautifulSoup(html, "html.parser").select('form[action*="purchase"],form[action*="payment"]')
 
 
 def test_cases_template_shows_explicit_reasons_when_boundary_or_permissions_block_actions():

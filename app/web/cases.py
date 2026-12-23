@@ -93,3 +93,137 @@ async def cases_page(request: Request, boundary: str = Query("cloud", pattern="^
         scenario_choices=scenario_choices,
         capability_states=CASES_CAPABILITY_STATES,
     )
+
+
+def _comparison_href(case_id, boundary, comparison_id=None):
+    from urllib.parse import urlencode
+
+    query = {"boundary": boundary}
+    if comparison_id is not None:
+        query["comparison_id"] = comparison_id
+    return f"/web/cases/{case_id}/comparisons?{urlencode(query)}"
+
+
+def _comparison_error(exc):
+    from fastapi import HTTPException
+
+    from app.services.cases.comparisons import ComparisonUnavailable, StaleComparisonEvidence
+    from app.services.commands.ledger import CommandError
+
+    if isinstance(exc, (ComparisonUnavailable, PermissionError, CommandError)):
+        return HTTPException(404, "Сравнение недоступно")
+    if isinstance(exc, StaleComparisonEvidence):
+        return HTTPException(409, "Данные изменились. Откройте актуальный расчёт и проверьте его ещё раз.")
+    return HTTPException(422, "Проверьте количество, цену, валюту и версии предложений.")
+
+
+@router.get("/cases/{case_id}/comparisons")
+async def comparisons_page(
+    request: Request,
+    case_id: int,
+    comparison_id: int | None = None,
+    boundary: str = Query("cloud", pattern="^(local_only|company|cloud)$"),
+):
+    from app.services.cases.comparison_workflow import comparison_workflow
+    from app.services.cases.comparisons import ComparisonUnavailable
+
+    try:
+        workspace = await comparison_workflow.workspace(case_id, boundary=boundary, comparison_id=comparison_id)
+    except (PermissionError, ComparisonUnavailable) as exc:
+        raise _comparison_error(exc) from None
+    return render(request, "web/_case_comparison.html", section="cases", boundary=boundary, **workspace)
+
+
+async def _comparison_form(request):
+    from fastapi import HTTPException
+
+    from app.web.deps import ensure_csrf
+
+    form = await request.form(max_files=0, max_fields=80)
+    if not ensure_csrf(request, str(form.get("_csrf", ""))):
+        raise HTTPException(403, "Некорректный CSRF-токен")
+    if form.get("boundary") not in ("local_only", "company", "cloud"):
+        raise HTTPException(422, "Некорректная граница данных")
+    return form
+
+
+def _structured_terms(form):
+    from app.services.cases.comparisons import MAX_OFFERS, QuoteTerms
+
+    offers = []
+    for n in range(MAX_OFFERS):
+
+        def value(field):
+            return str(form.get(f"{field}_{n}", "")).strip()
+
+        pin = value("pin")
+        if not pin:
+            if any(value(key) for key in ("supplier", "price", "pack", "fx", "vat_rate")):
+                raise ValueError("Missing document")
+            continue
+        document, revision = pin.split(":")
+        offers.append(
+            QuoteTerms(
+                int(document),
+                int(revision),
+                value("supplier"),
+                int(value("pack")),
+                value("price") or None,
+                value("currency"),
+                value("vat"),
+                value("fx") or None,
+                value("vat_rate") or None,
+            )
+        )
+    return {
+        "sku": str(form.get("sku", "")),
+        "requested_units": int(str(form.get("quantity", ""))),
+        "expected_case_hash": str(form.get("case_hash", "")),
+        "offers": offers,
+    }
+
+
+@router.post("/cases/{case_id}/comparisons")
+async def save_comparison(request: Request, case_id: int):
+    from fastapi.responses import RedirectResponse
+
+    from app.services.cases.comparison_workflow import comparison_workflow
+    from app.services.cases.comparisons import ComparisonUnavailable
+
+    form = await _comparison_form(request)
+    boundary = str(form["boundary"])
+    try:
+        view = await comparison_workflow.save(case_id, boundary=boundary, **_structured_terms(form))
+    except (ValueError, PermissionError, ComparisonUnavailable) as exc:
+        raise _comparison_error(exc) from None
+    return RedirectResponse(_comparison_href(case_id, boundary, view["id"]), status_code=303)
+
+
+@router.post("/cases/{case_id}/comparisons/{comparison_id}/{action}")
+async def review_comparison(request: Request, case_id: int, comparison_id: int, action: str):
+    from fastapi import HTTPException
+    from fastapi.responses import RedirectResponse
+
+    from app.services.cases.comparison_workflow import comparison_workflow
+    from app.services.cases.comparisons import ComparisonUnavailable
+    from app.services.commands.ledger import CommandError
+
+    if action not in ("submit", "approve", "reject"):
+        raise HTTPException(404)
+    form = await _comparison_form(request)
+    boundary = str(form["boundary"])
+    try:
+        decision = (
+            (int(str(form.get("command_id", ""))), str(form.get("command_hash", ""))) if action != "submit" else None
+        )
+        await comparison_workflow.review(
+            case_id,
+            comparison_id,
+            boundary=boundary,
+            snapshot_hash=str(form.get("snapshot_hash", "")),
+            decision=decision,
+            outcome="cancelled" if action == "reject" else "approved",
+        )
+    except (ValueError, PermissionError, ComparisonUnavailable, CommandError) as exc:
+        raise _comparison_error(exc) from None
+    return RedirectResponse(_comparison_href(case_id, boundary, comparison_id), status_code=303)

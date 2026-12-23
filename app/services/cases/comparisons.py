@@ -60,7 +60,7 @@ def _hash(snapshot: dict) -> str:
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
-async def _case_access(session, case_id: int, boundary: str, *, write: bool):
+async def _case_access(session, case_id: int, boundary: str, *, write: bool, serialize: bool = False):
     if not _positive_id(case_id) or boundary not in BOUNDARIES:
         raise ComparisonUnavailable("case_comparison_unavailable")
     action = ActionType.CREATE if write else ActionType.VIEW
@@ -94,7 +94,7 @@ async def _case_access(session, case_id: int, boundary: str, *, write: bool):
             KnowledgeSnippet.acl_scope.in_(scopes),
             KnowledgeSnippet.data_boundary.in_(BOUNDARIES[boundary]),
         )
-        .with_for_update(read=not write, key_share=write)
+        .with_for_update(read=not (write or serialize), key_share=(write or serialize))
         .execution_options(populate_existing=True)
     )
     if case is None:

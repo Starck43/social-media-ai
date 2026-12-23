@@ -18,6 +18,7 @@ from app.types import ActionType
 
 DEFAULT_TTL_SECONDS = 15 * 60
 MAX_SCHEDULED_TTL_SECONDS = 24 * 60 * 60
+CASE_COMPARISON_REVIEW = "cases.comparison_review.v1"
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,18 @@ class CapabilitySpec:
 
 def _build_registry() -> dict[str, CapabilitySpec]:
     specs = (
+        CapabilitySpec(
+            code=CASE_COMPARISON_REVIEW,
+            version=1,
+            domain="cases",
+            risk_class="medium",
+            required_resource="documentapproval",
+            required_action=ActionType.CONFIGURE,
+            proposal_resource="botaction",
+            proposal_action=ActionType.CREATE,
+            approval_policy="per_item",
+            kill_switch_key="KILL_CASE_COMPARISON_REVIEW",
+        ),
         CapabilitySpec(
             code="crm.greeting_send.v1",
             version=1,

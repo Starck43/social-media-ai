@@ -9,14 +9,13 @@ from sqlalchemy import select, text
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant, TenantChannel
+from app.models import DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant, TenantChannel
 from app.models.billing.billing import PersonalBillingAccount, TaskBillingPayer
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.models.planner import TaskPlanRevision, TaskRun
 from app.models.planner.legacy import LegacyTaskId
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.billing.payer import resolve_scheduled_task_payer
 from app.services.digest import native_subscriptions as native
 from app.services.digest import subscriptions
@@ -28,6 +27,7 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts
 from app.tasks.cron import resolve_tz
+from app.tasks.schedule_storage import require_schedule_storage
 from app.types import ActionType
 
 
@@ -117,6 +117,10 @@ async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=Fa
         sub and sub.is_active and sub.creator_id == identity[1] and not sub.last_error,
         "digest_custody_subscription_unavailable",
     )
+    await require_schedule_storage(db)
+    from app.models import AgentTask
+    from app.models.scheduling.agent_task import agent_task_sources
+
     alias = await db.scalar(
         select(AgentTask).filter_by(tenant_id=tenant_id, id=sub.schedule_id).with_for_update(nowait=True)
     )

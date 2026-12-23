@@ -17,7 +17,6 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.progress import current_claim
 from app.models import (
-    AgentTask,
     AIAnalytics,
     DigestRun,
     DigestSubscription,
@@ -71,6 +70,8 @@ async def stop_digest_alias(session, subscription, *, nowait=False):
     """A schedule FK alone cannot authorize mutating another writer's row."""
     if not await legacy_schedules_available(session):
         return None
+    from app.models import AgentTask
+
     schedule = await session.scalar(
         select(AgentTask)
         .where(

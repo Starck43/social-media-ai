@@ -14,7 +14,7 @@ from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, permission_scope
-from app.models import AgentTask, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant, User
+from app.models import DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant, User
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.services.digest import native_custody as custody
 from app.services.digest import native_subscriptions as native
@@ -103,6 +103,8 @@ async def _reviewable(db, workspace_id, subscription_id, now, *, confirmed=False
     )
     await _no_legacy_history(db, sub)
     slot = DigestOccurrence(sub.period, zone, alias.next_run_at)
+    from app.models import AgentTask
+
     alias_version = await db.scalar(
         select(literal_column("agent_tasks.xmin::text"))
         .select_from(AgentTask)
@@ -356,34 +358,6 @@ async def is_native_job(db, tenant_id, job_id):
 def expects_legacy_restore(sub):
     # A malformed or changed record is never ordinary legacy authority.
     return sub.protected_handoff is not None and _mode(sub) not in {"confirmed", "cancelled"}
-
-
-async def for_legacy_alias(db, tenant_id, alias_id):
-    return await db.scalar(
-        select(DigestSubscription)
-        .filter_by(tenant_id=tenant_id, schedule_id=alias_id)
-        .execution_options(populate_existing=True)
-    )
-
-
-async def lock_legacy_candidate(db, tenant_id, alias_id):
-    """Authenticate before the legacy scheduler's workspace and alias locks."""
-    sub = await for_legacy_alias(db, tenant_id, alias_id)
-    if sub is None or not expects_legacy_restore(sub):
-        return None
-    try:
-        async with db.begin_nested():
-            async with _recorded_owner(db, tenant_id, sub.id):
-                current, alias, proof, zone, _, _ = await custody._guarded_pair(db, tenant_id, sub.id)
-                record, _ = _check_record(current, proof, "restored")
-                _require(alias.id == alias_id and current.native_epoch is None and alias.is_active)
-                return current.id, record["generation"], zone
-    except PlannerUnavailable:
-        raise PermissionError(HOLD) from None
-    except DBAPIError as error:
-        if not _lock_busy(error):
-            raise
-        raise PermissionError(HOLD) from None
 
 
 def pause(sub):

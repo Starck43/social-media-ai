@@ -119,10 +119,10 @@ class LegacyAdmission(AgentTaskManager):
                     return None
                 protected_digest_guard = None
                 if scheduled and _scheduled_digest:
-                    from app.services.digest import protected_handoff
+                    from tests.shared import legacy_digest_admission
 
                     try:
-                        protected_digest_guard = await protected_handoff.lock_legacy_candidate(
+                        protected_digest_guard = await legacy_digest_admission.lock_legacy_candidate(
                             session, tenant_id, task_id
                         )
                     except PermissionError:
@@ -226,10 +226,10 @@ class LegacyAdmission(AgentTaskManager):
                 return None
         restored_digest = None
         if row.job_type == "digest.subscription":
-            from app.services.digest import restored_subscriptions
+            from tests.shared import legacy_digest_admission
 
             try:
-                restored_digest = await restored_subscriptions.for_admission(
+                restored_digest = await legacy_digest_admission.for_admission(
                     session,
                     row,
                     scheduled=scheduled,
@@ -494,7 +494,7 @@ class LegacyAdmission(AgentTaskManager):
             if brief_writer_lease is not None:
                 brief_writer.record_admission(brief_writer_lease, job, next_fire)
             if restored_digest is not None:
-                restored_subscriptions.record_admission(session, restored_digest, job)
+                legacy_digest_admission.record_admission(session, restored_digest, job)
             row.last_status = "queued"
             row.last_error = None
             if once:

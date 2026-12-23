@@ -8,7 +8,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant
+from app.models import DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant
 from app.models.managers.job_manager import JobManager
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.services.digest import subscriptions
@@ -17,7 +17,7 @@ from app.services.digest.delivery_outcomes import summarize_delivery
 from app.services.digest.html_parts import SPLITTER_VERSION
 from app.services.digest.subscription_occurrence import DigestOccurrence
 from app.tasks.cron import resolve_tz
-from app.tasks.schedule_storage import delivery_paused
+from app.tasks.schedule_storage import delivery_paused, require_schedule_storage
 
 
 def _require(condition, code="subscription_occurrence_unavailable"):
@@ -97,6 +97,9 @@ def _occurrence(sub, receipt):
 
 
 async def _authority(session, sub):
+    await require_schedule_storage(session)
+    from app.models import AgentTask
+
     workspace = await session.get(Tenant, sub.tenant_id)
     found = (
         await session.execute(

@@ -144,7 +144,8 @@ async def test_missing_legacy_job_cannot_be_treated_as_first_occurrence(drill, w
 
 
 async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace):
-    from app.models.managers.agent_task_manager import AgentTaskManager, ScheduleRetired
+    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.tasks.schedule_storage import ScheduleRetired
 
     tenant = workspace.tenants[0].id
     manager = AgentTaskManager()
@@ -172,3 +173,45 @@ async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace
         async with async_session_maker() as db:
             jobs = (await db.scalars(select(Job).where(Job.agent_task_id == task_id))).all()
             assert len(jobs) == 1
+
+
+async def test_stale_writes_leave_caller_transaction_usable_and_resume_after_rollback(drill, workspace):
+    from app.tasks.schedule_storage import ScheduleRetired
+    from tests.shared.maintenance_storage import contract_schedules
+
+    values = dict(name="Synthetic task", cron_expr="@once", job_type="digest")
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            with pytest.raises(ScheduleRetired):
+                await AgentTask.objects.update(is_active=False)
+            with pytest.raises(ScheduleRetired):
+                await AgentTask.objects.delete(name=values["name"])
+        async with without_schedules():
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await AgentTask.objects.create(**values)
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            with pytest.raises(ScheduleRetired):
+                await AgentTask.objects.create(**values, session=db)
+            with pytest.raises(ScheduleRetired):
+                await AgentTask.objects.update_by_id(1, is_active=False, session=db)
+            with pytest.raises(ScheduleRetired):
+                await AgentTask.objects.delete_by_id(1, session=db)
+            with pytest.raises(ScheduleRetired):
+                await AgentTask.objects.delete(name=values["name"], session=db)
+            assert await db.scalar(select(Job.id)) is None
+            await point.rollback()
+            restored = await AgentTask.objects.create(**values, session=db)
+            assert await AgentTask.objects.delete_by_id(restored.id, session=db)
+            await db.rollback()
+
+
+async def test_normal_schemas_never_assume_a_storage_switch(monkeypatch):
+    from app.core.config import settings
+    from app.tasks.schedule_storage import legacy_schedules_available, require_schedule_storage
+
+    monkeypatch.setattr(settings, "DB_SCHEMA", "test_schema")
+    # No session methods are available. The normal path must not probe for tables.
+    assert await legacy_schedules_available(object()) is True
+    await require_schedule_storage(object())

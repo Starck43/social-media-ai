@@ -250,15 +250,11 @@ class ScenarioPromptBuilder:
 
 async def _legacy_scenario_storage(session) -> bool:
     """Only the private contraction drill may omit schedule references."""
-    from app.core.config import settings
-
-    if settings.DB_SCHEMA != "t12_drill":
-        return True
     from sqlalchemy import text
 
-    from app.tasks.maintenance import check_guards
+    from app.tasks.schedule_storage import legacy_schedules_available
 
-    if await check_guards(session):
+    if await legacy_schedules_available(session):
         return True
     # A parked FK still applies ON DELETE SET NULL. Hold its validated seal
     # through commit so a scenario deletion cannot silently detach a schedule.

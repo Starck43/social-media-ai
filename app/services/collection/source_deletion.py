@@ -187,16 +187,12 @@ async def verified_source_contraction(session: AsyncSession):
 
 
 async def legacy_source_storage(session: AsyncSession, *, staged: bool = False) -> bool:
-    """Only the private reversal drill can prove both legacy link sets empty and sealed."""
-    from app.core.config import settings
-
-    if settings.DB_SCHEMA != "t12_drill":
-        return True
+    """Require sealed parked links or witnessed physical removal in the private drill."""
     from sqlalchemy import text
 
-    from app.tasks.maintenance import check_guards
+    from app.tasks.schedule_storage import legacy_schedules_available
 
-    if await check_guards(session):
+    if await legacy_schedules_available(session):
         return True
     # The physical rehearsal must have witnessed the link seal before DROP.
     # The parked rehearsal instead holds the original relation through deletion.

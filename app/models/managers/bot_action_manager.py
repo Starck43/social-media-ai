@@ -203,11 +203,10 @@ class BotActionManager(BaseManager["BotAction"]):
 
         references = {"source_id": Source, "agent_scenario_id": AgentScenario, "analytics_id": AIAnalytics}
         if values.get("agent_task_id") is not None:
-            from app.services.notifications.attention import legacy_schedules_available
-
-            if not await legacy_schedules_available(session):
-                raise PermissionError("retired_schedule_reference")
             from app.models import AgentTask
+            from app.tasks.schedule_storage import require_schedule_storage
+
+            await require_schedule_storage(session)
 
             references["agent_task_id"] = AgentTask
         for name, cls in references.items():

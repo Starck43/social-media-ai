@@ -157,7 +157,7 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *,
 
 async def _history_policy(tenant_id: int) -> tuple[int, int] | None:
     from app.models import AgentTask
-    from app.services.notifications.attention import legacy_schedules_available
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     async with async_session_maker() as db:
         if not await legacy_schedules_available(db):

@@ -372,7 +372,7 @@ def task_list():
 
     from app.core.database import async_session_maker
     from app.models import AgentTask, Tenant
-    from app.services.notifications.attention import legacy_schedules_available
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     from .task_output import task_print as rprint
 
@@ -501,7 +501,7 @@ def _retired_write(
         tenant_id = await _require_explicit_tenant(tenant)
         if command in {"pause", "remove", "update"} and name:
             from app.core.database import async_session_maker
-            from app.services.notifications.attention import legacy_schedules_available
+            from app.tasks.schedule_storage import legacy_schedules_available
 
             with tenant_scope(tenant_id):
                 async with async_session_maker() as db:

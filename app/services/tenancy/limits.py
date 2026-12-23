@@ -173,6 +173,7 @@ async def enabled_schedule_count(tenant_id: int, *, session=None) -> int:
     from app.models.notifications.digest_subscription import DigestSubscription
     from app.models.notifications.morning_brief import MorningBriefSettings
     from app.models.planner import TaskTrigger
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
         raise TenantContextError("Schedule usage requires the owning workspace")
@@ -192,11 +193,8 @@ async def enabled_schedule_count(tenant_id: int, *, session=None) -> int:
         + count(MorningBriefSettings, MorningBriefSettings.enabled)
         + count(DigestSubscription, DigestSubscription.is_active, DigestSubscription.native_epoch.is_not(None))
     )
-    if settings.DB_SCHEMA == "t12_drill":
-        from app.tasks.maintenance import check_guards
-
-        if not await check_guards(session):
-            return await session.scalar(select(total))
+    if not await legacy_schedules_available(session):
+        return await session.scalar(select(total))
     return await session.scalar(select(total + _legacy_schedule_count(tenant_id)))
 
 

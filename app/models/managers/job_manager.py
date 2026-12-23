@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 
+from app.tasks.schedule_storage import require_schedule_storage
+
 from .base_manager import BaseManager
 from .job_lifecycle import JobLifecycleMixin
 
@@ -17,13 +19,6 @@ if TYPE_CHECKING:
 # Running/pending/failed rows survive — they need human attention or are in
 # flight. Only "done" rows older than the threshold are pruned.
 JOB_CLEANUP_AFTER_HOURS = 24
-
-
-async def _require_schedule_storage(session):
-    from app.services.notifications.attention import legacy_schedules_available
-
-    if not await legacy_schedules_available(session):
-        raise PermissionError("retired_schedule_reference")
 
 
 def web_attention_criteria(job_model):
@@ -230,7 +225,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         # Check the schedule and select collection grants inside the insertion transaction.
         async with self._get_owned_session(session) as owned:
             if agent_task_id is not None:
-                await _require_schedule_storage(owned)
+                await require_schedule_storage(owned)
             if job_type != "collect":
                 return await self.create(session=owned, tenant_id=tenant_id, payload=payload or {}, **fields)
 
@@ -397,7 +392,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             task_ids.add(task_id)
         tasks = []
         if task_ids:
-            await _require_schedule_storage(session)
+            await require_schedule_storage(session)
             from app.models.scheduling.agent_task import AgentTask
 
             tasks = (

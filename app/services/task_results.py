@@ -357,9 +357,9 @@ async def schedule_history(*, limit=None, offset=0):
     from app.core.database import new_session
     from app.models import AgentTask
     from app.models.planner import LegacyTaskId, Task
-    from app.services.notifications.attention import legacy_schedules_available
     from app.services.planner.canonical_tasks import task_service
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     async with new_session() as db:
         identity = await _history_actor(db)
@@ -477,7 +477,7 @@ async def _history_subject(task_id: int):
         # Unarchived plans, attached schedules and pre-mapping launches still depend
         # on the old reader. A missing alias is not proof of a visible one.
         from app.models import AgentTask
-        from app.services.notifications.attention import legacy_schedules_available
+        from app.tasks.schedule_storage import legacy_schedules_available
 
         if not await legacy_schedules_available(db):
             return None

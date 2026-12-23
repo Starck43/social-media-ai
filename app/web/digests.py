@@ -342,7 +342,7 @@ async def _visible_analysis_ids(session, task_id, identity):
 
 async def _schedule_timings(session, tenant_id, rows):
     """An absent alias cannot prove a due time. Batch history has its own receipts."""
-    from app.services.notifications.attention import legacy_schedules_available
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     ids = [row.schedule_id for row in rows if row.is_active]
     if not ids or not await legacy_schedules_available(session):

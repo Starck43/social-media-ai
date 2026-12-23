@@ -237,7 +237,7 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
     @staticmethod
     async def history_available() -> bool:
         from app.core.database import async_session_maker
-        from app.services.notifications.attention import legacy_schedules_available
+        from app.tasks.schedule_storage import legacy_schedules_available
 
         async with async_session_maker() as session:
             return await legacy_schedules_available(session)

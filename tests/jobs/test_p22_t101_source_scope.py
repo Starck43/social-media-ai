@@ -337,7 +337,7 @@ async def test_link_projection_preserves_order_and_visibility_across_restore(dri
     from sqlalchemy import event
 
     from app.core.database import async_engine
-    from app.models.managers.agent_task_manager import ScheduleRetired
+    from app.tasks.schedule_storage import ScheduleRetired
 
     manager = AgentTaskManager()
     tenant, foreign = (row.id for row in workspace.tenants)

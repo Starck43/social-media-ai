@@ -84,7 +84,8 @@ class GuardsChecker:
         task_id = getattr(action, "agent_task_id", None)
         if not task_id:
             return True, None
-        from app.models.managers.agent_task_manager import AgentTaskManager, ScheduleRetired
+        from app.models.managers.agent_task_manager import AgentTaskManager
+        from app.tasks.schedule_storage import ScheduleRetired
 
         try:
             task = await AgentTaskManager().for_execution(task_id)

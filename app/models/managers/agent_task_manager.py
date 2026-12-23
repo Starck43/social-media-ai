@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
+from app.tasks.schedule_storage import legacy_schedules_available, require_schedule_storage
 from app.types import ActionType
 
 from .base_manager import BaseManager
@@ -14,10 +15,6 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from ..scheduling.agent_task import AgentTask
-
-
-class ScheduleRetired(PermissionError):
-    """An obsolete schedule reference cannot authorize execution."""
 
 
 class _RetryAdmissionBusy(Exception):
@@ -99,7 +96,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if job_type != "prune":
             return
         from app.core.permissions import PermissionDeniedError, get_current_user, has_permission
-        from app.types import ActionType
 
         user = get_current_user()
         if not has_permission(user, "job", ActionType.UPDATE):
@@ -120,6 +116,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         self._validate_task_plan_binding(
             kwargs.get("job_type"), kwargs.get("payload"), kwargs.get("cron_expr"), kwargs.get("agent_scenario_id")
         )
+        await require_schedule_storage(session)
         # Resolve the tenant through BaseManager's normal context/bootstrap path
         # before validating the scenario, so the FK failure is a domain error.
         stamped = await self._apply_tenant(session, dict(kwargs))
@@ -250,6 +247,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
         async with async_session_maker() as session:
             try:
+                await require_schedule_storage(session)
                 # Discover the workspaces in a stable order, acquire every gate,
                 # then lock task rows in the same order used by admission.
                 visible = list(await self.get_queryset(session).all())
@@ -371,6 +369,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         from ..scheduling.agent_task import AgentTask
         from .job_manager import JobManager
 
+        await require_schedule_storage(session)
         matching = list(await self.get_queryset(session).filter(**filters).all())
         tenant_ids = sorted({task.tenant_id for task in matching})
         for tenant_id in tenant_ids:
@@ -553,10 +552,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         include_inputs: bool = False,
     ) -> "AgentTask | None":
         """Distinguish a missing live row from a retired reference before any fallback."""
-        from app.services.notifications.attention import legacy_schedules_available
 
-        if not await legacy_schedules_available(session):
-            raise ScheduleRetired("retired_schedule_reference")
+        await require_schedule_storage(session)
         query = self.filter(session=session, id=task_id)
         if tenant_id is not None:
             query = query.filter(tenant_id=tenant_id)
@@ -567,13 +564,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
     @with_db_session
     async def get_sources(self, task_id: int, *, session: "AsyncSession") -> list[int]:
         """Project sorted links in the same scoped query that checks task visibility."""
-        from app.services.notifications.attention import legacy_schedules_available
 
         from ..scheduling.agent_task import AgentTask, agent_task_sources
 
-        if not await legacy_schedules_available(session):
-            # An empty link list could authorize every active workspace source.
-            raise ScheduleRetired("retired_schedule_reference")
+        await require_schedule_storage(session)
         links = agent_task_sources.c
         rows = await (
             self.filter(session=session, id=task_id)
@@ -764,17 +758,15 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         scenario, or a source-based task (collect/analyze) with no active source
         to operate on, is skipped, so the queue is not formed for it.
         """
-        from app.core.config import settings
+        from app.core.database import async_session_maker
 
-        if settings.DB_SCHEMA == "t12_drill":
-            from app.core.database import async_session_maker
-            from app.tasks.maintenance import check_guards
-
-            async with async_session_maker() as db:
-                if not await check_guards(db):
-                    return []
         now = now or datetime.now(timezone.utc)
-        due = await self.filter(is_active=True, next_run_at__lte=now).prefetch_related("sources", "agent_scenario")
+        async with async_session_maker() as db:
+            if not await legacy_schedules_available(db):
+                return []
+            due = await self.filter(session=db, is_active=True, next_run_at__lte=now).prefetch_related(
+                "sources", "agent_scenario"
+            )
         if not due:
             return []
         active = await self.get_workspace_active_source_ids()
@@ -842,11 +834,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         async with async_session_maker() as session:
             async with _RetryAdmissionTransaction(session, audit_context=audit_context) as retry_transaction:
                 # A poll may have read the due row before the exclusive switch.
-                if settings.DB_SCHEMA == "t12_drill":
-                    from app.tasks.maintenance import check_guards
-
-                    if not await check_guards(session):
-                        return None
+                if not await legacy_schedules_available(session):
+                    return None
                 protected_digest_guard = None
                 if scheduled and _scheduled_digest:
                     from app.services.digest import protected_handoff
@@ -1392,11 +1381,9 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         self, task_id: int, status: str, error: Optional[str] = None, *, session: "AsyncSession"
     ) -> None:
         """Project a worker outcome onto a retained schedule and its alias together."""
-        from app.services.notifications.attention import legacy_schedules_available
         from app.services.planner.legacy_migration import compatibility_writer
 
-        if not await legacy_schedules_available(session):
-            raise ScheduleRetired("retired_schedule_reference")
+        await require_schedule_storage(session)
         row = await BaseManager.update_by_id(
             self, task_id, session=session, last_run_at=datetime.now(timezone.utc), last_status=status, last_error=error
         )

@@ -29,17 +29,6 @@ def timestamp(value):
     return parsed.astimezone(timezone.utc).isoformat() if parsed is not None else ""
 
 
-async def legacy_schedules_available(session):
-    """Only the verified isolated cutover can omit legacy history and transport checks."""
-    from app.core.config import settings
-
-    if settings.DB_SCHEMA != "t12_drill":
-        return True
-    from app.tasks.maintenance import check_guards
-
-    return await check_guards(session)
-
-
 async def schedule_destinations(session, identity, ids):
     """Resolve an already authorized batch of old schedule IDs, never native IDs."""
     from sqlalchemy import and_, select
@@ -48,6 +37,7 @@ async def schedule_destinations(session, identity, ids):
     from app.services.planner.canonical_tasks import task_service
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.services.task_contracts import agent_task_url
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     tenant_id, actor_id, role = identity
     # Keep hidden and restricted aliases in the result with a NULL target.

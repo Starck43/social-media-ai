@@ -27,7 +27,7 @@ MAX_USD = Decimal("999999999.999999999")
 
 async def require_schedule_payer_storage(session) -> None:
     """A retained consent or job initiator alone cannot authorize a retired schedule."""
-    from app.services.notifications.attention import legacy_schedules_available
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     if not await legacy_schedules_available(session):
         raise PersonalBillingError("retired_schedule_reference")

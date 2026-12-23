@@ -183,9 +183,9 @@ async def available_operations(session, job) -> tuple[str, ...]:
     from app.models.planner import LegacyTaskId, TaskRun
     from app.models.scheduling.job import Job
     from app.models.scheduling.maintenance import MaintenanceSchedule
-    from app.services.notifications.attention import legacy_schedules_available
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.tasks.maintenance import has_maintenance_schedules
+    from app.tasks.schedule_storage import legacy_schedules_available
 
     if job is None or job.tenant_id != current_tenant_id():
         return ()

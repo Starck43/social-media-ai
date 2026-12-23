@@ -266,8 +266,8 @@ class ReminderNotifications:
         """Reauthorize signed brief task and live source access at D18 dispatch."""
         from types import SimpleNamespace
 
-        from app.services.notifications.attention import legacy_schedules_available
         from app.services.social.brief_schedule import report_window_from_message, schedule_for_task
+        from app.tasks.schedule_storage import legacy_schedules_available
 
         if (
             user is None

@@ -39,7 +39,7 @@ async def _preview_task(task_id: int, tenant: str | None):
     from app.core.database import async_session_maker
     from app.core.tenant_context import tenant_scope
     from app.models import AgentTask
-    from app.services.notifications.attention import legacy_schedules_available
+    from app.tasks.schedule_storage import legacy_schedules_available
     from cli._tenant import resolve_tenant_id
 
     from .tasks import EXIT_TARGET_UNRESOLVED

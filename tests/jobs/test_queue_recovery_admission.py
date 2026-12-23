@@ -368,7 +368,7 @@ class Fixture:
         }
         self.job_module = load("app.models.managers._closure_jobs", "app/models/managers/job_manager.py", imports)
         # The scheduler double models a live store. PostgreSQL checks run in the T101 drill.
-        self.job_module._require_schedule_storage = AsyncMock()
+        self.job_module.require_schedule_storage = AsyncMock()
         self.job_manager = self.job_module.JobManager()
         # Existing task-lock/schedule tests double the new outer workspace gate;
         # actual source-overlap and workspace-lock tests live in test_source_job_admission.py.
@@ -461,7 +461,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(f.audit_events[0]["job_id"], f.jobs[0].id)
         self.assertEqual(f.sessions, 1)
         self.assertIsInstance(f.create_calls[0][0], Session)
-        f.job_module._require_schedule_storage.assert_awaited_once_with(f.create_calls[0][0])
+        f.job_module.require_schedule_storage.assert_awaited_once_with(f.create_calls[0][0])
         self.assertEqual(f.jobs[0].run_at, NOW)
         self.assertEqual(f.jobs[0].agent_task_id, 7)
         self.assertEqual(f.cron_calls, [("0 * * * *", "Europe/Kirov", NOW)])

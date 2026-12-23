@@ -10,11 +10,11 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import MorningBriefSettings, NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
-from app.services.notifications.attention import legacy_schedules_available
 from app.services.social.brief_history import delivered_window
 from app.services.social.brief_schedule import configure, schedule_for_task
 from app.services.social.morning_brief import require_actor
 from app.services.social.native_brief_intent import NATIVE_EVENT, local_due
+from app.tasks.schedule_storage import legacy_schedules_available
 from app.types import ActionType, NotificationType
 
 

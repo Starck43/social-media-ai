@@ -234,6 +234,29 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         **BaseAdmin.column_formatters,
     }
 
+    @staticmethod
+    async def history_available() -> bool:
+        from app.core.database import async_session_maker
+        from app.services.notifications.attention import legacy_schedules_available
+
+        async with async_session_maker() as session:
+            return await legacy_schedules_available(session)
+
+    async def _run_query(self, stmt):
+        # SQLAdmin routes the list, detail and export through this method.
+        if not await self.history_available():
+            return []
+        return await super()._run_query(stmt)
+
+    async def count(self, request: Request, stmt: Select | None = None) -> int:
+        from sqlalchemy import func, select
+
+        if stmt is None:
+            # A standalone count needs the same workspace filter as the list.
+            stmt = select(func.count()).select_from(self.list_query(request).subquery())
+        rows = await self._run_query(stmt)
+        return rows[0] if rows else 0
+
     def list_query(self, request: Request) -> Select:
         return AgentTask.objects.prefetch_related("sources", "agent_scenario").filter().to_select()
 
@@ -269,7 +292,7 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         # opening a tenant-less scope would either leak rows via bypass or fail
         # closed for every ordinary operator. Only the owner retains bypass.
         with tenant_scope(current_tenant_id(), bypass=bool(getattr(admin_user, "is_superuser", False))):
-            task = await AgentTask.objects.get(id=task_id)
+            task = await AgentTask.objects.get(id=task_id) if await self.history_available() else None
         if task:
             request.session["admin_message"] = {
                 "type": "error",

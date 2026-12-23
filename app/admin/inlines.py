@@ -243,6 +243,9 @@ async def related_inlines(view: Any, obj: Any, request: Any) -> list[dict]:
         or not view.has_permission(request, "details", obj)
     ):
         return []
+    available = getattr(view, "history_available", None)
+    if available is not None and not await available():
+        return []
     mapper = inspect(view.model)
     keys = [mapper.get_property_by_column(column).key for column in mapper.primary_key]
     if any(getattr(obj, key, None) is None for key in keys):
@@ -262,6 +265,9 @@ async def related_inlines(view: Any, obj: Any, request: Any) -> list[dict]:
         if not columns:
             continue
         for foreign_key, predicate in reverse_foreign_keys(obj, target.model):
+            available = getattr(target, "history_available", None)
+            if available is not None and not await available():
+                break
             # Stable names isolate every FK's navigation, including two FKs to
             # one parent. Only metadata, never request-supplied SQL identifiers.
             section_id = f"inline-{target.identity}-{foreign_key.replace(', ', '-')}"

@@ -17,7 +17,6 @@ from sqlalchemy.engine import make_url
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import tenant_scope
-from app.jobs.dispatcher import _execute_claimed
 from app.models import AgentTask, Job, MorningBriefOccurrence, MorningBriefSettings, Notification, NotificationDelivery
 from app.models.billing.billing import PersonalBillingAccount
 from app.models.managers.job_manager import JobManager
@@ -28,6 +27,7 @@ from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import JOB_TYPE
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_brief_dispatch import execute_comparison_job
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 from tests.social.test_p22_t98_brief_custody_db import DUE, LATE, NEXT
@@ -119,7 +119,7 @@ async def _child(kind, tenant, object_id, due, clock):
             acquired = await JobManager.claim_job(object_id, now=clock)
             assert acquired is not None and acquired.tenant_id == tenant
             assert acquired.job_type in (LEGACY, JOB_TYPE)
-            receipt = (await _execute_claimed(acquired))["result"]
+            receipt = (await execute_comparison_job(acquired))["result"]
             assert receipt["status"] in ("queued", "skipped")
             send.assert_not_awaited()
             _report(

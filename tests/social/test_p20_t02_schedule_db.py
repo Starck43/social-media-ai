@@ -30,7 +30,6 @@ from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.notifications.messenger import messenger_service
 from app.services.notifications.reminders import reminder_notifications
 from app.services.social.brief_schedule import (
-    publish_dispatch,
     schedule_for_task,
     verify_occurrence_token,
 )
@@ -39,6 +38,7 @@ from app.types import PeriodType, PlatformType, SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief import historical_brief_notifications
+from tests.shared.legacy_brief_dispatch import publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
 from tests.support.schema_guard import require_isolated_schema
 
@@ -201,6 +201,61 @@ async def test_preview_reads_only_authorized_current_tenant_sources(brief_world,
         )
         assert after_revoke.items == ()
         assert any("недоступен" in notice for notice in after_revoke.notices)
+
+
+@pytest.mark.parametrize("entry", ["registered_job", "direct_publication"])
+async def test_retired_brief_cannot_publish_a_signed_occurrence(brief_world, monkeypatch, entry):
+    """A valid past job or direct publisher cannot bypass retirement."""
+    from app.jobs.handlers import HANDLERS
+    from app.services.social import brief_schedule
+
+    world = brief_world
+    tenant = world.tenants[0].id
+    monkeypatch.setattr(settings, "SECRET_KEY", "p20-t02-test-secret")
+    with owner_scope(world):
+        task = await configure_schedule(
+            tenant,
+            world.users[0].id,
+            local_time="07:05",
+            timezone_name="Europe/Kirov",
+            days=2,
+            channel="inbox",
+            now=datetime.now(UTC) - timedelta(days=3),
+        )
+        token = task.payload["signed_config"]
+        due = task.next_run_at
+        schedule = schedule_for_task(task)
+        payload = {
+            **task.payload,
+            "agent_task_id": task.id,
+            "scheduled_for": due.isoformat(),
+            "occurrence_token": brief_schedule.occurrence_token(tenant, task.id, token, due),
+        }
+        statements = []
+
+        def observe(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(async_engine.sync_engine, "before_cursor_execute", observe)
+        try:
+            if entry == "registered_job":
+                assert await HANDLERS["social.brief"](payload) == {
+                    "status": "skipped",
+                    "reason": "schedule_unavailable",
+                }
+            else:
+                assert (
+                    await brief_schedule.publish_dispatch(
+                        schedule, task_id=task.id, task_config_token=token, scheduled_for=due
+                    )
+                    is None
+                )
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", observe)
+        assert not statements
+        async with async_session_maker() as db:
+            assert await db.scalar(select(Notification.id).filter_by(tenant_id=tenant)) is None
+            assert await db.scalar(select(NotificationDelivery.id).filter_by(tenant_id=tenant)) is None
 
 
 @pytest.mark.parametrize(
@@ -445,8 +500,8 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
 
 
 async def test_brief_handoff_during_preview_preserves_window_for_current_schedule(brief_world, monkeypatch):
-    from app.jobs.job_handlers.social_brief import handle_social_brief
     from app.services.social import brief_schedule
+    from tests.shared.legacy_brief_dispatch import handle_social_brief
 
     tenant_id, user_id = brief_world.tenants[0].id, brief_world.users[0].id
     before = datetime(2026, 1, 5, tzinfo=UTC)
@@ -568,10 +623,10 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
 
     from sqlalchemy.exc import IntegrityError
 
-    from app.jobs.dispatcher import _execute_claimed
     from app.models.managers.job_manager import JobManager
     from app.services.notifications.inbox import PersonalInbox
     from app.services.social.brief_schedule import next_occurrence
+    from tests.shared.legacy_brief_dispatch import execute_comparison_job
     from tests.shared.legacy_enqueue import tick_tenant
 
     world = brief_world
@@ -622,7 +677,7 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
     with owner_scope(world):
         with pytest.raises(RuntimeError, match="drain_required"):
             await brief_cursor.transfer(task.id, reverse=True)
-    await _execute_claimed(await JobManager.claim_job(job_id))
+    await execute_comparison_job(await JobManager.claim_job(job_id))
     async with async_session_maker() as db:
         job = await db.get(Job, job_id)
         assert job.status == "done" and job.result["status"] == "queued"

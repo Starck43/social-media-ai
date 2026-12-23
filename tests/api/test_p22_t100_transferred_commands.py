@@ -502,8 +502,15 @@ async def test_operator_schedule_reads_across_retirement(drill, workspace, opera
                 for row, t in zip(schedules, (own, other))
             ]
         await check(expected)
-        denied = await invoke("--output", "json", "list", user=workspace.user.id)
-        assert denied.exit_code == 4 and "Same name" not in denied.output
+        if operation == "list":
+            from app.core.permissions import permission_scope
+
+            # An explicit invalid identity cannot borrow the host operator.
+            with permission_scope(operator):
+                for user_id in (workspace.user.id, 2147483647):
+                    denied = await invoke("--output", "json", "list", user=user_id)
+                    assert denied.exit_code == 4 and "Same name" not in denied.output
+                    assert json.loads(denied.stdout)["error"]["code"] == "operator_required"
         if operation == "report":
             from app.models.managers.job_manager import JobManager
 

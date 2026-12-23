@@ -384,3 +384,93 @@ async def test_retirement_inventory_never_treats_unmapped_as_unused(workspace, v
     assert first["source_links"] == first["jobs"] == 1
     assert second["resolution"] == "mapped" and "name" not in second and "payload" not in second
     assert await inventory(tenant) == before
+
+
+@pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
+@pytest.mark.parametrize("operation", ["start", "resume", "delete", "link"])
+async def test_obsolete_backfill_and_mirror_writes_stop_before_changes(workspace, operation):
+    from app.models.planner import TaskBackfillRun, TaskLink
+    from app.tasks.schedule_storage import ScheduleRetired
+    from tests.shared.maintenance_storage import without_schedules
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        unrelated = await task_service.create(CreateTask(title="Unrelated"))
+        async with async_session_maker() as db, db.begin():
+            stale = AgentTask(
+                tenant_id=tenant, name="Issued name", job_type="collect", cron_expr="@once", is_active=False
+            )
+            db.add(stale)
+            await db.flush()
+            mirror = await compatibility_writer.agent(db, stale, owner_user_id=workspace.user.id)
+            await db.delete(stale)
+            if operation == "resume":
+                paused = await legacy_backfill_service.start(db, tenant_id=tenant)
+                paused.status = "paused"
+
+        async with without_schedules(seal=True, sources=True):
+            async with async_session_maker() as db, db.begin():
+                if operation == "resume":
+                    run = await db.get(TaskBackfillRun, paused.id)
+                with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
+                    if operation == "start":
+                        await legacy_backfill_service.start(db, tenant_id=tenant)
+                    elif operation == "resume":
+                        await legacy_backfill_service.process(db, run)
+                    elif operation == "delete":
+                        await compatibility_writer.delete_agent(db, stale)
+                    else:
+                        await compatibility_writer.link_execution(
+                            db,
+                            tenant_id=tenant,
+                            from_task_id=mirror.id,
+                            to_task_id=unrelated.id,
+                            legacy_id=stale.id,
+                            details=None,
+                        )
+                assert not db.new and not db.dirty and not db.deleted
+                assert (await db.get(Task, mirror.id)).deleted_at is None
+                assert await db.scalar(select(TaskLink).where(TaskLink.tenant_id == tenant)) is None
+                runs = list(await db.scalars(select(TaskBackfillRun).where(TaskBackfillRun.tenant_id == tenant)))
+                if operation == "resume":
+                    assert runs == [run] and run.status == "paused"
+                    assert run.planner_cursor == run.agent_cursor == 0 and run.replay_until is None
+                else:
+                    assert runs == []
+            assert (await project_legacy_task(tenant, "agent", stale.id)).id == mirror.id
+
+        async with async_session_maker() as db, db.begin():
+            resumed = await legacy_backfill_service.start(db, tenant_id=tenant)
+            if operation == "resume":
+                assert resumed.id == paused.id
+            assert (await legacy_backfill_service.process(db, resumed))["status"] == "completed"
+        assert (await project_legacy_task(tenant, "agent", stale.id)).id == mirror.id
+
+
+@pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
+async def test_completed_report_survives_committed_removal(workspace, capsys):
+    import json
+    import os
+
+    from app.tasks.schedule_storage import ScheduleRetired
+    from scripts.backfill_legacy_tasks import _parser, _run
+    from tests.shared.maintenance_storage import committed_contraction
+
+    if not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone for committed removal")
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            run = await legacy_backfill_service.start(db, tenant_id=tenant)
+            assert (await legacy_backfill_service.process(db, run))["status"] == "completed"
+        existing = _parser().parse_args(["--tenant-id", str(tenant), "--run-id", str(run.id), "--report"])
+        start = _parser().parse_args(["--tenant-id", str(tenant), "--once"])
+        async with committed_contraction():
+            with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
+                await _run(start)
+            capsys.readouterr()
+            assert await _run(existing) == 0
+            result = json.loads(capsys.readouterr().out)
+            assert result == {"run_id": run.id, "status": "completed", "processed": 0, "counts": run.counts}
+        assert await _run(existing) == 0
+        assert json.loads(capsys.readouterr().out) == result

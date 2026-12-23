@@ -676,6 +676,7 @@ def test_canonical_registered_views_compile_without_database_connections(monkeyp
             "type": "http",
             "method": "GET",
             "path": "/admin/source/details/1",
+            "query_string": b"",
             "headers": [],
             "app": app,
             "session": {},

@@ -466,3 +466,59 @@ async def test_same_workspace_private_task_is_hidden_from_another_member(workspa
     assert response.status_code == 403
     async with async_session_maker() as session:
         assert (await session.get(DigestSubscription, prepared.sid)).is_active
+
+
+@pytest.mark.parametrize("kind", ["wrong_name", "wrong_job", "foreign", "owner", "valid"])
+async def test_stop_and_delete_only_owned_digest_alias(workspace, vk_sources, kind):
+    from app.models import Source
+    from app.services.commands.task_deletion import task_deletion_service
+
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Alias boundary"))
+        async with async_session_maker() as db:
+            sub = await _existing_subscription(db, workspace, task.id)
+            alias = await db.get(AgentTask, sub.schedule_id)
+            if kind == "wrong_name":
+                alias.name = "unrelated"
+            elif kind == "wrong_job":
+                alias.job_type = "social.brief"
+            elif kind == "foreign":
+                alias.tenant_id = workspace.tenants[1].id
+            elif kind == "owner":
+                source = await db.get(Source, vk_sources[0])
+                source.lane_private = True
+                source.owner_task_id = alias.id
+            due = datetime.now(timezone.utc)
+            alias.next_run_at = due
+            sub.protected_handoff = {"mode": "confirmed"}
+            job = Job(
+                tenant_id=alias.tenant_id,
+                agent_task_id=alias.id,
+                job_type=alias.job_type,
+                status="pending",
+                payload={},
+                run_at=due,
+            )
+            db.add(job)
+            await db.flush()
+            aid, jid = alias.id, job.id
+            point = await db.begin_nested()
+            await subscriptions.configure(db, task.id, "no", timezone_name="UTC")
+            assert not sub.is_active and sub.protected_handoff["mode"] == "cancelled"
+            stopped = kind in {"owner", "valid"}
+            assert alias.is_active == (not stopped)
+            assert alias.next_run_at == (None if stopped else due)
+            await point.rollback()
+            preview = await task_deletion_service.preview(task.id, scope="occurrence", session=db)
+            await task_deletion_service.confirm(
+                task.id, scope="occurrence", confirmation=preview.confirmation, session=db
+            )
+            db.expire_all()
+            assert (await db.get(Job, jid) is None) == (kind == "valid")
+            kept = await db.get(AgentTask, aid)
+            assert (kept is None) == (kind == "valid")
+            if kind == "owner":
+                assert (await db.get(Source, vk_sources[0])).owner_task_id == aid
+                assert not kept.is_active and kept.next_run_at is None
+            elif kept:
+                assert kept.is_active and kept.next_run_at == due

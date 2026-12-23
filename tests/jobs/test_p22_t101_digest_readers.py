@@ -81,6 +81,11 @@ async def test_subscription_receipt_survives_parked_alias_and_reversal(workspace
             parked = await _center_data(db, identity)
             # History and saved outcomes must not depend on the retired alias.
             assert parked == before
+            from app.services.digest import subscriptions
+
+            await subscriptions.configure(db, sub.task_id, "no", timezone_name="UTC")
+            assert not sub.is_active
+            await db.flush()
             await point.rollback()
             assert await check_guards(db)
             assert await _center_data(db, identity) == before

@@ -67,6 +67,16 @@
         row.remove();
         if (!remaining) {
           attention.replaceChildren(freshEmpty.cloneNode(true));
+          attention.hidden = true;
+          const sidebarEl = attention.closest('[data-today-sidebar]');
+          const gridEl = sidebarEl?.closest('[data-today-workspace-grid]');
+          const toggleEl = document.querySelector('[data-today-sidebar-toggle]');
+          if (sidebarEl && !sidebarEl.querySelector(':scope > section:not([hidden])')) {
+            sidebarEl.dataset.hasContent = '0';
+            sidebarEl.hidden = true;
+            gridEl?.classList.remove('has-open-sidebar');
+            if (toggleEl) toggleEl.hidden = true;
+          }
         } else {
           const count = attention.querySelector('.today-count');
           if (count) count.textContent = String(remaining);
@@ -171,6 +181,9 @@
       const target = document.getElementById('today-attention');
       if (target) {
         event.preventDefault();
+        const sidebarEl = target.closest('[data-today-sidebar]');
+        const toggleEl = document.querySelector('[data-today-sidebar-toggle]');
+        if (sidebarEl?.hidden && toggleEl && !toggleEl.hidden) toggleEl.click();
         target.scrollIntoView({ behavior: 'smooth', block: 'center' });
         target.focus({ preventScroll: true });
       }

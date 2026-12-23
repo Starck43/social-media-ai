@@ -147,6 +147,34 @@ html.dark .ui-button-danger-quiet:hover {
 .ui-button-quiet:hover { border-color: var(--color-border); background: var(--color-surface-secondary); color: var(--color-text); }
 .ui-button-icon { width: 40px; min-width: 40px; padding: .5rem; }
 .ui-button-icon svg { width: 1.125rem; height: 1.125rem; }
+.ui-shell button.ui-sidebar-close,
+.ui-sidebar-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius-control);
+    background: transparent;
+    color: color-mix(in srgb, var(--color-text-secondary) 78%, transparent);
+    box-shadow: none;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+.ui-shell button.ui-sidebar-close:hover,
+.ui-sidebar-close:hover {
+    border: 0;
+    background: var(--color-surface-secondary);
+    color: var(--color-text);
+}
+.ui-sidebar-close .ui-icon {
+    width: 1.25rem;
+    height: 1.25rem;
+}
 .ui-filter-panel { padding: 1rem; border: 1px solid var(--color-border); border-radius: var(--ui-radius-card); background: var(--color-surface); }
 .ui-filter-panel > summary { display: flex; align-items: center; min-height: 36px; color: var(--color-text); font-weight: 600; cursor: pointer; list-style: none; }
 .ui-filter-panel > summary::-webkit-details-marker { display: none; }

@@ -79,6 +79,7 @@ def describe(row, schedule, now):
     deadline = due_at.strftime("%d.%m, %H:%M") if due_at else due_day.strftime("%d.%m.%Y") if due_day else ""
     deadline_at = due_at or (datetime.combine(due_day, time.max, tzinfo=now.tzinfo) if due_day else None)
     last = RUN_STATES.get(getattr(row, "last_run_status", None))
+    visibility = str(getattr(row, "visibility", "private") or "private")
     return {
         "agenda_bucket": bucket,
         "priority_label": label,
@@ -90,6 +91,10 @@ def describe(row, schedule, now):
         "last_run_exists": last is not None,
         "next_run_label": next_due.strftime("%d.%m, %H:%M") if next_due else "",
         "is_urgent": not paused and (bucket == "overdue" or rank <= 1),
+        "task_status": status,
+        "is_paused": bool(paused),
+        "visibility": visibility,
+        "is_team": visibility in {"shared", "workspace"},
         "can_complete": bool(getattr(row, "may_complete", False) and not paused),
         "task_version": getattr(row, "version", 0),
         "can_delegate": bool(getattr(row, "delegable", False) and not paused),

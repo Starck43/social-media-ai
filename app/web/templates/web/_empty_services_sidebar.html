@@ -91,7 +91,7 @@
 <dialog id="empty-services-dialog" class="shell-right-panel empty-services-dialog" data-empty-services-dialog data-dialog-handoff aria-labelledby="empty-services-dialog-title">
     <div class="shell-dialog-heading flex items-center justify-between pb-2 mb-3 border-b">
         <h2 id="empty-services-dialog-title" class="text-sm font-semibold">{{ title }}</h2>
-        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть панель сервисов">{{ icon('close') }}</button>
+        <button type="button" class="ui-sidebar-close" data-dialog-close aria-label="Закрыть панель сервисов" title="Закрыть панель сервисов">{{ icon('close') }}</button>
     </div>
     {% if description %}<p class="empty-services-hint mb-3">{{ description }}</p>{% endif %}
     <div class="empty-services-body">

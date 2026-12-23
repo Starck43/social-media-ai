@@ -347,7 +347,16 @@ async def refresh_user_token(user_id: int) -> Optional[str]:
     return await _renew_user_token(user_id, margin=_RENEW_MARGIN, explicit=True)
 
 
-async def _renew_user_token(user_id: int, *, margin: timedelta, explicit: bool = False) -> Optional[str]:
+async def renew_pinned_access(user_id: int, credential_id: int) -> bool:
+    """Refresh only this already-authorized personal token. Never choose another."""
+    if type(credential_id) is not int or credential_id <= 0:
+        return False
+    return bool(await _renew_user_token(user_id, margin=timedelta(0), credential_id=credential_id))
+
+
+async def _renew_user_token(
+    user_id: int, *, margin: timedelta, explicit: bool = False, credential_id: int | None = None
+) -> Optional[str]:
     from app.models.managers.user_credential_manager import user_credentials
     from app.services.social.connections import REFRESH_FAILURE_COOLDOWN
     from app.utils.crypto import decrypt_secret, encrypt_secret
@@ -355,8 +364,13 @@ async def _renew_user_token(user_id: int, *, margin: timedelta, explicit: bool =
     if type(user_id) is not int or user_id <= 0 or not settings.VK_APP_ID:
         return None
 
+    # Keep non-task login/refresh selection unchanged. A task's explicit pin is
+    # applied to every phase, including finalization after OAuth rotation.
+    lock_args = {"user_id": user_id}
+    if credential_id is not None:
+        lock_args["credential_id"] = credential_id
     attempt_id = secrets.token_urlsafe(24)
-    async with user_credentials.locked_vk_token(user_id=user_id) as (session, row):
+    async with user_credentials.locked_vk_token(**lock_args) as (session, row):
         if row is None:
             return None
         meta = dict(row.meta or {})
@@ -426,7 +440,7 @@ async def _renew_user_token(user_id: int, *, margin: timedelta, explicit: bool =
         encrypted_refresh = encrypt_secret(rotated_refresh) if rotated_refresh else None
     except Exception as exc:
         logger.warning("VK ID refresh failed user_id=%s code=%s", user_id, credential_exception_status(exc))
-        async with user_credentials.locked_vk_token(user_id=user_id) as (session, current):
+        async with user_credentials.locked_vk_token(**lock_args) as (session, current):
             if _owns_refresh_attempt(current, row_id, attempt_id):
                 failed_meta = dict(current.meta or {})
                 if isinstance(exc, OAuthPreflightError):
@@ -439,7 +453,7 @@ async def _renew_user_token(user_id: int, *, margin: timedelta, explicit: bool =
                     await _mark_refresh_failed(user_credentials, current, failed_meta, session=session)
         return None
 
-    async with user_credentials.locked_vk_token(user_id=user_id) as (session, current):
+    async with user_credentials.locked_vk_token(**lock_args) as (session, current):
         if not _owns_refresh_attempt(current, row_id, attempt_id):
             return None
         current_meta = dict(current.meta or {})

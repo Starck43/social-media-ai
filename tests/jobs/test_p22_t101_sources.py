@@ -115,3 +115,73 @@ async def test_deferred_foreign_binding_cannot_create_a_reader(drill, workspace,
             assert (await db.execute(select(keys))).all() == []
             await point.rollback()
             assert (await db.execute(select(keys))).all() == [(own, task.id)]
+
+
+async def test_analytics_links_across_reversal(drill, workspace, vk_sources):
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import permission_scope
+    from app.web.analytics import _analysis_readers
+
+    own, foreign = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Canonical source", visibility="private"))
+        await execution_plan_service.publish(task.id, task.version, _vk_collect(own))
+
+        async def verify():
+            assert await _analysis_readers(tenant, own, source_is_active=True, can_open=True) == (
+                [],
+                {},
+                {task.id: "Canonical source"},
+            )
+            assert await _analysis_readers(tenant, foreign, source_is_active=True, can_open=True) == ([], {}, {})
+            assert await _analysis_readers(tenant, own, source_is_active=True, can_open=False) == ([], {}, {})
+            with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
+                assert await _analysis_readers(tenant, own, source_is_active=True, can_open=True) == ([], {}, {})
+
+        await verify()
+        async with without_schedules(seal=True, sources=True):
+            await verify()
+        await verify()
+
+
+async def test_analytics_requires_readable_linked_alias(drill, workspace, vk_sources):
+    from app.models import AgentTask
+    from app.models.planner.legacy import LegacyTaskId
+    from app.models.scheduling.agent_task import agent_task_sources
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE, compatibility_writer
+    from app.web.analytics import _analysis_readers
+
+    own, _ = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            linked, default = [
+                AgentTask(tenant_id=tenant, name=name, job_type="collect", cron_expr="@once", is_active=False)
+                for name in ("Linked", "All active")
+            ]
+            db.add_all([linked, default])
+            await db.flush()
+            await db.execute(agent_task_sources.insert().values(agent_task_id=linked.id, source_id=own))
+            mirror = await compatibility_writer.agent(db, linked, owner_user_id=workspace.user.id)
+            await compatibility_writer.agent(db, default, owner_user_id=workspace.user.id)
+
+        async def lookup(active=True, can_open=True):
+            tasks, mapping, plans = await _analysis_readers(tenant, own, source_is_active=active, can_open=can_open)
+            assert not plans
+            assert {t.id for t in tasks} == ({linked.id, default.id} if active else {linked.id})
+            return mapping
+
+        assert await lookup() == {linked.id: mirror.id}
+        assert await lookup(active=False) == {linked.id: mirror.id}
+        assert await lookup(can_open=False) == {}
+        async with async_session_maker() as db, db.begin():
+            alias = await db.scalar(
+                select(LegacyTaskId).where(
+                    LegacyTaskId.tenant_id == tenant,
+                    LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+                    LegacyTaskId.legacy_id == linked.id,
+                )
+            )
+            alias.details = {"deleted": True}
+        assert await lookup() == {}

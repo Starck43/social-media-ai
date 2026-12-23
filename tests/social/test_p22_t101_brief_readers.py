@@ -248,3 +248,31 @@ async def test_native_brief_claim_and_receipt_survive_committed_removal(personal
             assert events.all() == [notification]
         assert (await inbox_status(tenant, user)).saved_at == DUE + timedelta(days=1)
     send.assert_not_awaited()
+
+
+@pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires a named private contraction clone")
+async def test_committed_removal_preserves_the_issued_v1_history_hold(brief_world, monkeypatch):
+    world = brief_world
+    tenant, user = world.tenants[0].id, world.users[0].id
+    monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", True)
+    with owner_scope(world):
+        task = await configure_schedule(
+            tenant, user, local_time="09:00", timezone_name="Europe/Kirov", days=2, now=DUE - timedelta(hours=1)
+        )
+        notice = await publish_dispatch(
+            schedule_for_task(task),
+            task_id=task.id,
+            task_config_token=task.payload["signed_config"],
+            scheduled_for=DUE,
+        )
+        before = await delivered_window(tenant, user, notification_id=notice)
+        async with async_session_maker() as db, db.begin():
+            await db.delete(await db.get(AgentTask, task.id))
+        async with committed_contraction():
+            with pytest.raises(PermissionError, match="native_brief_legacy_history_unresolved"):
+                await _save(world)
+            assert await delivered_window(tenant, user, notification_id=notice) == before
+            assert (await inbox_status(tenant, user)).saved_at is None
+        assert await delivered_window(tenant, user, notification_id=notice) == before
+        async with async_session_maker() as db:
+            assert await db.scalar(select(Job.id).filter_by(tenant_id=tenant)) is None

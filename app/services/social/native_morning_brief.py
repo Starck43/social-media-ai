@@ -13,7 +13,6 @@ from app.core.permissions import get_current_user, permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.progress import current_claim
 from app.models import (
-    AgentTask,
     Job,
     MorningBriefOccurrence,
     MorningBriefSettings,
@@ -129,14 +128,19 @@ async def _recipient(db, schedule, user, *, nowait=False):
 
 
 async def _require_no_legacy(db, tenant_id, user_id, *, inspect_history=False):
-    # An unresolved or inactive matching alias is not an invitation to publish
-    # the same occurrence with another identity. The cutover lane owns this.
-    for alias in await db.scalars(select(AgentTask).filter_by(tenant_id=tenant_id, job_type="social.brief")):
-        try:
-            caller = schedule_for_task(alias)
-        except ValueError:
-            raise PermissionError("native_brief_legacy_history_unresolved") from None
-        _require(caller.user_id != user_id, "native_brief_legacy_owner_present")
+    from app.tasks.maintenance import check_guards
+
+    if await check_guards(db, allow_parked=False):
+        from app.models import AgentTask
+
+        # An unresolved or inactive matching alias is not an invitation to publish
+        # the same occurrence with another identity. The cutover lane owns this.
+        for alias in await db.scalars(select(AgentTask).filter_by(tenant_id=tenant_id, job_type="social.brief")):
+            try:
+                caller = schedule_for_task(alias)
+            except ValueError:
+                raise PermissionError("native_brief_legacy_history_unresolved") from None
+            _require(caller.user_id != user_id, "native_brief_legacy_owner_present")
     if inspect_history:
         old = await db.scalar(
             select(Notification.id)

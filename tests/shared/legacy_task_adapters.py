@@ -25,7 +25,7 @@ async def historical_api_client() -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
-def historical_web_app():
+def historical_web_client() -> AsyncClient:
     app = create_application()
     app.add_api_route("/web/fixture-tasks", task_create, methods=["POST"])
-    return app
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)

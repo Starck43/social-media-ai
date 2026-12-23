@@ -1,11 +1,4 @@
-"""Task form parity with the payload model.
-
-Both the editor page and the add modal must expose the payload keys the
-runtime actually reads: the analysis targets (brands, competitors, …)
-conditional on the scenario's analysis types, digest parameters for digest
-tasks, one force flag per job type, and values that round-trip back into the
-form. Real PostgreSQL, same policy as the rest of the suite.
-"""
+"""Historical web form comparisons for targets, collect conversion and digest grouping."""
 
 from __future__ import annotations
 
@@ -13,14 +6,13 @@ import re
 import secrets
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, AgentTask, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from tests.shared.account_cleanup import purge_account  # noqa: E402
-from tests.shared.legacy_task_adapters import historical_web_app
-from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_adapters import historical_web_client
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
@@ -28,11 +20,6 @@ CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
 def _name(prefix: str) -> str:
     return f"{prefix}{secrets.token_hex(4)}"
-
-
-async def _client() -> AsyncClient:
-    app = historical_web_app()
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
 async def _csrf(client: AsyncClient, path: str) -> str:
@@ -73,35 +60,9 @@ async def _make_scenario(tenant_id: int, analysis_types: list[str]) -> AgentScen
         )
 
 
-async def _make_task(
-    tenant_id: int,
-    job_type: str = "analyze",
-    payload: dict | None = None,
-    scenario_id: int | None = None,
-) -> AgentTask:
-    with tenant_scope(bypass=True):
-        return await create_legacy_schedule(
-            name=_name("task"),
-            job_type=job_type,
-            cron_expr="0 * * * *",
-            payload=payload if payload is not None else {"cli_dates": {"start_date": "2026-09-01"}},
-            agent_scenario_id=scenario_id,
-            is_active=False,
-            tenant_id=tenant_id,
-        )
-
-
-async def _delete(task: AgentTask, scenario: AgentScenario, user: User, tenant_id: int) -> None:
-    with tenant_scope(bypass=True):
-        await delete_legacy_schedules(id=task.id)
-        await AgentScenario.objects.delete(id=scenario.id)
-    await purge_account(user.id)
-    await tenants.delete_by_id(tenant_id)
-
-
 @pytest.fixture
 async def client():
-    async with await _client() as c:
+    async with historical_web_client() as c:
         yield c
 
 
@@ -240,32 +201,3 @@ async def test_create_digest_task_stores_grouping_params(client: AsyncClient) ->
         with tenant_scope(bypass=True):
             await purge_account(user.id)
             await tenants.delete_by_id(tenant_id)
-
-
-async def _make_source(tenant_id: int, name: str):
-    from app.models import Platform, Source
-    from app.types import SourceType
-
-    with tenant_scope(bypass=True):
-        platform = await Platform.objects.filter(is_active=True).first()
-        assert platform is not None, "the test database seeds platforms"
-        return await Source.objects.create(
-            name=name,
-            platform_id=platform.id,
-            external_id=_name("ext"),
-            source_type=SourceType.GROUP,
-            tenant_id=tenant_id,
-        )
-
-
-async def _delete_workspace_source(tenant_id: int, source_id: int):
-    from app.core.database import async_session_maker
-    from app.services.collection.source_deletion import delete_source
-
-    session = async_session_maker()
-    try:
-        with tenant_scope(tenant_id):
-            async with session.begin():
-                return await delete_source(session, source_id=source_id, tenant_id=tenant_id)
-    finally:
-        await session.close()

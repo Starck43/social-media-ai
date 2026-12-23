@@ -15,9 +15,10 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import PlatformScopeMiddleware, current_tenant_id, is_bypass, tenant_scope
+from app.main import create_application
 from app.models import AgentTask, Job, PersonalBillingAccount, User
 from app.models.managers.tenant_manager import TenantInviteManager, TenantUserManager, tenants
-from tests.shared.legacy_task_adapters import historical_web_app
+from tests.shared.legacy_task_adapters import historical_web_client
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
@@ -29,7 +30,7 @@ def _name(prefix: str) -> str:
 
 
 async def _client() -> AsyncClient:
-    app = historical_web_app()
+    app = create_application()
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
@@ -506,7 +507,7 @@ async def test_dashboard_keeps_results_without_the_analytical_sidebar(client: As
         await tenants.delete_by_id(tenant_id)
 
 
-async def test_run_now_on_once_completes_task(client: AsyncClient) -> None:
+async def test_run_now_on_once_completes_task() -> None:
     """A @once task created with 'Создать и выполнить' is disarmed for the run.
 
     The web form maps `collect` to the unified `analyze` task, which needs an
@@ -515,7 +516,7 @@ async def test_run_now_on_once_completes_task(client: AsyncClient) -> None:
     operator's back. The trigger bookkeeping stays: `@once` is disarmed and
     carries no next run.
     """
-    async with await _client() as c:
+    async with historical_web_client() as c:
         user, tenant_id = await _register(c, "RunNow Once")
         # A web-created analysis task needs a methodology: the form refuses to
         # stage a collection the workspace has no scenario for.

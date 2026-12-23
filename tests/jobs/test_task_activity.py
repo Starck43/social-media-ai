@@ -10,13 +10,13 @@ import re
 import secrets
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, AgentTask, User
 from app.models.managers.tenant_manager import TenantUserManager
 from tests.shared.account_cleanup import purge_account
-from tests.shared.legacy_task_adapters import historical_web_app
+from tests.shared.legacy_task_adapters import historical_web_client
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
@@ -24,11 +24,6 @@ CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
 def _name(prefix: str) -> str:
     return f"{prefix}{secrets.token_hex(4)}"
-
-
-def _client() -> AsyncClient:
-    app = historical_web_app()
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
 async def _csrf(client: AsyncClient, path: str) -> str:
@@ -71,7 +66,7 @@ async def test_create_collect_without_start_date_is_refused() -> None:
     """A collect task has no lower bound without `start_date`: the first run
     would drain the whole history from the first post, so the web form refuses
     to save it instead of silently creating a task that over-collects."""
-    async with _client() as c:
+    async with historical_web_client() as c:
         user, _ = await _register(c, "NeedDate")
         name = _name("task")
         try:
@@ -95,7 +90,7 @@ async def test_create_analyze_stores_dates_and_the_default_repeat_policy() -> No
     The web form has no "force" control any more: a forced re-read is a CLI
     diagnostic, so a task created here never stores `force_refresh: true`.
     """
-    async with _client() as c:
+    async with historical_web_client() as c:
         user, tenant_id = await _register(c, "StoreDate")
         scenario = await _make_scenario(tenant_id, is_active=True)
         name = _name("task")
@@ -133,7 +128,7 @@ async def test_create_analyze_stores_dates_and_the_default_repeat_policy() -> No
 async def test_create_analyze_stores_trigger_and_action() -> None:
     """An analyze task keeps its trigger/action columns: trigger_config is
     built from the selected type's own fields, and the guards are stored."""
-    async with _client() as c:
+    async with historical_web_client() as c:
         user, tenant_id = await _register(c, "StoreTrig")
         scenario = await _make_scenario(tenant_id, is_active=True)
         name = _name("task")
@@ -183,7 +178,7 @@ async def test_create_analyze_stores_trigger_and_action() -> None:
 
 async def test_create_reflect_task_starts_active_without_sources() -> None:
     """A reflect task needs no source, so it can start active with none selected."""
-    async with _client() as c:
+    async with historical_web_client() as c:
         user, _ = await _register(c, "CreateReflect")
         name = _name("task")
         task_id = None
@@ -213,7 +208,7 @@ async def test_create_reflect_task_starts_active_without_sources() -> None:
 @pytest.mark.tenancy
 async def test_create_analyze_task_without_sources_starts_inactive() -> None:
     """A source-based analysis task with no active source starts inactive with a warning."""
-    async with _client() as c:
+    async with historical_web_client() as c:
         user, tenant_id = await _register(c, "CreateCollectNoSrc")
         scenario = await _make_scenario(tenant_id, is_active=True)
         name = _name("task")
@@ -249,7 +244,7 @@ async def test_create_analyze_task_without_sources_starts_inactive() -> None:
 async def test_create_with_inactive_scenario_starts_inactive() -> None:
     """A deactivated scenario may be chosen on purpose: the task is created and
     starts inactive with the reason, exactly like the edit path."""
-    async with _client() as c:
+    async with historical_web_client() as c:
         user, tenant_id = await _register(c, "CreateInactive")
         scenario = await _make_scenario(tenant_id, is_active=False)
         name = _name("task")

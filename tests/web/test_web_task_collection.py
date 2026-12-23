@@ -1,15 +1,4 @@
-"""Task editor: task-owned collection intent and the source picker.
-
-The editor is the first writable surface for `payload["collection"]` (stage E
-of the collection plan). These tests lock the contract the runtime parser
-reads: the form writes the normalised block, the page round-trips it, a
-malformed value fails the save instead of collecting a different population,
-and a save without JavaScript keeps targets, dates and the collection block.
-They also lock the picker: sources are grouped by type and a task-scoped
-query source (`owner_task_id`) is never offered to another task.
-
-Real PostgreSQL, same policy as the rest of the suite.
-"""
+"""Historical web form normalization of the collection block and legacy dates."""
 
 from __future__ import annotations
 
@@ -17,40 +6,20 @@ import re
 import secrets
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from app.core.tenant_context import tenant_scope
-from app.models import AgentScenario, AgentTask, Platform, Source, User
+from app.models import AgentScenario, AgentTask, User
 from app.models.managers.tenant_manager import TenantUserManager
-from app.types import SourceType
 from tests.shared.account_cleanup import purge_account  # noqa: E402
-from tests.shared.legacy_task_adapters import historical_web_app
-from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_adapters import historical_web_client
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
 
-def _input_with(page_text: str, *, name: str, value: str) -> re.Match[str] | None:
-    """A server-rendered input tag carrying the name and the value, in any order.
-
-    Alpine bindings (`x-model`) sit between `name` and `value` in the current
-    templates, so a fixed attribute-order literal breaks on every template
-    edit; the contract is the pair of attributes on one tag, not their order.
-    """
-    return re.search(
-        rf'<input(?=[^>]*\bname="{re.escape(name)}")(?=[^>]*\bvalue="{re.escape(value)}")[^>]*>',
-        page_text,
-    )
-
-
 def _name(prefix: str) -> str:
     return f"{prefix}{secrets.token_hex(4)}"
-
-
-async def _client() -> AsyncClient:
-    app = historical_web_app()
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
 
 
 async def _csrf(client: AsyncClient, path: str) -> str:
@@ -91,44 +60,6 @@ async def _make_scenario(tenant_id: int, analysis_types: list[str] | None = None
         )
 
 
-async def _make_task(
-    tenant_id: int,
-    payload: dict | None = None,
-    scenario_id: int | None = None,
-) -> AgentTask:
-    with tenant_scope(bypass=True):
-        return await create_legacy_schedule(
-            name=_name("task"),
-            job_type="analyze",
-            cron_expr="0 * * * *",
-            payload=payload if payload is not None else {"cli_dates": {"start_date": "2026-09-01"}},
-            agent_scenario_id=scenario_id,
-            is_active=False,
-            tenant_id=tenant_id,
-        )
-
-
-async def _make_source(
-    tenant_id: int,
-    name: str,
-    source_type: SourceType = SourceType.GROUP,
-    owner_task_id: int | None = None,
-) -> Source:
-    platform = await Platform.objects.filter(is_active=True).first()
-    assert platform is not None, "the test database seeds platforms"
-    with tenant_scope(bypass=True):
-        return await Source.objects.create(
-            name=name,
-            platform_id=platform.id,
-            external_id=f"{name}-{secrets.token_hex(4)}",
-            source_type=source_type,
-            is_active=True,
-            params={},
-            tenant_id=tenant_id,
-            owner_task_id=owner_task_id,
-        )
-
-
 async def _cleanup(user: User, tenant_id: int, *rows) -> None:
     with tenant_scope(bypass=True):
         for model, row in rows:
@@ -144,7 +75,7 @@ async def _cleanup(user: User, tenant_id: int, *rows) -> None:
 
 @pytest.fixture
 async def client():
-    async with await _client() as c:
+    async with historical_web_client() as c:
         yield c
 
 

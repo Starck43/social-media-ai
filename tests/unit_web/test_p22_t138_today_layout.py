@@ -59,7 +59,7 @@ def _render_state(
         rows.append(row(3, "Просроченный счёт", due_date=date(2026, 12, 19), priority="high"))
     if include_completed:
         done = row(4, "Отправить макет", due_date=date(2026, 12, 20))
-        done.update(is_done=True, task_status="done", can_complete=False, time_label="09:15")
+        done.update(is_done=True, task_status="done", can_complete=False, can_reopen=True, time_label="09:15")
         rows.append(done)
     if include_paused:
         rows.append(row(5, "Подождать правки от клиента", due_date=date(2026, 12, 22), paused_at=NOW))
@@ -196,6 +196,10 @@ def test_single_primary_cta_and_theme_safe_markup():
     template_src = (ROOT / "app/web/templates/web/dashboard.html").read_text(encoding="utf-8")
     assert "<style>" not in template_src
     assert "Мой план на день" not in template_src
+    assert "{% block page_context %}{% if today_date_label" in template_src
+    shell_css = (ROOT / "app/static/css/shell.css").read_text(encoding="utf-8")
+    assert "font-size: 1.05rem;" not in shell_css
+    assert "font-size: 1.375rem;" in shell_css
 
     html = _render_state(
         include_overdue=True,
@@ -206,6 +210,18 @@ def test_single_primary_cta_and_theme_safe_markup():
         include_vk_warning=True,
     )
     dom = BeautifulSoup(html, "html.parser")
+
+    # Unified single-column morning briefing (no vertical split or boxed KPI tiles).
+    brief_sec = dom.select_one('[data-today-section="brief"]')
+    assert brief_sec is not None
+    assert brief_sec.select_one(".today-hero-grid") is None
+    assert brief_sec.select_one(".today-pulse-grid") is None
+    signals = brief_sec.select(".today-brief-signal")
+    assert len(signals) >= 3
+    brief_text = brief_sec.get_text(" ", strip=True)
+    assert "Просроченный счёт" in brief_text
+    assert "Отправить дайджест" in brief_text
+    assert "Согласовать тираж" in brief_text
 
     # Brief VK warning launches the source-connect dialog directly (like /sources sidebar).
     vk_warn = dom.select_one('[data-today-section="brief"] a.today-brief-warn[data-source-connect="vk"]')
@@ -218,27 +234,35 @@ def test_single_primary_cta_and_theme_safe_markup():
     assert len(visible_primaries) == 1
     assert "Перейти в чат" in visible_primaries[0].get_text()
 
-    # Decision rows live in the main container (scenario-row style), omit origin_label, and use soft buttons.
+    # Decision rows live in the main container, omit origin_label/Открыть/Скрыть, and expose snooze popover.
     decision_sec = dom.select_one(".today-decisions-slot #today-decisions")
     assert decision_sec is not None
     assert decision_sec.find_parent("aside") is None
     decision_row = decision_sec.select_one(".today-decision-row")
     assert decision_row is not None
     assert "social.legacy" not in decision_row.get_text()
+    assert "Открыть →" not in decision_row.get_text()
+    assert decision_row.select_one('button[name="operation"][value="dismiss"]') is None
     decision_btns = dom.select('[data-today-section="decisions"] [data-today-decision-review]')
     assert len(decision_btns) == 2
     assert all("ui-button-soft" in (btn.get("class") or []) for btn in decision_btns)
+    snooze_menu = decision_row.select_one(".today-snooze-menu")
+    assert snooze_menu is not None
+    snooze_labels = [btn.get_text(strip=True) for btn in snooze_menu.select("button.today-snooze-option")]
+    assert snooze_labels == ["На 1 час", "На 4 часа", "На 8 часов", "До завтра"]
+    assert snooze_menu.select_one('input[name="snooze_preset"][value="tomorrow"]') is not None
 
     # Attention ("Подключения и доставка") lives inside the right sidebar.
     assert dom.select_one("[data-today-sidebar] #today-attention") is not None
 
-    # Open canonical tasks use circular choice checkboxes and link to the Manage tab.
+    # Open and same-day closed canonical tasks use interactive circular choice checkboxes.
     cb = dom.select_one('input[type="checkbox"][data-today-complete="7"]')
     assert cb is not None and cb.find_next_sibling(class_="sc-choice-circle") is not None
     title_link = dom.select_one('[data-today-item="plan:task:7:7"] a.today-row-title')
     assert title_link is not None and title_link["href"] == "/web/tasks/7?tab=manage"
-    done_cb = dom.select_one('[data-agenda-group="completed"] input[type="checkbox"][checked][disabled]')
-    assert done_cb is not None and done_cb.find_next_sibling(class_="sc-choice-circle") is not None
+    done_cb = dom.select_one('[data-agenda-group="completed"] input[type="checkbox"][checked][data-today-reopen="4"]')
+    assert done_cb is not None and not done_cb.has_attr("disabled")
+    assert done_cb.find_next_sibling(class_="sc-choice-circle") is not None
 
     # Scope tabs removed; team tasks display a compact "Командная" badge instead.
     assert dom.select_one("[data-today-scope-switch]") is None
@@ -289,7 +313,7 @@ def test_single_primary_cta_and_theme_safe_markup():
     assert plan_note is not None
     assert "ui-callout--warning" not in (plan_note.get("class") or [])
     assert "Не удалось загрузить план на сегодня." not in plan_note.get_text()
-    assert not degraded_dom.select(".today-pulse-tile")
+    assert not degraded_dom.select(".today-brief-signal")
 
 
 def test_unified_plan_and_conditional_right_sidebar():
@@ -338,7 +362,7 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
                 f'<link rel="stylesheet" href="/static/css/{asset}.css">'
                 for asset in ("theme", "ui", "shell", "work-redesign", "today-agenda")
             )
-            + '<script defer src="/static/js/today-actions.js"></script></head><body class="ui-shell" data-shell-section="dashboard">',
+            + '<script defer src="/static/js/shell.js"></script><script defer src="/static/js/today-actions.js"></script></head><body class="ui-shell" data-shell-section="dashboard">',
         )
         .replace("</html>", "</body></html>")
     )
@@ -404,16 +428,39 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
         else:
             assert sidebar_box["y"] >= decisions_box["y"] + decisions_box["height"] - 1
 
-        # Clicking checkbox opens confirmation dialog without prematurely checking the box.
+        # Clicking open task checkbox opens completion dialog without prematurely checking the box.
         cb = page.locator('input[type="checkbox"][data-today-complete="3"]')
         cb.click()
         dlg = page.locator("#today-complete-dialog")
         expect(dlg).to_be_visible()
+        expect(dlg.locator("#today-complete-title")).to_have_text("Закрыть задачу?")
         assert not cb.is_checked()
         dlg.get_by_role("button", name="Отмена").click()
         expect(dlg).not_to_be_visible()
         assert not cb.is_checked()
         expect(cb).to_be_focused()
+
+        # Clicking completed-today task checkbox opens reopen dialog without prematurely unchecking the box.
+        reopen_cb = page.locator('input[type="checkbox"][data-today-reopen="4"]')
+        reopen_cb.click()
+        expect(dlg).to_be_visible()
+        expect(dlg.locator("#today-complete-title")).to_have_text("Открыть задачу снова?")
+        expect(dlg.locator("[data-today-complete-form]")).to_have_attribute("action", "/web/tasks/4/reopen")
+        assert reopen_cb.is_checked()
+        dlg.get_by_role("button", name="Отмена").click()
+        expect(dlg).not_to_be_visible()
+        assert reopen_cb.is_checked()
+        expect(reopen_cb).to_be_focused()
+
+        # Custom snooze popover in Decisions opens and lists 1h / 4h / 8h / tomorrow.
+        snooze_trigger = page.locator("#today-decisions .today-snooze-trigger").first
+        snooze_menu = page.locator("#today-decisions .today-snooze-menu").first
+        expect(snooze_menu).to_be_hidden()
+        snooze_trigger.click()
+        expect(snooze_menu).to_be_visible()
+        expect(snooze_menu.locator(".today-snooze-option")).to_have_count(4)
+        page.keyboard.press("Escape")
+        expect(snooze_menu).to_be_hidden()
 
         # Connection card stays compact, lead aligns to top, action sits on a new line aligned left.
         row_box = page.locator('[data-today-section="attention"] .today-connection-row').first.bounding_box()
@@ -587,3 +634,188 @@ def test_vk_today_reconciliation_updates_only_the_verified_personal_warning(entr
         assert not posts
         expect(page).to_have_url(url)
         browser.close()
+
+
+@pytest.mark.asyncio
+async def test_reopen_same_day_and_guards(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from app.services.planner.canonical_tasks import CanonicalTaskService
+    from app.services.planner.tasks import PlannerConflict
+
+    now = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)  # 13:00 MSK
+    svc = CanonicalTaskService()
+
+    class _StubSession:
+        def __init__(self, scalar_values=()):
+            self._vals = list(scalar_values)
+            self.flushed = False
+
+        async def scalar(self, _stmt):
+            return self._vals.pop(0) if self._vals else None
+
+        async def flush(self):
+            self.flushed = True
+
+    def make_row(**overrides):
+        base = dict(
+            id=42,
+            tenant_id=7,
+            owner_user_id=10,
+            assignee_id=10,
+            status="done",
+            version=3,
+            recurrence=None,
+            recurrence_source="planner",
+            timezone="Europe/Moscow",
+            completed_at=now - timedelta(hours=1),
+        )
+        return SimpleNamespace(**(base | overrides))
+
+    async def fake_actor(_session, _action, **_kw):
+        return (7, 10, "owner")
+
+    async def fake_project(rows, _session, _identity):
+        return rows
+
+    monkeypatch.setattr(svc, "action_actor", fake_actor)
+    monkeypatch.setattr(svc, "project_for_actor", fake_project)
+
+    # Same-day non-recurring done task reopens cleanly.
+    row = make_row()
+
+    async def get_row(_session, _tid, _ident, **_kw):
+        return row
+
+    monkeypatch.setattr(svc, "_task", get_row)
+    sess = _StubSession([None, None])
+    res = await svc.reopen(42, 3, tz_name="Europe/Moscow", now=now, session=sess)
+    assert res.status == "todo"
+    assert res.completed_at is None
+    assert res.version == 4
+    assert sess.flushed
+
+    # Stale version fails with PlannerConflict.
+    row = make_row(version=5)
+    with pytest.raises(PlannerConflict, match="stale_version"):
+        await svc.reopen(42, 3, tz_name="Europe/Moscow", now=now, session=_StubSession([None, None]))
+
+    # Previous local day fails with reopen_window_expired.
+    row = make_row(completed_at=datetime(2026, 12, 22, 20, 59, tzinfo=timezone.utc))  # 23:59 MSK yesterday
+    with pytest.raises(PlannerConflict, match="reopen_window_expired"):
+        await svc.reopen(42, 3, tz_name="Europe/Moscow", now=now, session=_StubSession([None, None]))
+
+    # Recurring task cannot be reopened.
+    row = make_row(recurrence="FREQ=DAILY")
+    with pytest.raises(PlannerConflict, match="recurring_task_cannot_reopen"):
+        await svc.reopen(42, 3, tz_name="Europe/Moscow", now=now, session=_StubSession([None, None]))
+
+    # Task with spawned successor cannot be reopened.
+    row = make_row()
+    with pytest.raises(PlannerConflict, match="recurring_task_cannot_reopen"):
+        await svc.reopen(42, 3, tz_name="Europe/Moscow", now=now, session=_StubSession([None, 99]))
+
+
+@pytest.mark.asyncio
+async def test_today_item_state_snooze_tomorrow_preset(monkeypatch):
+    import json
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from app.web import dashboard as dash_mod
+
+    monkeypatch.setattr("app.web.deps.ensure_csrf", lambda _req, _tok: True)
+
+    class _FakeReq:
+        def __init__(self):
+            self.state = SimpleNamespace(
+                web_user=SimpleNamespace(id=10, is_active=True),
+                tenant_id=7,
+                tenant=SimpleNamespace(timezone="Europe/Moscow"),
+            )
+            self.session = {}
+            self.headers = {"accept": "application/json"}
+
+        async def form(self):
+            return {
+                "_csrf": "ok",
+                "item_key": "decision:action:7:8",
+                "operation": "snooze",
+                "snooze_preset": "tomorrow",
+            }
+
+    resp = await dash_mod.today_item_state(_FakeReq())
+    assert resp.status_code == 200
+    body = json.loads(resp.body)
+    assert body["ok"] is True
+    assert body["item_state"]["state"] == "snoozed"
+    until = datetime.fromisoformat(body["item_state"]["until_iso"]).astimezone(ZoneInfo("Europe/Moscow"))
+    now_msk = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow"))
+    assert until.date() > now_msk.date()
+    assert until.hour in (8, 9)
+
+
+@pytest.mark.asyncio
+async def test_task_hub_reopen_route_csrf_and_status_codes(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.services.planner.canonical_tasks import task_service as canonical_tasks
+    from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+    from app.web import task_surface
+
+    class _FakeReq:
+        def __init__(self, csrf_token="ok"):
+            self._csrf = csrf_token
+            self.state = SimpleNamespace(tenant=SimpleNamespace(timezone="Europe/Moscow"))
+            self.session = {}
+            self.query_params = {}
+            self.headers = {}
+
+        async def form(self):
+            return {"_csrf": self._csrf, "expected_version": "3"}
+
+    # Missing/invalid CSRF fails with 403 before touching service.
+    def reject_csrf(_req, _form):
+        raise HTTPException(403, "Invalid CSRF")
+
+    monkeypatch.setattr(task_surface, "_form_checked", reject_csrf)
+    with pytest.raises(HTTPException) as exc:
+        await task_surface.task_hub_reopen(_FakeReq("bad"), task_id=42, expected_version=3)
+    assert exc.value.status_code == 403
+
+    # Valid CSRF: check error status mappings (403, 404, 409) and 303 redirect.
+    monkeypatch.setattr(task_surface, "_form_checked", lambda _req, _form: None)
+    flashes = []
+    monkeypatch.setattr(task_surface, "add_flash", lambda _req, level, msg: flashes.append((level, msg)))
+
+    for err, expected_status in (
+        (PermissionError("denied"), 403),
+        (PlannerUnavailable("missing"), 404),
+        (PlannerConflict("reopen_window_expired"), 409),
+        (ValueError("bad"), 409),
+    ):
+
+        async def fail_reopen(*_args, _err=err, **_kwargs):
+            raise _err
+
+        monkeypatch.setattr(canonical_tasks, "reopen", fail_reopen)
+        with pytest.raises(HTTPException) as exc:
+            await task_surface.task_hub_reopen(_FakeReq(), task_id=42, expected_version=3)
+        assert exc.value.status_code == expected_status
+
+    calls = []
+
+    async def ok_reopen(task_id, expected_version, *, tz_name=None):
+        calls.append((task_id, expected_version, tz_name))
+        return SimpleNamespace(id=task_id, version=expected_version + 1)
+
+    monkeypatch.setattr(canonical_tasks, "reopen", ok_reopen)
+    resp = await task_surface.task_hub_reopen(_FakeReq(), task_id=42, expected_version=3)
+    assert resp.status_code == 303
+    assert resp.headers["location"].startswith("/web/tasks/42")
+    assert calls == [(42, 3, "Europe/Moscow")]
+    assert flashes and flashes[-1][0] == "success"

@@ -23,10 +23,24 @@
         {% set _item_href = (item.href ~ '?tab=manage') if (item.get('canonical') and '?' not in item.href) else item.href %}
         <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row{% if item.get('is_done') %} today-done-row{% endif %}">
             {% if item.get('is_done') %}
-            <label class="today-check-wrap today-check-wrap--done">
-                <input type="checkbox" checked disabled aria-label="Выполнено: {{ item.title }}">
-                {{ choice_check() }}
-            </label>
+                {% if item.get('can_reopen') and item.get('task_version') %}
+                <label class="today-check-wrap" title="Вернуть задачу в открытые">
+                    <input type="checkbox"
+                           checked
+                           class="today-complete-checkbox"
+                           data-today-reopen="{{ item.id }}"
+                           data-task-version="{{ item.get('task_version') }}"
+                           data-task-label="{{ item.title }}"
+                           aria-label="Открыть задачу #{{ item.id }} снова: {{ item.title }}"
+                           aria-haspopup="dialog">
+                    {{ choice_check() }}
+                </label>
+                {% else %}
+                <label class="today-check-wrap today-check-wrap--done">
+                    <input type="checkbox" checked disabled aria-label="Выполнено: {{ item.title }}">
+                    {{ choice_check() }}
+                </label>
+                {% endif %}
             {% elif item.get('can_complete') and item.get('task_version') %}
             <label class="today-check-wrap" title="Отметить задачу выполненной">
                 <input type="checkbox"

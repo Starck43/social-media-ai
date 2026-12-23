@@ -17,8 +17,8 @@
 <script defer src="{{ static_v('js/today-actions.js') }}"></script>
 {% endblock %}
 {% block page_heading %}Сегодня{% endblock %}
-{% block page_context %}{% endblock %}
-{% block page_actions %}{% if today_date_label | default('') %}<span class="today-header-date">{{ today_date_label }}</span>{% endif %}{% if next_step|default(none) and not start_here_only|default(false) %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
+{% block page_context %}{% if today_date_label | default('') %}<span class="today-header-date">{{ today_date_label }}</span>{% endif %}{% endblock %}
+{% block page_actions %}{% if next_step|default(none) and not start_here_only|default(false) %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
 {% block heading_tools_before_notifications %}
 {% if today is defined and today and not start_here_only|default(false) %}
 {% set _hdr_needs_meta = (today.by_key.get('needs_action') or {}).get('meta') or {} %}
@@ -172,112 +172,145 @@
             {% endif %}
 
             <section data-today-section="brief" class="ui-card today-brief-card" aria-label="Сводка дня">
-                <div class="today-hero-grid">
-                    <div class="today-brief-body">
-                        <div class="today-brief-head">
-                            <p class="today-kicker">Сводка дня{% if brief.get('time_label') %} · {{ brief.time_label }}{% endif %}</p>
-                            <h2 class="today-brief-title">Что требует внимания</h2>
+                <div class="today-brief-top">
+                    <div class="today-brief-head">
+                        <p class="today-kicker">Сводка дня{% if brief.get('time_label') %} · {{ brief.time_label }}{% endif %}</p>
+                        <h2 class="today-brief-title">Что требует внимания</h2>
+                    </div>
+                    {% if can_open_chat %}
+                    <div class="today-brief-actions">
+                        <a href="/web/chat" class="ui-button ui-button-primary" data-ask-agent-trigger>{{ icon('sparkles', 'today-action-icon') }}<span>Перейти в чат</span></a>
+                    </div>
+                    {% endif %}
+                </div>
+
+                {% if brief.get('status') and brief.get('status') != 'ok' %}
+                <p role="status" class="today-plan-note">{{ brief.get('reason') or 'Сводка дня временно недоступна.' }}</p>
+                {% endif %}
+
+                {% if recent_runs_unavailable|default(false) %}
+                <p data-today-runs-unavailable class="today-plan-note" role="status">Не удалось проверить недавние запуски в этом пространстве.</p>
+                {% endif %}
+
+                {% set verified_feed = personal_feed|default({}) %}
+                {% set feed_items = verified_feed.get('items') or [] %}
+                {% set _ov_rows = overdue_rows if plan_readable else [] %}
+                {% set _td_rows = today_rows if plan_readable else [] %}
+                {% set _dc_rows = (decision_sec.get('items') or []) if decision_readable else [] %}
+                {% set _rp_rows = (reply_sec.get('items') or []) if reply_readable else [] %}
+                {% set other = other_priority|default({}) %}
+                {% set _other_items = other.get('items') or [] %}
+                {% set _has_signals = _ov_rows or _dc_rows or _rp_rows or _td_rows or _other_items or other.get('partial') %}
+
+                {% if _has_signals %}
+                <ul class="today-brief-signals" aria-label="Ключевые приоритеты дня">
+                    {% if _ov_rows %}
+                    <li class="today-brief-signal today-brief-signal--danger">
+                        <span class="today-signal-dot" aria-hidden="true"></span>
+                        <div class="today-signal-body">
+                            <a href="#today-group-overdue" class="today-signal-lead">Просрочено: {{ _ov_rows|length }}</a>
+                            <span class="today-signal-detail">
+                                {%- for t in _ov_rows[:2] -%}
+                                    {%- if not loop.first %}, {% endif -%}
+                                    <a href="{{ (t.href ~ '?tab=manage') if (t.get('canonical') and '?' not in t.href) else t.href }}" class="today-signal-link">{{ t.title }}</a>{% if t.get('deadline_label') %} ({{ t.deadline_label }}){% endif %}
+                                {%- endfor -%}
+                                {%- if (_ov_rows|length) > 2 %} и ещё {{ (_ov_rows|length) - 2 }}{% endif -%}
+                            </span>
                         </div>
-
-                        {% if brief.get('status') and brief.get('status') != 'ok' %}
-                        <p role="status" class="today-plan-note">{{ brief.get('reason') or 'Сводка дня временно недоступна.' }}</p>
-                        {% else %}
-                        {% set verified_feed = personal_feed|default({}) %}
-                        {% set feed_count = (verified_feed.get('items') or [])|length %}
-                        {% set need_attention_any = (overdue_rows|length) or (decision_readable and (decision_sec.get('items')|length)) or (reply_readable and (reply_sec.get('items')|length)) or feed_count %}
-                        <p class="today-brief-lead">
-                            {%- if need_attention_any -%}
-                                Собраны открытые дела, запросы на согласование и свежие результаты.
-                            {%- elif today_rows -%}
-                                Срочных блокировок нет — в плане на сегодня {{ today_rows|length }}.
-                            {%- else -%}
-                                Срочных задач и запросов сейчас нет — можно спокойно планировать день.
-                            {%- endif -%}
-                        </p>
-                        {% endif %}
-
-                        {% if recent_runs_unavailable|default(false) %}
-                        <p data-today-runs-unavailable class="today-plan-note" role="status">Не удалось проверить недавние запуски в этом пространстве.</p>
-                        {% endif %}
-
-                        {% if plan_readable or decision_readable or reply_readable %}
-                        <nav class="today-pulse-grid" aria-label="Быстрый переход по разделам">
-                            {% if plan_readable %}
-                            {% set _ov_cnt = overdue_rows|length %}
-                            <a href="{{ '#today-group-overdue' if _ov_cnt else '#today-agenda' }}"
-                               class="today-pulse-tile{% if _ov_cnt %} today-pulse-tile--danger{% else %} is-zero{% endif %}">
-                                <span class="today-pulse-num">{{ _ov_cnt }}</span>
-                                <span class="today-pulse-label">Просрочено</span>
-                            </a>
-                            {% set _td_cnt = today_rows|length %}
-                            <a href="#today-group-today"
-                               class="today-pulse-tile{% if _td_cnt %} today-pulse-tile--accent{% else %} is-zero{% endif %}">
-                                <span class="today-pulse-num">{{ _td_cnt }}</span>
-                                <span class="today-pulse-label">На сегодня</span>
-                            </a>
-                            {% endif %}
-                            {% if decision_readable %}
-                            {% set _dc_cnt = (decision_sec.get('items') or [])|length %}
-                            <a href="#today-decisions"
-                               class="today-pulse-tile{% if _dc_cnt %} today-pulse-tile--warn{% else %} is-zero{% endif %}">
-                                <span class="today-pulse-num">{{ _dc_cnt }}</span>
-                                <span class="today-pulse-label">Решения</span>
-                            </a>
-                            {% endif %}
-                            {% if reply_readable %}
-                            {% set _rp_cnt = (reply_sec.get('items') or [])|length %}
-                            <a href="#today-replies" data-today-sidebar-jump
-                               class="today-pulse-tile{% if _rp_cnt %} today-pulse-tile--accent{% else %} is-zero{% endif %}">
-                                <span class="today-pulse-num">{{ _rp_cnt }}</span>
-                                <span class="today-pulse-label">Ждут ответа</span>
-                            </a>
-                            {% endif %}
-                        </nav>
-                        {% endif %}
-
-                        {% if brief.get('warnings') %}
-                        {% set _att_items = (attention_sec or {}).get('items') or [] %}
-                        <div class="today-brief-warnings">
-                            {% for w in brief.get('warnings') %}
-                            {% set _w_key = w.get('item_key') or '' %}
-                            {% set _w_matches = (_att_items | selectattr('item_key', 'equalto', _w_key) | list) if _w_key else [] %}
-                            {% set _w_att = _w_matches[0] if _w_matches else {} %}
-                            {% set _w_plat = w.get('connect_platform') or _w_att.get('connect_platform') or '' %}
-                            {% if _w_plat %}
-                            <a href="{{ w.href }}"
-                               class="today-brief-warn"
-                               data-dialog-open="source-connect-dialog"
-                               data-source-connect="{{ _w_plat }}"
-                               data-service-state="{{ _w_att.get('connect_state') or 'renew' }}"
-                               {% if _w_plat == 'vk' and _w_att.get('kind') == 'personal_connection' %}data-today-personal-vk-open="{{ _w_key }}"{% endif %}
-                               data-connect-title="{{ _w_att.get('connect_title') or w.label }}">
-                                {{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span>
-                            </a>
-                            {% else %}
-                            <a href="{{ w.href }}" data-today-brief-warning class="today-brief-warn">{{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span></a>
-                            {% endif %}
-                            {% endfor %}
+                    </li>
+                    {% endif %}
+                    {% if _dc_rows %}
+                    <li class="today-brief-signal today-brief-signal--warn">
+                        <span class="today-signal-dot" aria-hidden="true"></span>
+                        <div class="today-signal-body">
+                            <a href="#today-decisions" class="today-signal-lead">Ждут решения: {{ _dc_rows|length }}</a>
+                            <span class="today-signal-detail">
+                                {%- for d in _dc_rows[:2] -%}
+                                    {%- if not loop.first %}, {% endif -%}
+                                    <a href="{{ d.get('authoritative_url') or d.href }}" class="today-signal-link">{{ d.title }}</a>
+                                {%- endfor -%}
+                                {%- if (_dc_rows|length) > 2 %} и ещё {{ (_dc_rows|length) - 2 }}{% endif -%}
+                            </span>
                         </div>
-                        {% endif %}
-
-                        {% set other = other_priority|default({}) %}
-                        {% if other.get('items') or other.get('partial') %}
-                        <div class="today-other-strip" aria-label="В других пространствах">
-                            <span class="today-other-label">В других пространствах</span>
+                    </li>
+                    {% endif %}
+                    {% if _rp_rows %}
+                    <li class="today-brief-signal today-brief-signal--accent">
+                        <span class="today-signal-dot" aria-hidden="true"></span>
+                        <div class="today-signal-body">
+                            <a href="#today-replies" data-today-sidebar-jump class="today-signal-lead">Ждут ответа: {{ _rp_rows|length }}</a>
+                            <span class="today-signal-detail">
+                                {%- for r in _rp_rows[:2] -%}
+                                    {%- if not loop.first %}, {% endif -%}
+                                    {{ r.get('sender_name') or r.title }}
+                                {%- endfor -%}
+                                {%- if (_rp_rows|length) > 2 %} и ещё {{ (_rp_rows|length) - 2 }}{% endif -%}
+                            </span>
+                        </div>
+                    </li>
+                    {% endif %}
+                    {% if _td_rows %}
+                    <li class="today-brief-signal today-brief-signal--accent">
+                        <span class="today-signal-dot" aria-hidden="true"></span>
+                        <div class="today-signal-body">
+                            <a href="#today-group-today" class="today-signal-lead">На сегодня: {{ _td_rows|length }}</a>
+                            <span class="today-signal-detail">
+                                {%- for t in _td_rows[:2] -%}
+                                    {%- if not loop.first %}, {% endif -%}
+                                    <a href="{{ (t.href ~ '?tab=manage') if (t.get('canonical') and '?' not in t.href) else t.href }}" class="today-signal-link">{{ t.title }}</a>{% if t.get('deadline_label') %} ({{ t.deadline_label }}){% endif %}
+                                {%- endfor -%}
+                                {%- if (_td_rows|length) > 2 %} и ещё {{ (_td_rows|length) - 2 }}{% endif -%}
+                            </span>
+                        </div>
+                    </li>
+                    {% endif %}
+                    {% if _other_items or other.get('partial') %}
+                    <li class="today-brief-signal today-brief-signal--muted">
+                        <span class="today-signal-dot" aria-hidden="true"></span>
+                        <div class="today-signal-body today-signal-body--stack">
+                            <span class="today-signal-lead">В других пространствах</span>
                             {{ render_other_priorities(other, csrf) }}
                         </div>
-                        {% endif %}
+                    </li>
+                    {% endif %}
+                </ul>
+                {% elif not brief.get('status') or brief.get('status') == 'ok' %}
+                <p class="today-brief-lead">
+                    {%- if feed_items -%}
+                        Срочных просрочек и блокировок нет — ниже свежие результаты по вашим задачам.
+                    {%- else -%}
+                        Срочных задач, решений и входящих сейчас нет — можно спокойно планировать день.
+                    {%- endif -%}
+                </p>
+                {% endif %}
 
-                        {% if can_open_chat %}
-                        <div class="today-brief-actions">
-                            <a href="/web/chat" class="ui-button ui-button-primary" data-ask-agent-trigger>{{ icon('sparkles', 'today-action-icon') }}<span>Перейти в чат</span></a>
-                        </div>
-                        {% endif %}
-                    </div>
+                {% if brief.get('warnings') %}
+                {% set _att_items = (attention_sec or {}).get('items') or [] %}
+                <div class="today-brief-warnings">
+                    {% for w in brief.get('warnings') %}
+                    {% set _w_key = w.get('item_key') or '' %}
+                    {% set _w_matches = (_att_items | selectattr('item_key', 'equalto', _w_key) | list) if _w_key else [] %}
+                    {% set _w_att = _w_matches[0] if _w_matches else {} %}
+                    {% set _w_plat = w.get('connect_platform') or _w_att.get('connect_platform') or '' %}
+                    {% if _w_plat %}
+                    <a href="{{ w.href }}"
+                       class="today-brief-warn"
+                       data-dialog-open="source-connect-dialog"
+                       data-source-connect="{{ _w_plat }}"
+                       data-service-state="{{ _w_att.get('connect_state') or 'renew' }}"
+                       {% if _w_plat == 'vk' and _w_att.get('kind') == 'personal_connection' %}data-today-personal-vk-open="{{ _w_key }}"{% endif %}
+                       data-connect-title="{{ _w_att.get('connect_title') or w.label }}">
+                        {{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span>
+                    </a>
+                    {% else %}
+                    <a href="{{ w.href }}" data-today-brief-warning class="today-brief-warn">{{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span></a>
+                    {% endif %}
+                    {% endfor %}
+                </div>
+                {% endif %}
 
-                    <div class="today-hero-results">
-                        {% include "web/_today_fresh_results.html" %}
-                    </div>
+                <div class="today-brief-results">
+                    {% include "web/_today_fresh_results.html" %}
                 </div>
             </section>
         </div>
@@ -379,7 +412,7 @@
                                     {% endif %}
                                 </div>
                                 <div class="today-decision-row-title-line">
-                                    <a href="{{ item.href }}" class="today-decision-row-title">
+                                    <a href="{{ item.get('authoritative_url') or item.href }}" class="today-decision-row-title">
                                         <span>{{ item.title }}</span>
                                         <span class="today-decision-ext" aria-hidden="true">↗</span>
                                     </a>
@@ -388,7 +421,9 @@
                             </div>
                             <div class="today-decision-row-actions" aria-label="Действия с решением">
                                 <button type="button"
-                                        class="ui-button ui-button-small ui-button-soft"
+                                        class="ui-button ui-button-small ui-button-soft today-decision-approve-btn"
+                                        aria-label="Согласовать: {{ item.title }}"
+                                        title="Согласовать"
                                         data-today-decision-review
                                         data-title="{{ item.title }}"
                                         data-origin="{{ item.get('origin_label') or 'Результат агента' }}"
@@ -400,10 +435,46 @@
                                         data-payload-hash="{{ item.get('payload_hash') or '' }}"
                                         data-hash-field="{{ item.get('hash_field_name') or 'payload_hash' }}"
                                         data-href="{{ item.get('authoritative_url') or item.href }}">
-                                    {{ icon('check', 'today-action-icon') }}<span>Согласовать</span>
+                                    {{ icon('check', 'today-action-icon') }}<span class="today-decision-approve-label">Согласовать</span>
                                 </button>
-                                <a href="{{ item.get('authoritative_url') or item.href }}" class="ui-button ui-button-small">Открыть →</a>
-                                <div class="today-row-actions-end">{{ render_item_state_controls(item, today, csrf) }}</div>
+                                {% if item.actor_state in ('dismissed', 'snoozed') %}
+                                <form method="post" action="/web/today/item-state" class="inline-flex">
+                                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                    <input type="hidden" name="item_key" value="{{ item.item_key }}">
+                                    {{ today_view_inputs(today) }}
+                                    <button type="submit" name="operation" value="restore" class="ui-button ui-button-small ui-button-quiet" aria-label="Вернуть: {{ item.title }}" title="Вернуть">{{ icon('arrow', 'today-action-icon') }}<span>Вернуть</span></button>
+                                </form>
+                                {% else %}
+                                <div class="shell-popover today-snooze-picker" data-shell-popover data-popover-commands>
+                                    <button type="button"
+                                            class="ui-button ui-button-small ui-button-quiet today-snooze-trigger"
+                                            data-popover-trigger
+                                            aria-expanded="false"
+                                            aria-haspopup="menu"
+                                            aria-label="Отложить: {{ item.title }}"
+                                            title="Отложить">
+                                        {{ icon('clock', 'today-action-icon') }}<span class="today-snooze-label">Отложить</span>{{ icon('chevron-down', 'today-snooze-chevron') }}
+                                    </button>
+                                    <div class="shell-popover-panel today-snooze-menu" hidden role="menu" aria-label="Отложить решение">
+                                        {% for mins, preset, label in ((60, '', 'На 1 час'), (240, '', 'На 4 часа'), (480, '', 'На 8 часов'), (0, 'tomorrow', 'До завтра')) %}
+                                        <form method="post" action="/web/today/item-state">
+                                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                            <input type="hidden" name="item_key" value="{{ item.item_key }}">
+                                            <input type="hidden" name="operation" value="snooze">
+                                            {% if preset %}
+                                            <input type="hidden" name="snooze_preset" value="{{ preset }}">
+                                            {% else %}
+                                            <input type="hidden" name="snooze_minutes" value="{{ mins }}">
+                                            {% endif %}
+                                            {{ today_view_inputs(today) }}
+                                            <button type="submit" role="menuitem" class="today-snooze-option">
+                                                {{ icon('clock', 'today-snooze-option-icon') }}<span>{{ label }}</span>
+                                            </button>
+                                        </form>
+                                        {% endfor %}
+                                    </div>
+                                </div>
+                                {% endif %}
                             </div>
                         </div>
                     </li>
@@ -584,7 +655,7 @@
             <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-today-dialog-close aria-label="Закрыть">{{ icon('close') }}</button>
         </header>
         <div class="today-drawer-body space-y-3">
-            <p>Задача <strong data-today-complete-label></strong> будет отмечена как выполненная.</p>
+            <p>Задача <strong data-today-complete-label></strong><span data-today-complete-action> будет отмечена как выполненная.</span></p>
             <p class="today-row-meta" data-today-recurring-note hidden>Закрывается эта задача. Следующее повторение, если оно ещё предусмотрено расписанием, остаётся отдельным делом.</p>
             <form method="post" data-today-complete-form class="space-y-3">
                 <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="">

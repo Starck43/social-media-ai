@@ -1285,6 +1285,15 @@ class TodayProjection:
                                     "is_paused": is_paused,
                                     "visibility": visibility,
                                     "is_team": is_team,
+                                    "task_version": getattr(ptask, "version", 0),
+                                    "can_reopen": bool(
+                                        is_done
+                                        and getattr(ptask, "completed_at", None) is not None
+                                        and getattr(ptask, "may_reopen", False)
+                                        and not getattr(ptask, "recurrence", None)
+                                        and not getattr(ptask, "trigger_exists", False)
+                                        and completed_day == today_date
+                                    ),
                                 }
                             ),
                             "is_team": is_team,

@@ -4,27 +4,30 @@
     <div class="today-results-head">
         <div class="today-results-title-wrap">
             <h3>Новые результаты{% if feed_items %} <span class="today-count">{{ feed_items|length }}</span>{% endif %}</h3>
-            {% if feed and feed.get('status') != 'unavailable' and feed.get('window_label') %}
-            <p class="today-row-meta">{{ feed.window_label }} · Из доступных вам пространств</p>
+            {% if feed and feed.get('status') != 'unavailable' and feed.get('window_label') and (feed_items or feed.get('has_older') or feed_older|default(false)) %}
+            <span class="today-row-meta">{{ feed.window_label }}</span>
             {% endif %}
         </div>
+        {% if feed.get('has_older') and not feed_older|default(false) %}
+        <a class="today-section-link" href="?older=1&amp;scope={{ today.scope }}">Более ранние непросмотренные →</a>
+        {% elif feed_older|default(false) %}
+        <a class="today-section-link" href="?scope={{ today.scope }}">К свежим результатам →</a>
+        {% endif %}
     </div>
 
     {% if not feed or feed.get('status') == 'unavailable' %}
-    <p class="ui-callout ui-callout--warning mt-2" role="status">Не удалось проверить непросмотренные результаты. Это не означает, что их нет.</p>
+    <p class="today-plan-note" role="status">Не удалось проверить непросмотренные результаты. Это не означает, что их нет.</p>
     {% else %}
-    {% if feed.get('scope_note') %}<p class="today-row-meta mt-1">{{ feed.scope_note }}</p>{% endif %}
-    {% if feed.get('status') == 'partial' %}<p class="ui-callout ui-callout--warning mt-2" role="status">Часть результатов сейчас нельзя проверить.</p>{% endif %}
+    {% if feed.get('status') == 'partial' %}<p class="today-plan-note" role="status">Часть результатов сейчас нельзя проверить.</p>{% endif %}
 
     {% if feed_items %}
     <ul class="today-results-list">
         {% for r in feed_items %}
         <li class="today-result-item" data-fresh-run="{{ r.run_id }}">
-            <div class="today-result-top">
-                <span class="today-kicker">{{ r.workspace_label }} · {{ r.origin_label }}</span>
-                <span class="today-row-meta">Запуск #{{ r.run_id }}{% if r.finished_at %} · {{ r.finished_at|human_dt(tz=_tz) }}{% endif %}</span>
+            <div class="today-result-main">
+                <strong class="today-row-title today-result-title"><span class="today-task-id">#{{ r.task_id }}</span> {{ r.title }}</strong>
+                <span class="today-row-meta">{{ r.workspace_label }} · {{ r.origin_label }} · Запуск #{{ r.run_id }}{% if r.finished_at %} · {{ r.finished_at|human_dt(tz=_tz) }}{% endif %}</span>
             </div>
-            <strong class="today-row-title today-result-title"><span class="today-task-id">#{{ r.task_id }}</span> {{ r.title }}</strong>
             <div class="today-result-actions">
                 {% if r.href %}
                 <a class="ui-button ui-button-small ui-button-quiet" href="{{ r.href }}" data-task-results-open="{{ r.href }}"
@@ -45,16 +48,6 @@
     </ul>
     {% elif feed.get('status') != 'partial' %}
     <p class="today-empty-inline">{{ icon('circle-check', 'today-empty-icon') }}<span>За этот период новых непросмотренных результатов нет.</span></p>
-    {% endif %}
-
-    {% if feed.get('has_older') and not feed_older|default(false) %}
-    <div class="today-results-footer">
-        <a class="today-section-link" href="?older=1&amp;scope={{ today.scope }}">Более ранние непросмотренные →</a>
-    </div>
-    {% elif feed_older|default(false) %}
-    <div class="today-results-footer">
-        <a class="today-section-link" href="?scope={{ today.scope }}">К свежим результатам →</a>
-    </div>
     {% endif %}
     {% endif %}
 </div>

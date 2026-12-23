@@ -246,7 +246,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         run_at: Optional[datetime] = None,
         max_attempts: Optional[int] = None,
         session: Optional["AsyncSession"] = None,
-        supersede_unfinished: bool = False,
     ) -> "Job":
         """Admit an explicit collect/analyze run, or report an occupied source.
 
@@ -254,10 +253,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         wakeup into an already-running batch could strand those new raw inputs.
         All task/manual run surfaces use this guarded boundary instead.
 
-        `supersede_unfinished` is a manual re-run of this same task: its own
-        pending/running jobs are ignored by the conflict check and removed
-        before the new row is inserted. A different task's occupying run still
-        raises `SourceJobBusy` — and nothing is deleted in that case.
+        The source gate also protects an existing occurrence of the same task.
         """
         from app.jobs.source_activity import SOURCE_JOB_TYPES, SourceJobBusy, source_conflict
 
@@ -277,7 +273,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                         run_at=run_at,
                         max_attempts=max_attempts,
                         session=owned,
-                        supersede_unfinished=supersede_unfinished,
                     )
         from app.core.tenant_context import current_tenant_id, is_bypass
 
@@ -287,18 +282,9 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         tenant_id = stamped["tenant_id"]
         await self.lock_source_admission(session, tenant_id)
         jobs, task_sources, active = await self._source_activity_context(session, tenant_id, agent_task_id)
-        existing = source_conflict(
-            payload,
-            agent_task_id,
-            jobs,
-            task_sources,
-            active,
-            ignore_task_id=agent_task_id if supersede_unfinished else None,
-        )
+        existing = source_conflict(payload, agent_task_id, jobs, task_sources, active)
         if existing is not None:
             raise SourceJobBusy(existing)
-        if supersede_unfinished and agent_task_id is not None:
-            await self.delete_unfinished_for_task(session, tenant_id=tenant_id, task_id=agent_task_id)
         return await self.enqueue(
             job_type,
             payload,

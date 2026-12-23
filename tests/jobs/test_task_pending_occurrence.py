@@ -10,8 +10,7 @@ retained for review instead of being dropped.
 
 Workspace-level job types (digest/prune/learn/reflect) also answer a scheduled
 tick that arrives while their occurrence is still pending/running with a busy
-receipt — no duplicate row, no schedule advance — and a manual re-run of an
-`@once` task replaces its unfinished rows instead of adding a second copy.
+receipt. Retired manual replacement requests must preserve existing work.
 
 Real PostgreSQL through the shared root conftest; strictly sequential.
 """
@@ -177,9 +176,9 @@ async def make_source_occurrence(tenant: Tenant, task: AgentTask, source_ids: li
         )
 
 
-async def admit_manual(tenant: Tenant, task: AgentTask, *, supersede: bool = False) -> dict | None:
+async def admit_manual(tenant: Tenant, task: AgentTask) -> dict | None:
     with tenant_scope(tenant.id):
-        return await AgentTaskManager()._admit_task_run(task.id, now=utc_now(), supersede_unfinished=supersede)
+        return await AgentTaskManager()._admit_task_run(task.id, now=utc_now())
 
 
 async def delete_task(tenant: Tenant, task: AgentTask) -> bool:
@@ -835,12 +834,9 @@ async def test_source_replacement_that_commits_wins_the_admission_race(workspace
 
 
 async def test_source_replacement_that_rolls_back_keeps_old_membership_and_occurrence(workspace):
-    """A failed replacement rolls its cleanup back with it.
+    """After rollback the old source stays occupied until its job settles."""
+    from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 
-    The retained pending row still occupies the source, so the operator-visible
-    way to get a fresh snapshot is the manual replacement run, which must use
-    exactly the old source ids that survived the rollback.
-    """
     tenant = workspace
     task = await make_source_task(tenant)
     old = await make_source(tenant, "old")
@@ -861,11 +857,18 @@ async def test_source_replacement_that_rolls_back_keeps_old_membership_and_occur
         assert await AgentTaskManager().get_sources(task.id) == [old.id]
     assert await task_job_ids(tenant, task) == {pending.id}, "the cleanup rolled back with the mutation"
 
-    receipt = await admit_manual(tenant, task, supersede=True)
+    busy = await admit_manual(tenant, task)
+    assert busy["status"] == "busy" and busy["job"].id == pending.id
+    with tenant_scope(tenant.id):
+        claim = JobClaim.capture(await JobManager.claim_job(pending.id))
+        done = await JobManager().mark_done(pending.id, claim=claim)
+        assert done.acknowledgement == OutcomeAck.DONE
+
+    receipt = await admit_manual(tenant, task)
     assert receipt is not None and receipt["status"] == "enqueued"
     assert receipt["job"].payload["source_ids"] == [old.id]
+    assert receipt["job"].id != pending.id
     jobs = await task_jobs(tenant, task)
-    assert [job.id for job in jobs] == [receipt["job"].id]
-    assert pending.id not in {job.id for job in jobs}
+    assert {job.id: job.status for job in jobs} == {pending.id: "done", receipt["job"].id: "pending"}
     with tenant_scope(tenant.id):
         assert await AgentTaskManager().get_sources(task.id) == [old.id]

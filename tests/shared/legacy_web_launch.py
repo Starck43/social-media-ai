@@ -17,7 +17,7 @@ async def run_task_now(task: "AgentTask") -> dict | None:
     from tests.shared.legacy_enqueue import enqueue_task_run
 
     with tenant_scope(task.tenant_id):
-        job = await enqueue_task_run(task, supersede_unfinished=True)
+        job = await enqueue_task_run(task)
         claimed = await JobManager.claim_job(job.id)
     if claimed is None:
         raise JobNotAcquiredError(job.id, job.tenant_id) from None
@@ -66,7 +66,6 @@ async def queue_task_now(task: "AgentTask", initiated_by_user_id: int | None = N
             task,
             extra_payload={"force_refresh": False, "force_reanalyze": False},
             initiated_by_user_id=initiated_by_user_id,
-            supersede_unfinished=True,
         )
     except SourceJobBusy as busy:
         return {"job_id": busy.job.id, "status": busy.job.status, "already_running": True}

@@ -249,42 +249,6 @@ class JobLifecycleMixin:
                 )
         return True
 
-    async def delete_unfinished_for_task(self, session: "AsyncSession", *, tenant_id: int, task_id: int) -> int:
-        """Remove this task's queued/running rows before a manual re-run.
-
-        A manual "run now" is a replacement, not a second copy of the same
-        one-off work: the caller holds the workspace admission lock, so no
-        other admission can insert a competing row while these are removed.
-        Row locks settle a claim racing with the delete. A running handler
-        loses its claim with the row and stops at the next heartbeat/progress
-        write; terminal rows are history and are left alone.
-
-        Deletion is deliberate: keeping the superseded rows as `failed` made
-        the queue read as if several runs of the same task were still pending.
-        """
-        from sqlalchemy import select
-
-        from ..scheduling.job import Job as JobModel
-
-        rows = (
-            (
-                await session.execute(
-                    select(JobModel)
-                    .where(
-                        JobModel.tenant_id == tenant_id,
-                        JobModel.agent_task_id == task_id,
-                        JobModel.status.in_(("pending", "running")),
-                    )
-                    .with_for_update()
-                )
-            )
-            .scalars()
-            .all()
-        )
-        for row in rows:
-            await session.delete(row)
-        return len(rows)
-
     async def delete_pending_for_task(self, session: "AsyncSession", *, tenant_id: int, task_id: int) -> int:
         """Remove this task's queued occurrences that never started.
 

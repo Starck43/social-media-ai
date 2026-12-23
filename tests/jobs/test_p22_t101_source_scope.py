@@ -228,9 +228,7 @@ async def test_stale_schedule_cannot_create_work(drill, workspace, vk_sources, m
             if method == "proposal":
                 await BotAction.objects._insert_proposal(db, proposal)
             elif method == "admit":
-                await manager.admit_source_job(
-                    "collect", payload, agent_task_id=71, session=db, supersede_unfinished=True
-                )
+                await manager.admit_source_job("collect", payload, agent_task_id=71, session=db)
             else:
                 await manager.enqueue(method, payload, agent_task_id=71, session=db)
         assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None

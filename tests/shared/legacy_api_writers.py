@@ -464,7 +464,6 @@ async def run_task(
             task,
             extra_payload={"_one_off": True, "force_refresh": False, "force_reanalyze": False},
             initiated_by_user_id=getattr(_user, "id", None),
-            supersede_unfinished=True,
         )
     except LegacyExecutionTransferred as error:
         raise _write_conflict(error.schedule_id, "POST /api/v2/tasks/{task_id}/runs") from None

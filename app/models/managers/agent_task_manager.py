@@ -783,7 +783,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         timezone_name: Optional[str] = None,
         extra_payload: Optional[dict[str, Any]] = None,
         retry_exhausted: bool = False,
-        supersede_unfinished: bool = False,
         _scheduled_digest: bool = False,
     ) -> Optional[dict[str, Any]]:
         """Internal trigger boundary: insert and schedule advancement commit together.
@@ -874,7 +873,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                     timezone_name=timezone_name,
                     extra_payload=extra_payload,
                     retry_exhausted=retry_exhausted,
-                    supersede_unfinished=supersede_unfinished,
                     protected_digest_guard=protected_digest_guard,
                 )
                 if receipt is not None and receipt["status"] in {"enqueued", "invalid_schedule"}:
@@ -898,7 +896,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         timezone_name: Optional[str],
         extra_payload: Optional[dict[str, Any]],
         retry_exhausted: bool,
-        supersede_unfinished: bool,
         protected_digest_guard: Any,
     ) -> Optional[dict[str, Any]]:
         """Process an authorized schedule under the workspace and task locks in the admission transaction."""
@@ -1246,12 +1243,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                     return _busy_admission_receipt(row.id, active_own)
 
             jobs = JobManager()
-            # A manual re-run replaces this task's unfinished jobs. The
-            # workspace admission lock above is already held, so the
-            # delete and the insert commit as one boundary. Source
-            # admission checks other tasks first: if a foreign source
-            # run is busy, nothing is deleted and the receipt says so.
-            supersede = supersede_unfinished and not scheduled
             try:
                 if row.job_type in SOURCE_JOB_TYPES:
                     job = await jobs.admit_source_job(
@@ -1262,11 +1253,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         initiated_by_user_id=initiated_by_user_id,
                         run_at=now,
                         session=session,
-                        supersede_unfinished=supersede,
                     )
                 else:
-                    if supersede:
-                        await jobs.delete_unfinished_for_task(session, tenant_id=tenant_id, task_id=row.id)
                     job = await jobs.enqueue(
                         job_type=row.job_type,
                         payload=payload,

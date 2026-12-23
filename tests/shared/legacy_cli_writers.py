@@ -796,7 +796,7 @@ async def _run_task(
 
     where = await tenant_label(target.tenant_id)
     with tenant_scope(target.tenant_id):
-        job = await enqueue_task_run(target, extra_payload=refresh_extra, supersede_unfinished=True)
+        job = await enqueue_task_run(target, extra_payload=refresh_extra)
         rprint(f"[green]Job {job.id} enqueued for task '{target.name}'[/green] in {where}")
         outcome = await run_job_now(job.id, allow_retry=False) or {}
     if outcome.get("status") == "done":  # "done" is the terminal success status

@@ -7,10 +7,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.attributes import set_committed_value
 from typer.testing import CliRunner
 
 from app.core.database import async_session_maker
 from app.models import AgentTask, Source
+from app.models.managers.base_manager import QuerySet
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.lane_import import KIND_COMMUNITY, ResolvedTarget
 from app.services.collection.lane_migration import LaneMigrationError, plan_lane_migration
@@ -213,7 +216,21 @@ async def test_installed_collection_preview_never_changes_links(workspace, drill
                     select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == task.id)
                 )
             ).all() == [source]
-            await db.execute(agent_task_sources.insert().values(agent_task_id=task.id, source_id=other))
+            with pytest.raises(IntegrityError, match="Invalid workspace task source binding"):
+                async with db.begin_nested():
+                    await db.execute(agent_task_sources.insert().values(agent_task_id=task.id, source_id=other))
+            foreign_row = await db.get(Source, other)
+
+        # Simulate a stale prefetch from before the constraint without writing a bad link.
+        original = QuerySet.first
+
+        async def stale_prefetch(query):
+            row = await original(query)
+            if isinstance(row, AgentTask) and row.id == task.id:
+                set_committed_value(row, "sources", [foreign_row])
+            return row
+
+        monkeypatch.setattr(QuerySet, "first", stale_prefetch)
         malformed = await invoke(task.id, own)
         assert malformed.exit_code == 1 and "not found" in malformed.output
         assert resolver.await_count == int(command == "import")

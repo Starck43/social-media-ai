@@ -395,11 +395,13 @@ python -m cli.main task pause <name> --tenant <workspace> --resume      # resume
 
 ## Collection lanes
 
-Move a task that still collects from workspace-level search sources onto its
-own **task-scoped lanes**: one `Source` row per search phrase that only this
-task may read (`sources.owner_task_id`). The task payload receives the
-canonical `collection` block, written through the same writer the web editor
-and the API use.
+Preview changes to search lanes on a historical schedule. Both collection
+commands are read-only. Old invocations with `--apply` exit with code 3
+before opening an import file, looking up a workspace or contacting VK.
+Resolve the historical ID as a workspace member with
+`cli worktasks --tenant <workspace> --user <member> resolve agent <schedule_id>`.
+Stop if unresolved. Review the current plan and source access in the task
+editor. Never use the schedule ID as a task ID.
 
 ```bash
 python -m cli.main collection lanes <task_id> [options]
@@ -415,40 +417,29 @@ python -m cli.main collection lanes <task_id> [options]
 | `--city` | — | City of the collection (`--city-mode` says how strict it is) |
 | `--city-mode` | `prefer` | City mode: `prefer`, `require`, `review` |
 | `--date-from` / `--date-to` | — | Collection window (`YYYY-MM-DD`) |
-| `--retire-source` | — | Legacy workspace-level search source to deactivate and unlink (repeatable) |
+| `--retire-source` | — | Preview retirement of a linked workspace search source (repeatable) |
 | `--platform` | inferred | Platform of the lanes; inferred from the task's sources when they agree |
 | `--tenant` | — | Workspace slug or id; must match the task's workspace |
-| `--apply` | off | Write the plan. Without it the command only prints it |
 
-Without `--apply` nothing is written: the command prints the lanes it would
+The command prints the lanes it would
 create (`external_id`, name, phrase), the resulting `collection` block, the
 sources it would retire and the sources that stay linked.
 
-The migration is idempotent: a lane is looked up by
-(workspace, platform, `external_id`) and reused, so a second run creates no
-duplicates. A retired source is deactivated and unlinked, never deleted — the
-row keeps the trail of what it collected. A source that belongs to another
-task is never linked or retired.
+A lane owned by another task cannot be selected for retirement.
 
-**Example:**
 ```bash
-# Give task 2027 its own search lanes and retire the legacy search source
+# Preview search lanes and a proposed retirement
 python -m cli.main collection lanes 2027 --tenant owner \
   --query "Древиз" --query "Вревиз" --query "Кабанов" --query "Италия поездка" \
   --content-types posts,comments --limit 1000 --city "Киров" --city-mode prefer \
-  --date-from 2026-10-01 --retire-source 3174 --apply
+  --date-from 2026-10-01 --retire-source 3174
 ```
 
 ### Import Communities and People
 
-Feed a pasted list of VK communities and people into a task as **task-owned
-wall lanes**. VK's global search is unavailable for this deployment's app
-profile (it answers error 1051), so the operator finds the groups in the
-vk.ru web UI and hands the list to this command: every entry is resolved with
-the methods that still work (`groups.getById`, `users.get` — read-only) and
-turns into a wall the task collects without any search. The command performs
-**identity resolution only**: it never collects content and never writes
-to VK.
+Preview the VK communities and people in a pasted list. The preview
+uses VK identity lookups (`groups.getById`, `users.get`). It does not
+collect content, create sources or change links.
 
 ```bash
 python -m cli.main collection import <task_id> [options]
@@ -462,7 +453,6 @@ python -m cli.main collection import <task_id> [options]
 | `--person` | — | One person: a vk.com URL, `id12345` or positive id (repeatable) |
 | `--file` | — | Path with entries, one per line; `#` comments and blank lines are ignored |
 | `--tenant` | — | Workspace slug or id; must match the task's workspace |
-| `--apply` | off | Write the plan. Without it the command only prints it |
 
 Accepted entry forms: `https://vk.com/club113075242`, `vk.com/dreviz2000`
 (with or without scheme, with query/fragment), `club113075242`,
@@ -472,32 +462,19 @@ community, `id` implies a person; a plain screen name resolves as a community
 first, then as a person. A negative id is always a community — forcing
 `--person` on one is refused.
 
-Without `--apply` nothing is written: the command prints a table per entry
-(requested → resolved kind, id and name → action), the lanes the task will be
-linked to, and a footer with the workspace. An entry VK does not know is
-reported as `skip: vk has no such …` and the rest of the batch goes on; a
-missing VK token or an API error stops the command instead of reading as
-"nothing found".
+The preview shows the resolved identity and the proposed action for
+each entry. It distinguishes a reusable source from one owned by a
+different task. Unresolved entries are marked as skipped. Authorization
+and provider failures stop the preview.
 
-The import is idempotent. A workspace source with the same screen name or
-numeric id (a `club113`-style legacy id counts) is **reused**: linked to the
-task as-is, its type, params and name are never changed. A source a task
-already owns is reused too. A source owned by **another task** is refused and
-reported — a lane is never taken from its task. Everything else is
-**created** as a task-owned lane (`source_type` `GROUP`/`USER`, negative
-`external_id` for communities, positive for people, `params`
-`{"mode": "auto"}`, active), linked through the same writer the web form and
-the API use. Nothing is ever deleted, so a second run creates nothing.
-
-**Examples:**
 ```bash
 # See what would happen, without touching anything
 python -m cli.main collection import 2027 --tenant owner \
   --community "https://vk.com/dreviz2000" --community public113075242 \
   --person id19149862
 
-# Read the rest from a file and apply
-python -m cli.main collection import 2027 --tenant owner --file lanes.txt --apply
+# Preview entries from a file
+python -m cli.main collection import 2027 --tenant owner --file lanes.txt
 ```
 
 ---

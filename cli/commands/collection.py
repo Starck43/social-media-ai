@@ -29,7 +29,7 @@ def _refuse_write(task_id: int) -> None:
     from .tasks import EXIT_TARGET_UNRESOLVED
 
     typer.echo("Legacy writes are retired. Review the current plan in the task editor.")
-    typer.echo(f"worktasks --tenant <workspace> --user <member> resolve agent {task_id}")
+    typer.echo(f"cli worktasks --tenant <workspace> --user <member> resolve agent {task_id}")
     raise typer.Exit(EXIT_TARGET_UNRESOLVED)
 
 

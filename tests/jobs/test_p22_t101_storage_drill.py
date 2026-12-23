@@ -4,16 +4,19 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import select, text
 
 from app.core.config import settings
-from app.core.database import async_engine
+from app.core.database import async_engine, async_session_maker
 from app.jobs.dispatcher import _execute_claimed
 from app.models.managers.job_manager import JobManager
+from app.models.planner.task_run import TaskRun
+from app.models.scheduling.job import Job
 from app.services import task_run_operations
 from app.services.task_launch import launch_published_task
-from app.services.task_run_admission import task_run_service
+from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from tests.jobs.test_p22_t04_run_admission_db import _publish
-from tests.shared.maintenance_storage import without_schedules
+from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -54,7 +57,52 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
 
         await verify_replay()
     await verify_replay()
+    if sealed:
+        await _probe_physical_reversal(workspace, before)
+        await verify_replay()
     provider.assert_called_once()
+
+
+async def _probe_physical_reversal(workspace, settled):
+    # Keep every probe on the connection holding the transactional DDL locks.
+    async with async_session_maker() as db:
+        with workspace.scope():
+            results = await task_run_service.results(settled.run_id, session=db)
+            identity = select(TaskRun.principal_id, TaskRun.payer_user_id).where(TaskRun.id == settled.run_id)
+            original = (await db.execute(identity)).one()
+            assert original.principal_id == workspace.user.id
+            point = await db.begin_nested()
+            await contract_schedules(db)
+        with workspace.scope(1), pytest.raises(TaskRunAdmissionError, match="run_unavailable"):
+            await task_run_service.get_receipt(settled.run_id, session=db)
+
+        with workspace.scope():
+            assert await task_run_service.results(settled.run_id, session=db) == results
+            assert await task_run_service.get_receipt(settled.run_id, session=db) == settled
+            assert (await db.execute(identity)).one() == original
+
+            async def admit(key, revision=settled.revision):
+                return await task_run_service.admit_manual(
+                    settled.task_id, expected_revision=revision, request_key=key, session=db
+                )
+
+            replay = await admit("t101-native")
+            assert replay.replayed and (replay.run_id, replay.job_id) == (settled.run_id, settled.job_id)
+            with pytest.raises(TaskRunAdmissionError, match="request_key_conflict"):
+                await admit("t101-native", settled.revision + 1)
+            probe = await admit("t101-probe")
+            assert not probe.replayed and probe.status == "pending"
+            assert probe.run_id != settled.run_id and probe.job_id != settled.job_id
+            job = await db.scalar(select(Job).where(Job.id == probe.job_id))
+            assert job.task_run_id == probe.run_id and job.agent_task_id is None
+            assert job.initiated_by_user_id == original.principal_id
+
+            await point.rollback()
+            assert await db.scalar(select(Job.id).where(Job.id == probe.job_id)) is None
+            assert await db.scalar(select(TaskRun.id).where(TaskRun.id == probe.run_id)) is None
+            assert (await db.execute(identity)).one() == original
+            assert await task_run_service.results(settled.run_id, session=db) == results
+            assert await task_run_service.get_receipt(settled.run_id, session=db) == settled
 
 
 @pytest.mark.parametrize(
@@ -77,12 +125,8 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
     ids=["view", "foreign-key", "row-type", "changed-cascade", "disabled-trigger", "routine"],
 )
 async def test_catalog_drift_stops_before_contraction(workspace, statements):
-    from sqlalchemy import text
-
-    from app.core.database import async_session_maker
     from scripts.inspect_legacy_tasks import storage_dependencies, storage_review
     from scripts.rehearse_task_fence import _check_target
-    from tests.shared.maintenance_storage import contract_schedules
 
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("requires the disposable socket-only T85 cluster")

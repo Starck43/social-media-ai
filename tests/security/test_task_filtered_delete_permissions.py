@@ -9,6 +9,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import PermissionDeniedError
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job
+from app.models.managers.base_manager import BaseManager
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy
@@ -80,3 +81,26 @@ async def test_filtered_delete_rechecks_right_before_each_attempt(workspace):
                 await AgentTask.objects.delete(session=session, id=second[0].id)
     await _check_pair(workspace, first, present=False)
     await _check_pair(workspace, second, present=True)
+
+
+@pytest.mark.parametrize("route", ["queryset", "base"])
+@pytest.mark.parametrize("role", ["owner", "viewer"])
+async def test_direct_delete_cannot_detach_a_pending_job(workspace, route, role):
+    task, job = await _schedule(workspace)
+    with workspace.scope(grants=workspace_grants(role)):
+        with pytest.raises(PermissionError, match="AgentTask"):
+            if route == "queryset":
+                await AgentTask.objects.filter(id=task.id).exclude(name="other").delete()
+            else:
+                await BaseManager(AgentTask).delete(id=task.id)
+        assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
+    await _check_pair(workspace, (task, job), present=True)
+
+
+async def test_operator_cleanup_by_tenant_removes_only_its_queued_jobs(workspace):
+    target = await _schedule(workspace)
+    foreign = await _schedule(workspace, index=1)
+    with tenant_scope(bypass=True):
+        assert await AgentTask.objects.delete(tenant_id=target[0].tenant_id) == 1
+    await _check_pair(workspace, target, present=False)
+    await _check_pair(workspace, foreign, present=True, index=1)

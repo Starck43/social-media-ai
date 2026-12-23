@@ -128,3 +128,20 @@ async def test_checkpoint_projection_fault_never_reclassifies_a_sent_part(worksp
         assert not (await AgentTask.objects.get(id=task_id)).is_active
     fake_build.summarize.assert_awaited_once()
     channel.send_part.assert_awaited_once()
+
+
+@pytest.mark.parametrize("field", ["tenant_id", "job_type", "initiated_by_user_id", "task_run_id"])
+async def test_changed_checkpoint_identity_cannot_settle(workspace, field):
+    with workspace.scope():
+        task_id = await _trial(workspace)
+        job = await claim(task_id=task_id)
+        values = {
+            "tenant_id": workspace.tenants[1].id,
+            "job_type": "collect",
+            "initiated_by_user_id": workspace.user.id,
+            "task_run_id": 1,
+        }
+        setattr(job, field, values[field])
+        assert await finalize_digest_job(job, failure=DeliveryFailure("stale")) is None
+        assert (await Job.objects.get(id=job.id)).status == "running"
+        assert (await AgentTask.objects.get(id=task_id)).last_run_at is None

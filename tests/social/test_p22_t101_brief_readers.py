@@ -17,6 +17,7 @@ from app.services.social.native_morning_brief import admit_due
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_brief_dispatch import publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import without_schedules
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
@@ -155,6 +156,27 @@ async def test_retired_signed_schedule_cannot_advertise_a_future_delivery(brief_
         assert status.last_at == event.created_at
         assert (status.state, status.next_at, status.saved_at) == ("unavailable", None, None)
         assert not reads
+
+
+async def test_native_saved_time_is_hidden_while_a_conflicting_name_is_active(case):
+    world, row = case
+    with owner_scope(world):
+        original = await inbox_status(row.tenant_id, row.user_id)
+        assert (original.state, original.next_at, original.saved_at) == ("staged", None, DUE)
+        # A damaged or repurposed namesake still conflicts. Never rely on
+        # a valid v1 payload or a particular job type for this fence.
+        alias = await create_legacy_schedule(
+            name=f"Morning social brief [{row.user_id}]",
+            cron_expr="0 9 * * *",
+            job_type="collect",
+            payload={},
+            is_active=True,
+        )
+        status = await inbox_status(row.tenant_id, row.user_id)
+        assert (status.state, status.next_at, status.saved_at) == ("unavailable", None, None)
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AgentTask, alias.id)).is_active = False
+        assert await inbox_status(row.tenant_id, row.user_id) == original
 
 
 async def test_missing_seal_never_authorizes_a_status_read(case):

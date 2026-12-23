@@ -12,7 +12,6 @@ from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, sele
 
 from app.services.digest.delivery_status import outcome, timing
 from app.services.social.brief_delivery_status import InboxDeliveryStatus, _timing
-from app.services.social.brief_schedule import MorningBriefSchedule
 from app.web.deps import human_choice_label
 
 UTC = timezone.utc
@@ -190,14 +189,8 @@ def test_confirmed_empty_native_occurrence_uses_exact_job_completion():
     )
 
 
-def test_brief_status_uses_current_recipient_and_does_not_invent_schedule(monkeypatch):
-    from app.services.social import brief_delivery_status as service
-
-    monkeypatch.setattr(service, "schedule_for_task", lambda _: MorningBriefSchedule(1, 7, "09:00", "Europe/Kirov", 1))
-    legacy = SimpleNamespace(tenant_id=1, is_active=True, next_run_at=DUE)
-    assert _timing(1, 7, None, legacy) == ("active", DUE, None)
-    assert _timing(1, 8, None, legacy) == ("unavailable", None, None)
-    assert _timing(2, 7, None, legacy) == ("unavailable", None, None)
+def test_brief_status_uses_current_recipient_and_does_not_invent_schedule():
+    assert _timing(1, 7, None) == ("unavailable", None, None)
 
     native = SimpleNamespace(
         tenant_id=1,
@@ -209,11 +202,18 @@ def test_brief_status_uses_current_recipient_and_does_not_invent_schedule(monkey
         inbox_consent=True,
         next_due_at=DUE,
     )
-    assert _timing(1, 7, native, None) == ("staged", None, DUE)
-    assert _timing(1, 7, native, legacy) == ("unavailable", None, None)
-    assert _timing(1, 8, native, None) == ("unavailable", None, None)
+    assert _timing(1, 7, native) == ("staged", None, DUE)
+    assert _timing(1, 7, native, conflict=True) == ("unavailable", None, None)
+    assert _timing(1, 8, native) == ("unavailable", None, None)
+    assert _timing(2, 7, native) == ("unavailable", None, None)
+    native.next_due_at = DUE + timedelta(minutes=1)
+    assert _timing(1, 7, native) == ("unavailable", None, None)
+    native.next_due_at = DUE
     native.inbox_consent = False
-    assert _timing(1, 7, native, None) == ("unavailable", None, None)
+    assert _timing(1, 7, native) == ("unavailable", None, None)
+    native.enabled = False
+    native.next_due_at = None
+    assert _timing(1, 7, native) == ("paused", None, None)
 
 
 def _render(template, **context):

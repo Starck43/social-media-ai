@@ -199,7 +199,9 @@ async def test_saved_inbox_status_is_personal_and_not_external_delivery(delivere
         assert status.next_at is None and status.last_at == event.created_at
         task = await configure_schedule(tenant, user, local_time="08:00", timezone_name="UTC", channel="inbox")
         status = await inbox_status(tenant, user)
-        assert status.state == "active" and status.next_at == task.next_run_at
+        # Even a signed future occurrence cannot run after v1 publication retirement.
+        assert task.is_active and task.next_run_at is not None and schedule_for_task(task).user_id == user
+        assert (status.state, status.next_at, status.saved_at) == ("unavailable", None, None)
         assert status.last_at == event.created_at
     with owner_scope(world, user_index=1):
         other = await inbox_status(tenant, world.users[1].id)

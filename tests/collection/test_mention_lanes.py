@@ -289,6 +289,14 @@ async def wall_source(workspace, platform):
         await Source.objects.delete_by_id(created.id)
 
 
+async def _claimed_payload(task):
+    from app.models.managers.job_manager import JobManager
+
+    job = await JobManager().enqueue("collect", {}, agent_task_id=task.id)
+    assert await JobManager.claim_job(job.id)
+    return {"agent_task_id": task.id, "job_id": job.id}
+
+
 def _double_collector(monkeypatch: pytest.MonkeyPatch, outcome: dict[str, Any] | BaseException) -> None:
     """Replace the collector's per-source entry point; no provider call."""
 
@@ -320,7 +328,8 @@ async def test_a_collected_wall_source_writes_one_evidence_row(workspace, task, 
         await AgentTaskManager().update_by_id(task.id, payload={"collection": {"limit": 2}})
         await AgentTaskManager().set_sources(task.id, [wall_source.id])
 
-        stats = await handle_collect({"agent_task_id": task.id, "job_id": 901})
+        payload = await _claimed_payload(task)
+        stats = await handle_collect(payload)
 
         assert stats["per_source"][0]["items"] == 3
         rows = await CollectionLaneRun.objects.filter(task_id=task.id)
@@ -334,7 +343,7 @@ async def test_a_collected_wall_source_writes_one_evidence_row(workspace, task, 
         assert row.limit_count == 2, "the bound is the task's collection limit"
         assert row.limit_reached is True
         assert row.error_code is None and row.unsupported_reason is None
-        assert row.job_id == 901
+        assert row.job_id == payload["job_id"]
         assert row.started_at is not None and row.finished_at is not None
 
 
@@ -351,7 +360,7 @@ async def test_a_failed_source_writes_a_bounded_error_code(workspace, wall_sourc
         try:
             await AgentTaskManager().set_sources(task.id, [wall_source.id])
 
-            stats = await handle_collect({"agent_task_id": task.id})
+            stats = await handle_collect(await _claimed_payload(task))
 
             assert stats["error"] == 1
             assert stats["per_source"][0]["error_code"] == "api_1051"
@@ -385,7 +394,7 @@ async def test_a_created_search_lane_is_collected_and_reported_in_the_same_run(
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         task = await _make_task(workspace, {"collection": {"queries": ["доставка пицца"], "limit": 5}})
         try:
-            stats = await handle_collect({"agent_task_id": task.id})
+            stats = await handle_collect(await _claimed_payload(task))
 
             mention = stats["mention_lanes"]
             assert mention["ran"] is True and mention["created"] == 1 and mention["reused"] == 0

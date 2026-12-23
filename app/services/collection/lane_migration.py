@@ -1,20 +1,7 @@
-"""Turn an existing agent task into task-scoped collection lanes.
+"""Preview historical collection lanes and ensure lanes for admitted runs.
 
-A task that collects today points at workspace-level sources: one search
-source per phrase, every task of the workspace can read them. The lane
-migration moves such a task onto its own lanes — a `Source` row per phrase
-that only this task may read — and stores the collection intent in the task
-payload through the shared writer.
-
-The module is split in two halves on purpose:
-
-* `plan_lane_migration` is pure: it reads the task and its linked sources and
-  returns the plan (lanes, canonical collection block, links, retirements);
-* `apply_lane_migration` is the only writer: it creates the missing lane rows,
-  relinks the task, writes the payload and retires the legacy sources.
-
-Retiring a legacy source never deletes the row: it keeps the trail of what it
-collected, it is only deactivated and unlinked.
+The operator preview is pure. Only the worker needs to create missing
+lanes while running an existing schedule.
 """
 
 from __future__ import annotations
@@ -82,18 +69,6 @@ class LaneMigrationPlan:
     keep_source_ids: list[int] = field(default_factory=list)
     retire_source_ids: list[int] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class LaneMigrationResult:
-    """What the migration actually changed."""
-
-    task_id: int
-    created_source_ids: list[int] = field(default_factory=list)
-    existing_source_ids: list[int] = field(default_factory=list)
-    linked_source_ids: list[int] = field(default_factory=list)
-    retired_source_ids: list[int] = field(default_factory=list)
-    payload: dict[str, Any] = field(default_factory=dict)
 
 
 def plan_lane_migration(
@@ -177,123 +152,6 @@ def plan_lane_migration(
     )
 
 
-async def apply_lane_migration(
-    plan: LaneMigrationPlan,
-    *,
-    owner_user_id: int | None = None,
-) -> LaneMigrationResult:
-    """Create the lane rows, relink the task and retire the legacy sources.
-
-    The only writer of the migration. It is idempotent: a lane row is looked up
-    by (tenant, platform, external_id) and reused, never duplicated. A retired
-    source is deactivated and unlinked, never deleted — the row keeps the
-    trail of the items it collected.
-
-    `owner_user_id` is the member a newly created lane collects with; None means
-    service-credential only. It is never defaulted to the workspace owner.
-    """
-    from app.models import AgentTask, Platform, Source
-    from app.models.managers.agent_task_manager import AgentTaskManager
-    from app.types import SourceType
-
-    try:
-        task = await AgentTask.objects.get(id=plan.task_id)
-        if task is None:
-            raise LaneMigrationError(f"task {plan.task_id} not found in this workspace")
-        if task.tenant_id != plan.tenant_id:
-            raise LaneMigrationError(f"task {plan.task_id} is not in workspace {plan.tenant_id}")
-
-        platform = await Platform.objects.filter(platform_type=plan.platform).first()
-        if platform is None:
-            raise LaneMigrationError(f"platform '{plan.platform}' is not configured")
-
-        external_ids = [spec.external_id for spec in plan.lane_specs]
-        existing_rows = await Source.objects.filter(
-            tenant_id=plan.tenant_id,
-            platform_id=platform.id,
-            external_id__in=external_ids,
-        )
-        by_external = {row.external_id: row for row in existing_rows}
-        hints = dict(source_ids_by_external_id or {})
-
-        # First pass: resolve every lane. Nothing is written before every lane
-        # is known — a refused migration must leave no half-migrated task.
-        resolved: list[Any] = []
-        for spec in plan.lane_specs:
-            row = by_external.get(spec.external_id)
-            hinted = hints.get(spec.external_id)
-            if row is None and hinted is not None:
-                row = await Source.objects.get(id=int(hinted))
-                if (
-                    row is None
-                    or row.external_id != spec.external_id
-                    or row.tenant_id != plan.tenant_id
-                    or row.platform_id != platform.id
-                ):
-                    raise LaneMigrationError(f"source {hinted} does not match the lane '{spec.external_id}'")
-            if row is not None:
-                if hinted is not None and int(hinted) != row.id:
-                    raise LaneMigrationError(f"lane '{spec.external_id}' changed under the plan; re-run the plan")
-                if row.owner_task_id is not None and row.owner_task_id != plan.task_id:
-                    raise LaneMigrationError(f"source {row.id} is the lane of another task")
-            resolved.append(row)
-
-        retired = list(plan.retire_source_ids)
-        clash = sorted({row.id for row in resolved if row is not None} & set(retired))
-        if clash:
-            raise LaneMigrationError(f"source(s) {', '.join(map(str, clash))} are retired and used as a lane")
-
-        created: list[int] = []
-        reused: list[int] = []
-        lane_source_ids: list[int] = []
-        for spec, row in zip(plan.lane_specs, resolved):
-            if row is not None:
-                reused.append(row.id)
-                lane_source_ids.append(row.id)
-                continue
-            source = await Source.objects.create(
-                platform_id=platform.id,
-                name=spec.name,
-                source_type=SourceType.SEARCH,
-                external_id=spec.external_id,
-                params=dict(spec.params),
-                owner_task_id=plan.task_id,
-                is_active=True,
-                owner_user_id=owner_user_id if isinstance(owner_user_id, int) and owner_user_id > 0 else None,
-            )
-            created.append(source.id)
-            lane_source_ids.append(source.id)
-
-        link_ids = sorted(set(plan.keep_source_ids) | set(lane_source_ids))
-        await AgentTaskManager().set_sources(plan.task_id, link_ids)
-
-        payload = apply_collection(dict(task.payload or {}), plan.collection_block, job_type=task.job_type)
-        await AgentTaskManager().update_by_id(plan.task_id, payload=payload)
-
-        for source_id in retired:
-            row = await Source.objects.get(id=source_id)
-            if row is None or row.tenant_id != plan.tenant_id:
-                raise LaneMigrationError(f"source {source_id} is not in this workspace")
-            # No hard delete: the row keeps the trail of the items it collected.
-            await Source.objects.update_by_id(source_id, is_active=False)
-
-        return LaneMigrationResult(
-            task_id=plan.task_id,
-            created_source_ids=created,
-            existing_source_ids=reused,
-            linked_source_ids=link_ids,
-            retired_source_ids=retired,
-            payload=payload,
-        )
-    except LaneMigrationError:
-        raise
-    except (ProgrammingError, DBAPIError) as error:
-        guarded = _schema_error(error)
-        if guarded is not None:
-            raise guarded from error
-        raise
-
-
 def _schema_error(error: Exception) -> LaneMigrationError | None:
     """Translate a missing `sources.owner_task_id` column into an operator hint."""
     if "owner_task_id" in str(error):
@@ -342,8 +200,7 @@ async def ensure_query_lanes(
 ) -> QueryLanesResult:
     """Make sure the task's query lanes exist and are linked. Idempotent.
 
-    The runtime counterpart of `apply_lane_migration`'s lane half — one rule
-    set for both: an existing workspace row with the spec's external id is
+    An existing workspace row with the spec's external id is
     reused, never duplicated; a lane owned by another task is refused, never
     taken; nothing is ever deleted; a dry run writes nothing and reports the
     phrases still without a lane. Link state is checked against the task's

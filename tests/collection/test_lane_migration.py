@@ -1,45 +1,23 @@
-"""Task-scoped collection lanes: the plan is pure, the apply is the only writer.
+"""Read-only lane plans and installed operator previews across retirement."""
 
-The migration moves an existing task onto search lanes that belong to it: one
-`Source` row per phrase, linked to the task and readable by nobody else. The
-contract these tests pin:
-
-1. planning is pure and refuses a task that never collects, an empty query
-   list, an unresolvable platform and a retirement that would touch another
-   task's lane;
-2. the collection block is stored through the shared writer, so the migrated
-   task carries exactly the canonical shape;
-3. applying twice creates no duplicate lane and keeps the same links;
-4. a retired legacy source is deactivated and unlinked, never deleted;
-5. the apply refuses to run against a schema without `sources.owner_task_id`.
-
-The first group runs without a database; the second one runs against the real
-database and is marked `@pytest.mark.tenancy` (it builds its own workspace and
-asserts the tenant guard holds).
-"""
-
-from __future__ import annotations
-
+import asyncio
 import hashlib
-import secrets
-from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy import select
+from typer.testing import CliRunner
 
-from app.core.permissions import operator_permission_scope
-from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Platform, Source
-from app.models.managers.agent_task_manager import AgentTaskManager
-from app.models.managers.source_manager import SourceManager
-from app.services.collection.lane_migration import (
-    LaneMigrationError,
-    apply_lane_migration,
-    plan_lane_migration,
-)
-from app.types import SourceType
-from tests.shared.platform_catalog import shared_platform
+from app.core.database import async_session_maker
+from app.models import AgentTask, Source
+from app.models.scheduling.agent_task import agent_task_sources
+from app.services.collection.lane_import import KIND_COMMUNITY, ResolvedTarget
+from app.services.collection.lane_migration import LaneMigrationError, plan_lane_migration
+from cli.main import app
+from tests.shared.maintenance_storage import without_schedules
+
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 
 
 def _task(**overrides) -> SimpleNamespace:
@@ -181,148 +159,61 @@ def test_plan_refuses_an_unresolvable_platform() -> None:
         _plan(_task(), platform=None)
 
 
-# --- applying (real database) ----------------------------------------------
-
-
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
-
-
-@pytest.fixture
-async def platform():
-    """The VK platform row the lanes point at."""
-    existing = await Platform.objects.filter(platform_type="vk").first()
-    if existing is not None:
-        yield existing
-        return
-    created = await shared_platform("vk")
-    yield created
-
-
-@pytest.fixture
-async def task(workspace):
-    """A collecting task in the workspace, without any linked source."""
-    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        created = await AgentTask.objects.create(
-            name=f"lane-{secrets.token_hex(3)}",
-            cron_expr="0 9 * * *",
-            job_type="collect",
-            payload={},
-            is_active=True,
-            next_run_at=None,
-        )
-    yield created
-    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        await AgentTask.objects.delete_by_id(created.id)
-
-
-async def _load(task_id: int):
-    """The task with its linked sources — the planner reads both."""
-    return await AgentTask.objects.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
-
-
 @pytest.mark.tenancy
-async def test_apply_creates_the_lanes_once(workspace, task, platform) -> None:
-    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        plan = _plan(await _load(task.id))
+@pytest.mark.parametrize("command", ["lanes", "import"])
+async def test_installed_collection_preview_never_changes_links(workspace, drill, vk_sources, monkeypatch, command):
+    own, foreign = workspace.tenants
+    source, other = vk_sources
+    resolver = AsyncMock(return_value=[ResolvedTarget("club113", KIND_COMMUNITY, "-113", 113, None, "Example")])
+    monkeypatch.setattr("app.services.collection.lane_import.resolve_lane_targets", resolver)
+    options = (
+        ["--community", "club113"] if command == "import" else ["--query", "sample", "--retire-source", str(source)]
+    )
 
-        first = await apply_lane_migration(plan)
-        second = await apply_lane_migration(plan)
+    async def invoke(task_id, tenant, *extra):
+        args = ["collection", command, str(task_id), "--tenant", str(tenant.id), *options, *extra]
+        return await asyncio.to_thread(CliRunner().invoke, app, args)
 
-        assert first.created_source_ids
-        assert second.created_source_ids == [], "a second apply creates no duplicate lane"
-        assert second.existing_source_ids == first.created_source_ids
-        assert second.linked_source_ids == first.linked_source_ids
-        lanes = await Source.objects.filter(owner_task_id=task.id)
-        assert [row.external_id for row in lanes] == [plan.lane_specs[0].external_id]
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            result = await invoke(71, own)
+            assert result.exit_code == 3 and "worktasks" in result.output, (result.output, result.exception)
+        async with async_session_maker() as db, db.begin():
+            task = AgentTask(
+                tenant_id=own.id,
+                name="Preview only",
+                cron_expr="@once",
+                job_type="collect",
+                is_active=False,
+                payload={},
+            )
+            db.add(task)
+            await db.flush()
+            await db.execute(agent_task_sources.insert().values(agent_task_id=task.id, source_id=source))
+            if command == "lanes":
+                from app.types import SourceType
 
-
-@pytest.mark.tenancy
-async def test_apply_writes_the_canonical_collection_block(workspace, task, platform) -> None:
-    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        plan = _plan(
-            await _load(task.id),
-            limit=250,
-            city="Киров",
-            city_mode="require",
-            date_from="2026-10-01",
-            date_to="2026-10-20",
-        )
-
-        await apply_lane_migration(plan)
-
-        refreshed = await AgentTask.objects.get(id=task.id)
-        block = refreshed.payload["collection"]
-        assert block["queries"] == ["доставка"]
-        assert block["limit"] == 250
-        assert block["city"] == {"name": "Киров", "mode": "require"}
-        assert block["date_window"] == {"start": "2026-10-01", "end": "2026-10-20"}
-
-
-@pytest.mark.tenancy
-async def test_a_retired_legacy_source_is_deactivated_and_unlinked(workspace, task, platform) -> None:
-    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        legacy = await Source.objects.create(
-            platform_id=platform.id,
-            name="Поиск: доставка",
-            source_type=SourceType.SEARCH,
-            external_id=f"legacy-{secrets.token_hex(3)}",
-            params={"query": "доставка"},
-            is_active=True,
-        )
-        await AgentTaskManager().set_sources(task.id, [legacy.id])
-
-        plan = _plan(await _load(task.id), retire_source_ids=[legacy.id])
-        result = await apply_lane_migration(plan)
-
-        assert result.retired_source_ids == [legacy.id]
-        row = await Source.objects.get(id=legacy.id)
-        assert row is not None, "a retired source keeps its row and its trail"
-        assert row.is_active is False
-        assert legacy.id not in await AgentTaskManager().get_sources(task.id)
-
-
-@pytest.mark.tenancy
-async def test_apply_refuses_a_lane_owned_by_another_task(workspace, task, platform) -> None:
-    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        other = await AgentTask.objects.create(
-            name=f"other-{secrets.token_hex(3)}",
-            cron_expr="0 9 * * *",
-            job_type="collect",
-            payload={},
-            is_active=True,
-            next_run_at=None,
-        )
-        plan = _plan(await _load(task.id))
-        await Source.objects.create(
-            platform_id=platform.id,
-            name=plan.lane_specs[0].name,
-            source_type=SourceType.SEARCH,
-            external_id=plan.lane_specs[0].external_id,
-            params={},
-            owner_task_id=other.id,
-            is_active=True,
-        )
-
-        with pytest.raises(LaneMigrationError, match="another task"):
-            await apply_lane_migration(plan)
-
-
-@pytest.mark.tenancy
-async def test_apply_refuses_a_schema_without_the_owner_column(workspace, task, platform, monkeypatch) -> None:
-    def _missing_column(*args, **kwargs):
-        raise ProgrammingError(
-            "SELECT sources.id FROM sources",
-            {},
-            Exception('column "owner_task_id" does not exist'),
-        )
-
-    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        plan = _plan(await _load(task.id))
-        monkeypatch.setattr(SourceManager, "filter", _missing_column)
-
-        with pytest.raises(LaneMigrationError, match="alembic upgrade head"):
-            await apply_lane_migration(plan)
-
-        refreshed = await AgentTask.objects.get(id=task.id)
-        assert "collection" not in refreshed.payload, "a refused apply writes nothing"
-        assert await AgentTaskManager().get_sources(task.id) == []
+                (await db.get(Source, source)).source_type = SourceType.SEARCH
+        denied = await invoke(task.id, foreign)
+        assert denied.exit_code == 1 and "another workspace" in denied.output
+        assert task.name not in denied.output
+        refused = await invoke(task.id, own, "--apply")
+        assert refused.exit_code == 3 and f"resolve agent {task.id}" in refused.output
+        resolver.assert_not_awaited()
+        preview = await invoke(task.id, own)
+        assert preview.exit_code == 0 and "nothing was written" in preview.output, (preview.output, preview.exception)
+        assert ("Example" if command == "import" else "sample") in preview.output
+        assert resolver.await_count == int(command == "import")
+        async with async_session_maker() as db, db.begin():
+            assert (await db.get(AgentTask, task.id)).payload == {}
+            assert (await db.scalars(select(Source.id).where(Source.tenant_id == own.id))).all() == [source]
+            assert (await db.get(Source, source)).is_active
+            assert (
+                await db.scalars(
+                    select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == task.id)
+                )
+            ).all() == [source]
+            await db.execute(agent_task_sources.insert().values(agent_task_id=task.id, source_id=other))
+        malformed = await invoke(task.id, own)
+        assert malformed.exit_code == 1 and "not found" in malformed.output
+        assert resolver.await_count == int(command == "import")

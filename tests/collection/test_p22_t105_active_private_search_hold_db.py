@@ -125,7 +125,10 @@ async def _stage(workspace):
         )
         schedule.payload = prepared.payload
         await db.flush()
-        await AgentTaskManager().set_sources(schedule.id, [private.id], session=db)
+        manager = AgentTaskManager()
+        assert await manager.get_sources(schedule.id, session=db) == []
+        assert await manager.add_sources(schedule.id, [private.id], session=db) == 1
+        assert await manager.get_sources(schedule.id, session=db) == [private.id]
         alias = await db.scalar(
             select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=schedule.id)
         )

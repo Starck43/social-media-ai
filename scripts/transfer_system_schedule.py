@@ -20,6 +20,7 @@ from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 from app.tasks.maintenance import SYSTEM_NAMES, awaiting_first_run, check_guards, definition_hash, previous_job, settled
+from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
 from scripts.rehearse_task_fence import _check_target
 from scripts.task_cutover import _schema
 
@@ -157,11 +158,15 @@ async def _snapshot(db, tenant, task):
 
 
 async def inspect_schedule(db, tenant, task):
+    await require_schedule_storage(db)
     return (await _snapshot(db, tenant, task))[0]
 
 
 async def _locked_snapshot(db, tenant, task, expected, *, parking=False):
     await _check_target(db)
+    # The lock set itself references both legacy tables. Keep the
+    # post-lock guard check as well before accepting the watermark.
+    await require_schedule_storage(db)
     s = _schema()
     await db.execute(text("SET LOCAL lock_timeout='2s'"))
     await JobManager.lock_source_admission(db, tenant)
@@ -259,4 +264,9 @@ if __name__ == "__main__":
     parser.add_argument("--tenant-id", type=int, required=True)
     parser.add_argument("--task-id", type=int, required=True)
     parser.add_argument("--watermark")
-    print(json.dumps(asyncio.run(_run(parser.parse_args())), sort_keys=True))
+    try:
+        print(json.dumps(asyncio.run(_run(parser.parse_args())), sort_keys=True))
+    except ScheduleRetired:
+        raise SystemExit(
+            "Legacy transfer unavailable. Review the current owner with inspect_legacy_tasks --schedule-review."
+        ) from None

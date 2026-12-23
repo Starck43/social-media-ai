@@ -30,6 +30,7 @@ from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.planner.legacy_migration import AGENT_NAMESPACE, _agent_access_fingerprint, _agent_fingerprint
 from app.services.task_plans import read_saved_task_plan
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
+from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
 
 # Reviewed inbound references on the numbered schema. PostgreSQL confdeltype
 # distinguishes SET NULL (n), NO ACTION (a) and CASCADE (c).
@@ -336,7 +337,11 @@ async def inventory(tenant_id):
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
         # The maintenance alias is a logical dependency without an FK.
         # Older schemas must remain inspectable without asserting a zero count.
-        cursors = _references(MaintenanceSchedule.legacy_id) if await has_maintenance_schedules(db) else null()
+        cursors = null()
+        if await has_maintenance_schedules(db):
+            # A retired store is not evidence that there were zero dependencies.
+            await require_schedule_storage(db)
+            cursors = _references(MaintenanceSchedule.legacy_id)
         rows = (await db.execute(query.add_columns(cursors.label("maintenance_cursors")))).mappings()
         report = {row["id"]: dict(row, comparison=None) for row in rows}
         await _compare_standalone(db, tenant_id, report)
@@ -558,7 +563,10 @@ def main():
         with tenant_scope(tenant):
             print(json.dumps(asyncio.run(schedule_review(tenant)), sort_keys=True))
         return
-    rows = asyncio.run(inventory(tenant))
+    try:
+        rows = asyncio.run(inventory(tenant))
+    except ScheduleRetired:
+        raise SystemExit("Legacy inventory retired. Use --schedule-review or --admission-audit.") from None
     print(json.dumps({"tenant_id": tenant, "schedules": rows}, sort_keys=True))
 
 

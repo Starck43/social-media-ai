@@ -195,3 +195,53 @@ async def test_historical_edits_preserve_update_grants_and_transaction(workspace
         stored = await AgentTask.objects.get(id=task.id)
         assert (stored.name, stored.cron_expr) == (task.name, task.cron_expr)
         assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
+
+
+@pytest.mark.parametrize("route", ["id", "name", "all", "operator"])
+async def test_retired_delete_preserves_schedule_alias_lane_and_queue(workspace, vk_sources, route):
+    from app.models import Source
+    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.models.planner import Task
+    from app.services.planner.legacy_migration import compatibility_writer
+    from app.tasks.schedule_storage import ScheduleRetired
+    from app.types import SourceType
+
+    task, job = await _schedule(workspace)
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            mirror = await compatibility_writer.agent(db, task, owner_user_id=workspace.user.id)
+            shared = await db.get(Source, vk_sources[0])
+            lane = Source(
+                tenant_id=task.tenant_id,
+                platform_id=shared.platform_id,
+                name="Owned lane",
+                external_id="dc-owned",
+                source_type=SourceType.SEARCH,
+                owner_task_id=task.id,
+                owner_user_id=workspace.user.id,
+                is_active=True,
+            )
+            db.add(lane)
+            await db.flush()
+            mirror_id, lane_id = mirror.id, lane.id
+
+    scope = tenant_scope(bypass=True) if route == "operator" else workspace.scope()
+    with scope:
+        async with async_session_maker() as db, db.begin():
+            with pytest.raises(ScheduleRetired, match="retired_schedule_delete"):
+                if route == "id":
+                    await AgentTask.objects.delete_by_id(task.id, session=db)
+                elif route == "operator":
+                    await AgentTaskManager().delete(tenant_id=task.tenant_id, session=db)
+                else:
+                    filters = {"name": task.name} if route == "name" else {}
+                    await AgentTask.objects.delete(session=db, **filters)
+            assert not db.deleted and not db.dirty
+            assert (await db.get(Job, job.id)).agent_task_id == task.id
+    with workspace.scope():
+        async with async_session_maker() as db:
+            assert (await db.get(Task, mirror_id)).deleted_at is None
+            kept = await db.get(Source, lane_id)
+            assert kept.is_active and kept.owner_task_id == task.id
+            assert kept.owner_user_id == workspace.user.id
+        await _check_pair(workspace, (task, job), present=True)

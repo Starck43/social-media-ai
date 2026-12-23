@@ -17,6 +17,8 @@ from app.main import create_application
 from app.models import User
 from app.models.planner import Task, TaskTrigger
 from app.services.workspace.task_queries import scheduled_in_range
+from app.services.workspace.task_surface import calendar_view
+from app.types import ActionType
 from app.web.dashboard import _offers, _recent_tasks
 from tests.shared.maintenance_storage import without_schedules
 from tests.web.test_p22_t132_feed_db import _record, _task
@@ -149,3 +151,52 @@ async def test_dashboard_schedule_gate_uses_canonical_permission():
     for resource, expected in (("agenttask", False), ("plannertask", True)):
         perms = SimpleNamespace(can=lambda model, action: model == resource and action == "view")
         assert _offers(perms)["tasks"] is expected
+
+
+async def test_calendar_month_and_home_read_only_visible_schedule_metadata(workspace):
+    tenant = workspace.tenants[0]
+    # The local November boundaries in Europe/Moscow are on different UTC dates.
+    start = datetime(2026, 10, 31, 21, tzinfo=timezone.utc)
+    end = datetime(2026, 11, 30, 21, tzinfo=timezone.utc)
+    tick = timedelta(microseconds=1)
+    moments = (end, start, start - tick, end - tick, start)
+    tasks = [await _task(workspace, 0, f"Month boundary {i}") for i in range(len(moments))]
+    for task, due in zip(tasks, moments):
+        await _record(task, workspace.user, completions=[], scheduled=True)
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(TaskTrigger)
+                .where(TaskTrigger.tenant_id == tenant.id, TaskTrigger.task_id == task.id)
+                .values(enabled=True, next_due_at=due)
+            )
+
+    # Observe the real queries without recording SQL text, values or task titles.
+    tables = set()
+
+    def trace(conn, cursor, statement, parameters, context, many):
+        tables.update(re.findall(r"\b(?:agent_tasks|agent_task_sources|sources|task_triggers)\b", statement.lower()))
+
+    event.listen(async_engine.sync_engine, "before_cursor_execute", trace)
+    try:
+        with workspace.scope(grants={("agenttask", ActionType.VIEW)}):
+            denied = await calendar_view(year=2026, month=11)
+            assert {p["kind"]: p["status"] for p in denied["providers"]} == {"planner": "denied", "event": "denied"}
+            assert not tables
+        with workspace.scope(grants={("plannertask", ActionType.VIEW)}):
+            home = await _recent_tasks(tenant.id)
+            assert [item["id"] for item in home] == [tasks[i].id for i in (2, 1, 4)]
+            assert tables == {"task_triggers"}
+            tables.clear()
+            month = await calendar_view(year=2026, month=11, timezone_name="Europe/Moscow")
+            planner = next(p for p in month["providers"] if p["kind"] == "planner")
+            assert planner["pending_status"] == "available"
+            runs = [row["canonical_task_id"] for row in planner["items"] if row["kind"] == "run"]
+            assert runs == [tasks[i].id for i in (1, 4, 3)]
+            assert tables == {"task_triggers"}
+            async with async_session_maker() as db:
+                page = await scheduled_in_range(
+                    db, (tenant.id, workspace.user.id, "owner"), start_utc=start, end_utc=end, limit=2
+                )
+                assert [row["task_id"] for row in page] == runs[:2]
+    finally:
+        event.remove(async_engine.sync_engine, "before_cursor_execute", trace)

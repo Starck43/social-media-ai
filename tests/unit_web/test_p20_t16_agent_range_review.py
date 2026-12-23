@@ -1,123 +1,23 @@
-"""Autonomous contract tests for bounded effective agent-task ranges.
-
-These tests stay at the manager/query boundary. They do not require a database,
-provider, scheduler, or external service and intentionally exercise the same
-security predicates used by ``upcoming_effective``.
-"""
+"""Current calendar input boundaries and the remaining schedule manager's isolation."""
 
 from __future__ import annotations
-
-from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.dialects import sqlite
 
 from app.core import tenant_context
 from app.models.managers.agent_task_manager import AgentTaskManager
-from tests.shared.legacy_upcoming import HistoricalScheduleQueries
+from app.services.workspace.task_surface import calendar_view
 
 __source_only__ = True
 
 
-class _Query:
-    def __init__(self, rows):
-        self.rows = list(rows)
-        self.orderings = ()
-        self.limit_value = None
-
-    def order_by(self, *clauses):
-        self.orderings = clauses
-        return self
-
-    def limit(self, value):
-        self.limit_value = value
-        return self
-
-    def __await__(self):
-        async def resolve():
-            return list(self.rows)
-
-        return resolve().__await__()
+def test_retired_schedule_queries_are_absent_from_the_runtime_manager():
+    assert not hasattr(AgentTaskManager, "upcoming_effective")
+    assert not hasattr(AgentTaskManager, "upcoming_effective_range")
 
 
-def _compiled(criteria):
-    compiled = [criterion.compile(dialect=sqlite.dialect()) for criterion in criteria]
-    return "\n".join(str(item) for item in compiled), [value for item in compiled for value in item.params.values()]
-
-
-@pytest.mark.asyncio
-async def test_range_uses_half_open_utc_bounds_and_marks_truncation(monkeypatch):
-    manager = HistoricalScheduleQueries()
-    query = _Query([NS(id=1), NS(id=2), NS(id=3)])
-    captured = {}
-
-    def fake_filter(*criteria, **_kwargs):
-        captured["criteria"] = criteria
-        captured["query"] = query
-        return query
-
-    monkeypatch.setattr(manager, "filter", fake_filter)
-
-    result = await manager.upcoming_effective_range(
-        start=datetime(2026, 11, 1, 0, 0, tzinfo=timezone(timedelta(hours=3))),
-        end=datetime(2026, 12, 1, 0, 0, tzinfo=timezone(timedelta(hours=3))),
-        include_source_based=False,
-        limit=2,
-    )
-
-    sql, params = _compiled(captured["criteria"])
-    expected_start = datetime(2026, 10, 31, 21, 0, tzinfo=timezone.utc)
-    expected_end = datetime(2026, 11, 30, 21, 0, tzinfo=timezone.utc)
-
-    assert result == {"items": [query.rows[0], query.rows[1]], "complete": False}
-    assert query.limit_value == 3
-    assert any(value == expected_start for value in params)
-    assert any(value == expected_end for value in params)
-    assert "next_run_at >=" in sql
-    assert "next_run_at <" in sql
-    assert str(query.orderings[0]).endswith("next_run_at ASC")
-    assert str(query.orderings[1]).endswith("id ASC")
-
-
-@pytest.mark.asyncio
-async def test_range_reuses_source_eligibility_switch_without_source_subqueries(monkeypatch):
-    manager = HistoricalScheduleQueries()
-    captured = {}
-
-    def fake_filter(*criteria, **_kwargs):
-        captured["criteria"] = criteria
-        return _Query([])
-
-    monkeypatch.setattr(manager, "filter", fake_filter)
-    start = datetime(2026, 11, 1, tzinfo=timezone.utc)
-    end = datetime(2026, 12, 1, tzinfo=timezone.utc)
-
-    await manager.upcoming_effective_range(
-        start=start,
-        end=end,
-        include_source_based=False,
-        limit=10,
-    )
-    denied_sql, _ = _compiled(captured["criteria"])
-
-    await manager.upcoming_effective_range(
-        start=start,
-        end=end,
-        include_source_based=True,
-        limit=10,
-    )
-    allowed_sql, _ = _compiled(captured["criteria"])
-
-    assert "NOT IN" in denied_sql.upper()
-    assert "agent_task_sources" not in denied_sql
-    assert "agent_task_sources" in allowed_sql
-    assert "is_active" in allowed_sql
-    assert "agent_scenarios" in allowed_sql
-
-
-def test_manager_query_retains_context_tenant_guard(monkeypatch):
+def test_manager_query_retains_context_tenant_guard():
     manager = AgentTaskManager()
     with tenant_context.tenant_scope(42):
         query = manager.get_queryset()
@@ -132,74 +32,17 @@ def test_manager_query_retains_context_tenant_guard(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "start,end",
-    [
-        (datetime(2026, 11, 1), datetime(2026, 12, 1, tzinfo=timezone.utc)),
-        (datetime(2026, 11, 1, tzinfo=timezone.utc), datetime(2026, 12, 1)),
-        (datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 11, 1, tzinfo=timezone.utc)),
-    ],
+    "values",
+    [{"month": 0}, {"month": 13}, {"month": True}, {"year": 1899}, {"year": 2100}, {"year": "2026"}],
 )
-async def test_range_rejects_naive_or_empty_intervals(start, end):
-    with pytest.raises(ValueError):
-        await HistoricalScheduleQueries().upcoming_effective_range(
-            start=start,
-            end=end,
-            include_source_based=False,
-        )
+async def test_calendar_rejects_invalid_month_before_reading(values):
+    with pytest.raises(ValueError, match="invalid_month"):
+        await calendar_view(**values)
 
 
 @pytest.mark.asyncio
-async def test_calendar_without_planner_access_never_reads_agent_range(monkeypatch):
-    from app.services.workspace import task_surface
-
-    monkeypatch.setattr(task_surface, "has_permission", lambda user, resource, action: resource == "agenttask")
-    mock = AsyncMock()
-    monkeypatch.setattr(AgentTaskManager, "upcoming_effective_range", mock, raising=False)
-    data = await task_surface.calendar_view()
-    assert all(provider["status"] == "denied" for provider in data["providers"])
-    mock.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_agent_range_cursor_orders_equal_timestamps_and_filters_prune_before_limit(monkeypatch):
-    manager = HistoricalScheduleQueries()
-    captured = {}
-
-    def fake_filter(*criteria, **kwargs):
-        captured["criteria"] = criteria
-        captured["query"] = _Query([])
-        return captured["query"]
-
-    monkeypatch.setattr(manager, "filter", fake_filter)
-    at = datetime(2026, 11, 12, 10, tzinfo=timezone.utc)
-    await manager.upcoming_effective_range(
-        start=datetime(2026, 11, 1, tzinfo=timezone.utc),
-        end=datetime(2026, 12, 1, tzinfo=timezone.utc),
-        include_source_based=False,
-        limit=50,
-        after=(at, 77),
-        include_prune=False,
-    )
-    sql, params = _compiled(captured["criteria"])
-    assert "next_run_at >" in sql and "next_run_at =" in sql and "id >" in sql
-    assert at in params and 77 in params and "prune" in params
-    assert captured["query"].limit_value == 51
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "cursor",
-    [
-        (datetime(2026, 11, 1), 1),
-        (datetime(2026, 12, 1, tzinfo=timezone.utc), 1),
-        (datetime(2026, 11, 1, tzinfo=timezone.utc), 0),
-    ],
-)
-async def test_agent_range_rejects_invalid_composite_cursor(cursor):
-    with pytest.raises(ValueError):
-        await HistoricalScheduleQueries().upcoming_effective_range(
-            start=datetime(2026, 11, 1, tzinfo=timezone.utc),
-            end=datetime(2026, 12, 1, tzinfo=timezone.utc),
-            include_source_based=False,
-            after=cursor,
-        )
+@pytest.mark.parametrize("cursor", ["before_planner", "before_event"])
+@pytest.mark.parametrize("value", [0, True, "7", -1])
+async def test_calendar_rejects_invalid_provider_cursor(cursor, value):
+    with pytest.raises(ValueError, match="invalid_cursor"):
+        await calendar_view(**{cursor: value})

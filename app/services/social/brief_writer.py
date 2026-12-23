@@ -205,47 +205,6 @@ async def _require_alias_writer(db, task):
         raise PermissionError("brief_writer_alias_unproven") from None
 
 
-async def legacy_admission(db, task, *, scheduled_for, next_due, scheduled):
-    from app.services.social import protected_brief_handoff as protected
-
-    schedule = _signed(task)
-    selected = await get_writer(db, task.tenant_id, schedule.user_id, alias_id=task.id)
-    if selected is None:
-        return None
-    if protected.bound(selected.definition_hash):
-        try:
-            # A busy row must unwind the failed statement before the scheduler
-            # can leave this task held and proceed to other due tasks.
-            async with db.begin_nested():
-                _, row, _ = await _pair(db, selected, writer="legacy")
-                protected.require(scheduled and scheduled_for == selected.next_due_at)
-                protected.require(_next(schedule, scheduled_for) == next_due)
-                if selected.claim_job_id is None:
-                    # First legacy job after reversal: keep the exact scope of
-                    # the proven two native windows until this job is claimed.
-                    await _restored_boundary(db, task, row, schedule, selected)
-                else:
-                    previous = await _job(db, selected.tenant_id, selected.claim_job_id, nowait=True)
-                    event_id = await _old_receipt(db, task, schedule, previous, scheduled_for, nowait=True)
-                    await _no_external(db, selected.tenant_id, selected.user_id, [event_id], protected=True)
-        except PermissionError:
-            raise protected.ProtectedBriefHeld(protected.HOLD) from None
-        except DBAPIError as error:
-            if not protected.busy(error):
-                raise
-            raise protected.ProtectedBriefHeld(protected.HOLD) from None
-    else:
-        await _pair(db, selected, writer="legacy")
-        _require(
-            scheduled
-            and scheduled_for == selected.next_due_at
-            and selected.claim_job_id is None
-            and _next(schedule, scheduled_for) == next_due,
-            "brief_writer_legacy_claim_held",
-        )
-    return selected
-
-
 async def native_admission(db, row, *, now, protected_tick=False):
     from app.services.social import protected_brief_handoff as protected
 
@@ -426,30 +385,25 @@ async def _slots(db, tenant_id, user_id):
     )
 
 
-async def _native_history(db, selected, row, schedule, slots, *, publishing=None, restored=False):
+async def _native_history(db, selected, row, schedule, slots, *, publishing=None):
+    """Prove a contiguous prefix with every earlier receipt before replacing the latest claim."""
     from app.services.social import protected_brief_handoff as protected
 
-    is_protected = protected.bound(selected.definition_hash)
-    """Prove a contiguous prefix, including every earlier receipt, before replacing the latest claim."""
     _require(
-        (
-            (
-                restored
-                and is_protected
-                and not publishing
-                and selected.generation == 2
-                and len(slots) == _NATIVE_WINDOWS
-            )
-            or (
-                not restored
-                and selected.generation == 1
-                and len(slots) <= _NATIVE_WINDOWS
-                and selected.claim_job_id == (slots[-1].job_id if slots else None)
-                and selected.claim_generation == (selected.generation if slots else None)
-            )
-        ),
+        selected.generation == 1
+        and len(slots) <= _NATIVE_WINDOWS
+        and selected.claim_job_id == (slots[-1].job_id if slots else None)
+        and selected.claim_generation == (selected.generation if slots else None),
         "brief_writer_native_history_unproven",
     )
+    is_protected = protected.bound(selected.definition_hash)
+    due, events = await _window_receipts(db, selected, row, schedule, slots, publishing=publishing, nowait=is_protected)
+    _require(due == selected.next_due_at, "brief_writer_native_history_unproven")
+    await _no_external(db, row.tenant_id, row.user_id, events, protected=is_protected)
+    return events
+
+
+async def _window_receipts(db, selected, row, schedule, slots, *, publishing, nowait):
     due = selected.original_due_at
     events = []
     for slot in slots:
@@ -459,12 +413,9 @@ async def _native_history(db, selected, row, schedule, slots, *, publishing=None
             # The handler has already locked and verified this signed slot and its running Job.
             _require(slot.due_at <= publishing.run_at < due, "brief_writer_native_history_unproven")
             continue
-        job = await _job(db, row.tenant_id, slot.job_id, nowait=is_protected)
-        events.append(await _new_receipt(db, row, schedule, slot, job, due, nowait=is_protected))
-    if not restored:
-        _require(due == selected.next_due_at, "brief_writer_native_history_unproven")
-    await _no_external(db, row.tenant_id, row.user_id, events, protected=is_protected)
-    return events
+        job = await _job(db, row.tenant_id, slot.job_id, nowait=nowait)
+        events.append(await _new_receipt(db, row, schedule, slot, job, due, nowait=nowait))
+    return due, events
 
 
 async def _verify_native_history(db, task, selected, row, schedule, slots, *, publishing=None):
@@ -679,25 +630,6 @@ async def _switch_history(
         await _protected_history(db, task, schedule, legacy_jobs, events)
     else:
         await _drained(db, task.tenant_id, schedule.user_id, [*legacy_jobs, *native_jobs], events)
-
-
-async def _restored_boundary(db, task, row, schedule, selected, *, publishing=None):
-    due = _next(schedule, _next(schedule, selected.original_due_at))
-    if publishing is None:
-        _require(due == selected.next_due_at, "brief_writer_native_cursor_changed")
-    else:
-        _require(
-            due <= publishing.run_at < _next(schedule, due) == selected.next_due_at,
-            "brief_writer_native_cursor_changed",
-        )
-    slots = await _slots(db, selected.tenant_id, selected.user_id)
-    events = await _native_history(db, selected, row, schedule, slots, restored=True)
-    jobs = [publishing.id] if publishing is not None else []
-    if selected.legacy_predecessor_job_id is not None:
-        previous = await _job(db, selected.tenant_id, selected.legacy_predecessor_job_id, nowait=True)
-        jobs.append(previous.id)
-        events.append(await _old_receipt(db, task, schedule, previous, selected.original_due_at, nowait=True))
-    await _protected_history(db, task, schedule, jobs, events)
 
 
 async def _reverse(db, selected, slots, expected_due, now, *, protected=False):

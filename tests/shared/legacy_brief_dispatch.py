@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
@@ -117,6 +118,79 @@ async def execute_comparison_job(job):
     return _claimed_outcome(await execute_job(job, historical_handler))
 
 
+async def legacy_admission(db, task, *, scheduled_for, next_due, scheduled):
+    from app.services.social import protected_brief_handoff as protected
+
+    schedule = brief_writer._signed(task)
+    selected = await brief_writer.get_writer(db, task.tenant_id, schedule.user_id, alias_id=task.id)
+    if selected is None:
+        return None
+    if protected.bound(selected.definition_hash):
+        try:
+            # A busy row must unwind the failed statement before the scheduler
+            # can leave this task held and proceed to other due tasks.
+            async with db.begin_nested():
+                _, row, _ = await brief_writer._pair(db, selected, writer="legacy")
+                protected.require(scheduled and scheduled_for == selected.next_due_at)
+                protected.require(brief_writer._next(schedule, scheduled_for) == next_due)
+                if selected.claim_job_id is None:
+                    # First legacy job after reversal: keep the exact scope of
+                    # the proven two native windows until this job is claimed.
+                    await _restored_boundary(db, task, row, schedule, selected)
+                else:
+                    previous = await brief_writer._job(db, selected.tenant_id, selected.claim_job_id, nowait=True)
+                    event_id = await brief_writer._old_receipt(db, task, schedule, previous, scheduled_for, nowait=True)
+                    await brief_writer._no_external(
+                        db, selected.tenant_id, selected.user_id, [event_id], protected=True
+                    )
+        except PermissionError:
+            raise protected.ProtectedBriefHeld(protected.HOLD) from None
+        except DBAPIError as error:
+            if not protected.busy(error):
+                raise
+            raise protected.ProtectedBriefHeld(protected.HOLD) from None
+    else:
+        await brief_writer._pair(db, selected, writer="legacy")
+        brief_writer._require(
+            scheduled
+            and scheduled_for == selected.next_due_at
+            and selected.claim_job_id is None
+            and brief_writer._next(schedule, scheduled_for) == next_due,
+            "brief_writer_legacy_claim_held",
+        )
+    return selected
+
+
+async def _restored_boundary(db, task, row, schedule, selected, *, publishing=None):
+    from app.services.social import protected_brief_handoff as protected
+
+    due = brief_writer._next(schedule, brief_writer._next(schedule, selected.original_due_at))
+    if publishing is None:
+        brief_writer._require(due == selected.next_due_at, "brief_writer_native_cursor_changed")
+    else:
+        brief_writer._require(
+            due <= publishing.run_at < brief_writer._next(schedule, due) == selected.next_due_at,
+            "brief_writer_native_cursor_changed",
+        )
+    slots = await brief_writer._slots(db, selected.tenant_id, selected.user_id)
+    brief_writer._require(
+        protected.bound(selected.definition_hash)
+        and selected.generation == 2
+        and len(slots) == brief_writer._NATIVE_WINDOWS,
+        "brief_writer_native_history_unproven",
+    )
+    _, events = await brief_writer._window_receipts(db, selected, row, schedule, slots, publishing=None, nowait=True)
+    await brief_writer._no_external(db, row.tenant_id, row.user_id, events, protected=True)
+    jobs = [publishing.id] if publishing is not None else []
+    if selected.legacy_predecessor_job_id is not None:
+        previous = await brief_writer._job(db, selected.tenant_id, selected.legacy_predecessor_job_id, nowait=True)
+        jobs.append(previous.id)
+        events.append(
+            await brief_writer._old_receipt(db, task, schedule, previous, selected.original_due_at, nowait=True)
+        )
+    await brief_writer._protected_history(db, task, schedule, jobs, events)
+
+
 async def legacy_publication(db, task, schedule, scheduled_for, selected):
     from app.services.social import protected_brief_handoff as protected
 
@@ -154,7 +228,7 @@ async def legacy_publication(db, task, schedule, scheduled_for, selected):
     if protected.bound(selected.definition_hash):
         next_to_restore = brief_writer._next(schedule, brief_writer._next(schedule, selected.original_due_at))
         if scheduled_for == next_to_restore:
-            await brief_writer._restored_boundary(db, task, row, schedule, selected, publishing=job)
+            await _restored_boundary(db, task, row, schedule, selected, publishing=job)
         else:
             protected.require(scheduled_for > next_to_restore)
         # Preserve the original signed v1 payload; no native ID can publish

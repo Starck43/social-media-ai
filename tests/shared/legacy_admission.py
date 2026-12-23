@@ -282,9 +282,10 @@ class LegacyAdmission(AgentTaskManager):
                     tenant_id, row.id, row.payload["signed_config"], occurrence
                 )
                 from app.services.social.protected_brief_handoff import ProtectedBriefHeld
+                from tests.shared.legacy_brief_dispatch import legacy_admission
 
                 try:
-                    brief_writer_lease = await brief_writer.legacy_admission(
+                    brief_writer_lease = await legacy_admission(
                         session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
                     )
                 except ProtectedBriefHeld:

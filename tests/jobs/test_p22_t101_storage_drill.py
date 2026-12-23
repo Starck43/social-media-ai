@@ -1,6 +1,7 @@
 """Prove one canonical path with legacy relations out of reach, then reverse."""
 
 import asyncio
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,20 +17,27 @@ from app.services import task_run_operations
 from app.services.task_launch import launch_published_task
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from tests.jobs.test_p22_t04_run_admission_db import _publish
-from tests.shared.maintenance_storage import contract_schedules, without_schedules
+from tests.shared.maintenance_storage import committed_contraction, contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-@pytest.mark.parametrize("sealed", [False, True], ids=["parked", "sealed"])
-async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypatch, sealed):
+@pytest.mark.parametrize("storage", ["parked", "sealed", "committed"])
+async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypatch, storage):
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("requires the disposable socket-only T85 cluster")
     provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "", "S", None, None, None)])
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
-    async with without_schedules(seal=sealed, sources=sealed, scenarios=sealed, launches=sealed):
+    sealed = storage == "sealed"
+    if storage == "committed":
+        if not os.environ.get("T101_COMMIT_REHEARSAL"):
+            pytest.skip("requires a named disposable clone for committed removal")
+        cutover = committed_contraction()
+    else:
+        cutover = without_schedules(seal=sealed, sources=sealed, scenarios=sealed, launches=sealed)
+    async with cutover:
         task, reference, _ = await _publish(workspace)
 
         async def admit():
@@ -46,6 +54,21 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
             before = await task_run_service.get_receipt(first.run_id)
         assert before.status == "done" and before.result["coverage"] == "complete"
 
+        async def attribution():
+            async with async_session_maker() as db:
+                return (
+                    await db.execute(
+                        select(TaskRun.principal_id, TaskRun.payer_user_id, Job.initiated_by_user_id, Job.agent_task_id)
+                        .join(Job, Job.task_run_id == TaskRun.id)
+                        .where(TaskRun.id == first.run_id)
+                    )
+                ).one()
+
+        with workspace.scope():
+            original = await attribution()
+            assert original.principal_id == original.initiated_by_user_id == workspace.user.id
+            assert original.agent_task_id is None
+
         async def verify_replay():
             # A fresh worker cannot rely on the original connection or claim.
             await async_engine.dispose()
@@ -53,6 +76,7 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
                 replay = await admit()
                 assert replay.replayed and (replay.run_id, replay.job_id) == (first.run_id, first.job_id)
                 assert await task_run_service.get_receipt(first.run_id) == before
+                assert await attribution() == original
             assert await JobManager.claim_job(first.job_id) is None
 
         await verify_replay()
@@ -61,6 +85,36 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
         await _probe_physical_reversal(workspace, before)
         await verify_replay()
     provider.assert_called_once()
+
+
+async def test_committed_contraction_requires_named_clone_and_empty_store(workspace, monkeypatch):
+    if settings.DB_SCHEMA != "t12_drill" or not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone for committed removal")
+    from app.models import AgentTask
+    from app.tasks.maintenance import check_guards
+
+    with monkeypatch.context() as patch:
+        patch.setenv("T101_COMMIT_REHEARSAL", "wrong-name")
+        with pytest.raises(RuntimeError, match="named disposable clone"):
+            async with committed_contraction():
+                pytest.fail("wrong clone")
+    async with async_session_maker() as db, db.begin():
+        row = AgentTask(
+            tenant_id=workspace.tenants[0].id, name="Retained", job_type="learn", cron_expr="@once", is_active=False
+        )
+        db.add(row)
+        await db.flush()
+        retained_id = row.id
+    try:
+        with pytest.raises(RuntimeError, match="expected empty schedule store"):
+            async with committed_contraction():
+                pytest.fail("nonempty schedule store")
+    finally:
+        async with async_session_maker() as db, db.begin():
+            assert await check_guards(db) is True
+            stored = await db.get(AgentTask, retained_id)
+            assert stored.name == "Retained"
+            await db.delete(stored)
 
 
 async def _probe_physical_reversal(workspace, settled):

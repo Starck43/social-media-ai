@@ -111,6 +111,14 @@ _SEALS = {
 }
 
 
+_RETIRED_TRIGGERS = (
+    ("sources", "INSERT OR UPDATE OF owner_task_id", "WHEN (NEW.owner_task_id IS NOT NULL)"),
+    ("task_billing_payers", "INSERT", ""),
+    ("llm_dispatch_receipts", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
+    ("personal_llm_dispatches", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
+)
+
+
 async def contract_schedules(db):
     """Physical removal inside a rollback-only private savepoint."""
     await _contract(db)
@@ -187,12 +195,7 @@ async def _contract(db, *, reviewed=None):
         BEGIN
             RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';
         END $$"""))
-    for table, events, condition in (
-        ("sources", "INSERT OR UPDATE OF owner_task_id", "WHEN (NEW.owner_task_id IS NOT NULL)"),
-        ("task_billing_payers", "INSERT", ""),
-        ("llm_dispatch_receipts", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
-        ("personal_llm_dispatches", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
-    ):
+    for table, events, condition in _RETIRED_TRIGGERS:
         await db.execute(
             text(
                 f"CREATE TRIGGER a_t101_retired BEFORE {events} ON t12_drill.{table} "
@@ -216,3 +219,93 @@ async def _contract(db, *, reviewed=None):
     await db.execute(text("DROP TABLE t12_drill.agent_tasks RESTRICT"))
     assert await check_guards(db) is False
     return cursor_id
+
+
+@asynccontextmanager
+async def committed_contraction():
+    """Rebuild only the empty legacy tables after native work in a disposable clone."""
+    import os
+    import re
+    import subprocess
+
+    from app.core.database import async_engine
+
+    await async_engine.dispose()
+    async with async_session_maker() as db, db.begin():
+        await _check_target(db)
+        name, host, port, user = (await db.execute(text("""
+            SELECT current_database(), current_setting('unix_socket_directories'),
+                   current_setting('port'), current_user
+        """))).one()
+        if (
+            os.environ.get("T101_COMMIT_REHEARSAL") != name
+            or not re.fullmatch(r"t101ca_ca[0-9]+", name)
+            or not host.startswith("/")
+            or "," in host
+        ):
+            raise RuntimeError("named disposable clone required")
+        # No inherited libpq service, search path, database, or host override.
+        env = dict(PATH=os.environ["PATH"], PGHOST=host, PGPORT=port, PGUSER=user, PGDATABASE=name)
+        await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await db.execute(
+            text(
+                "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
+                "t12_drill.maintenance_schedules IN SHARE MODE"
+            )
+        )
+        if not await check_guards(db) or not (await storage_dependencies(db))["catalog_matches"]:
+            raise RuntimeError("Schedule storage dependencies changed")
+        if await db.scalar(text("""
+            SELECT EXISTS (SELECT FROM t12_drill.agent_tasks)
+                OR EXISTS (SELECT FROM t12_drill.agent_task_sources)
+                OR EXISTS (SELECT FROM t12_drill.maintenance_schedules)
+                OR to_regnamespace('t101_hold') IS NOT NULL
+        """)):
+            raise RuntimeError("expected empty schedule store")
+        # A table-scoped dump includes owned sequences, indexes and triggers.
+        # Never put the previous jobs or any other task data in the inverse.
+        dump = subprocess.run(
+            ["pg_dump", "-w", "-Fc", "-t", "t12_drill.agent_tasks", "-t", "t12_drill.agent_task_sources"],
+            env=env,
+            stdout=subprocess.PIPE,
+            check=True,
+            timeout=30,
+        ).stdout
+        async with db.begin_nested():
+            await _contract(db)
+    try:
+        await async_engine.dispose()
+        async with async_session_maker() as db:
+            assert await check_guards(db) is False
+            assert (await storage_dependencies(db))["stores"] == 0
+        yield
+    finally:
+        await async_engine.dispose()
+        subprocess.run(
+            ["pg_restore", "-w", "-1", "-d", name],
+            input=dump,
+            env=env,
+            check=True,
+            timeout=30,
+        )
+        async with async_session_maker() as db, db.begin():
+            await _check_target(db)
+            await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+            for table, *_ in _RETIRED_TRIGGERS:
+                await db.execute(text(f"DROP TRIGGER a_t101_retired ON t12_drill.{table}"))
+            await db.execute(text("DROP TRIGGER b_t101_receipt ON t12_drill.personal_llm_dispatches"))
+            for function in ("t101_check_receipt", "t101_refuse_legacy"):
+                await db.execute(text(f"DROP FUNCTION t12_drill.{function}() RESTRICT"))
+            for table, seal in _SEALS.items():
+                column, fk, action = SCHEDULE_FOREIGN_KEYS[table]
+                on_delete = {"n": "SET NULL", "a": "NO ACTION"}[action]
+                await db.execute(
+                    text(
+                        f"ALTER TABLE t12_drill.{table} DROP CONSTRAINT {seal}, ADD CONSTRAINT {fk} "
+                        f"FOREIGN KEY ({column}) REFERENCES t12_drill.agent_tasks(id) ON DELETE {on_delete}"
+                    )
+                )
+        await async_engine.dispose()
+        async with async_session_maker() as db:
+            assert await check_guards(db) is True
+            assert (await storage_dependencies(db))["catalog_matches"]

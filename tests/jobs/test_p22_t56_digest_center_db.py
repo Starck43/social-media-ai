@@ -48,11 +48,11 @@ async def expire_audit(workspace):
                 pass
 
 
-async def _existing_subscription(session, workspace, task_id):
+async def _existing_subscription(session, workspace, task_id, *, foreign=False):
     """Seed an existing row directly. No public creation or queue admission."""
     tenant = workspace.tenants[0].id
     alias = AgentTask(
-        tenant_id=tenant,
+        tenant_id=workspace.tenants[1].id if foreign else tenant,
         name=f"task-digest:{task_id}",
         job_type=subscriptions.JOB_TYPE,
         cron_expr=subscriptions.PRESETS["day"],
@@ -476,14 +476,12 @@ async def test_stop_and_delete_only_owned_digest_alias(workspace, vk_sources, ki
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Alias boundary"))
         async with async_session_maker() as db:
-            sub = await _existing_subscription(db, workspace, task.id)
+            sub = await _existing_subscription(db, workspace, task.id, foreign=kind == "foreign")
             alias = await db.get(AgentTask, sub.schedule_id)
             if kind == "wrong_name":
                 alias.name = "unrelated"
             elif kind == "wrong_job":
                 alias.job_type = "social.brief"
-            elif kind == "foreign":
-                alias.tenant_id = workspace.tenants[1].id
             elif kind == "owner":
                 source = await db.get(Source, vk_sources[0])
                 source.lane_private = True

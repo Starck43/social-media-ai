@@ -228,13 +228,26 @@ async def _hard_delete_task_tree(
 
     subscriptions = list(
         await session.scalars(
-            select(DigestSubscription).where(
-                DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(ids)
-            )
+            select(DigestSubscription)
+            .where(DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(ids))
+            .order_by(DigestSubscription.id)
+            .with_for_update(nowait=True)
+            .execution_options(populate_existing=True)
         )
     )
-    schedule_ids = {sub.schedule_id for sub in subscriptions if type(sub.schedule_id) is int}
+    schedule_ids = set()
     if subscriptions:
+        from app.services.digest.subscriptions import stop_digest_alias
+
+        for sub in subscriptions:
+            schedule = await stop_digest_alias(session, sub, nowait=True)
+            if schedule is not None:
+                schedule_ids.add(schedule.id)
+        if schedule_ids:
+            # A private source retains its owner and the owner's job history.
+            schedule_ids.difference_update(
+                await session.scalars(select(Source.owner_task_id).where(Source.owner_task_id.in_(schedule_ids)))
+            )
         await session.execute(
             delete(DigestSubscription).where(
                 DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(ids)
@@ -263,14 +276,7 @@ async def _hard_delete_task_tree(
         await session.execute(delete(Job).where(Job.tenant_id == tenant_id, or_(*job_filters)))
 
     if schedule_ids:
-        owned_sources = set(
-            await session.scalars(select(Source.owner_task_id).where(Source.owner_task_id.in_(schedule_ids)))
-        )
-        deletable_schedules = schedule_ids - owned_sources
-        if deletable_schedules:
-            await session.execute(
-                delete(AgentTask).where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(deletable_schedules))
-            )
+        await session.execute(delete(AgentTask).where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(schedule_ids)))
 
     await session.execute(
         update(Task)

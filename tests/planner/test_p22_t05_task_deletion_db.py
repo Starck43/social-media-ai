@@ -232,7 +232,9 @@ async def test_task_delete_cascades_subscriptions_and_owned_results_preserving_s
         }
         job_row = await session.get(Job, job_id)
         job_row.status = "done"
-        sched = AgentTask(tenant_id=tenant_id, name="Digest schedule", cron_expr="0 9 * * *", job_type="digest")
+        sched = AgentTask(
+            tenant_id=tenant_id, name=f"task-digest:{victim.id}", cron_expr="0 9 * * *", job_type="digest.subscription"
+        )
         session.add(sched)
         await session.flush()
         sub = DigestSubscription(tenant_id=tenant_id, task_id=victim.id, schedule_id=sched.id, period="day")

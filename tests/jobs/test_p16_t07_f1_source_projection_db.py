@@ -23,6 +23,7 @@ from app.models.planner import TaskRun
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.social.vk_client import BaseClient
 from app.services.task_execution_plans import execution_plan_service
+from app.services.task_parameters import parse_collection_parameters
 from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
 from tests.support.schema_guard import require_isolated_schema
 
@@ -45,6 +46,7 @@ async def projection_lane(workspace, vk_sources, monkeypatch):
         await db.execute(update(Tenant).where(Tenant.id == tenant).values(plan="pro"))
         await db.execute(update(Source).where(Source.id == source).values(external_id="-101"))
 
+    collection = parse_collection_parameters({"limit": 10, "queries": ["orchard"]})
     plan = {
         "bindings": [
             {"name": "wall", "resource_id": source, "capability": "vk.posts.read", "vk_access": {"mode": "api"}}
@@ -54,7 +56,7 @@ async def projection_lane(workspace, vk_sources, monkeypatch):
                 "name": "collect",
                 "operation": "social.collect",
                 "bindings": ["wall"],
-                "parameters": {"collection": {"limit": 10, "queries": ["orchard"]}},
+                "parameters": {"collection": collection},
             }
         ],
     }

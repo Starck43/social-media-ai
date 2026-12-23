@@ -43,6 +43,7 @@ from app.models import (
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.base_manager import BaseManager
 from app.models.managers.job_manager import JobManager
+from app.tasks.schedule_storage import ScheduleRetired
 from app.types import AgentActionType, BotTriggerType, SourceType
 
 pytestmark = pytest.mark.tenancy
@@ -502,13 +503,13 @@ async def test_foreign_workspace_source_is_rejected_without_touching_links_or_oc
     assert await task_job_ids(tenant, task) == {pending.id}, "a rejected mutation must not drop the occurrence"
 
 
-async def test_bulk_update_invalidates_pending_occurrences_within_the_tenant_only(workspace):
-    """Bulk edits keep the tenant guard and leave claimed/history/unconfirmed rows."""
+async def test_retired_bulk_update_preserves_both_queues_and_history(workspace):
+    """A stale batch writer cannot discard even a replaceable occurrence."""
     tenant = workspace
     first = await make_task(tenant, next_run_at=utc_now() - timedelta(minutes=1))
     second = await make_task(tenant, next_run_at=utc_now() - timedelta(minutes=1))
-    await make_job(tenant, first)
-    await make_job(tenant, second)
+    pending = await make_job(tenant, first)
+    queued = await make_job(tenant, second)
     retained = await make_job(tenant, first, error=OUTCOME_UNCONFIRMED_PREFIX + "bulk edit needs review")
     running = await make_job(tenant, first, status="running")
     done = await make_job(tenant, second, status="done")
@@ -524,19 +525,47 @@ async def test_bulk_update_invalidates_pending_occurrences_within_the_tenant_onl
         other_pending = await make_job(other, other_task)
 
         with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
-            changed = await AgentTaskManager().update(dry_run=True)
-        assert changed == 2
+            with pytest.raises(ScheduleRetired, match="retired_schedule_bulk_update"):
+                await AgentTaskManager().update(dry_run=True)
 
-        assert await task_job_ids(tenant, first) == {retained.id, running.id}
-        assert await task_job_ids(tenant, second) == {done.id}
+        assert await task_job_ids(tenant, first) == {pending.id, retained.id, running.id}
+        assert await task_job_ids(tenant, second) == {queued.id, done.id}
         assert await task_job_ids(other, other_task) == {other_pending.id}
-        for task in (first, second):
-            stored = await stored_task(tenant, task)
-            assert stored is not None and stored.dry_run is True
+        for owner, task in ((tenant, first), (tenant, second), (other, other_task)):
+            stored = await stored_task(owner, task)
+            assert stored is not None and stored.dry_run is False
     finally:
         with tenant_scope(other.id):
             await Job.objects.delete()
         await Tenant.objects.delete_by_id(other.id)
+
+
+@pytest.mark.parametrize("generic", [False, True])
+@pytest.mark.parametrize("operation", ["insert", "update"])
+async def test_generic_batch_writes_refuse_schedules(workspace, generic, operation):
+    task = await make_task(workspace)
+    queued = await make_job(workspace, task)
+    manager = BaseManager(AgentTask) if generic else AgentTask.objects
+    right = "create" if operation == "insert" else "update"
+    with tenant_scope(workspace.id), service_permission_scope("agenttask", right):
+        with pytest.raises(PermissionError, match="AgentTask"):
+            if operation == "insert":
+                await manager.bulk_create([dict(name="batch", cron_expr="@once", job_type="digest")])
+            else:
+                await manager.filter(id=task.id).exclude(is_active=False).update(dry_run=True)
+        assert await manager.count() == 1
+        assert (await manager.get(id=task.id)).dry_run is False
+    assert await task_job_ids(workspace, task) == {queued.id}
+
+
+async def test_generic_batch_writes_remain_available_on_other_models(workspace):
+    with tenant_scope(workspace.id):
+        rows = await Job.objects.bulk_create(
+            [dict(job_type="digest", payload={}, status="done", run_at=utc_now())], return_instances=True
+        )
+        assert len(rows) == 1 and rows[0].tenant_id == workspace.id
+        assert await Job.objects.filter(id=rows[0].id).update(attempts=2) == 1
+        assert (await Job.objects.get(id=rows[0].id)).attempts == 2
 
 
 async def test_scheduled_admission_of_a_busy_workspace_task_returns_busy_without_duplicating(workspace):

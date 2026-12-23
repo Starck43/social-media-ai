@@ -27,6 +27,7 @@ from app.services.task_run_admission import TaskRunAdmissionError, task_run_serv
 from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import handle_task_run
 from app.tasks.runner import tick_tenant
+from app.tasks.schedule_storage import ScheduleRetired
 from scripts.rehearse_collect_handoff import reverse, switch
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import prepare_collection as _prepare
@@ -117,8 +118,10 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
             await AgentTask.objects.update_by_id(schedule_id, is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.set_sources(schedule_id, [])
-        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+        with pytest.raises(ScheduleRetired, match="retired_schedule_bulk_update"):
             await AgentTask.objects.update(is_active=True)
+        with pytest.raises(PermissionError, match="AgentTask"):
+            await AgentTask.objects.filter(id=schedule_id).update(is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.delete_by_id(schedule_id)
         row = await AgentTask.objects.get(id=schedule_id)

@@ -30,6 +30,7 @@ from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.types import ActionType
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+from tests.shared.legacy_admission import LegacyAdmission
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -183,8 +184,12 @@ async def test_stale_schedule_cannot_rearm_or_advance(workspace, kind):
             await db.flush()
             schedule_id = old.id
         assert not hasattr(manager, "get_due")
-        assert await manager._admit_task_run(schedule_id, now=now, scheduled=True, expected_next_run_at=due) is None
-        assert await manager._admit_task_run(schedule_id, now=now) is None
+        assert not hasattr(manager, "_admit_task_run")
+        assert (
+            await LegacyAdmission()._admit_task_run(schedule_id, now=now, scheduled=True, expected_next_run_at=due)
+            is None
+        )
+        assert await LegacyAdmission()._admit_task_run(schedule_id, now=now) is None
         async with async_session_maker() as db:
             assert (await db.get(AgentTask, schedule_id)).next_run_at == due
             assert await db.scalar(select(Job.id).filter_by(tenant_id=tenant)) is None

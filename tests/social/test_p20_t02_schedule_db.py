@@ -37,6 +37,7 @@ from app.services.social.brief_schedule import (
 from app.services.social.morning_brief import SocialBriefRepository, preview
 from app.types import PeriodType, PlatformType, SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.support.schema_guard import require_isolated_schema
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -253,7 +254,7 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
 
     occurrence = task.next_run_at
     with tenant_scope(tenant_id):
-        admission = await AgentTaskManager()._admit_task_run(
+        admission = await LegacyAdmission()._admit_task_run(
             task.id,
             now=occurrence + timedelta(seconds=1),
             expected_next_run_at=occurrence,
@@ -547,7 +548,7 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
         assert old["enqueued"] == 0
         (job_id,) = [value for value in (first, second) if value is not None]
         assert (
-            await AgentTaskManager()._admit_task_run(
+            await LegacyAdmission()._admit_task_run(
                 task.id, scheduled=True, now=datetime.now(UTC), expected_next_run_at=due, timezone_name="UTC"
             )
             is None

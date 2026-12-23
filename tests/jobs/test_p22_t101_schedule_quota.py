@@ -188,13 +188,15 @@ async def test_both_morning_brief_writers_refuse_new_slot_at_capacity(drill, wor
 async def test_schedule_manager_cannot_issue_an_old_keyed_receipt(drill, workspace):
     from app.models import Job
     from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_admission import LegacyAdmission
 
     tenant = workspace.tenants[0].id
     with workspace.scope():
+        assert not hasattr(AgentTaskManager, "_admit_task_run")
         key = "synthetic-receipt-101"
         task = await _seed(tenant, cron_expr="@once", is_active=False, launch_key=key)
         with pytest.raises(TypeError, match="launch_request_key"):
-            await AgentTaskManager()._admit_task_run(task, now=NOW, launch_request_key=key)
+            await LegacyAdmission()._admit_task_run(task, now=NOW, launch_request_key=key)
         async with async_session_maker() as db:
             assert (await db.get(AgentTask, task)).launch_job_id is None
             assert await db.scalar(select(Job.id).where(Job.agent_task_id == task)) is None

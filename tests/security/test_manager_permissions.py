@@ -133,6 +133,14 @@ def test_legacy_manager_has_no_polling_operations():
         assert not hasattr(AgentTaskManager, name)
 
 
+def test_legacy_manager_has_no_admission_operations():
+    from app.models import AgentTask
+
+    for name in ("_admit_task_run", "_admit_locked_task", "_occurrence_payload"):
+        assert not hasattr(AgentTaskManager, name)
+        assert not hasattr(AgentTask.objects, name)
+
+
 # --- AgentScenarioManager ----------------------------------------------
 
 

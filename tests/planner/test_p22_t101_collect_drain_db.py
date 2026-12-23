@@ -27,6 +27,7 @@ from scripts.rehearse_collect_handoff import reverse
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -50,7 +51,7 @@ async def _admit(workspace, source):
             task_trigger_service.tick(tenant, due),
             task_trigger_service.tick(tenant, due),
             # The old poller already observed this instant before the switch.
-            AgentTask.objects._admit_task_run(
+            LegacyAdmission()._admit_task_run(
                 schedule, now=due, scheduled=True, expected_next_run_at=due, timezone_name="Europe/Kirov"
             ),
         )

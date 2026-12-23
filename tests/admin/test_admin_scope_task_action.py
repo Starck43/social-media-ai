@@ -76,7 +76,7 @@ async def test_staff_run_now_reads_only_active_workspace_task(workspace, monkeyp
     actor = _Actor()
     member_grants = frozenset({("agenttask", ActionType.UPDATE)})
     admission = AsyncMock()
-    monkeypatch.setattr("app.models.managers.agent_task_manager.AgentTaskManager._admit_task_run", admission)
+    monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
     action = _unwrapped_action()
 
     with tenant_scope(workspace_a.id), permission_scope(actor, member_grants=member_grants):

@@ -37,10 +37,10 @@ async def execute():
     from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
     from app.models import AgentTask, Job, Tenant
     from app.models.managers import base_manager
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.job_manager import JobManager
     from app.services.digest.delivery_outcomes import DeliveryFailure
     from source_import_isolation import load_isolated_source
+    from tests.shared.legacy_admission import LegacyAdmission
 
     for model in (Tenant, AgentTask, Job):
         if model.__table__.schema != 'test_schema' or settings.DB_SCHEMA != 'test_schema':
@@ -277,7 +277,7 @@ async def execute():
                         owned['tenants'].update(row.id for row in tenants)
                 current.commit = True
             own, foreign = [row.id for row in tenants]
-            manager, tasks = JobManager(), AgentTaskManager()
+            manager, tasks = JobManager(), LegacyAdmission()
 
             # A and B have distinct backend PIDs; B runs while A still owns the
             # task lock. Only A commits the newly created fixture Job + schedule.

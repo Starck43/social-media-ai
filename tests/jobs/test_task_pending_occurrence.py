@@ -45,6 +45,7 @@ from app.models.managers.base_manager import BaseManager
 from app.models.managers.job_manager import JobManager
 from app.tasks.schedule_storage import ScheduleRetired
 from app.types import AgentActionType, BotTriggerType, SourceType
+from tests.shared.legacy_admission import LegacyAdmission
 
 pytestmark = pytest.mark.tenancy
 
@@ -179,7 +180,7 @@ async def make_source_occurrence(tenant: Tenant, task: AgentTask, source_ids: li
 
 async def admit_manual(tenant: Tenant, task: AgentTask) -> dict | None:
     with tenant_scope(tenant.id):
-        return await AgentTaskManager()._admit_task_run(task.id, now=utc_now())
+        return await LegacyAdmission()._admit_task_run(task.id, now=utc_now())
 
 
 async def delete_task(tenant: Tenant, task: AgentTask) -> bool:
@@ -575,7 +576,7 @@ async def test_scheduled_admission_of_a_busy_workspace_task_returns_busy_without
     queued = await make_job(tenant, task)
 
     with tenant_scope(tenant.id):
-        receipt = await AgentTaskManager()._admit_task_run(
+        receipt = await LegacyAdmission()._admit_task_run(
             task.id,
             now=due + timedelta(minutes=1),
             scheduled=True,
@@ -600,7 +601,7 @@ async def test_retired_manual_replacement_cannot_delete_a_live_occurrence(worksp
 
     tenant = workspace
     task = await make_task(tenant, cron_expr="@once")
-    manager = AgentTaskManager()
+    manager = LegacyAdmission()
     with tenant_scope(tenant.id):
         first = await manager._admit_task_run(task.id, now=utc_now())
         assert first["status"] == "enqueued"
@@ -641,7 +642,7 @@ async def test_task_admission_and_audit_event_commit_or_rollback_together(worksp
 
     monkeypatch.setattr(ActionAuditEvent.objects, "record_success", fail_audit_write)
     with tenant_scope(tenant.id), pytest.raises(RuntimeError, match="synthetic audit insert failure"):
-        await AgentTaskManager()._admit_task_run(uncommitted_task.id, now=utc_now())
+        await LegacyAdmission()._admit_task_run(uncommitted_task.id, now=utc_now())
 
     assert await task_jobs(tenant, uncommitted_task) == []
     with tenant_scope(tenant.id):

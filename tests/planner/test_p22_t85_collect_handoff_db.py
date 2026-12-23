@@ -31,6 +31,7 @@ from scripts.rehearse_collect_handoff import reverse, switch
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import prepare_collection as _prepare
 from tests.shared.collect_handoff import switch_collection as _switch
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -111,7 +112,7 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
     with workspace.scope():
         schedule_id, armed = await _switch(workspace, vk_sources[0])
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
-            await AgentTask.objects._admit_task_run(
+            await LegacyAdmission()._admit_task_run(
                 schedule_id, now=armed.next_due_at, initiated_by_user_id=workspace.user.id, timezone_name="UTC"
             )
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):

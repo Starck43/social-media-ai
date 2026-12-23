@@ -14,16 +14,16 @@ async def enqueue_task_run(
 ) -> Any:
     """Compare historical manual launches using only their fixture flags."""
     from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_admission import LegacyAdmission
 
     flags = extra_payload or {}
     if flags.keys() - {"_one_off", "force_refresh", "force_reanalyze", "synthetic", "manual"}:
         raise ValueError("Unknown manual fixture flag")
 
-    class ManualAdmission(AgentTaskManager):
+    class ManualAdmission(LegacyAdmission):
         @staticmethod
         async def _occurrence_payload(session, row, now, timezone_name):
-            payload = await AgentTaskManager._occurrence_payload(session, row, now, timezone_name)
+            payload = await LegacyAdmission._occurrence_payload(session, row, now, timezone_name)
             payload.update({key: value for key, value in flags.items() if value is not None})
             return payload
 
@@ -70,7 +70,7 @@ async def tick_tenant(
     """Compare the old poll with explicit synthetic handoff targets."""
     from app.core.config import settings
     from app.core.tenant_context import current_tenant_id, is_bypass
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_admission import LegacyAdmission
 
     if is_bypass() or tenant_id != current_tenant_id():
         raise ValueError("The rehearsal requires the owning workspace")
@@ -78,7 +78,7 @@ async def tick_tenant(
     due = await get_due(now)
     stats = {"due": len(due), "enqueued": 0, "failed": 0}
     for task in due:
-        receipt = await AgentTaskManager()._admit_task_run(
+        receipt = await LegacyAdmission()._admit_task_run(
             task.id,
             now=now,
             scheduled=True,

@@ -15,6 +15,7 @@ from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_plans import apply_task_plan
 from tests.jobs.test_p22_t12_system_schedules import NOW
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import get_due
 from tests.shared.maintenance_storage import without_schedules
 
@@ -112,8 +113,8 @@ async def test_unlinked_snapshot_matches_worker_and_never_resets_attempts(drill,
         assert [r.id for r in await _resolve_sources(await _loaded(other))] == [shared]
         if kind == "analyze":
             with pytest.raises(TypeError, match="retry_exhausted"):
-                await manager._admit_task_run(other, now=NOW, retry_exhausted=True)
-        receipt = await manager._admit_task_run(other, now=NOW)
+                await LegacyAdmission()._admit_task_run(other, now=NOW, retry_exhausted=True)
+        receipt = await LegacyAdmission()._admit_task_run(other, now=NOW)
         assert receipt["status"] == "enqueued"
         async with async_session_maker() as db:
             job = await db.get(Job, receipt["job"].id)
@@ -190,7 +191,7 @@ async def test_private_only_workspace_keeps_unlinked_occurrence_pending(drill, w
         assert await manager.get_workspace_active_source_ids() == set()
         async with async_session_maker() as db:
             assert await required_capabilities(db, {}) == set()
-        assert await manager._admit_task_run(other, now=NOW, expected_next_run_at=NOW, scheduled=True) is None
+        assert await LegacyAdmission()._admit_task_run(other, now=NOW, expected_next_run_at=NOW, scheduled=True) is None
         async with async_session_maker() as db:
             assert not await db.scalar(select(Job.id))
             row = await db.get(AgentTask, other)
@@ -262,7 +263,7 @@ async def test_all_plan_preserves_only_its_own_private_source(drill, workspace, 
             }
             row.payload = apply_task_plan({}, plan, job_type="collect")
             saved = row.payload
-        manager = AgentTaskManager()
+        manager = LegacyAdmission()
         for override in (
             {"task_plan": {**plan, "vk_access": {"mode": "user", "credential_id": 87}}},
             {"source_ids": [shared]},

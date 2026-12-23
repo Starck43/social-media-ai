@@ -18,7 +18,6 @@ from app.services.notifications.inbox import PersonalInbox
 from app.services.notifications.messenger import messenger_service
 from app.services.social.brief_history import _message_token, delivered_window
 from app.services.social.brief_schedule import (
-    prepare_dispatch,
     report_window_from_message,
     schedule_for_task,
 )
@@ -26,6 +25,7 @@ from app.web import digests
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_brief_dispatch import publish_dispatch
+from tests.shared.legacy_brief_signing import prepare_dispatch
 from tests.shared.legacy_delivery import configure_schedule
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope

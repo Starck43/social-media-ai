@@ -6,18 +6,27 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from app.core.permissions import permission_scope
+from app.core.tenant_context import tenant_scope
 from app.services.social import brief_schedule
+from tests.shared import legacy_brief_signing
 
 __source_only__ = True
 
 UTC = timezone.utc
 
 
+@pytest.fixture
+def signing_actor():
+    with tenant_scope(12), permission_scope(SimpleNamespace(id=34, is_active=True), is_owner=True):
+        yield
+
+
 def test_configure_validates_local_time_zone_and_window():
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=7)
 
     assert schedule.cron_expr == "5 7 * * *"
-    assert schedule.as_payload() == {
+    assert legacy_brief_signing.as_payload(schedule) == {
         "kind": "social_morning_brief",
         "user_id": 34,
         "local_time": "07:05",
@@ -51,11 +60,10 @@ def test_next_occurrence_uses_configured_timezone_across_dst():
         brief_schedule.next_occurrence(schedule, after=datetime(2026, 3, 7, 14, 0))
 
 
-def test_signed_config_rejects_tampering_and_cross_task_or_tenant(monkeypatch):
+def test_signed_config_rejects_tampering_and_cross_task_or_tenant(signing_actor, monkeypatch):
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=3)
-    signed = schedule.signed_payload(56)
+    signed = legacy_brief_signing.signed_payload(schedule, 56)
 
     assert brief_schedule.MorningBriefSchedule.from_signed_payload(12, 56, signed) == schedule
     for tenant_id, task_id, payload in (
@@ -96,19 +104,16 @@ def test_signed_occurrence_rejects_timestamp_tampering(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_handler_rejects_edited_occurrence_before_publish(monkeypatch):
+async def test_handler_rejects_edited_occurrence_before_publish(signing_actor, monkeypatch):
     # Exercise the signed historical contract independently of the temporary hold.
     monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     from tests.shared import legacy_brief_dispatch as social_brief
 
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
-    monkeypatch.setattr(social_brief, "current_tenant_id", lambda: 12)
-    monkeypatch.setattr(social_brief, "is_bypass", lambda: False)
     monkeypatch.setattr(social_brief, "_recipient", lambda *args: None)
 
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=1)
-    signed = schedule.signed_payload(56)
+    signed = legacy_brief_signing.signed_payload(schedule, 56)
     task = SimpleNamespace(
         tenant_id=12,
         id=56,
@@ -140,16 +145,15 @@ async def _return(value):
     return value
 
 
-def test_schedule_for_task_requires_signed_config_and_matching_cron(monkeypatch):
+def test_schedule_for_task_requires_signed_config_and_matching_cron(signing_actor, monkeypatch):
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=3)
     task = SimpleNamespace(
         tenant_id=12,
         id=56,
         job_type="social.brief",
         cron_expr=schedule.cron_expr,
-        payload=schedule.signed_payload(56),
+        payload=legacy_brief_signing.signed_payload(schedule, 56),
     )
 
     assert brief_schedule.schedule_for_task(task) == schedule
@@ -161,19 +165,20 @@ def test_schedule_for_task_requires_signed_config_and_matching_cron(monkeypatch)
         brief_schedule.schedule_for_task(task)
 
 
-def test_require_configuring_actor_requires_recipient_identity_and_rights(monkeypatch):
+def test_require_configuring_actor_requires_recipient_identity_and_rights(signing_actor):
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=3)
-    actor = SimpleNamespace(id=34)
-    monkeypatch.setattr("app.core.permissions.get_current_user", lambda: actor)
-    monkeypatch.setattr("app.core.tenant_context.current_tenant_id", lambda: 12)
-    monkeypatch.setattr("app.core.tenant_context.is_bypass", lambda: False)
-    monkeypatch.setattr("app.core.permissions.has_permission", lambda *args: True)
-
     brief_schedule.require_configuring_actor(schedule)
 
-    monkeypatch.setattr("app.core.permissions.get_current_user", lambda: SimpleNamespace(id=99))
-    with pytest.raises(PermissionError, match="social_brief_schedule_denied"):
-        brief_schedule.require_configuring_actor(schedule)
+    actor = SimpleNamespace(id=34, is_active=True)
+    with permission_scope(SimpleNamespace(id=99, is_active=True), is_owner=True):
+        with pytest.raises(PermissionError, match="social_brief_schedule_denied"):
+            brief_schedule.require_configuring_actor(schedule)
+    with permission_scope(actor, member_grants=frozenset()):
+        with pytest.raises(PermissionError, match="social_brief_schedule_denied"):
+            legacy_brief_signing.signed_payload(schedule, 56)
+    with tenant_scope(13), permission_scope(actor, is_owner=True):
+        with pytest.raises(PermissionError, match="social_brief_schedule_denied"):
+            legacy_brief_signing.signed_payload(schedule, 56)
 
 
 @pytest.mark.asyncio
@@ -194,13 +199,12 @@ async def test_delivery_window_delegates_quiet_hours_policy(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_prepare_dispatch_pins_window_and_emits_only_generic_link(monkeypatch):
+async def test_prepare_dispatch_pins_window_and_emits_only_generic_link(signing_actor, monkeypatch):
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
     schedule = brief_schedule.configure(12, 34, local_time="07:05", timezone_name="Europe/Kirov", days=3)
     task_id = 56
-    signed = schedule.signed_payload(task_id)
+    signed = legacy_brief_signing.signed_payload(schedule, task_id)
     scheduled_for = datetime(2026, 11, 11, 2, 5, tzinfo=UTC)
     brief = SimpleNamespace(
         start=date(2026, 11, 9),
@@ -215,13 +219,13 @@ async def test_prepare_dispatch_pins_window_and_emits_only_generic_link(monkeypa
 
     monkeypatch.setattr("app.services.social.morning_brief.preview", preview)
 
-    first = await brief_schedule.prepare_dispatch(
+    first = await legacy_brief_signing.prepare_dispatch(
         schedule,
         task_id=task_id,
         task_config_token=signed["signed_config"],
         scheduled_for=scheduled_for,
     )
-    retry = await brief_schedule.prepare_dispatch(
+    retry = await legacy_brief_signing.prepare_dispatch(
         schedule,
         task_id=task_id,
         task_config_token=signed["signed_config"],
@@ -279,7 +283,7 @@ async def test_prepare_dispatch_propagates_preview_authorization_failure(monkeyp
     monkeypatch.setattr("app.services.social.morning_brief.preview", denied)
 
     with pytest.raises(PermissionError, match="social_brief_denied"):
-        await brief_schedule.prepare_dispatch(
+        await legacy_brief_signing.prepare_dispatch(
             schedule,
             task_id=56,
             task_config_token="signed-config",
@@ -290,26 +294,25 @@ async def test_prepare_dispatch_propagates_preview_authorization_failure(monkeyp
 def test_telegram_link_requires_valid_public_base_url(monkeypatch):
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "")
     path = "/digests/morning?tz=Europe%2FKirov"
-    assert brief_schedule._public_url(path) is None
+    assert legacy_brief_signing._public_url(path) is None
 
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "https://example.test/")
-    assert brief_schedule._public_url(path) == f"https://example.test{path}"
+    assert legacy_brief_signing._public_url(path) == f"https://example.test{path}"
 
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "https://example.test/app")
-    assert brief_schedule._public_url(path) is None
+    assert legacy_brief_signing._public_url(path) is None
 
     monkeypatch.setattr(
         "app.core.config.settings.PUBLIC_BASE_URL",
         "https://user:pass@example.test",  # pragma: allowlist secret -- synthetic invalid URL fixture
     )
-    assert brief_schedule._public_url(path) is None
+    assert legacy_brief_signing._public_url(path) is None
 
 
 @pytest.mark.asyncio
-async def test_telegram_message_is_absolute_only_with_valid_public_base(monkeypatch):
+async def test_telegram_message_is_absolute_only_with_valid_public_base(signing_actor, monkeypatch):
     monkeypatch.setattr("app.core.config.settings.SECRET_KEY", "unit-test-secret")
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "")
-    monkeypatch.setattr(brief_schedule, "require_configuring_actor", lambda schedule: None)
     schedule = brief_schedule.configure(
         12,
         34,
@@ -326,8 +329,8 @@ async def test_telegram_message_is_absolute_only_with_valid_public_base(monkeypa
         return brief
 
     monkeypatch.setattr("app.services.social.morning_brief.preview", preview)
-    signed = schedule.signed_payload(56)["signed_config"]
-    unavailable = await brief_schedule.prepare_dispatch(
+    signed = legacy_brief_signing.signed_payload(schedule, 56)["signed_config"]
+    unavailable = await legacy_brief_signing.prepare_dispatch(
         schedule,
         task_id=56,
         task_config_token=signed,
@@ -337,7 +340,7 @@ async def test_telegram_message_is_absolute_only_with_valid_public_base(monkeypa
     assert unavailable["message"].startswith("Откройте обзор: /digests/morning?")
 
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "https://brief.example.test")
-    available = await brief_schedule.prepare_dispatch(
+    available = await legacy_brief_signing.prepare_dispatch(
         schedule,
         task_id=56,
         task_config_token=signed,

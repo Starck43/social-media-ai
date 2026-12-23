@@ -17,6 +17,7 @@ from app.services.social.brief_schedule import (
     schedule_for_task,
     verify_occurrence_token,
 )
+from tests.shared import legacy_brief_signing
 
 
 def _aware_datetime(value):
@@ -186,7 +187,7 @@ async def publish_dispatch(
 
     if delivery_paused("social.brief"):
         return None
-    prepared = await brief_schedule.prepare_dispatch(
+    prepared = await legacy_brief_signing.prepare_dispatch(
         schedule,
         task_id=task_id,
         task_config_token=task_config_token,

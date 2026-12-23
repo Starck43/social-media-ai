@@ -501,13 +501,14 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
 
 async def test_brief_handoff_during_preview_preserves_window_for_current_schedule(brief_world, monkeypatch):
     from app.services.social import brief_schedule
+    from tests.shared import legacy_brief_signing
     from tests.shared.legacy_brief_dispatch import handle_social_brief
 
     tenant_id, user_id = brief_world.tenants[0].id, brief_world.users[0].id
     before = datetime(2026, 1, 5, tzinfo=UTC)
     monkeypatch.setattr(settings, "SECRET_KEY", "brief-handoff-test")
     monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://brief.example.test")
-    prepare = brief_schedule.prepare_dispatch
+    prepare = legacy_brief_signing.prepare_dispatch
 
     async def configure(local_time, channel):
         with owner_scope(brief_world):
@@ -540,7 +541,7 @@ async def test_brief_handoff_during_preview_preserves_window_for_current_schedul
         return prepared
 
     with monkeypatch.context() as patch:
-        patch.setattr(brief_schedule, "prepare_dispatch", reconfigure)
+        patch.setattr(legacy_brief_signing, "prepare_dispatch", reconfigure)
         assert await execute(old) == {"status": "skipped", "reason": "schedule_changed"}
 
     async with async_session_maker() as session:

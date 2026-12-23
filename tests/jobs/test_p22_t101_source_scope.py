@@ -1,4 +1,4 @@
-"""Compare shared scope, private custody and retry effects on the isolated T101 cluster."""
+"""Check scoped queue eligibility and exercise private custody and recovery on the T101 drill cluster."""
 
 import pytest
 from sqlalchemy import select, update
@@ -21,8 +21,16 @@ pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-async def _schedule(db, tenant, name, kind="collect"):
-    row = AgentTask(tenant_id=tenant, name=name, job_type=kind, cron_expr="@once", is_active=True, next_run_at=NOW)
+async def _schedule(db, tenant, name, kind="collect", *, scenario_id=None):
+    row = AgentTask(
+        tenant_id=tenant,
+        name=name,
+        job_type=kind,
+        cron_expr="@once",
+        is_active=True,
+        next_run_at=NOW,
+        agent_scenario_id=scenario_id,
+    )
     db.add(row)
     await db.flush()
     return row.id
@@ -30,6 +38,57 @@ async def _schedule(db, tenant, name, kind="collect"):
 
 async def _loaded(task_id):
     return (await AgentTask.objects.filter(id=task_id).prefetch_related("sources"))[0]
+
+
+@pytest.mark.parametrize(
+    "active_source,active_scenario,expected",
+    [
+        pytest.param(True, False, False, id="inactive-scenario"),
+        pytest.param(False, None, False, id="inactive-source"),
+        pytest.param(True, None, True, id="no-scenario"),
+        pytest.param(True, True, True, id="active-source"),
+    ],
+)
+async def test_due_explicit_source_requires_active_inputs(
+    workspace, vk_sources, active_source, active_scenario, expected
+):
+    tenant, shared = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            # The unrelated active source must never substitute for the explicit link.
+            source = await db.get(Source, shared)
+            linked = Source(
+                tenant_id=tenant,
+                name="Selected",
+                platform_id=source.platform_id,
+                external_id="102",
+                source_type=source.source_type,
+                is_active=active_source,
+            )
+            db.add(linked)
+            scenario = None
+            if active_scenario is not None:
+                scenario = AgentScenario(
+                    tenant_id=tenant, name="Synthetic", base_prompt="Synthetic only", is_active=active_scenario
+                )
+                db.add(scenario)
+            await db.flush()
+            task = await _schedule(db, tenant, "Explicit", scenario_id=scenario.id if scenario else None)
+            assert await AgentTask.objects.add_sources(task, [linked.id], session=db) == 1
+        due = await AgentTask.objects.get_due(NOW)
+        assert [row.id for row in due] == ([task] if expected else [])
+
+
+@pytest.mark.parametrize("kind,expected", [("collect", False), ("reflect", True)])
+async def test_due_without_any_source_respects_job_type_and_workspace(workspace, kind, expected):
+    tenant, other = (row.id for row in workspace.tenants)
+    async with async_session_maker() as db, db.begin():
+        task = await _schedule(db, tenant, "No sources", kind)
+        neighbor = await _schedule(db, other, "Foreign", "reflect")
+    with workspace.scope():
+        assert [row.id for row in await AgentTask.objects.get_due(NOW)] == ([task] if expected else [])
+    with workspace.scope(1):
+        assert [row.id for row in await AgentTask.objects.get_due(NOW)] == [neighbor]
 
 
 @pytest.mark.parametrize("kind", ["collect", "analyze"])

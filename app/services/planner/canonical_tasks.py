@@ -264,6 +264,59 @@ class CanonicalTaskService(PlannerService):
         return result
 
     @with_db_session
+    async def reopen(self, task_id: int, expected_version: int, *, tz_name: str | None = None, now=None, session):
+        """Reopen a non-recurring task completed on the current workspace day."""
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        from app.models import Tenant
+        from app.models.planner.task_run import TaskTrigger
+
+        identity = await self.action_actor(session, ActionType.UPDATE)
+        row = await self._task(session, task_id, identity, lock=True)
+        if type(expected_version) is not int or expected_version <= 0 or row.version != expected_version:
+            raise PlannerConflict("stale_version")
+        if row.status != "done":
+            raise PlannerConflict("task_not_done")
+        if row.recurrence or row.recurrence_source != "planner":
+            raise PlannerConflict("recurring_task_cannot_reopen")
+        has_trigger = await session.scalar(
+            select(TaskTrigger.id).where(TaskTrigger.tenant_id == row.tenant_id, TaskTrigger.task_id == row.id).limit(1)
+        )
+        has_successor = await session.scalar(
+            select(Task.id).where(Task.tenant_id == row.tenant_id, Task.previous_occurrence_id == row.id).limit(1)
+        )
+        if has_trigger is not None or has_successor is not None:
+            raise PlannerConflict("recurring_task_cannot_reopen")
+
+        resolved_tz = (
+            tz_name
+            or await session.scalar(select(Tenant.timezone).where(Tenant.id == identity[0]))
+            or row.timezone
+            or "UTC"
+        )
+        try:
+            zone = ZoneInfo(resolved_tz)
+        except (ZoneInfoNotFoundError, ValueError):
+            zone = timezone.utc
+        current = now if isinstance(now, datetime) else datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        completed = row.completed_at
+        if completed is None:
+            raise PlannerConflict("reopen_window_expired")
+        if completed.tzinfo is None:
+            completed = completed.replace(tzinfo=timezone.utc)
+        if completed.astimezone(zone).date() != current.astimezone(zone).date():
+            raise PlannerConflict("reopen_window_expired")
+
+        row.status = "todo"
+        row.completed_at = None
+        row.version += 1
+        await session.flush()
+        (result,) = await self.project_for_actor([row], session, identity)
+        return result
+
+    @with_db_session
     async def reschedule(self, task_id, request, session):
         identity = await self._actor(session, ActionType.UPDATE)
         row = await self._task(session, task_id, identity, lock=True)

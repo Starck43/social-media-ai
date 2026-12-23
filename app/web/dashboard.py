@@ -8,7 +8,7 @@ request.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from urllib.parse import urlencode
 
@@ -745,8 +745,31 @@ async def today_item_state(request: Request):
 
     item_key = str(form.get("item_key") or "").strip()
     operation = str(form.get("operation") or "").strip().lower()
-    raw_snooze = str(form.get("snooze_minutes") or "240").strip()
-    snooze_minutes = int(raw_snooze) if raw_snooze.isdecimal() else 240
+    snooze_preset = str(form.get("snooze_preset") or "").strip().lower()
+    if operation == "snooze" and snooze_preset == "tomorrow":
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        tenant_obj = getattr(getattr(request, "state", None), "tenant", None)
+        tz_name = (
+            getattr(tenant_obj, "timezone", None)
+            or getattr(getattr(request, "state", None), "_tenant_tz", None)
+            or "Europe/Moscow"
+        )
+        try:
+            zone = ZoneInfo(tz_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            zone = timezone.utc
+        now_utc = datetime.now(timezone.utc)
+        local_now = now_utc.astimezone(zone)
+        tomorrow_morning = datetime(local_now.year, local_now.month, local_now.day, 9, 0, tzinfo=zone) + timedelta(
+            days=1
+        )
+        snooze_minutes = max(
+            5, min(int((tomorrow_morning.astimezone(timezone.utc) - now_utc).total_seconds() // 60), 10080)
+        )
+    else:
+        raw_snooze = str(form.get("snooze_minutes") or "240").strip()
+        snooze_minutes = int(raw_snooze) if raw_snooze.isdecimal() else 240
 
     try:
         from app.services.workspace.today_task_state import canonical_key, update_task_state

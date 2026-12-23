@@ -112,9 +112,8 @@ class AnalyzeLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
                 # The monitoring package reads the platform of a source.
                 Platform=SimpleNamespace(objects=SimpleNamespace()),
                 Source=SimpleNamespace(
-                    objects=SimpleNamespace(
-                        filter=lambda **kwargs: SimpleNamespace(select_related=AsyncMock(return_value=[self.source]))
-                    )
+                    available_for_task_binding=lambda tenant: tenant,
+                    objects=SimpleNamespace(filter=lambda tenant: SimpleNamespace(select_related=self.source_filter)),
                 ),
             ),
             "app.services.ai.trigger_evaluator": module_with(
@@ -143,6 +142,13 @@ class AnalyzeLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
             ),
             "app.services.ai.dedup": module_with(analysed_hashes=lambda analytics: []),
             "app.core.database": module_with(new_session=AsyncMock()),
+            "app.models.managers.entitlement_manager": module_with(
+                EntitlementManager=lambda: SimpleNamespace(admit_execution=AsyncMock())
+            ),
+            "app.services.collection.entitlements": module_with(
+                intent_capabilities=lambda *_args, **_kwargs: frozenset(),
+                source_capabilities=lambda _sources: frozenset({"analysis.text"}),
+            ),
             "app.services.ai.scenario": module_with(linked_source_scenario=AsyncMock(return_value=self.scenario)),
         }
         patcher = patch.dict("sys.modules", modules)

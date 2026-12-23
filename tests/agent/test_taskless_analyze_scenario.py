@@ -28,6 +28,7 @@ async def model_ids(workspace):
         await db.flush()
         provider = LLMProvider(
             name="Offline",
+            owner_user_id=workspace.user.id,
             uid=uuid4().hex,
             base_url="https://offline.invalid",
             api_format="openai",
@@ -36,7 +37,13 @@ async def model_ids(workspace):
         db.add(provider)
         await db.flush()
         models = [
-            LLMModel(name=name, model_id=name, provider_id=provider.id, catalog_id=catalog.id)
+            LLMModel(
+                owner_user_id=workspace.user.id,
+                name=name,
+                model_id=name,
+                provider_id=provider.id,
+                catalog_id=catalog.id,
+            )
             for name in ("pinned", "default")
         ]
         db.add_all(models)
@@ -108,6 +115,7 @@ async def _analyze(source, expected, model, monkeypatch):
     monkeypatch.setattr("app.services.ai.analyzer.AIAnalyzer", lambda: SimpleNamespace(analyze_content=analyze))
     payload = {"source_ids": [source]}
     job = await JobManager().enqueue("analyze", payload)
+    assert await JobManager.claim_job(job.id)
     stats = await handle_analyze({**payload, "job_id": job.id})
     assert stats["sources"] == 1
     analyze.assert_awaited_once()

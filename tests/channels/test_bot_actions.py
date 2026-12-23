@@ -90,7 +90,7 @@ async def task(scenario, source):
     # "all active sources", so the analyze handler sweeps in whatever sources
     # other tests left behind and `stats["sources"]` depends on the test run's
     # order rather than on this fixture.
-    await AgentTaskManager().set_sources(t.id, [source.id])
+    assert await AgentTaskManager().add_sources(t.id, [source.id]) == 1
     yield t
     await AgentTask.objects.delete_by_id(t.id)
 

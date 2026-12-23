@@ -87,7 +87,7 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 is_active=is_active,
             )
             if sources:
-                await AgentTask.objects.set_sources(task.id, [source.id for source in sources])
+                assert await AgentTask.objects.add_sources(task.id, [source.id for source in sources]) == len(sources)
             return task
 
     async def create_job(self, tenant, **changes):

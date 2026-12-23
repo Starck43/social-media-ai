@@ -18,7 +18,6 @@ from app.models import (
     Platform,
     PlatformRole,
     Source,
-    Tenant,
     TenantUser,
     User,
 )
@@ -34,20 +33,17 @@ CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 # would be shared with every other task of the deployment — the staged-retirement
 # contract ("another context still needs this row") is about *this* workspace's
 # contexts only.
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy
 
 
 @pytest.fixture
-async def receipt_source():
-    """Own all rows so this file works without bootstrap/conftest bypasses."""
+async def receipt_source(workspace):
+    """Keep the receipt context in one workspace with an active plan holder."""
     token = uuid.uuid4().hex[:12]
-    tenant = await Tenant.objects.create(name=f"Receipt tenant {token}", slug=f"receipt-{token}")
-    platform = await Platform.objects.create(
-        name=f"receipt-{token}",
-        platform_type=PlatformType.TELEGRAM,
-        base_url="https://example.invalid",
-        params={},
-    )
+    tenant = workspace.tenants[0]
+    platform = await Platform.objects.filter(platform_type=PlatformType.TELEGRAM).first()
+    assert platform is not None
     with operator_permission_scope(), tenant_scope(tenant.id):
         source = await Source.objects.create(
             platform_id=platform.id,
@@ -62,8 +58,6 @@ async def receipt_source():
         await AnalyzedContentReceipt.objects.filter(source_id=source.id).delete()
         await AIAnalytics.objects.filter(source_id=source.id).delete()
         await Source.objects.filter(id=source.id).delete()
-    await Platform.objects.filter(id=platform.id).delete()
-    await Tenant.objects.filter(id=tenant.id).delete()
 
 
 @pytest.fixture
@@ -325,7 +319,7 @@ async def test_raw_cleanup_honors_other_context_date_window(receipt_context):
             agent_scenario_id=scenario.id,
             is_active=True,
         )
-        await AgentTaskManager().set_sources(task.id, [receipt_source.id])
+        assert await AgentTaskManager().add_sources(task.id, [receipt_source.id]) == 1
         other_fingerprint = analysis_fingerprint(
             scenario,
             task_payload=task.payload,
@@ -403,7 +397,7 @@ async def test_receipt_only_handler_skip_does_not_replay_actions(receipt_context
             trigger_config={"keywords": ["covered"]},
             is_active=True,
         )
-        await AgentTaskManager().set_sources(task.id, [receipt_source.id])
+        assert await AgentTaskManager().add_sources(task.id, [receipt_source.id]) == 1
         old = await AIAnalytics.objects.create(
             source_id=receipt_source.id,
             analysis_date=date.today(),

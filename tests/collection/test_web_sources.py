@@ -366,7 +366,7 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
             )
         source = await _row_source(tenant_id, _name("last-source"))
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().set_sources(task.id, [source.id])
+            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
 
         token = await _csrf(client, f"/sources/{source.id}")
         resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -418,7 +418,7 @@ async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
             )
         source = await _row_source(tenant_id, _name("paused-source"))
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().set_sources(task.id, [source.id])
+            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
             await AgentTaskManager().update_by_id(task.id, is_active=False)
 
         token = await _csrf(client, f"/sources/{source.id}")
@@ -487,8 +487,8 @@ async def test_delete_refusal_names_every_active_task_in_the_plural():
             )
         source = await _row_source(tenant_id, _name("shared-source"))
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().set_sources(first.id, [source.id])
-            await AgentTaskManager().set_sources(second.id, [source.id])
+            assert await AgentTaskManager().add_sources(first.id, [source.id]) == 1
+            assert await AgentTaskManager().add_sources(second.id, [source.id]) == 1
 
         token = await _csrf(client, f"/sources/{source.id}")
         resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -699,7 +699,7 @@ async def test_delete_refuses_a_source_an_active_task_reads():
             )
         source = await _row_source(tenant_id, _name("in-use"))
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().set_sources(task.id, [source.id])
+            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
 
         # The page says so up front: no delete action, the task named instead.
         detail = await client.get(f"/sources/{source.id}")

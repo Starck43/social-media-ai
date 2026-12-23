@@ -326,7 +326,7 @@ async def test_a_collected_wall_source_writes_one_evidence_row(workspace, task, 
     )
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         await AgentTaskManager().update_by_id(task.id, payload={"collection": {"limit": 2}})
-        await AgentTaskManager().set_sources(task.id, [wall_source.id])
+        assert await AgentTaskManager().add_sources(task.id, [wall_source.id]) == 1
 
         payload = await _claimed_payload(task)
         stats = await handle_collect(payload)
@@ -358,7 +358,7 @@ async def test_a_failed_source_writes_a_bounded_error_code(workspace, wall_sourc
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         task = await _make_task(workspace, {"collection": {"limit": 2}})
         try:
-            await AgentTaskManager().set_sources(task.id, [wall_source.id])
+            assert await AgentTaskManager().add_sources(task.id, [wall_source.id]) == 1
 
             stats = await handle_collect(await _claimed_payload(task))
 

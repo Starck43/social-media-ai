@@ -201,7 +201,7 @@ async def test_retry_receipts_stop_the_owning_task_from_paying_again(retry_conte
             agent_scenario_id=scenario.id,
             is_active=True,
         )
-        await AgentTaskManager().set_sources(task.id, [source.id])
+        assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
         items, window = await _stage(source, 2)
         # The task's earlier run saved a body but no coverage (its stage failed).
         original = await AIAnalytics.objects.create(

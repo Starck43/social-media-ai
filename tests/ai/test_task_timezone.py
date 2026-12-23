@@ -127,7 +127,7 @@ async def test_tick_advances_a_task_in_the_workspace_zone(client: AsyncClient) -
                 tenant_id=tenant_id,
             )
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().set_sources(task.id, [source.id])
+            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
 
         with tenant_scope(tenant_id), permission_scope(None):
             assert get_current_user() is None

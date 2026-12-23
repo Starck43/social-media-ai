@@ -59,7 +59,7 @@ async def test_usage_and_type_choices_are_independent_of_delete_menu(catalog_own
         )
     try:
         with tenant_scope(source.tenant_id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().set_sources(task.id, [source.id])
+            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
         listing = await client.get("/web/sources")
         row = listing.text.split(f'<a href="/web/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
         assert 'title="Связанных задач: 1"' in row.split("data-source-actions-menu")[0]

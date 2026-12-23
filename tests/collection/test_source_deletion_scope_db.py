@@ -108,7 +108,7 @@ async def _link(task: AgentTask, source_ids: list[int]) -> None:
     from app.models.managers.agent_task_manager import AgentTaskManager
 
     with tenant_scope(task.tenant_id), service_permission_scope("agenttask", "update"):
-        await AgentTaskManager().set_sources(task.id, source_ids)
+        assert await AgentTaskManager().add_sources(task.id, source_ids) == len(set(source_ids))
 
 
 async def _pause(tenant_id: int, task_id: int) -> None:

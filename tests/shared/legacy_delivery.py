@@ -18,6 +18,7 @@ from app.services.task_execution_plans import _permits
 from app.tasks.cron import next_run_at
 from app.tasks.schedule_storage import delivery_paused
 from app.types import ActionType
+from tests.shared.legacy_brief_signing import signed_payload
 
 UTC = timezone.utc
 
@@ -174,7 +175,7 @@ async def configure_schedule(
                     await require_schedule_capacity(session, tenant_id)
                 await JobManager().delete_pending_for_task(session, tenant_id=tenant_id, task_id=task.id)
                 task.cron_expr = schedule.cron_expr
-                task.payload = schedule.signed_payload(task.id)
+                task.payload = signed_payload(schedule, task.id)
                 task.is_active = True
                 task.next_run_at = next_at
             else:
@@ -207,7 +208,7 @@ async def configure_schedule(
                     await JobManager().delete_pending_for_task(session, tenant_id=tenant_id, task_id=task.id)
                     task.name = task_name
                     task.cron_expr = schedule.cron_expr
-                    task.payload = schedule.signed_payload(task.id)
+                    task.payload = signed_payload(schedule, task.id)
                     task.is_active = True
                     task.next_run_at = next_at
                 else:
@@ -228,7 +229,7 @@ async def configure_schedule(
                     task = AgentTask(**values)
                     session.add(task)
                     await session.flush()
-                    task.payload = schedule.signed_payload(task.id)
+                    task.payload = signed_payload(schedule, task.id)
                     task.is_active = True
                     task.next_run_at = next_at
             await session.flush()

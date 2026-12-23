@@ -203,6 +203,61 @@ async def test_preview_reads_only_authorized_current_tenant_sources(brief_world,
         assert any("недоступен" in notice for notice in after_revoke.notices)
 
 
+@pytest.mark.parametrize("entry", ["registered_job", "direct_publication"])
+async def test_retired_brief_cannot_publish_a_signed_occurrence(brief_world, monkeypatch, entry):
+    """A valid past job or direct publisher cannot bypass retirement."""
+    from app.jobs.handlers import HANDLERS
+    from app.services.social import brief_schedule
+
+    world = brief_world
+    tenant = world.tenants[0].id
+    monkeypatch.setattr(settings, "SECRET_KEY", "p20-t02-test-secret")
+    with owner_scope(world):
+        task = await configure_schedule(
+            tenant,
+            world.users[0].id,
+            local_time="07:05",
+            timezone_name="Europe/Kirov",
+            days=2,
+            channel="inbox",
+            now=datetime.now(UTC) - timedelta(days=3),
+        )
+        token = task.payload["signed_config"]
+        due = task.next_run_at
+        schedule = schedule_for_task(task)
+        payload = {
+            **task.payload,
+            "agent_task_id": task.id,
+            "scheduled_for": due.isoformat(),
+            "occurrence_token": brief_schedule.occurrence_token(tenant, task.id, token, due),
+        }
+        statements = []
+
+        def observe(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(async_engine.sync_engine, "before_cursor_execute", observe)
+        try:
+            if entry == "registered_job":
+                assert await HANDLERS["social.brief"](payload) == {
+                    "status": "skipped",
+                    "reason": "schedule_unavailable",
+                }
+            else:
+                assert (
+                    await brief_schedule.publish_dispatch(
+                        schedule, task_id=task.id, task_config_token=token, scheduled_for=due
+                    )
+                    is None
+                )
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", observe)
+        assert not statements
+        async with async_session_maker() as db:
+            assert await db.scalar(select(Notification.id).filter_by(tenant_id=tenant)) is None
+            assert await db.scalar(select(NotificationDelivery.id).filter_by(tenant_id=tenant)) is None
+
+
 @pytest.mark.parametrize(
     "initial,terminal,reason",
     [("pending", "blocked", "recipient_or_task_unavailable"), ("sending", "unknown", "outcome_unconfirmed")],

@@ -346,6 +346,8 @@ async def test_link_projection_preserves_order_and_visibility_across_restore(dri
         async with without_schedules(seal=True, sources=True):
             with pytest.raises(ScheduleRetired):
                 await manager.get_sources(71)
+            with pytest.raises(ScheduleRetired):
+                await manager.add_sources(71, [shared])
         async with without_schedules():
             with pytest.raises(RuntimeError, match="maintenance guard missing"):
                 await manager.get_sources(71)
@@ -380,3 +382,45 @@ async def test_link_projection_preserves_order_and_visibility_across_restore(dri
     with workspace.scope(1):
         assert await manager.get_sources(hidden) == [other]
         assert await manager.get_sources(own) == []
+
+
+async def test_source_edits_validate_before_replacing_or_invalidating(drill, workspace, vk_sources):
+    """Exercise the real workspace lock, owner check, pending job and caller transaction."""
+    tenant, foreign = (row.id for row in workspace.tenants)
+    shared, other = vk_sources
+    manager = AgentTaskManager()
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task = await _schedule(db, tenant, "Linked")
+            owner = await _schedule(db, tenant, "Other owner")
+            hidden = await _schedule(db, foreign, "Hidden")
+            lane = await _lane(db, workspace, shared, owner_task_id=owner)
+            own_lane = await _lane(db, workspace, shared, external_id="linked-lane", owner_task_id=task)
+            await db.execute(agent_task_sources.insert().values(agent_task_id=task, source_id=shared))
+            pending = Job(
+                tenant_id=tenant, agent_task_id=task, job_type="collect", payload={}, status="pending", run_at=NOW
+            )
+            db.add(pending)
+
+        for invalid in (True, str(shared), 0, -1, 2147483647, other, lane):
+            with pytest.raises(ValueError):
+                await manager.set_sources(task, [shared, invalid])
+        with pytest.raises(ValueError, match="task-owned"):
+            await manager.add_sources(task, [lane])
+        assert await manager.set_sources(hidden, [shared]) == 0
+        assert await manager.set_sources(task, [shared, shared]) == 1
+        assert await manager.add_sources(task, [shared]) == 1
+
+        async with async_session_maker() as db:
+            assert await db.get(Job, pending.id) is not None
+            assert await manager.set_sources(task, [own_lane, own_lane], session=db) == 1
+            assert await manager.get_sources(task, session=db) == [own_lane]
+            assert await db.scalar(select(Job.id).where(Job.id == pending.id)) is None
+            await db.rollback()
+        assert await manager.get_sources(task) == [shared]
+        async with async_session_maker() as db:
+            assert await db.get(Job, pending.id) is not None
+        assert await manager.add_sources(task, [own_lane, own_lane]) == 1
+        assert await manager.get_sources(task) == sorted([shared, own_lane])
+        async with async_session_maker() as db:
+            assert await db.get(Job, pending.id) is None

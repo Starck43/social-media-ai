@@ -160,7 +160,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         from ..scheduling.agent_task import AgentTask
         from .job_manager import JobManager
 
-        current = await self.get(id=task_id, session=session)
+        current = await self.for_execution(task_id, session=session)
         if current is None:
             return None
         tenant_id = current.tenant_id

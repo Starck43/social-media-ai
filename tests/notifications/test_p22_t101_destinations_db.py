@@ -87,6 +87,7 @@ async def test_mapped_notices_survive_parking_and_revocation(personal_world):
             assert not more
             assert {e.event.id: e.destination for e in page} == {n.id: f"/web/tasks/{target.id}" for n in notices}
             snapshot = await inbox.snapshot(foreign.id)
+            assert snapshot["complete"] and snapshot["unavailable"] == []
             items = [item for item in snapshot["notifications"] if item["kind"] == "notification"]
             assert {item["read_id"] for item in items} == {
                 entry.event.id for entry in page if entry.receipt.read_at is None

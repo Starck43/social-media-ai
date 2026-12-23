@@ -20,6 +20,10 @@ _TASK_TYPES = {"canonical_task", "task", "agenttask"}
 _CONNECTIONS = "/web/settings?tab=connections"
 
 
+def _valid_notification_id(value):
+    return positive_id(value) and value <= 2_147_483_647
+
+
 def _is_run_outcome(event):
     # Old run outcomes shared "task" with AgentTask. A malformed run key
     # must never fall through to a legacy lookup on the same numeric ID.
@@ -290,6 +294,8 @@ class PersonalInbox:
         return entries
 
     async def read(self, notification_id):
+        if not _valid_notification_id(notification_id):
+            return False
         entries = await self.entries(notification_id=notification_id)
         if not entries:
             return False
@@ -297,9 +303,7 @@ class PersonalInbox:
         return True
 
     async def read_window(self, ids=None):
-        if ids is not None and (
-            not ids or len(ids) > 100 or any(not positive_id(value) or value > 2_147_483_647 for value in ids)
-        ):
+        if ids is not None and (not ids or len(ids) > 100 or any(not _valid_notification_id(value) for value in ids)):
             return 0
         entries = await self.entries(is_read=False, limit=100, notification_ids=ids)
         return (

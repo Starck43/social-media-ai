@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 
-from sqlalchemy import case, func, null, select, text, true
+from sqlalchemy import String, case, func, null, select, text, true
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import async_session_maker
@@ -23,6 +23,7 @@ from app.models import (
     TenantUser,
     User,
 )
+from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.planner import LegacyTaskId, Task
 from app.models.scheduling.agent_task import agent_task_sources
 from app.models.scheduling.maintenance import MaintenanceSchedule
@@ -380,6 +381,62 @@ def _receipt(workspace, cursor, job):
     return job.status if job.status in ("pending", "running", "done", "failed") else "receipt_mismatch"
 
 
+async def admission_audit(tenant_id):
+    """Overlapping historical counts only. Job and cursor IDs do not prove settlement."""
+    from app.tasks.maintenance import check_guards
+
+    if (
+        type(tenant_id) is not int
+        or not 0 < tenant_id <= 2_147_483_647
+        or is_bypass()
+        or current_tenant_id() != tenant_id
+    ):
+        raise ValueError("invalid scope")
+    async with async_session_maker() as db, db.begin():
+        await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        live = await check_guards(db)
+        event = ActionAuditEvent
+        cursor = MaintenanceSchedule
+        # IDs are text in audit history. Never cast historical input to int
+        # or infer its namespace from a colliding numeric ID.
+        schedule = event.resource_kind == "agent_task"
+        direct = Job.agent_task_id.is_not(None)
+        matches_job = schedule & (Job.agent_task_id.cast(String) == event.resource_id)
+        total = func.count()
+        unresolved = total.filter(AgentTask.id.is_(None)) if live else total
+        query = (
+            select(
+                total.label("events"),
+                total.filter(event.outcome == "unknown").label("unknown_outcome"),
+                unresolved.label("unresolved_schedule"),
+                total.filter(event.job_id.is_(None)).label("no_job_id"),
+                total.filter(event.job_id.is_not(None), Job.id.is_(None)).label("unresolved_job"),
+                total.filter(Job.id.is_not(None), Job.agent_task_id.is_(None)).label("detached_job"),
+                total.filter(direct, matches_job).label("direct_job"),
+                total.filter(direct, matches_job.is_not(True)).label("conflicting_job"),
+                total.filter(Job.created_at != event.occurred_at).label("job_time_drift"),
+                total.filter(cursor.id.is_not(None)).label("legacy_cursor_reference"),
+            )
+            .select_from(event)
+            .where(event.tenant_id == tenant_id, event.action == "scheduling.task_admit")
+            .outerjoin(Job, (Job.tenant_id == tenant_id) & (Job.id == event.job_id))
+            .outerjoin(
+                cursor,
+                schedule
+                & (cursor.tenant_id == tenant_id)
+                & cursor.legacy_receipt
+                & (cursor.legacy_id.cast(String) == event.resource_id)
+                & (cursor.last_job_id == event.job_id),
+            )
+        )
+        if live:
+            query = query.outerjoin(
+                AgentTask,
+                schedule & (AgentTask.tenant_id == tenant_id) & (AgentTask.id.cast(String) == event.resource_id),
+            )
+        return dict((await db.execute(query)).mappings().one())
+
+
 async def schedule_review(tenant_id):
     """Report only allowlisted defaults. This snapshot cannot authorize a handoff."""
     from app.tasks.maintenance import SYSTEM_NAMES, check_guards, definition_hash, previous_job, settled
@@ -478,8 +535,16 @@ def main():
     mode.add_argument(
         "--storage-review", action="store_true", help="Compare schema dependencies without reading tenant data"
     )
-    parser.add_argument("--schedule-review", action="store_true", help="Review system defaults on 0175 or newer")
+    scoped = parser.add_mutually_exclusive_group()
+    scoped.add_argument("--admission-audit", action="store_true", help="Count retained schedule admission references")
+    scoped.add_argument("--schedule-review", action="store_true", help="Review system defaults on 0175 or newer")
     args = parser.parse_args()
+    if args.admission_audit:
+        if args.tenant_id is None:
+            parser.error("--admission-audit requires --tenant-id")
+        with tenant_scope(args.tenant_id):
+            print(json.dumps(asyncio.run(admission_audit(args.tenant_id)), sort_keys=True))
+        return
     if args.storage_review:
         if args.schedule_review:
             parser.error("--schedule-review requires --tenant-id")

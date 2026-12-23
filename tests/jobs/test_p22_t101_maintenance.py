@@ -16,6 +16,7 @@ from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
 from app.tasks.cron import next_run_at
 from app.tasks.maintenance import check_guards, previous_job, tick_maintenance
 from app.tasks.runner import tick_tenant
+from scripts.inspect_legacy_tasks import admission_audit
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
 from tests.shared.maintenance_storage import without_schedules
 
@@ -96,7 +97,11 @@ async def test_legacy_receipt_and_next_occurrence_survive_reversal(drill, worksp
             cursor.legacy_receipt = True
             cursor.last_job_id = old.id
             cursor.last_run_at = old.run_at
+        prior = await admission_audit(tenant)
+        assert prior["events"] == prior["legacy_cursor_reference"] == prior["detached_job"] == 1
+        assert prior["unresolved_schedule"] == prior["job_time_drift"] == 0
         async with without_schedules(alias=(tenant, task), seal=True):
+            assert await admission_audit(tenant) == {**prior, "unresolved_schedule": 1}
             assert await ensure_default_tasks(tenant) == len(DEFAULT_TASKS) - 1
             async with async_session_maker() as db:
                 assert (await previous_job(db, await _transferred(db, task))).id == old.id
@@ -111,6 +116,7 @@ async def test_legacy_receipt_and_next_occurrence_survive_reversal(drill, worksp
             manager = JobManager()
             claimed = await manager.claim_job(new.id, now=NOW)
             await manager.mark_done(new.id, {"synthetic": True}, claim=JobClaim.capture(claimed))
+        assert await admission_audit(tenant) == {**prior, "legacy_cursor_reference": 0}
         assert await ensure_default_tasks(tenant) == 0
         assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 0
         async with async_session_maker() as db:
@@ -278,3 +284,65 @@ async def test_system_review_keeps_native_cursors_visible_without_aliases(drill,
         async with without_schedules(seal=True):
             assert await schedule_review(tenant) == before
         assert await schedule_review(tenant) == before
+
+
+async def test_admission_audit_keeps_missing_and_conflicting_references(drill, workspace):
+    from sqlalchemy import delete
+
+    tenant, other = (item.id for item in workspace.tenants)
+    with workspace.scope():
+        with pytest.raises(ValueError, match="invalid scope"):
+            await admission_audit(other)
+        async with without_schedules():
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await admission_audit(tenant)
+        own = await _seed(tenant)
+        foreign = await _seed(other)
+        async with async_session_maker() as db, db.begin():
+            job = Job(tenant_id=tenant, agent_task_id=own, job_type="collect", status="done", run_at=NOW)
+            alien = Job(tenant_id=other, agent_task_id=foreign, job_type="collect", status="done", run_at=NOW)
+            db.add_all([job, alien])
+            await db.flush()
+            for task_id, job_id in ((own, job.id), (foreign, job.id), (foreign, alien.id)):
+                await ActionAuditEvent.objects.record_success(
+                    session=db,
+                    actor_kind="scheduler",
+                    actor_id="scheduler",
+                    action="scheduling.task_admit",
+                    resource_kind="agent_task",
+                    resource_id=task_id,
+                    job_id=job_id,
+                )
+        await ActionAuditEvent.objects.record_unknown(
+            actor_kind="scheduler",
+            actor_id="scheduler",
+            action="scheduling.task_admit",
+            resource_kind="agent_task",
+            resource_id=own,
+            reason_code="launch_unconfirmed",
+        )
+        before = await admission_audit(tenant)
+        assert before == dict(
+            events=4,
+            unknown_outcome=1,
+            unresolved_schedule=2,
+            no_job_id=1,
+            unresolved_job=1,
+            detached_job=0,
+            direct_job=1,
+            conflicting_job=1,
+            job_time_drift=0,
+            legacy_cursor_reference=0,
+        )
+        with workspace.scope(1):
+            assert not any((await admission_audit(other)).values())
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(Job).filter_by(id=job.id))
+            await db.execute(delete(AgentTask).filter_by(id=own))
+        assert await admission_audit(tenant) == {
+            **before,
+            "unresolved_schedule": 4,
+            "unresolved_job": 3,
+            "direct_job": 0,
+            "conflicting_job": 0,
+        }

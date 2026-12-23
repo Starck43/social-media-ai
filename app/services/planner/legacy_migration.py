@@ -20,6 +20,7 @@ from app.models.planner import (
     TaskLink,
 )
 from app.models.scheduling import AgentTask
+from app.tasks.schedule_storage import require_schedule_storage
 
 PLANNER_NAMESPACE = "planner"
 AGENT_NAMESPACE = "agent"
@@ -275,6 +276,10 @@ class LegacyCompatibilityWriter:
         return row.updated_at
 
     async def _mapping(self, session, reference: LegacyReference, *, lock: bool = True):
+        # Retained aliases remain readable. A detached schedule cannot change
+        # a mirror or mark its canonical task deleted after the store retires.
+        if lock and reference.namespace == AGENT_NAMESPACE:
+            await require_schedule_storage(session)
         query = select(LegacyTaskId).where(
             LegacyTaskId.tenant_id == reference.tenant_id,
             LegacyTaskId.legacy_namespace == reference.namespace,
@@ -647,6 +652,7 @@ class LegacyCompatibilityWriter:
             raise LegacyIdentityError("task_link_relation_invalid")
         if from_task_id == to_task_id:
             raise LegacyIdentityError("task_link_self_reference")
+        await require_schedule_storage(session)
         existing = await session.scalar(
             select(TaskLink).where(
                 TaskLink.tenant_id == tenant_id,
@@ -723,6 +729,7 @@ class LegacyBackfillService:
             raise LegacyIdentityError("invalid_workspace")
         from app.models import Tenant
 
+        await require_schedule_storage(session)
         if await session.scalar(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update()) is None:
             raise LegacyIdentityError("backfill_workspace_unavailable")
         existing = await session.scalar(
@@ -750,6 +757,8 @@ class LegacyBackfillService:
             raise LegacyIdentityError("invalid_backfill_limit")
         if run.status not in {"running", "paused"}:
             raise LegacyIdentityError("backfill_not_resumable")
+        # One batch covers both namespaces, including the replay cursors.
+        await require_schedule_storage(session)
         run.status = "running"
         processed = 0
         processed += await self._process_planner(session, run, limit)

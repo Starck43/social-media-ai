@@ -18,7 +18,7 @@ from app.core.permissions import get_current_user
 from app.core.pii import encrypt_pii
 from app.core.tenant_context import current_tenant_id
 from app.models import AgentTask, Job, Source, TenantUser
-from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun
+from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun, TaskTrigger
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.notifications.attention import schedule_destinations
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -596,6 +596,91 @@ async def test_hidden_schedule_does_not_consume_page(history):
     assert [r["id"] for r in await tasks.task_list()] == [old.id + 1, old.id + 2]
     for offset in (0, 1):
         assert [r.id for r in await api.list_tasks(1, offset)] == [old.id + offset + 1]
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["mapped", "transferred", "missing", "tombstone", "malformed", "restricted", "hidden", "deleted", "revoked"],
+)
+async def test_retired_writes_during_parking(history, workspace, state):
+    old, mirror, jobs = history
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
+        alias = await db.scalar(select(LegacyTaskId).filter_by(task_id=mirror.id))
+        if state == "transferred":
+            alias.details = {**alias.details, "execution_owner": "task_trigger"}
+        elif state == "missing":
+            await db.delete(alias)
+        elif state == "tombstone":
+            alias.details = {"deleted": True, "execution_owner": "task_trigger"}
+        elif state == "malformed":
+            alias.details = ["invalid"]
+        elif state == "restricted":
+            alias.resolution, alias.task_id = "restricted", None
+        elif state == "hidden":
+            await db.execute(
+                update(Task)
+                .filter_by(id=mirror.id)
+                .values(visibility="private", owner_user_id=workspace.other_user.id, assignee_id=None)
+            )
+        elif state == "deleted":
+            await db.execute(update(Task).filter_by(id=mirror.id).values(deleted_at=datetime.now(timezone.utc)))
+        elif state == "revoked":
+            await db.execute(
+                update(TenantUser).filter_by(tenant_id=old.tenant_id, user_id=workspace.user.id).values(is_active=False)
+            )
+
+    async def snapshot():
+        async with async_session_maker() as db:
+            assert not await db.scalar(select(Job.id)) and not await db.scalar(select(TaskRun.id))
+            assert not await db.scalar(select(TaskTrigger.id))
+            cards = (
+                await db.execute(select(Task.id, Task.version, Task.deleted_at, Task.paused_at).order_by(Task.id))
+            ).all()
+            mapping = (
+                await db.execute(
+                    select(LegacyTaskId.task_id, LegacyTaskId.resolution, LegacyTaskId.details).filter_by(id=alias.id)
+                )
+            ).one_or_none()
+            return cards, mapping
+
+    resolver = f"/api/v2/tasks/legacy/agent/{old.id}"
+    card = "/api/v2/tasks/{task_id}"
+
+    async def check(code):
+        for method, suffix, commands in (
+            ("PATCH", "", [f"PATCH {card}"]),
+            ("PATCH", "/pause?resume=true", [f"POST {card}/schedule"]),
+            ("DELETE", "", [f"POST {card}/delete/preview", f"POST {card}/delete"]),
+            ("POST", "/run", [f"POST {card}/runs"]),
+        ):
+            response = await client.request(method, f"/api/v1/tasks/{old.id}{suffix}")
+            assert "location" not in response.headers
+            if code is None:
+                assert response.status_code == 404 and response.json() == {"detail": "Task not found"}
+            else:
+                assert response.status_code == 409
+                assert response.json() == {"detail": {"code": code, "resolve": resolver, "after_resolution": commands}}
+
+    before = await snapshot()
+    report = await inventory(old.tenant_id)
+    codes = {"mapped": "legacy_write_retired", "transferred": "execution_transferred"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=await _private_app(), raise_app_exceptions=False), base_url="http://test"
+    ) as client:
+        if state in codes or state == "missing":
+            await check(codes.get(state, "legacy_write_retired"))
+        async with _park_history(old, mirror, seal=True, archive=False):
+            await check(codes.get(state))
+            if state in codes:
+                assert (await client.get(resolver)).json()["task"]["id"] == mirror.id != old.id
+                with workspace.scope(1):
+                    await check(None)
+            assert await snapshot() == before
+        if state in codes or state == "missing":
+            await check(codes.get(state, "legacy_write_retired"))
+    assert await snapshot() == before
+    assert await inventory(old.tenant_id) == report
 
 
 async def _issued_targets(old_id, target, *, original_only=False):

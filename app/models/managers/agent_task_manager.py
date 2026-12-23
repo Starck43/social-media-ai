@@ -78,14 +78,19 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if not has_permission(user, "job", ActionType.UPDATE):
             raise PermissionDeniedError("Missing permission: job.update")
 
-    # --- permission-gated writes (user surfaces: web, agent tools, CLI) ----
+    @staticmethod
+    def _validate_write_fields(kwargs: dict[str, Any]) -> None:
+        """Keep ORM assignment out of scoped ID validation and source link changes."""
+        reserved = {"launch_key", "launch_fingerprint", "launch_job_id"}.intersection(kwargs)
+        if reserved:
+            raise ValueError(f"Task launch identity fields are server-managed: {', '.join(sorted(reserved))}")
+        if {"tenant", "agent_scenario", "sources"}.intersection(kwargs):
+            raise ValueError("AgentTask relationships cannot be assigned directly")
 
     @require_permission("agenttask", ActionType.CREATE)
     @with_db_session
     async def create(self, session: "AsyncSession", **kwargs: Any) -> "AgentTask":
-        reserved = {"launch_key", "launch_fingerprint", "launch_job_id"}.intersection(kwargs)
-        if reserved:
-            raise ValueError(f"Task launch identity fields are server-managed: {', '.join(sorted(reserved))}")
+        self._validate_write_fields(kwargs)
         if kwargs.get("job_type") == "social.brief":
             raise ValueError("Use the signed morning brief schedule service")
         self._require_job_retention_permission(kwargs.get("job_type"))
@@ -158,9 +163,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
     async def update_by_id(self, instance_id: int, session: "AsyncSession", **kwargs: Any) -> Optional["AgentTask"]:
         if {"id", "tenant_id"}.intersection(kwargs):
             raise ValueError("AgentTask identity fields cannot be updated")
-        reserved = {"launch_key", "launch_fingerprint", "launch_job_id"}.intersection(kwargs)
-        if reserved:
-            raise ValueError(f"Task launch identity fields are server-managed: {', '.join(sorted(reserved))}")
+        self._validate_write_fields(kwargs)
         current = await self._lock_task_for_mutation(session, instance_id)
         if current is None:
             return None
@@ -300,10 +303,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
     async def set_sources(self, task_id: int, source_ids: list[int], session: "AsyncSession | None" = None) -> int:
         """Replace the task's source links with exactly `source_ids`.
 
-        The single write path for the m2m table — the web form, the CLI and the
-        agent tool all call it instead of hand-rolling delete+insert. `session`
-        lets a caller keep the link rewrite inside its own transaction, so a
-        half-saved task can never leave the links behind.
+        Historical callers can pass their session to keep link changes,
+        queued-job cleanup and the schedule edit in one transaction.
         """
         return await self._mutate_task_sources(task_id, source_ids, replace=True, session=session)
 

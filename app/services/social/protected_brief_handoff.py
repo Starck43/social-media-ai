@@ -10,10 +10,9 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, User
+from app.models import User
 from app.models.billing.billing import PersonalBillingAccount, TaskBillingPayer
 from app.models.managers.personal_billing_manager import POLICY_VERSION, PersonalBillingUnavailable
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.billing.payer import resolve_scheduled_task_payer
 from app.services.social import brief_writer
 from app.services.tenancy.plan_catalog import CATALOG_VERSION, PLAN_CATALOG
@@ -91,6 +90,7 @@ def valid_definition(task, selected, proof):
 
 async def authority(db, task, schedule, *, recipient=None):
     """Resolve exact current first-cohort owner, membership, payer and plan under the workspace lock."""
+    from app.models.scheduling.agent_task import agent_task_sources
     from app.services.social.native_morning_brief import _recipient
 
     enabled()
@@ -189,6 +189,8 @@ async def _reviewable(db, tenant, user_id, alias_id, expected_due, now):
     require(task.id == alias_id)
     proof = await authority(db, task, schedule, recipient=recipient)
     await brief_writer._switch_history(db, task, schedule, prior, expected_due, expected_due, now, protected=True)
+    from app.models import AgentTask
+
     version = await db.scalar(
         select(literal_column("agent_tasks.xmin::text")).select_from(AgentTask).filter_by(tenant_id=tenant, id=alias_id)
     )

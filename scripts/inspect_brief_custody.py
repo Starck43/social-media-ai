@@ -28,6 +28,7 @@ from app.services.social import native_morning_brief as native
 from app.services.social.brief_history import _decode_published_window, _message_token
 from app.services.social.morning_brief import local_window, require_actor
 from app.services.social.native_brief_intent import NATIVE_EVENT, NativeIntent, next_local_due, verify_intent
+from app.tasks.schedule_storage import legacy_schedules_available
 from app.types import NotificationType
 from scripts.rehearse_task_fence import _check_target
 
@@ -180,6 +181,12 @@ async def _native_predecessor(db, row, schedule, slot, job, event):
 
 async def _inspect(db, tenant, user, actor, as_of, observed_due):
     with await _authorized_recipient(db, tenant, user, actor):
+        # Missing alias storage cannot prove that the native writer is exclusive.
+        try:
+            live = await legacy_schedules_available(db)
+        except RuntimeError as error:
+            raise _Hold("writer_identity_unbound") from error
+        _require(live, "writer_identity_unbound")
         slots = list(
             await db.scalars(select(MorningBriefOccurrence).filter_by(tenant_id=tenant, user_id=user).limit(2))
         )

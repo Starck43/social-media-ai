@@ -15,9 +15,9 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main chains groups | Show duplicate normalized_label groups (read-only). |
 | python -m cli.main chains merge | Merge duplicate topic chains into the oldest one. Duplicates are detected by ``normalized_label`` (lowercase, ё→е, stemmed). All rows with the same ``normalized_label`` are moved to the oldest chain in that group. |
 | python -m cli.main collect | Run content collection & AI analysis manually (debug/analyst tool). |
-| python -m cli.main collection | Manage task-scoped collection lanes |
-| python -m cli.main collection import | Import VK communities and people from a pasted list as wall lanes. Identity resolution only: VK is read (groups.getById, users.get), content is never collected and nothing is written to VK. |
-| python -m cli.main collection lanes | Plan (and optionally apply) task-scoped collection lanes for a task. |
+| python -m cli.main collection | Preview historical collection lanes |
+| python -m cli.main collection import | Preview VK communities and people from a pasted list as wall lanes. Identity resolution only: VK is read (groups.getById, users.get), content is never collected and nothing is written to VK. |
+| python -m cli.main collection lanes | Preview task-scoped search lanes without changing sources or schedules. |
 | python -m cli.main communications | Thread replies: preview and draft |
 | python -m cli.main communications reply-draft | Create one email reply draft; approval and scheduling stay in the outbox surface. |
 | python -m cli.main communications reply-preview | Show the verified source of a reply: contact, connection and sender identity. |

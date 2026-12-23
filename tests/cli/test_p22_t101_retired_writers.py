@@ -44,12 +44,15 @@ def test_collection_writes_stop_before_operator_scope_file_and_network(monkeypat
         coro.close()
         raise AssertionError("retired command reached operator execution")
 
+    existing = tmp_path / "private.txt"
+    existing.write_text("private-sentinel", encoding="utf-8")
     read = Mock(side_effect=AssertionError("retired command read the import file"))
     monkeypatch.setattr(collection, "_run", unexpected)
     monkeypatch.setattr(Path, "read_text", read)
     for args in (
         ["lanes", "71", "--query", "private", "--retire-source", "5"],
-        ["import", "71", "--file", str(tmp_path / "private.txt")],
+        ["import", "71", "--file", str(existing)],
+        ["import", "71", "--file", str(tmp_path / "missing.txt")],
         ["import", "71", "--community", "private"],
     ):
         result = CliRunner().invoke(main.app, ["collection", *args, "--tenant", "private", "--apply"])

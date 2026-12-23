@@ -17,9 +17,9 @@ from app.models.managers.job_manager import JobManager
 from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
 from app.tasks.cron import next_run_at
 from app.tasks.maintenance import check_guards, previous_job, tick_maintenance
-from app.tasks.runner import tick_tenant
 from scripts.inspect_legacy_tasks import admission_audit
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
+from tests.shared.legacy_enqueue import get_due, tick_tenant
 from tests.shared.maintenance_storage import committed_contraction, observe_private_restart, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -159,7 +159,7 @@ async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace
     manager = AgentTaskManager()
     with workspace.scope():
         task_id = await _seed(tenant)
-        (observed,) = await manager.get_due(NOW)
+        (observed,) = await get_due(NOW)
         assert observed.id == task_id
         await _move(tenant, task_id)
         args = dict(scheduled=True, expected_next_run_at=observed.next_run_at, now=NOW)

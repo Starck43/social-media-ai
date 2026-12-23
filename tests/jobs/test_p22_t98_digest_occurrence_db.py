@@ -25,12 +25,12 @@ from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun
 from app.services.digest import subscriptions
 from app.services.digest.checkpoints import transition
-from app.tasks.runner import tick_tenant
 from scripts import rehearse_digest_occurrence as drill
 from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
+from tests.shared.legacy_enqueue import tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

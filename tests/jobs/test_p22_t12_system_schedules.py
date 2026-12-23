@@ -15,9 +15,9 @@ from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS, ensure_default_tasks
 from app.tasks.cron import next_run_at
-from app.tasks.runner import tick_tenant
 from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.maintenance_queues import approval, outbox, reminder
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

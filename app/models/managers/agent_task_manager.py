@@ -654,28 +654,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         )
         return {t.id: self._task_effectively_active(t, active) for t in tasks}
 
-    async def get_due(self, now: Optional[datetime] = None) -> list["AgentTask"]:
-        """AgentTasks that are active and due for enqueueing (next_run_at stored in UTC).
-
-        Only *effectively* active tasks are returned: one bound to a deactivated
-        scenario, or a source-based task (collect/analyze) with no active source
-        to operate on, is skipped, so the queue is not formed for it.
-        """
-        from app.core.database import async_session_maker
-
-        now = now or datetime.now(timezone.utc)
-        async with async_session_maker() as db:
-            if not await legacy_schedules_available(db):
-                return []
-            due = await self.filter(session=db, is_active=True, next_run_at__lte=now).prefetch_related(
-                "sources", "agent_scenario"
-            )
-        due = [row for row in due if not delivery_paused(row.job_type)]
-        if not due:
-            return []
-        active = await self.get_workspace_active_source_ids()
-        return [t for t in due if self._task_effectively_active(t, active)]
-
     async def _admit_task_run(
         self,
         task_id: int,

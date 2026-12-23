@@ -22,9 +22,9 @@ from app.main import create_application
 from app.models import AgentTask, Job, Platform, Source, User
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.tenant_manager import TenantUserManager, tenants
-from app.tasks import runner as runner_module
 from app.tasks.cron import next_run_at, resolve_tz
 from app.types import SourceType
+from tests.shared.legacy_enqueue import get_due, tick_tenant
 
 WORKSPACE_TZ = "Asia/Yekaterinburg"  # UTC+5, deliberately not Europe/Moscow
 CRON = "0 9 * * *"
@@ -132,9 +132,9 @@ async def test_tick_advances_a_task_in_the_workspace_zone(client: AsyncClient) -
         with tenant_scope(tenant_id), permission_scope(None):
             assert get_current_user() is None
             assert not has_permission(None, "agenttask", "create"), "arrange authority must not leak into tick"
-            assert {row.id for row in await AgentTaskManager().get_due(now)} == {task.id}
+            assert {row.id for row in await get_due(now)} == {task.id}
             tenant = await tenants.get(id=tenant_id)
-            stats = await runner_module.tick_tenant(tenant_id, now=now, tz=resolve_tz(tenant))
+            stats = await tick_tenant(tenant_id, now=now, tz=resolve_tz(tenant))
             assert not has_permission(None, "agenttask", "create")
 
         assert stats["enqueued"] == 1, "the due task must have been enqueued"
@@ -211,8 +211,8 @@ async def test_workspace_tick_does_not_enqueue_or_advance_foreign_due_tasks(clie
         with tenant_scope(tenant_id), permission_scope(None):
             assert get_current_user() is None
             assert not has_permission(None, "agenttask", "create")
-            assert {row.id for row in await AgentTaskManager().get_due(now)} == {own_task.id}
-            stats = await runner_module.tick_tenant(tenant_id, now=now, tz=WORKSPACE_TZ)
+            assert {row.id for row in await get_due(now)} == {own_task.id}
+            stats = await tick_tenant(tenant_id, now=now, tz=WORKSPACE_TZ)
             assert stats == {"due": 1, "enqueued": 1, "failed": 0}
             refreshed = await AgentTask.objects.get(id=own_task.id)
             assert refreshed.next_run_at == next_run_at(CRON, WORKSPACE_TZ, after=now)

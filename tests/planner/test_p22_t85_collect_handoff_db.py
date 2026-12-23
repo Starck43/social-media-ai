@@ -26,12 +26,12 @@ from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import handle_task_run
-from app.tasks.runner import tick_tenant
 from app.tasks.schedule_storage import ScheduleRetired
 from scripts.rehearse_collect_handoff import reverse, switch
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import prepare_collection as _prepare
 from tests.shared.collect_handoff import switch_collection as _switch
+from tests.shared.legacy_enqueue import tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

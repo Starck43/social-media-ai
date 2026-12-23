@@ -13,11 +13,11 @@ from app.models.billing.billing import PersonalBillingAccount
 from app.models.planner import TaskRun
 from app.services.digest import protected_handoff as handoff
 from app.services.digest.native_subscriptions import admit_due_subscription
-from app.tasks.runner import tick_tenant
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
 from tests.jobs.test_p22_t98_digest_custody_db import UTC, ZONE, _execute, _native_history
+from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.payer_cleanup import purge_task_payer_consents
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

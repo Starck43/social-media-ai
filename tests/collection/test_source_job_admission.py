@@ -671,21 +671,6 @@ async def test_manual_wrapper_does_not_return_or_execute_conflicting_task_job():
 
 
 @pytest.mark.asyncio
-async def test_scheduler_does_not_count_busy_occurrence_as_enqueued():
-    f = Fixture()
-    task = f.task()
-    f.old_job(payload={"source_ids": [1]})
-    f.task_manager.get_due = AsyncMock(return_value=[task])
-    runner = load_isolated_source(
-        "app.tasks.isolated_busy_runner",
-        ROOT / "app/tasks/runner.py",
-        f.imports | {"app.models.managers.agent_task_manager": NS(AgentTaskManager=lambda: f.task_manager)},
-    )
-    assert await runner.tick_tenant(7, now=NOW) == {"due": 1, "enqueued": 0, "failed": 0}
-    assert task.next_run_at == NOW
-
-
-@pytest.mark.asyncio
 async def test_web_queue_reports_existing_job_without_claiming_it():
     # Same AST route harness used by the preceding retry slice. Only imports
     # at application boundaries are replaced; execute/claim is not invoked.

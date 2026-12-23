@@ -45,20 +45,30 @@ async def test_isolated_digest_tick_never_opens_an_ordinary_database(monkeypatch
     }
 
 
-async def test_ordinary_tenant_tick_keeps_legacy_output_and_never_resolves_native_cursor(monkeypatch):
-    now = datetime(2026, 12, 14, 6, tzinfo=timezone.utc)
-    alias = SimpleNamespace(id=2, next_run_at=now)
-    get_due = AsyncMock(return_value=[alias])
-    legacy = AsyncMock(return_value={"status": "enqueued", "job": SimpleNamespace(id=3)})
-    digest = AsyncMock()
-    monkeypatch.setattr(runner.tasks, "get_due", get_due)
-    monkeypatch.setattr(runner.tasks, "_admit_task_run", legacy)
-    monkeypatch.setattr(native_subscriptions, "tick_isolated_subscription", digest)
+async def test_runner_polls_only_canonical_triggers_and_maintenance(monkeypatch):
+    from app.core.tenant_context import current_tenant_id
+    from app.models import Tenant
+    from app.services.task_run_triggers import task_trigger_service
+    from app.tasks import maintenance
+
+    tenant = SimpleNamespace(id=1, timezone="UTC")
+    monkeypatch.setattr(Tenant.objects, "filter", AsyncMock(return_value=[tenant]))
+    calls = []
+
+    async def triggers(tenant_id, now):
+        assert tenant_id == current_tenant_id() == 1
+        calls.append(now)
+        return {"due": 2, "enqueued": 1, "failed": 0}
+
+    async def system(tenant_id, now, zone):
+        assert tenant_id == current_tenant_id() == 1 and now == calls[0]
+        return {"due": 1, "enqueued": 0, "failed": 1}
+
+    monkeypatch.setattr(task_trigger_service, "tick", triggers)
+    monkeypatch.setattr(maintenance, "tick_maintenance", system)
     monkeypatch.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", True)
-    assert await runner.tick_tenant(1, now=now, tz="UTC") == {"due": 1, "enqueued": 1, "failed": 0}
-    get_due.assert_awaited_once_with(now)
-    legacy.assert_awaited_once_with(2, now=now, scheduled=True, expected_next_run_at=now, timezone_name="UTC")
-    digest.assert_not_awaited()
+    assert await runner.tick() == {"tenants": 1, "due": 3, "enqueued": 1, "failed": 1}
+    assert not hasattr(runner, "tick_tenant")
 
 
 @pytest.mark.parametrize("isolated_tick", [False, True])

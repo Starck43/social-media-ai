@@ -10,13 +10,13 @@ from app.core.tenant_context import tenant_scope
 from app.models import DigestRun, DigestSubscriptionBatch, Job
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.services.digest import protected_handoff
-from app.tasks.runner import tick_tenant
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
 from tests.jobs.test_p22_t98_digest_custody_db import ZONE, _execute, _state
 from tests.jobs.test_p22_t98_protected_handoff_db import _due_job, _stage
 from tests.jobs.test_p22_t98_protected_handoff_db import protected as protected
 from tests.shared.delivery_retention import expire_first_delivery, payer_snapshot
+from tests.shared.legacy_enqueue import tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

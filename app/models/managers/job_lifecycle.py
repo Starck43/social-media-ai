@@ -443,15 +443,6 @@ class JobLifecycleMixin:
             # Return success only after the cancellation commit is acknowledged.
         return True
 
-    async def _record_task_result(self, job: "Job", status: str, error: Optional[str] = None) -> None:
-        """Mirror the job outcome onto its AgentTask (if any) so the task's
-        `last_status`/`last_error`/`last_run_at` reflect the real run result."""
-        if not job.agent_task_id:
-            return
-        from app.models.managers.agent_task_manager import AgentTaskManager
-
-        await AgentTaskManager().record_result(job.agent_task_id, status=status, error=error)
-
     @staticmethod
     async def _write_task_outcome(
         session: "AsyncSession",
@@ -460,6 +451,7 @@ class JobLifecycleMixin:
         status: str,
         error: Optional[str],
         completed_at: datetime,
+        refresh_alias: bool = False,
     ) -> None:
         """Write only the claim's owned Task using the caller-owned transaction.
 
@@ -477,7 +469,7 @@ class JobLifecycleMixin:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if task is None:
+        if task is None or (refresh_alias and task.job_type != claim.job_type):
             raise RuntimeError("Job task outcome target unavailable; completion not committed.")
         task.last_run_at = completed_at
         task.last_status = status
@@ -490,6 +482,13 @@ class JobLifecycleMixin:
             # still scheduled to fire again.
             task.is_active = False
             task.next_run_at = None
+        if refresh_alias:
+            # Checkpoint jobs also maintained the existing compatibility mirror.
+            # Flush before fingerprinting the updated schedule in this transaction.
+            from app.services.planner.legacy_migration import compatibility_writer
+
+            await session.flush()
+            await compatibility_writer.refresh_agent(session, task)
 
     async def _finalize_claim(
         self,

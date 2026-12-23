@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from app.core.database import with_db_session
@@ -609,17 +608,3 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             else await self.get_workspace_active_source_ids()
         )
         return {t.id: self._task_effectively_active(t, active) for t in tasks}
-
-    @with_db_session
-    async def record_result(
-        self, task_id: int, status: str, error: Optional[str] = None, *, session: "AsyncSession"
-    ) -> None:
-        """Project a worker outcome onto a retained schedule and its alias together."""
-        from app.services.planner.legacy_migration import compatibility_writer
-
-        await require_schedule_storage(session)
-        row = await super()._update_row(
-            task_id, session=session, last_run_at=datetime.now(timezone.utc), last_status=status, last_error=error
-        )
-        if row is not None:
-            await compatibility_writer.refresh_agent(session, row)

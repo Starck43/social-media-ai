@@ -3,7 +3,7 @@
 Coverage:
 - a failing job marks its AgentTask failed and creates an API_ERROR notification;
 - a successful job marks its AgentTask ok and creates a REPORT_READY notification;
-- AgentTaskManager.record_result writes last_status/last_error/last_run_at.
+- a claimed terminal failure writes last_status/last_error/last_run_at.
 """
 
 import secrets
@@ -12,9 +12,9 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.tenant_context import tenant_scope
+from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.dispatcher import _notify_job_result, execute_job
 from app.models import AgentTask, Job, Notification
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.tenant_manager import tenants
 
 
@@ -57,13 +57,12 @@ async def _tenant():
         await tenants.delete_by_id(t.id)
 
 
-# ── AgentTaskManager.record_result ──────────────────────────────────────────
-
-
-async def test_record_result_sets_status_and_error(_tenant):
-    with tenant_scope(bypass=True):
+async def test_claimed_failure_sets_status_and_error(_tenant):
+    with tenant_scope(_tenant):
         task = await _make_task(_tenant)
-        await AgentTaskManager().record_result(task.id, status="failed", error="boom")
+        job = await _make_job(_tenant, task.id)
+        receipt = await Job.objects.mark_failed(job.id, "boom", claim=JobClaim.capture(job))
+        assert receipt.acknowledgement == OutcomeAck.FAILED
         task = await AgentTask.objects.get(id=task.id)
         assert task.last_status == "failed"
         assert task.last_error == "boom"

@@ -22,6 +22,7 @@ from sqlalchemy import select, text, update
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
+from app.jobs.claim_outcomes import JobClaim
 from app.models import AgentTask, DigestRun, Job, Source, Tenant
 from app.services.digest.checkpoint_store import DeliveryAuthorizationError, locked_checkpoint
 from app.services.digest.checkpoints import load_checkpoint
@@ -78,13 +79,25 @@ def _reference(result: Any) -> dict[str, Any] | None:
     return deepcopy(ref)
 
 
-def _check_claim(row: Job | None, job: Any) -> None:
+def _check_claim(row: Job | None, job: Any) -> JobClaim:
+    # Digest jobs never own a canonical TaskRun. JobClaim captures that
+    # reference only for task.execute, so reject mixed identities explicitly.
     if (
-        row is None or row.tenant_id != _scope() or row.job_type != "digest" or row.status != "running"
-        or row.agent_task_id != job.agent_task_id or row.attempts != job.attempts
-        or row.started_at != job.started_at or row.started_at is None
+        row is None
+        or row.tenant_id != _scope()
+        or row.job_type != "digest"
+        or row.task_run_id is not None
+        or job.task_run_id is not None
     ):
         raise DeliveryFailure("job_claim_lost")
+    try:
+        claim = JobClaim.capture(job)
+        current = JobClaim.capture(row)
+    except ValueError:
+        raise DeliveryFailure("job_claim_lost") from None
+    if current != claim:
+        raise DeliveryFailure("job_claim_lost")
+    return claim
 
 
 async def _owned_job(session, job: Any, *, lock: bool = False) -> Job:
@@ -442,30 +455,39 @@ async def execute_digest_job(job: Any, payload: dict[str, Any], legacy_handler) 
 
 
 async def finalize_digest_job(job: Any, *, result=None, failure=None, allow_retry=True) -> bool | None:
-    """Claim-fenced terminal/retry update. None means another worker owns it.
+    """Settle the locked attempt and its terminal schedule summary together.
 
-    Unlike generic JobManager writes, this cannot complete/fail a newer claim.
-    Persisted checkpoint metadata survives every retry and terminal failure.
+    None means claim loss. Previously committed delivery and cost evidence
+    survives even if this transaction cannot commit.
     """
+    from app.models.managers.job_manager import JobManager
+
     retry = False
     async with async_session_maker() as session:
         async with session.begin():
-            row = await session.scalar(select(Job).where(
-                Job.id == job.id, Job.tenant_id == _scope(),
-            ).with_for_update())
+            row = await session.scalar(select(Job).where(Job.id == job.id, Job.tenant_id == _scope()).with_for_update())
             try:
-                _check_claim(row, job)
+                claim = _check_claim(row, job)
             except DeliveryFailure:
                 return None
             now = datetime.now(timezone.utc)
             if failure is None:
                 ref = _reference(row.result)
-                if result.get("status") != "sent" or result.get(REFERENCE_KEY) != ref or ref is None:
+                if (
+                    ref is None
+                    or ref["task_id"] != claim.agent_task_id
+                    or result.get("status") != "sent"
+                    or result.get(REFERENCE_KEY) != ref
+                ):
                     raise DeliveryFailure("invalid_checkpoint_completion")
                 row.result = {**(row.result or {}), **result}
                 row.status, row.error, row.finished_at = "done", None, now
             else:
-                safe = failure if isinstance(failure, DeliveryFailure) else DeliveryFailure("checkpoint_execution_requires_review")
+                safe = (
+                    failure
+                    if isinstance(failure, DeliveryFailure)
+                    else DeliveryFailure("checkpoint_execution_requires_review")
+                )
                 # Only server-owned persisted identity is authoritative.
                 details = {k: v for k, v in safe.result.items() if k != REFERENCE_KEY}
                 row.result = {**(row.result or {}), **details}
@@ -478,10 +500,13 @@ async def finalize_digest_job(job: Any, *, result=None, failure=None, allow_retr
                     row.locked_at = None
                 else:
                     row.finished_at = now
-            finished = row
-    if not retry:
-        from app.models.managers.job_manager import JobManager
-        await JobManager()._record_task_result(
-            finished, status="ok" if failure is None else "failed", error=finished.error,
-        )
+            if not retry and claim.agent_task_id is not None:
+                await JobManager._write_task_outcome(
+                    session,
+                    claim,
+                    status="ok" if failure is None else "failed",
+                    error=row.error,
+                    completed_at=now,
+                    refresh_alias=True,
+                )
     return retry

@@ -272,10 +272,9 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
         job, claim = await self.acquired()
         task_before = await self.task_state()
         with patch.object(self.manager, "_write_task_outcome", AsyncMock()) as atomic:
-            with patch.object(self.manager, "_record_task_result", AsyncMock()) as detached:
-                receipt = await self.done(claim, result={"status": "ok"})
+            receipt = await self.done(claim, result={"status": "ok"})
         atomic.assert_not_awaited()
-        detached.assert_not_awaited()
+        self.assertFalse(hasattr(self.manager, "_record_task_result"))
         self.assertEqual(receipt.acknowledgement, OutcomeAck.DONE)
         self.assertEqual((await self.read(job.id)).status, "done")
         self.assertEqual(await self.task_state(), task_before)

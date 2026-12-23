@@ -590,35 +590,48 @@ async def execute_job(job: Any, handler: Callable, *, allow_retry: bool = True) 
             checkpoint_mode = enabled() or REFERENCE_KEY in (getattr(job, "result", None) or {})
         if not checkpoint_mode:
             return await _execute_ordinary(job, handler, payload, allow_retry=allow_retry)
-        # Keep checkpoint dispatch/finalization, including persisted-reference routing.
+        from app.services.ai.catalog_execution import run_with_job_catalog
+        from app.services.digest.delivery_outcomes import DeliveryFailure
+        from app.services.digest.job_delivery import execute_digest_job, finalize_digest_job
+
+        async def scoped_digest(digest_payload):
+            return await run_with_job_catalog(job, handler, digest_payload)
+
         try:
-            from app.services.ai.catalog_execution import run_with_job_catalog
-            from app.services.digest.job_delivery import execute_digest_job, finalize_digest_job
-
-            async def scoped_digest(digest_payload):
-                return await run_with_job_catalog(job, handler, digest_payload)
-
             result = await execute_digest_job(job, payload, scoped_digest)
-            if await finalize_digest_job(job, result=result) is None:
-                _log_job(logging.WARNING, "job_completion_claim_lost", job, error_code="claim_lost")
-                return None
-            _log_job(logging.INFO, "job_done", job)
-            if not (isinstance(result, dict) and result.get("status") == "skipped"):
-                await _notify_job_result(job, success=True, result=result)
         except Exception as error:
-            from app.services.digest.delivery_outcomes import DeliveryFailure
-            from app.services.digest.job_delivery import finalize_digest_job
-
-            retry = allow_retry and (not isinstance(error, DeliveryFailure) or error.retryable)
-            will_retry = await finalize_digest_job(job, failure=error, allow_retry=retry)
-            if will_retry is None:
-                _log_job(logging.WARNING, "job_outcome_claim_lost", job, error_code="claim_lost")
-                return None
-            if will_retry:
-                _log_job(logging.WARNING, "job_retry_scheduled", job, error_code=_error_kind(error))
+            failure = error
+        else:
+            try:
+                settled = await finalize_digest_job(job, result=result)
+            except DeliveryFailure as error:
+                # A rejected checkpoint result is a known delivery failure.
+                failure = error
+            except Exception as error:
+                # A sent part may already have a receipt. Never try a second write.
+                _outcome_write_failed(job, error)
             else:
-                _log_job(logging.ERROR, "job_failed_terminal", job, error_code=_error_kind(error))
-                await _notify_job_result(job, success=False, error=_FAILURE_MESSAGE)
+                if settled is None:
+                    _log_job(logging.WARNING, "job_completion_claim_lost", job, error_code="claim_lost")
+                    return None
+                _log_job(logging.INFO, "job_done", job)
+                if not (isinstance(result, dict) and result.get("status") == "skipped"):
+                    await _notify_job_result(job, success=True, result=result)
+                return None
+
+        retry = allow_retry and (not isinstance(failure, DeliveryFailure) or failure.retryable)
+        try:
+            will_retry = await finalize_digest_job(job, failure=failure, allow_retry=retry)
+        except Exception as error:
+            _outcome_write_failed(job, error)
+        if will_retry is None:
+            _log_job(logging.WARNING, "job_outcome_claim_lost", job, error_code="claim_lost")
+            return None
+        if will_retry:
+            _log_job(logging.WARNING, "job_retry_scheduled", job, error_code=_error_kind(failure))
+        else:
+            _log_job(logging.ERROR, "job_failed_terminal", job, error_code=_error_kind(failure))
+            await _notify_job_result(job, success=False, error=_FAILURE_MESSAGE)
         return None
 
 

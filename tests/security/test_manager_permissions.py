@@ -3,8 +3,8 @@
 `AgentTaskManager`, `AgentScenarioManager` and `SourceManager` gate their
 user-facing writes with `@require_permission` from `app/core/permissions.py`
 (the same predicate the API/console/web use: `User.has_perm_for()`).
-Bookkeeping writes (`record_result`, `update_last_checked`)
-stay unchecked — the scheduler/collector/worker run without a user context.
+A worker holding a matching claim can settle its job without user grants.
+Source bookkeeping remains available to the collector.
 
 Reads stay open (tenant scoping already isolates data); bypass and
 anonymous denial are verified per manager.
@@ -116,13 +116,19 @@ async def test_task_writes_deny_viewer_allow_admin_and_pass_bypass():
 
 
 async def test_worker_can_record_an_outcome_without_user_write_grants(workspace):
-    from app.models import AgentTask
+    from app.jobs.claim_outcomes import JobClaim, OutcomeAck
+    from app.models import AgentTask, Job
 
     tenant = workspace.tenants[0].id
     with workspace.scope():
         task = await AgentTask.objects.create(name="receipt", cron_expr="@once", job_type="digest")
+        pending = await Job.objects.enqueue("digest", agent_task_id=task.id)
+        acquired = await Job.objects.claim_job(pending.id)
     with tenant_scope(tenant), _member(workspace.other_user, "viewer"):
-        await AgentTaskManager().record_result(task.id, "failed", "synthetic")
+        receipt = await Job.objects.mark_failed(
+            pending.id, "synthetic", allow_retry=False, claim=JobClaim.capture(acquired)
+        )
+        assert receipt.acknowledgement == OutcomeAck.FAILED
         recorded = await AgentTask.objects.get(id=task.id)
         assert (recorded.last_status, recorded.last_error) == ("failed", "synthetic")
         assert recorded.last_run_at is not None

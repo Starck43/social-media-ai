@@ -154,7 +154,6 @@ async def test_missing_legacy_job_cannot_be_treated_as_first_occurrence(drill, w
 
 async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace):
     from app.models.managers.agent_task_manager import AgentTaskManager
-    from app.tasks.schedule_storage import ScheduleRetired
 
     tenant = workspace.tenants[0].id
     manager = AgentTaskManager()
@@ -167,8 +166,7 @@ async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace
         async with without_schedules(alias=(tenant, task_id), seal=True):
             assert await LegacyAdmission()._admit_task_run(task_id, **args) is None
             assert await LegacyAdmission()._admit_task_run(task_id, **args, _scheduled_digest=True) is None
-            with pytest.raises(ScheduleRetired):
-                await manager.record_result(task_id, "failed")
+            assert not hasattr(manager, "record_result")
             async with async_session_maker() as db:
                 assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None
                 cursor = await _transferred(db, task_id)

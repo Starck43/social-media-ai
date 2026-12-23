@@ -22,7 +22,6 @@ real database and is marked `@pytest.mark.tenancy`.
 from __future__ import annotations
 
 import secrets
-import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -32,7 +31,6 @@ from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Platform, Source
 from app.models.managers.agent_task_manager import AgentTaskManager
-from app.models.managers.tenant_manager import tenants
 from app.services.collection.lane_import import (
     KIND_COMMUNITY,
     KIND_PERSON,
@@ -429,12 +427,7 @@ def test_plan_run_twice_yields_the_same_decisions() -> None:
 # --- applying (real database) -----------------------------------------------
 
 
-@pytest.fixture
-async def workspace():
-    """A fresh workspace so the tenant guard is exercised for real."""
-    tenant = await tenants.create(name="Lane import", slug=f"laneimport{secrets.token_hex(4)}")
-    yield tenant
-    await tenants.delete_by_id(tenant.id)
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 
 
 @pytest.fixture
@@ -451,7 +444,7 @@ async def platform():
 @pytest.fixture
 async def task(workspace):
     """A collecting task in the workspace, without any linked source."""
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         created = await AgentTask.objects.create(
             name=f"import-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
@@ -461,7 +454,7 @@ async def task(workspace):
             next_run_at=None,
         )
     yield created
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         await AgentTask.objects.delete_by_id(created.id)
 
 
@@ -483,7 +476,7 @@ async def _planned(task_row, targets, platform, *, prefetch: bool = True):
 
 @pytest.mark.tenancy
 async def test_apply_creates_task_owned_wall_lanes(workspace, task, platform) -> None:
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         plan = await _planned(await _load(task.id), [_community(), _person()], platform)
 
         result = await apply_lane_import(plan)
@@ -505,7 +498,7 @@ async def test_apply_creates_task_owned_wall_lanes(workspace, task, platform) ->
 
 @pytest.mark.tenancy
 async def test_a_second_apply_creates_nothing_new(workspace, task, platform) -> None:
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         plan = await _planned(await _load(task.id), [_community()], platform)
 
         first = await apply_lane_import(plan)
@@ -520,7 +513,7 @@ async def test_a_second_apply_creates_nothing_new(workspace, task, platform) -> 
 
 @pytest.mark.tenancy
 async def test_apply_reuses_an_existing_workspace_source_untouched(workspace, task, platform) -> None:
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         existing = await Source.objects.create(
             platform_id=platform.id,
             name="Древиз каталог",
@@ -549,7 +542,7 @@ async def test_apply_reuses_an_existing_workspace_source_untouched(workspace, ta
 
 @pytest.mark.tenancy
 async def test_apply_refuses_a_source_owned_by_another_task(workspace, task, platform) -> None:
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         other = await AgentTask.objects.create(
             name=f"other-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",

@@ -25,7 +25,6 @@ every run test; no test touches the network.
 from __future__ import annotations
 
 import secrets
-import uuid
 from typing import Any
 
 import pytest
@@ -34,7 +33,6 @@ from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, CollectionLaneRun, Platform, Source
 from app.models.managers.agent_task_manager import AgentTaskManager
-from app.models.managers.tenant_manager import tenants
 from app.services.collection.intent import parse_collection_intent
 from app.services.collection.mention_lanes import mention_lane_queries, mention_note
 from app.services.collection.planner import query_source_spec
@@ -84,12 +82,7 @@ def test_the_error_note_stays_one_bounded_sentence() -> None:
 # --- the lane lifecycle (real database) ---------------------------------------
 
 
-@pytest.fixture
-async def workspace():
-    """A fresh workspace so the tenant guard is exercised for real."""
-    tenant = await tenants.create(name="Mention lanes", slug=f"mention{secrets.token_hex(4)}")
-    yield tenant
-    await tenants.delete_by_id(tenant.id)
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 
 
 @pytest.fixture
@@ -106,7 +99,7 @@ async def platform():
 @pytest.fixture
 async def task(workspace):
     """A collecting task in the workspace, without any linked source."""
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         created = await AgentTask.objects.create(
             name=f"mention-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
@@ -116,13 +109,13 @@ async def task(workspace):
             next_run_at=None,
         )
     yield created
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         await AgentTask.objects.delete_by_id(created.id)
 
 
 async def _make_task(workspace, payload: dict[str, Any]) -> AgentTask:
     """A collecting task that carries the given payload from the start."""
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         return await AgentTask.objects.create(
             name=f"mention-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
@@ -156,7 +149,7 @@ async def test_a_phrase_without_a_lane_gets_a_task_owned_lane(workspace, task, p
     payload = _payload(queries=["доставка"])
     spec = query_source_spec(task_id=task.id, platform="vk", query="доставка")
 
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         summary = await _run_step(await _load(task.id), payload)
 
         assert summary["ran"] is True and summary["dry_run"] is False
@@ -179,7 +172,7 @@ async def test_a_phrase_without_a_lane_gets_a_task_owned_lane(workspace, task, p
 async def test_a_second_run_creates_no_duplicate_and_changes_no_link(workspace, task, platform) -> None:
     payload = _payload(queries=["доставка"])
 
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         first = await _run_step(await _load(task.id), payload)
         second = await _run_step(await _load(task.id), payload)
 
@@ -197,7 +190,7 @@ async def test_a_lane_owned_by_another_task_is_refused_not_taken(workspace, task
     payload = _payload(queries=["доставка"])
     spec = query_source_spec(task_id=task.id, platform="vk", query="доставка")
 
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         other = await AgentTask.objects.create(
             name=f"other-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
@@ -237,7 +230,7 @@ async def test_a_lane_owned_by_another_task_is_refused_not_taken(workspace, task
 async def test_all_mode_produces_one_joined_lane(workspace, task, platform) -> None:
     payload = _payload(queries=["доставка", "пицца"], queries_match="all")
 
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         summary = await _run_step(await _load(task.id), payload)
 
         assert summary["total"] == 1
@@ -252,7 +245,7 @@ async def test_all_mode_produces_one_joined_lane(workspace, task, platform) -> N
 async def test_any_mode_produces_one_lane_per_phrase(workspace, task, platform) -> None:
     payload = _payload(queries=["доставка", "пицца"], queries_match="any")
 
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         summary = await _run_step(await _load(task.id), payload)
 
         assert summary["total"] == 2
@@ -266,7 +259,7 @@ async def test_any_mode_produces_one_lane_per_phrase(workspace, task, platform) 
 async def test_a_dry_run_creates_nothing_and_reports_the_missing_phrases(workspace, task, platform) -> None:
     payload = _payload(queries=["доставка", "пицца"])
 
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         summary = await _run_step(await _load(task.id), payload, dry_run=True)
 
         assert summary["dry_run"] is True
@@ -283,7 +276,7 @@ async def test_a_dry_run_creates_nothing_and_reports_the_missing_phrases(workspa
 @pytest.fixture
 async def wall_source(workspace, platform):
     """A wall source linked to nothing until a test links it to its task."""
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         created = await Source.objects.create(
             platform_id=platform.id,
             name=f"wall-{secrets.token_hex(3)}",
@@ -292,7 +285,7 @@ async def wall_source(workspace, platform):
             is_active=True,
         )
     yield created
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         await Source.objects.delete_by_id(created.id)
 
 
@@ -323,7 +316,7 @@ async def test_a_collected_wall_source_writes_one_evidence_row(workspace, task, 
             "limit_reached": True,
         },
     )
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         await AgentTaskManager().update_by_id(task.id, payload={"collection": {"limit": 2}})
         await AgentTaskManager().set_sources(task.id, [wall_source.id])
 
@@ -353,7 +346,7 @@ async def test_a_failed_source_writes_a_bounded_error_code(workspace, wall_sourc
         monkeypatch,
         RuntimeError("Ошибка API (1051): This method is disabled for your application type"),
     )
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         task = await _make_task(workspace, {"collection": {"limit": 2}})
         try:
             await AgentTaskManager().set_sources(task.id, [wall_source.id])
@@ -389,7 +382,7 @@ async def test_a_created_search_lane_is_collected_and_reported_in_the_same_run(
         monkeypatch,
         {"content_count": 4, "new_items": 4, "selected": 4, "needs_review": 0, "rejected": 0},
     )
-    with tenant_scope(workspace.id), operator_permission_scope():
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         task = await _make_task(workspace, {"collection": {"queries": ["доставка пицца"], "limit": 5}})
         try:
             stats = await handle_collect({"agent_task_id": task.id})

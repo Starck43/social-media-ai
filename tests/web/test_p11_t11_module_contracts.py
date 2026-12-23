@@ -3,7 +3,7 @@
 from typing import get_type_hints
 
 from app.models import AgentTask, Job
-from app.web import task_create_routes, task_forms, task_presenters, task_routes, tasks
+from app.web import task_create_routes, task_forms, task_presenters, task_routes, task_shared, tasks
 from tests.shared import legacy_web_launch
 
 
@@ -21,6 +21,20 @@ def test_compatibility_facade_reexports_canonical_objects():
     assert tasks._check_task_sources is task_forms._check_task_sources
     assert tasks.AgentTask is AgentTask
     assert tasks.Job is Job
+
+
+def test_mounted_web_surface_excludes_the_retired_form_parser():
+    for module in (task_shared, tasks):
+        for name in (
+            "AgentTask",
+            "AgentTaskManager",
+            "_payload_from_form",
+            "_edit_payload",
+            "_check_task_sources",
+            "apply_selection",
+        ):
+            assert not hasattr(module, name)
+            assert name not in module.__all__
 
 
 def test_task_router_has_stable_methods_paths_and_handler_order():

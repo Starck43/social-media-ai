@@ -20,6 +20,7 @@ import re
 import secrets
 from types import SimpleNamespace
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
@@ -254,28 +255,30 @@ async def test_owner_gets_a_form_for_every_step_that_is_not_done() -> None:
             await _drop(user, tenant_id)
 
 
-async def test_wizard_creates_a_source_and_returns_to_the_wizard() -> None:
+@pytest.mark.parametrize("prefix", ["/web", ""])
+async def test_wizard_creates_a_source_and_returns_to_the_wizard(prefix: str) -> None:
+    wizard = f"{prefix}/onboarding"
     async with await _client() as client:
         user, tenant_id = await _register(client, "OnbSource")
         external_id = secrets.token_hex(6)
         source_id = None
         try:
             platform = await _platform_value()
-            token = await _csrf(client, "/onboarding")
+            token = await _csrf(client, wizard)
             resp = await client.post(
-                "/sources",
+                f"{prefix}/sources",
                 data={
                     "name": "Wizard source",
                     "platform": platform,
                     "external_id": external_id,
                     "source_type": "user",
-                    "next": "/onboarding",
+                    "next": wizard,
                     "_csrf": token,
                 },
             )
             # It landed back on the wizard, not on the list page.
             assert resp.status_code == 200
-            assert resp.url.path == "/onboarding"
+            assert resp.url.path == wizard
             assert "добавлен" in resp.text
 
             with tenant_scope(bypass=True):
@@ -285,9 +288,9 @@ async def test_wizard_creates_a_source_and_returns_to_the_wizard() -> None:
 
             # The step reads as done for everyone the wizard is shown to: the
             # source form is gone and task creation uses the canonical editor.
-            page = await client.get("/onboarding")
+            page = await client.get(wizard)
             assert DONE in page.text
-            assert 'action="/sources"' not in page.text, "the completed source step has no form"
+            assert WIZARD_MARKER not in page.text, "the completed source step has no form"
             assert page.text.count(WIZARD_MARKER) + page.text.count(
                 'href="/web/tasks/new" class="ui-button ui-button-soft mt-4"'
             ) == page.text.count(TODO)
@@ -365,25 +368,28 @@ async def test_read_only_member_gets_no_wizard_form_and_cannot_create() -> None:
 async def test_next_cannot_be_an_open_redirect() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "OnbRedir")
+        external_id = secrets.token_hex(6)
         try:
-            token = await _csrf(client, "/onboarding")
-            resp = await client.post(
-                "/sources",
-                data={
-                    "name": "Redirect probe",
-                    "platform": await _platform_value(),
-                    "external_id": secrets.token_hex(6),
-                    "source_type": "user",
-                    "next": "https://evil.example/steal",
-                    "_csrf": token,
-                },
-            )
-            # A rejected `next` falls back to the list page — still ours.
-            assert resp.url.host == "testserver"
-            assert str(resp.url) in ("http://testserver/sources",)
+            data = {
+                "name": "Redirect probe",
+                "platform": await _platform_value(),
+                "external_id": external_id,
+                "source_type": "user",
+                "_csrf": await _csrf(client, "/onboarding"),
+            }
+            for target in (
+                "https://evil.example/steal",
+                "//evil.example/onboarding",
+                "/web/onboarding?next=//evil.example",
+                "/onboarding/extra",
+                "/web/onboarding#step",
+            ):
+                resp = await client.post("/sources", data={**data, "next": target}, follow_redirects=False)
+                assert resp.status_code == 302
+                assert resp.headers["location"] == "/sources"
         finally:
             with tenant_scope(bypass=True):
-                for source in await Source.objects.filter(name="Redirect probe").all():
+                for source in await Source.objects.filter(tenant_id=tenant_id, external_id=external_id).all():
                     await Source.objects.delete(id=source.id)
             await _drop(user, tenant_id)
 

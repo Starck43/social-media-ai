@@ -27,7 +27,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.services.collection.lane_migration import LaneMigrationError, _lane_session
+from app.services.collection.lane_migration import (
+    LaneMigrationError,
+    _held_lane,
+    _lane_session,
+    _locked_lane_candidates,
+    _reuse_refusal,
+)
 from app.services.collection.planner import SourceRef
 
 KIND_COMMUNITY = "community"
@@ -91,6 +97,8 @@ class LaneImportDecision:
     action: str  # reuse | create | skip
     source_id: int | None = None  # the reused source
     reason: str | None = None  # why a target is skipped
+    # The actual matched row can use a legacy prefix or screen name instead of the resolved ID.
+    matched_identity: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -274,7 +282,11 @@ def plan_lane_import(
     if not platform_key:
         raise LaneMigrationError("no platform given: pass --platform")
 
-    linked = {int(source.id) for source in (getattr(task, "sources", None) or [])}
+    linked = set()
+    for source in getattr(task, "sources", None) or ():
+        if _held_lane(source):
+            raise LaneMigrationError("private source unavailable")
+        linked.add(int(source.id))
     decisions: list[LaneImportDecision] = []
     for target in targets:
         name = target.name or target.raw
@@ -290,24 +302,18 @@ def plan_lane_import(
             decisions.append(LaneImportDecision(**common, action=SKIP, reason=target.error))
             continue
 
-        owner, source_id, reason = _match_workspace_source(workspace_sources, target, platform_key)
+        source, reason = _match_workspace_source(workspace_sources, target, platform_key)
+        if source is not None:
+            reason = _reuse_refusal(source, task.id)
         if reason is not None:
             decisions.append(LaneImportDecision(**common, action=SKIP, reason=reason))
             continue
-        if owner is not None and owner != int(task.id):
-            # Not ours: linking it here would collect the same wall twice —
-            # once in each task. The import reports and moves on.
+        if source is not None:
             decisions.append(
                 LaneImportDecision(
-                    **common,
-                    action=SKIP,
-                    source_id=source_id,
-                    reason=f"source {source_id} belongs to task {owner}",
+                    **common, action=REUSE, source_id=int(source.id), matched_identity=_wall_identity(source)
                 )
             )
-            continue
-        if source_id is not None:
-            decisions.append(LaneImportDecision(**common, action=REUSE, source_id=source_id))
             continue
         decisions.append(LaneImportDecision(**common, action=CREATE))
 
@@ -342,23 +348,13 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
         if platform is None:
             raise LaneMigrationError(f"platform '{plan.platform}' is not configured")
 
-        external_ids = [decision.external_id for decision in plan.decisions if decision.external_id]
-        by_external: dict[str, Any] = {}
-        if external_ids:
-            rows = await Source.objects.filter(
-                session=db,
-                tenant_id=plan.tenant_id,
-                platform_id=platform.id,
-                external_id__in=external_ids,
-            )
-            by_external = {row.external_id: row for row in rows}
-        by_id: dict[int, Any] = {}
+        external_ids = [decision.external_id for decision in plan.decisions if decision.action == CREATE]
         reuse_ids = [
             decision.source_id for decision in plan.decisions if decision.action == REUSE and decision.source_id
         ]
-        if reuse_ids:
-            rows = await Source.objects.filter(session=db, id__in=reuse_ids, tenant_id=plan.tenant_id)
-            by_id = {int(row.id): row for row in rows}
+        rows = await _locked_lane_candidates(db, plan.tenant_id, platform.id, external_ids, reuse_ids)
+        by_external = {row.external_id: row for row in rows}
+        by_id = {row.id: row for row in rows}
 
         created: list[int] = []
         reused: list[int] = []
@@ -369,17 +365,21 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
                 continue
             row = by_id.get(int(decision.source_id)) if decision.source_id is not None else None
             if decision.action == REUSE:
-                if row is None or row.platform_id != platform.id:
-                    # The plan's row vanished or moved platform under the
-                    # plan: refuse the target, never relink blindly.
+                if row is None or _wall_identity(row) != decision.matched_identity:
                     refused.append(f"{decision.raw}: source {decision.source_id} changed; re-run the plan")
                     continue
             else:
                 row = by_external.get(decision.external_id)
             if row is not None:
-                owner = getattr(row, "owner_task_id", None)
-                if owner is not None and int(owner) != plan.task_id:
-                    refused.append(f"{decision.raw}: source {row.id} belongs to task {int(owner)}")
+                refusal = _reuse_refusal(row, plan.task_id)
+                if (
+                    refusal is None
+                    and decision.action == CREATE
+                    and row.source_type != SourceType[decision.source_type]
+                ):
+                    refusal = "source type changed; re-run the plan"
+                if refusal is not None:
+                    refused.append(f"{decision.raw}: {refusal}")
                     continue
                 reused.append(row.id)
                 lane_ids.append(row.id)
@@ -422,38 +422,36 @@ def source_type_for(kind: str) -> str:
     return ""
 
 
+def _wall_identity(source: Any) -> tuple[str, str]:
+    return source.external_id, getattr(source.source_type, "name", source.source_type)
+
+
 def _match_workspace_source(
     workspace_sources: Sequence[Any],
     target: ResolvedTarget,
     platform: str,
-) -> tuple[int | None, int | None, str | None]:
-    """The source that already holds this identity as (owner, source_id, reason).
+) -> tuple[Any | None, str | None]:
+    """Return the matching row, or a refusal when the identity is ambiguous.
 
-    One candidate decides by its owner; several candidates are refused with a
-    reason — the (tenant, platform, external_id) unique key stops duplicate
-    ids, but a legacy screen-name row can sit beside a numeric one, and
-    guessing between them would link an unknown lane.
+    Numeric matches take priority over screen names. Never guess between
+    two matches of the same rank or expose their IDs in a refusal.
     """
-    by_id: list[tuple[int, int | None]] = []
-    by_name: list[tuple[int, int | None]] = []
+    by_id = []
+    by_name = []
     for source in workspace_sources:
         ref = SourceRef.from_source(source)
         if ref.platform != platform:
             continue
-        owner_value = getattr(source, "owner_task_id", None)
-        owner = int(owner_value) if owner_value is not None else None
         if _numeric_identity(ref) == target.numeric_id:
-            by_id.append((int(source.id), owner))
+            by_id.append(source)
         elif target.screen_name and ref.external_id.strip().casefold() == target.screen_name.strip().casefold():
-            by_name.append((int(source.id), owner))
+            by_name.append(source)
     candidates = by_id if by_id else by_name
     if not candidates:
-        return None, None, None
+        return None, None
     if len(candidates) > 1:
-        matched = ", ".join(str(source_id) for source_id, _ in candidates)
-        return None, None, f"several sources match ({matched}); link one manually"
-    source_id, owner = candidates[0]
-    return owner, source_id, None
+        return None, "several sources match; link one manually"
+    return candidates[0], None
 
 
 _COMMUNITY_SOURCE_TYPES = frozenset({"group", "channel", "public", "page", "event", "market"})

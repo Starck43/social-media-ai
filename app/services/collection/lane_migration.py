@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +36,22 @@ class LaneMigrationError(RuntimeError):
     """The task cannot be migrated into task-scoped lanes."""
 
 
+def _held_lane(source: Any) -> bool:
+    """A card-owned or orphaned private lane is never a shared schedule input."""
+    return getattr(source, "owner_card_id", None) is not None or (
+        getattr(source, "lane_private", False) and getattr(source, "owner_task_id", None) is None
+    )
+
+
+def _reuse_refusal(source: Any, task_id: int) -> str | None:
+    if _held_lane(source):
+        return "private source unavailable"
+    owner = getattr(source, "owner_task_id", None)
+    if owner is not None and int(owner) != task_id:
+        return f"source {source.id} belongs to task {owner}"
+    return None
+
+
 @dataclass(frozen=True)
 class LinkedSource:
     """A source already linked to the task, normalised like the planner does."""
@@ -47,6 +64,8 @@ class LinkedSource:
 
     @classmethod
     def from_source(cls, source: Any) -> "LinkedSource":
+        if _held_lane(source):
+            raise LaneMigrationError("private source unavailable")
         ref = SourceRef.from_source(source)
         owner = getattr(source, "owner_task_id", None)
         return cls(
@@ -162,7 +181,11 @@ async def _lane_session(task_id: int, tenant_id: int, *, dry_run: bool = False) 
 
     try:
         async with async_session_maker.begin() as db:
-            if not dry_run:
+            if dry_run:
+                from app.tasks.schedule_storage import require_schedule_storage
+
+                await require_schedule_storage(db)
+            else:
                 task = await AgentTaskManager().lock_source_target(db, task_id)
                 if task is None:
                     raise LaneMigrationError(f"task {task_id} not found in this workspace")
@@ -173,6 +196,28 @@ async def _lane_session(task_id: int, tenant_id: int, *, dry_run: bool = False) 
         if "owner_task_id" in str(error):
             raise LaneMigrationError(SCHEMA_HINT) from error
         raise
+
+
+async def _locked_lane_candidates(
+    db: AsyncSession, tenant_id: int, platform_id: int, external_ids: Sequence[str], source_ids: Sequence[int] = ()
+):
+    """After the workspace and task locks, hold the selected identities through linking."""
+    from app.models import Source
+
+    if not external_ids and not source_ids:
+        return []
+    return (
+        await db.scalars(
+            select(Source)
+            .where(
+                Source.tenant_id == tenant_id,
+                Source.platform_id == platform_id,
+                or_(Source.external_id.in_(external_ids), Source.id.in_(source_ids)),
+            )
+            .order_by(Source.id)
+            .with_for_update()
+        )
+    ).all()
 
 
 def _brief(text: Any, limit: int = 120) -> str:
@@ -241,15 +286,16 @@ async def ensure_query_lanes(
             raise LaneMigrationError(f"platform '{platform_key}' is not configured")
 
         external_ids = [spec.external_id for spec in specs]
-        by_external: dict[str, Any] = {}
-        if external_ids:
+        if not dry_run:
+            rows = await _locked_lane_candidates(db, task.tenant_id, platform_row.id, external_ids)
+        else:
             rows = await Source.objects.filter(
                 session=db,
                 tenant_id=int(task.tenant_id),
                 platform_id=platform_row.id,
                 external_id__in=external_ids,
             )
-            by_external = {row.external_id: row for row in rows}
+        by_external = {row.external_id: row for row in rows}
         # `add_sources` keeps the links that already exist; only lanes new to
         # the task need a write, which is what keeps a steady-state run
         # read-only.
@@ -263,15 +309,20 @@ async def ensure_query_lanes(
         to_link: list[int] = []
         for spec in specs:
             common = {"external_id": spec.external_id, "query": spec.query}
+            if spec.owner_task_id != task_id or spec.platform != platform_key:
+                reason = f"{_brief(spec.query)}: spec belongs to another task or platform"
+                refused.append(reason)
+                outcomes.append(QueryLaneOutcome(**common, action="refused", reason=reason))
+                continue
             row = by_external.get(spec.external_id)
             if row is not None:
-                owner = getattr(row, "owner_task_id", None)
-                if owner is not None and int(owner) != task_id:
-                    # Another task's lane is never taken: it would be searched
-                    # twice and both tasks' evidence would be wrong.
-                    reason = f"{_brief(spec.query)}: source {row.id} belongs to task {int(owner)}"
+                refusal = _reuse_refusal(row, task_id)
+                if refusal is None and row.source_type != SourceType.SEARCH:
+                    refusal = "source is not a search lane"
+                if refusal is not None:
+                    reason = f"{_brief(spec.query)}: {refusal}"
                     refused.append(reason)
-                    outcomes.append(QueryLaneOutcome(**common, action="refused", source_id=int(row.id), reason=reason))
+                    outcomes.append(QueryLaneOutcome(**common, action="refused", reason=reason))
                     continue
                 reused.append(int(row.id))
                 if not dry_run and int(row.id) not in linked:
@@ -283,11 +334,6 @@ async def ensure_query_lanes(
                 # a dry run; the note reports the phrases with no lane yet.
                 missing.append(spec.query)
                 outcomes.append(QueryLaneOutcome(**common, action="missing"))
-                continue
-            if int(spec.owner_task_id) != task_id:
-                reason = f"{_brief(spec.query)}: spec names task {int(spec.owner_task_id)}, not this task"
-                refused.append(reason)
-                outcomes.append(QueryLaneOutcome(**common, action="refused", reason=reason))
                 continue
             lane = await Source.objects.create(
                 session=db,

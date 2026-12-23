@@ -573,3 +573,43 @@ async def test_apply_refuses_a_source_owned_by_another_task(workspace, task, pla
         assert row.params == {"mode": "user"}
         assert row.is_active is True
         assert row.id not in await AgentTaskManager().get_sources(task.id)
+
+
+async def _apply_worker_lane(task_row, kind):
+    from app.services.collection.lane_migration import ensure_query_lanes
+    from app.services.collection.planner import query_source_spec
+
+    if kind == "wall":
+        return await apply_lane_import(_plan(task_row, [_community()]))
+    spec = query_source_spec(task_id=task_row.id, platform="vk", query="synthetic")
+    return await ensure_query_lanes(task_row, [spec], platform="vk")
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query"])
+async def test_worker_lane_link_denial_rolls_back_creation(workspace, task, platform, kind):
+    from app.core.permissions import PermissionDeniedError, service_permission_scope
+
+    with tenant_scope(workspace.tenants[0].id):
+        task_row = await _load(task.id)
+        with service_permission_scope("source", "create"), pytest.raises(PermissionDeniedError, match="agenttask"):
+            await _apply_worker_lane(task_row, kind)
+        assert not list(await Source.objects.filter(owner_task_id=task.id))
+        assert await AgentTaskManager().get_sources(task.id) == []
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query"])
+async def test_worker_lane_rejects_sealed_owner(workspace, platform, kind):
+    from app.core.config import settings
+    from app.tasks.schedule_storage import ScheduleRetired
+    from tests.shared.maintenance_storage import without_schedules
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("requires the disposable socket-only T85 cluster")
+    tenant_id = workspace.tenants[0].id
+    with tenant_scope(tenant_id), operator_permission_scope():
+        async with without_schedules(seal=True, sources=True):
+            with pytest.raises(ScheduleRetired):
+                await _apply_worker_lane(_task(tenant_id=tenant_id), kind)
+            assert not list(await Source.objects.filter(tenant_id=tenant_id))

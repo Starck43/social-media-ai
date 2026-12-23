@@ -253,17 +253,10 @@ async def test_physical_drop_without_prior_launch_proof_refuses_operations():
                 assert await available_operations(db, issued) == ()
 
 
-async def test_registered_details_survive_schedule_removal_and_keep_history():
-    import os
-
-    from bs4 import BeautifulSoup
-
+@pytest.fixture
+async def detail_records():
     from app.models import AgentScenario, BotAction, Platform, Source
     from app.types import PlatformType, SourceType
-    from tests.shared.maintenance_storage import committed_contraction
-
-    if not os.environ.get("T101_COMMIT_REHEARSAL"):
-        pytest.skip("requires a named disposable clone for committed removal")
 
     async with console() as (client, user, tenant):
         async with async_session_maker() as db, db.begin():
@@ -285,50 +278,70 @@ async def test_registered_details_survive_schedule_removal_and_keep_history():
             db.add(action)
             await db.flush()
 
-        async def details(identity, pk, marker):
-            response = await client.get(f"/admin/{identity}/details/{pk}")
-            assert response.status_code == 200 and response.url.path == f"/admin/{identity}/details/{pk}"
-            body = BeautifulSoup(response.text, "html.parser")
-            assert marker in body.get_text()
-            return body
+        yield client, tenant, source, scenario, action
 
-        async def compare():
-            await details("source", source.id, source.name)
-            await details("agent-scenario", scenario.id, scenario.name)
-            await details("bot-action", action.id, action.capability)
 
-        await compare()
-        async with committed_contraction():
-            await compare()
-        await compare()
+async def _detail_page(client, identity, pk, marker):
+    from bs4 import BeautifulSoup
 
-        async with async_session_maker() as db, db.begin():
-            history = AgentTask(
-                tenant_id=tenant,
-                name="Issued schedule",
-                job_type="analyze",
-                cron_expr="@once",
-                is_active=False,
-                agent_scenario_id=scenario.id,
-                sources=[await db.get(Source, source.id)],
-            )
-            db.add(history)
-            await db.flush()
-            origin = BotAction(tenant_id=tenant, agent_task_id=history.id, capability="retained.preview")
-            db.add(origin)
-            await db.flush()
+    response = await client.get(f"/admin/{identity}/details/{pk}")
+    assert response.status_code == 200 and response.url.path == f"/admin/{identity}/details/{pk}"
+    body = BeautifulSoup(response.text, "html.parser")
+    assert marker in body.get_text()
+    return body
 
-        card = await details("agent-task", history.id, history.name)
-        assert card.select_one(f'a[href$="/admin/source/details/{source.id}"]')
-        assert card.select_one(f'a[href$="/admin/agent-scenario/details/{scenario.id}"]')
-        method = await details("agent-scenario", scenario.id, scenario.name)
-        assert method.select_one(f'[data-admin-related-inlines] a[href$="/admin/agent-task/details/{history.id}"]')
-        ledger = await details("bot-action", origin.id, origin.capability)
-        assert history.name not in ledger.get_text()
-        assert any(
-            [cell.get_text(strip=True) for cell in row.select("td")] == ["Задача", str(history.id)]
-            for row in ledger.select("table.admin-detail-table tbody tr")
+
+@pytest.mark.parametrize("identity", ["source", "agent-scenario", "bot-action"])
+async def test_registered_details_survive_schedule_removal(detail_records, identity):
+    import os
+
+    from tests.shared.maintenance_storage import committed_contraction
+
+    if not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone for committed removal")
+    client, _, source, scenario, action = detail_records
+    pk, marker = {
+        "source": (source.id, source.name),
+        "agent-scenario": (scenario.id, scenario.name),
+        "bot-action": (action.id, action.capability),
+    }[identity]
+    await _detail_page(client, identity, pk, marker)
+    async with committed_contraction():
+        await _detail_page(client, identity, pk, marker)
+    await _detail_page(client, identity, pk, marker)
+
+
+async def test_issued_history_and_ledger_keep_explicit_origin(detail_records):
+    from app.models import BotAction, Source
+
+    client, tenant, source, scenario, _ = detail_records
+    async with async_session_maker() as db, db.begin():
+        history = AgentTask(
+            tenant_id=tenant,
+            name="Issued schedule",
+            job_type="analyze",
+            cron_expr="@once",
+            is_active=False,
+            agent_scenario_id=scenario.id,
+            sources=[await db.get(Source, source.id)],
         )
+        db.add(history)
+        await db.flush()
+        origin = BotAction(tenant_id=tenant, agent_task_id=history.id, capability="retained.preview")
+        db.add(origin)
+        await db.flush()
+
+    card = await _detail_page(client, "agent-task", history.id, history.name)
+    assert card.select_one(f'a[href$="/admin/source/details/{source.id}"]')
+    assert card.select_one(f'a[href$="/admin/agent-scenario/details/{scenario.id}"]')
+    method = await _detail_page(client, "agent-scenario", scenario.id, scenario.name)
+    assert method.select_one(f'[data-admin-related-inlines] a[href$="/admin/agent-task/details/{history.id}"]')
+    ledger = await _detail_page(client, "bot-action", origin.id, origin.capability)
+    assert history.name not in ledger.get_text()
+    assert any(
+        [cell.get_text(strip=True) for cell in row.select("td")] == ["Задача", str(history.id)]
+        for row in ledger.select("table.admin-detail-table tbody tr")
+    )
 
 
 async def test_native_mappers_do_not_traverse_schedules():

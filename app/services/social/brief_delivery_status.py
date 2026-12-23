@@ -6,12 +6,11 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import MorningBriefSettings, NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
 from app.services.social.brief_history import delivered_window
-from app.services.social.brief_schedule import configure, schedule_for_task
+from app.services.social.brief_schedule import configure
 from app.services.social.morning_brief import require_actor
 from app.services.social.native_brief_intent import NATIVE_EVENT, local_due
 from app.tasks.schedule_storage import legacy_schedules_available
@@ -26,49 +25,30 @@ class InboxDeliveryStatus:
     last_at: datetime | None = None
 
 
-def _timing(tenant_id, user_id, native, legacy):
-    if native is not None:
-        if (native.tenant_id, native.user_id) != (tenant_id, user_id) or (legacy and legacy.is_active):
-            return "unavailable", None, None
-        if not native.enabled and not native.inbox_consent and native.next_due_at is None:
-            return "paused", None, None
-        due = native.next_due_at
-        if not native.enabled or not native.inbox_consent or not isinstance(due, datetime) or due.utcoffset() is None:
-            return "unavailable", None, None
-        try:
-            schedule = configure(
-                tenant_id,
-                user_id,
-                local_time=native.local_time,
-                timezone_name=native.timezone_name,
-                days=native.days,
-            )
-            if local_due(schedule, due.astimezone(ZoneInfo(schedule.timezone)).date()) != due:
-                return "unavailable", None, None
-        except ValueError:
-            return "unavailable", None, None
-        return "staged", None, due
-
-    # If the canonical name is absent (e.g. a renamed alias), don't infer a due time.
-    if legacy is None or legacy.tenant_id != tenant_id:
+def _timing(tenant_id, user_id, native, *, conflict=False):
+    """Only a native setting can supply a saved time. Delivery remains suspended."""
+    if native is None or conflict:
+        return "unavailable", None, None
+    if (native.tenant_id, native.user_id) != (tenant_id, user_id):
+        return "unavailable", None, None
+    if not native.enabled and not native.inbox_consent and native.next_due_at is None:
+        return "paused", None, None
+    due = native.next_due_at
+    if not native.enabled or not native.inbox_consent or not isinstance(due, datetime) or due.utcoffset() is None:
         return "unavailable", None, None
     try:
-        schedule = schedule_for_task(legacy)
+        schedule = configure(
+            tenant_id,
+            user_id,
+            local_time=native.local_time,
+            timezone_name=native.timezone_name,
+            days=native.days,
+        )
+        if local_due(schedule, due.astimezone(ZoneInfo(schedule.timezone)).date()) != due:
+            return "unavailable", None, None
     except ValueError:
         return "unavailable", None, None
-    if schedule.user_id != user_id or schedule.channel != "inbox":
-        return "unavailable", None, None
-    if not legacy.is_active:
-        return "paused", None, None
-    if not settings.SCHEDULER_ENABLED:
-        return "off", None, None
-    due = legacy.next_run_at
-    if not isinstance(due, datetime) or due.utcoffset() is None:
-        return "unavailable", None, None
-    local = due.astimezone(ZoneInfo(schedule.timezone))
-    if local.strftime("%H:%M") != schedule.local_time or local.second or local.microsecond:
-        return "unavailable", None, None
-    return "active", due, None
+    return "staged", None, due
 
 
 async def inbox_status(tenant_id, user_id):
@@ -89,16 +69,20 @@ async def inbox_status(tenant_id, user_id):
 
     async with async_session_maker() as session:
         native = await session.scalar(select(MorningBriefSettings).filter_by(tenant_id=tenant_id, user_id=user_id))
-        # Check conflicting live schedules even with native settings. Issued
-        # inbox windows are verified independently of current scheduling.
-        legacy = None
-        if await legacy_schedules_available(session):
+        # Keep the storage seal and conflict fence until contraction. A
+        # retired alias cannot supply a timetable or authorize delivery.
+        conflict = False
+        if await legacy_schedules_available(session) and native is not None:
             from app.models import AgentTask
 
-            legacy = await session.scalar(
-                select(AgentTask).filter_by(tenant_id=tenant_id, name=f"Morning social brief [{user_id}]")
+            conflict = await session.scalar(
+                select(
+                    select(AgentTask.id)
+                    .filter_by(tenant_id=tenant_id, name=f"Morning social brief [{user_id}]", is_active=True)
+                    .exists()
+                )
             )
-    state, next_at, saved_at = _timing(tenant_id, user_id, native, legacy)
+    state, next_at, saved_at = _timing(tenant_id, user_id, native, conflict=conflict)
     last_at = None
     receipts = await NotificationReceipt.objects.list_for_user(
         user_id,

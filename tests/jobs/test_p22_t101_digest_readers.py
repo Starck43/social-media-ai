@@ -4,9 +4,12 @@ import pytest
 from sqlalchemy import select, text
 
 from app.core.database import async_session_maker
-from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, DigestSubscription, Job
+from app.core.tenant_context import TenantContextError, tenant_scope
+from app.models import AgentTask, DigestRun, DigestSubscription, Job, TenantChannel
 from app.services.digest import native_custody, native_subscriptions, subscriptions
+from app.services.digest.delivery_outcomes import DeliveryFailure
+from app.services.digest.job_delivery import assert_legacy_allowed
+from app.services.digest.snapshot_factory import create_snapshot_in_session
 from app.tasks.maintenance import check_guards
 from app.tasks.schedule_storage import ScheduleRetired
 from app.web.digests import _center_data, _identity
@@ -17,7 +20,7 @@ from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
 from tests.jobs.test_p22_t98_native_digest_db import DUE, LATE, NEXT, _dispatch, _stored
 from tests.jobs.test_p22_t98_native_digest_db import isolated_target as isolated_target
 from tests.jobs.test_p22_t98_native_digest_db import native as native
-from tests.shared.maintenance_storage import contract_schedules
+from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -143,3 +146,43 @@ async def test_subscription_receipt_survives_parked_alias_and_reversal(workspace
         run.delivery_state,
     )
     delivery.send.assert_awaited_once()
+
+
+async def test_retired_digest_cannot_enter_legacy_builder(workspace):
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            with pytest.raises(DeliveryFailure, match="schedule_unavailable"):
+                await assert_legacy_allowed(agent_task_id=17, period="day")
+            await assert_legacy_allowed(agent_task_id=None, period="day")
+
+
+async def test_snapshot_retirement_preserves_manual_identity(workspace):
+    from uuid import uuid4
+
+    tenant = workspace.tenants[0].id
+    request = dict(content="Saved digest", period="day", period_start=DUE.date(), period_end=DUE.date())
+    with workspace.scope():
+        async with async_session_maker() as db:
+            await _check_target(db)
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            db.add(
+                TenantChannel(
+                    tenant_id=tenant,
+                    channel="telegram",
+                    chat_id=f"snapshot-{uuid4().hex}",
+                    is_active=True,
+                    is_digest_target=True,
+                )
+            )
+            await db.flush()
+            with pytest.raises(TenantContextError, match="Snapshot schedule unavailable"):
+                await create_snapshot_in_session(db, agent_task_id=17, **request)
+            assert await db.scalar(select(DigestRun.id).filter_by(tenant_id=tenant)) is None
+            ref = await create_snapshot_in_session(db, **request)
+            run = await db.get(DigestRun, ref.run_id)
+            assert run.tenant_id == tenant and run.agent_task_id is None
+            assert run.delivery_state["generation"] == ref.generation
+            await point.rollback()
+            assert await check_guards(db)
+            assert await db.scalar(select(DigestRun.id).filter_by(tenant_id=tenant)) is None

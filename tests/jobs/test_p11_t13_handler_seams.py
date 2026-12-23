@@ -45,6 +45,15 @@ class HandlerSeamTests(unittest.IsolatedAsyncioTestCase):
             scenario_id=10,
         )
 
+    async def test_missing_schedule_cannot_expand_digest_to_workspace(self):
+        load = AsyncMock(return_value=None)
+        result = await self.module.handle_digest(
+            {"agent_task_id": 17, "period": "day"}, load_task=load, task_payload=lambda task: {}
+        )
+        load.assert_awaited_once_with(17)
+        self.publish.assert_not_awaited()
+        self.assertEqual(result, {"status": "failed", "error": "schedule_unavailable"})
+
     async def test_invalid_period_never_publishes(self):
         result = await self.module.handle_digest(
             {"period": "invalid"}, load_task=AsyncMock(return_value=None), task_payload=lambda task: {}

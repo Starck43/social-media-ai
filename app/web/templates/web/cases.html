@@ -83,6 +83,9 @@
                     data-evidence-context-type="{{ row.context_type }}" data-evidence-context-id="{{ row.context_id }}"
                     data-context-type="{{ row.context_type }}" data-context-id="{{ row.context_id }}">Источник записи</button>
 
+                {% if can_view_sources | default(false) %}
+                <a class="ui-control text-xs" href="/web/cases/{{ row.id }}/comparisons?boundary={{ boundary }}">Сравнить предложения</a>
+                {% endif %}
                 {% if _can_open_chat and row.data_boundary == 'cloud' %}
                 <a href="{{ row.chat_url }}" class="ui-control text-xs" data-evidence-chat-link>Обсудить в чате</a>
                 {% elif row.data_boundary != 'cloud' %}

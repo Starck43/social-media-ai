@@ -35,6 +35,7 @@ from app.models.tenancy.tenant_user import TenantUser
 from app.models.tenancy.workspace_role import WorkspaceRole
 
 from .registry import (
+    CASE_COMPARISON_REVIEW,
     DEFAULT_TTL_SECONDS,
     MAX_SCHEDULED_TTL_SECONDS,
     CapabilitySpec,
@@ -196,6 +197,10 @@ def serialize_command(cmd: BusinessCommand, targets: list[BusinessCommandTarget]
 class BusinessCommandLedger:
     """Service API for previewing, approving, rejecting, executing and reconciling commands."""
 
+    # Only the Cases workflow can supply a reviewed snapshot. Generic API/CLI/inbox
+    # callers must never create, inspect, decide, execute or reconcile these rows.
+    _case_review = False
+
     async def preview_command(
         self,
         *,
@@ -208,6 +213,8 @@ class BusinessCommandLedger:
         session=None,
     ) -> dict[str, Any]:
         tenant_id, actor_id = _require_tenant_and_actor()
+        if (capability == CASE_COMPARISON_REVIEW) != self._case_review:
+            raise CommandDenied("Unsupported preview")
         try:
             spec = get_capability(capability)
             digest = canonical_payload_hash(capability, target_refs, payload)
@@ -332,7 +339,7 @@ class BusinessCommandLedger:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if cmd is None:
+        if cmd is None or (cmd.capability == CASE_COMPARISON_REVIEW) != self._case_review:
             raise CommandNotFound("Command not found")
         spec = get_capability(cmd.capability)
         await _verify_member_grant(session, tenant_id, actor_id, spec)
@@ -377,7 +384,7 @@ class BusinessCommandLedger:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if cmd is None:
+        if cmd is None or (cmd.capability == CASE_COMPARISON_REVIEW) != self._case_review:
             raise CommandNotFound("Command not found")
         spec = get_capability(cmd.capability)
         await _verify_member_grant(session, tenant_id, actor_id, spec)
@@ -425,7 +432,7 @@ class BusinessCommandLedger:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if cmd is None:
+        if cmd is None or cmd.capability == CASE_COMPARISON_REVIEW:
             raise CommandNotFound("Command not found")
 
         spec = get_capability(cmd.capability)
@@ -583,7 +590,7 @@ class BusinessCommandLedger:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if cmd is None:
+        if cmd is None or cmd.capability == CASE_COMPARISON_REVIEW:
             raise CommandNotFound("Command not found")
         spec = get_capability(cmd.capability)
         await _verify_member_grant(session, tenant_id, actor_id, spec)
@@ -638,7 +645,7 @@ class BusinessCommandLedger:
                 select(BusinessCommand).where(BusinessCommand.tenant_id == tenant_id, BusinessCommand.id == command_id)
             )
         ).scalar_one_or_none()
-        if cmd is None:
+        if cmd is None or cmd.capability == CASE_COMPARISON_REVIEW:
             raise CommandNotFound("Command not found")
         spec = get_capability(cmd.capability)
         await _verify_member_grant(session, tenant_id, actor_id, spec)
@@ -653,7 +660,7 @@ class BusinessCommandLedger:
             async with async_session_maker() as owned:
                 return await self.list_commands(limit=limit, before_id=before_id, session=owned)
 
-        conditions = [BusinessCommand.tenant_id == tenant_id]
+        conditions = [BusinessCommand.tenant_id == tenant_id, BusinessCommand.capability != CASE_COMPARISON_REVIEW]
         if before_id is not None:
             conditions.append(BusinessCommand.id < before_id)
         rows = list(

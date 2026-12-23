@@ -1,0 +1,73 @@
+{% extends "web/base.html" %}
+{% block title %}Сравнение предложений{% endblock %}
+{% block page_title %}Сравнение предложений{% endblock %}
+{% block page_actions %}<a href="/web/cases?boundary={{ boundary }}#case-{{ case_id }}" class="ui-control">К закупке</a>{% endblock %}
+{% block content %}
+{% set url = "/web/cases/" ~ case_id ~ "/comparisons" %}
+{% macro hidden() -%}
+<input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="boundary" value="{{ boundary }}">
+{%- endmacro %}
+<div class="space-y-4">
+    <section class="ui-card space-y-2"><h2 class="text-lg font-semibold">{{ case_title }}</h2>
+    <p class="ui-muted">Сравните предложения для одного артикула. Количества и цены указывает сотрудник: они не извлечены из документов и не проверены автоматически.</p>
+    </section>
+    {% if current %}
+    {% set snap = current.snapshot %}
+    <section class="ui-card space-y-3" aria-label="Результат сравнения">
+        <h2 class="text-lg font-semibold">{{ snap.sku }} · {{ snap.requested_units }} шт.</h2>
+        <p>Сравнение №{{ current.id }} · {% if current.eligible %}Актуально{% else %}История: условия или версия изменились. Для согласования нужен актуальный расчёт.{% endif %}</p>
+        <div class="grid gap-3 md:grid-cols-2">
+        {% for o in snap.offers %}<article class="ui-surface-subtle p-3 min-w-0 space-y-1">
+            <h3 class="font-semibold">{{ o.supplier }}</h3>
+            <p class="ui-muted">Документ №{{ o.document_id }} · ревизия №{{ o.revision_id }}</p>
+            <p>За {{ snap.requested_units }} шт., без НДС:
+                {% if o.normalized_total_rub_no_vat is not none %}{{ o.normalized_total_rub_no_vat }} ₽ · место {{ current.normalized_ranks[o.document_id] }}{% else %}цена неизвестна, без места{% endif %}</p>
+            <p>К оплате за {{ o.packs_to_buy }} уп. ({{ o.units_to_buy }} шт.):
+                {% if o.whole_pack_total_rub_quoted_basis is not none %}{{ o.whole_pack_total_rub_quoted_basis }} ₽ · место {{ current.payable_ranks[o.document_id] }}{% else %}цена неизвестна, без места{% endif %}</p>
+            <p class="ui-muted">В упаковке: {{ o.units_per_pack }} шт.; цена: {{ o.pack_price if o.pack_price is not none else "не указана" }} {{ o.currency }} · курс {{ o.fx_to_rub }} · {% if o.vat_mode == "with_vat" %}с НДС {{ o.vat_rate_percent }}%{% else %}без НДС{% endif %}</p>
+        </article>{% endfor %}
+        </div>
+        <p class="ui-muted">К оплате учитывает только целые упаковки и НДС на условиях предложения; неуказанные расходы не включены. Согласование не создаёт заказ или платёж.</p>
+        {% if command %}<p>Решение по этой версии: {{ "Согласовано" if command.state == "approved" else "Отклонено" if command.state == "cancelled" else "На рассмотрении" }}.</p>{% endif %}
+        {% if current.eligible %}
+            {% if not command and can_create %}
+            <form method="post" action="{{ url }}/{{ current.id }}/submit">{{ hidden() }}<input type="hidden" name="snapshot_hash" value="{{ current.snapshot_hash }}"><button class="ui-control" type="submit">Передать эту версию на согласование</button></form>
+            {% elif command and command.state == "previewed" and can_decide %}
+            <form method="post" action="{{ url }}/{{ current.id }}/approve">{{ hidden() }}<input type="hidden" name="snapshot_hash" value="{{ current.snapshot_hash }}"><input type="hidden" name="command_id" value="{{ command.id }}"><input type="hidden" name="command_hash" value="{{ command.hash }}"><button class="ui-control" type="submit">Согласовать этот расчёт</button> <button class="ui-control" type="submit" formaction="{{ url }}/{{ current.id }}/reject">Отклонить</button></form>
+            {% endif %}
+        {% endif %}
+    </section>
+    {% endif %}
+    {% if history %}
+    <section class="ui-card"><h2 class="text-lg font-semibold">Сохранённые расчёты</h2><ul>
+    {% for h in history %}<li><a class="ui-control" href="{{ url }}?boundary={{ boundary }}&amp;comparison_id={{ h.id }}">№{{ h.id }} · {{ h.sku }}</a></li>{% endfor %}
+    </ul></section>
+    {% endif %}
+    {% if can_create %}
+    {% set choices = docs | selectattr("current_revision_id") | list %}
+    {% if choices | length >= 2 %}
+    <details class="ui-disclosure" {% if not current %}open{% endif %}><summary>Новый расчёт</summary>
+    <form method="post" action="{{ url }}" class="ui-card space-y-4">
+        {{ hidden() }}<input type="hidden" name="case_hash" value="{{ case_hash }}">
+        <label>Артикул <input name="sku" class="ui-control" maxlength="120" required></label>
+        <label>Нужное количество, шт. <input name="quantity" type="number" min="1" max="1000000" class="ui-control" required></label>
+        <p class="ui-muted">Заполните от двух до восьми предложений. Оставьте неизвестную цену пустой.</p>
+        {% for n in range([choices|length, 8]|min) %}
+        <details class="ui-disclosure" {% if n < 2 %}open{% endif %}><summary>Предложение {{ n + 1 }}</summary>
+        <fieldset class="grid gap-2 sm:grid-cols-2"><legend class="sr-only">Условия предложения {{ n + 1 }}</legend>
+          <label class="grid gap-1 min-w-0">Документ и версия<select class="ui-control min-w-0" name="pin_{{ n }}" {% if n < 2 %}required{% endif %}><option value="">Выберите документ</option>
+          {% for d in choices %}<option value="{{ d.id }}:{{ d.current_revision_id }}">{{ d.title }} · ревизия №{{ d.current_revision_id }}</option>{% endfor %}</select></label>
+          <label class="grid gap-1">Поставщик<input name="supplier_{{ n }}" maxlength="120" class="ui-control" {% if n < 2 %}required{% endif %}></label>
+          <label class="grid gap-1">Штук в упаковке<input name="pack_{{ n }}" type="number" min="1" max="1000000" class="ui-control" {% if n < 2 %}required{% endif %}></label>
+          <label class="grid gap-1">Цена упаковки<input name="price_{{ n }}" inputmode="decimal" class="ui-control"></label>
+          <label class="grid gap-1">Валюта<select name="currency_{{ n }}" class="ui-control">{% for c in ["RUB","USD","EUR"] %}<option>{{ c }}</option>{% endfor %}</select></label>
+          <label class="grid gap-1">Курс в рублях (для валюты)<input name="fx_{{ n }}" inputmode="decimal" class="ui-control"></label>
+          <label class="grid gap-1">НДС<select name="vat_{{ n }}" class="ui-control"><option value="without_vat">Без НДС</option><option value="with_vat">Включён в цену</option></select></label>
+          <label class="grid gap-1">НДС, % (если включён)<input name="vat_rate_{{ n }}" inputmode="decimal" class="ui-control"></label>
+        </fieldset></details>{% endfor %}
+        <button class="ui-control" type="submit">Сохранить и сравнить</button>
+    </form></details>
+    {% else %}<p class="ui-muted">Для нового расчёта нужны два доступных документа с сохранёнными версиями.</p>{% endif %}
+    {% endif %}
+</div>
+{% endblock %}

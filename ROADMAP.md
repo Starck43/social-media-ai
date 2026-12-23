@@ -22,8 +22,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P22-T140](docs/tasks/p22-t140.md) Renew pinned VK access before canonical task admission — **IN_PROGRESS** · Astra · `Sentinel_e0a5951503348191ae25f1be966db297` · `P1` · `C5`
-
 
 
 

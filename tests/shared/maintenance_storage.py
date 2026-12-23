@@ -142,7 +142,8 @@ async def rehearse_settled_alias(tenant, task, watermark):
             await point.rollback()
 
 
-async def _contract(db, *, reviewed=None):
+async def _lock_store(db, reviewed, *, for_dump=False):
+    """Block writers during pg_dump and recheck before taking the exclusive DDL lock."""
     if not db.in_nested_transaction():
         raise RuntimeError("Expected private savepoint")
     await _check_target(db)
@@ -166,22 +167,31 @@ async def _contract(db, *, reviewed=None):
         ):
             raise RuntimeError("Expected a settled planner alias with matching occurrence")
         cursor_id = cursor.id
+    mode = "SHARE ROW EXCLUSIVE" if for_dump else "ACCESS EXCLUSIVE"
     await db.execute(
         text(
             "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
-            "t12_drill.maintenance_schedules IN ACCESS EXCLUSIVE MODE"
+            f"t12_drill.maintenance_schedules IN {mode} MODE"
         )
     )
-    assert await check_guards(db) is True
+    if not await check_guards(db):
+        raise RuntimeError("Schedule storage dependencies changed")
     expected_rows = int(cursor_id is not None)
     for table in ("agent_tasks", "agent_task_sources", "maintenance_schedules"):
         expected = 0 if table == "agent_task_sources" else expected_rows
         if await db.scalar(text(f"SELECT count(*) FROM t12_drill.{table}")) != expected:
             if reviewed is None:
+                if for_dump:
+                    raise RuntimeError("expected empty schedule store")
                 raise RuntimeError("Expected empty synthetic schedules and links")
             raise RuntimeError("Unexpected schedules or links alongside reviewed alias")
     if not (await storage_dependencies(db))["catalog_matches"]:
         raise RuntimeError("Schedule storage dependencies changed")
+    return cursor_id
+
+
+async def _contract(db, *, reviewed=None):
+    cursor_id = await _lock_store(db, reviewed)
     for table, seal in _SEALS.items():
         column, fk, _ = SCHEDULE_FOREIGN_KEYS[table]
         await db.execute(
@@ -222,8 +232,8 @@ async def _contract(db, *, reviewed=None):
 
 
 @asynccontextmanager
-async def committed_contraction():
-    """Rebuild only the empty legacy tables after native work in a disposable clone."""
+async def committed_contraction(*, reviewed=None):
+    """Restore only empty stores or a separately authorized synthetic planner alias."""
     import os
     import re
     import subprocess
@@ -246,33 +256,27 @@ async def committed_contraction():
             raise RuntimeError("named disposable clone required")
         # No inherited libpq service, search path, database, or host override.
         env = dict(PATH=os.environ["PATH"], PGHOST=host, PGPORT=port, PGUSER=user, PGDATABASE=name)
-        await db.execute(text("SET LOCAL lock_timeout = '2s'"))
-        await db.execute(
-            text(
-                "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
-                "t12_drill.maintenance_schedules IN SHARE MODE"
-            )
-        )
-        if not await check_guards(db) or not (await storage_dependencies(db))["catalog_matches"]:
-            raise RuntimeError("Schedule storage dependencies changed")
-        if await db.scalar(text("""
-            SELECT EXISTS (SELECT FROM t12_drill.agent_tasks)
-                OR EXISTS (SELECT FROM t12_drill.agent_task_sources)
-                OR EXISTS (SELECT FROM t12_drill.maintenance_schedules)
-                OR to_regnamespace('t101_hold') IS NOT NULL
-        """)):
-            raise RuntimeError("expected empty schedule store")
-        # A table-scoped dump includes owned sequences, indexes and triggers.
-        # Never put the previous jobs or any other task data in the inverse.
-        dump = subprocess.run(
-            ["pg_dump", "-w", "-Fc", "-t", "t12_drill.agent_tasks", "-t", "t12_drill.agent_task_sources"],
-            env=env,
-            stdout=subprocess.PIPE,
-            check=True,
-            timeout=30,
-        ).stdout
+        if reviewed is not None:
+            if os.environ.get("T101_SETTLED_REHEARSAL") != name:
+                raise RuntimeError("settled alias rehearsal requires separate opt-in")
+            tenant, _, _ = reviewed
+            slug = await db.scalar(text("SELECT slug FROM t12_drill.tenants WHERE id=:id"), {"id": tenant})
+            if not re.fullmatch(r"plan-[a-f0-9]{32}-0", slug or ""):
+                raise RuntimeError("synthetic planner workspace required")
+        if await db.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")):
+            raise RuntimeError("unexpected parked schedule store")
         async with db.begin_nested():
-            await _contract(db)
+            await _lock_store(db, reviewed, for_dump=True)
+            # Preserve owned sequences, indexes and triggers. Jobs, audit and
+            # maintenance cursors stay live and must never be overwritten.
+            dump = subprocess.run(
+                ["pg_dump", "-w", "-Fc", "-t", "t12_drill.agent_tasks", "-t", "t12_drill.agent_task_sources"],
+                env=env,
+                stdout=subprocess.PIPE,
+                check=True,
+                timeout=30,
+            ).stdout
+            await _contract(db, reviewed=reviewed)
     try:
         await async_engine.dispose()
         async with async_session_maker() as db:

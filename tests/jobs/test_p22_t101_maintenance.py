@@ -1,6 +1,7 @@
 """T101 private maintenance rehearsal with real admission and synthetic outcomes."""
 
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -19,7 +20,7 @@ from app.tasks.maintenance import check_guards, previous_job, tick_maintenance
 from app.tasks.runner import tick_tenant
 from scripts.inspect_legacy_tasks import admission_audit
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
-from tests.shared.maintenance_storage import without_schedules
+from tests.shared.maintenance_storage import committed_contraction, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -349,11 +350,34 @@ async def test_admission_audit_keeps_missing_and_conflicting_references(drill, w
         }
 
 
+async def _advance_without_alias(tenant, task, cursor, prior, due, zone):
+    async with async_session_maker() as db:
+        current = await _transferred(db, task)
+        assert current.id == cursor.id and current.legacy_receipt
+        assert (await previous_job(db, current, full_history=True)).id == prior.id
+    passes = await asyncio.gather(tick_maintenance(tenant, due, zone), tick_maintenance(tenant, due, zone))
+    assert sum(result["failed"] for result in passes) == 0
+    assert sum(result["enqueued"] for result in passes) == 1
+    async with async_session_maker() as db:
+        current = await _transferred(db, task)
+        new = await previous_job(db, current, full_history=True)
+        assert not current.legacy_receipt and new.id != prior.id and new.run_at == due
+        assert current.next_run_at == next_run_at(DEFAULT_TASKS[current.name][0], zone, after=due)
+    manager = JobManager()
+    claimed = await manager.claim_job(new.id, now=due)
+    await manager.mark_done(new.id, {"synthetic": True}, claim=JobClaim.capture(claimed))
+    return new.id, current.next_run_at
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["savepoint", "committed"])
 @pytest.mark.parametrize("drift", [None, "watermark", "occurrence", "definition", "extra_alias", "pending"])
-async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, workspace, drift):
+async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, workspace, drift, committed, monkeypatch):
     from app.tasks.cron import resolve_tz
     from scripts.transfer_system_schedule import inspect_schedule
     from tests.shared.maintenance_storage import rehearse_settled_alias
+
+    if committed and not os.environ.get("T101_SETTLED_REHEARSAL"):
+        pytest.skip("requires a separate opt-in for the populated disposable clone")
 
     tenant = workspace.tenants[0].id
     name = "planner-events-daily"
@@ -402,7 +426,42 @@ async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, worksp
                 "extra_alias": (RuntimeError, "Unexpected schedules"),
             }.get(drift, (RuntimeError, "Expected a settled planner alias"))
             with pytest.raises(error, match=message):
-                await rehearse_settled_alias(tenant, task, watermark)
+                if committed:
+                    async with committed_contraction(reviewed=(tenant, task, watermark)):
+                        pytest.fail("unverified alias")
+                else:
+                    await rehearse_settled_alias(tenant, task, watermark)
+        elif committed:
+            reviewed = (tenant, task, watermark)
+            with pytest.raises(RuntimeError, match="expected empty schedule store"):
+                async with committed_contraction():
+                    pytest.fail("default contraction accepted an alias")
+            with monkeypatch.context() as patch:
+                patch.delenv("T101_SETTLED_REHEARSAL")
+                with pytest.raises(RuntimeError, match="separate opt-in"):
+                    async with committed_contraction(reviewed=reviewed):
+                        pytest.fail("missing opt-in")
+            async with committed_contraction(reviewed=reviewed):
+                assert await admission_audit(tenant) == {**before, "unresolved_schedule": 1}
+                new_id, following = await _advance_without_alias(tenant, task, cursor, job, due, zone)
+            assert await admission_audit(tenant) == {**before, "legacy_cursor_reference": 0}
+            async with async_session_maker() as db:
+                restored = await db.get(AgentTask, task)
+                assert not restored.is_active and restored.next_run_at is None
+                current = await _transferred(db, task)
+                assert current.id == cursor.id and current.next_run_at == following
+                assert (await previous_job(db, current, full_history=True)).id == new_id
+            with pytest.raises(ValueError, match="schedule changed"):
+                await _move(tenant, task, rollback=True, expected=watermark)
+            await _move(tenant, task, rollback=True)
+            async with async_session_maker() as db:
+                restored = await db.get(AgentTask, task)
+                assert restored.is_active and restored.next_run_at == following and restored.last_status == "ok"
+                assert await _transferred(db, task) is None
+                assert (await db.get(Job, job.id)).status == "done"
+                assert (await db.get(Job, new_id)).result == {"synthetic": True}
+            assert (await tick_tenant(tenant, due, zone))["enqueued"] == 0
+            return
         else:
             assert await rehearse_settled_alias(tenant, task, watermark) == (cursor.id, job.id, due)
         assert await admission_audit(tenant) == before
@@ -512,12 +571,10 @@ async def test_claimed_trial_stops_only_after_owned_success(drill, workspace):
 
 @pytest.mark.parametrize("operation", ["inventory", "inspect", "park", "transfer", "restore"])
 async def test_legacy_operator_stops_before_missing_tables(drill, workspace, operation):
-    import os
 
     from app.tasks.schedule_storage import ScheduleRetired
     from scripts.inspect_legacy_tasks import inventory, schedule_review
     from scripts.transfer_system_schedule import inspect_schedule, park, transfer
-    from tests.shared.maintenance_storage import committed_contraction
 
     tenant = workspace.tenants[0].id
     with workspace.scope():
@@ -563,7 +620,6 @@ async def test_legacy_operator_stops_before_missing_tables(drill, workspace, ope
 
 
 async def test_retired_operator_cli_points_to_live_review(drill, workspace):
-    import os
     import subprocess
     import sys
 

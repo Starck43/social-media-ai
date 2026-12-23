@@ -57,12 +57,13 @@ class Vault:
         self.fail_final = False
 
     @asynccontextmanager
-    async def locked_vk_token(self, *, user_id):
+    async def locked_vk_token(self, *, user_id, credential_id=None):
         async with self.lock:
             before = copy.deepcopy(self.row)
             self.in_transaction = True
             try:
-                yield self, self.row
+                eligible = self.row.user_id == user_id and credential_id in (None, self.row.id)
+                yield self, self.row if eligible else None
                 if self.fail_claim and (self.row.meta or {}).get("refresh_attempt"):
                     raise RuntimeError("claim commit failure")
                 self.commits.append(copy.deepcopy(self.row))
@@ -140,6 +141,15 @@ class RefreshClaimTests(unittest.IsolatedAsyncioTestCase):
         transport = patch("httpx.AsyncClient", side_effect=AssertionError("Live transport forbidden"))
         transport.start()
         self.addCleanup(transport.stop)
+
+    async def test_pinned_refresh_never_uses_another_row_or_principal(self):
+        self.assertFalse(await self.oauth.renew_pinned_access(7, 20))
+        self.assertFalse(await self.oauth.renew_pinned_access(8, 19))
+        self.post.assert_not_awaited()
+        self.assertTrue(await self.oauth.renew_pinned_access(7, 19))
+        self.post.assert_awaited_once()
+        self.assertEqual(self.post.await_args.args[0]["refresh_token"], "old-refresh")
+        self.assertNotIn("refresh_attempt", self.vault.row.meta)
 
     async def test_claim_is_committed_before_http(self):
         async def post(payload):

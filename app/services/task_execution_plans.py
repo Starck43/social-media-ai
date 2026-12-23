@@ -817,9 +817,10 @@ async def _validate_plan_resources(session, identity, plan):
                     raise ExecutionPlanError("population_auth_required")
                 # Mode alone is not a method or scope grant. Check every method
                 # needed by the bound step before allowing a refresh attempt.
-                if not (await check_canonical_read_access(
+                access = await check_canonical_read_access(
                     pin.selection, tenant_id=identity[0], actor_id=identity[1], required_methods=required
-                )).allowed:
+                )
+                if not access.allowed:
                     raise ExecutionPlanError("resource_unavailable")
         resolved.append(resource)
     return tuple(resolved)

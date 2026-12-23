@@ -440,7 +440,7 @@ async def check_canonical_read_access(
         )
         if otherwise.allowed:
             probe.pins.add((tenant_id, actor_id, selection.credential_id))
-            return otherwise
+        return otherwise
     return decision
 
 

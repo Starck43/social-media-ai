@@ -137,15 +137,18 @@ async def _receipt_state(user, event_ids):
     return {row.notification_id: row.read_at is not None for row in rows if row.notification_id in set(event_ids)}
 
 
-async def _member(workspace_id, role):
-    """A new member of `workspace_id` with a working password, as a real invitee.
+async def _member(home, role):
+    """Create a sign-in capable invitee and register it for the existing home teardown.
 
     `actor()` mints a member without a usable credential, and the fixture's
     registered owners keep their signup workspace; both facts make them wrong here.
     `tenant_users` holds one active web row per person in this fixture, so this
     invitee's only workspace is the one the assertions name.
     """
-    return await _invitee("NotifyMember", role, workspace_id)
+    users, workspaces, _ = home
+    member = await _invitee("NotifyMember", role, workspaces[0])
+    users.append(member)
+    return member
 
 
 @pytest.mark.parametrize("level", ["viewer", "manager", "owner", "admin"])
@@ -155,7 +158,7 @@ async def test_real_shell_roles_and_workspace_snapshot(attention, level):
     # (read_id) is owner/admin-only, and a role without `collection.source VIEW`
     # cannot reach the source, so the entry is dropped. Workspace task signals are
     # an `AttentionFeed` projection, not a receipt (tests/unit_web/test_attention_feed.py).
-    user = await _member(attention[0][1][0], WorkspaceRoleType(level))
+    user = await _member(attention[0], WorkspaceRoleType(level))
     attention[2](user)
     data, event, own, foreign, wrong, deleted = await _publish(attention)
     _, workspaces, _ = data
@@ -185,7 +188,7 @@ async def test_real_shell_roles_and_workspace_snapshot(attention, level):
 
 
 async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(attention):
-    user = await _member(attention[0][1][0], WorkspaceRoleType.ADMIN)
+    user = await _member(attention[0], WorkspaceRoleType.ADMIN)
     attention[2](user)
     data, event, own, foreign, wrong, deleted = await _publish(attention)
     users, workspaces, _ = data
@@ -226,7 +229,7 @@ async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(atte
 
 
 async def test_partial_feed_reports_fresh_task_identity_and_recovery(attention, monkeypatch):
-    user = await _member(attention[0][1][0], WorkspaceRoleType.ADMIN)
+    user = await _member(attention[0], WorkspaceRoleType.ADMIN)
     attention[2](user)
     data, create_event, own, foreign, wrong, deleted = await _publish(attention)
     _, workspaces, _ = data
@@ -261,7 +264,7 @@ async def test_stale_context_and_csrf_reject_writes(attention):
     # A member of workspace 0 with a working password: the fixture's registered
     # owner signed up into its own workspace, which stays that caller's active
     # one, so only this member's snapshot may be asserted here.
-    user = await _member(attention[0][1][0], WorkspaceRoleType.MANAGER)
+    user = await _member(attention[0], WorkspaceRoleType.MANAGER)
     attention[2](user)
     data, _, own, *_ = await _publish(attention)
     users, workspaces, _ = data
@@ -305,7 +308,7 @@ async def test_stale_context_and_csrf_reject_writes(attention):
 
 
 async def test_role_and_membership_revocation_are_checked_on_each_request(attention):
-    user = await _member(attention[0][1][0], WorkspaceRoleType.VIEWER)
+    user = await _member(attention[0], WorkspaceRoleType.VIEWER)
     attention[2](user)
     data, _, own, *_ = await _publish(attention)
     _, workspaces, _ = data
@@ -343,7 +346,7 @@ async def test_role_and_membership_revocation_are_checked_on_each_request(attent
 async def test_personal_connection_query_uses_caller_without_changing_workspace_feed(attention, monkeypatch):
     data, _, address, own, *_ = attention
     users, workspaces, _ = data
-    member = await _member(workspaces[0], WorkspaceRoleType.VIEWER)
+    member = await _member(data, WorkspaceRoleType.VIEWER)
     # Both callers are addressed explicitly: each one's snapshot must carry the
     # personal receipt and ask the connection query for that same user.
     address(users[0])

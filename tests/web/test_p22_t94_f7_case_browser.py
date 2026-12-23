@@ -1,16 +1,19 @@
 """Real Cases forms, links and decisions on a disposable PostgreSQL fixture.
 
-Only identity bootstrapping and the browser-to-ASGI transport are test-owned;
-HTML, form handling, CSRF, state, catalog/command writes and redirects are real.
+Only identity bootstrapping is test-owned. HTML, native form POST/303/GET,
+CSRF, state, catalog/command writes and navigation use the loopback ASGI app.
 """
 
+import asyncio
 import os
 import shutil
+import socket
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
 import pytest
+import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
@@ -22,6 +25,27 @@ from app.web.cases import router
 from tests.web.test_p22_t94_f7_case_approval_db import personal_world, quote_case  # noqa: F401
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
+
+
+@asynccontextmanager
+async def local_origin(app):
+    # Chromium must follow the actual 303, rather than an intercepted/fabricated page.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error", proxy_headers=False))
+        serving = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(10):
+                while not server.started:
+                    if serving.done():
+                        await serving
+                        raise RuntimeError("Loopback fixture stopped before serving")
+                    await asyncio.sleep(0.02)
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(serving, 10)
 
 
 @pytest.mark.parametrize("width,theme", [(1440, "light"), (390, "dark")])
@@ -36,47 +60,31 @@ async def test_reopen_and_review_in_browser(quote_case, width, theme):  # noqa: 
     static = Path("app/static").resolve()
     app.mount("/static", StaticFiles(directory=static), name="static")
 
+    traffic = []
+
     @app.middleware("http")
     async def fixture_identity(request, call_next):
         with tenant_scope(tenant), permission_scope(world.users[0], is_owner=True):
-            return await call_next(request)
+            response = await call_next(request)
+            traffic.append((request.method, request.url.path, response.status_code))
+            return response
 
-    async with (
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://case.test") as client,
-        async_playwright() as pw,
-    ):
+    async with local_origin(app) as origin, async_playwright() as pw:
         browser = await pw.chromium.launch(
             executable_path=os.environ.get("CHROMIUM_PATH") or shutil.which("chromium") or None, args=["--no-sandbox"]
         )
         page = await browser.new_page(viewport={"width": width, "height": 900}, color_scheme=theme)
-        writes = []
 
         async def route(r):
-            parsed = urlsplit(r.request.url)
-            if parsed.netloc != "case.test":
+            if urlsplit(r.request.url).netloc != urlsplit(origin).netloc:
                 return await r.abort()
-            if parsed.path.startswith("/static/"):
-                asset = (static / parsed.path.removeprefix("/static/")).resolve()
-                if asset.is_relative_to(static) and asset.is_file():
-                    return await r.fulfill(path=asset)
-                return await r.abort()
-            if not parsed.path.startswith("/web/cases/"):
-                return await r.abort()
-            if r.request.method == "POST":
-                writes.append(parsed.path)
-            resp = await client.request(
-                r.request.method, r.request.url, content=r.request.post_data_buffer, headers=r.request.headers
-            )
-            headers = {
-                k: v for k, v in resp.headers.items() if k not in ("content-length", "set-cookie", "content-encoding")
-            }
-            return await r.fulfill(status=resp.status_code, headers=headers, body=resp.content)
+            return await r.continue_()
 
         await page.route("**/*", route)
         try:
-            url = f"http://case.test/web/cases/{case_id}/comparisons?boundary=cloud"
+            url = f"{origin}/web/cases/{case_id}/comparisons?boundary=cloud"
             await page.goto(url)
-            assert writes == []
+            assert not any(m == "POST" for m, _, _ in traffic)
             await page.locator('[name="sku"]').fill("TEST-SKU")
             await page.locator('[name="quantity"]').fill("7")
             for i, o in enumerate(offers[:2]):
@@ -102,6 +110,11 @@ async def test_reopen_and_review_in_browser(quote_case, width, theme):  # noqa: 
             await page.keyboard.press("Enter")
             await expect(result).to_contain_text("Согласовано")
             assert await page.locator("main").evaluate("(e) => e.scrollWidth <= e.clientWidth + 1")
-            assert len(writes) == 3 and writes[-1].endswith("/approve")
+            navigations = [(m, path, status) for m, path, status in traffic if path.startswith("/web/cases/")]
+            posts = [i for i, (method, _, _) in enumerate(navigations) if method == "POST"]
+            assert len(posts) == 3 and navigations[posts[-1]][1].endswith("/approve")
+            for i in posts:
+                assert navigations[i][2] == 303
+                assert navigations[i + 1] == ("GET", f"/web/cases/{case_id}/comparisons", 200)
         finally:
             await browser.close()

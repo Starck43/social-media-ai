@@ -7,6 +7,7 @@ from sqlalchemy import text
 
 from app.core.database import async_session_maker
 from app.tasks.maintenance import check_guards
+from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, storage_dependencies
 from scripts.rehearse_task_fence import _check_target
 from scripts.transfer_system_schedule import inspect_schedule
 
@@ -101,13 +102,13 @@ async def without_schedules(
 
 
 # Drop only these reviewed constraints. Unexpected dependencies must abort RESTRICT.
-_REFERENCES = (
-    ("jobs", "agent_task_id", "fk_jobs_agent_task", "t101_jobs_without_schedules"),
-    ("sources", "owner_task_id", "fk_sources_owner_task_id", "t101_no_owner"),
-    ("bot_actions", "agent_task_id", "fk_bot_actions_agent_task_id", "t101_no_action"),
-    ("digest_runs", "agent_task_id", "fk_digest_runs_agent_task", "t101_no_run"),
-    ("digest_subscriptions", "schedule_id", "digest_subscriptions_schedule_id_fkey", "t101_no_subscription"),
-)
+_SEALS = {
+    "jobs": "t101_jobs_without_schedules",
+    "sources": "t101_no_owner",
+    "bot_actions": "t101_no_action",
+    "digest_runs": "t101_no_run",
+    "digest_subscriptions": "t101_no_subscription",
+}
 
 
 async def contract_schedules(db):
@@ -126,7 +127,10 @@ async def contract_schedules(db):
     for table in ("agent_tasks", "agent_task_sources", "maintenance_schedules"):
         if await db.scalar(text(f"SELECT EXISTS (SELECT FROM t12_drill.{table})")):
             raise RuntimeError("Expected empty synthetic schedules and links")
-    for table, column, fk, seal in _REFERENCES:
+    if not (await storage_dependencies(db))["catalog_matches"]:
+        raise RuntimeError("Schedule storage dependencies changed")
+    for table, seal in _SEALS.items():
+        column, fk, _ = SCHEDULE_FOREIGN_KEYS[table]
         await db.execute(
             text(f"ALTER TABLE t12_drill.{table} ADD CONSTRAINT {seal} CHECK ({column} IS NULL), DROP CONSTRAINT {fk}")
         )

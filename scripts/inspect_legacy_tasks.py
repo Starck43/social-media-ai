@@ -1,4 +1,4 @@
-"""Read-only, tenant-scoped AgentTask retirement inventory. No user-defined names, payloads or automatic deletion."""
+"""Read-only AgentTask retirement inventory by workspace or schema. No user-defined names, payloads or automatic deletion."""
 
 import argparse
 import asyncio
@@ -29,6 +29,114 @@ from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.planner.legacy_migration import AGENT_NAMESPACE, _agent_access_fingerprint, _agent_fingerprint
 from app.services.task_plans import read_saved_task_plan
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
+
+# Reviewed inbound references on the numbered schema. PostgreSQL confdeltype
+# distinguishes SET NULL (n), NO ACTION (a) and CASCADE (c).
+SCHEDULE_FOREIGN_KEYS = {
+    "agent_task_sources": ("agent_task_id", "agent_task_sources_agent_task_id_fkey", "c"),
+    "jobs": ("agent_task_id", "fk_jobs_agent_task", "n"),
+    "sources": ("owner_task_id", "fk_sources_owner_task_id", "n"),
+    "bot_actions": ("agent_task_id", "fk_bot_actions_agent_task_id", "n"),
+    "digest_runs": ("agent_task_id", "fk_digest_runs_agent_task", "n"),
+    "digest_subscriptions": ("schedule_id", "digest_subscriptions_schedule_id_fkey", "a"),
+}
+_SCHEDULE_TRIGGERS = {
+    ("agent_tasks", "guard_task_scenario_binding", "guard_task_binding", 23, ""),
+    ("agent_task_sources", "guard_task_source_binding", "guard_task_binding", 23, ""),
+    ("agent_tasks", "maintenance_legacy_fence", "fence_maintenance_schedule", 27, ""),
+    ("agent_tasks", "maintenance_shadow_fence", "block_maintenance_shadow", 23, "tenant_id,name"),
+}
+_ROUTINE_LEADS = {
+    "check_personal_llm_dispatch_account",
+    "check_task_billing_payer_consent",
+    "fence_maintenance_schedule",
+    "guard_task_binding",
+}
+
+
+async def storage_dependencies(db):
+    """Compare catalog evidence, never row data or permission to remove anything.
+
+    Normal dependencies include views and users of the table row types.
+    Routine text is only a lead inside this schema. Dynamic SQL and external
+    clients still require independent review. Keep DROP RESTRICT as the final check.
+    """
+    from app.core.config import settings
+
+    targets = """
+        WITH targets AS (
+            SELECT oid, relname, relnamespace, reltype FROM pg_catalog.pg_class
+            WHERE relnamespace = CAST(:schema AS regnamespace)
+              AND relname IN ('agent_tasks', 'agent_task_sources') AND relkind = 'r'
+        )
+    """
+
+    async def rows(sql):
+        return (await db.execute(text(targets + sql), {"schema": settings.DB_SCHEMA})).all()
+
+    foreign_keys = await rows("""
+        SELECT c.relname, a.attname, k.conname, k.confdeltype::text,
+               c.relnamespace = t.relnamespace AND t.relname = 'agent_tasks'
+               AND b.attname = 'id' AND cardinality(k.conkey) = 1 AND cardinality(k.confkey) = 1
+               AND k.convalidated AND NOT k.condeferrable AND k.confupdtype = 'a'
+               AND k.confmatchtype = 's'
+        FROM targets t JOIN pg_catalog.pg_constraint k ON k.confrelid = t.oid AND k.contype = 'f'
+        JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+        LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.conkey[1]
+        LEFT JOIN pg_catalog.pg_attribute b ON b.attrelid = t.oid AND b.attnum = k.confkey[1]
+    """)
+    triggers = await rows("""
+        SELECT t.relname, g.tgname, p.proname, g.tgtype,
+               array_to_string(ARRAY(SELECT a.attname FROM unnest(g.tgattr) WITH ORDINALITY AS u(num, pos)
+                   JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = u.num ORDER BY u.pos), ','),
+               p.pronamespace = t.relnamespace AND g.tgenabled IN ('O','A')
+               AND g.tgqual IS NULL AND g.tgnargs = 0
+        FROM targets t JOIN pg_catalog.pg_trigger g ON g.tgrelid = t.oid
+        JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
+        WHERE NOT g.tgisinternal
+    """)
+    routines = await rows("""
+        SELECT proname, pronargs = 0 AND prorettype = 'trigger'::regtype
+        FROM pg_catalog.pg_proc WHERE pronamespace = CAST(:schema AS regnamespace)
+          AND prosrc ~* 'agent_tasks|agent_task_sources'
+    """)
+    # The inbound keys and column-specific triggers above have their own normal
+    # dependencies. Exclude only those objects, never an entire catalog class.
+    [(stores, other)] = await rows("""
+        SELECT (SELECT count(*) FROM targets), count(*) FROM pg_catalog.pg_depend d
+        JOIN targets t ON (d.refclassid = 'pg_class'::regclass AND d.refobjid = t.oid)
+                       OR (d.refclassid = 'pg_type'::regclass AND d.refobjid = t.reltype)
+        WHERE d.deptype = 'n'
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint k
+              WHERE d.classid = 'pg_constraint'::regclass AND k.oid = d.objid
+                AND k.contype = 'f' AND k.confrelid = t.oid)
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger g
+              WHERE d.classid = 'pg_trigger'::regclass AND g.oid = d.objid
+                AND g.tgrelid = t.oid AND NOT g.tgisinternal)
+    """)
+    expected = {(table, *spec) for table, spec in SCHEDULE_FOREIGN_KEYS.items()}
+
+    def matches(actual, reviewed):
+        return len(actual) == len(reviewed) and {tuple(row[:-1]) for row in actual if row[-1]} == reviewed
+
+    return {
+        "stores": stores,
+        "foreign_keys": len(foreign_keys),
+        "triggers": len(triggers),
+        "routine_leads": len(routines),
+        "other_normal_dependencies": other,
+        "catalog_matches": stores == 2
+        and not other
+        and matches(foreign_keys, expected)
+        and matches(triggers, _SCHEDULE_TRIGGERS)
+        and matches(routines, {(name,) for name in _ROUTINE_LEADS}),
+    }
+
+
+async def storage_review():
+    async with async_session_maker() as db, db.begin():
+        await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        return await storage_dependencies(db)
 
 
 def _references(column):
@@ -358,9 +466,21 @@ async def schedule_review(tenant_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tenant-id", type=int, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--tenant-id", type=int)
+    mode.add_argument(
+        "--storage-review", action="store_true", help="Compare schema dependencies without reading tenant data"
+    )
     parser.add_argument("--schedule-review", action="store_true", help="Review system defaults on 0175 or newer")
     args = parser.parse_args()
+    if args.storage_review:
+        if args.schedule_review:
+            parser.error("--schedule-review requires --tenant-id")
+        report = asyncio.run(storage_review())
+        print(json.dumps(report, sort_keys=True))
+        if not report["catalog_matches"]:
+            raise SystemExit(1)
+        return
     tenant = args.tenant_id
     if args.schedule_review:
         with tenant_scope(tenant):

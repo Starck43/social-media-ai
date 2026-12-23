@@ -45,3 +45,60 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
         assert replay.replayed and (replay.run_id, replay.job_id) == (first.run_id, first.job_id)
         assert await task_run_service.get_receipt(first.run_id) == before
     provider.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "statements",
+    [
+        ["CREATE VIEW t12_drill.unreviewed AS SELECT id FROM t12_drill.agent_tasks"],
+        ["CREATE TABLE t12_drill.unreviewed (ref integer REFERENCES t12_drill.agent_tasks(id))"],
+        ["CREATE TABLE t12_drill.unreviewed (ref t12_drill.agent_task_sources)"],
+        [
+            "ALTER TABLE t12_drill.jobs DROP CONSTRAINT fk_jobs_agent_task",
+            "ALTER TABLE t12_drill.jobs ADD CONSTRAINT fk_jobs_agent_task FOREIGN KEY (agent_task_id) "
+            "REFERENCES t12_drill.agent_tasks(id) ON DELETE CASCADE",
+        ],
+        ["ALTER TABLE t12_drill.agent_task_sources DISABLE TRIGGER guard_task_source_binding"],
+        [
+            "CREATE FUNCTION t12_drill.unreviewed() RETURNS bigint LANGUAGE SQL AS "
+            "'SELECT count(*) FROM t12_drill.agent_task_sources'"
+        ],
+    ],
+    ids=["view", "foreign-key", "row-type", "changed-cascade", "disabled-trigger", "routine"],
+)
+async def test_catalog_drift_stops_before_contraction(workspace, statements):
+    from sqlalchemy import text
+
+    from app.core.database import async_session_maker
+    from scripts.inspect_legacy_tasks import storage_dependencies, storage_review
+    from scripts.rehearse_task_fence import _check_target
+    from tests.shared.maintenance_storage import contract_schedules
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("requires the disposable socket-only T85 cluster")
+    async with async_session_maker() as db:
+        await _check_target(db)
+        before = await storage_review()
+        assert before == {
+            "stores": 2,
+            "foreign_keys": 6,
+            "triggers": 4,
+            "routine_leads": 4,
+            "other_normal_dependencies": 0,
+            "catalog_matches": True,
+        }
+        point = await db.begin_nested()
+        for statement in statements:
+            await db.execute(text(statement))
+        drift = await storage_dependencies(db)
+        assert not drift["catalog_matches"]
+        assert "unreviewed" not in str(drift)
+        with pytest.raises(RuntimeError, match="Schedule storage dependencies changed"):
+            await contract_schedules(db)
+        assert not await db.scalar(text("""
+            SELECT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 't12_drill.jobs'::regclass
+                AND conname = 't101_jobs_without_schedules')
+        """))
+        assert await storage_dependencies(db) == drift
+        await point.rollback()
+        assert await storage_dependencies(db) == before

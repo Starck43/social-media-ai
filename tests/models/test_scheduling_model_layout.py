@@ -74,7 +74,7 @@ def test_canonical_class_serialization_resolves(name):
     assert pickle.loads(pickle.dumps(cls)) is cls
 
 
-def test_task_source_association_has_single_identity_and_unchanged_contract():
+def test_task_source_association_has_single_identity_and_one_way_navigation():
     from sqlalchemy.orm import configure_mappers
 
     from app.models import AgentScenario, AgentTask, Base, Source, Tenant
@@ -87,7 +87,9 @@ def test_task_source_association_has_single_identity_and_unchanged_contract():
     assert sum(table.name == "agent_task_sources" for table in Base.metadata.tables.values()) == 1
     assert tuple(column.name for column in leaf.primary_key.columns) == ("agent_task_id", "source_id")
     assert AgentTask.__mapper__.relationships["sources"].secondary is leaf
-    assert Source.__mapper__.relationships["agent_tasks"].secondary is leaf
+    assert AgentTask.__mapper__.relationships["sources"].mapper.class_ is Source
+    assert "agent_tasks" not in Source.__mapper__.relationships
+    assert next(iter(leaf.c.source_id.foreign_keys)).ondelete == "CASCADE"
     assert AgentTask.__mapper__.relationships["agent_scenario"].mapper.class_ is AgentScenario
     assert AgentTask.__mapper__.relationships["tenant"].mapper.class_ is Tenant
     tree = ast.parse((ROOT / "app/models/scheduling/agent_task.py").read_text(encoding="utf-8"))
@@ -105,11 +107,13 @@ def test_action_relationships_and_guard_defaults_preserved():
 
     for field, target in [
         ("scenario", AgentScenario),
-        ("task", AgentTask),
         ("source", Source),
         ("analytics", AIAnalytics),
     ]:
         assert BotAction.__mapper__.relationships[field].mapper.class_ is target
+    assert "task" not in BotAction.__mapper__.relationships
+    origin = next(iter(BotAction.__table__.c.agent_task_id.foreign_keys))
+    assert origin.column is AgentTask.__table__.c.id and origin.ondelete == "SET NULL"
     assert BotAction.__table__.c.dry_run.default.arg is True
     assert str(BotAction.__table__.c.dry_run.server_default.arg) == "true"
     assert BotAction.__table__.c.confirmed_by.nullable and BotAction.__table__.c.confirmed_at.nullable

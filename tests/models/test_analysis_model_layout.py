@@ -110,7 +110,7 @@ def test_canonical_serialized_class_reference_resolves(name):
     assert pickle.loads(pickle.dumps(cls)) is cls
 
 
-def test_relationships_across_domain_boundaries_are_unchanged():
+def test_relationships_across_domain_boundaries():
     from sqlalchemy.orm import configure_mappers
 
     from app.models import AgentScenario, AgentTask, AIAnalytics, LLMModel, LLMProvider, Source
@@ -121,7 +121,10 @@ def test_relationships_across_domain_boundaries_are_unchanged():
     for media in ("text", "image", "video"):
         assert AgentScenario.__mapper__.relationships[f"{media}_llm_model"].mapper.class_ is LLMModel
         assert LLMModel.__mapper__.relationships[f"{media}_scenarios"].mapper.class_ is AgentScenario
-    assert AgentScenario.__mapper__.relationships["agent_tasks"].mapper.class_ is AgentTask
+    assert "agent_tasks" not in AgentScenario.__mapper__.relationships
+    assert AgentTask.__mapper__.relationships["agent_scenario"].mapper.class_ is AgentScenario
+    scenario = next(iter(AgentTask.__table__.c.agent_scenario_id.foreign_keys))
+    assert scenario.column is AgentScenario.__table__.c.id and scenario.ondelete == "SET NULL"
     assert AIAnalytics.__mapper__.relationships["source"].mapper.class_ is Source
     assert Source.__mapper__.relationships["analytics"].mapper.class_ is AIAnalytics
     assert AIAnalytics.__mapper__.relationships["parent"].mapper.class_ is AIAnalytics

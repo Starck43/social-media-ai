@@ -17,7 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, backref, relationship
+from sqlalchemy.orm import Mapped, relationship
 
 from ...core.config import settings
 from ...core.decorators import app_label
@@ -120,17 +120,12 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
         ForeignKey(f"{settings.DB_SCHEMA}.agent_scenarios.id", ondelete="SET NULL"),
         nullable=True,
     )
-    agent_scenario: Mapped["AgentScenario | None"] = relationship(
-        "AgentScenario",
-        back_populates="agent_tasks",
-    )
+    # Keep archive navigation one-way. Source and scenario details must
+    # not load the schedule store through automatically discovered fields.
+    agent_scenario: Mapped["AgentScenario | None"] = relationship("AgentScenario")
 
     # Sources this task operates on (many-to-many). Empty = all active sources.
-    sources: Mapped[list["Source"]] = relationship(
-        "Source",
-        secondary=agent_task_sources,
-        backref=backref("agent_tasks", passive_deletes=True),
-    )
+    sources: Mapped[list["Source"]] = relationship("Source", secondary=agent_task_sources)
 
     if TYPE_CHECKING:
         from ..managers.base_manager import BaseManager

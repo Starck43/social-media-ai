@@ -99,7 +99,6 @@ class BotAction(Base, TenantScopedMixin, TimestampMixin):
     attempts: Mapped[int] = Column(Integer, nullable=False, default=0, server_default=sa.text("0"))
 
     scenario = relationship("AgentScenario", foreign_keys=[agent_scenario_id])
-    task = relationship("AgentTask", foreign_keys=[agent_task_id])
     source = relationship("Source", foreign_keys=[source_id])
     analytics = relationship("AIAnalytics", foreign_keys=[analytics_id])
 

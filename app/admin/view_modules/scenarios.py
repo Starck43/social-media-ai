@@ -86,7 +86,6 @@ class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
 
     form_excluded_columns = BaseAdmin.form_excluded_columns + [
         "sources",
-        "agent_tasks",
         "llm_mapping",
         # Exclude these fields — we handle them manually in custom template
         "content_types",

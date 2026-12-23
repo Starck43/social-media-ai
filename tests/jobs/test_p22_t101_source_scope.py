@@ -176,3 +176,79 @@ async def test_source_queue_keeps_transaction_and_tenant_boundaries(drill, works
             await db.rollback()
         async with async_session_maker() as db:
             assert list(await db.scalars(select(Job.id))) == [committed.id]
+
+
+@pytest.mark.parametrize("method", ["admit", "collect", "analyze", "proposal"])
+async def test_stale_schedule_cannot_create_work(drill, workspace, vk_sources, method):
+    from app.models import BotAction
+    from app.models.managers.job_manager import JobManager
+    from tests.shared.maintenance_storage import contract_schedules
+
+    tenant = workspace.tenants[0].id
+    manager = JobManager()
+    payload = {"source_ids": [vk_sources[0]]}
+    proposal = dict(
+        tenant_id=tenant,
+        agent_task_id=71,
+        origin="task",
+        capability="synthetic.queue",
+        target_ref="opaque",
+        payload={"simulation": True},
+        idempotency_key="synthetic-stale-reference",
+        dry_run=True,
+    )
+    proposal["payload_hash"] = BotAction.objects.fingerprint(proposal)
+
+    async def verify(db):
+        with pytest.raises(PermissionError, match="retired_schedule_reference"):
+            if method == "proposal":
+                await BotAction.objects._insert_proposal(db, proposal)
+            elif method == "admit":
+                await manager.admit_source_job(
+                    "collect", payload, agent_task_id=71, session=db, supersede_unfinished=True
+                )
+            else:
+                await manager.enqueue(method, payload, agent_task_id=71, session=db)
+        assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None
+        assert await db.scalar(select(BotAction.id).where(BotAction.tenant_id == tenant)) is None
+        # The caller can still enqueue native work in the same transaction.
+        job = await manager.admit_source_job("analyze", payload, session=db)
+        assert job.agent_task_id is None and job.tenant_id == tenant
+
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True):
+            async with async_session_maker() as db:
+                await verify(db)
+                await db.rollback()
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            await verify(db)
+            await point.rollback()
+            schedule = await _schedule(db, tenant, "Restored")
+            job = await manager.admit_source_job("analyze", payload, agent_task_id=schedule, session=db)
+            assert job.agent_task_id == schedule
+            await db.rollback()
+
+
+async def test_unlinked_proposal_survives_handback(drill, workspace, vk_sources):
+    from app.models import BotAction
+
+    proposal = dict(
+        idempotency_key="synthetic-manual-action",
+        origin="manual",
+        source_id=vk_sources[0],
+        capability="synthetic.queue",
+        target_ref="opaque",
+        payload={"simulation": True},
+    )
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True):
+            action, created = await BotAction.objects.propose(**proposal)
+            assert created and action.dry_run and action.agent_task_id is None
+            with pytest.raises(PermissionError, match="retired_schedule_reference"):
+                await BotAction.objects.propose(**proposal, agent_task_id=71)
+        replay, created = await BotAction.objects.propose(**proposal)
+        assert not created and replay.id == action.id and replay.payload_hash == action.payload_hash
+        with pytest.raises(PermissionError, match="outside origin workspace"):
+            await BotAction.objects.propose(**{**proposal, "source_id": vk_sources[1]})

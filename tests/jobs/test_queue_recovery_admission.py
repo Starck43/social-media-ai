@@ -437,6 +437,9 @@ class Fixture:
             "sqlalchemy.orm": SimpleNamespace(selectinload=Loader),
             "app.tasks.cron": SimpleNamespace(next_run_at=cron),
         }
+        imports["app.tasks.schedule_storage"] = load(
+            "app.tasks._closure_storage", "app/tasks/schedule_storage.py", {"app.core.config": config}
+        )
         self.module = load("app.models.managers._closure_tasks", "app/models/managers/agent_task_manager.py", imports)
         self.manager = self.module.AgentTaskManager()
 

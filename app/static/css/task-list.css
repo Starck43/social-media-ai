@@ -606,3 +606,44 @@ body[data-shell-section="tasks"] .shell-content {
     background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface));
     color: var(--color-text-secondary);
 }
+
+/* Status border colours on the task row: the border carries the state so a
+   scan down the list reads at a glance. Theme tokens keep light/dark parity. */
+.task-hub-row[data-work-status="done"] {
+    border-color: color-mix(in srgb, var(--color-success) 55%, var(--color-border));
+}
+
+.task-hub-row[data-run-failed="true"] {
+    border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border));
+}
+
+.task-hub-row[data-overdue="true"]:not([data-run-failed="true"]):not([data-work-status="done"]) {
+    border-color: color-mix(in srgb, var(--color-warning) 55%, var(--color-border));
+}
+
+.task-hub-pill--run-failed {
+    border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-border));
+    background: var(--color-danger-bg);
+    color: var(--color-danger);
+}
+
+.task-hub-restart-btn {
+    padding-inline: .6rem;
+}
+
+.task-run-outcome {
+    display: grid;
+    gap: .2rem;
+    margin-top: .4rem;
+    padding: .5rem .65rem;
+    border-left: 3px solid var(--color-danger);
+    border-radius: var(--ui-radius-badge);
+    background: color-mix(in srgb, var(--color-danger-bg) 60%, var(--color-surface));
+}
+
+.task-run-outcome-title {
+    margin: 0;
+    font-size: .8125rem;
+    font-weight: 600;
+    color: var(--color-danger);
+}

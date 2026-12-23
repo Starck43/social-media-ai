@@ -22,6 +22,7 @@ from app.models.planner import Task, TaskParticipant, TaskRun, TaskTrigger
 from app.models.tenancy.tenant_user import TenantUser
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.contracts import TaskOut
+from app.services.task_run_outcomes import run_outcome
 from app.tasks.cron import cron_to_human
 from app.types import ActionType
 
@@ -76,10 +77,15 @@ async def _latest_runs(session, task_ids) -> dict[int, dict]:
     )
     latest: dict[int, dict] = {}
     for run in rows:
+        outcome = run_outcome(run)
         latest[run.task_id] = {
             "run_id": run.id,
             "status": run.status,
             "status_label": RUN_STATUS_LABELS.get(run.status, run.status),
+            # Bounded, privacy-safe explanation for the row hint; the same
+            # wording the live modal and notification use.
+            "outcome_title": outcome.get("title", ""),
+            "outcome_hint": outcome.get("hint") or outcome.get("message") or "",
         }
     return latest
 
@@ -327,7 +333,7 @@ async def task_list(
     now=None,
 ):
     """Actor-scoped page of canonical tasks plus their due/run annotations and intersecting filters."""
-    from app.services.workspace.task_queries import FILTER_LABELS, day_bounds, parse_filters, predicates
+    from app.services.workspace.task_queries import FILTER_LABELS, day_bounds, deadline_pressure, parse_filters, predicates
 
     _validate_task_query(scope=scope, status=status, priority=priority, before_id=before_id)
     parsed_filters = parse_filters(filters) if filters else ()
@@ -356,10 +362,28 @@ async def task_list(
         )
         page_rows = rows[:PAGE_SIZE]
         items = await _hydrate_task_items(session, identity, page_rows)
+        # Overdue is an open task whose deadline has passed; the row border uses
+        # it. Each task carries its own timezone, so no extra tenant lookup is
+        # needed and the deadline is compared on the task's own calendar.
+        by_id = {row.id: row for row in page_rows}
+        for item in items:
+            row = by_id.get(item["id"])
+            if row is None:
+                item["overdue"] = False
+                continue
+            row_tz = getattr(row, "timezone", None)
+            if not isinstance(row_tz, str) or not row_tz.strip():
+                row_tz = "UTC"
+            row_today, row_start, _row_end = day_bounds(row_tz, now=now)
+            row_now = (now or datetime.now(row_start.tzinfo)).astimezone(row_start.tzinfo)
+            item["overdue"] = bool(
+                getattr(row, "status", None) in OPEN_STATUSES
+                and (
+                    (getattr(row, "due_date", None) is not None and row.due_date < row_today)
+                    or (getattr(row, "due_at", None) is not None and row.due_at < row_now)
+                )
+            )
         if "important" in parsed_filters:
-            from app.services.workspace.task_queries import deadline_pressure
-
-            by_id = {row.id: row for row in page_rows}
             for item in items:
                 item["deadline_pressure"] = deadline_pressure(by_id[item["id"]], today, start_utc.tzinfo)
         return {
@@ -868,6 +892,16 @@ async def run_history(task_id):
             receipt = canonical_run_progress(run, jobs.get(run.job_id))
             receipt["task_id"] = row.id
             receipt["can_cancel"] = can_cancel and run.status in {"pending", "running"}
+            # Bounded failure explanation (title/message/hint) from the same
+            # wording the live modal and notification use. Never raw provider
+            # data: run_outcome only reads the bounded result fields.
+            outcome = run_outcome(run, own_run=run.principal_id == identity[1])
+            receipt["outcome"] = {
+                "tone": outcome.get("tone", ""),
+                "title": outcome.get("title", ""),
+                "message": outcome.get("message", ""),
+                "hint": outcome.get("hint", ""),
+            }
             if decision := await visible_effect_decision(session, run, identity):
                 receipt["effect_decision"] = decision
             receipts.append(receipt)

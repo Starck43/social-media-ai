@@ -4,7 +4,12 @@
 {% set _modal = card_modal | default(false) %}
 {% set _id_prefix = ('cal-modal-' ~ item.id) if _modal else ('task-actions-' ~ item.id) %}
 {% set _return_to = card_return_to | default('/web/tasks') %}
-<li class="task-hub-row{% if _modal %} task-hub-row--modal{% endif %}" data-task-row="{{ item.id }}" data-work-status="{{ item.status }}" data-expanded="{{ 'true' if _expanded else 'false' }}">
+{% set _latest_run = item.get('latest_run') or {} %}
+{% set _run_state = _latest_run.get('status', '') %}
+{% set _run_failed = _run_state in ('failed', 'unknown') %}
+{% set _run_hint = _latest_run.get('outcome_hint') or _latest_run.get('status_label') or 'Последний запуск не выполнен' %}
+{% set _overdue = item.get('overdue', False) %}
+<li class="task-hub-row{% if _modal %} task-hub-row--modal{% endif %}" data-task-row="{{ item.id }}" data-work-status="{{ item.status }}" data-run-state="{{ _run_state }}" data-run-failed="{{ 'true' if _run_failed else 'false' }}" data-overdue="{{ 'true' if _overdue else 'false' }}" data-expanded="{{ 'true' if _expanded else 'false' }}">
     <div class="task-hub-row-main">
         <div class="task-hub-row-body">
             <div class="task-hub-pills">
@@ -24,6 +29,11 @@
                 {% if item.get('is_commitment') %}
                 <span class="task-hub-pill task-hub-pill--commitment" data-task-commitment-badge>
                     {{ icon('chat') }}<span>Договорённость</span>
+                </span>
+                {% endif %}
+                {% if _run_failed %}
+                <span class="task-hub-pill task-hub-pill--run-failed" data-task-run-failed title="{{ _run_hint }}">
+                    {{ icon('alert') }}<span>Последний запуск не выполнен</span>
                 </span>
                 {% endif %}
                 {% if item.get('scenario_name') or item.get('has_scenario') %}
@@ -84,6 +94,18 @@
                         {{ icon('zap') }}<span>Запустить</span>
                     </button>
                 </form>
+                {% if _run_failed %}
+                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form
+                      data-task-run-title="#{{ item.id }}: {{ item.title }}" data-task-run-task-url="{{ item.href }}">
+                    <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                    <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
+                    <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-retry-' ~ item.id }}">
+                    <button class="ui-button ui-button-soft task-hub-restart-btn" type="submit"
+                            data-task-restart aria-label="Перезапустить задачу" title="Перезапустить задачу: последний запуск не выполнен">
+                        {{ icon('refresh') }}
+                    </button>
+                </form>
+                {% endif %}
                 {% else %}
                 <a class="ui-button ui-button-soft task-hub-run-btn" href="{{ item.href }}#task-editor-automation" data-task-run-editor
                    data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}" title="Запустить задачу по подключённому сценарию">
@@ -99,7 +121,7 @@
                 <input type="hidden" name="operation" value="">
             </form>
 
-            <div class="shell-popover work-picker task-hub-actions-picker" data-shell-popover>
+            <div class="shell-popover work-picker task-hub-actions-picker" data-shell-popover data-popover-commands>
                 <button id="{{ _id_prefix }}-trigger" type="button" class="ui-button task-hub-actions-trigger"
                         data-popover-trigger aria-expanded="false" aria-controls="{{ _id_prefix }}-popover"
                         aria-haspopup="menu" aria-label="Действия по задаче {{ item.title }}">

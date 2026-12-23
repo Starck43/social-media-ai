@@ -23,6 +23,14 @@
         <p class="task-editor-meta">{{ 'По расписанию' if receipt.scheduled else 'Ручной запуск' }}</p>
         {% if receipt.get("effect_decision") %}<p class="task-editor-meta">{{ receipt.effect_decision }}</p>{% endif %}
         {% if receipt.waiting_reason|default('') %}<p class="task-editor-meta">{{ receipt.waiting_reason }}</p>{% endif %}
+        {% set _outcome = receipt.get('outcome') or {} %}
+        {% if receipt.status in ('failed', 'unknown') and _outcome %}
+        <div class="task-run-outcome" data-run-outcome="{{ _outcome.get('tone', '') }}">
+            {% if _outcome.get('title') %}<p class="task-run-outcome-title">{{ _outcome.title }}</p>{% endif %}
+            {% if _outcome.get('message') %}<p class="task-editor-meta">{{ _outcome.message }}</p>{% endif %}
+            {% if _outcome.get('hint') %}<p class="task-editor-meta">{{ _outcome.hint }}</p>{% endif %}
+        </div>
+        {% endif %}
         {% if receipt.status == 'pending' %}<a href="#task-actions-heading" class="ui-control">Перейти к действиям</a>{% endif %}
         <div class="task-run-phases">
         {{ canonical_phases(receipt.phases) }}

@@ -331,3 +331,52 @@ async def test_schedule_handback_prefetch_scope_and_limits(drill, workspace, vk_
             await _load_task(other)
         allowed, reason = await guards_checker.check_for_action(SimpleNamespace(agent_task_id=own))
         assert not allowed and "Rate limit exceeded" in reason
+
+
+async def test_link_projection_preserves_order_and_visibility_across_restore(drill, workspace, vk_sources):
+    from sqlalchemy import event
+
+    from app.core.database import async_engine
+    from app.models.managers.agent_task_manager import ScheduleRetired
+
+    manager = AgentTaskManager()
+    tenant, foreign = (row.id for row in workspace.tenants)
+    shared, other = vk_sources
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True):
+            with pytest.raises(ScheduleRetired):
+                await manager.get_sources(71)
+        async with without_schedules():
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await manager.get_sources(71)
+        async with async_session_maker() as db, db.begin():
+            own = await _schedule(db, tenant, "Own")
+            empty = await _schedule(db, tenant, "Empty")
+            hidden = await _schedule(db, foreign, "Foreign")
+            lane = await _lane(db, workspace, shared, owner_task_id=own)
+            await db.execute(
+                agent_task_sources.insert(),
+                [
+                    {"agent_task_id": own, "source_id": lane},
+                    {"agent_task_id": own, "source_id": shared},
+                    {"agent_task_id": hidden, "source_id": other},
+                ],
+            )
+        statements = []
+
+        def capture(conn, cursor, statement, parameters, context, executemany):
+            if "t12_drill.agent_tasks " in statement:
+                statements.append(statement)
+
+        event.listen(async_engine.sync_engine, "before_cursor_execute", capture)
+        try:
+            assert await manager.get_sources(own) == sorted([shared, lane])
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", capture)
+        assert len(statements) == 1
+        assert "agent_task_sources" in statements[0] and "payload" not in statements[0]
+        assert await manager.get_sources(empty) == []
+        assert await manager.get_sources(hidden) == []
+    with workspace.scope(1):
+        assert await manager.get_sources(hidden) == [other]
+        assert await manager.get_sources(own) == []

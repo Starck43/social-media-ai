@@ -3,7 +3,7 @@
 `AgentTaskManager`, `AgentScenarioManager` and `SourceManager` gate their
 user-facing writes with `@require_permission` from `app/core/permissions.py`
 (the same predicate the API/console/web use: `User.has_perm_for()`).
-Bookkeeping writes (`mark_triggered`, `record_result`, `update_last_checked`)
+Bookkeeping writes (`record_result`, `update_last_checked`)
 stay unchecked — the scheduler/collector/worker run without a user context.
 
 Reads stay open (tenant scoping already isolates data); bypass and
@@ -27,6 +27,7 @@ SCENARIO_WRITE_METHODS = ("create", "create_scenario", "update_by_id", "update_s
 SOURCE_WRITE_METHODS = ("create", "create_source", "update_by_id", "delete_by_id")
 
 
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy  # no implicit operator authority in rights tests
 
 
@@ -114,30 +115,25 @@ async def test_task_writes_deny_viewer_allow_admin_and_pass_bypass():
             await AgentTask.objects.delete_by_id(1)
 
 
-async def test_task_mark_triggered_and_record_result_skip_checks():
-    from datetime import datetime, timezone
-
+async def test_worker_can_record_an_outcome_without_user_write_grants(workspace):
     from app.models import AgentTask
 
-    viewer = await _viewer()
-    tid = await _workspace()
-    with tenant_scope(bypass=True):
-        task = await AgentTask.objects.create(name=f"rec-{secrets.token_hex(3)}", cron_expr="@once", job_type="digest")
-    with tenant_scope(tid), _member(viewer, "viewer"):
-        # No PermissionDeniedError even though viewer lacks agenttask.update.
-        await AgentTaskManager().mark_triggered(task.id, datetime.now(timezone.utc))
-        await AgentTaskManager().record_result(task.id, "ok")
-    with tenant_scope(bypass=True):
-        assert await AgentTask.objects.delete_by_id(task.id) is True
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await AgentTask.objects.create(name="receipt", cron_expr="@once", job_type="digest")
+    with tenant_scope(tenant), _member(workspace.other_user, "viewer"):
+        await AgentTaskManager().record_result(task.id, "failed", "synthetic")
+        recorded = await AgentTask.objects.get(id=task.id)
+        assert (recorded.last_status, recorded.last_error) == ("failed", "synthetic")
+        assert recorded.last_run_at is not None
 
 
-async def test_task_reads_stay_open():
-    from app.models import AgentTask
-
-    viewer = await _viewer()
-    with tenant_scope(await _workspace()), _member(viewer, "viewer"):
-        assert isinstance(await AgentTaskManager().get_active(), list)
-        assert isinstance(await AgentTaskManager().get_due(), list)
+async def test_due_read_stays_open_without_obsolete_manager_operations(workspace):
+    with tenant_scope(workspace.tenants[0].id), _member(workspace.other_user, "viewer"):
+        manager = AgentTaskManager()
+        assert await manager.get_due() == []
+        for name in ("get_active", "get_sources_map", "mark_triggered"):
+            assert not hasattr(manager, name)
 
 
 # --- AgentScenarioManager ----------------------------------------------

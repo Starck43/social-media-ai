@@ -342,7 +342,9 @@ class Fixture:
         context = SimpleNamespace(
             current_tenant_id=lambda: self.tenant, is_bypass=lambda: self.bypass, TenantContextError=ContextError
         )
-        config = SimpleNamespace(settings=SimpleNamespace(JOB_MAX_ATTEMPTS=3, SCHEDULER_TIMEZONE="UTC"))
+        config = SimpleNamespace(
+            settings=SimpleNamespace(DB_SCHEMA="test_schema", JOB_MAX_ATTEMPTS=3, SCHEDULER_TIMEZONE="UTC")
+        )
 
         class LocalBase(Base):
             pass

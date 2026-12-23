@@ -564,40 +564,25 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             query = query.prefetch_related("sources", "sources.platform", "agent_scenario")
         return await query.first()
 
-    async def get_active(self) -> list["AgentTask"]:
-        """All active tasks."""
-        return await self.filter(is_active=True)
+    @with_db_session
+    async def get_sources(self, task_id: int, *, session: "AsyncSession") -> list[int]:
+        """Project sorted links in the same scoped query that checks task visibility."""
+        from app.services.notifications.attention import legacy_schedules_available
 
-    async def get_sources(self, task_id: int) -> list[int]:
-        """Source ids linked to the task through the m2m table."""
-        return (await self._linked_source_ids([task_id])).get(task_id, [])
+        from ..scheduling.agent_task import AgentTask, agent_task_sources
 
-    async def get_sources_map(self, task_ids: list[int]) -> dict[int, list[int]]:
-        """`{task_id: [source_id, ...]}` for a batch of tasks (one query)."""
-        return await self._linked_source_ids(task_ids)
-
-    async def _linked_source_ids(self, task_ids: list[int]) -> dict[int, list[int]]:
-        if not task_ids:
-            return {}
-        # Visibility goes through the manager query itself: `QuerySet` has no
-        # `values_list`, and the tenant/personal criteria must still apply.
-        visible = await self.filter(id__in=task_ids)
-        task_ids = [row.id for row in visible]
-        if not task_ids:
-            return {}
-        from sqlalchemy import select
-
-        from ..scheduling.agent_task import agent_task_sources
-
-        rows = await self.aggregate_rows(
-            select(agent_task_sources.c.agent_task_id, agent_task_sources.c.source_id).where(
-                agent_task_sources.c.agent_task_id.in_(task_ids)
-            )
+        if not await legacy_schedules_available(session):
+            # An empty link list could authorize every active workspace source.
+            raise ScheduleRetired("retired_schedule_reference")
+        links = agent_task_sources.c
+        rows = await (
+            self.filter(session=session, id=task_id)
+            .join(agent_task_sources, AgentTask.id == links.agent_task_id)
+            .values(AgentTask.id, links.source_id)
+            .order_by(links.source_id)
+            .rows()
         )
-        grouped: dict[int, list[int]] = {}
-        for task_id, source_id in rows:
-            grouped.setdefault(int(task_id), []).append(int(source_id))
-        return {tid: sorted(grouped.get(tid, [])) for tid in task_ids}
+        return [source_id for _, source_id in rows]
 
     async def for_source(
         self,
@@ -856,6 +841,12 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         }
         async with async_session_maker() as session:
             async with _RetryAdmissionTransaction(session, audit_context=audit_context) as retry_transaction:
+                # A poll may have read the due row before the exclusive switch.
+                if settings.DB_SCHEMA == "t12_drill":
+                    from app.tasks.maintenance import check_guards
+
+                    if not await check_guards(session):
+                        return None
                 protected_digest_guard = None
                 if scheduled and _scheduled_digest:
                     from app.services.digest import protected_handoff
@@ -1397,45 +1388,17 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         return receipt
 
     @with_db_session
-    async def _update_run_receipt(self, task_id: int, session: "AsyncSession", **values) -> None:
+    async def record_result(
+        self, task_id: int, status: str, error: Optional[str] = None, *, session: "AsyncSession"
+    ) -> None:
+        """Project a worker outcome onto a retained schedule and its alias together."""
+        from app.services.notifications.attention import legacy_schedules_available
         from app.services.planner.legacy_migration import compatibility_writer
 
-        row = await BaseManager.update_by_id(self, task_id, session=session, **values)
+        if not await legacy_schedules_available(session):
+            raise ScheduleRetired("retired_schedule_reference")
+        row = await BaseManager.update_by_id(
+            self, task_id, session=session, last_run_at=datetime.now(timezone.utc), last_status=status, last_error=error
+        )
         if row is not None:
             await compatibility_writer.refresh_agent(session, row)
-
-    async def mark_triggered(
-        self,
-        task_id: int,
-        next_run_at: datetime,
-        status: str = "ok",
-        error: Optional[str] = None,
-    ) -> None:
-        """Record a trigger: set last_run_at/last_status and advance next_run_at.
-
-        Used by the scheduler to advance the schedule (dedup) and to flag a
-        bad cron expression. The actual outcome of a job is recorded later by
-        `record_result` when the worker finishes, so `last_status` here is a
-        provisional value and may be overwritten.
-        """
-        await self._update_run_receipt(
-            task_id,
-            last_run_at=datetime.now(timezone.utc),
-            last_status=status,
-            last_error=error,
-            next_run_at=next_run_at,
-        )
-
-    async def record_result(self, task_id: int, status: str, error: Optional[str] = None) -> None:
-        """Record the real outcome of a job run on its AgentTask.
-
-        Called by the job dispatcher on completion/failure so `last_status` /
-        `last_error` / `last_run_at` reflect what actually happened, not just
-        that the job was enqueued. Must run inside the task's tenant scope.
-        """
-        await self._update_run_receipt(
-            task_id,
-            last_run_at=datetime.now(timezone.utc),
-            last_status=status,
-            last_error=error,
-        )

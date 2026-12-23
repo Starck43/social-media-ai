@@ -141,3 +141,34 @@ async def test_missing_legacy_job_cannot_be_treated_as_first_occurrence(drill, w
         async with async_session_maker() as db:
             assert (await _transferred(db, task)).next_run_at == NOW
             assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None
+
+
+async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace):
+    from app.models.managers.agent_task_manager import AgentTaskManager, ScheduleRetired
+
+    tenant = workspace.tenants[0].id
+    manager = AgentTaskManager()
+    with workspace.scope():
+        task_id = await _seed(tenant)
+        (observed,) = await manager.get_due(NOW)
+        assert observed.id == task_id
+        await _move(tenant, task_id)
+        args = dict(scheduled=True, expected_next_run_at=observed.next_run_at, now=NOW)
+        async with without_schedules(alias=(tenant, task_id), seal=True):
+            assert await manager._admit_task_run(task_id, **args) is None
+            assert await manager._admit_task_run(task_id, **args, _scheduled_digest=True) is None
+            with pytest.raises(ScheduleRetired):
+                await manager.record_result(task_id, "failed")
+            async with async_session_maker() as db:
+                assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None
+                cursor = await _transferred(db, task_id)
+                assert cursor.last_job_id is None
+        async with without_schedules(alias=(tenant, task_id)):
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await manager._admit_task_run(task_id, **args)
+        await _move(tenant, task_id, rollback=True)
+        results = await asyncio.gather(*(manager._admit_task_run(task_id, **args) for _ in range(2)))
+        assert [r["status"] for r in results if r] == ["enqueued"]
+        async with async_session_maker() as db:
+            jobs = (await db.scalars(select(Job).where(Job.agent_task_id == task_id))).all()
+            assert len(jobs) == 1

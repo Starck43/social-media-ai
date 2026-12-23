@@ -328,7 +328,11 @@ class Fixture:
                     raise fixture.create_error
                 return job
 
-        config = NS(settings=NS(JOB_MAX_ATTEMPTS=3, SCHEDULER_TIMEZONE="UTC", USER_SERVICE_PLANS_ENABLED=False))
+        config = NS(
+            settings=NS(
+                DB_SCHEMA="test_schema", JOB_MAX_ATTEMPTS=3, SCHEDULER_TIMEZONE="UTC", USER_SERVICE_PLANS_ENABLED=False
+            )
+        )
 
         async def required_capabilities(_session, _payload, *, sources=None):
             tenant_id = TENANT.get()

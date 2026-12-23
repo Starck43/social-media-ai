@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
-from app.tasks.schedule_storage import legacy_schedules_available, require_schedule_storage
+from app.tasks.schedule_storage import ScheduleRetired, legacy_schedules_available, require_schedule_storage
 from app.types import ActionType
 
 from .base_manager import BaseManager
@@ -205,94 +205,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
     @require_permission("agenttask", ActionType.UPDATE)
     async def update(self, **values: Any) -> int:
-        """Update every visible task atomically with pending-occurrence invalidation."""
-        from sqlalchemy import select
-
-        from app.core.database import async_session_maker
-
-        from ..scheduling.agent_task import AgentTask
-        from .job_manager import JobManager
-
-        if "agent_scenario_id" in values:
-            raise ValueError("Use update_by_id for scenario binding changes")
-        unknown = set(values) - set(AgentTask.__mapper__.column_attrs.keys())
-        immutable = {"id", "tenant_id", "launch_key", "launch_fingerprint", "launch_job_id"}.intersection(values)
-        if unknown:
-            raise ValueError(f"Unknown AgentTask fields: {', '.join(sorted(unknown))}")
-        if immutable:
-            raise ValueError(f"AgentTask identity fields cannot be updated: {', '.join(sorted(immutable))}")
-
-        async with async_session_maker() as session:
-            try:
-                await require_schedule_storage(session)
-                # Discover the workspaces in a stable order, acquire every gate,
-                # then lock task rows in the same order used by admission.
-                visible = list(await self.get_queryset(session).all())
-                tenant_ids = sorted({task.tenant_id for task in visible})
-                for tenant_id in tenant_ids:
-                    await JobManager.lock_source_admission(session, tenant_id)
-                if visible:
-                    rows = list(
-                        (
-                            await session.execute(
-                                select(AgentTask)
-                                .where(
-                                    AgentTask.id.in_([task.id for task in visible]),
-                                    AgentTask.tenant_id.in_(tenant_ids),
-                                )
-                                .order_by(AgentTask.tenant_id, AgentTask.id)
-                                .with_for_update()
-                                .execution_options(populate_existing=True)
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
-                else:
-                    rows = []
-
-                jobs = JobManager()
-                for task in rows:
-                    if values.get("job_type") == "social.brief":
-                        raise ValueError("Use the signed morning brief schedule service")
-                    if task.job_type == "social.brief" and set(values) - {"is_active"}:
-                        raise ValueError("Morning brief tasks are managed by their schedule form")
-                    if task.job_type == "prune":
-                        self._require_job_retention_permission(task.job_type)
-                    self._require_job_retention_permission(values.get("job_type"))
-                    self._validate_job_retention_schedule(
-                        values.get("job_type", task.job_type),
-                        values.get("payload", task.payload),
-                        values.get("cron_expr", task.cron_expr),
-                    )
-                    from app.services.task_plans import validate_vk_access_retained
-
-                    validate_vk_access_retained(
-                        task.payload,
-                        values.get("payload", task.payload),
-                        job_type=values.get("job_type", task.job_type),
-                    )
-                    self._validate_task_plan_binding(
-                        values.get("job_type", task.job_type),
-                        values.get("payload", task.payload),
-                        values.get("cron_expr", task.cron_expr),
-                        task.agent_scenario_id,
-                    )
-                    if self._replaces_pending_occurrence(task, values):
-                        await jobs.delete_pending_for_task(session, tenant_id=task.tenant_id, task_id=task.id)
-                    for key, value in values.items():
-                        if hasattr(task, key) and not key.startswith("_"):
-                            setattr(task, key, value)
-                await session.flush()
-                from app.services.planner.legacy_migration import compatibility_writer
-
-                for task in rows:
-                    await compatibility_writer.refresh_agent(session, task)
-                await session.commit()
-                return len(rows)
-            except Exception:
-                await session.rollback()
-                raise
+        """An old batch edit must never rearm aliases or invalidate queued jobs."""
+        raise ScheduleRetired("retired_schedule_bulk_update")
 
     @staticmethod
     async def _release_sources(session: "AsyncSession", task: "AgentTask") -> None:

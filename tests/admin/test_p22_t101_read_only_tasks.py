@@ -13,7 +13,7 @@ from app.core.database import async_session_maker
 from app.models import AgentTask
 from app.types import ActionType
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
@@ -87,3 +87,68 @@ async def test_retired_bookmark_enforces_the_action_grant_without_offering_a_but
     response = await endpoint(view, request)
     assert response.status_code == 303
     assert response.headers["location"] == "/admin/agent-task/list"
+
+
+@pytest.mark.parametrize("path", ["list", "count", "details", "export", "bookmark", "inlines"])
+async def test_registered_archive_survives_retirement_and_restoration(view, workspace, drill, path):
+    from starlette.datastructures import URL
+
+    from app.admin.inlines import related_inlines
+    from app.core.permissions import permission_scope
+    from app.core.tenant_context import tenant_scope
+    from app.models import Tenant
+    from tests.shared.maintenance_storage import without_schedules
+
+    tenant = workspace.tenants[0]
+    parent = next(item for item in view._admin_ref._views if getattr(item, "model", None) is Tenant)
+    actor = SimpleNamespace(id=workspace.user.id, is_active=True, is_superuser=True, has_admin_access=lambda: True)
+    grants = {(item.identity, action) for item in (view, parent) for action in ("list", "details")}
+    request = SimpleNamespace(
+        state=SimpleNamespace(admin_user=actor, sqladmin_grants=grants),
+        session={},
+        url=URL("https://local.invalid/admin/tenant/details/1"),
+        url_for=lambda name, **kw: "/admin/agent-task/list",
+        path_params={"pk": "71"},
+        query_params={"page": "9", "pageSize": "25"},
+    )
+
+    async def check(expected):
+        if path == "list":
+            page = await view.list(request)
+            assert page.count == len(expected) and page.page == 1 and page.page_size == 25
+            assert [row.id for row in page.rows] == expected
+        elif path == "count":
+            assert await view.count(request) == len(expected)
+        elif path == "details":
+            row = await view.get_object_for_details(request)
+            assert ([row.id] if row else []) == expected
+        elif path == "export":
+            assert [row.id for row in await view.get_model_objects(request)] == expected
+        elif path == "bookmark":
+            response = await view._run_task_now(request, int(request.path_params["pk"]))
+            assert response.status_code == 303
+            assert bool(request.session.pop("admin_message", None)) == bool(expected)
+        else:
+            sections = await related_inlines(parent, tenant, request)
+            rows = [
+                row for section in sections if section["id"].startswith("inline-agent-task-") for row in section["rows"]
+            ]
+            assert [int(row[0]) for row in rows] == expected
+
+    with tenant_scope(tenant.id), permission_scope(actor):
+        await check([])
+        async with without_schedules(seal=True):
+            await check([])
+        async with without_schedules():
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await check([])
+        async with async_session_maker() as db, db.begin():
+            rows = [
+                AgentTask(tenant_id=t.id, name=f"history-{t.id}", job_type="digest", cron_expr="@once", is_active=False)
+                for t in workspace.tenants
+            ]
+            db.add_all(rows)
+            await db.flush()
+            own = rows[0].id
+        request.path_params["pk"] = str(own)
+        await check([own])

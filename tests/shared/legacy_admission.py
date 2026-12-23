@@ -272,7 +272,7 @@ class LegacyAdmission(AgentTaskManager):
                 from app.services.social import brief_writer
                 from app.services.social.brief_schedule import occurrence_token, schedule_for_task
 
-                schedule = schedule_for_task(row)
+                schedule_for_task(row)  # Validate the signed definition before issuing a comparison token.
                 occurrence = expected_next_run_at if scheduled else now
                 if occurrence is None or occurrence.utcoffset() is None:
                     raise ValueError("Morning brief requires an aware occurrence")

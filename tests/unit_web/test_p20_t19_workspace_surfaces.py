@@ -134,13 +134,16 @@ def test_workspace_surface_styles_preserve_contracts_and_theme_tokens():
     task_list_styles = read("app/static/css/task-list.css")
 
     assert ".chat-panel-tabs" in work_styles
-    assert ".work-task-tabs a" not in work_styles
     assert ".work-picker > .ui-button" in work_styles
     assert ".ui-button-primary" in work_styles
-    assert ".work-agent-tasks tbody tr { border-radius: .75rem; }" in work_styles
     assert ".communications-page [data-inbox-thread-item]" in work_styles
     assert ".task-calendar-day" in calendar_styles
     assert "var(--color-surface)" in calendar_styles
     assert "var(--color-surface-secondary)" in calendar_styles
     assert "var(--color-border)" in calendar_styles
     assert ".task-hub-field" in task_list_styles
+    assert 'class="task-hub-row' in read("app/web/templates/web/_task_item_card.html")
+    row = task_list_styles.split(".task-hub-row {", 1)[1].split("}", 1)[0]
+    assert "border-radius: var(--ui-radius-card)" in row
+    assert "background: var(--color-surface)" in row
+    assert ".task-hub-row:focus-within" in task_list_styles

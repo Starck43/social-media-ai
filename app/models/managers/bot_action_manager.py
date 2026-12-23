@@ -199,14 +199,18 @@ class BotActionManager(BaseManager["BotAction"]):
 
     async def _insert_proposal(self, session, values):
         """Shared atomic persistence for validated trusted proposal producers."""
-        from app.models import AgentScenario, AgentTask, AIAnalytics, Source
+        from app.models import AgentScenario, AIAnalytics, Source
 
-        for name, cls in {
-            "source_id": Source,
-            "agent_scenario_id": AgentScenario,
-            "agent_task_id": AgentTask,
-            "analytics_id": AIAnalytics,
-        }.items():
+        references = {"source_id": Source, "agent_scenario_id": AgentScenario, "analytics_id": AIAnalytics}
+        if values.get("agent_task_id") is not None:
+            from app.services.notifications.attention import legacy_schedules_available
+
+            if not await legacy_schedules_available(session):
+                raise PermissionError("retired_schedule_reference")
+            from app.models import AgentTask
+
+            references["agent_task_id"] = AgentTask
+        for name, cls in references.items():
             if values.get(name) is not None and not await session.scalar(
                 select(cls.id).where(cls.id == values[name], cls.tenant_id == values["tenant_id"])
             ):

@@ -19,6 +19,13 @@ if TYPE_CHECKING:
 JOB_CLEANUP_AFTER_HOURS = 24
 
 
+async def _require_schedule_storage(session):
+    from app.services.notifications.attention import legacy_schedules_available
+
+    if not await legacy_schedules_available(session):
+        raise PermissionError("retired_schedule_reference")
+
+
 def web_attention_criteria(job_model):
     """Safe JSON text predicates for completed jobs that still need attention.
 
@@ -214,16 +221,21 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             run_at=run_at or datetime.now(timezone.utc),
             max_attempts=max_attempts or settings.JOB_MAX_ATTEMPTS,
         )
-        if job_type != "collect":
+        if job_type != "collect" and agent_task_id is None:
             # BaseManager.create already owns the transaction and stamps the tenant.
             if session is not None:
                 fields["session"] = session
             return await self.create(tenant_id=tenant_id, payload=payload or {}, **fields)
 
-        from app.services.social.telegram_queue_selection import _snapshot_queue_bindings
-
-        # Collect additionally needs grant selection and insertion in the same transaction.
+        # Check the schedule and select collection grants inside the insertion transaction.
         async with self._get_owned_session(session) as owned:
+            if agent_task_id is not None:
+                await _require_schedule_storage(owned)
+            if job_type != "collect":
+                return await self.create(session=owned, tenant_id=tenant_id, payload=payload or {}, **fields)
+
+            from app.services.social.telegram_queue_selection import _snapshot_queue_bindings
+
             stamped = await self._apply_tenant(owned, {"tenant_id": tenant_id})
             payload = await _snapshot_queue_bindings(owned, payload, stamped["tenant_id"])
             return await self.create(session=owned, tenant_id=stamped["tenant_id"], payload=payload, **fields)
@@ -384,6 +396,8 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         task_ids = {job.agent_task_id for job in jobs if job.agent_task_id is not None}
         if task_id is not None:
             task_ids.add(task_id)
+        if task_ids:
+            await _require_schedule_storage(session)
         tasks = (
             list(
                 (

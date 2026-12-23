@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import String, cast, delete, select, text
+from sqlalchemy import String, cast, delete, event, select, text
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
-from app.core.database import async_session_maker
+from app.core.database import async_engine, async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import (
@@ -31,6 +31,7 @@ from app.services.notifications.messenger import messenger_service
 from app.services.notifications.reminders import reminder_notifications
 from app.services.social.brief_schedule import (
     publish_dispatch,
+    schedule_for_task,
     verify_occurrence_token,
 )
 from app.services.social.morning_brief import SocialBriefRepository, preview
@@ -199,6 +200,72 @@ async def test_preview_reads_only_authorized_current_tenant_sources(brief_world,
         )
         assert after_revoke.items == ()
         assert any("недоступен" in notice for notice in after_revoke.notices)
+
+
+@pytest.mark.parametrize(
+    "initial,terminal,reason",
+    [("pending", "blocked", "recipient_or_task_unavailable"), ("sending", "unknown", "outcome_unconfirmed")],
+)
+async def test_retired_brief_retry_ignores_live_signed_schedule(brief_world, monkeypatch, initial, terminal, reason):
+    """A future change to the pause list cannot revive a v1 external delivery."""
+    world = brief_world
+    tenant_id = world.tenants[0].id
+    monkeypatch.setattr(settings, "SECRET_KEY", "p20-t02-test-secret")
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://brief.example.test")
+    transport = AsyncMock()
+    monkeypatch.setattr(messenger_service, "send_notification", transport)
+    with owner_scope(world):
+        task = await configure_schedule(
+            tenant_id,
+            world.users[0].id,
+            local_time="07:05",
+            timezone_name="Europe/Kirov",
+            days=2,
+            channel="telegram",
+            notify_confirmed=True,
+            now=datetime.now(UTC) - timedelta(days=3),
+        )
+        notice = await publish_dispatch(
+            schedule_for_task(task),
+            task_id=task.id,
+            task_config_token=task.payload["signed_config"],
+            scheduled_for=task.next_run_at,
+        )
+        assert notice is not None
+    reads = []
+
+    def observe(conn, cursor, statement, parameters, context, executemany):
+        if "agent_tasks" in statement.lower() or "agent_task_sources" in statement.lower():
+            reads.append(statement)
+
+    now = datetime.now(UTC) + timedelta(minutes=1)
+    with tenant_scope(tenant_id):
+        async with async_session_maker() as db, db.begin():
+            delivery = await db.scalar(
+                select(NotificationDelivery).where(NotificationDelivery.notification_id == notice)
+            )
+            assert delivery.state == "pending"
+            if initial == "sending":
+                delivery.state = initial
+                delivery.started_at = now - timedelta(minutes=5)
+            delivery_id = delivery.id
+        event.listen(async_engine.sync_engine, "before_cursor_execute", observe)
+        try:
+            async with async_session_maker() as db:
+                row = await db.get(NotificationDelivery, delivery_id)
+                assert await reminder_notifications._rights(db, row) is None
+            result = await reminder_notifications.dispatch_pending(now=now)
+            assert result[terminal] == 1 and sum(result.values()) == 1
+            assert not any((await reminder_notifications.dispatch_pending(now=now + timedelta(minutes=5))).values())
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", observe)
+        assert not reads
+        transport.assert_not_awaited()
+        async with async_session_maker() as db:
+            row = await db.get(NotificationDelivery, delivery_id)
+            assert (row.state, row.error_code) == (terminal, reason)
+            assert (await db.get(Notification, notice)).related_entity_type == "social_morning_brief"
+            assert await db.scalar(select(NotificationReceipt.id).where(NotificationReceipt.notification_id == notice))
 
 
 async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_world, monkeypatch):

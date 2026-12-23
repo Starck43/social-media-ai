@@ -97,6 +97,10 @@ def _report(kind, **values):
 
 async def _child(kind, tenant, object_id, due, clock):
     await _private_socket()
+    # This private subprocess is a historical execution witness.
+    from app.tasks import schedule_storage
+
+    schedule_storage.PAUSED_DELIVERY_JOBS = frozenset()
     # The parent supplies an allowlist, not its ambient env or working credentials.
     assert settings.BRIEF_PROTECTED_HANDOFF_ENABLED and settings.NATIVE_MORNING_BRIEF_ENABLED
     assert settings.PERSONAL_BILLING_ENABLED and not settings.USER_SERVICE_PLANS_ENABLED

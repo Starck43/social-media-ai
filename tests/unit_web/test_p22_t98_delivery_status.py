@@ -236,16 +236,15 @@ def test_rendered_status_does_not_promise_live_native_or_external_send():
     staged |= dict(saved_run=DUE, manual_unavailable=True)
     page = _render("digests", subscriptions=[staged, legacy], can_view=True, can_create=True)
     card = page.select_one("#subscription-11")
-    assert "Автоотправка не запущена" in card.get_text()
-    assert "не запланирована" in card.select_one("[data-digest-next]").get_text()
-    assert "Сохранённый срок, без автоотправки" in card.get_text()
-    assert card.select_one('form[action$="/send-now"] button').has_attr("disabled")
-    assert "ручная отправка пока недоступна" in card.get_text()
-    assert not page.select_one('#subscription-12 form[action$="/send-now"] button').has_attr("disabled")
+    assert "Отправка приостановлена" in card.get_text()
+    for element in page.select("[data-digest-next]"):
+        assert "не запланирована" in element.get_text()
+    assert not page.select('form[action$="/send-now"]')
+    assert DUE.isoformat() not in page.get_text()
 
     brief = SimpleNamespace(start=DUE.date(), end=DUE.date(), timezone="UTC", missing_providers=[])
     page = _render("social_brief", brief=brief, inbox_delivery=InboxDeliveryStatus("staged", saved_at=DUE, last_at=DUE))
-    assert "автоотправка не запущена" in page.select_one("[data-brief-next]").get_text()
+    assert "не запланирована" in page.select_one("[data-brief-next]").get_text()
     assert "Во входящих" in page.select_one("[data-brief-outcome]").get_text()
     assert not _render("social_brief", brief=brief).select("[data-brief-outcome]")
 

@@ -30,7 +30,9 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
 @pytest.fixture(autouse=True)
-async def expire_owned_admission_audit(workspace):
+async def expire_owned_admission_audit(workspace, monkeypatch):
+    # Only the historical fixture exercises the delivery protocol behind the T101 hold.
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     # The real scheduler writes immutable admission evidence. Expire only this
     # fixture's workspaces through the existing retention lane before the parent
     # workspace fixture deletes them.
@@ -310,6 +312,7 @@ async def test_legacy_digest_failure_preserves_earlier_database_artifacts(worksp
         job = Job(
             tenant_id=workspace.tenants[0].id,
             task_run_id=run.id,
+            initiated_by_user_id=run.principal_id,
             job_type="task.execute",
             status="pending",
             payload={},

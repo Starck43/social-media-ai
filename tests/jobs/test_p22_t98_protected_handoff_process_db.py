@@ -207,6 +207,10 @@ async def _committed_worker_batch(tenant, job_id, due, expected_analysis_id):
 
 async def _child(kind, tenant, object_id, due, *, vk_visibility, expected_analysis_id):
     await _check_socket()
+    # This private subprocess is a historical execution witness.
+    from app.tasks import schedule_storage
+
+    schedule_storage.PAUSED_DELIVERY_JOBS = frozenset()
     if vk_visibility:
         _require_synthetic_vk()
     elif settings.VK_SERVICE_KEY:

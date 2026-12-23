@@ -260,6 +260,7 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('params.append("source_types", input.value)', js)
         # Missing access is fixed at the point of need, not only in settings.
         self.assertIn('connector_launcher("vk",', auto_tpl)
+        self.assertNotIn('name="digest_period"', auto_tpl)
         self.assertIn('data.code === "population_auth_required"', js)
         self.assertIn('connect.dataset.dialogOpen = "source-connect-dialog"', js)
         self.assertIn("connect.dataset.sourceConnect = platform", js)

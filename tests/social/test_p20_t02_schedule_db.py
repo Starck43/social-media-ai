@@ -57,6 +57,8 @@ def owner_scope(world, *, user_index=0):
 
 @pytest.fixture
 async def brief_world(personal_world, monkeypatch):
+    # Only the historical fixture exercises the delivery protocol behind the T101 hold.
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = personal_world
     tenant_id = world.tenants[0].id

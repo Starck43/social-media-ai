@@ -143,8 +143,8 @@ async def test_add_edit_resume_and_morning_schedule_are_paused(workspace, vk_sou
     ]:
         assert (await client.post(path, data={**data, "_csrf": csrf})).status_code == 409
     async with async_session_maker() as session:
-        assert not list(await session.scalars(select(AgentTask)))
-        assert not list(await session.scalars(select(DigestSubscription)))
+        assert not list(await session.scalars(select(AgentTask).filter_by(tenant_id=workspace.tenants[0].id)))
+        assert not list(await session.scalars(select(DigestSubscription).filter_by(tenant_id=workspace.tenants[0].id)))
     old = await prepare(workspace, vk_sources, title="Saved subscription")
     prefix = f"/web/digests/subscriptions/{old.sid}"
     assert (await client.post(f"{prefix}/edit", data={"period": "week", "_csrf": csrf})).status_code == 409
@@ -154,7 +154,43 @@ async def test_add_edit_resume_and_morning_schedule_are_paused(workspace, vk_sou
         sub = await session.get(DigestSubscription, old.sid)
         assert not sub.is_active and sub.period == "day"
         assert not (await session.get(AgentTask, sub.schedule_id)).is_active
-        assert not list(await session.scalars(select(Job)))
+        assert not list(await session.scalars(select(Job).filter_by(tenant_id=workspace.tenants[0].id)))
+
+
+@pytest.mark.parametrize("kind", ["digest.subscription", "social.brief", "social.brief.native"])
+async def test_stale_schedule_cannot_rearm_or_advance(workspace, kind):
+    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.tasks.schedule_storage import ScheduleRetired
+
+    now = datetime.now(timezone.utc)
+    due = now - timedelta(hours=1)
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        manager = AgentTaskManager()
+        with pytest.raises(ScheduleRetired, match="scheduled_delivery_paused"):
+            await manager.create(name="New delivery", job_type=kind, cron_expr="0 7 * * *")
+        async with async_session_maker() as db, db.begin():
+            old = AgentTask(
+                tenant_id=tenant,
+                name="Existing delivery",
+                job_type=kind,
+                cron_expr="0 7 * * *",
+                is_active=True,
+                next_run_at=due,
+                payload={},
+            )
+            db.add(old)
+            await db.flush()
+            schedule_id = old.id
+        assert not await manager.get_due(now)
+        assert await manager._admit_task_run(schedule_id, now=now, scheduled=True, expected_next_run_at=due) is None
+        assert await manager._admit_task_run(schedule_id, now=now) is None
+        async with async_session_maker() as db:
+            assert (await db.get(AgentTask, schedule_id)).next_run_at == due
+            assert await db.scalar(select(Job.id).filter_by(tenant_id=tenant)) is None
+        assert not (await manager.update_by_id(schedule_id, is_active=False)).is_active
+        with pytest.raises(ScheduleRetired, match="scheduled_delivery_paused"):
+            await manager.update_by_id(schedule_id, is_active=True)
 
 
 async def test_preview_is_scoped_and_repeated_send_is_blocked(workspace, vk_sources, client):
@@ -180,7 +216,7 @@ async def test_preview_is_scoped_and_repeated_send_is_blocked(workspace, vk_sour
         assert response.status_code == 409
     async with async_session_maker() as session:
         own_sub = await session.get(DigestSubscription, own.sid)
-        assert not list(await session.scalars(select(Job)))
+        assert not list(await session.scalars(select(Job).filter_by(tenant_id=workspace.tenants[0].id)))
         assert own_sub.last_sent_at is None
         assert not list(await session.scalars(select(DigestSubscriptionBatch)))
 
@@ -226,7 +262,7 @@ async def test_native_dormant_subscription_status_does_not_admit_work(workspace,
     async with async_session_maker() as session:
         sub = await session.get(DigestSubscription, prepared.sid)
         assert sub.native_last_job_id is None and sub.native_due_at == due
-        assert not list(await session.scalars(select(Job)))
+        assert not list(await session.scalars(select(Job).filter_by(tenant_id=workspace.tenants[0].id)))
 
 
 async def test_foreign_workspace_subscription_is_hidden_and_refused(workspace, vk_sources, client):

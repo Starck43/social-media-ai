@@ -17,7 +17,7 @@
     <h2 class="font-semibold"><a class="underline" href="/web/tasks/{{ sub.task_id }}">{{ sub.title }}</a></h2>
     <p class="mt-2 text-sm">
         {{ 'Отправка приостановлена' if sub.active else 'Выключена' }}
-        {% if sub.schedule %} · {{ sub.schedule }} ({{ sub.schedule_timezone|default('часовой пояс пространства') }}){% endif %}
+        {% if sub.schedule %} · Настроено: {{ sub.schedule }} ({{ sub.schedule_timezone|default('часовой пояс пространства') }}){% endif %}
     </p>
     <dl class="mt-2 text-sm space-y-1" aria-label="Статус доставки">
         <div><dt class="inline">Следующая отправка:</dt> <dd class="inline" data-digest-next>не запланирована</dd></div>

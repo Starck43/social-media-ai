@@ -51,9 +51,9 @@ async def test_subscription_receipt_survives_parked_alias_and_reversal(workspace
             identity = await _identity(db)
             before = await _center_data(db, identity)
             (entry,) = before["subscriptions"]
-            assert entry["status"] == "staged" and entry["saved_run"] == NEXT
+            assert entry["active"] and "saved_run" not in entry
             assert entry["last_outcome"] == "sent" and entry["outcome_at"] is not None
-            assert entry["manual_unavailable"] and entry["next_run"] is None
+            assert "next_run" not in entry
             assert [item["status"] for item in before["history"]] == ["sent"]
 
             # Keep the real non-null subscription FK by OID. Park only the one
@@ -79,9 +79,8 @@ async def test_subscription_receipt_survives_parked_alias_and_reversal(workspace
             )
             assert await check_guards(db) is False
             parked = await _center_data(db, identity)
-            # The occurrence proves the receipt, not the disabled state of an
-            # unreachable alias. Never promote it to a scheduled live send.
-            assert parked == {**before, "subscriptions": [{**entry, "status": "unavailable", "saved_run": None}]}
+            # History and saved outcomes must not depend on the retired alias.
+            assert parked == before
             await point.rollback()
             assert await check_guards(db)
             assert await _center_data(db, identity) == before

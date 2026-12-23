@@ -228,9 +228,6 @@ async def save_settings(
 ):
     """Only the recipient may opt in or revoke. Saving creates no job or event."""
 
-    if enabled is not False and delivery_paused(JOB_TYPE):
-        raise PermissionError("scheduled_delivery_paused")
-
     def requested_schedule(tenant_id):
         return configure(
             tenant_id,
@@ -274,6 +271,8 @@ async def save_settings(
             _require(protected, "native_brief_disabled")
             return await _stop_protected_settings(db, requested_schedule(tenant_id), expected_revision)
 
+    if enabled is not False and delivery_paused(JOB_TYPE):
+        raise PermissionError("scheduled_delivery_paused")
     tenant_id = _tenant()
     _require(
         type(expected_revision) is int

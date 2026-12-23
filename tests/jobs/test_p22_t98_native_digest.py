@@ -63,6 +63,8 @@ async def test_ordinary_tenant_tick_keeps_legacy_output_and_never_resolves_nativ
 
 @pytest.mark.parametrize("isolated_tick", [False, True])
 async def test_digest_admission_scopes_actor_order_and_nowait_to_the_explicit_path(monkeypatch, isolated_tick):
+    # Only the historical fixture exercises the delivery protocol behind the T101 hold.
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     from contextlib import asynccontextmanager
 
     from sqlalchemy.dialects import postgresql

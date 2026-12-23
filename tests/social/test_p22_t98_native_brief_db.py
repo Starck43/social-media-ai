@@ -46,6 +46,11 @@ async def isolated_target():
         await _check_target(db)
 
 
+@pytest.fixture(autouse=True)
+def historical_delivery(isolated_target, monkeypatch):
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
+
+
 async def _save(world, *, revision=0, enabled=True):
     with owner_scope(world):
         return await save_settings(
@@ -273,6 +278,36 @@ async def test_native_paths_use_account_and_workspace_order(
     payer_id = tenant.plan_holder_user_id
     monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", plans)
     monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", True)
+
+    if plans:
+        from app.models import Tenant
+        from app.models.tenancy.service_plan import ServicePlanPolicy, UserServicePlan
+        from app.services.tenancy import service_plan_policy
+
+        load_policy = service_plan_policy.load_workspace_policy
+
+        async def with_account_plan(db, tenant_id):
+            # Keep the immutable fixture policy inside this lookup. The
+            # account and workspace locks are already held by the caller.
+            assert tenant_id == tenant.id
+            async with db.begin_nested() as seed:
+                db.add(
+                    ServicePlanPolicy(
+                        plan_code="starter",
+                        policy_version=101,
+                        module_grants=["*"],
+                        daily_quotas={},
+                        resource_limits=Tenant.PLAN_LIMITS["starter"],
+                    )
+                )
+                await db.flush()
+                db.add(UserServicePlan(user_id=payer_id, plan_code="starter", policy_version=101))
+                await db.flush()
+                context = await load_policy(db, tenant_id)
+                await seed.rollback()
+                return context
+
+        monkeypatch.setattr(service_plan_policy, "load_workspace_policy", with_account_plan)
 
     def assert_order():
         tenant_lock = ("tenants", tenant.id, "NO KEY UPDATE")

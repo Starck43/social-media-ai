@@ -97,7 +97,9 @@ async def test_only_enabled_user_rows_and_no_exemption_by_name(drill, workspace)
         assert not any("по расписанию" in msg for msg in await plan_overage(tenant, "pro"))
 
 
-async def test_subscription_and_trigger_share_capacity(drill, workspace, vk_sources):
+async def test_subscription_and_trigger_share_capacity(drill, workspace, vk_sources, monkeypatch):
+    # Only the historical fixture exercises the delivery protocol behind the T101 hold.
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     tenant = workspace.tenants[0].id
     with workspace.scope():
         await _starter(tenant)
@@ -162,6 +164,8 @@ async def test_account_policy_overrides_workspace_and_missing_policy_denies(dril
 
 
 async def test_both_morning_brief_writers_refuse_new_slot_at_capacity(drill, workspace, monkeypatch):
+    # Only the historical fixture exercises the delivery protocol behind the T101 hold.
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     from app.core.config import settings
     from app.services.social.brief_schedule import configure_schedule
     from app.services.social.native_morning_brief import save_settings

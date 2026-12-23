@@ -75,6 +75,8 @@ async def test_default_flag_fences_admission_and_worker_before_sql(monkeypatch):
 
 
 async def test_legacy_configuration_cannot_bypass_an_unmigrated_ownership_table(monkeypatch):
+    # Only the historical fixture exercises the delivery protocol behind the T101 hold.
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
     from unittest.mock import AsyncMock
 
     from sqlalchemy.exc import ProgrammingError

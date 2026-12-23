@@ -101,7 +101,13 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
 
     tenant = workspace.tenants[0]
     parent = next(item for item in view._admin_ref._views if getattr(item, "model", None) is Tenant)
-    actor = SimpleNamespace(id=workspace.user.id, is_active=True, is_superuser=True, has_admin_access=lambda: True)
+    actor = SimpleNamespace(
+        id=workspace.user.id,
+        is_active=True,
+        is_superuser=True,
+        has_admin_access=lambda: True,
+        has_perm_for=lambda model, action: model in {"tenant", "agenttask"} and action == ActionType.VIEW,
+    )
     grants = {(item.identity, action) for item in (view, parent) for action in ("list", "details")}
     request = SimpleNamespace(
         state=SimpleNamespace(admin_user=actor, sqladmin_grants=grants),

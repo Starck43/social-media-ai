@@ -346,3 +346,76 @@ async def test_admission_audit_keeps_missing_and_conflicting_references(drill, w
             "direct_job": 0,
             "conflicting_job": 0,
         }
+
+
+@pytest.mark.parametrize("drift", [None, "watermark", "occurrence", "definition", "extra_alias", "pending"])
+async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, workspace, drift):
+    from app.tasks.cron import resolve_tz
+    from scripts.transfer_system_schedule import inspect_schedule
+    from tests.shared.maintenance_storage import rehearse_settled_alias
+
+    tenant = workspace.tenants[0].id
+    name = "planner-events-daily"
+    zone = resolve_tz(workspace.tenants[0])
+    cron, kind, payload = DEFAULT_TASKS[name]
+    due = next_run_at(cron, zone, after=NOW)
+    with workspace.scope():
+        task = await _seed(tenant, name, next_run_at=due)
+        await _move(tenant, task)
+        async with async_session_maker() as db, db.begin():
+            cursor = await _transferred(db, task)
+            job = Job(tenant_id=tenant, job_type=kind, payload=payload, status="done", run_at=NOW)
+            db.add(job)
+            await db.flush()
+            await ActionAuditEvent.objects.record_success(
+                session=db,
+                actor_kind="scheduler",
+                actor_id="scheduler",
+                action="scheduling.task_admit",
+                resource_kind="agent_task",
+                resource_id=task,
+                job_id=job.id,
+            )
+            cursor.legacy_receipt = True
+            cursor.last_job_id = job.id
+            cursor.last_run_at = NOW
+            if drift == "occurrence":
+                cursor.next_run_at += timedelta(minutes=1)
+            if drift == "definition":
+                cursor.definition_hash = "0" * 64
+            if drift == "pending":
+                job.status = "pending"
+        if drift == "extra_alias":
+            await _seed(workspace.tenants[1].id, name)
+        async with async_session_maker() as db:
+            watermark = (await inspect_schedule(db, tenant, task))["watermark"]
+        before = await admission_audit(tenant)
+        assert before["events"] == before["legacy_cursor_reference"] == 1
+        if drift:
+            if drift == "watermark":
+                async with async_session_maker() as db, db.begin():
+                    (await _transferred(db, task)).next_run_at += timedelta(minutes=1)
+            error, message = {
+                "watermark": (ValueError, "schedule changed"),
+                "pending": (ValueError, "schedule busy"),
+                "extra_alias": (RuntimeError, "Unexpected schedules"),
+            }.get(drift, (RuntimeError, "Expected a settled planner alias"))
+            with pytest.raises(error, match=message):
+                await rehearse_settled_alias(tenant, task, watermark)
+        else:
+            assert await rehearse_settled_alias(tenant, task, watermark) == (cursor.id, job.id, due)
+        assert await admission_audit(tenant) == before
+        async with async_session_maker() as db:
+            assert await check_guards(db)
+            assert not (await db.get(AgentTask, task)).is_active
+            restored = await _transferred(db, task)
+            assert restored.id == cursor.id and restored.last_job_id == job.id
+            assert restored.next_run_at == (due + timedelta(minutes=1) if drift in {"watermark", "occurrence"} else due)
+        if not drift:
+            await _move(tenant, task, rollback=True, expected=watermark)
+            async with async_session_maker() as db:
+                old = await db.get(AgentTask, task)
+                assert old.is_active and old.next_run_at == due and old.last_status == "ok"
+                assert await _transferred(db, task) is None
+                assert (await db.get(Job, job.id)).status == "done"
+            assert await admission_audit(tenant) == {**before, "legacy_cursor_reference": 0}

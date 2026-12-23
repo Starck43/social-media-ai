@@ -113,10 +113,51 @@ _SEALS = {
 
 async def contract_schedules(db):
     """Physical removal inside a rollback-only private savepoint."""
+    await _contract(db)
+
+
+async def rehearse_settled_alias(tenant, task, watermark):
+    """Observe one transferred synthetic receipt without exposing a committable session."""
+    from app.models import MaintenanceSchedule
+    from app.tasks.maintenance import previous_job
+
+    async with async_session_maker() as db:
+        point = await db.begin_nested()
+        try:
+            cursor_id = await _contract(db, reviewed=(tenant, task, watermark))
+            cursor = await db.get(MaintenanceSchedule, cursor_id, populate_existing=True)
+            job = await previous_job(db, cursor, full_history=True)
+            assert cursor.tenant_id == tenant and cursor.legacy_id == task and cursor.legacy_receipt
+            assert job is not None and job.status == "done" and job.run_at == cursor.last_run_at
+            return cursor.id, job.id, cursor.next_run_at
+        finally:
+            await point.rollback()
+
+
+async def _contract(db, *, reviewed=None):
     if not db.in_nested_transaction():
         raise RuntimeError("Expected private savepoint")
     await _check_target(db)
     await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+    cursor_id = None
+    if reviewed is not None:
+        from app.models import Tenant
+        from scripts.inspect_legacy_tasks import _receipt
+        from scripts.transfer_system_schedule import _locked_snapshot
+
+        tenant, task, expected = reviewed
+        state, row, cursor, job = await _locked_snapshot(db, tenant, task, expected)
+        if (
+            not state["eligible"]
+            or state["system_name"] != "planner-events-daily"
+            or not state["enabled"]
+            or cursor is None
+            or not cursor.legacy_receipt
+            or row.last_error is not None
+            or _receipt(await db.get(Tenant, tenant), cursor, job) != "done"
+        ):
+            raise RuntimeError("Expected a settled planner alias with matching occurrence")
+        cursor_id = cursor.id
     await db.execute(
         text(
             "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
@@ -124,9 +165,13 @@ async def contract_schedules(db):
         )
     )
     assert await check_guards(db) is True
+    expected_rows = int(cursor_id is not None)
     for table in ("agent_tasks", "agent_task_sources", "maintenance_schedules"):
-        if await db.scalar(text(f"SELECT EXISTS (SELECT FROM t12_drill.{table})")):
-            raise RuntimeError("Expected empty synthetic schedules and links")
+        expected = 0 if table == "agent_task_sources" else expected_rows
+        if await db.scalar(text(f"SELECT count(*) FROM t12_drill.{table}")) != expected:
+            if reviewed is None:
+                raise RuntimeError("Expected empty synthetic schedules and links")
+            raise RuntimeError("Unexpected schedules or links alongside reviewed alias")
     if not (await storage_dependencies(db))["catalog_matches"]:
         raise RuntimeError("Schedule storage dependencies changed")
     for table, seal in _SEALS.items():
@@ -170,3 +215,4 @@ async def contract_schedules(db):
     await db.execute(text("DROP TABLE t12_drill.agent_task_sources RESTRICT"))
     await db.execute(text("DROP TABLE t12_drill.agent_tasks RESTRICT"))
     assert await check_guards(db) is False
+    return cursor_id

@@ -17,12 +17,12 @@ from app.core.permissions import operator_permission_scope, permission_scope
 from app.core.pii import encrypt_pii
 from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, AgentTask, AIAnalytics, Platform, Source, TaskPlanRevision
-from app.models.planner import Task, TaskTrigger
+from app.models.planner import Task, TaskPlanBinding, TaskTrigger
 from app.schemas.work_tasks import WorkTaskCreate
 from app.services.ai.scenario import next_copy_name, scenario_service
 from app.services.ai.scenario_prompt_composer import clean_legacy_prompt
 from app.services.task_chat import _latest_definition
-from app.types import SourceType
+from app.types import PlatformType, SourceType
 from tests.security.test_web_permissions import (
     CSRF_RE,
     WorkspaceRoleType,
@@ -234,6 +234,17 @@ async def test_safe_delete_pauses_detaches_active_tasks_and_preserves_history(mo
                 )
                 scenario_id = sc.id
 
+                platform = await Platform.objects.get(platform_type=PlatformType.VK)
+                assert platform is not None
+                source = await Source.objects.create(
+                    tenant_id=owner_tid,
+                    platform_id=platform.id,
+                    name=_name("del-src"),
+                    external_id=_name("ext-src"),
+                    source_type=SourceType.GROUP,
+                )
+                source_id = source.id
+
                 # 1. Create active canonical task with schedule trigger and TaskPlanRevision bound to scenario_id
                 task = await tasks_v2.create_task(WorkTaskCreate(title="Активная задача мониторинга"))
                 task_id = task.id
@@ -246,7 +257,7 @@ async def test_safe_delete_pauses_detaches_active_tasks_and_preserves_history(mo
                             {
                                 "name": "vk_src",
                                 "capability": "vk.posts.read",
-                                "resource_id": 1,
+                                "resource_id": source_id,
                                 "vk_access": {"mode": "api"},
                             }
                         ],
@@ -305,17 +316,6 @@ async def test_safe_delete_pauses_detaches_active_tasks_and_preserves_history(mo
                 legacy_task_id = legacy.id
 
                 # 3. Create historical AIAnalytics row to prove results survive deletion
-                platform = await Platform.objects.filter(name="vk").first()
-                if platform is None:
-                    platform = await Platform.objects.all().first()
-                source = await Source.objects.create(
-                    tenant_id=owner_tid,
-                    platform_id=platform.id,
-                    name=_name("del-src"),
-                    external_id=_name("ext-src"),
-                    source_type=SourceType.GROUP,
-                )
-                source_id = source.id
                 analytics = await AIAnalytics.objects.create(
                     tenant_id=owner_tid,
                     source_id=source.id,
@@ -383,6 +383,18 @@ async def test_safe_delete_pauses_detaches_active_tasks_and_preserves_history(mo
                     assert len(detached_plan.steps) == 1
                     assert detached_plan.steps[0].operation == "social.collect"
                     assert detached_methodology.get("scenarios") == {}
+                    assert detached_plan.bindings[0].resource_id == source_id
+                    assert (
+                        await session.scalar(
+                            select(TaskPlanBinding.source_id).where(
+                                TaskPlanBinding.tenant_id == owner_tid,
+                                TaskPlanBinding.task_id == task_id,
+                                TaskPlanBinding.revision == 2,
+                                TaskPlanBinding.name == "vk_src",
+                            )
+                        )
+                        == source_id
+                    )
 
                 # Legacy AgentTask preserved, deactivated, and agent_scenario_id set to NULL
                 leg_row = await AgentTask.objects.get(id=legacy_task_id)

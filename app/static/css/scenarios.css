@@ -1451,19 +1451,6 @@ html.dark .scenario-warning-note {
     color: var(--color-text);
 }
 
-.scenario-usage-close {
-    width: 28px;
-    min-width: 28px;
-    height: 28px;
-    min-height: 28px !important;
-    padding: 0.25rem;
-}
-
-.scenario-usage-close .ui-icon {
-    width: 0.9rem;
-    height: 0.9rem;
-}
-
 .scenario-usage-list {
     margin: 0.65rem 0 0;
     display: grid;

@@ -76,7 +76,7 @@
         if (!userAction) return;
         if (active) {
             active.closest("dialog").scrollTop = 0;
-            active.querySelector(".task-methodology-close").focus();
+            active.querySelector(".ui-sidebar-close")?.focus();
         } else if (afterClose) {
             afterClose();
         } else if (panels.get(previous)?.getClientRects().length) {

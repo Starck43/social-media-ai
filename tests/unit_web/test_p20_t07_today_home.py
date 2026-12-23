@@ -262,7 +262,7 @@ async def test_today_section_order_and_empty_workspace():
         assert snap["by_key"][key]["items"] == []
 
     html = _render_dashboard(snap, perms=perms)
-    rendered_order = ("brief", "recent_results", "today_plan", "awaiting_reply", "decisions", "attention")
+    rendered_order = ("brief", "recent_results", "today_plan", "decisions", "awaiting_reply", "attention")
     offsets = [html.index(f'data-today-section="{key}"') for key in rendered_order]
     assert offsets == sorted(offsets)
 

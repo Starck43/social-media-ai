@@ -947,7 +947,9 @@ class TodayProjection:
             joined = ", ".join(parts)
             payload["headline"] = joined[0].upper() + joined[1:] + "."
         else:
-            payload["headline"] = str(brief_data.get("summary") or "По проверенным данным срочных событий не обнаружено.")
+            payload["headline"] = str(
+                brief_data.get("summary") or "По проверенным данным срочных событий не обнаружено."
+            )
         notices = brief_data.get("notices")
         payload["notices"] = (
             [str(row) for row in notices if isinstance(row, str)][:3] if isinstance(notices, list) else []
@@ -1268,6 +1270,9 @@ class TodayProjection:
                         or getattr(ptask, "title", None)
                         or f"Задача #{ptask.id}"
                     )[:140]
+                    is_paused = bool(getattr(ptask, "paused_at", None))
+                    visibility = str(getattr(ptask, "visibility", "private") or "private")
+                    is_team = visibility in {"shared", "workspace"} or not is_own
                     items.append(
                         {
                             "item_key": f"plan:{'task' if getattr(ptask, 'canonical_task', False) else 'planner'}:{self.workspace_id}:{ptask.id}",
@@ -1276,8 +1281,13 @@ class TodayProjection:
                                 or {
                                     "canonical": bool(getattr(ptask, "canonical_task", False)),
                                     "completed_sort": completed_dt.timestamp() if completed_dt else 0,
+                                    "task_status": status,
+                                    "is_paused": is_paused,
+                                    "visibility": visibility,
+                                    "is_team": is_team,
                                 }
                             ),
+                            "is_team": is_team,
                             "kind": "planner_task",
                             "id": ptask.id,
                             "title": title,
@@ -1290,7 +1300,15 @@ class TodayProjection:
                                 else (
                                     "Источник недоступен"
                                     if source_unavail
-                                    else ("Просрочено" if is_overdue else "В работе")
+                                    else (
+                                        "Приостановлена"
+                                        if is_paused
+                                        else (
+                                            "Просрочено"
+                                            if is_overdue
+                                            else ("В работе" if status == "in_progress" else "К выполнению")
+                                        )
+                                    )
                                 )
                             ),
                             "action_label": "Открыть →",

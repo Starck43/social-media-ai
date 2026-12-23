@@ -3,8 +3,8 @@
     <aside class="task-methodology-panel ui-side-panel" data-task-context-panel hidden>
         <div class="task-methodology-head">
             <h2 id="task-tab-context-title">По задаче</h2>
-            <button type="button" class="shell-icon-button task-methodology-close" data-task-context-close
-                    aria-label="Закрыть боковую панель">{{ icon('sidebar-collapse') }}</button>
+            <button type="button" class="ui-sidebar-close" data-task-context-close
+                    aria-label="Закрыть боковую панель" title="Закрыть боковую панель">{{ icon('close') }}</button>
         </div>
         {% if not is_new_assist %}
         <nav class="task-context-links" data-task-context-tab="manage" aria-label="Управление задачей" hidden>

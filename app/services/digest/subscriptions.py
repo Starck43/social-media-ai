@@ -29,7 +29,6 @@ from app.models.planner import TaskRun
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts
-from app.tasks.cron import next_run_at
 from app.tasks.schedule_storage import delivery_paused
 from app.types import ActionType
 
@@ -45,13 +44,11 @@ def _tenant():
 
 
 async def configure(session, task_id, period, *, timezone_name):
-    """Set or pause one subscription within the editor's transaction."""
-    if period != "no" and delivery_paused(JOB_TYPE):
+    """Stop an existing subscription without rearming its retired schedule."""
+    if period != "no":
         raise PermissionError("scheduled_delivery_paused")
     identity = await task_service.action_actor(session, ActionType.UPDATE)
     task = await task_service._task(session, task_id, identity, lock=True)
-    if period not in ("no", *PRESETS):
-        raise ValueError("invalid_digest_period")
     subscription = await session.scalar(
         select(DigestSubscription)
         .where(
@@ -60,56 +57,11 @@ async def configure(session, task_id, period, *, timezone_name):
         )
         .with_for_update()
     )
-    if period == "no":
-        if subscription is not None:
-            from app.services.digest import protected_handoff
+    if subscription is not None:
+        from app.services.digest import protected_handoff
 
-            protected_handoff.pause(subscription)
-            subscription.is_active = False
-            schedule = await session.scalar(
-                select(AgentTask)
-                .where(
-                    AgentTask.tenant_id == identity[0],
-                    AgentTask.id == subscription.schedule_id,
-                )
-                .with_for_update()
-            )
-            schedule.is_active = False
-            schedule.next_run_at = None
-        return subscription
-    if not _permits(identity, "digestrun", ActionType.CREATE):
-        raise PermissionError("digest_create_denied")
-    from app.services.digest import protected_handoff
-
-    if subscription is not None and (
-        subscription.native_epoch is not None or protected_handoff.expects_legacy_restore(subscription)
-    ):
-        # Pause remains safe; legacy settings must not rearm a staged alias.
-        raise PermissionError("subscription_native_edit_unavailable")
-    from app.services.tenancy.limits import require_schedule_capacity
-
-    if subscription is None:
-        await require_schedule_capacity(session, identity[0])
-        schedule = AgentTask(
-            tenant_id=identity[0],
-            name=f"task-digest:{task.id}",
-            job_type=JOB_TYPE,
-            cron_expr=PRESETS[period],
-            payload={},
-            is_active=True,
-        )
-        session.add(schedule)
-        await session.flush()
-        subscription = DigestSubscription(
-            tenant_id=identity[0],
-            task_id=task.id,
-            schedule_id=schedule.id,
-            creator_id=identity[1],
-            period=period,
-            is_active=True,
-        )
-        session.add(subscription)
-    else:
+        protected_handoff.pause(subscription)
+        subscription.is_active = False
         schedule = await session.scalar(
             select(AgentTask)
             .where(
@@ -118,20 +70,8 @@ async def configure(session, task_id, period, *, timezone_name):
             )
             .with_for_update()
         )
-        if not schedule.is_active:
-            await require_schedule_capacity(session, identity[0])
-    from app.models import Tenant
-    from app.tasks.cron import resolve_tz
-
-    timezone_name = resolve_tz(await session.get(Tenant, identity[0]))
-    changed = subscription.period != period or not subscription.is_active or schedule.next_run_at is None
-    subscription.period = period
-    subscription.creator_id = identity[1]
-    subscription.is_active = schedule.is_active = True
-    schedule.cron_expr = PRESETS[period]
-    if changed:
-        schedule.next_run_at = next_run_at(schedule.cron_expr, timezone_name, after=datetime.now(timezone.utc))
-    await session.flush()
+        schedule.is_active = False
+        schedule.next_run_at = None
     return subscription
 
 

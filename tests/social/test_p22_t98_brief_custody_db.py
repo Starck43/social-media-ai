@@ -23,12 +23,12 @@ from app.services.notifications.inbox import PersonalInbox
 from app.services.notifications.messenger import messenger_service
 from app.services.planner.legacy_migration import compatibility_writer
 from app.services.social.brief_history import _message_token, delivered_window
-from app.services.social.brief_schedule import configure_schedule
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import JOB_TYPE, admit_due, save_settings
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_delivery import configure_schedule
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 

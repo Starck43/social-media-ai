@@ -87,7 +87,7 @@ async def test_legacy_configuration_cannot_bypass_an_unmigrated_ownership_table(
     from app.core.tenant_context import tenant_scope
     from app.models import MorningBriefSettings
     from app.models.managers.job_manager import JobManager
-    from app.services.social.brief_schedule import configure_schedule
+    from tests.shared.legacy_delivery import configure_schedule
 
     class BeforeMigration:
         async def __aenter__(self):

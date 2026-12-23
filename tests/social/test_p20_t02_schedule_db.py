@@ -30,7 +30,6 @@ from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.notifications.messenger import messenger_service
 from app.services.notifications.reminders import reminder_notifications
 from app.services.social.brief_schedule import (
-    configure_schedule,
     publish_dispatch,
     verify_occurrence_token,
 )
@@ -38,6 +37,7 @@ from app.services.social.morning_brief import SocialBriefRepository, preview
 from app.types import PeriodType, PlatformType, SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_delivery import configure_schedule
 from tests.support.schema_guard import require_isolated_schema
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

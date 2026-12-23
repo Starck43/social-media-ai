@@ -13,8 +13,9 @@ from pydantic import ValidationError
 from app.api.v1.endpoints.tasks import get_task_result, preview_task_plan
 from app.jobs.source_activity import SourceJobBusy
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
-from app.schemas.task import TaskPlanPreviewRequest, TaskPlanRunRequest
+from app.schemas.task import TaskPlanPreviewRequest
 from tests.shared.legacy_api_writers import run_task_plan
+from tests.shared.legacy_task_inputs import TaskPlanRunRequest
 
 __source_only__ = True
 

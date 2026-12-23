@@ -126,7 +126,6 @@ def adapter_update(surface, payload, changes):
         get=AsyncMock(return_value=row),
         filter=AsyncMock(return_value=[row]),
         update_by_id=update,
-        validate_cron=lambda value: True,
     )
     model = NS(objects=objects)
     manager = type(
@@ -135,11 +134,9 @@ def adapter_update(surface, payload, changes):
         {
             "_lock_task_for_mutation": AsyncMock(return_value=row),
             "set_sources": AsyncMock(),
-            "validate_cron": staticmethod(lambda value: True),
-            "requires_content_dates": staticmethod(lambda value: value in {"collect", "analyze"}),
+            "requires_sources": staticmethod(lambda value: value in {"collect", "analyze"}),
             "parse_date": staticmethod(lambda value: date.fromisoformat(value) if value else None),
             "build_selection_payload": staticmethod(lambda **kw: dict(kw.get("existing") or {})),
-            "build_dates_payload": staticmethod(lambda *a, **kw: {}),
         },
     )
     imports = {
@@ -152,7 +149,11 @@ def adapter_update(surface, payload, changes):
         "app.models.managers.agent_task_manager": NS(AgentTaskManager=manager),
         "app.models.managers.tenant_manager": NS(tenants=NS(get=AsyncMock(return_value=NS(timezone="UTC")))),
         "app.services.monitoring.selection": NS(SelectionError=ValueError),
-        "app.tasks.cron": NS(next_run_at=lambda cron, zone: NS(cron=cron, zone=zone), resolve_tz=lambda *a: "UTC"),
+        "app.tasks.cron": NS(
+            validate_cron=lambda cron: True,
+            next_run_at=lambda cron, zone: NS(cron=cron, zone=zone),
+            resolve_tz=lambda *a: "UTC",
+        ),
         # AST-isolated CLI commands retain decorators/local output imports,
         # while this helper deliberately skips CLI module initialization.
         "cli.commands.task_output": NS(task_print=lambda *_args, **_kwargs: None),

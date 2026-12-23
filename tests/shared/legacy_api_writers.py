@@ -11,14 +11,14 @@ from app.api.v1.endpoints.tasks import _task_response, _write_conflict
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask
-from app.schemas.task import (
+from app.services.planner.legacy_migration import LegacyExecutionTransferred
+from app.types import ActionType
+from tests.shared.legacy_task_inputs import (
     TaskCreate,
     TaskPlanRunRequest,
     TaskRunRequest,
     TaskUpdate,
 )
-from app.services.planner.legacy_migration import LegacyExecutionTransferred
-from app.types import ActionType
 
 
 def _web_api_payload(payload: dict | None) -> dict:
@@ -138,7 +138,7 @@ async def create_task(
 ):
     """Create a new scheduled task."""
     from app.models.managers.tenant_manager import tenants
-    from app.tasks.cron import next_run_at, resolve_tz
+    from app.tasks.cron import next_run_at, resolve_tz, validate_cron
 
     # Check for duplicate name in workspace
     existing = await AgentTask.objects.filter(name=request.name).first()
@@ -186,7 +186,7 @@ async def create_task(
 
     if not cron_expr:
         raise HTTPException(status_code=400, detail="cron_expr or task_plan.trigger is required")
-    if not AgentTask.objects.validate_cron(cron_expr):
+    if not validate_cron(cron_expr):
         raise HTTPException(status_code=400, detail=f"Invalid cron expression: {cron_expr}")
 
     # Get tenant timezone for next_run_at
@@ -353,7 +353,9 @@ async def update_task(
 
     # Validate cron if changing
     if "cron_expr" in updates:
-        if not AgentTask.objects.validate_cron(updates["cron_expr"]):
+        from app.tasks.cron import validate_cron
+
+        if not validate_cron(updates["cron_expr"]):
             raise HTTPException(status_code=400, detail=f"Invalid cron expression: {updates['cron_expr']}")
 
         # Recalculate next_run_at

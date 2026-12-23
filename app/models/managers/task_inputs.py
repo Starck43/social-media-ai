@@ -1,16 +1,13 @@
 """Task input validation/projection helpers, independent of persistence ownership."""
 
-from datetime import datetime, timezone
-from typing import Any, Optional
-
-from croniter import croniter
+from typing import Any
 
 # Workspace-level jobs do not need concrete source links or content date bounds.
 SOURCE_BASED_JOB_TYPES = frozenset({"collect", "analyze"})
 
 
 class TaskInputsMixin:
-    """Stable AgentTaskManager helper API used by create and update surfaces."""
+    """Validate saved schedules and read task inputs for execution."""
 
     @staticmethod
     def _validate_job_retention_schedule(job_type: str | None, payload: Any, cron_expr: str | None) -> None:
@@ -62,17 +59,6 @@ class TaskInputsMixin:
         return isinstance(payload, dict) and payload.get("deactivate_after_success") is True
 
     @staticmethod
-    def requires_content_dates(job_type: str) -> bool:
-        """Whether a task of this job type needs a content start date.
-
-        Same set as `requires_sources`: collect/analyze pull content from the
-        platforms, and without a `cli_dates.start_date` the first run falls
-        back to "no date filters" and drains the whole history from the first
-        post. digest/prune/learn/reflect work on what is already stored.
-        """
-        return job_type in SOURCE_BASED_JOB_TYPES
-
-    @staticmethod
     def parse_date(value: str | None):
         """Parse a form/CLI date to a `date`, or None when absent/invalid.
 
@@ -106,25 +92,6 @@ class TaskInputsMixin:
         if start is not None and end is not None and start > end:
             raise ValueError("Invalid content date window")
         return start, end
-
-    @staticmethod
-    def build_dates_payload(start_date, end_date=None, force_refresh: bool = True) -> dict:
-        """The payload keys a collect/analyze run needs for its date window.
-
-        Mirrors the CLI: `force_refresh` plus `cli_dates` with the explicit
-        bounds, so a fresh source is not drained from the first post. The CLI
-        always refreshes (its whole point is a one-off full window); the web
-        passes the operator's checkbox so it can run incrementally instead.
-        """
-        cli_dates: dict[str, str] = {}
-        if start_date:
-            cli_dates["start_date"] = str(start_date)
-        if end_date:
-            cli_dates["end_date"] = str(end_date)
-        payload: dict[str, Any] = {"force_refresh": bool(force_refresh)}
-        if cli_dates:
-            payload["cli_dates"] = cli_dates
-        return payload
 
     @staticmethod
     def build_selection_payload(
@@ -172,25 +139,3 @@ class TaskInputsMixin:
                 payload["keywords_match"] = keywords_match
         selection.build_scope(payload)
         return payload
-
-    @staticmethod
-    def validate_cron(cron_expr: str) -> bool:
-        """Return True if cron expression is valid (5-field) or @once."""
-        if cron_expr == "@once":
-            return True
-        try:
-            croniter(cron_expr, datetime.now(timezone.utc))
-            return True
-        except (ValueError, KeyError):
-            return False
-
-    @staticmethod
-    def next_run_at(cron_expr: str, timezone_name: str, after: Optional[datetime] = None) -> datetime:
-        """Compute next run time for cron expression in the given timezone (UTC returned).
-
-        Delegates to the shared helper so `@once` and 5-field cron behave the
-        same in the web form, the API, the agent tools and the runner.
-        """
-        from app.tasks.cron import next_run_at as compute_next_run
-
-        return compute_next_run(cron_expr, timezone_name, after=after)

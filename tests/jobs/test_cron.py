@@ -3,7 +3,6 @@
 from datetime import datetime, timezone
 
 from app.core.config import settings
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.tasks.cron import cron_to_human, next_run_at, resolve_tz, validate_cron
 
 
@@ -21,9 +20,6 @@ class TestValidateCron:
         assert not validate_cron("not a cron")
         assert not validate_cron("")
         assert not validate_cron("99 99 * * *")
-
-    def test_manager_validate_once(self):
-        assert AgentTaskManager.validate_cron("@once")
 
 
 class TestNextRunAt:
@@ -135,9 +131,3 @@ class TestOnceIsSchedulable:
         fire = next_run_at("@once", "Europe/Moscow", after=now)
         assert fire.utcoffset().total_seconds() == 0, "the runner stores UTC"
         assert (fire - now).total_seconds() == 60
-
-    def test_manager_helper_agrees_with_the_shared_one(self):
-        now = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)
-        assert AgentTaskManager.next_run_at("@once", "Europe/Moscow", after=now) == next_run_at(
-            "@once", "Europe/Moscow", after=now
-        )

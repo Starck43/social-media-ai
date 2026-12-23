@@ -22,7 +22,7 @@ from app.core.api_scope import ApiScopeMiddleware
 from app.core.config import settings
 from app.core.request_context import RequestContextMiddleware
 from app.main import create_application
-from app.schemas.task import TaskPlanRunRequest
+from tests.shared.legacy_task_inputs import TaskPlanRunRequest
 
 
 @pytest.mark.parametrize(

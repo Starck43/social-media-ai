@@ -304,12 +304,8 @@ def _task_module(path=TASKS):
     session = Session()
 
     class TaskManager:
-        validate_cron = staticmethod(lambda cron: True)
-        requires_content_dates = staticmethod(lambda job_type: False)
+        requires_sources = staticmethod(lambda job_type: False)
         parse_date = staticmethod(lambda value: value)
-        build_dates_payload = staticmethod(
-            lambda start, end, force_refresh=False: {"cli_dates": {"start_date": start, "end_date": end}}
-        )
 
         @staticmethod
         def build_selection_payload(*, tracked_users, keywords, keywords_match, existing):
@@ -347,6 +343,7 @@ def _task_module(path=TASKS):
             "app.models.managers.agent_task_manager": NS(AgentTaskManager=TaskManager),
             "app.models.managers.job_manager": NS(JobManager=NS(lock_source_admission=AsyncMock())),
             "app.tasks.cron": NS(
+                validate_cron=lambda cron: True,
                 next_run_at=lambda cron, tz: "next-fixture",
                 resolve_tz=lambda tenant: "UTC",
             ),

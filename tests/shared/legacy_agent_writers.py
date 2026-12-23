@@ -51,7 +51,7 @@ def _missing_task_fields(
         missing.append("job_type (что запускать)")
     if not str(cron or "").strip():
         missing.append("cron (расписание)")
-    if job_type and AgentTaskManager.requires_content_dates(job_type) and not AgentTaskManager.parse_date(start_date):
+    if job_type and AgentTaskManager.requires_sources(job_type) and not AgentTaskManager.parse_date(start_date):
         missing.append(_REQUIRED_START_DATE[0] + " (YYYY-MM-DD — " + _REQUIRED_START_DATE[1] + ")")
     return missing
 
@@ -84,7 +84,8 @@ async def task_add(
     from app.core.tenant_context import current_tenant_id
     from app.models import AgentTask, Tenant
     from app.models.managers.agent_task_manager import AgentTaskManager
-    from app.tasks.cron import next_run_at, resolve_tz
+    from app.tasks.cron import next_run_at, resolve_tz, validate_cron
+    from tests.shared.legacy_task_inputs import build_dates_payload
 
     plan_block = None
     if task_plan is not None:
@@ -136,7 +137,7 @@ async def task_add(
     job_types = _get_job_types()
     if job_type not in job_types:
         return {"error": f"Unknown job_type: {job_type!r}. Use one of: {', '.join(job_types)}"}
-    if not AgentTaskManager.validate_cron(cron):
+    if not validate_cron(cron):
         return {"error": f"Invalid cron expression: {cron!r}"}
     if await AgentTask.objects.get(name=name):
         return {"error": f"Task {name!r} already exists"}
@@ -172,12 +173,12 @@ async def task_add(
 
     # collect/analyze need a content start date — without it a fresh source
     # drains the whole history from the first post (same rule as the web form).
-    if AgentTaskManager.requires_content_dates(job_type) and plan_block is None:
+    if AgentTaskManager.requires_sources(job_type) and plan_block is None:
         start = AgentTaskManager.parse_date(start_date)
         if start is None:
             return {"error": "Для задачи этого типа укажите start_date (с какой даты собирать контент, YYYY-MM-DD)"}
         end = AgentTaskManager.parse_date(end_date)
-        payload.update(AgentTaskManager.build_dates_payload(start, end, force_refresh=bool(force_refresh)))
+        payload.update(build_dates_payload(start, end, force_refresh=bool(force_refresh)))
         if force_reanalyze:
             payload["force_reanalyze"] = True
 
@@ -321,7 +322,8 @@ async def task_update(
     from app.core.tenant_context import current_tenant_id
     from app.models import AgentTask, Tenant
     from app.models.managers.agent_task_manager import AgentTaskManager
-    from app.tasks.cron import next_run_at, resolve_tz
+    from app.tasks.cron import next_run_at, resolve_tz, validate_cron
+    from tests.shared.legacy_task_inputs import build_dates_payload
 
     session = new_session()
     try:
@@ -377,7 +379,7 @@ async def task_update(
             job_types = _get_job_types()
             if job_type is not None and job_type not in job_types:
                 return {"error": f"Unknown job_type: {job_type!r}. Use one of: {', '.join(job_types)}"}
-            if cron is not None and not AgentTaskManager.validate_cron(cron):
+            if cron is not None and not validate_cron(cron):
                 return {"error": f"Invalid cron expression: {cron!r}"}
             if clear_scenario and scenario_id is not None:
                 return {"error": "Нельзя одновременно передать scenario_id и clear_scenario=true"}
@@ -413,7 +415,7 @@ async def task_update(
                     return {"error": f"Некорректная {field}: {value!r} (ожидается YYYY-MM-DD)"}
             new_job_type = job_type if job_type is not None else task.job_type
             existing_dates = (task.payload or {}).get("cli_dates") or {}
-            if AgentTaskManager.requires_content_dates(new_job_type) and parsed_plan is None and existing_plan is None:
+            if AgentTaskManager.requires_sources(new_job_type) and parsed_plan is None and existing_plan is None:
                 start = (
                     AgentTaskManager.parse_date(start_date)
                     if start_date is not None
@@ -439,7 +441,7 @@ async def task_update(
                         if force_refresh is not None
                         else bool((task.payload or {}).get("force_refresh", False))
                     )
-                    updated_payload.update(AgentTaskManager.build_dates_payload(start, end, force_refresh=refresh))
+                    updated_payload.update(build_dates_payload(start, end, force_refresh=refresh))
                 if force_reanalyze is not None:
                     updated_payload["force_reanalyze"] = force_reanalyze
 

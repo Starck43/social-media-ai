@@ -1,16 +1,8 @@
-"""API: у задачи есть отбор, у мониторинга больше нет маршрута `monitored`.
+"""Historical selection inputs and removal of the monitored collection endpoint.
 
-Owner command:
-`.venv/bin/python -m pytest tests/test_api_task_selection.py -q --noconftest -o addopts=`
-
-Контракт из `docs/connectors/COLLECTION.md#task-selection-contract`: схемы задачи принимают
-`tracked_users`, `keywords_list`, `keywords_match` (в payload или отдельными
-полями), а `/monitoring/collect/monitored` и `CollectMonitoredRequest` удалены
-вместе с `ContentCollector.collect_monitored_users`.
-
-Схемы импортируются напрямую (pydantic, без сервера); эндпоинты разбираются
-через AST — их импорт тянет `app.api.deps` и модели, а тесту нужен только
-объявленный контракт.
+Owner command: .venv/bin/python -m pytest tests/api/test_api_task_selection.py -q --noconftest -o addopts=
+Check the pre-retirement request bodies against docs/connectors/COLLECTION.md#task-selection-contract.
+Use AST for the current collection endpoints to avoid server and ORM imports.
 """
 
 import ast
@@ -19,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from app.schemas import monitoring as monitoring_schemas
-from app.schemas import task as task_schemas
+from tests.shared import legacy_task_inputs as task_schemas
 
 ROOT = Path(__file__).resolve().parents[2]
 ENDPOINTS = ROOT / "app" / "api" / "v1" / "endpoints"
@@ -71,7 +63,7 @@ def _accepts_selection(payload_schema):
     return annotation.endswith("any]") or "mapping" in annotation
 
 
-class TestTaskSchemasAcceptSelection:
+class TestHistoricalTaskSchemasAcceptSelection:
     @pytest.mark.parametrize("name", ["TaskCreate", "TaskUpdate"])
     def test_task_schema_accepts_the_three_keys(self, name):
         schema = getattr(task_schemas, name)

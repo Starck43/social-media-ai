@@ -141,8 +141,9 @@ async def task_create(
     if clash is not None:
         return clash
 
-    tasks_mgr = AgentTaskManager()
-    if not tasks_mgr.validate_cron(cron_expr):
+    from app.tasks.cron import validate_cron
+
+    if not validate_cron(cron_expr):
         add_flash(request, "error", f"Некорректное cron-выражение: {cron_expr}")
         return RedirectResponse(back, status_code=302)
     if job_type == "prune" and cron_expr == "@once":

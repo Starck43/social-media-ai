@@ -257,9 +257,11 @@ def task_add(
     import json as _json
 
     from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.tasks.cron import validate_cron
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_task_inputs import build_dates_payload
 
-    if not AgentTaskManager().validate_cron(cron):
+    if not validate_cron(cron):
         rprint(f"[red]Invalid cron expression: {cron}[/red]")
         raise typer.Exit(1)
     from app.jobs.handlers import HANDLERS
@@ -338,7 +340,7 @@ def task_add(
 
         start = AgentTaskManager.parse_date(start_date) if start_date else None
         end = AgentTaskManager.parse_date(end_date) if end_date else None
-        parsed_payload.update(AgentTaskManager.build_dates_payload(start, end, force_refresh=force_refresh))
+        parsed_payload.update(build_dates_payload(start, end, force_refresh=force_refresh))
 
     task = _run_task_platform(
         _add_task(
@@ -472,9 +474,10 @@ def task_update(
         apply_collection,
         collection_error_message,
     )
-    from app.tasks.cron import next_run_at, resolve_tz
+    from app.tasks.cron import next_run_at, resolve_tz, validate_cron
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_task_inputs import build_dates_payload
 
     parsed_patch: dict | None = None
     parsed_plan: dict | None = None
@@ -513,7 +516,7 @@ def task_update(
             if job_type is not None and job_type not in HANDLERS:
                 rprint(f"[red]job_type must be one of: {', '.join(HANDLERS.keys())}[/red]")
                 raise typer.Exit(1)
-            if cron is not None and not AgentTaskManager.validate_cron(cron):
+            if cron is not None and not validate_cron(cron):
                 rprint(f"[red]Invalid cron expression: {cron}[/red]")
                 raise typer.Exit(1)
 
@@ -545,18 +548,18 @@ def task_update(
 
                 # Handle date fields for collect/analyze
                 new_job_type = job_type if job_type is not None else task.job_type
-                if stored_plan is None and AgentTaskManager.requires_content_dates(new_job_type):
+                if stored_plan is None and AgentTaskManager.requires_sources(new_job_type):
                     start = AgentTaskManager.parse_date(start_date) if start_date else None
                     end = AgentTaskManager.parse_date(end_date) if end_date else None
                     fr = force_refresh if force_refresh is not None else task.payload.get("force_refresh", False)
-                    updated_payload.update(AgentTaskManager.build_dates_payload(start, end, force_refresh=fr))
+                    updated_payload.update(build_dates_payload(start, end, force_refresh=fr))
                     if force_reanalyze is not None:
                         updated_payload["force_reanalyze"] = force_reanalyze
                 elif stored_plan is None and (start_date or end_date or force_refresh is not None):
                     start = AgentTaskManager.parse_date(start_date) if start_date else None
                     end = AgentTaskManager.parse_date(end_date) if end_date else None
                     fr = force_refresh if force_refresh is not None else task.payload.get("force_refresh", False)
-                    updated_payload.update(AgentTaskManager.build_dates_payload(start, end, force_refresh=fr))
+                    updated_payload.update(build_dates_payload(start, end, force_refresh=fr))
                     if force_reanalyze is not None:
                         updated_payload["force_reanalyze"] = force_reanalyze
 
@@ -700,6 +703,7 @@ async def _run_task(
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
     from tests.shared.legacy_enqueue import enqueue_task_run
+    from tests.shared.legacy_task_inputs import build_dates_payload
 
     tenant_id = await _require_explicit_tenant(tenant)
     if task:
@@ -736,7 +740,7 @@ async def _run_task(
 
             start = AgentTaskManager.parse_date(start_date) if start_date else None
             end = AgentTaskManager.parse_date(end_date) if end_date else None
-            payload.update(AgentTaskManager.build_dates_payload(start, end, force_refresh=force_refresh))
+            payload.update(build_dates_payload(start, end, force_refresh=force_refresh))
         elif force_refresh:
             payload["force_refresh"] = True
         for raw, key in (

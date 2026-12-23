@@ -133,6 +133,39 @@ async def token(client):
     return CSRF.search(response.text)[1]
 
 
+@pytest.mark.parametrize("operation", ["create", "resume", "brief"])
+async def test_lifting_delivery_hold_cannot_restore_retired_writers(workspace, monkeypatch, operation):
+    from app.services.social.brief_schedule import configure_schedule
+
+    monkeypatch.setattr("app.tasks.schedule_storage.PAUSED_DELIVERY_JOBS", frozenset())
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Retired delivery"))
+        async with async_session_maker() as session, session.begin():
+            if operation == "resume":
+                sub = await _existing_subscription(session, workspace, task.id)
+                stopped = await subscriptions.configure(session, task.id, "no", timezone_name="UTC")
+                assert stopped.id == sub.id and not stopped.is_active
+            with pytest.raises(PermissionError, match="scheduled_delivery_paused"):
+                if operation == "brief":
+                    await configure_schedule(tenant, workspace.user.id, local_time="08:00", timezone_name="UTC")
+                else:
+                    await subscriptions.configure(session, task.id, "week", timezone_name="UTC")
+
+    async with async_session_maker() as session:
+        aliases = list(await session.scalars(select(AgentTask).filter_by(tenant_id=tenant)))
+        subscriptions_seen = list(await session.scalars(select(DigestSubscription).filter_by(tenant_id=tenant)))
+        if operation == "resume":
+            (alias,) = aliases
+            (saved,) = subscriptions_seen
+            assert saved.id == sub.id and saved.schedule_id == alias.id
+            assert saved.period == "day" and not saved.is_active
+            assert not alias.is_active and alias.next_run_at is None
+        else:
+            assert not aliases and not subscriptions_seen
+        assert await session.scalar(select(Job.id).filter_by(tenant_id=tenant)) is None
+
+
 async def test_add_edit_resume_and_morning_schedule_are_paused(workspace, vk_sources, client):
     prepared = await prepare(workspace, vk_sources, subscribe=False)
     empty = await client.get("/web/digests")

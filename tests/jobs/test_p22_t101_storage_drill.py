@@ -189,8 +189,44 @@ async def _probe_physical_reversal(workspace, settled):
             "CREATE FUNCTION t12_drill.unreviewed() RETURNS bigint LANGUAGE SQL AS "
             "'SELECT count(*) FROM t12_drill.agent_task_sources'"
         ],
+        ["ALTER TABLE t12_drill.agent_task_sources DROP CONSTRAINT agent_task_sources_source_id_fkey"],
+        [
+            "ALTER TABLE t12_drill.agent_tasks DROP CONSTRAINT fk_agent_tasks_agent_scenario",
+            "ALTER TABLE t12_drill.agent_tasks ADD CONSTRAINT fk_agent_tasks_agent_scenario "
+            "FOREIGN KEY (agent_scenario_id) REFERENCES t12_drill.agent_scenarios(id) ON DELETE CASCADE",
+        ],
+        ["ALTER TABLE t12_drill.agent_tasks ALTER CONSTRAINT schedules_tenant_id_fkey DEFERRABLE INITIALLY DEFERRED"],
+        [
+            "ALTER TABLE t12_drill.agent_tasks ADD CONSTRAINT unreviewed "
+            "FOREIGN KEY (agent_scenario_id) REFERENCES t12_drill.tenants(id)"
+        ],
+        [
+            "CREATE SCHEMA t101_elsewhere",
+            "CREATE TABLE t101_elsewhere.sources (id integer PRIMARY KEY)",
+            "ALTER TABLE t12_drill.agent_task_sources DROP CONSTRAINT agent_task_sources_source_id_fkey",
+            "ALTER TABLE t12_drill.agent_task_sources ADD CONSTRAINT agent_task_sources_source_id_fkey "
+            "FOREIGN KEY (source_id) REFERENCES t101_elsewhere.sources(id) ON DELETE CASCADE",
+        ],
+        [
+            "ALTER TABLE t12_drill.agent_tasks DROP CONSTRAINT schedules_tenant_id_fkey",
+            "ALTER TABLE t12_drill.agent_tasks ADD CONSTRAINT schedules_tenant_id_fkey "
+            "FOREIGN KEY (tenant_id) REFERENCES t12_drill.tenants(id) ON DELETE CASCADE NOT VALID",
+        ],
     ],
-    ids=["view", "foreign-key", "row-type", "changed-cascade", "disabled-trigger", "routine"],
+    ids=[
+        "view",
+        "foreign-key",
+        "row-type",
+        "changed-cascade",
+        "disabled-trigger",
+        "routine",
+        "missing-source",
+        "scenario-cascade",
+        "deferred-workspace",
+        "extra-outbound",
+        "foreign-source",
+        "unvalidated-workspace",
+    ],
 )
 async def test_catalog_drift_stops_before_contraction(workspace, statements):
     from scripts.inspect_legacy_tasks import storage_dependencies, storage_review

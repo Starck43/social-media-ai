@@ -22,11 +22,7 @@ class ScheduleRetired(PermissionError):
 
 
 async def legacy_schedules_available(session: AsyncSession) -> bool:
-    """Only the verified isolated cutover can omit legacy history and transport checks."""
-    from app.core.config import settings
-
-    if settings.DB_SCHEMA != "t12_drill":
-        return True
+    """Only a verified contraction may omit legacy history and transport checks."""
     from app.tasks.maintenance import check_guards
 
     return await check_guards(session)

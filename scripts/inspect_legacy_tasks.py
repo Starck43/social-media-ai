@@ -455,6 +455,7 @@ async def admission_audit(tenant_id):
 
 async def schedule_review(tenant_id):
     """Report only allowlisted defaults. This snapshot cannot authorize a handoff."""
+    from app.core.config import settings
     from app.tasks.maintenance import SYSTEM_NAMES, check_guards, definition_hash, previous_job, settled
     from scripts.transfer_system_schedule import _snapshot
 
@@ -520,7 +521,7 @@ async def schedule_review(tenant_id):
                 owner="maintenance",
             )
             decision = _decision(state, receipt)
-            if decision == "maintenance" and cursor.legacy_id is not None:
+            if decision == "maintenance" and cursor.legacy_id is not None and settings.DB_SCHEMA == "t12_drill":
                 decision = "hold_mismatch"
             schedules.append(
                 dict(

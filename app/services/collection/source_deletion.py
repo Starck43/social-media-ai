@@ -187,13 +187,16 @@ async def verified_source_contraction(session: AsyncSession):
 
 
 async def legacy_source_storage(session: AsyncSession, *, staged: bool = False) -> bool:
-    """Require sealed parked links or witnessed physical removal in the private drill."""
+    """Require verified removal or the private drill’s sealed source links."""
     from sqlalchemy import text
 
+    from app.core.config import settings
     from app.tasks.schedule_storage import legacy_schedules_available
 
     if await legacy_schedules_available(session):
         return True
+    if settings.DB_SCHEMA != "t12_drill":
+        return False
     # The physical rehearsal must have witnessed the link seal before DROP.
     # The parked rehearsal instead holds the original relation through deletion.
     await session.execute(text("LOCK TABLE t12_drill.sources IN ACCESS SHARE MODE"))

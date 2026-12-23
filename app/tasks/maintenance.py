@@ -55,7 +55,10 @@ async def check_guards(db) -> bool:
     # INSERT (7), INSERT/UPDATE (23), UPDATE/DELETE (27).
     guards = await db.scalar(
         text("""
-        SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+        SELECT CASE WHEN count(*) = 6 AND
+            to_regclass(format('%I.agent_task_sources', CAST(:schema AS text))) IS NULL
+            THEN 0 ELSE count(*) END
+        FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
         JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_proc p ON p.oid=t.tgfoid AND p.pronamespace=n.oid
         WHERE n.nspname=:schema
@@ -72,9 +75,60 @@ async def check_guards(db) -> bool:
     )
     if guards == 6:
         return True
-    if guards == 4 and settings.DB_SCHEMA == "t12_drill" and await _isolated_maintenance_only(db):
-        return False
+    if guards == 4:
+        if settings.DB_SCHEMA == "t12_drill":
+            if await _isolated_maintenance_only(db):
+                return False
+        elif await _contracted_storage(db):
+            return False
     raise RuntimeError("maintenance guard missing")
+
+
+async def _contracted_storage(db) -> bool:
+    """Require the full replacement contract outside the private parking rehearsal.
+
+    A rename preserves foreign keys, including outbound links from the
+    parked tables. Validate the five null checks and the pre-write guards
+    before allowing readers to omit schedule, source and launch lookups.
+    """
+    return await db.scalar(
+        text("""
+        WITH local_tables AS (
+            SELECT oid, relname, relnamespace FROM pg_class WHERE relnamespace = CAST(:schema AS regnamespace)
+        )
+        SELECT NOT EXISTS (SELECT FROM local_tables WHERE relname IN ('agent_tasks','agent_task_sources'))
+          AND NOT EXISTS (
+            SELECT FROM pg_constraint k WHERE k.contype = 'f'
+            AND ((k.conrelid IN (SELECT oid FROM local_tables) AND k.conname IN (
+                    'fk_jobs_agent_task', 'fk_sources_owner_task_id', 'fk_bot_actions_agent_task_id',
+                    'fk_digest_runs_agent_task', 'digest_subscriptions_schedule_id_fkey'))
+              OR (k.confrelid IN (SELECT oid FROM local_tables) AND k.conname IN (
+                    'fk_agent_tasks_agent_scenario', 'schedules_tenant_id_fkey', 'agent_task_sources_source_id_fkey')))
+          )
+          AND 5 = (
+            SELECT count(*) FROM pg_constraint k JOIN local_tables c ON c.oid = k.conrelid
+            WHERE k.contype = 'c' AND k.convalidated
+              AND (c.relname, k.conname, pg_get_expr(k.conbin, k.conrelid)) IN (
+                ('jobs', 't101_jobs_without_schedules', '(agent_task_id IS NULL)'),
+                ('sources', 't101_no_owner', '(owner_task_id IS NULL)'),
+                ('bot_actions', 't101_no_action', '(agent_task_id IS NULL)'),
+                ('digest_runs', 't101_no_run', '(agent_task_id IS NULL)'),
+                ('digest_subscriptions', 't101_no_subscription', '(schedule_id IS NULL)'))
+          )
+          AND 5 = (
+            SELECT count(*) FROM pg_trigger t JOIN local_tables c ON c.oid = t.tgrelid
+            JOIN pg_proc p ON p.oid = t.tgfoid AND p.pronamespace = c.relnamespace
+            WHERE t.tgenabled IN ('O','A') AND t.tgnargs = 0
+              AND (c.relname, t.tgname, p.proname, t.tgtype, coalesce(substring(pg_get_triggerdef(t.oid) FROM ' WHEN (.+) EXECUTE FUNCTION'), '')) IN (
+                ('sources','a_t101_retired','t101_refuse_legacy',23,'((new.owner_task_id IS NOT NULL))'),
+                ('task_billing_payers','a_t101_retired','t101_refuse_legacy',7,''),
+                ('llm_dispatch_receipts','a_t101_retired','t101_refuse_legacy',7,'((new.agent_task_id IS NOT NULL))'),
+                ('personal_llm_dispatches','a_t101_retired','t101_refuse_legacy',7,'((new.agent_task_id IS NOT NULL))'),
+                ('personal_llm_dispatches','b_t101_receipt','t101_check_receipt',7,''))
+          )
+        """),
+        {"schema": settings.DB_SCHEMA},
+    )
 
 
 async def _isolated_maintenance_only(db) -> bool:

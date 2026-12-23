@@ -215,14 +215,55 @@ async def test_stale_writes_leave_caller_transaction_usable_and_resume_after_rol
             await db.rollback()
 
 
-async def test_normal_schemas_never_assume_a_storage_switch(monkeypatch):
-    from app.core.config import settings
-    from app.tasks.schedule_storage import legacy_schedules_available, require_schedule_storage
+async def test_ordinary_schema_requires_the_complete_contraction(drill, workspace, monkeypatch):
+    from app.jobs.operator_policy import _launches_excluded
+    from app.services.ai.scenario import _legacy_scenario_storage
+    from app.services.collection.source_deletion import legacy_source_storage
+    from app.tasks.schedule_storage import ScheduleRetired, legacy_schedules_available, require_schedule_storage
+    from tests.shared.maintenance_storage import contract_schedules
 
-    monkeypatch.setattr(settings, "DB_SCHEMA", "test_schema")
-    # No session methods are available. The normal path must not probe for tables.
-    assert await legacy_schedules_available(object()) is True
-    await require_schedule_storage(object())
+    with workspace.scope():
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            # Exercise the normal contract without opening a connection outside
+            # the disposable cluster. No model SQL while the schema is renamed.
+            await db.execute(text("ALTER SCHEMA t12_drill RENAME TO isolated_release"))
+            with monkeypatch.context() as patch:
+                patch.setattr(settings, "DB_SCHEMA", "isolated_release")
+                assert await legacy_schedules_available(db) is False
+                assert await legacy_source_storage(db, staged=True) is False
+                assert await _legacy_scenario_storage(db) is False
+                assert await _launches_excluded(db) is True
+                with pytest.raises(ScheduleRetired):
+                    await require_schedule_storage(db)
+                for statement in (
+                    "ALTER TABLE isolated_release.sources DROP CONSTRAINT t101_no_owner",
+                    "ALTER TABLE isolated_release.jobs DISABLE TRIGGER maintenance_admission_fence",
+                    "ALTER TABLE isolated_release.task_billing_payers DISABLE TRIGGER a_t101_retired",
+                    "DROP TRIGGER b_t101_receipt ON isolated_release.personal_llm_dispatches",
+                    "CREATE TABLE isolated_release.agent_task_sources (id int)",
+                    "CREATE TABLE isolated_release.agent_tasks (id int)",
+                ):
+                    nested = await db.begin_nested()
+                    await db.execute(text(statement))
+                    with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                        await legacy_schedules_available(db)
+                    await nested.rollback()
+            await point.rollback()
+            assert await legacy_schedules_available(db) is True
+
+
+async def test_ordinary_schema_rejects_parked_tables(drill, workspace, monkeypatch):
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True, scenarios=True, launches=True):
+            async with async_session_maker() as db:
+                await db.execute(text("ALTER SCHEMA t12_drill RENAME TO isolated_release"))
+                with monkeypatch.context() as patch:
+                    patch.setattr(settings, "DB_SCHEMA", "isolated_release")
+                    with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                        await check_guards(db)
+                await db.rollback()
 
 
 async def test_system_review_keeps_unverified_alias_on_hold_through_native_settlement(drill, workspace):

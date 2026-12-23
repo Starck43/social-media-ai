@@ -151,6 +151,10 @@ async def _launches_excluded(session) -> bool:
     """The jobs FK check alone says nothing about the reverse launch_job_id."""
     from sqlalchemy import text
 
+    from app.core.config import settings
+
+    if settings.DB_SCHEMA != "t12_drill":
+        return True
     witness = session.info.get(verified_launch_contraction)
     if witness is not None:
         point, oid = witness

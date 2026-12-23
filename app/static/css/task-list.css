@@ -608,12 +608,15 @@ body[data-shell-section="tasks"] .shell-content {
 }
 
 /* Status border colours on the task row: the border carries the state so a
-   scan down the list reads at a glance. Theme tokens keep light/dark parity. */
+   scan down the list reads at a glance. Theme tokens keep light/dark parity.
+   A closed task keeps its success border even if its last run failed: the
+   task state outranks the run state, so the done rule is scoped away from
+   the failure rule and the failure rule excludes done. */
 .task-hub-row[data-work-status="done"] {
     border-color: color-mix(in srgb, var(--color-success) 55%, var(--color-border));
 }
 
-.task-hub-row[data-run-failed="true"] {
+.task-hub-row[data-run-failed="true"]:not([data-work-status="done"]) {
     border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border));
 }
 

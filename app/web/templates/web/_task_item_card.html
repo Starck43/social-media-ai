@@ -7,7 +7,8 @@
 {% set _latest_run = item.get('latest_run') or {} %}
 {% set _run_state = _latest_run.get('status', '') %}
 {% set _run_failed = _run_state in ('failed', 'unknown') %}
-{% set _run_hint = _latest_run.get('outcome_hint') or _latest_run.get('status_label') or 'Последний запуск не выполнен' %}
+{% set _run_hint_parts = [_latest_run.get('outcome_title'), _latest_run.get('outcome_hint')] %}
+{% set _run_hint = (_run_hint_parts | select | join(' ')) or _latest_run.get('status_label') or 'Последний запуск не выполнен' %}
 {% set _overdue = item.get('overdue', False) %}
 <li class="task-hub-row{% if _modal %} task-hub-row--modal{% endif %}" data-task-row="{{ item.id }}" data-work-status="{{ item.status }}" data-run-state="{{ _run_state }}" data-run-failed="{{ 'true' if _run_failed else 'false' }}" data-overdue="{{ 'true' if _overdue else 'false' }}" data-expanded="{{ 'true' if _expanded else 'false' }}">
     <div class="task-hub-row-main">

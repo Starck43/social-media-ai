@@ -33,7 +33,7 @@ async def _loaded(task_id):
 
 
 @pytest.mark.parametrize("kind", ["collect", "analyze"])
-async def test_unlinked_snapshot_matches_worker_and_retry_preserves_private_items(drill, workspace, vk_sources, kind):
+async def test_unlinked_snapshot_matches_worker_and_never_resets_attempts(drill, workspace, vk_sources, kind):
     shared, foreign = vk_sources
     tenant = workspace.tenants[0].id
     with workspace.scope():
@@ -50,18 +50,71 @@ async def test_unlinked_snapshot_matches_worker_and_retry_preserves_private_item
         assert await manager.get_workspace_active_source_ids() == {shared}
         assert [r.id for r in await _resolve_sources(await _loaded(owner))] == [lane]
         assert [r.id for r in await _resolve_sources(await _loaded(other))] == [shared]
-        receipt = await manager._admit_task_run(other, now=NOW, retry_exhausted=kind == "analyze")
+        if kind == "analyze":
+            with pytest.raises(TypeError, match="retry_exhausted"):
+                await manager._admit_task_run(other, now=NOW, retry_exhausted=True)
+        receipt = await manager._admit_task_run(other, now=NOW)
         assert receipt["status"] == "enqueued"
         async with async_session_maker() as db:
             job = await db.get(Job, receipt["job"].id)
             if kind == "analyze":
                 attempts = await db.execute(select(CollectedItem.source_id, CollectedItem.analyze_attempts))
-                assert dict(attempts.all()) == {shared: 0, lane: 3}
-                assert receipt["retry_reset_count"] == 1
+                assert dict(attempts.all()) == {shared: 3, lane: 3}
+                assert "retry_reset_count" not in receipt
             snapshot = job.payload["_effective_snapshot"]
             assert snapshot["generated_source_ids"] == []
             assert snapshot["task_payload"]["source_ids"] == job.payload["source_ids"] == [shared]
             assert foreign not in job.payload["source_ids"]
+
+
+async def test_explicit_analysis_retry_keeps_private_items_and_rolls_back_a_busy_reset(drill, workspace, vk_sources):
+    from datetime import timedelta
+
+    from app.jobs.claim_outcomes import JobClaim, OutcomeAck
+    from app.jobs.source_activity import SourceJobBusy
+    from app.models.managers.job_manager import JobManager
+
+    tenant = workspace.tenants[0].id
+    shared = vk_sources[0]
+    jobs = JobManager()
+    with workspace.scope():
+        owner = await task_service.create(CreateTask(title="Private retry owner"))
+        async with async_session_maker() as db, db.begin():
+            lane = await _lane(db, workspace, shared, owner_card_id=owner.id)
+            for n, (source, published) in enumerate(((shared, NOW), (lane, NOW), (shared, NOW - timedelta(days=1)))):
+                db.add(
+                    CollectedItem(
+                        tenant_id=tenant,
+                        source_id=source,
+                        content_hash=str(n) * 64,
+                        published_at=published,
+                        analyze_attempts=3,
+                    )
+                )
+
+        async def retry():
+            async with async_session_maker() as db, db.begin():
+                await jobs.lock_source_admission(db, tenant)
+                assert await CollectedItem.objects.reset_attempts(db, shared, start_date=NOW, end_date=NOW) == 1
+                return await jobs.admit_source_job("analyze", {"source_ids": [shared]}, session=db)
+
+        async def attempts():
+            async with async_session_maker() as db:
+                return list(
+                    await db.scalars(select(CollectedItem.analyze_attempts).order_by(CollectedItem.content_hash))
+                )
+
+        blocker = await jobs.admit_source_job("collect", {"source_ids": [shared]}, run_at=NOW)
+        with pytest.raises(SourceJobBusy):
+            await retry()
+        assert await attempts() == [3, 3, 3]
+        claim = JobClaim.capture(await jobs.claim_job(blocker.id, now=NOW))
+        assert (await jobs.mark_done(blocker.id, claim=claim)).acknowledgement == OutcomeAck.DONE
+        async with without_schedules(seal=True, sources=True):
+            job = await retry()
+            assert job.agent_task_id is None and job.payload["source_ids"] == [shared]
+            assert await attempts() == [0, 3, 3]
+        assert await attempts() == [0, 3, 3]
 
 
 async def test_private_only_workspace_keeps_unlinked_occurrence_pending(drill, workspace, vk_sources):

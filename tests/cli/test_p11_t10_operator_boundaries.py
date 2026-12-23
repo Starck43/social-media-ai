@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import typer
+from typer.testing import CliRunner
+
 from app.core import database
 from app.core.permissions import get_current_user, permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
@@ -19,7 +21,6 @@ from app.services import task_results
 from app.tasks import schedule_storage
 from cli.commands import tasks
 from cli.commands.task_output import emit_task_json, task_output_format, task_print
-from typer.testing import CliRunner
 
 __source_only__ = True
 

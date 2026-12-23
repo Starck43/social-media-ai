@@ -1172,10 +1172,8 @@ async def _analysis_readers(tenant_id: int, source_id: int, *, source_is_active:
 
     from app.core.database import async_session_maker
     from app.models.planner import Task
-    from app.models.planner.legacy import LegacyTaskId
     from app.services.collection.source_deletion import legacy_source_storage, plan_source_readers
     from app.services.planner.canonical_tasks import task_service
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.types import ActionType
 
     async with async_session_maker() as session:
@@ -1204,6 +1202,9 @@ async def _analysis_readers(tenant_id: int, source_id: int, *, source_is_active:
         linked = [task.id for task in schedules if any(source.id == source_id for source in task.sources)]
         if not linked:
             return schedules, {}, titles
+        from app.models.planner.legacy import LegacyTaskId
+        from app.services.planner.legacy_migration import AGENT_NAMESPACE
+
         aliases = await session.execute(
             select(LegacyTaskId.legacy_id, Task.id)
             .join(Task, Task.id == LegacyTaskId.task_id)

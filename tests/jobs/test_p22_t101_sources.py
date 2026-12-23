@@ -118,9 +118,11 @@ async def test_deferred_foreign_binding_cannot_create_a_reader(drill, workspace,
 
 
 async def test_analytics_links_across_reversal(drill, workspace, vk_sources):
+    from types import SimpleNamespace as NS
+
     from app.core.access_catalog import workspace_grants
     from app.core.permissions import permission_scope
-    from app.web.analytics import _analysis_readers
+    from app.web.analytics import _analysis_readers, _analysis_retry_context
 
     own, foreign = vk_sources
     tenant = workspace.tenants[0].id
@@ -128,12 +130,26 @@ async def test_analytics_links_across_reversal(drill, workspace, vk_sources):
         task = await task_service.create(CreateTask(title="Canonical source", visibility="private"))
         await execution_plan_service.publish(task.id, task.version, _vk_collect(own))
 
+        row = NS(id=1127, tenant_id=tenant, source_id=own, source=NS(tenant_id=tenant, is_active=True))
+        request = NS(state=NS(web_perms=NS(can=lambda model, action: action == "view")), query_params={})
+        display = {
+            "coverage": {"incomplete": False},
+            "analysis_summary": "complete",
+            "content_window_start": "2026-09-10T12:30:00+00:00",
+            "content_window_end": "2026-09-10T19:45:00+00:00",
+        }
+
         async def verify():
-            assert await _analysis_readers(tenant, own, source_is_active=True, can_open=True) == (
-                [],
-                {},
-                {task.id: "Canonical source"},
-            )
+            context = await _analysis_retry_context(request, row, display)
+            assert not context["task_labels"]
+            assert context["task_links"] == [
+                {
+                    "id": task.id,
+                    "name": "Canonical source",
+                    "linked": True,
+                    "url": f"/tasks/{task.id}?return_to=%2Fanalytics%2F1127",
+                }
+            ]
             assert await _analysis_readers(tenant, foreign, source_is_active=True, can_open=True) == ([], {}, {})
             assert await _analysis_readers(tenant, own, source_is_active=True, can_open=False) == ([], {}, {})
             with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
@@ -146,6 +162,9 @@ async def test_analytics_links_across_reversal(drill, workspace, vk_sources):
 
 
 async def test_analytics_requires_readable_linked_alias(drill, workspace, vk_sources):
+    from sqlalchemy import event
+
+    from app.core.database import async_engine
     from app.models import AgentTask
     from app.models.planner.legacy import LegacyTaskId
     from app.models.scheduling.agent_task import agent_task_sources
@@ -156,24 +175,38 @@ async def test_analytics_requires_readable_linked_alias(drill, workspace, vk_sou
     tenant = workspace.tenants[0].id
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
-            linked, default = [
+            linked, second, default = [
                 AgentTask(tenant_id=tenant, name=name, job_type="collect", cron_expr="@once", is_active=False)
-                for name in ("Linked", "All active")
+                for name in ("Linked", "Second", "All active")
             ]
-            db.add_all([linked, default])
+            db.add_all([linked, second, default])
             await db.flush()
             await db.execute(agent_task_sources.insert().values(agent_task_id=linked.id, source_id=own))
+            await db.execute(agent_task_sources.insert().values(agent_task_id=second.id, source_id=own))
+            other = await compatibility_writer.agent(db, second, owner_user_id=workspace.user.id)
             mirror = await compatibility_writer.agent(db, linked, owner_user_id=workspace.user.id)
             await compatibility_writer.agent(db, default, owner_user_id=workspace.user.id)
 
         async def lookup(active=True, can_open=True):
             tasks, mapping, plans = await _analysis_readers(tenant, own, source_is_active=active, can_open=can_open)
             assert not plans
-            assert {t.id for t in tasks} == ({linked.id, default.id} if active else {linked.id})
+            assert {t.id for t in tasks} == ({linked.id, second.id, default.id} if active else {linked.id, second.id})
             return mapping
 
-        assert await lookup() == {linked.id: mirror.id}
-        assert await lookup(active=False) == {linked.id: mirror.id}
+        alias_reads = []
+
+        def capture(_conn, _cursor, statement, *_args):
+            if "legacy_task_ids" in statement:
+                alias_reads.append(statement)
+
+        expected = {linked.id: mirror.id, second.id: other.id}
+        event.listen(async_engine.sync_engine, "before_cursor_execute", capture)
+        try:
+            assert await lookup() == expected
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", capture)
+        assert len(alias_reads) == 1
+        assert await lookup(active=False) == expected
         assert await lookup(can_open=False) == {}
         async with async_session_maker() as db, db.begin():
             alias = await db.scalar(
@@ -184,4 +217,4 @@ async def test_analytics_requires_readable_linked_alias(drill, workspace, vk_sou
                 )
             )
             alias.details = {"deleted": True}
-        assert await lookup() == {}
+        assert await lookup() == {second.id: other.id}

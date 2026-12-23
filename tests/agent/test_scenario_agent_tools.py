@@ -28,6 +28,7 @@ from app.models import AgentScenario, AgentTask
 from app.models.managers.agent_memory_manager import agent_memory
 from app.services.ai import scenario_prefs
 from app.services.ai.scenario_templates import TEMPLATES, expand_template, list_templates
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 
 def _name(prefix: str) -> str:
@@ -328,7 +329,7 @@ async def test_clone_copies_fields_and_never_the_default_flag() -> None:
 
 async def test_delete_reports_the_tasks_that_lose_their_scenario(owned_schedules) -> None:
     row = await _scenario()
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=_name("task-"),
         job_type="analyze",
         cron_expr="0 9 * * *",

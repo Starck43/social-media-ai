@@ -55,6 +55,7 @@ from app.services.billing.payer import configure_current_personal_account
 from app.services.task_plans import apply_task_plan, parse_task_plan, task_plan_block
 from app.types import SourceType
 from tests.shared.legacy_task_contracts import TaskLaunchError
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_launch import admit_keyed_task_run, launch_identity, launch_social_task
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -246,7 +247,7 @@ async def _prepare_receipt_task(
         "analyze",
     )
     with workspace.actor_scope(user):
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             name=f"P11-T08 [{launch_key[:12]}]",
             cron_expr="@once",
             job_type="analyze",

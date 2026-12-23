@@ -20,6 +20,7 @@ from app.models import AgentScenario, AgentTask, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 from tests.shared.legacy_task_adapters import historical_web_app
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -78,7 +79,7 @@ async def _make_task(
     scenario_id: int | None = None,
 ) -> AgentTask:
     with tenant_scope(bypass=True):
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             name=_name("task"),
             job_type=job_type,
             cron_expr="0 * * * *",

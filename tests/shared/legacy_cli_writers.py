@@ -704,6 +704,7 @@ async def _run_task(
     from cli.commands.task_output import task_print as rprint
     from tests.shared.legacy_enqueue import enqueue_task_run
     from tests.shared.legacy_source_links import LegacySourceLinks
+    from tests.shared.legacy_task_creation import create_legacy_schedule
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     tenant_id = await _require_explicit_tenant(tenant)
@@ -773,7 +774,7 @@ async def _run_task(
             if source_ids:
                 await _check_task_sources(source_ids, tenant_id)
             async with new_session() as session, session.begin():
-                target = await AgentTask.objects.create(
+                target = await create_legacy_schedule(
                     session=session,
                     name=f"one-off-{job_type}-{stamp:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}",
                     cron_expr="@once",

@@ -23,6 +23,7 @@ from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX, outcome_unconfi
 from app.models import AgentTask, Job, Tenant
 from app.models.managers import job_lifecycle as manager_module
 from app.models.managers.job_manager import JobManager
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 NOW = datetime(2026, 10, 10, tzinfo=timezone.utc)
@@ -81,7 +82,7 @@ TRIGGERED = STALE - timedelta(minutes=1)
 
 async def make_task(tenant, *, last_run_at=TRIGGERED, last_status="queued", last_error=None):
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "create"):
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             name=f"stale-reap-{uuid4().hex}",
             cron_expr="@once",
             job_type="learn",

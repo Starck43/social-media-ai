@@ -17,6 +17,7 @@ from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.dispatcher import _notify_job_result, execute_job
 from app.models import AgentTask, Job, Notification
 from app.models.managers.tenant_manager import tenants
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 
 def _name(prefix: str) -> str:
@@ -25,7 +26,7 @@ def _name(prefix: str) -> str:
 
 async def _make_task(tenant_id: int) -> AgentTask:
     with tenant_scope(bypass=True):
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             name=_name("jobnotify"),
             tenant_id=tenant_id,
             job_type="collect",

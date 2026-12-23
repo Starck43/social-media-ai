@@ -23,6 +23,7 @@ import pytest
 from app.core.permissions import get_current_user, has_permission, permission_scope
 from app.models.tenancy.tenant import Tenant
 from app.services.tenancy import limits
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 # This whole file is about *per-workspace* counts, so the tenant guard must be
 # real: without the marker, the autouse `_platform_scope` fixture forces
@@ -323,14 +324,13 @@ async def test_a_deactivated_source_still_holds_its_slot(plan_ws, plan_arrange_u
 @pytest.mark.asyncio
 async def test_the_task_ceiling_is_checked_at_creation(plan_ws, plan_arrange_user) -> None:
     from app.core.tenant_context import tenant_scope
-    from app.models.scheduling.agent_task import AgentTask
 
     async with plan_ws("starter") as tenant:
         with tenant_scope(tenant.id):
             previous_user = get_current_user()
             with permission_scope(plan_arrange_user, is_owner=True):
                 for i in range(3):
-                    await AgentTask.objects.create(
+                    await create_legacy_schedule(
                         name=f"t{i}",
                         cron_expr="0 9 * * *",
                         job_type="collect",

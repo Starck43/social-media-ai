@@ -20,6 +20,7 @@ from app.models import DigestRun, User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.types import PlatformRoleType, WorkspaceRoleType
 from app.web.digests import valid_period
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.models.scheduling.agent_task import AgentTask
@@ -142,10 +143,8 @@ async def _cleanup(*users: User | None) -> None:
 
 
 async def _seed_task(tenant_id: int, name: str = "Сбор VK") -> "AgentTask":
-    from app.models.scheduling.agent_task import AgentTask
-
     with tenant_scope(bypass=True):
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             tenant_id=tenant_id,
             name=name,
             job_type="collect",

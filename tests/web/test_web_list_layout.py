@@ -29,6 +29,7 @@ from tests.security.test_web_permissions import (  # noqa: F401 — shared web h
     _name,
     _register,
 )
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 
 def _table_rows(html: str) -> list[str]:
@@ -182,8 +183,6 @@ async def test_the_scenario_name_is_the_way_into_the_editor() -> None:
 
 
 async def _task(tenant_id: int, name: str, **overrides) -> int:
-    from app.models import AgentTask
-
     fields: dict = {
         "name": name,
         "job_type": "collect",
@@ -195,7 +194,7 @@ async def _task(tenant_id: int, name: str, **overrides) -> int:
     # Same reason as `_scenario`: under the tenancy marker the write path is the
     # real one, so the row is stamped from an explicit bypass scope.
     with tenant_scope(bypass=True):
-        row = await AgentTask.objects.create(tenant_id=tenant_id, **fields)
+        row = await create_legacy_schedule(tenant_id=tenant_id, **fields)
     return row.id
 
 

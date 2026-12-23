@@ -40,6 +40,7 @@ from app.models.managers.job_manager import JobManager
 from app.models.managers.tenant_manager import tenant_users
 from app.services.task_plans import apply_task_plan
 from app.types import ActionType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -104,7 +105,7 @@ async def _composed_run(workspace: Workspace, *, suffix: str = "run", text: str 
     plan = _plan(scenario.id, source.id)
     payload = apply_task_plan({}, plan, job_type="analyze")
     with workspace.actor_scope():
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             name=f"P8-T40 {suffix} {uuid4().hex[:8]}",
             cron_expr="@once",
             job_type="analyze",

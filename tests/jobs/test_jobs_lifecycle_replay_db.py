@@ -22,6 +22,7 @@ from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRM
 from app.models import AgentTask, Job, Platform, PlatformRole, Source, Tenant, User
 from app.models.managers.job_manager import JobManager
 from app.types import PlatformType, SourceType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 NOW = datetime(2026, 10, 19, 12, tzinfo=timezone.utc)
 
@@ -78,7 +79,7 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def create_task(self, *, job_type="prune", payload=None, is_active=True, sources=None, cron_expr="@once"):
         with tenant_scope(bypass=True):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 tenant_id=self.own.id,
                 name=f"lifecycle-{uuid4().hex}",
                 job_type=job_type,

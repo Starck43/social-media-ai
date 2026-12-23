@@ -105,3 +105,35 @@ async def test_retired_schedule_create_does_not_insert_even_with_grants(workspac
     with workspace.scope():
         assert not await AgentTask.objects.filter(tenant_id=tenant).exists()
         assert not await Job.objects.filter(tenant_id=tenant).exists()
+
+
+async def test_historical_insert_keeps_grants_scope_validation_and_caller_rollback(workspace):
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import PermissionDeniedError
+    from app.core.tenant_context import TenantContextError
+    from app.models import AgentScenario
+    from tests.shared.legacy_task_creation import create_legacy_schedule
+
+    values = dict(name="Historical assignment", cron_expr="@once", job_type="collect")
+    with workspace.scope(grants=workspace_grants("viewer")):
+        for create in (AgentTask.objects.create, create_legacy_schedule):
+            with pytest.raises(PermissionDeniedError, match="agenttask.create"):
+                await create(session=object(), **values)
+    with workspace.scope(1):
+        foreign = await AgentScenario.objects.create(name="Other workspace", base_prompt="Synthetic")
+    with workspace.scope():
+        with pytest.raises(TenantContextError, match="Refusing to create"):
+            await create_legacy_schedule(**values, tenant_id=workspace.tenants[1].id)
+        with pytest.raises(ValueError, match="Scenario is unavailable"):
+            await create_legacy_schedule(**values, agent_scenario_id=foreign.id)
+        for create in (AgentTask.objects.create, create_legacy_schedule):
+            with pytest.raises(ValueError, match="server-managed"):
+                await create(**values, launch_key="forged")
+            with pytest.raises(ValueError, match="relationships"):
+                await create(**values, sources=[])
+        async with async_session_maker() as db:
+            task = await create_legacy_schedule(**values, session=db)
+            assert task.tenant_id == workspace.tenants[0].id
+            assert await db.scalar(select(AgentTask.id).filter_by(name=values["name"])) == task.id
+            await db.rollback()
+        assert not await AgentTask.objects.filter(name=values["name"]).exists()

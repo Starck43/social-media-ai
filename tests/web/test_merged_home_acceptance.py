@@ -92,6 +92,7 @@ from app.models.scheduling.agent_task import agent_task_sources  # noqa: E402
 from app.types import ActionType, PlatformRoleType, SourceType, WorkspaceRoleType  # noqa: E402
 from app.web import dashboard  # noqa: E402
 from tests.shared.account_cleanup import purge_account  # noqa: E402
+from tests.shared.legacy_task_creation import create_legacy_schedule  # noqa: E402
 from tests.shared.platform_catalog import shared_platform
 from tests.web.test_web_settings import PASSWORD, _client, _login, _name, _register  # noqa: E402
 
@@ -196,7 +197,7 @@ async def home():
                     )
                 )
                 for offset in range(4):
-                    task = await AgentTask.objects.create(
+                    task = await create_legacy_schedule(
                         tenant_id=tenant_id,
                         name=f"{source.name}-task-{offset}",
                         job_type="collect",
@@ -205,7 +206,7 @@ async def home():
                         next_run_at=next_run,
                     )
                     tasks.append(task)
-                paused = await AgentTask.objects.create(
+                paused = await create_legacy_schedule(
                     tenant_id=tenant_id,
                     name=f"{source.name}-paused",
                     job_type="collect",
@@ -214,7 +215,7 @@ async def home():
                     next_run_at=next_run - timedelta(minutes=10),
                 )
                 tasks.append(paused)
-                once = await AgentTask.objects.create(
+                once = await create_legacy_schedule(
                     tenant_id=tenant_id,
                     name=f"{source.name}-completed-once",
                     job_type="digest",
@@ -229,7 +230,7 @@ async def home():
                     is_active=False,
                 )
                 scenarios.append(inactive_scenario)
-                scenario_task = await AgentTask.objects.create(
+                scenario_task = await create_legacy_schedule(
                     tenant_id=tenant_id,
                     name=f"{source.name}-inactive-scenario",
                     job_type="digest",
@@ -239,7 +240,7 @@ async def home():
                     agent_scenario_id=inactive_scenario.id,
                 )
                 tasks.append(scenario_task)
-                linked_task = await AgentTask.objects.create(
+                linked_task = await create_legacy_schedule(
                     tenant_id=tenant_id,
                     name=f"{source.name}-inactive-linked-source",
                     job_type="collect",

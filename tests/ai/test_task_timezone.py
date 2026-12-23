@@ -25,6 +25,7 @@ from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.tasks.cron import next_run_at, resolve_tz
 from app.types import SourceType
 from tests.shared.legacy_enqueue import get_due, tick_tenant
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 WORKSPACE_TZ = "Asia/Yekaterinburg"  # UTC+5, deliberately not Europe/Moscow
 CRON = "0 9 * * *"
@@ -117,7 +118,7 @@ async def test_tick_advances_a_task_in_the_workspace_zone(client: AsyncClient) -
         # the past makes the task genuinely due.
         now = datetime.now(timezone.utc)
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 name=_name("task"),
                 job_type="collect",
                 cron_expr=CRON,
@@ -189,7 +190,7 @@ async def test_workspace_tick_does_not_enqueue_or_advance_foreign_due_tasks(clie
 
     async def due_event(target_id):
         with tenant_scope(target_id), service_permission_scope("agenttask", "create"):
-            return await AgentTask.objects.create(
+            return await create_legacy_schedule(
                 name=_name("scope-task"),
                 job_type="planner.events.daily",
                 cron_expr=CRON,

@@ -14,6 +14,7 @@ from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job, Source
 from app.types import SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_web_form import _activate_selected_sources, _replace_task_sources
 from tests.shared.platform_catalog import shared_platform
 
@@ -74,7 +75,7 @@ def _fake_result(content_count=3):
 
 async def test_handle_collect_uses_m2m_sources(platform, sources, monkeypatch):
     """Sources come from the task's m2m set, not every active source."""
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
         cron_expr="@once",
@@ -154,7 +155,7 @@ async def test_the_collect_notification_admits_an_unmeasured_counter(platform, s
 
 async def test_handle_collect_passes_lane_evidence_per_source(platform, sources, monkeypatch):
     """Comment and candidate evidence reach the per-source report unchanged."""
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
         cron_expr="@once",
@@ -198,7 +199,7 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
     source page has to answer. `per_source` keeps the breakdown, and a failing
     source is recorded too (as an error) rather than vanishing from the report.
     """
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
         cron_expr="@once",
@@ -245,7 +246,7 @@ async def test_handle_collect_records_a_per_source_breakdown(platform, sources, 
 
 async def test_handle_collect_reports_an_empty_source_as_empty(platform, sources, monkeypatch):
     """A source that yielded nothing is still an outcome worth recording."""
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
         cron_expr="@once",
@@ -287,7 +288,7 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
     The field was removed from algorithms/forms/CLI together with
     blacklist/whitelist; a leftover payload key must not silently skip sources.
     """
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
         cron_expr="@once",
@@ -327,7 +328,7 @@ async def test_handle_collect_ignores_the_removed_excluded_users_key(platform, s
 
 async def test_handle_collect_passes_task_collection_context(platform, sources, monkeypatch):
     """The parsed intent and provider capabilities reach the collector."""
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
         cron_expr="@once",
@@ -390,7 +391,7 @@ async def test_handle_collect_rejects_a_malformed_collection_block(platform, sou
 
         monkeypatch.setattr("app.services.collection.context.build_collection_context", invalid_context)
 
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="collect",
         cron_expr="@once",

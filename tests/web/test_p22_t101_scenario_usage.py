@@ -18,6 +18,7 @@ from app.services.task_run_triggers import task_trigger_service
 from app.types import ActionType
 from app.web.perms import WebPerms
 from app.web.scenarios import _scenario_usage_map
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -123,7 +124,7 @@ async def test_mixed_usage_respects_grants_and_detaches_inactive_rows_too(worksp
     tenant = workspace.tenants[0].id
     with workspace.scope():
         rows = [
-            await AgentTask.objects.create(
+            await create_legacy_schedule(
                 tenant_id=tenant,
                 name=name,
                 agent_scenario_id=sid,

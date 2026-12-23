@@ -40,6 +40,7 @@ from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.collection.intent import CollectionIntent, parse_collection_intent
 from app.services.collection.population import PopulationError, resolve_population
 from app.types import SourceType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 # --- shared fakes (no database) ----------------------------------------------
@@ -354,7 +355,7 @@ async def platform():
 @pytest.fixture
 async def task(workspace):
     with tenant_scope(workspace.id), operator_permission_scope():
-        created = await AgentTask.objects.create(
+        created = await create_legacy_schedule(
             name=f"population-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
             job_type="collect",
@@ -422,7 +423,7 @@ async def test_a_second_run_reuses_the_same_lanes_without_duplicates(workspace, 
 @pytest.mark.tenancy
 async def test_a_foreign_task_lane_is_refused_and_reported_not_taken(workspace, task, platform, monkeypatch) -> None:
     with tenant_scope(workspace.id), operator_permission_scope():
-        other = await AgentTask.objects.create(
+        other = await create_legacy_schedule(
             name=f"other-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
             job_type="collect",

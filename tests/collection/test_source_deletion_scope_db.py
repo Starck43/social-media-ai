@@ -40,6 +40,7 @@ from app.services.collection.source_deletion import (
     TaskRef,
     delete_source,
 )
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 
@@ -95,7 +96,7 @@ async def _source(tenant_id: int, name: str, **extra) -> Source:
 
 async def _task(tenant_id: int, name: str, *, is_active: bool = True) -> AgentTask:
     with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             name=f"{name}-{secrets.token_hex(4)}",
             job_type="collect",
             cron_expr="0 9 * * *",

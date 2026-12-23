@@ -34,6 +34,7 @@ from app.core.tenant_context import TenantContextError, tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.models import AgentTask, Job, Tenant
 from app.models.managers.job_manager import JobManager
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 NOW = datetime(2026, 10, 10, tzinfo=timezone.utc)
 pytestmark = pytest.mark.tenancy
@@ -57,7 +58,7 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.manager = JobManager()
         with tenant_scope(self.own.id):
             with service_permission_scope("agenttask", "create"):
-                self.task = await AgentTask.objects.create(
+                self.task = await create_legacy_schedule(
                     name=f"claim-outcome-{uuid4().hex}",
                     job_type="learn",
                     cron_expr="0 0 * * *",

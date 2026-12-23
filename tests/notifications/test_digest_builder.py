@@ -14,6 +14,7 @@ from app.models.managers.digest_run_manager import (
     DigestRunInProgress,
 )
 from app.services.digest import builder
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 TASK_NAMES = [
@@ -72,7 +73,7 @@ async def test_sent_and_idempotent(monkeypatch):
     monkeypatch.setattr("app.channels.registry.broadcast_digest", fake_broadcast)
     monkeypatch.setattr(builder, "_summarize", fake_summarize)
 
-    schedule = await AgentTask.objects.create(
+    schedule = await create_legacy_schedule(
         name="it-digest",
         cron_expr="0 9 * * *",
         job_type="digest",
@@ -133,7 +134,7 @@ async def test_scheduled_retry_reuses_run_row(monkeypatch):
     monkeypatch.setattr("app.channels.registry.broadcast_digest", fake_broadcast)
     monkeypatch.setattr(builder, "_summarize", fake_summarize)
 
-    schedule = await AgentTask.objects.create(
+    schedule = await create_legacy_schedule(
         name="it-digest-2",
         cron_expr="0 9 * * *",
         job_type="digest",
@@ -156,7 +157,7 @@ async def test_scheduled_retry_reuses_run_row(monkeypatch):
 
 
 async def _schedule(name):
-    return await AgentTask.objects.create(
+    return await create_legacy_schedule(
         name=name, cron_expr="0 9 * * *", job_type="digest", payload={"period": "day"}, is_active=True
     )
 
@@ -448,7 +449,7 @@ async def test_retry_accumulates_llm_cost(monkeypatch):
     monkeypatch.setattr("app.channels.registry.broadcast_digest", fake_broadcast)
     monkeypatch.setattr(builder, "_summarize", fake_summarize)
 
-    schedule = await AgentTask.objects.create(
+    schedule = await create_legacy_schedule(
         name="it-digest-cost",
         cron_expr="0 9 * * *",
         job_type="digest",
@@ -485,7 +486,7 @@ async def test_handle_digest_wires_sources_and_scenario(monkeypatch):
         name="digest-scn",
         analysis_types=["toxicity", "brand_mentions"],
     )
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type="digest",
         cron_expr="@once",

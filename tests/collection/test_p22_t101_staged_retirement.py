@@ -14,7 +14,7 @@ from app.integrations.catalog.task_capabilities import ResourceKind
 from app.integrations.task_resources import ResourceSelection
 from app.jobs import progress
 from app.jobs.claim_outcomes import JobClaim
-from app.models import AgentScenario, AgentTask, AnalyzedContentReceipt, CollectedItem, Job, Source
+from app.models import AgentScenario, AnalyzedContentReceipt, CollectedItem, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun, TaskTrigger
 from app.services.ai.analysis_context import analysis_fingerprint
@@ -27,6 +27,7 @@ from app.services.task_parameters import parse_collection_parameters
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service, validate_admissible_plan
 from app.services.task_run_social import _read_sources, _retire_task_staged
 from app.services.task_run_triggers import task_trigger_service
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -195,7 +196,7 @@ async def test_scope_and_reversal_do_not_drop_legacy_protection(workspace, drill
         async with without_schedules(seal=True, sources=True):
             assert await _retire(tenant, source, digest) == 1
         scenario = await AgentScenario.objects.create(tenant_id=tenant, name="Old", base_prompt="Legacy")
-        await AgentTask.objects.create(
+        await create_legacy_schedule(
             tenant_id=tenant,
             name="Old",
             job_type="analyze",

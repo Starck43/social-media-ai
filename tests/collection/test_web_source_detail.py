@@ -22,6 +22,7 @@ from app.main import create_application
 from app.models import AgentTask, Platform, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.web.sources import COLLECTION_MODES, _validate_token_owner
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав"
@@ -440,7 +441,7 @@ async def test_readiness_counts_a_task_that_collects_every_active_source() -> No
             source = await _make_source(tenant_id, _name("all-active-source"), external_id)
             source_id = source.id
             with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-                task = await AgentTask.objects.create(
+                task = await create_legacy_schedule(
                     tenant_id=tenant_id,
                     name=_name("all-active-task"),
                     job_type="collect",

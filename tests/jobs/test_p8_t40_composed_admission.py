@@ -38,6 +38,7 @@ from app.models import AgentTask, Job
 from app.services.billing.payer import configure_current_personal_account
 from app.services.task_plans import apply_task_plan
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_launch import launch_social_task
 from tests.support.schema_guard import require_isolated_schema
 
@@ -135,7 +136,7 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
     fixed_now = datetime(2026, 1, 1, 22, 30, tzinfo=timezone.utc)
     payload = apply_task_plan({}, plan, job_type="analyze")
     with launch_workspace.actor_scope():
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             name="P8-T40 composed schedule",
             cron_expr="0 8 * * *",
             job_type="analyze",

@@ -37,6 +37,7 @@ from app.services.collection.intent import parse_collection_intent
 from app.services.collection.mention_lanes import mention_lane_queries, mention_note
 from app.services.collection.planner import query_source_spec
 from app.types import SourceType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 # --- phrase derivation (no database) ----------------------------------------
@@ -100,7 +101,7 @@ async def platform():
 async def task(workspace):
     """A collecting task in the workspace, without any linked source."""
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        created = await AgentTask.objects.create(
+        created = await create_legacy_schedule(
             name=f"mention-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
             job_type="collect",
@@ -116,7 +117,7 @@ async def task(workspace):
 async def _make_task(workspace, payload: dict[str, Any]) -> AgentTask:
     """A collecting task that carries the given payload from the start."""
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             name=f"mention-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
             job_type="collect",
@@ -191,7 +192,7 @@ async def test_a_lane_owned_by_another_task_is_refused_not_taken(workspace, task
     spec = query_source_spec(task_id=task.id, platform="vk", query="доставка")
 
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        other = await AgentTask.objects.create(
+        other = await create_legacy_schedule(
             name=f"other-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
             job_type="collect",

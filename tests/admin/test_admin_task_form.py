@@ -8,6 +8,7 @@ import pytest
 from app.admin.views import AgentTaskAdmin
 from app.models import AgentScenario, Source
 from tests.shared.legacy_admin_form import HistoricalTaskForm
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 
@@ -123,7 +124,7 @@ async def test_an_active_collect_task_saves_through_the_real_form(workspace):
     try:
         admin = HistoricalTaskForm()
         with tenant_scope(bypass=True):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 tenant_id=tenant.id,
                 name=f"af-task-{secrets.token_hex(4)}",
                 job_type="collect",

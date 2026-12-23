@@ -42,6 +42,7 @@ from app.services.collection.lane_import import (
     resolve_lane_targets,
 )
 from app.types import SourceType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 # --- parsing (no database) --------------------------------------------------
@@ -445,7 +446,7 @@ async def platform():
 async def task(workspace):
     """A collecting task in the workspace, without any linked source."""
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        created = await AgentTask.objects.create(
+        created = await create_legacy_schedule(
             name=f"import-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
             job_type="collect",
@@ -543,7 +544,7 @@ async def test_apply_reuses_an_existing_workspace_source_untouched(workspace, ta
 @pytest.mark.tenancy
 async def test_apply_refuses_a_source_owned_by_another_task(workspace, task, platform) -> None:
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
-        other = await AgentTask.objects.create(
+        other = await create_legacy_schedule(
             name=f"other-{secrets.token_hex(3)}",
             cron_expr="0 9 * * *",
             job_type="collect",

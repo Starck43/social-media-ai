@@ -43,7 +43,6 @@ from app.core.permissions import operator_permission_scope, permission_scope, se
 from app.core.tenant_context import tenant_scope
 from app.models import (
     AgentScenario,
-    AgentTask,
     LLMCatalog,
     LLMModel,
     LLMProvider,
@@ -63,6 +62,7 @@ from app.services.ai.personal_catalog import (
 )
 from app.types import SourceType
 from tests.shared.legacy_source_links import LegacySourceLinks
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.support.schema_guard import require_isolated_schema
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -116,7 +116,7 @@ class OwnedCatalog:
 
     async def task(self, user, workspace):
         with self.as_user(user, workspace.id):
-            return await AgentTask.objects.create(
+            return await create_legacy_schedule(
                 name=f"catalog-task-{uuid4().hex}", job_type="collect", cron_expr="0 9 * * *", is_active=True
             )
 

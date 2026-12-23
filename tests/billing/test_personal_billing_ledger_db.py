@@ -312,8 +312,8 @@ async def test_task_dispatch_allows_only_trusted_nonmember_operator_initiator(
     monkeypatch, initiator_role: str, should_admit: bool
 ):
     """A task's fixed consenting payer is retained; only platform operators bypass initiator membership."""
-    from app.models import AgentTask
     from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
+    from tests.shared.legacy_task_creation import create_legacy_schedule
 
     env = await _acceptance_environment(monkeypatch, f"{uuid4().hex}-{initiator_role}")
     role = await PlatformRole.objects.get(codename=initiator_role)
@@ -325,7 +325,7 @@ async def test_task_dispatch_allows_only_trusted_nonmember_operator_initiator(
         is_active=True,
     )
     with tenant_scope(env["tenant_id"]), permission_scope(env["user"], is_owner=True):
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             tenant_id=env["tenant_id"], name=f"PBLG task {uuid4().hex}", cron_expr="* * * * *", job_type="reflect"
         )
         consent = await PersonalBillingAccount.objects.consent_task_payer(task.id)

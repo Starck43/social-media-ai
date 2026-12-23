@@ -10,6 +10,7 @@ from app.core.permissions import PermissionDeniedError
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job
 from app.models.managers.base_manager import BaseManager
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.tenancy
 
 async def _schedule(workspace, name="private-task", index=0):
     with workspace.scope(index):
-        task = await AgentTask.objects.create(name=name, job_type="digest", cron_expr="@once")
+        task = await create_legacy_schedule(name=name, job_type="digest", cron_expr="@once")
         job = await Job.objects.create(agent_task_id=task.id, job_type="digest", run_at=datetime.now(timezone.utc))
     return task, job
 

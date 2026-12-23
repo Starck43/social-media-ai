@@ -30,6 +30,7 @@ from app.models import (
 from app.services.collection.pages import Page
 from app.services.monitoring.selection import SelectionScope
 from app.types import SourceType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
 
@@ -689,7 +690,7 @@ async def test_staged_items_count_as_seen_even_before_analysis(source):
 
 async def _task_with_scenario(job_type="analyze"):
     """A task owning an active scenario, so handle_analyze gets past its gates."""
-    from app.models import AgentScenario, AgentTask
+    from app.models import AgentScenario
 
     scenario = await AgentScenario.objects.create(
         name=f"sc_{uuid.uuid4().hex[:6]}",
@@ -697,7 +698,7 @@ async def _task_with_scenario(job_type="analyze"):
         content_types=["posts"],
         is_active=True,
     )
-    task = await AgentTask.objects.create(
+    task = await create_legacy_schedule(
         name=f"t_{uuid.uuid4().hex[:6]}",
         job_type=job_type,
         cron_expr="@once",

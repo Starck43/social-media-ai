@@ -7,11 +7,12 @@ import pytest
 
 from app.core.permissions import operator_permission_scope, permission_scope
 from app.core.tenant_context import current_tenant_id, tenant_scope
-from app.models import AgentTask, Notification, NotificationReceipt, TenantUser
+from app.models import Notification, NotificationReceipt, TenantUser
 from app.services.notifications.inbox import PersonalInbox
 from app.services.notifications.service import notify
 from app.types import NotificationType
 from tests.shared.fixtures.personal_workspace import personal_world
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -101,7 +102,7 @@ async def test_revocation_expiry_and_personal_dismissal(personal_world):
 async def test_linked_entity_acl_and_origin_are_rechecked(personal_world):
     w = personal_world
     with tenant_scope(w.tenants[0].id), operator_permission_scope():
-        task = await AgentTask.objects.create(name=w.tag, cron_expr="0 0 * * *", job_type="collect")
+        task = await create_legacy_schedule(name=w.tag, cron_expr="0 0 * * *", job_type="collect")
     event = await publish(w, workspace=1, related_entity_type="task", related_entity_id=task.id)
     with tenant_scope(w.tenants[0].id), permission_scope(w.users[0]):
         assert not await PersonalInbox(w.users[0]).entries()

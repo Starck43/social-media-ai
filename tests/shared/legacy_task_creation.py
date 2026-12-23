@@ -4,10 +4,28 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from app.core.permissions import require_permission
+from app.types import ActionType
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.models.scheduling.agent_task import AgentTask
+
+
+@require_permission("agenttask", ActionType.CREATE)
+async def create_legacy_schedule(*, session: "AsyncSession | None" = None, **values: Any) -> "AgentTask":
+    """Seed an intact historical schedule with its original checks and transaction boundaries."""
+    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.tasks.schedule_storage import require_schedule_storage
+
+    manager = AgentTaskManager()
+    manager._validate_create_fields(values)
+    async with manager._get_owned_session(session) as db:
+        await require_schedule_storage(db)
+        stamped = await manager._apply_tenant(db, dict(values))
+        await manager._validate_scenario_binding(db, stamped["tenant_id"], stamped.get("agent_scenario_id"))
+        return await manager._create_row(session=db, **stamped)
 
 
 def _current_owner_id() -> int | None:
@@ -51,9 +69,8 @@ async def persist_task_create(
         await JobManager.lock_source_admission(session, resolved_tenant_id)
     elif source_ids is not None:
         raise ValueError("Task source writes require an explicit workspace")
-    from app.models import AgentTask
 
-    task = await AgentTask.objects.create(session=session, **stamped)
+    task = await create_legacy_schedule(session=session, **stamped)
     if source_ids is not None:
         await LegacySourceLinks().set_sources(task.id, list(source_ids), session=session)
     owner_user_id = canonical_owner_id if canonical_owner_id is not None else _current_owner_id()

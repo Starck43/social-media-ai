@@ -11,9 +11,10 @@ from app.core.config import settings
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import AgentTask, NotificationReceipt, TenantUser
+from app.models import NotificationReceipt, TenantUser
 from app.types import NotificationType
 from tests.shared.fixtures.personal_workspace import personal_world
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -69,7 +70,7 @@ async def test_web_open_switches_only_after_csrf_and_fresh_ownership_check(perso
     w = personal_world
     app = create_application()
     with tenant_scope(w.tenants[1].id), operator_permission_scope():
-        task = await AgentTask.objects.create(name=w.tag, cron_expr="0 0 * * *", job_type="collect")
+        task = await create_legacy_schedule(name=w.tag, cron_expr="0 0 * * *", job_type="collect")
         event = await NotificationReceipt.objects.publish(
             recipient_user_ids=[w.users[0].id],
             title="invited",

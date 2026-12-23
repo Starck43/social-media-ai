@@ -15,6 +15,7 @@ from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import AgentTask, DigestRun, Job
 from app.services.digest import builder
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 SCHEDULE_NAME = "it-e2e-digest"
 ONCE_NAME = "it-e2e-once"
@@ -58,7 +59,7 @@ async def _dispatch(schedule):
 
 
 async def make_schedule(name=SCHEDULE_NAME, **fields):
-    return await AgentTask.objects.create(name=name, **fields)
+    return await create_legacy_schedule(name=name, **fields)
 
 
 async def test_dispatcher_passes_agent_task_id_to_handler(monkeypatch):

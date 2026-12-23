@@ -24,6 +24,7 @@ from app.models.managers.bot_action_manager import BotActionManager
 from app.services.social.guards import GuardsChecker
 from app.types import AgentActionType, BotActionStatus, BotTriggerType, PlatformType, SourceType, WorkspaceRoleType
 from tests.shared.fixtures.personal_workspace import personal_world
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 
@@ -74,7 +75,7 @@ async def task(scenario, source):
     sources", which would sweep in every other source left in the test database
     rather than the one this test set up.
     """
-    t = await AgentTask.objects.create(
+    t = await create_legacy_schedule(
         name=f"p246-Test Task-{uuid.uuid4().hex[:12]}",
         cron_expr="0 * * * *",
         job_type="analyze",
@@ -201,7 +202,7 @@ class TestGuardsChecker:
 
     async def test_task_without_guard_columns_is_checked_fine(self, scenario):
         """A task created without the removed columns passes the budget checks."""
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             name=f"p246-Plain Task-{uuid.uuid4().hex[:12]}",
             cron_expr="0 * * * *",
             job_type="analyze",
@@ -240,7 +241,7 @@ class TestGuardsChecker:
         This is why the count moved off `agent_scenario_id`: with the old scoping
         the second task would have inherited the first one's exhausted budget.
         """
-        other = await AgentTask.objects.create(
+        other = await create_legacy_schedule(
             name=f"p246-Second Task-{uuid.uuid4().hex[:12]}",
             cron_expr="0 * * * *",
             job_type="analyze",
@@ -455,7 +456,7 @@ class TestBotActionManager:
 
     async def test_count_ignores_other_tasks_actions(self, task, scenario, source):
         """The count is the task's budget, not the scenario's."""
-        other = await AgentTask.objects.create(
+        other = await create_legacy_schedule(
             name=f"p246-Other Task-{uuid.uuid4().hex[:12]}",
             cron_expr="0 * * * *",
             job_type="analyze",

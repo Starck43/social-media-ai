@@ -8,6 +8,7 @@ from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Tenant
 from app.models.managers.job_manager import JobManager
 from tests.shared import legacy_agent_writers as tasks
+from tests.shared import legacy_task_creation
 from tests.shared.legacy_source_links import LegacySourceLinks
 
 __source_only__ = True
@@ -64,7 +65,7 @@ async def test_chat_rolling_plan_is_saved_atomically_then_activated_after_consen
     monkeypatch.setattr(database, "new_session", lambda: session)
     monkeypatch.setattr(tasks, "_get_job_types", lambda: ("collect",))
     monkeypatch.setattr(AgentTask.objects, "get", AsyncMock(return_value=None))
-    monkeypatch.setattr(AgentTask.objects, "create", create)
+    monkeypatch.setattr(legacy_task_creation, "create_legacy_schedule", create)
     activate = AsyncMock()
     monkeypatch.setattr(AgentTask.objects, "update_by_id", activate)
     monkeypatch.setattr(Tenant.objects, "get", AsyncMock(return_value=SimpleNamespace(timezone="UTC")))

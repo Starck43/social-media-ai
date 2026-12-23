@@ -18,6 +18,7 @@ from app.core.tenant_context import PlatformScopeMiddleware, current_tenant_id, 
 from app.models import AgentTask, Job, PersonalBillingAccount, User
 from app.models.managers.tenant_manager import TenantInviteManager, TenantUserManager, tenants
 from tests.shared.legacy_task_adapters import historical_web_app
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -76,7 +77,7 @@ async def _create_task(user: User, tenant_id: int, **fields: object) -> "AgentTa
     with tenant_scope(tenant_id, bypass=True):
         # Explicit tenant: bypass leaves the ambient scope empty, so an
         # unowned row would be invisible to the route and the payer consent.
-        task = await AgentTask.objects.create(tenant_id=tenant_id, **fields)
+        task = await create_legacy_schedule(tenant_id=tenant_id, **fields)
     while _BACKGROUND_TASKS:
         await asyncio.gather(*list(_BACKGROUND_TASKS), return_exceptions=True)
     return task

@@ -17,6 +17,7 @@ from app.core.permissions import operator_permission_scope, permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, AgentTask, Source, Tenant
 from app.types import ActionType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 ADMIN_SESSION = async_sessionmaker(async_engine, class_=AdminAsyncSession, expire_on_commit=False)
@@ -66,7 +67,7 @@ async def _rows():
             external_id=_uniq("external"),
         )
         # The task target is useful for testing a same-workspace forged FK.
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             tenant_id=tenant.id,
             name=_uniq("task"),
             cron_expr="0 9 * * *",

@@ -41,6 +41,7 @@ from app.core.tenant_context import (
 )
 from app.models import AgentTask, LLMModel, LLMProvider, PlatformRole, Source, Tenant, TenantUser, User
 from app.types import ActionType, PlatformRoleType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 
@@ -300,7 +301,7 @@ async def test_an_unaffiliated_operator_cannot_open_a_workspace_task():
     await _member(workspace, worker, "owner")
     scenario_id = await _scenario_id(workspace.id)
     with setup_scope():
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             tenant_id=workspace.id,
             name=_uniq("task"),
             cron_expr="0 9 * * *",

@@ -8,11 +8,12 @@ import pytest
 
 from app.core.permissions import get_current_user, has_permission, service_permission_scope
 from app.core.tenant_context import TenantContextError, tenant_scope
-from app.models import AgentTask, DigestRun, Tenant, TenantChannel
+from app.models import DigestRun, Tenant, TenantChannel
 from app.services.digest import snapshot_factory as module
 from app.services.digest.checkpoint_store import locked_checkpoint
 from app.services.digest.checkpoints import next_parts
 from app.services.digest.snapshot_factory import SnapshotConflict, SnapshotError, create_snapshot
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 
@@ -153,11 +154,11 @@ async def test_schedule_must_be_owned_and_digest_type(workspace):
     try:
         with tenant_scope(other.id):
             with service_permission_scope("agenttask", "create"):
-                foreign = await AgentTask.objects.create(name="snapshot-task", cron_expr="0 9 * * *", job_type="digest")
+                foreign = await create_legacy_schedule(name="snapshot-task", cron_expr="0 9 * * *", job_type="digest")
             assert not has_permission(get_current_user(), "agenttask", "create")
         with tenant_scope(workspace.id):
             with service_permission_scope("agenttask", "create"):
-                wrong = await AgentTask.objects.create(
+                wrong = await create_legacy_schedule(
                     name="wrong-snapshot-task", cron_expr="0 9 * * *", job_type="collect"
                 )
             assert not has_permission(get_current_user(), "agenttask", "create")
@@ -173,7 +174,7 @@ async def test_existing_schedule_window_is_never_overwritten_or_guessed_unsent(w
     await binding(workspace)
     with tenant_scope(workspace.id):
         with service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(name="existing-snapshot", cron_expr="0 9 * * *", job_type="digest")
+            task = await create_legacy_schedule(name="existing-snapshot", cron_expr="0 9 * * *", job_type="digest")
         assert not has_permission(get_current_user(), "agenttask", "create")
         old = await DigestRun.objects.create(
             agent_task_id=task.id,
@@ -195,7 +196,7 @@ async def test_competing_schedule_factories_create_one_complete_snapshot(workspa
     await binding(workspace)
     with tenant_scope(workspace.id):
         with service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(name="parallel-snapshot", cron_expr="0 9 * * *", job_type="digest")
+            task = await create_legacy_schedule(name="parallel-snapshot", cron_expr="0 9 * * *", job_type="digest")
         assert not has_permission(get_current_user(), "agenttask", "create")
         results = await asyncio.wait_for(
             asyncio.gather(

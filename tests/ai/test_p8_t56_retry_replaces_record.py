@@ -26,6 +26,7 @@ from app.services.ai.analysis_context import analysis_fingerprint
 from app.services.ai.dedup import item_hash
 from app.services.ai.scenario_schema import compile_scenario_output
 from app.types import PeriodType, PlatformType, SourceType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy
@@ -193,7 +194,7 @@ async def test_retry_receipts_stop_the_owning_task_from_paying_again(retry_conte
     bare_fingerprint = analysis_fingerprint(scenario, output_schema=compile_scenario_output(scenario).schema)
     assert task_fingerprint != bare_fingerprint
     with operator_permission_scope(), tenant_scope(source.tenant_id):
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             name=f"Retry owning task {uuid.uuid4().hex[:8]}",
             job_type="analyze",
             cron_expr="@once",

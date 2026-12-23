@@ -16,6 +16,7 @@ from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import AgentTask, DigestRun, Job
 from app.models.managers.digest_run_manager import DIGEST_RUN_IN_PROGRESS, FORCED_TAKEOVER_AFTER
 from app.services.digest import builder
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 SCHEDULE_NAME = "it-digest-lease"
 
@@ -97,7 +98,7 @@ async def test_lease_loss_mid_send_stops_for_review_without_resend(monkeypatch):
     monkeypatch.setattr(dispatcher, "_ORDINARY_HEARTBEAT_SECONDS", 0.01)
     monkeypatch.setattr(dispatcher.jobs, "renew_claim", gated_renew)
 
-    schedule = await AgentTask.objects.create(
+    schedule = await create_legacy_schedule(
         name=SCHEDULE_NAME, cron_expr="0 9 * * *", job_type="digest", payload={"period": "day"}, is_active=True
     )
     first = await dispatcher.jobs.enqueue(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)

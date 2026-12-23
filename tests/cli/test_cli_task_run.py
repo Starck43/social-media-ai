@@ -16,6 +16,7 @@ from app.models.managers.tenant_manager import tenants
 from app.types.enums.platform_types import SourceType
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.legacy_cli_writers import _add_task, _remove_task, _run_task
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 # These tests call private task use-case helpers under the trusted operator
 # scope, then verify their explicit workspace targets and actual job effects.
@@ -54,7 +55,7 @@ async def _make_task(tenant_id: int | None, name: str, cron: str = "0 9 * * *") 
         # Arrange only: no grant around command execution or foreign-source checks.
         grant = service_permission_scope("agenttask", "create") if tenant_id is not None else nullcontext()
         with grant:
-            return await AgentTask.objects.create(name=name, cron_expr=cron, job_type="collect", payload={})
+            return await create_legacy_schedule(name=name, cron_expr=cron, job_type="collect", payload={})
 
 
 async def _make_source(tenant_id: int) -> Source:

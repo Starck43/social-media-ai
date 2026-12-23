@@ -25,6 +25,7 @@ from app.main import create_application
 from app.models import Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import PlatformRoleType, WorkspaceRoleType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав для этого действия"
@@ -183,7 +184,7 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
         platform = await Platform.objects.filter(is_active=True).first()
         assert platform is not None
         with tenant_scope(bypass=True):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 tenant_id=tenant_id,
                 name=_name("lane-task"),
                 job_type="collect",
@@ -357,7 +358,7 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
     try:
         await _login(client, user.username)
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 tenant_id=tenant_id,
                 name=_name("only-source-task"),
                 job_type="collect",
@@ -409,7 +410,7 @@ async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
     try:
         await _login(client, user.username)
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 tenant_id=tenant_id,
                 name=_name("paused-reader"),
                 job_type="collect",
@@ -471,14 +472,14 @@ async def test_delete_refusal_names_every_active_task_in_the_plural():
     try:
         await _login(client, user.username)
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-            first = await AgentTask.objects.create(
+            first = await create_legacy_schedule(
                 tenant_id=tenant_id,
                 name=_name("plural-reader-one"),
                 job_type="collect",
                 cron_expr="0 9 * * *",
                 payload={},
             )
-            second = await AgentTask.objects.create(
+            second = await create_legacy_schedule(
                 tenant_id=tenant_id,
                 name=_name("plural-reader-two"),
                 job_type="collect",
@@ -573,7 +574,7 @@ async def test_delete_refuses_a_task_owned_query_lane():
         platform = await Platform.objects.filter(is_active=True).first()
         assert platform is not None
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 tenant_id=tenant_id,
                 name=_name("lane-task"),
                 job_type="collect",
@@ -625,7 +626,7 @@ async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
     try:
         await _login(client, user.username)
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 tenant_id=tenant_id,
                 name=_name("paused-lane-task"),
                 job_type="collect",
@@ -689,7 +690,7 @@ async def test_delete_refuses_a_source_an_active_task_reads():
     try:
         await _login(client, user.username)
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 tenant_id=tenant_id,
                 name=_name("reader-task"),
                 job_type="collect",

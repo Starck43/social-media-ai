@@ -47,9 +47,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if {"tenant", "agent_scenario", "sources"}.intersection(kwargs):
             raise ValueError("AgentTask relationships cannot be assigned directly")
 
-    @require_permission("agenttask", ActionType.CREATE)
-    @with_db_session
-    async def create(self, session: "AsyncSession", **kwargs: Any) -> "AgentTask":
+    def _validate_create_fields(self, kwargs: dict[str, Any]) -> None:
         self._validate_write_fields(kwargs)
         if delivery_paused(kwargs.get("job_type")):
             raise ScheduleRetired("scheduled_delivery_paused")
@@ -60,12 +58,14 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         self._validate_task_plan_binding(
             kwargs.get("job_type"), kwargs.get("payload"), kwargs.get("cron_expr"), kwargs.get("agent_scenario_id")
         )
+
+    @require_permission("agenttask", ActionType.CREATE)
+    @with_db_session
+    async def create(self, session: "AsyncSession", **kwargs: Any) -> "AgentTask":
+        """Reject stale creation even while the old storage remains available."""
+        self._validate_create_fields(kwargs)
         await require_schedule_storage(session)
-        # Resolve the tenant through BaseManager's normal context/bootstrap path
-        # before validating the scenario, so the FK failure is a domain error.
-        stamped = await self._apply_tenant(session, dict(kwargs))
-        await self._validate_scenario_binding(session, stamped["tenant_id"], stamped.get("agent_scenario_id"))
-        return await super()._create_row(session=session, **stamped)
+        raise ScheduleRetired("retired_schedule_create")
 
     # Fields that define what the next occurrence will do. A change to any of
     # them makes an already queued occurrence a stale plan: it carries the

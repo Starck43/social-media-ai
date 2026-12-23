@@ -14,6 +14,7 @@ from app.core.permissions import get_current_user, has_permission, service_permi
 from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
 from app.models import AgentTask, Job, Tenant
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 
@@ -31,7 +32,7 @@ async def workspace(monkeypatch):
 async def claimed_job(tenant, job_type="learn"):
     with tenant_scope(tenant.id):
         with service_permission_scope("agenttask", "create"):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 name=f"returned-failure-{uuid4().hex}", cron_expr="0 0 * * *", job_type=job_type, payload={}, is_active=False
             )
         assert not has_permission(get_current_user(), "agenttask", "create")

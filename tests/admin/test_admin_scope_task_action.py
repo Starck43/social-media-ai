@@ -10,8 +10,8 @@ import pytest
 from app.admin.views import AgentTaskAdmin
 from app.core.permissions import operator_permission_scope, permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask
 from app.types import ActionType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -30,7 +30,7 @@ def _name(prefix):
 
 async def _task(tenant, label):
     with _trusted_setup():
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             tenant_id=tenant.id,
             name=_name(label),
             cron_expr="0 9 * * *",

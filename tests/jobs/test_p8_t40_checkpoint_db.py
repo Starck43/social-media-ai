@@ -41,6 +41,7 @@ from app.models import AgentTask, Job, PlatformRole, Tenant, User, WorkspaceRole
 from app.models.managers.job_manager import JobManager
 from app.models.managers.tenant_manager import tenant_users, tenants
 from app.services import task_pipeline
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -196,7 +197,7 @@ async def test_checkpoint_survives_progress_retry_and_rejects_old_claim(workspac
 async def test_claimed_once_task_survives_admission_deactivation_but_rechecks_payer(workspace, monkeypatch):
     manager = JobManager()
     with workspace.actor_scope():
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             name=f"P8-T40 one-shot {uuid4().hex}",
             job_type="analyze",
             cron_expr="@once",

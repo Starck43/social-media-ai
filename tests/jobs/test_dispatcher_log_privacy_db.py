@@ -17,6 +17,7 @@ from app.jobs import dispatcher
 from app.models import AgentTask, Job, Notification, Role, Tenant, User
 from app.services.notifications import service
 from app.types import PlatformRoleType, WorkspaceRoleType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 SECRET = "PRIVATE-CUSTOMER-AND-FAKE-TOKEN"
@@ -65,7 +66,7 @@ async def test_exception_logs_and_notification_safe_without_changing_audit(works
     with tenant_scope(workspace.id):
         # Trusted arrangement only: the handler/dispatcher gets no owner scope.
         with permission_scope(arrange_user, is_owner=True):
-            task = await AgentTask.objects.create(
+            task = await create_legacy_schedule(
                 name=f"log-privacy-{uuid4().hex}", cron_expr="0 0 * * *", job_type="learn", payload={}, is_active=False
             )
         assert get_current_user() is None

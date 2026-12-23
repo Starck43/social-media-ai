@@ -33,6 +33,7 @@ from tests.security.test_web_permissions import (
     _name,
     _register,
 )
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 
 def test_clean_legacy_prompt_and_next_copy_name():
@@ -305,7 +306,7 @@ async def test_safe_delete_pauses_detaches_active_tasks_and_preserves_history(mo
                     )
 
                 # 2. Create active legacy AgentTask bound to scenario_id
-                legacy = await AgentTask.objects.create(
+                legacy = await create_legacy_schedule(
                     tenant_id=owner_tid,
                     name=_name("legacy-bound"),
                     agent_scenario_id=scenario_id,

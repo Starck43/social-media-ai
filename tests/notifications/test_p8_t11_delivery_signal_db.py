@@ -16,9 +16,10 @@ from app.core.tenant_context import current_tenant_id, tenant_scope
 from app.jobs.attempt_budget import ATTEMPT_BUDGET_STOP_PREFIX
 from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
 from app.main import create_application
-from app.models import AgentTask, DigestRun, Job, Notification, NotificationReceipt, TenantUser, WorkspaceRole
+from app.models import DigestRun, Job, Notification, NotificationReceipt, TenantUser, WorkspaceRole
 from app.services.notifications import delivery_signal as ds
 from tests.shared.fixtures.personal_workspace import personal_world
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.web_session import session_cookie
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -31,7 +32,7 @@ async def evidence(personal_world):
     jobs, runs = [], []
     for index in (0, 1):
         with tenant_scope(w.tenants[index].id), operator_permission_scope():
-            task = await AgentTask.objects.create(name=w.tag, job_type="digest", cron_expr="0 0 * * *")
+            task = await create_legacy_schedule(name=w.tag, job_type="digest", cron_expr="0 0 * * *")
             runs.append(
                 await DigestRun.objects.create(
                     period="day",

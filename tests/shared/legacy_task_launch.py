@@ -27,6 +27,7 @@ from tests.shared.legacy_task_contracts import (
     TaskLaunchResult,
     present_task_launch_result,
 )
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 _REQUEST_KEY = re.compile(TASK_REQUEST_ID_PATTERN.removeprefix("^").removesuffix("$"))
 
@@ -268,7 +269,7 @@ async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
                         )
                         if set(selected) != set(plan.source_ids):
                             raise TaskLaunchError("source_unavailable")
-                    task = await AgentTask.objects.create(
+                    task = await create_legacy_schedule(
                         name=f"{(plan.goal or 'Social research')[:65]} [{key[:12]}]",
                         cron_expr="@once",
                         job_type=job_type,

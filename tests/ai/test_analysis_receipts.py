@@ -25,6 +25,7 @@ from app.models.managers.tenant_manager import TenantUserManager
 from app.services.ai.analysis_context import analysis_fingerprint
 from app.services.ai.dedup import filter_by_context_receipts, item_hash
 from app.types import ActionType, PeriodType, PlatformRoleType, PlatformType, SourceType, WorkspaceRoleType
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -309,7 +310,7 @@ async def test_raw_cleanup_honors_other_context_date_window(receipt_context):
     inside_hash, outside_hash = "1" * 64, "2" * 64
     with operator_permission_scope(), tenant_scope(receipt_source.tenant_id):
         # An active task is another analysis context for this source.
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             name=f"Receipt window task {uuid.uuid4().hex[:8]}",
             job_type="analyze",
             cron_expr="@once",
@@ -388,7 +389,7 @@ async def test_receipt_only_handler_skip_does_not_replay_actions(receipt_context
             platform=item["platform"],
             text=item["text"],
         )
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             name=f"Receipt action task {uuid.uuid4().hex[:8]}",
             job_type="analyze",
             cron_expr="@once",

@@ -24,6 +24,7 @@ from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
 from app.jobs.claim_outcomes import OutcomeAck
 from app.models import AgentTask, TenantUser, WorkspaceRole
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 
 def _load_dep(name, path):
@@ -128,7 +129,7 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_foreign_task_reference_rejects_zero_row_projection_and_rolls_back_job(self):
         with tenant_scope(self.other.id), service_permission_scope("agenttask", "create"):
-            foreign = await AgentTask.objects.create(
+            foreign = await create_legacy_schedule(
                 name=f"foreign-atomic-task-{uuid4().hex}",
                 job_type="learn",
                 cron_expr="0 0 * * *",

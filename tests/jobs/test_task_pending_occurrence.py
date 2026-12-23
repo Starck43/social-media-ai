@@ -47,6 +47,7 @@ from app.tasks.schedule_storage import ScheduleRetired
 from app.types import AgentActionType, BotTriggerType, SourceType
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_source_links import LegacySourceLinks
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
 
@@ -87,7 +88,7 @@ async def make_task(
     **fields: object,
 ) -> AgentTask:
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "create"):
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             name=f"occurrence-{uuid4().hex}",
             job_type="digest",
             cron_expr=cron_expr,
@@ -157,7 +158,7 @@ async def mutate_sources(tenant: Tenant, task: AgentTask, kind: str, source_ids:
 async def make_source_task(tenant: Tenant) -> AgentTask:
     """A collect task: its queued occurrence carries an explicit source snapshot."""
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "create"):
-        return await AgentTask.objects.create(
+        return await create_legacy_schedule(
             name=f"occurrence-{uuid4().hex}",
             job_type="collect",
             cron_expr=CRON,

@@ -12,6 +12,7 @@ from app.integrations.oauth import source_return
 from app.models import AgentTask
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.web import connections
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.web.test_p22_t102_source_catalog import catalog_owner  # noqa: F401
 
 
@@ -54,7 +55,7 @@ async def test_usage_and_type_choices_are_independent_of_delete_menu(catalog_own
     assert "Без привязки" not in page.text
     assert "data-source-usage" not in page.text
     with tenant_scope(source.tenant_id), service_permission_scope("agenttask", "create"):
-        task = await AgentTask.objects.create(
+        task = await create_legacy_schedule(
             tenant_id=source.tenant_id, name="Linked reader", job_type="collect", cron_expr="0 9 * * *", payload={}
         )
     try:

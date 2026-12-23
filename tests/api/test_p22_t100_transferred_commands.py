@@ -18,6 +18,7 @@ from cli.commands.tasks import EXIT_TARGET_UNRESOLVED, task_app
 from cli.commands.work_tasks import app as worktasks
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
+from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -376,7 +377,7 @@ async def test_installed_cli_exposes_member_commands_and_never_mutates_by_name(d
 
     tenant = workspace.tenants[0].id
     with workspace.scope():
-        schedule = await AgentTask.objects.create(
+        schedule = await create_legacy_schedule(
             name="Old schedule", job_type="collect", cron_expr="0 8 * * *", is_active=False
         )
     for command, options in (("pause", ["--resume"]), ("update", ["--cron", "0 9 * * *"]), ("remove", [])):
@@ -416,7 +417,7 @@ async def test_installed_cli_exposes_member_commands_and_never_mutates_by_name(d
 async def test_retired_v1_never_creates_or_launches_and_preserves_reads(client, workspace):
     tenant = workspace.tenants[0].id
     with workspace.scope():
-        row = await AgentTask.objects.create(
+        row = await create_legacy_schedule(
             name="Unmapped schedule", job_type="collect", cron_expr="0 8 * * *", is_active=False
         )
     root = "/api/v1/tasks"

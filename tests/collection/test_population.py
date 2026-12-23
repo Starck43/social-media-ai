@@ -218,9 +218,21 @@ async def test_a_bare_city_name_is_resolved_once(monkeypatch) -> None:
 
     result = await _resolve(_task(), _intent(people=False, communities=True, city={"name": "Киров"}))
 
-    client.get_cities.assert_awaited_once_with("Киров", owner_user_id=None, count=5)
+    client.get_cities.assert_awaited_once_with("Киров", owner_user_id=None, count=10)
     client.search_groups.assert_awaited_once_with("дизайн интерьера", owner_user_id=None, city_id=47, count=100)
     assert result.city_id == 47 and result.city_name == "Киров"
+
+
+async def test_ambiguous_city_stops_before_lane_discovery(monkeypatch) -> None:
+    client = _client(cities=[{"id": 47, "title": "Киров"}, {"id": 48, "title": "Киров"}])
+    _patch_provider(monkeypatch, client)
+
+    with pytest.raises(PopulationError) as exc:
+        await _resolve(_task(), _intent(people=False, communities=True, city={"name": "Киров"}))
+
+    assert exc.value.code == "population_city_ambiguous"
+    client.search_groups.assert_not_awaited()
+    client.search_users.assert_not_awaited()
 
 
 async def test_an_unresolvable_city_is_reported_not_searched(monkeypatch) -> None:

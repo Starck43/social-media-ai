@@ -82,7 +82,6 @@ async def _add_task(
 
     from app.core.tenant_context import tenant_scope
     from app.models import AgentTask
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.tenant_manager import tenants
     from app.services.collection.intent import (
         CollectionIntentError,
@@ -92,6 +91,7 @@ async def _add_task(
     from app.tasks.cron import next_run_at
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_source_links import LegacySourceLinks
 
     if not isinstance(parsed_payload, dict):
         rprint("[red]Payload must be a JSON object[/red]")
@@ -162,7 +162,7 @@ async def _add_task(
                         canonical_owner_id=getattr(get_current_user(), "id", None),
                     )
                     with service_permission_scope("agenttask", "update"):
-                        await AgentTaskManager().set_sources(task.id, parsed_source_ids, session=session)
+                        await LegacySourceLinks().set_sources(task.id, parsed_source_ids, session=session)
             finally:
                 await session.close()
             rprint(
@@ -171,7 +171,6 @@ async def _add_task(
         else:
             from app.core.database import new_session
             from app.core.permissions import get_current_user
-            from app.models.managers.agent_task_manager import AgentTaskManager
             from tests.shared.legacy_task_creation import persist_task_create
 
             session = new_session()
@@ -193,7 +192,7 @@ async def _add_task(
                         canonical_owner_id=getattr(get_current_user(), "id", None),
                     )
                     if parsed_source_ids:
-                        await AgentTaskManager().set_sources(task.id, parsed_source_ids, session=session)
+                        await LegacySourceLinks().set_sources(task.id, parsed_source_ids, session=session)
             finally:
                 await session.close()
 
@@ -478,6 +477,7 @@ def task_update(
     from app.utils.date_parsing import parse_date
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_source_links import LegacySourceLinks
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     parsed_patch: dict | None = None
@@ -633,7 +633,7 @@ def task_update(
                         async with session.begin():
                             await AgentTask.objects.update_by_id(task.id, session=session, **updates)
                             with service_permission_scope("agenttask", "update"):
-                                await AgentTaskManager().set_sources(task.id, planned_sources or [], session=session)
+                                await LegacySourceLinks().set_sources(task.id, planned_sources or [], session=session)
                     finally:
                         await session.close()
                 else:
@@ -641,7 +641,7 @@ def task_update(
                     if source_ids is not None:
                         parsed = _split_ints(source_ids)
                         await _check_task_sources(parsed, task.tenant_id)
-                        await AgentTaskManager().set_sources(task.id, parsed)
+                        await LegacySourceLinks().set_sources(task.id, parsed)
 
                 where = await tenant_label(task.tenant_id)
                 changes = [
@@ -700,10 +700,10 @@ async def _run_task(
     from app.core.tenant_context import tenant_scope
     from app.jobs.dispatcher import run_job_now
     from app.models import AgentTask
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
     from tests.shared.legacy_enqueue import enqueue_task_run
+    from tests.shared.legacy_source_links import LegacySourceLinks
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     tenant_id = await _require_explicit_tenant(tenant)
@@ -784,7 +784,7 @@ async def _run_task(
                     next_run_at=None,
                 )
                 if source_ids:
-                    await AgentTaskManager().set_sources(target.id, source_ids, session=session)
+                    await LegacySourceLinks().set_sources(target.id, source_ids, session=session)
 
     # Full-cycle refresh: for `collect` re-fetch + re-analyze (overwrite by
     # source/date); for other job types just pass the flag so the handler can

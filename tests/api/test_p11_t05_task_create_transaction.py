@@ -13,6 +13,7 @@ from app.models import LegacyTaskId
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.planner.canonical_task import Task
 from tests.api.test_api_permissions import _auth_headers, _drop, _platform_value, _register_owner
+from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_adapters import historical_api_client
 
 
@@ -48,16 +49,14 @@ async def _create_source(client, headers: dict[str, str]) -> int:
 @pytest.mark.parametrize("fail_after_write", [False, True], ids=["before-links", "after-links"])
 async def test_task_and_source_links_rollback_as_one_unit(monkeypatch, fail_after_write: bool) -> None:
     """A source-link failure never leaves a task whose empty links mean all sources."""
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    original = AgentTaskManager.set_sources
+    original = LegacySourceLinks.set_sources
 
     async def fail_during_link_write(self, task_id, source_ids, session=None):
         if fail_after_write:
             await original(self, task_id, source_ids, session=session)
         raise ValueError("injected source-link failure")
 
-    monkeypatch.setattr(AgentTaskManager, "set_sources", fail_during_link_write)
+    monkeypatch.setattr(LegacySourceLinks, "set_sources", fail_during_link_write)
 
     async with await historical_api_client() as client:
         owner = None
@@ -264,13 +263,13 @@ async def test_ordinary_api_create_writes_scoped_alias_and_rolls_back_mapping(mo
                 assert planner_mapping is None
 
             source_id = await _create_source(client, headers)
-            original = AgentTaskManager.set_sources
+            original = LegacySourceLinks.set_sources
 
             async def fail_after_task_write(self, task_id, source_ids, session=None):
                 await original(self, task_id, source_ids, session=session)
                 raise ValueError("injected source-link failure")
 
-            monkeypatch.setattr(AgentTaskManager, "set_sources", fail_after_task_write)
+            monkeypatch.setattr(LegacySourceLinks, "set_sources", fail_after_task_write)
             rollback_name = f"p22-t06-rollback-{secrets.token_hex(3)}"
             response = await client.post(
                 "/api/v1/fixture-tasks",
@@ -383,7 +382,7 @@ async def test_legacy_oneoff_rolls_back_source_failure_and_keeps_inactive_task_o
             owner, tenant_id = await _register_owner(client, "P11T05Oneoff")
             headers = await _auth_headers(client, owner.username)
             source_id = await _create_source(client, headers)
-            original_set_sources = AgentTaskManager.set_sources
+            original_set_sources = LegacySourceLinks.set_sources
             enqueue = AsyncMock()
             dispatch = AsyncMock()
             monkeypatch.setattr("tests.shared.legacy_enqueue.enqueue_task_run", enqueue)
@@ -401,7 +400,7 @@ async def test_legacy_oneoff_rolls_back_source_failure_and_keeps_inactive_task_o
                 await original_set_sources(self, task_id, source_ids, session=session)
                 raise ValueError("injected link failure")
 
-            monkeypatch.setattr(AgentTaskManager, "set_sources", fail_after_links)
+            monkeypatch.setattr(LegacySourceLinks, "set_sources", fail_after_links)
             with tenant_scope(tenant_id), pytest.raises(ValueError, match="injected link failure"):
                 await run_task_oneoff("collect", {}, [source_id], None, _user=owner)
             after_rollback = await tenant_tasks()
@@ -409,7 +408,7 @@ async def test_legacy_oneoff_rolls_back_source_failure_and_keeps_inactive_task_o
             enqueue.assert_not_awaited()
             dispatch.assert_not_awaited()
 
-            monkeypatch.setattr(AgentTaskManager, "set_sources", original_set_sources)
+            monkeypatch.setattr(LegacySourceLinks, "set_sources", original_set_sources)
             enqueue.side_effect = ValueError("queue unavailable")
             with tenant_scope(tenant_id), pytest.raises(ValueError, match="queue unavailable"):
                 await run_task_oneoff("collect", {}, [source_id], None, _user=owner)
@@ -506,13 +505,13 @@ async def test_legacy_cli_create_rolls_back_task_when_source_link_write_fails(mo
             owner, tenant_id = await _register_owner(client, "P11T05CLI")
             headers = await _auth_headers(client, owner.username)
             source_id = await _create_source(client, headers)
-            original_set_sources = AgentTaskManager.set_sources
+            original_set_sources = LegacySourceLinks.set_sources
 
             async def fail_after_links(self, task_id, source_ids, session=None):
                 await original_set_sources(self, task_id, source_ids, session=session)
                 raise ValueError("injected CLI link failure")
 
-            monkeypatch.setattr(AgentTaskManager, "set_sources", fail_after_links)
+            monkeypatch.setattr(LegacySourceLinks, "set_sources", fail_after_links)
             with tenant_scope(tenant_id), pytest.raises(ValueError, match="injected CLI link failure"):
                 await _add_task(name, "0 9 * * *", "collect", {}, [source_id], None, str(tenant_id))
             with tenant_scope(tenant_id):

@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Tenant
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager
 from tests.shared import legacy_agent_writers as tasks
+from tests.shared.legacy_source_links import LegacySourceLinks
 
 __source_only__ = True
 
@@ -70,7 +70,7 @@ async def test_chat_rolling_plan_is_saved_atomically_then_activated_after_consen
     monkeypatch.setattr(Tenant.objects, "get", AsyncMock(return_value=SimpleNamespace(timezone="UTC")))
     monkeypatch.setattr(JobManager, "lock_source_admission", AsyncMock())
     links = AsyncMock()
-    monkeypatch.setattr(AgentTaskManager, "set_sources", links)
+    monkeypatch.setattr(LegacySourceLinks, "set_sources", links)
     consent = AsyncMock()
     monkeypatch.setattr(payer, "consent_current_user_as_task_payer", consent)
     with tenant_scope(2):

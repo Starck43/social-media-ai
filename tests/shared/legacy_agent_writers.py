@@ -326,6 +326,7 @@ async def task_update(
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
     from app.utils.date_parsing import parse_date
+    from tests.shared.legacy_source_links import LegacySourceLinks
     from tests.shared.legacy_task_inputs import build_dates_payload
 
     session = new_session()
@@ -519,7 +520,7 @@ async def task_update(
 
             await AgentTask.objects.update_by_id(task.id, session=session, **updates)
             if source_ids is not None:
-                await AgentTaskManager().set_sources(task.id, source_ids, session=session)
+                await LegacySourceLinks().set_sources(task.id, source_ids, session=session)
 
             changes: dict[str, Any] = {
                 "status": "updated",

@@ -255,7 +255,7 @@ async def _prepare_receipt_task(
             next_run_at=None,
             agent_scenario_id=scenario.id,
         )
-        await AgentTask.objects.set_sources(task.id, [source.id])
+        await AgentTask.objects.add_sources(task.id, [source.id])
         # Seed a trusted receipt identity through the ORM because public manager
         # methods intentionally reject caller-supplied launch identity fields.
         from sqlalchemy import update

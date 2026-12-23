@@ -248,7 +248,7 @@ async def home():
                     next_run_at=next_run - timedelta(minutes=2),
                 )
                 tasks.append(linked_task)
-                await AgentTaskManager().set_sources(linked_task.id, [inactive_source.id])
+                await AgentTaskManager().add_sources(linked_task.id, [inactive_source.id])
         yield users, tenant_ids, sources
     finally:
         with tenant_scope(bypass=True), operator_permission_scope():

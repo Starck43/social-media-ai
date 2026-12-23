@@ -18,6 +18,7 @@ from app.core.permissions import get_current_user, has_permission, permission_sc
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.services.task_plans import apply_task_plan, parse_task_plan, task_plan_block
 from app.types import ActionType
+from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_contracts import (
     TASK_REQUEST_ID_PATTERN,
     TaskLaunchArguments,
@@ -279,7 +280,7 @@ async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
                     )
                     task.launch_key = key
                     task.launch_fingerprint = fingerprint
-                    await AgentTask.objects.set_sources(task.id, list(plan.source_ids), session=session)
+                    await LegacySourceLinks().set_sources(task.id, list(plan.source_ids), session=session)
                     await session.flush()
                     from app.services.planner.legacy_migration import compatibility_writer
 

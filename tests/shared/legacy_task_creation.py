@@ -38,6 +38,7 @@ async def persist_task_create(
         raise RuntimeError("Task creation requires an active transaction")
 
     from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_source_links import LegacySourceLinks
 
     manager = AgentTaskManager()
     stamped = await manager._apply_tenant(session, dict(task_values))
@@ -54,7 +55,7 @@ async def persist_task_create(
 
     task = await AgentTask.objects.create(session=session, **stamped)
     if source_ids is not None:
-        await AgentTaskManager().set_sources(task.id, list(source_ids), session=session)
+        await LegacySourceLinks().set_sources(task.id, list(source_ids), session=session)
     owner_user_id = canonical_owner_id if canonical_owner_id is not None else _current_owner_id()
     if owner_user_id is not None:
         from app.services.planner.legacy_migration import compatibility_writer

@@ -9,7 +9,7 @@ A foreign source is deliberately created in a second workspace. Under the real
 tenant guard it is invisible to the owning workspace, so the write is refused
 as "not found in this workspace" rather than leaking that the row exists.
 
-The one injected fault is bounded to ``AgentTaskManager.set_sources`` after the
+The one injected fault is bounded to ``LegacySourceLinks.set_sources`` after the
 caller's row update has already been flushed. It proves the link write and the
 task update share one transaction and roll back together.
 
@@ -59,6 +59,7 @@ from app.tasks import cron as cron_module
 from app.tasks.cron import resolve_tz
 from app.types import SourceType
 from tests.shared import legacy_agent_writers
+from tests.shared.legacy_source_links import LegacySourceLinks
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -542,7 +543,7 @@ async def test_link_write_failure_rolls_back_task_and_links(workspace, monkeypat
 
     new_cron = "0 10 * * *"
     observed: dict = {}
-    original = AgentTaskManager.set_sources
+    original = LegacySourceLinks.set_sources
 
     async def fail_after_link_write(manager_self, task_id, source_ids, session=None):
         await original(manager_self, task_id, source_ids, session=session)
@@ -553,7 +554,7 @@ async def test_link_write_failure_rolls_back_task_and_links(workspace, monkeypat
         observed["payload"] = deepcopy(row.payload)
         raise RuntimeError("injected link-write failure")
 
-    monkeypatch.setattr(AgentTaskManager, "set_sources", fail_after_link_write)
+    monkeypatch.setattr(LegacySourceLinks, "set_sources", fail_after_link_write)
 
     with workspace.as_owner(owner), pytest.raises(RuntimeError, match="injected link-write failure"):
         await legacy_agent_writers.task_update(

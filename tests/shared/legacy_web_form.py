@@ -25,10 +25,10 @@ async def _replace_task_sources(
     commit or roll back with it, so a refused link write cannot leave a
     half-saved task behind.
     """
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_source_links import LegacySourceLinks
 
     await _check_task_sources(source_ids, tenant_id, task_id=task_id)
-    await AgentTaskManager().set_sources(task_id, source_ids, session=session)
+    await LegacySourceLinks().set_sources(task_id, source_ids, session=session)
 
 
 async def _activate_selected_sources(tenant_id: int, source_ids: list[int]) -> None:

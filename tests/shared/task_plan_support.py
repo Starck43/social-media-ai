@@ -145,6 +145,7 @@ def adapter_update(surface, payload, changes):
         "app.core.tenant_context": NS(tenant_scope=lambda *a: nullcontext(), current_tenant_id=lambda: 2),
         "app.models": NS(AgentTask=model, Tenant=NS(objects=NS(get=AsyncMock(return_value=NS(timezone="UTC"))))),
         "app.models.managers.agent_task_manager": NS(AgentTaskManager=manager),
+        "tests.shared.legacy_source_links": NS(LegacySourceLinks=manager),
         "app.models.managers.tenant_manager": NS(tenants=NS(get=AsyncMock(return_value=NS(timezone="UTC")))),
         "app.services.monitoring.selection": load_isolated_source(
             "_plan_selection", ROOT / "app/services/monitoring/selection.py"

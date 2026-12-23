@@ -113,7 +113,7 @@ async def _composed_run(workspace: Workspace, *, suffix: str = "run", text: str 
             agent_scenario_id=scenario.id,
         )
         workspace.task_ids.append(task.id)
-        await AgentTask.objects.set_sources(task.id, [source.id])
+        await AgentTask.objects.add_sources(task.id, [source.id])
         job = await JobManager().enqueue("analyze", payload={"task_plan": payload["task_plan"]}, agent_task_id=task.id)
         await Job.objects.update_by_id(
             job.id,

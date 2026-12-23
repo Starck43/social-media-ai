@@ -46,6 +46,7 @@ from app.models.managers.job_manager import JobManager
 from app.tasks.schedule_storage import ScheduleRetired
 from app.types import AgentActionType, BotTriggerType, SourceType
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_source_links import LegacySourceLinks
 
 pytestmark = pytest.mark.tenancy
 
@@ -149,7 +150,7 @@ async def mutate_sources(tenant: Tenant, task: AgentTask, kind: str, source_ids:
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
         manager = AgentTaskManager()
         if kind == "set":
-            return await manager.set_sources(task.id, source_ids)
+            return await LegacySourceLinks().set_sources(task.id, source_ids)
         return await manager.add_sources(task.id, source_ids)
 
 
@@ -836,7 +837,7 @@ async def test_source_replacement_that_commits_wins_the_admission_race(workspace
     try:
         await session.begin()
         with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().set_sources(task.id, new_ids, session=session)
+            await LegacySourceLinks().set_sources(task.id, new_ids, session=session)
 
         entered = asyncio.Event()
         await observe_lock_request(monkeypatch, entered)
@@ -878,7 +879,7 @@ async def test_source_replacement_that_rolls_back_keeps_old_membership_and_occur
     try:
         await session.begin()
         with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().set_sources(task.id, [new.id], session=session)
+            await LegacySourceLinks().set_sources(task.id, [new.id], session=session)
         await session.rollback()
     finally:
         await session.close()

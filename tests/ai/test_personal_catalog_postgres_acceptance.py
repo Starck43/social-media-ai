@@ -62,6 +62,7 @@ from app.services.ai.personal_catalog import (
     set_default_model,
 )
 from app.types import SourceType
+from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.support.schema_guard import require_isolated_schema
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -302,10 +303,10 @@ async def test_source_replacement_rejects_foreign_and_other_task_owned_rows(owne
     foreign = await data.source(user, other)
     lane = await data.source(user, workspace, owner_task_id=other_task.id)
     with data.as_user(user, workspace.id):
-        await AgentTask.objects.set_sources(task.id, [source.id])
+        await LegacySourceLinks().set_sources(task.id, [source.id])
         for bad_id in (foreign.id, lane.id):
             with pytest.raises(ValueError):
-                await AgentTask.objects.set_sources(task.id, [source.id, bad_id])
+                await LegacySourceLinks().set_sources(task.id, [source.id, bad_id])
             async with async_session_maker() as session:
                 linked = (
                     (

@@ -145,7 +145,7 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
             agent_scenario_id=scenario.id,
         )
         launch_workspace.task_ids.append(task.id)
-        await AgentTask.objects.set_sources(task.id, [source.id])
+        await AgentTask.objects.add_sources(task.id, [source.id])
         first = await LegacyAdmission()._admit_task_run(
             task.id, now=fixed_now, expected_next_run_at=due, scheduled=True, timezone_name="UTC"
         )

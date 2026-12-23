@@ -206,7 +206,7 @@ async def create_task(
         # Keep the legacy relationship semantics while ensuring the task row
         # and any explicit source links commit together.
         from app.core.database import new_session
-        from app.models.managers.agent_task_manager import AgentTaskManager
+        from tests.shared.legacy_source_links import LegacySourceLinks
         from tests.shared.legacy_task_creation import persist_task_create
 
         session = new_session()
@@ -229,7 +229,7 @@ async def create_task(
                 )
                 if source_ids:
                     with tenant_scope(task.tenant_id), service_permission_scope("agenttask", "update"):
-                        await AgentTaskManager().set_sources(task.id, source_ids, session=session)
+                        await LegacySourceLinks().set_sources(task.id, source_ids, session=session)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
         finally:
@@ -239,7 +239,7 @@ async def create_task(
         # failed relationship write cannot leave an empty-link legacy task,
         # which would otherwise mean every active workspace source.
         from app.core.database import new_session
-        from app.models.managers.agent_task_manager import AgentTaskManager
+        from tests.shared.legacy_source_links import LegacySourceLinks
         from tests.shared.legacy_task_creation import persist_task_create
 
         session = new_session()
@@ -261,7 +261,7 @@ async def create_task(
                     canonical_owner_id=_user.id,
                 )
                 with tenant_scope(task.tenant_id), service_permission_scope("agenttask", "update"):
-                    await AgentTaskManager().set_sources(task.id, source_ids, session=session)
+                    await LegacySourceLinks().set_sources(task.id, source_ids, session=session)
         except (TaskPlanError, ValueError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
         finally:
@@ -381,7 +381,7 @@ async def update_task(
         source_ids = plan_source_ids
 
     from app.core.database import new_session
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_source_links import LegacySourceLinks
 
     session = new_session()
     try:
@@ -391,9 +391,9 @@ async def update_task(
                     await AgentTask.objects.update_by_id(task_id, session=session, **updates)
                 if task_plan_supplied:
                     with service_permission_scope("agenttask", "update"):
-                        await AgentTaskManager().set_sources(task_id, source_ids or [], session=session)
+                        await LegacySourceLinks().set_sources(task_id, source_ids or [], session=session)
                 elif source_ids is not None:
-                    await AgentTaskManager().set_sources(task_id, source_ids, session=session)
+                    await LegacySourceLinks().set_sources(task_id, source_ids, session=session)
     except LegacyExecutionTransferred as error:
         raise _write_conflict(error.schedule_id, "PATCH /api/v2/tasks/{task_id}") from None
     except ValueError as error:

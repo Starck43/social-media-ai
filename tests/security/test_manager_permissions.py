@@ -21,8 +21,9 @@ from app.models.managers.agent_scenario_manager import AgentScenarioManager
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.source_manager import SourceManager
 from app.types import PlatformRoleType, WorkspaceRoleType
+from tests.shared.legacy_source_links import LegacySourceLinks
 
-TASK_WRITE_METHODS = ("create", "update_by_id", "delete_by_id", "set_sources", "add_sources")
+TASK_WRITE_METHODS = ("create", "update_by_id", "delete_by_id", "add_sources")
 SCENARIO_WRITE_METHODS = ("create", "create_scenario", "update_by_id", "update_scenario_activity", "delete_by_id")
 SOURCE_WRITE_METHODS = ("create", "create_source", "update_by_id", "delete_by_id")
 
@@ -92,7 +93,7 @@ async def test_task_writes_deny_viewer_allow_admin_and_pass_bypass():
         with pytest.raises(PermissionDeniedError):
             await AgentTask.objects.create(name="nope", cron_expr="@once", job_type="digest")
         with pytest.raises(PermissionDeniedError):
-            await AgentTaskManager().set_sources(1, [])
+            await LegacySourceLinks().set_sources(1, [])
         with pytest.raises(PermissionDeniedError):
             await AgentTaskManager().add_sources(1, [])
 
@@ -100,7 +101,7 @@ async def test_task_writes_deny_viewer_allow_admin_and_pass_bypass():
         task = await AgentTask.objects.create(name=f"ok-{secrets.token_hex(3)}", cron_expr="@once", job_type="digest")
         assert task.id
         assert await AgentTask.objects.update_by_id(task.id, is_active=False) is not None
-        assert await AgentTaskManager().set_sources(task.id, []) == 0
+        assert await LegacySourceLinks().set_sources(task.id, []) == 0
         assert await AgentTaskManager().add_sources(task.id, []) == 0
         assert await AgentTask.objects.delete_by_id(task.id) is True
 
@@ -304,6 +305,7 @@ def test_gated_method_inventory():
     """Every method in the inventory exists and carries the decorator."""
     for manager_cls, methods in (
         (AgentTaskManager, TASK_WRITE_METHODS),
+        (LegacySourceLinks, ("set_sources",)),
         (AgentScenarioManager, SCENARIO_WRITE_METHODS),
         (SourceManager, SOURCE_WRITE_METHODS),
     ):

@@ -35,6 +35,7 @@ from app.models import AgentTask, Job, Source
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager
 from app.services.billing.payer import configure_current_personal_account
+from tests.shared.legacy_source_links import LegacySourceLinks
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
@@ -168,13 +169,13 @@ async def test_collect_discovery_launch_replays_and_projects_partial_results(lau
 
 async def test_collect_launch_rolls_back_task_when_source_binding_write_fails(launch_workspace, monkeypatch):
     """A failure after task insertion cannot leave an unbound runnable draft."""
-    original = AgentTaskManager.set_sources
+    original = LegacySourceLinks.set_sources
 
     async def fail_after_task_insert(self, task_id, source_ids, session=None):
         await original(self, task_id, source_ids, session=session)
         raise RuntimeError("injected P8-T39 source binding failure")
 
-    monkeypatch.setattr(AgentTaskManager, "set_sources", fail_after_task_insert)
+    monkeypatch.setattr(LegacySourceLinks, "set_sources", fail_after_task_insert)
     monkeypatch.setattr("app.services.billing.payer.consent_current_user_as_task_payer", AsyncMock())
     with launch_workspace.actor_scope():
         await configure_current_personal_account("20")

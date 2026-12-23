@@ -33,6 +33,7 @@ from tests.shared.collect_handoff import prepare_collection as _prepare
 from tests.shared.collect_handoff import switch_collection as _switch
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_source_links import LegacySourceLinks
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -118,7 +119,7 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.update_by_id(schedule_id, is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
-            await AgentTask.objects.set_sources(schedule_id, [])
+            await LegacySourceLinks().set_sources(schedule_id, [])
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.add_sources(schedule_id, [vk_sources[0]])
         with pytest.raises(ScheduleRetired, match="retired_schedule_bulk_update"):

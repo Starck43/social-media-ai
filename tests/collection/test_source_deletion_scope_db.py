@@ -514,7 +514,7 @@ async def _wait_until_a_lock_request_is_queued(timeout: float = 8.0) -> bool:
 
 
 async def test_a_competing_source_link_edit_waits_out_the_refusal():
-    """A real editor — not a raw probe — participates in the same lock order.
+    """The historical editor participates in the same lock order.
 
     The refusal still holds the workspace admission gate and the task row
     while it decides. A competing `set_sources` from another session must wait
@@ -525,7 +525,7 @@ async def test_a_competing_source_link_edit_waits_out_the_refusal():
     """
     import asyncio
 
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_source_links import LegacySourceLinks
 
     tenant = await _tenant()
     try:
@@ -536,7 +536,7 @@ async def test_a_competing_source_link_edit_waits_out_the_refusal():
 
         async def _edit_links() -> None:
             with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
-                await AgentTaskManager().set_sources(task.id, [replacement.id])
+                await LegacySourceLinks().set_sources(task.id, [replacement.id])
 
         deleting = async_session_maker()
         try:

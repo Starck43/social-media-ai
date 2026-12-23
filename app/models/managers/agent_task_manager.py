@@ -265,20 +265,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         await session.flush()
         return len(matching)
 
-    @require_permission("agenttask", ActionType.UPDATE)
-    async def set_sources(self, task_id: int, source_ids: list[int], session: "AsyncSession | None" = None) -> int:
-        """Replace the task's source links with exactly `source_ids`.
-
-        Historical callers can pass their session to keep link changes,
-        queued-job cleanup and the schedule edit in one transaction.
-        """
-        return await self._mutate_task_sources(task_id, source_ids, replace=True, session=session)
-
-    @require_permission("agenttask", ActionType.UPDATE)
-    async def add_sources(self, task_id: int, source_ids: list[int], session: "AsyncSession | None" = None) -> int:
-        """Link sources to the task, keeping the links that already exist."""
-        return await self._mutate_task_sources(task_id, source_ids, replace=False, session=session)
-
     @staticmethod
     async def _validate_scenario_binding(session, tenant_id: int, scenario_id: int | None) -> None:
         if scenario_id is None:
@@ -319,20 +305,35 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 raise ValueError("A maintenance schedule cannot own or link sources")
         return task
 
-    async def _mutate_task_sources(
-        self,
-        task_id: int,
-        source_ids: list[int],
-        *,
-        replace: bool,
-        session: "AsyncSession | None" = None,
-    ) -> int:
-        """Change source links under the same gate and task lock as admission."""
-        from sqlalchemy import delete as sa_delete
+    @staticmethod
+    async def _lock_link_sources(db: "AsyncSession", task: "AgentTask", values: list[int]) -> None:
+        """Validate the requested sources in ID order under the admission and task locks."""
+        from sqlalchemy import select
+
+        from ..collection.source import Source
+
+        sources = (
+            await db.scalars(
+                select(Source)
+                .where(Source.tenant_id == task.tenant_id, Source.id.in_(values))
+                .order_by(Source.id)
+                .with_for_update()
+            )
+        ).all()
+        if {source.id for source in sources} != set(values):
+            raise ValueError("Task sources must belong to the same workspace")
+        if any(
+            (source.owner_task_id is not None or source.lane_private) and source.owner_task_id != task.id
+            for source in sources
+        ):
+            raise ValueError("A task-owned source cannot be linked to another task")
+
+    @require_permission("agenttask", ActionType.UPDATE)
+    async def add_sources(self, task_id: int, source_ids: list[int], session: "AsyncSession | None" = None) -> int:
+        """Link sources to the task, keeping the links that already exist."""
         from sqlalchemy import select
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-        from ..collection.source import Source
         from ..scheduling.agent_task import agent_task_sources
         from .job_manager import JobManager
 
@@ -341,60 +342,24 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if any(type(value) is not int or value <= 0 for value in source_ids):
             raise ValueError("Invalid source IDs")
         values = sorted(set(source_ids))
-        if not replace and not values:
+        if not values:
             return 0
         async with self._get_owned_session(session) as db:
             task = await self.lock_source_target(db, task_id)
             if task is None:
                 return 0
-            sources = (
-                (
-                    await db.execute(
-                        select(Source)
-                        .where(Source.tenant_id == task.tenant_id, Source.id.in_(values))
-                        .order_by(Source.id)
-                        .with_for_update()
-                    )
-                )
-                .scalars()
-                .all()
-                if values
-                else []
+            await self._lock_link_sources(db, task, values)
+            existing = await db.scalars(
+                select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == task_id)
             )
-            if {source.id for source in sources} != set(values):
-                raise ValueError("Task sources must belong to the same workspace")
-            if any(
-                (source.owner_task_id is not None or source.lane_private) and source.owner_task_id != task.id
-                for source in sources
-            ):
-                raise ValueError("A task-owned source cannot be linked to another task")
-            existing = set(
-                (
-                    await db.execute(
-                        select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == task_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            added = set(values) - existing
-            changed = existing != set(values) if replace else bool(added)
-            if changed:
+            added = sorted(set(values).difference(existing))
+            if added:
                 await JobManager().delete_pending_for_task(db, tenant_id=task.tenant_id, task_id=task_id)
-                if replace:
-                    await db.execute(sa_delete(agent_task_sources).where(agent_task_sources.c.agent_task_id == task_id))
-                    if values:
-                        await db.execute(
-                            pg_insert(agent_task_sources).values(
-                                [{"agent_task_id": task_id, "source_id": source_id} for source_id in values]
-                            )
-                        )
-                else:
-                    await db.execute(
-                        pg_insert(agent_task_sources)
-                        .values([{"agent_task_id": task_id, "source_id": source_id} for source_id in sorted(added)])
-                        .on_conflict_do_nothing()
-                    )
+                await db.execute(
+                    pg_insert(agent_task_sources)
+                    .values([{"agent_task_id": task_id, "source_id": source_id} for source_id in added])
+                    .on_conflict_do_nothing()
+                )
                 from app.services.planner.legacy_migration import compatibility_writer
 
                 await compatibility_writer.refresh_agent(db, task)

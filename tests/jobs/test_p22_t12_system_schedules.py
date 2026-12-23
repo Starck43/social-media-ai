@@ -19,6 +19,7 @@ from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.maintenance_queues import approval, outbox, reminder
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -767,7 +768,7 @@ async def test_transferred_alias_cannot_acquire_sources(drill, workspace, vk_sou
         before = await _inspect(tenant, task)
         with pytest.raises(ValueError, match="maintenance"):
             if operation == "set":
-                await manager.set_sources(task, [source.id])
+                await LegacySourceLinks().set_sources(task, [source.id])
             elif operation == "add":
                 await manager.add_sources(task, [source.id])
             elif operation == "create":

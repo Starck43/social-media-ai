@@ -32,6 +32,7 @@ from app.core.config import settings
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.tasks import cron as cron_module
 from tests.shared import legacy_agent_writers
+from tests.shared.legacy_source_links import LegacySourceLinks
 
 TASK_NAME = "chat-task"
 TENANT_ID = 42
@@ -250,7 +251,7 @@ def install(monkeypatch):
 
         monkeypatch.setattr(AgentTaskManager, "_lock_task_for_mutation", lock_task)
         monkeypatch.setattr("app.models.managers.job_manager.JobManager.lock_source_admission", lock_admission)
-        monkeypatch.setattr(AgentTaskManager, "set_sources", trace.patch_target())
+        monkeypatch.setattr(LegacySourceLinks, "set_sources", trace.patch_target())
         return SimpleNamespace(
             session=session,
             tasks=task_store,

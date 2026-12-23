@@ -17,6 +17,7 @@ from tests.jobs.test_p22_t12_system_schedules import NOW
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import get_due
+from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.maintenance_storage import without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -593,16 +594,28 @@ async def test_source_edits_validate_before_replacing_or_invalidating(drill, wor
 
         for invalid in (True, str(shared), 0, -1, 2147483647, other, lane):
             with pytest.raises(ValueError):
-                await manager.set_sources(task, [shared, invalid])
+                await LegacySourceLinks().set_sources(task, [shared, invalid])
+            with pytest.raises(ValueError):
+                await manager.add_sources(task, [own_lane, invalid])
         with pytest.raises(ValueError, match="task-owned"):
             await manager.add_sources(task, [lane])
-        assert await manager.set_sources(hidden, [shared]) == 0
-        assert await manager.set_sources(task, [shared, shared]) == 1
+        assert await LegacySourceLinks().set_sources(hidden, [shared]) == 0
+        assert await LegacySourceLinks().set_sources(task, [shared, shared]) == 1
+        assert await manager.add_sources(hidden, [shared]) == 0
+        assert await manager.add_sources(task, []) == 0
         assert await manager.add_sources(task, [shared]) == 1
+        assert await manager.get_sources(task) == [shared]
+
+        async with async_session_maker() as db:
+            assert await manager.add_sources(task, [shared, own_lane, own_lane], session=db) == 2
+            assert await manager.get_sources(task, session=db) == sorted([shared, own_lane])
+            assert await db.get(Job, pending.id) is None
+            await db.rollback()
+        assert await manager.get_sources(task) == [shared]
 
         async with async_session_maker() as db:
             assert await db.get(Job, pending.id) is not None
-            assert await manager.set_sources(task, [own_lane, own_lane], session=db) == 1
+            assert await LegacySourceLinks().set_sources(task, [own_lane, own_lane], session=db) == 1
             assert await manager.get_sources(task, session=db) == [own_lane]
             assert await db.scalar(select(Job.id).where(Job.id == pending.id)) is None
             await db.rollback()

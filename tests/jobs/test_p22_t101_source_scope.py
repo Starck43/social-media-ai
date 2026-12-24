@@ -1113,3 +1113,73 @@ async def test_source_edits_validate_before_replacing_or_invalidating(drill, wor
         assert await manager.get_sources(task) == sorted([shared, own_lane])
         async with async_session_maker() as db:
             assert await db.get(Job, pending.id) is None
+
+
+@pytest.mark.parametrize("change", ["overflow", "assigned", "detached"])
+async def test_worker_refuses_invalid_or_newly_private_source(drill, workspace, vk_sources, change):
+    import asyncio
+
+    from sqlalchemy import text
+
+    from app.models.planner.legacy import LegacyTaskId
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE, compatibility_writer
+    from tests.shared.legacy_source_links import seed_source_links
+
+    tenant = workspace.tenants[0].id
+    shared = vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task = await _schedule(db, tenant, "Linked")
+            owner = await _schedule(db, tenant, "Other owner")
+            linked = await _lane(db, workspace, shared, owner_task_id=task)
+            await seed_source_links(db, task, [linked])
+            await compatibility_writer.agent(db, await db.get(AgentTask, task), owner_user_id=workspace.user.id)
+            pending = Job(
+                tenant_id=tenant, agent_task_id=task, job_type="collect", payload={}, status="pending", run_at=NOW
+            )
+            db.add(pending)
+
+        evidence = select(LegacyTaskId.__table__).filter_by(
+            tenant_id=tenant, legacy_namespace=AGENT_NAMESPACE, legacy_id=task
+        )
+
+        async def unchanged(session):
+            assert await AgentTask.objects.get_sources(task, session=session) == [linked]
+            assert await session.scalar(select(Job.status).filter_by(id=pending.id, agent_task_id=task)) == "pending"
+            assert (await session.execute(evidence)).one() == before
+
+        async with async_session_maker() as writer:
+            cached = await writer.get(Source, shared)
+            assert cached.owner_task_id is None and not cached.lane_private
+            before = (await writer.execute(evidence)).one()
+            assert before.details["source_ids"] == [linked]
+            transaction = writer.get_transaction()
+            if change == "overflow":
+                with pytest.raises(ValueError, match="Invalid source IDs"):
+                    await AgentTask.objects.add_sources(task, [shared, 2_147_483_648], session=writer)
+            else:
+                pid = await writer.scalar(text("SELECT pg_backend_pid()"))
+
+                async def attempt():
+                    with pytest.raises(ValueError, match="task-owned"):
+                        await AgentTask.objects.add_sources(task, [linked, shared], session=writer)
+
+                async with async_session_maker() as assigning:
+                    lane = await Source.objects.update_by_id(shared, session=assigning, owner_task_id=owner)
+                    if change == "detached":
+                        lane = await Source.objects.update_by_id(shared, session=assigning, owner_task_id=None)
+                        assert lane.owner_task_id is None and not lane.is_active
+                    assert lane.lane_private
+                    async with asyncio.TaskGroup() as group:
+                        group.create_task(attempt())
+                        blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+                        async with asyncio.timeout(5):
+                            while not await assigning.scalar(blocked, {"pid": pid}):
+                                await asyncio.sleep(0.01)
+                        assert cached.owner_task_id is None and not cached.lane_private
+                        await assigning.commit()
+            assert transaction is not None and writer.get_transaction() is transaction
+            await unchanged(writer)
+            await writer.rollback()
+        async with async_session_maker() as fresh:
+            await unchanged(fresh)

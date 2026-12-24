@@ -1,6 +1,6 @@
 {% from "web/_icons.html" import icon %}
 {% if can_create | default(false) %}
-<a class="ui-button ui-button-primary task-hub-new-btn" href="/web/tasks/new" data-unified-task-editor aria-label="Новая задача" title="Новая задача">
+<a class="ui-button task-hub-new-btn" href="/web/tasks/new" data-unified-task-editor aria-label="Новая задача" title="Новая задача">
     {{ icon('plus') }}<span>Новая</span>
 </a>
 {% endif %}

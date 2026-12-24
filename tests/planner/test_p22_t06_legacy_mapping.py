@@ -213,3 +213,27 @@ async def test_backfill_accepts_only_the_signed_brief_recipient(monkeypatch):
     monkeypatch.setattr("app.services.planner.legacy_migration._workspace_owner", workspace_owner)
 
     assert await _proven_agent_owner(object(), _agent(job_type="social.brief")) == 23
+
+
+def test_identity_model_and_compatibility_writer_share_stored_namespaces():
+    from app.models.planner import legacy
+
+    assert legacy.AGENT_NAMESPACE == AGENT_NAMESPACE == "agent"
+    assert legacy.PLANNER_NAMESPACE == PLANNER_NAMESPACE == "planner"
+
+
+def test_namespace_readers_do_not_import_constants_from_migration_service():
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "app"
+    offenders = []
+    for path in root.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if "legacy_migration" not in source or "_NAMESPACE" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ImportFrom) and node.module == "app.services.planner.legacy_migration":
+                if any(item.name in {"AGENT_NAMESPACE", "PLANNER_NAMESPACE"} for item in node.names):
+                    offenders.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert not offenders, sorted(offenders)

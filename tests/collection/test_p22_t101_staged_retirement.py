@@ -613,3 +613,116 @@ async def test_staged_retirement_survives_physical_contraction_and_rollback(work
             assert await remaining() == {needed, spent, covered}
         assert await _retire(tenant, source, needed, spent, covered) == 1
         assert await _left(source) == {needed, covered}
+
+
+async def test_private_staged_lane_only_matches_its_linked_owner(workspace, drill, vk_sources):
+    tenant, shared = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        scenario = await AgentScenario.objects.create(tenant_id=tenant, name="Scoped", base_prompt="Analysis")
+        owner = await create_legacy_schedule(
+            tenant_id=tenant,
+            name="Owner",
+            job_type="analyze",
+            agent_scenario_id=scenario.id,
+            cron_expr="@once",
+            is_active=True,
+        )
+        async with async_session_maker() as db, db.begin():
+            existing = await db.get(Source, shared)
+            lane = Source(
+                tenant_id=tenant,
+                platform_id=existing.platform_id,
+                name="Private",
+                external_id="private",
+                source_type=existing.source_type,
+                owner_task_id=owner.id,
+                owner_user_id=workspace.user.id,
+                is_active=True,
+                params={},
+            )
+            db.add(lane)
+            await db.flush()
+            await db.refresh(lane)
+            assert lane.lane_private
+            await seed_source_links(db, owner.id, [lane.id])
+        private_hash = await _stage(tenant, lane.id, "Owned input")
+        shared_hash = await _stage(tenant, shared, "Unselected input")
+        assert await _retire(tenant, shared, shared_hash) == 1
+        assert await _retire(tenant, lane.id, private_hash) == 0
+        assert await _left(lane.id) == {private_hash}
+        await JobManager().enqueue("analyze", {"source_ids": [lane.id]}, tenant_id=tenant)
+        current = analysis_fingerprint(
+            scenario,
+            trigger_config=owner.trigger_config,
+            task_payload=owner.payload,
+            output_schema=compile_scenario_output(scenario).schema,
+        )
+        async with async_session_maker() as db, db.begin():
+            assert (
+                await CollectedItem.objects.delete_hashes(
+                    db,
+                    lane.id,
+                    [private_hash],
+                    tenant_id=tenant,
+                    analysis_fingerprint=current,
+                )
+                == 1
+            )
+
+
+async def test_broken_inline_analysis_protects_input_until_default_is_available(workspace, drill, vk_sources):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        inactive = await AgentScenario.objects.create(
+            tenant_id=tenant,
+            name="Inactive",
+            base_prompt="Historical",
+            is_active=False,
+        )
+        task = await create_legacy_schedule(
+            tenant_id=tenant,
+            name="Inline",
+            job_type="collect",
+            agent_scenario_id=inactive.id,
+            cron_expr="@once",
+            is_active=False,
+        )
+        await create_legacy_job(
+            tenant_id=tenant,
+            agent_task_id=task.id,
+            job_type="collect",
+            run_at=datetime.now(timezone.utc),
+            payload={"analyze_inline": True},
+        )
+        digest = await _stage(tenant, source, "Still needed")
+        async with async_session_maker() as db, db.begin():
+            assert (
+                await CollectedItem.objects.delete_hashes(
+                    db,
+                    source,
+                    [digest],
+                    tenant_id=tenant,
+                    analysis_fingerprint=CURRENT,
+                )
+                == 0
+            )
+        default = await AgentScenario.objects.create(
+            tenant_id=tenant, name="Fallback", base_prompt="New", is_default=True
+        )
+        current = analysis_fingerprint(
+            default,
+            trigger_config=task.trigger_config,
+            task_payload=task.payload,
+            output_schema=compile_scenario_output(default).schema,
+        )
+        async with async_session_maker() as db, db.begin():
+            assert (
+                await CollectedItem.objects.delete_hashes(
+                    db,
+                    source,
+                    [digest],
+                    tenant_id=tenant,
+                    analysis_fingerprint=current,
+                )
+                == 1
+            )

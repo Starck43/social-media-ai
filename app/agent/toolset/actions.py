@@ -102,6 +102,7 @@ async def action_send(action_id: int, dry_run: bool = True) -> dict[str, Any]:
     if isinstance(action_id, bool) or not isinstance(action_id, int) or not 0 < action_id <= 2**31 - 1:
         return {"success": False, "error": "Invalid action ID", "code": "invalid_arguments", "dry_run": True}
 
+    from app.core.tenant_context import is_bypass
     from app.models import AgentScenario, BotAction, Source
     from app.services.social.guards import guards_checker
     from app.types import BotActionStatus
@@ -113,6 +114,18 @@ async def action_send(action_id: int, dry_run: bool = True) -> dict[str, Any]:
         return {"success": False, "error": "Action is not pending", "dry_run": True}
     if not isinstance(action.payload, dict):
         return {"success": False, "error": "Invalid action payload", "dry_run": True}
+    scope = {"tenant_id": action.tenant_id} if is_bypass() else {}
+    for model, reference in ((AgentScenario, action.agent_scenario_id), (Source, action.source_id)):
+        if reference is not None and await model.objects.get(id=reference, **scope) is None:
+            return {"success": False, "error": "Action references are not available in this workspace", "dry_run": True}
+    allowed, _reason = await guards_checker.check_for_action(action)
+    if not allowed:
+        return {
+            "success": False,
+            "error": "Action preview blocked by guards",
+            "code": "guards_blocked",
+            "dry_run": True,
+        }
     if action.agent_scenario_id is None or action.source_id is None:
         return {
             "success": True,
@@ -123,18 +136,6 @@ async def action_send(action_id: int, dry_run: bool = True) -> dict[str, Any]:
             "capability": action.capability,
             "target_ref": action.target_ref,
             "payload": dict(action.payload),
-        }
-    scenario = await AgentScenario.objects.get(id=action.agent_scenario_id)
-    source = await Source.objects.get(id=action.source_id)
-    if scenario is None or source is None:
-        return {"success": False, "error": "Action references are not available in this workspace", "dry_run": True}
-    allowed, _reason = await guards_checker.check_for_action(action)
-    if not allowed:
-        return {
-            "success": False,
-            "error": "Action preview blocked by guards",
-            "code": "guards_blocked",
-            "dry_run": True,
         }
     # Do not call providers, approve_action, mark_executed or mark_failed.
     # A preview is not an approval and cannot enable later publication by accident.

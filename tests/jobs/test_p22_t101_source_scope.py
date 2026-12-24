@@ -879,6 +879,7 @@ async def test_action_history_import_across_retirement_and_reversal(drill, works
 
 
 async def test_unlinked_proposal_survives_handback(drill, workspace, vk_sources):
+    from app.agent.toolset.actions import action_send
     from app.models import BotAction
 
     proposal = dict(
@@ -893,8 +894,6 @@ async def test_unlinked_proposal_survives_handback(drill, workspace, vk_sources)
         async with without_schedules(seal=True, sources=True):
             action, created = await BotAction.objects.propose(**proposal)
             assert created and action.dry_run and action.agent_task_id is None
-            from app.agent.toolset.actions import action_send
-
             with observed_sql() as statements:
                 result = await action_send(action.id)
             assert result["success"] and result["preview_only"] and result["payload"] == action.payload
@@ -1036,6 +1035,7 @@ async def test_action_preview_honors_schedule_even_with_optional_origins(drill, 
 @pytest.mark.parametrize("reference", ["source", "scenario", "schedule"])
 async def test_action_preview_rejects_foreign_origin(drill, workspace, vk_sources, reference):
     from app.agent.toolset.actions import action_send
+    from app.core.tenant_context import tenant_scope
     from app.models import BotAction
 
     own, foreign = (t.id for t in workspace.tenants)
@@ -1056,6 +1056,9 @@ async def test_action_preview_rejects_foreign_origin(drill, workspace, vk_source
         result = await action_send(action.id)
         assert not result["success"] and "PRIVATE" not in str(result)
         assert (await action_send(action.id, dry_run=False))["code"] == "live_action_disabled"
+        with tenant_scope(bypass=True):
+            cross_scope = await action_send(action.id)
+            assert not cross_scope["success"] and "PRIVATE" not in str(cross_scope)
 
 
 async def test_action_preview_preserves_issued_origin_after_fk_removal(drill, workspace):

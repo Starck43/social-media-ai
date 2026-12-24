@@ -84,6 +84,27 @@ class BotActionManager(BaseManager["BotAction"]):
         )
         return (await session.execute(query)).scalars().all()
 
+    @staticmethod
+    async def _schedule_model(session: AsyncSession):
+        from app.tasks.schedule_storage import require_schedule_storage
+
+        await require_schedule_storage(session)
+        from app.models import AgentTask
+
+        return AgentTask
+
+    @with_db_session
+    async def action_limits(self, task_id: int, *, session: AsyncSession):
+        """Read only the live limits for a stored action in the selected workspace."""
+        tenant_id = current_tenant_id()
+        if any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in (tenant_id, task_id)):
+            return None
+        schedule = await self._schedule_model(session)
+        query = select(schedule.id, schedule.rate_limit_per_hour, schedule.cooldown_seconds).where(
+            schedule.tenant_id == tenant_id, schedule.id == task_id
+        )
+        return (await session.execute(query)).one_or_none()
+
     @with_db_session
     async def count_actions_in_window(
         self,
@@ -218,10 +239,9 @@ class BotActionManager(BaseManager["BotAction"]):
         references = {"source_id": Source, "agent_scenario_id": AgentScenario, "analytics_id": AIAnalytics}
         linked = values.get("agent_task_id") is not None
         if linked:
-            from app.models import AgentTask, Tenant
-            from app.tasks.schedule_storage import require_schedule_storage
+            from app.models import Tenant
 
-            await require_schedule_storage(session)
+            schedule = await BotActionManager._schedule_model(session)
             # Acquire the FK locks before insertion, in workspace, schedule and evidence order.
             # A concurrent removal must fail validation without aborting the caller's transaction.
             if (
@@ -232,7 +252,7 @@ class BotActionManager(BaseManager["BotAction"]):
                 )
             ):
                 raise PermissionError("Action origin workspace required")
-            references = {"agent_task_id": AgentTask, **references}
+            references = {"agent_task_id": schedule, **references}
         for name, cls in references.items():
             identity = values.get(name)
             if identity is None:

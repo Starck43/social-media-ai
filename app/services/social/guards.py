@@ -1,14 +1,23 @@
 """Guards checker for bot action safety."""
 
-import logging
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional, Protocol
 
+from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models.managers.bot_action_manager import BotActionManager
+from app.tasks.schedule_storage import ScheduleRetired
 
-if TYPE_CHECKING:
-    from app.models import AgentTask
 
-logger = logging.getLogger(__name__)
+class ActionLimits(Protocol):
+    """The same three fields come from a worker snapshot or a scoped ledger lookup."""
+
+    @property
+    def id(self) -> int: ...
+
+    @property
+    def rate_limit_per_hour(self) -> int | None: ...
+
+    @property
+    def cooldown_seconds(self) -> int | None: ...
 
 
 class GuardsChecker:
@@ -33,7 +42,7 @@ class GuardsChecker:
 
     async def check(
         self,
-        task: Optional["AgentTask"],
+        task: ActionLimits | None,
         target_user: Optional[str] = None,
     ) -> tuple[bool, Optional[str]]:
         """Check all guards for a task.
@@ -73,27 +82,31 @@ class GuardsChecker:
         return True, None
 
     async def check_for_action(self, action: Any, target_user: Optional[str] = None) -> tuple[bool, Optional[str]]:
-        """Guards for an existing action row.
-
-        Used where only the BotAction is in hand (the agent chat path). Resolves
-        the task the action was created under. An action created before the move
-        has no task: its guards lived on the scenario, which no longer holds them,
-        so there is no configuration left to enforce and the action is allowed
-        rather than blocked on a rule that no longer exists anywhere.
-        """
+        """Check the live origin. A frozen reference can disprove a link but cannot restore one."""
         task_id = getattr(action, "agent_task_id", None)
-        if not task_id:
+        snapshot = getattr(action, "origin_snapshot", None)
+        if snapshot is not None:
+            if not isinstance(snapshot, dict):
+                return False, "invalid_action_origin"
+            issued = snapshot.get("agent_task_id")
+            if type(issued) is not type(task_id) or issued != task_id:
+                return False, "invalid_action_origin"
+        if task_id is None:
             return True, None
-        from app.models.managers.agent_task_manager import AgentTaskManager
-        from app.tasks.schedule_storage import ScheduleRetired
 
-        try:
-            task = await AgentTaskManager().for_execution(task_id)
-        except ScheduleRetired:
-            return False, "retired_schedule_reference"
-        if not task:
-            return True, None
-        return await self.check(task, target_user=target_user)
+        selected = current_tenant_id()
+        tenant_id = getattr(action, "tenant_id", selected)
+        if type(tenant_id) is not int or (tenant_id != selected and not is_bypass()):
+            return False, "invalid_action_origin"
+        # A platform read must still count only this action's workspace.
+        with tenant_scope(tenant_id):
+            try:
+                limits = await self.manager.action_limits(task_id)
+            except ScheduleRetired:
+                return False, "retired_schedule_reference"
+            if limits is None:
+                return False, "unavailable_action_origin"
+            return await self.check(limits, target_user=target_user)
 
 
 guards_checker = GuardsChecker()

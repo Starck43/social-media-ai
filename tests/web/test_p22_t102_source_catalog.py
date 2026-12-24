@@ -496,7 +496,11 @@ async def test_first_chat_turn_immediately_shows_source_confirmation(catalog_own
 
 
 @pytest.mark.tenancy
-async def test_first_source_uses_the_authenticated_catalog_create_form(monkeypatch):
+@pytest.mark.parametrize(
+    ("platform", "kind", "external_id"),
+    [("vk", "group", "club123"), ("telegram", "channel", "@example_channel")],
+)
+async def test_first_source_uses_the_authenticated_catalog_create_form(monkeypatch, platform, kind, external_id):
     calls = []
 
     async def unexpected_provider(self, method, params, **kwargs):
@@ -515,27 +519,37 @@ async def test_first_source_uses_the_authenticated_catalog_create_form(monkeypat
             assert "data-source-search" not in empty.text
             create = await client.get("/web/sources/new")
             assert create.status_code == 200 and "data-source-create-form" in create.text
-            assert await _platform_id("vk")
+            assert external_id in create.text
+            assert await _platform_id(platform)
             saved = await client.post(
                 "/web/sources",
                 data={
                     "_csrf": await _csrf(client, "/web/sources/new"),
                     "name": "First synthetic source",
-                    "platform": "vk",
-                    "source_type": "group",
-                    "external_id": "club570143",
+                    "platform": platform,
+                    "source_type": kind,
+                    "external_id": external_id,
                     "next": "/web/sources/new",
                 },
                 follow_redirects=False,
             )
             assert saved.status_code == 302
             with tenant_scope(tenant_id), service_permission_scope("source", "view"):
-                source = await Source.objects.filter(tenant_id=tenant_id, external_id="club570143").first()
+                source = await Source.objects.filter(tenant_id=tenant_id, external_id=external_id).first()
             assert source is not None and source.owner_user_id == user.id
             assert saved.headers["location"] == "/web/sources"
             filled = await client.get("/web/sources")
             assert "First synthetic source" in filled.text and "data-source-search" in filled.text
             assert not calls
+            if platform == "vk":
+
+                async def lookup_group(key):
+                    assert key == "123"
+                    return {"id": -123}
+
+                assert "Страница найдена" in await vk_identity(
+                    type("StubVK", (), {"resolve_group": staticmethod(lookup_group)})(), kind, source.external_id
+                )
         finally:
             if source:
                 await _drop_source(source.id)

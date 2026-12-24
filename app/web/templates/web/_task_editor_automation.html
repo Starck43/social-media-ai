@@ -332,6 +332,21 @@
             work=true
         ) }}
     </div>
+    {% set calendar_platforms = ['google_calendar', 'yandex_calendar'] %}
+    {% set calendar_states = connector_states|default({}) %}
+    {% set calendar_launchers = namespace(items=[]) %}
+    {% for spec in section_services|default([]) if spec.platform in calendar_platforms %}
+        {% if calendar_states.get(spec.platform) in ('add', 'saved', 'renew') %}
+            {% set calendar_launchers.items = calendar_launchers.items + [spec] %}
+        {% endif %}
+    {% endfor %}
+    {% if calendar_launchers.items %}
+    <div class="task-editor-inline-actions" data-work-calendar-connectors {% if work_scope_val != 'calendar' %}hidden{% endif %}>
+        {% for spec in calendar_launchers.items %}
+            {{ connector_launcher(spec.platform, spec.title, ('Подключить ' if calendar_states[spec.platform] == 'add' else 'Проверить доступ: ') ~ spec.title) }}
+        {% endfor %}
+    </div>
+    {% endif %}
     <div class="task-editor-field">
         <span class="task-editor-label">Статус записей</span>
         {{ popover_select(

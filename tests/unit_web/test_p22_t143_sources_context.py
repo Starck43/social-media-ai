@@ -11,6 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from app.types import SourceType
 from app.web import sources as sources_view
+from app.web.section_services import services_for_section
 from tests.unit_web.test_p22_t103_source_detail import render
 from tests.unit_web.test_p22_t48_source_management import ROOT, Perms, _connection, _table_context
 from tests.unit_web.test_q_33_menu_and_connect import _editor_markup
@@ -67,6 +68,8 @@ def test_new_source_form_posts_through_the_existing_gated_route():
     assert form.select_one('input[name="_csrf"]')["value"]
     assert form.select_one('input[name="next"]')["value"] == "/web/sources/new"
     assert form.select_one('input[name="external_id"]').has_attr("required")
+    assert "club123" in page.get_text() and "@example_channel" in page.get_text()
+    assert "https://" not in form.select_one('input[name="external_id"]')["placeholder"]
 
 
 @pytest.mark.parametrize("viewer", [3, 4])
@@ -138,4 +141,77 @@ def test_first_source_browser_opens_the_form_and_filters_platform_types(width, t
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.get_by_role("link", name="Отмена").click()
         expect(page).to_have_url("https://app.invalid/web/sources")
+        browser.close()
+
+
+@pytest.mark.parametrize("blocked", ["unavailable", "unknown", "connected", None])
+def test_calendar_connectors_are_only_for_actionable_saved_or_missing_access(blocked):
+    page = BeautifulSoup(
+        _editor_markup(
+            False,
+            section_services=services_for_section("tasks"),
+            connector_states={"google_calendar": blocked, "yandex_calendar": "saved"},
+        ),
+        "html.parser",
+    )
+    actions = page.select_one('[data-task-step="work"] [data-work-calendar-connectors]')
+    assert actions.has_attr("hidden")
+    assert [row["data-source-connect"] for row in actions.select("[data-source-connect]")] == ["yandex_calendar"]
+    assert not page.select('[data-task-step]:not([data-task-step="work"]) [data-source-connect$="_calendar"]')
+
+
+def test_calendar_connectors_follow_scope_and_keep_the_task_draft():
+    editor_url = "https://app.invalid/web/tasks/new"
+    html = _editor_markup(
+        False,
+        section_services=services_for_section("tasks"),
+        connector_states={"google_calendar": "add", "yandex_calendar": "renew"},
+    )
+    requests = []
+
+    def serve(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        if request.url == editor_url:
+            return route.fulfill(content_type="text/html", body=html)
+        if path == "/web/settings":
+            platform = request.headers["x-source-connect"]
+            requests.append(platform)
+            return route.fulfill(
+                content_type="text/html",
+                body=f'<section data-connector-platform="{platform}" data-service-state="add">Подключение</section>',
+            )
+        if path.startswith("/static/") and (ROOT / "app" / path[1:]).is_file():
+            return route.fulfill(path=ROOT / "app" / path[1:])
+        return route.abort()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page()
+        page.route("**/*", serve)
+        page.goto(editor_url)
+        title = page.locator("#create-title")
+        title.fill("Черновик среды")
+        page.get_by_role("button", name="Мастер настройки", exact=True).click()
+        page.locator('input[name="task_type"][value="work"]').check()
+        page.locator('[data-task-step="type"] [data-task-next]').click()
+        actions = page.locator("[data-work-calendar-connectors]")
+        expect(actions).to_be_hidden()
+        assert not requests
+        page.locator("#work-scope-trigger").click()
+        page.locator('#work-scope-popover [data-popover-option="calendar"]').click()
+        expect(actions.locator("[data-source-connect]")).to_have_count(2)
+        launcher = actions.locator('[data-source-connect="yandex_calendar"]')
+        expect(launcher).to_be_visible()
+        launcher.click()
+        dialog = page.locator("#source-connect-dialog")
+        expect(dialog.locator('[data-connector-platform="yandex_calendar"]')).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(launcher).to_be_focused()
+        expect(title).to_have_value("Черновик среды")
+        expect(page).to_have_url(editor_url)
+        page.locator("#work-scope-trigger").click()
+        page.locator('#work-scope-popover [data-popover-option="mine"]').click()
+        expect(actions).to_be_hidden()
+        assert requests == ["yandex_calendar"]
         browser.close()

@@ -1,6 +1,7 @@
 """Replay admission, worker scope and concurrent retention on the T85 private cluster."""
 
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,11 +11,12 @@ from app.core.database import async_session_maker
 from app.jobs import progress
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.handlers import _resolve_sources
-from app.jobs.lifecycle import cleanup_terminal_job_history
+from app.jobs.lifecycle import _history_policy, cleanup_terminal_job_history
 from app.models import AgentTask, Job
 from app.models.managers.job_manager import JobManager
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
-from tests.shared.maintenance_storage import without_schedules
+from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -116,6 +118,47 @@ async def test_detached_replay_crosses_sealed_storage_once(drill, workspace, vk_
             assert (await db.get(Job, replay.id)).payload["retry_of_job_id"] == parent.id
             assert (await db.get(Job, held.id)).result == {"review_required": True}
             assert (await db.get(Job, other.id)).tenant_id == workspace.tenants[1].id
+
+
+async def test_retention_defaults_and_live_policy_after_committed_restore(drill, workspace, vk_sources):
+    if not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires the named disposable clone for committed removal")
+    tenant = workspace.tenants[0].id
+    now = datetime.now(timezone.utc)
+
+    async def terminal_pair():
+        async with async_session_maker() as db, db.begin():
+            done = await _expired(db, tenant, vk_sources[0])
+            failed = await _expired(db, tenant, vk_sources[0], status="failed")
+            done.finished_at = now - timedelta(hours=30)
+            failed.finished_at = now - timedelta(hours=18)
+            return done.id, failed.id
+
+    with workspace.scope():
+        done, failed = await terminal_pair()
+        async with committed_contraction():
+            with observed_schedule_imports() as imports:
+                assert await _history_policy(tenant) is None
+                assert await cleanup_terminal_job_history(tenant_id=tenant, now=now) == 1
+            assert imports == []
+            assert await Job.objects.get(id=done) is None
+            assert await Job.objects.get(id=failed) is not None
+
+        # Only seed overrides after pg_restore. Never contract an active policy.
+        for name, hours, active in (("older", 6, True), ("current", 48, True), ("invalid", 0, True), ("off", 1, False)):
+            await create_legacy_schedule(
+                name=name,
+                job_type="prune",
+                cron_expr="0 9 * * *",
+                is_active=active,
+                payload={"mode": "job_history", "success_hours": hours, "failure_hours": 12},
+            )
+        assert await _history_policy(tenant) == (48, 12)
+        new_done, new_failed = await terminal_pair()
+        assert await cleanup_terminal_job_history(tenant_id=tenant, now=now) == 2
+        assert await Job.objects.get(id=new_done) is not None
+        assert await Job.objects.get(id=failed) is None
+        assert await Job.objects.get(id=new_failed) is None
 
 
 async def test_missing_seal_blocks_cleanup_before_deletion(drill, workspace, vk_sources):

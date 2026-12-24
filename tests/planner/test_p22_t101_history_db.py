@@ -30,6 +30,7 @@ from app.services.planner.legacy_migration import (
     compatibility_writer,
     fingerprint,
 )
+from app.services.task_digest_delivery import _bind_report, send_task_digest
 from app.services.task_plans import read_saved_task_plan
 from app.services.task_results import schedule_detail, task_configuration
 from app.services.user.auth import get_authenticated_user
@@ -405,12 +406,19 @@ async def test_native_run_job_with_conflicting_schedule_id_is_not_an_old_result(
             job_type="task.execute",
             status="done",
             run_at=run.effective_at,
-            result={"items": 41},
+            result={
+                "items": 41,
+                "pipeline": {"stages": {"digest": {"state": "completed", "result": {"text": "Native only"}}}},
+                "task_digest_delivery": {"run_id": 17, "generation": "native"},
+            },
         )
         db.add(mixed)
         await db.flush()
     assert (await tasks.task_result(old.id, job_id=mixed.id)).get("code") == "task_not_found"
     assert (await tasks.task_result(old.id))["job_id"] == latest.id
+    with observed_schedule_imports() as imports, pytest.raises(ValueError, match="Retained task run unavailable"):
+        await _bind_report(old.id, mixed.id)
+    assert imports == []
 
 
 @pytest.mark.parametrize("receipt", [None, {"last_status": "ok", "launch_job_id": True}])
@@ -604,6 +612,72 @@ def _observed_sql():
         yield statements
     finally:
         event.remove(engine, "before_cursor_execute", observe)
+
+
+@pytest.mark.parametrize("key", [True, 1.0, "1", None, 0, -1, 2**31])
+async def test_report_ids_rejected_before_lookup_or_authorization_queries(workspace, key):
+    with workspace.scope(), _observed_sql() as statements:
+        for read in (send_task_digest, _bind_report):
+            for ids in ((key, 1), (1, key)):
+                with pytest.raises(ValueError, match="Persisted task and run IDs required"):
+                    await read(*ids)
+        assert statements == []
+
+
+@pytest.mark.parametrize("case", ["foreign", "mismatch", "pending", "incomplete", "malformed"])
+async def test_unavailable_report_never_resolves_a_schedule(history, workspace, case):
+    old, mirror, (first, _, _) = history
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, first.id)
+        if case == "pending":
+            job.status = "pending"
+        if case == "malformed":
+            job.result = {"pipeline": {"stages": ["digest"]}}
+        elif case != "incomplete":
+            report = {"text": "Private", "report_start": "2026-10-01", "report_end": "2026-10-07"}
+            job.result = {"pipeline": {"stages": {"digest": {"state": "completed", "result": report}}}}
+    missing = (
+        "Generated task digest unavailable" if case in ("incomplete", "malformed") else "Retained task run unavailable"
+    )
+    with workspace.scope(int(case == "foreign")), _observed_sql() as statements, observed_schedule_imports() as imports:
+        with pytest.raises(ValueError, match=missing):
+            await _bind_report(mirror.id if case == "mismatch" else old.id, first.id)
+    assert any("FROM t12_drill.jobs" in sql and "FOR UPDATE" in sql for sql in statements)
+    assert not any(
+        "FROM t12_drill.agent_tasks" in sql or "INSERT INTO t12_drill.digest_runs" in sql for sql in statements
+    )
+    assert imports == []
+
+
+@pytest.mark.parametrize("status", ["done", "failed"])
+async def test_exact_terminal_job_reuses_its_report_receipt(history, status):
+    old, _, (first, _, _) = history
+    reference = {"run_id": 17, "generation": "issued"}
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, first.id)
+        job.status = status
+        job.result = {
+            "pipeline": {"stages": {"digest": {"state": "completed", "result": {"text": "Issued"}}}},
+            "task_digest_delivery": reference,
+        }
+    with _observed_sql() as statements:
+        assert await _bind_report(old.id, first.id) == reference
+    assert "FOR UPDATE" in statements[0] and "FROM t12_drill.jobs" in statements[0]
+    assert any("FROM t12_drill.agent_tasks" in sql for sql in statements[1:])
+    assert not any("INSERT" in sql for sql in statements)
+
+
+async def test_missing_report_after_committed_contraction(workspace):
+    if not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires the named disposable clone for committed removal")
+    with workspace.scope():
+        async with committed_contraction():
+            with observed_schedule_imports() as imports, _observed_sql() as statements:
+                with pytest.raises(ValueError, match="Retained task run unavailable"):
+                    await _bind_report(2**31 - 1, 2**31 - 1)
+            assert any("FOR UPDATE" in sql for sql in statements)
+            assert imports == []
+            assert not any("INSERT" in sql for sql in statements)
 
 
 @pytest.mark.parametrize("key", [True, 1.0, "1", None, 0, -1, 2**31])

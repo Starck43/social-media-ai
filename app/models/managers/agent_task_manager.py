@@ -71,18 +71,19 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         """Take the admission gate before a task row lock and refresh identity state."""
         from sqlalchemy import select
 
-        from ..scheduling.agent_task import AgentTask
         from .job_manager import JobManager
 
-        current = await self.for_execution(task_id, session=session)
-        if current is None:
+        await require_schedule_storage(session)
+        tenant_id = await session.scalar(
+            select(self.model.tenant_id).where(self.model.id == task_id, *self._tenant_criterion())
+        )
+        if tenant_id is None:
             return None
-        tenant_id = current.tenant_id
         await JobManager.lock_source_admission(session, tenant_id)
         row = (
             await session.execute(
-                select(AgentTask)
-                .where(AgentTask.id == task_id, AgentTask.tenant_id == tenant_id)
+                select(self.model)
+                .where(self.model.id == task_id, self.model.tenant_id == tenant_id)
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
@@ -286,25 +287,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
                 await compatibility_writer.refresh_agent(db, task)
             return len(values)
-
-    @with_db_session
-    async def for_execution(
-        self,
-        task_id: int,
-        *,
-        session: "AsyncSession",
-        tenant_id: int | None = None,
-        include_inputs: bool = False,
-    ) -> "AgentTask | None":
-        """Distinguish a missing live row from a retired reference before any fallback."""
-
-        await require_schedule_storage(session)
-        query = self.filter(session=session, id=task_id)
-        if tenant_id is not None:
-            query = query.filter(tenant_id=tenant_id)
-        if include_inputs:
-            query = query.prefetch_related("sources", "sources.platform", "agent_scenario")
-        return await query.first()
 
     @with_db_session
     async def get_sources(self, task_id: int, *, session: "AsyncSession") -> list[int]:

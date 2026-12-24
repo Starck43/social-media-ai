@@ -354,6 +354,60 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             raise TenantContextError("Source admission plan holder changed")
 
     @staticmethod
+    async def _schedule_model(session: "AsyncSession"):
+        await require_schedule_storage(session)
+        from app.models.scheduling.agent_task import AgentTask
+
+        return AgentTask
+
+    @staticmethod
+    def _job_workspace(task_id: int) -> int:
+        from app.core.tenant_context import TenantContextError, current_tenant_id
+
+        if type(task_id) is not int or not 0 < task_id <= 2_147_483_647:
+            raise ValueError("invalid_job_schedule_id")
+        tenant_id = current_tenant_id()
+        if type(tenant_id) is not int or not 0 < tenant_id <= 2_147_483_647:
+            raise TenantContextError("Job schedule requires a selected workspace")
+        return tenant_id
+
+    async def schedule_for_job(self, task_id: int, *, session: AsyncSession | None = None):
+        """Load worker inputs only in the job workspace, even under platform bypass."""
+        from sqlalchemy import select
+        from sqlalchemy.orm import selectinload
+
+        from app.models.collection.source import Source
+
+        tenant_id = self._job_workspace(task_id)
+        async with self._get_owned_session(session) as db:
+            schedule = await self._schedule_model(db)
+            task = await db.scalar(
+                select(schedule)
+                .where(schedule.tenant_id == tenant_id, schedule.id == task_id)
+                .options(
+                    selectinload(schedule.sources).selectinload(Source.platform), selectinload(schedule.agent_scenario)
+                )
+            )
+            if task is not None:
+                return task
+            # Only a genuinely missing live row may use the job's payload fallback.
+            if await db.scalar(select(schedule.id).where(schedule.id == task_id)) is not None:
+                raise ValueError(f"Task {task_id} belongs to workspace outside the job's scope")
+            return None
+
+    async def pipeline_schedule_state(self, task_id: int):
+        """Recheck live activation without reloading the admitted configuration."""
+        from sqlalchemy import select
+
+        tenant_id = self._job_workspace(task_id)
+        async with self._get_owned_session() as db:
+            schedule = await self._schedule_model(db)
+            query = select(schedule.id, schedule.is_active, schedule.cron_expr, schedule.launch_job_id).where(
+                schedule.tenant_id == tenant_id, schedule.id == task_id
+            )
+            return (await db.execute(query)).one_or_none()
+
+    @staticmethod
     async def _source_activity_context(session: "AsyncSession", tenant_id: int, task_id: int | None = None):
         """Batch-load job/task memberships using the worker's source precedence."""
         from sqlalchemy import select
@@ -383,15 +437,13 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             task_ids.add(task_id)
         tasks = []
         if task_ids:
-            await require_schedule_storage(session)
-            from app.models.scheduling.agent_task import AgentTask
-
+            schedule = await JobManager._schedule_model(session)
             tasks = (
                 (
                     await session.execute(
-                        select(AgentTask)
-                        .where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(task_ids))
-                        .options(selectinload(AgentTask.sources))
+                        select(schedule)
+                        .where(schedule.tenant_id == tenant_id, schedule.id.in_(task_ids))
+                        .options(selectinload(schedule.sources))
                         .execution_options(populate_existing=True)
                     )
                 )

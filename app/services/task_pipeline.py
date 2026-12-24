@@ -145,9 +145,12 @@ def _valid_checkpoint(value: Any, *, job_id: int, task_id: int) -> dict | None:
     """Validate the entire persisted receipt; never discard corrupt stage evidence."""
     if (
         not isinstance(value, dict)
-        or value.get("version") != 1
-        or value.get("job_id") != job_id
-        or value.get("task_id") != task_id
+        or type(value.get("version")) is not int
+        or value["version"] != 1
+        or type(value.get("job_id")) is not int
+        or value["job_id"] != job_id
+        or type(value.get("task_id")) is not int
+        or value["task_id"] != task_id
         or not isinstance(value.get("stages"), dict)
         or type(value.get("attempt")) is not int
         or value["attempt"] < 0
@@ -213,14 +216,14 @@ async def _authorized_task(task, payload: dict, *, stage: str) -> int:
     from app.core.permissions import has_permission, permission_scope
     from app.core.tenant_context import current_tenant_id
     from app.models import User
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.models.managers.job_manager import JobManager
     from app.models.managers.tenant_manager import tenant_users
     from app.types import ActionType
 
     tenant_id = current_tenant_id()
-    if tenant_id != task.tenant_id:
+    if type(task.tenant_id) is not int or tenant_id != task.tenant_id:
         raise PermissionError("pipeline_workspace_mismatch")
-    live_task = await AgentTaskManager().for_execution(task.id, tenant_id=tenant_id)
+    live_task = await JobManager().pipeline_schedule_state(task.id)
     if live_task is None:
         raise PermissionError("pipeline_task_inactive")
     if not live_task.is_active:
@@ -256,8 +259,10 @@ async def _authorized_task(task, payload: dict, *, stage: str) -> int:
         raise PermissionError("pipeline_payer_unavailable") from None
     if catalog_owner_id != payer.user_id:
         raise PermissionError("pipeline_payer_changed")
-    actor_id = payload.get("_trusted_initiated_by_user_id") or payer.user_id
-    if type(actor_id) is not int or actor_id <= 0:
+    actor_id = payload.get("_trusted_initiated_by_user_id")
+    if actor_id is None:
+        actor_id = payer.user_id
+    if type(actor_id) is not int or not 0 < actor_id <= 2_147_483_647:
         raise PermissionError("pipeline_actor_unavailable")
     actor = await User.objects.get(id=actor_id, is_active=True)
     memberships = await tenant_users.web_memberships(actor_id) if actor is not None else []
@@ -481,10 +486,18 @@ async def execute_task_pipeline(payload: dict) -> dict:
     from app.jobs import handlers
 
     task_id, job_id, attempt = payload.get("agent_task_id"), payload.get("job_id"), payload.get("attempts")
-    if type(task_id) is not int or type(job_id) is not int or type(attempt) is not int:
+    actor_id = payload.get("_trusted_initiated_by_user_id")
+    identities = (task_id, job_id, attempt) if actor_id is None else (task_id, job_id, attempt, actor_id)
+    if any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in identities):
         raise ValueError("pipeline_job_identity_invalid")
     snapshot = payload.get("_effective_snapshot")
-    if not isinstance(snapshot, dict) or snapshot.get("version") != 1 or snapshot.get("task_id") != task_id:
+    if (
+        not isinstance(snapshot, dict)
+        or type(snapshot.get("version")) is not int
+        or snapshot["version"] != 1
+        or type(snapshot.get("task_id")) is not int
+        or snapshot["task_id"] != task_id
+    ):
         raise ValueError("pipeline_admission_snapshot_missing")
     task = await handlers._load_task(task_id)
     if task is None or task.tenant_id != current_tenant_id():

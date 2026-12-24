@@ -182,29 +182,15 @@ def _consume_task_parent_budget(budget: dict[str, Any], parent_count: Any) -> bo
 
 
 async def _load_task(task_id: int | None):
-    """Load the AgentTask (with its m2m sources) that triggered this job, if any.
-
-    Handlers run inside the job's workspace scope, so this lookup is filtered by
-    tenant. A task that exists but lives in *another* workspace is a broken
-    cross-workspace link: returning None would let `_resolve_sources` fall back
-    to "all active sources" and quietly process the wrong workspace instead of
-    reporting the problem.
-    """
-    if not task_id:
+    """Only a taskless job or a missing live row may fall back to payload sources."""
+    if task_id is None:
         return None
-    from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.models.managers.job_manager import JobManager
 
-    schedules = AgentTaskManager()
-    task = await schedules.for_execution(task_id, include_inputs=True)
-    if task is not None:
-        return task
-    with tenant_scope(bypass=True):
-        other = await schedules.for_execution(task_id)
-    if other is not None:
-        raise ValueError(f"Task {task_id} belongs to workspace {other.tenant_id}, not to the job's workspace")
-    logger.warning(f"Job points at task {task_id}, which no longer exists; falling back to payload sources")
-    return None
+    task = await JobManager().schedule_for_job(task_id)
+    if task is None:
+        logger.warning("Job points at task %s, which no longer exists. Falling back to payload sources", task_id)
+    return task
 
 
 async def _replay_lane_owner(payload, snapshot):

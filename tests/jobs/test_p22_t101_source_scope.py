@@ -713,7 +713,7 @@ async def test_stale_schedule_cannot_create_work(drill, workspace, vk_sources, m
             point = await db.begin_nested()
             await contract_schedules(db)
             with pytest.raises(PermissionError, match="retired_schedule_reference"):
-                await AgentTaskManager().for_execution(71, session=db, include_inputs=True)
+                await manager.schedule_for_job(71, session=db)
             await verify(db)
             await point.rollback()
             schedule = await _schedule(db, tenant, "Restored")

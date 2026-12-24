@@ -29,10 +29,12 @@ from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from app.utils.crypto import decrypt_secret, encrypt_secret
-from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
 from tests.support.schema_guard import require_isolated_schema
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytest_plugins = (
+    "tests.jobs.test_p22_t03_execution_plan_db",
+    "tests.planner.test_p22_t41_task_pause_and_assignees_db",
+)
 pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
 
 

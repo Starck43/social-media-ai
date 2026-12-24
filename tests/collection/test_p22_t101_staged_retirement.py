@@ -332,7 +332,37 @@ async def test_retirement_observes_callers_uncommitted_consumer(workspace, drill
             }
             await db.rollback()
         assert await _left(source) == {active_hash, outside}
-        assert await _retire(tenant, source, active_hash, outside) == 2
+        # The taskless jobs were committed before the transaction. A
+        # different analysis still sees their original window after rollback.
+        if consumer != "queued":
+            async with async_session_maker() as db:
+                assert (
+                    await CollectedItem.objects.delete_hashes(
+                        db,
+                        source,
+                        [active_hash, outside],
+                        tenant_id=tenant,
+                        analysis_fingerprint=CURRENT,
+                    )
+                    == 1
+                )
+                assert set(await db.scalars(select(CollectedItem.content_hash).filter_by(source_id=source))) == {
+                    active_hash
+                }
+                await db.rollback()
+        # Keep the same fingerprint as the initial call to isolate rollback.
+        async with async_session_maker() as db, db.begin():
+            assert (
+                await CollectedItem.objects.delete_hashes(
+                    db,
+                    source,
+                    [active_hash, outside],
+                    tenant_id=tenant,
+                    analysis_fingerprint=current,
+                )
+                == 2
+            )
+        assert await _left(source) == set()
 
 
 async def test_analysis_without_run_dates_ignores_stale_source_window(workspace, drill, vk_sources):

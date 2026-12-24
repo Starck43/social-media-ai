@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from app.core.access_catalog import workspace_grants
@@ -263,11 +264,18 @@ async def test_scenario_delete_api_form_uses_selected_workspace(workspace, linke
 
 async def test_scenario_delete_refuses_foreign_schedule_detach(workspace, linked):
     sid, tid = linked
-    # Reproduce an inconsistent historical FK without relaxing the normal binding check.
+    # Normal writes must fail. Simulate pre-existing drift only in the private drill.
     with workspace.scope(1):
         row = await create_legacy_schedule(name="Other", job_type="analyze", cron_expr="0 7 * * *", is_active=True)
     async with async_session_maker() as db, db.begin():
+        with pytest.raises(IntegrityError, match="Invalid workspace scenario binding"):
+            async with db.begin_nested():
+                (await db.get(AgentTask, row.id)).agent_scenario_id = sid
+                await db.flush()
+        await db.execute(text("ALTER TABLE t12_drill.agent_tasks DISABLE TRIGGER guard_task_scenario_binding"))
         (await db.get(AgentTask, row.id)).agent_scenario_id = sid
+        await db.flush()
+        await db.execute(text("ALTER TABLE t12_drill.agent_tasks ENABLE TRIGGER guard_task_scenario_binding"))
     with workspace.scope():
         assert not await scenario_service.delete_scenario(sid)
     async with async_session_maker() as db:

@@ -380,13 +380,11 @@ async def _sources_overview(
 @router.get("/")
 async def sources_list(request: Request):
     from .source_catalog import directory
-    from .source_connect import panel_states
 
     context = await _sources_overview(request, group_by_platform=True)
     can_select = all(perms_can(request, "plannertask", action) for action in ("view", "update"))
     with without_vk_renewal():
         context.update(await directory(can_select))
-        context["connector_states"] = await panel_states(request)
     return render(request, "web/sources.html", section="sources", **context)
 
 
@@ -411,6 +409,23 @@ async def source_check(request: Request, source_id: int, token: str = Form("", a
         # Provider exceptions can contain credentials. Never include the raw exception.
         message = "Проверка временно недоступна. Повторите позже."
     return PlainTextResponse(message, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/new")
+async def source_create_form(request: Request):
+    denied = guard_web(request, "source", "create", back="/web/sources")
+    if denied is not None:
+        return denied
+    platforms = [item for item in await _platforms() if item.is_active and item.platform_type.db_value in _EDITOR_TYPES]
+    source_types = [kind for kind in SourceType if any(kind.db_value in types for types in _EDITOR_TYPES.values())]
+    return render(
+        request,
+        "web/source_create.html",
+        section="sources",
+        platforms=platforms,
+        source_types=source_types,
+        source_field_rules=build_source_field_rules(platforms, source_types, COLLECTION_MODES),
+    )
 
 
 @router.get("/dialog")
@@ -440,11 +455,11 @@ async def source_add(
     token_owner: str = Form(""),
     token: str = Form("", alias="_csrf"),
     tenant_id: int | None = Form(default=None),
-    # The onboarding wizard posts here too — land back on the page that was
-    # filled in (validating, so `?next=` cannot become an open redirect).
+    # Recognize only the two source forms and existing validated /app destinations.
     next: str = Form(""),
 ):
-    back = next if next in ("/web/onboarding", "/onboarding") else safe_next(next) or "/sources"
+    form_paths = ("/web/onboarding", "/onboarding", "/web/sources/new")
+    back = next if next in form_paths else safe_next(next) or "/sources"
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
@@ -543,7 +558,7 @@ async def source_add(
         )
 
     add_flash(request, "success", f"Источник '{clean_name}' добавлен")
-    return RedirectResponse(back, status_code=302)
+    return RedirectResponse("/web/sources" if back == "/web/sources/new" else back, status_code=302)
 
 
 @router.post("/{source_id}")

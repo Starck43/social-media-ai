@@ -108,7 +108,7 @@ async def test_vk_personal_launch_reuses_single_use_browser_channel(monkeypatch)
 
 
 @pytest.mark.parametrize("width,reduced", [(1440, False), (390, True)])
-def test_renew_opens_directly_then_checks_again_in_the_same_dialog(width, reduced):
+def test_restored_vk_dialog_retries_and_updates_only_the_personal_rows(width, reduced):
     home = "https://app.invalid/web/sources?filter=mine"
     provider = "https://id.vk.invalid/authorize"
     html = render(
@@ -125,7 +125,7 @@ def test_renew_opens_directly_then_checks_again_in_the_same_dialog(width, reduce
     def respond(route):
         url = route.request.url
         path = urlsplit(url).path
-        if url == home:
+        if path == "/web/sources":
             route.fulfill(content_type="text/html", body=html)
         elif path == "/connections/vk/authorize":
             assert route.request.headers["x-source-reconnect"] == "1"
@@ -137,7 +137,7 @@ def test_renew_opens_directly_then_checks_again_in_the_same_dialog(width, reduce
         elif path == "/web/settings":
             assert route.request.headers["x-source-connect"] == "vk"
             checks.append(outcome)
-            route.fulfill(content_type="text/html", body=card("vk", "connected" if len(checks) == 3 else "renew"))
+            route.fulfill(content_type="text/html", body=card("vk", "connected" if len(checks) == 4 else "renew"))
         elif path.startswith("/static/") and (ROOT / "app" / path[1:]).is_file():
             route.fulfill(path=ROOT / "app" / path[1:])
         else:
@@ -147,16 +147,16 @@ def test_renew_opens_directly_then_checks_again_in_the_same_dialog(width, reduce
         browser = runtime.chromium.launch()
         page = browser.new_page(viewport={"width": width, "height": 850})
         page.context.route("**/*", respond)
-        page.goto(home)
         if reduced:
             page.emulate_media(reduced_motion="reduce")
-            page.evaluate("document.documentElement.classList.add('dark')")
-            page.locator(".source-connect-trigger").click()
-        launcher = page.locator('.source-services [data-source-connect="vk"]:visible')
+        outcome = "restore"
+        page.goto(home + "#connect-vk")
         dialog = page.locator("#source-connect-dialog")
-        for index, outcome in enumerate(("cancel", "check", "check")):
+        for index, next_outcome in enumerate(("cancel", "check", "check")):
+            expect(dialog.locator("[data-vk-connect]")).to_be_visible()
+            outcome = next_outcome
             with page.context.expect_page() as opened:
-                (dialog.locator("[data-vk-connect]") if checks else launcher).press("Enter")
+                dialog.locator("[data-vk-connect]").press("Enter")
             popup = opened.value
             popup.wait_for_url(provider)
             assert popup.evaluate("window.opener === null")
@@ -169,10 +169,9 @@ def test_renew_opens_directly_then_checks_again_in_the_same_dialog(width, reduce
         expect(dialog.locator("form")).to_have_count(0)
         expect(page.locator('[data-source-id="1"] .source-access-dot--ok')).to_have_count(1)
         expect(page.locator('[data-source-id="2"] .source-access-dot--bad')).to_have_count(1)
-        assert page.url == home and checks == ["cancel", "check", "check"]
+        assert page.url == home and checks == ["restore", "cancel", "check", "check"]
         if reduced:
             assert dialog.locator(".source-connect-success svg").evaluate("el => !el.getAnimations().length")
         page.keyboard.press("Escape")
-        expect(launcher.locator('[data-service-state="connected"]')).to_be_visible()
-        expect(launcher).to_be_focused()
+        expect(page.locator("#page-content")).to_be_focused()
         browser.close()

@@ -174,24 +174,26 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             page = await browser.new_page(viewport={"width": 1280, "height": 800})
             page.set_default_timeout(5000)
             await page.route("**/*", serve)
-            catalog_url = "http://testserver/web/sources#connect"
-            await page.goto(catalog_url)
-            sidebar = page.locator("[data-sources-connect-panel]")
+            catalog_url = "http://testserver/web/sources"
+            settings_url = "http://testserver/web/settings?tab=connections"
+            await page.goto(settings_url)
             dialog = page.locator("#source-connect-dialog")
             content = page.locator("#source-connect-dialog[open] [data-connect-content]")
-            context = page.locator("#context-panel")
-            context_trigger = page.locator('[data-dialog-open="context-panel"]')
             vk = content.locator('[data-connector-platform="vk"]')
 
-            async def open_vk(panel, *, check_loading=False):
-                launcher = panel.locator('[data-source-connect="vk"]')
+            async def open_vk(*, check_loading=False):
+                vk_card = page.locator("#conn-ws-vk")
+                await vk_card.locator("[data-connector-toggle]").click()
+                launcher = vk_card.locator('[data-source-connect="vk"]')
                 await launcher.press("Enter")
                 await expect(dialog.get_by_role("heading", name="ВКонтакте", exact=True)).to_be_visible()
                 if check_loading:
                     progress = dialog.locator("[data-connect-progress]")
                     await expect(progress).to_be_visible()
-                    assert await dialog.evaluate("""el => el.getAnimations({subtree: true})
-                        .every(animation => Number(animation.effect.getComputedTiming().duration) <= 50)""")
+                    assert await dialog.evaluate(
+                        """el => el.getAnimations({subtree: true})
+                        .every(animation => Number(animation.effect.getComputedTiming().duration) <= 50)"""
+                    )
                     connect_release.set()
                     await expect(progress).to_be_hidden()
                 await expect(vk.locator('a[href^="/connections/vk/authorize?"]')).to_be_visible()
@@ -199,20 +201,18 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 assert await dialog.evaluate("el => el.contains(document.activeElement)")
                 await page.keyboard.press("Tab")
                 assert await dialog.evaluate("el => el.contains(document.activeElement)")
-                await expect(page).to_have_url(catalog_url)
+                await expect(page).to_have_url(settings_url)
                 await page.keyboard.press("Escape")
                 await expect(dialog).to_be_hidden()
                 await expect(launcher).to_be_focused()
 
-            await sidebar.wait_for(state="visible")
-            assert await context.evaluate("el => el.open") is False
-            assert await page.locator("[data-chat-handoff]").count() == 0
             await page.emulate_media(reduced_motion="reduce")
-            await open_vk(sidebar, check_loading=True)
+            await open_vk(check_loading=True)
             await page.emulate_media(reduced_motion="no-preference")
 
-            # The catalog offers eligible connectors before their first source.
-            email_launcher = sidebar.locator('[data-source-connect="email"]')
+            email_card = page.locator("#conn-ws-email")
+            await email_card.locator("[data-connector-toggle]").click()
+            email_launcher = email_card.locator('[data-source-connect="email"]')
             await expect(email_launcher).to_be_visible()
             await email_launcher.click()
             email = content.locator('[data-connector-platform="email"]')
@@ -237,14 +237,13 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             assert mail_redirects == [303, 303]
             assert "synthetic-test-only" not in await email.inner_html()
             await expect(email.locator(".source-connect-success")).to_have_count(0)
-            await expect(page).to_have_url(catalog_url)
+            await expect(page).to_have_url(settings_url)
             await page.keyboard.press("Escape")
             await expect(dialog).to_be_hidden()
             await expect(email_launcher).to_be_focused()
 
             cards = await browser.new_page()
             await cards.route("**/*", serve)
-            settings_url = "http://testserver/web/settings?tab=connections"
             service_forms = (
                 ("telegram", "/web/settings/telegram-accounts/workspace/login", "phone"),
                 ("onec", "/web/settings/onec/connect", "base_url"),
@@ -258,11 +257,13 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 form = step.locator(f'form[action="{action}"]')
                 await expect(form.locator(f'input[name="{field}"]')).to_be_visible()
                 await expect(form.locator('input[name="_csrf"]')).not_to_have_value("")
-                await expect(page).to_have_url(catalog_url)
+                await expect(page).to_have_url(settings_url)
                 await expect(dialog).to_be_hidden()
             await cards.close()
 
-            sandbox = sidebar.locator("[data-source-sandbox]")
+            await page.goto(catalog_url)
+            await expect(page.locator("[data-sources-connect-panel]")).to_have_count(0)
+            sandbox = page.locator("[data-source-sandbox]")
             await expect(sandbox.locator("[data-source-connect]")).to_have_count(0)
             await sandbox.locator("[data-unified-task-editor]").click()
             sandbox_dialog = page.locator("[data-unified-editor-dialog]")
@@ -270,7 +271,8 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await expect(dialog).to_be_hidden()
             sandbox_loader = sandbox_dialog.locator("[data-dialog-loader]")
             await sandbox_loader.wait_for(state="visible")
-            sandbox_geometry = await sandbox_dialog.evaluate("""el => {
+            sandbox_geometry = await sandbox_dialog.evaluate(
+                """el => {
                     const rect = el.getBoundingClientRect();
                     const style = getComputedStyle(el);
                     const loader = el.querySelector("[data-dialog-loader]");
@@ -286,7 +288,8 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                         loaderOverFrame: loaderRect.top === frameRect.top
                             && loaderRect.height === frameRect.height,
                     };
-                }""")
+                }"""
+            )
             assert abs(sandbox_geometry["cx"] - 640) < 2
             assert abs(sandbox_geometry["cy"] - 400) < 2
             assert sandbox_geometry["border"] == "1px 1px 1px 1px"
@@ -295,17 +298,20 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             sandbox_frame = page.frame_locator("[data-unified-editor-dialog] iframe")
             await sandbox_frame.locator("[data-vk-sandbox]").wait_for()
             await sandbox_loader.wait_for(state="hidden")
-            sandbox_panel_style = await sandbox_frame.locator("[data-vk-sandbox]").evaluate("""el => {
+            sandbox_panel_style = await sandbox_frame.locator("[data-vk-sandbox]").evaluate(
+                """el => {
                     const style = getComputedStyle(el);
                     return {
                         border: [style.borderTopWidth, style.borderRightWidth,
                             style.borderBottomWidth, style.borderLeftWidth].join(" "),
                         background: style.backgroundColor,
                     };
-                }""")
+                }"""
+            )
             assert sandbox_panel_style["border"] == "0px 0px 0px 0px"
             assert sandbox_panel_style["background"] == "rgba(0, 0, 0, 0)"
-            loaded_geometry = await sandbox_dialog.evaluate("""el => {
+            loaded_geometry = await sandbox_dialog.evaluate(
+                """el => {
                     const rect = el.getBoundingClientRect();
                     const header = el.querySelector("header").getBoundingClientRect();
                     const frame = el.querySelector("iframe").getBoundingClientRect();
@@ -316,7 +322,8 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                         fits: rect.height <= 800 - 32 + 1,
                         frameFitsHeader: Math.abs(rect.height - header.height - frame.height) <= 2,
                     };
-                }""")
+                }"""
+            )
             assert loaded_geometry["height"] > sandbox_geometry["height"]
             assert loaded_geometry["fits"] is True
             assert loaded_geometry["frameFitsHeader"] is True
@@ -326,15 +333,7 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             assert "← К задачам" not in await sandbox_frame.locator("body").inner_text()
             await sandbox_dialog.locator('header form[method="dialog"] button').click()
             await sandbox_dialog.wait_for(state="hidden")
-            assert page.url.endswith("/web/sources#connect")
-            catalog = page.locator("[data-source-catalog]")
-            open_width = (await catalog.bounding_box())["width"]
-            toggle = page.locator("[data-sources-panel-toggle]")
-            await toggle.click()
-            await expect(sidebar).to_be_hidden()
-            assert (await catalog.bounding_box())["width"] > open_width
-            await toggle.click()
-            await expect(sidebar).to_be_visible()
+            await expect(page).to_have_url(catalog_url)
             search = page.locator("[data-source-search]")
             search_box = await search.bounding_box()
             filter_box = await page.locator('[data-source-filter="all"]').bounding_box()
@@ -352,24 +351,14 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await expect(page.get_by_role("columnheader", name="Доступ")).to_have_count(0)
             await expect(page.locator(".source-name-line .source-access-dot").first).to_be_visible()
             catalog_url = page.url
-            assert "source_query=" in catalog_url and catalog_url.endswith("#connect")
+            assert "source_query=" in catalog_url
             await page.set_viewport_size({"width": 390, "height": 844})
             await page.reload()
-            await page.locator("#context-panel[open]").wait_for()
             for width, height in ((390, 844), (1440, 900)):
                 await page.set_viewport_size({"width": width, "height": height})
                 for theme, motion in (("light", "no-preference"), ("dark", "reduce")):
                     await page.emulate_media(reduced_motion=motion)
                     await page.evaluate("theme => window.AppTheme.setMode(theme)", theme)
-                    if width == 390:
-                        if not await context.is_visible():
-                            await context_trigger.press("Enter")
-                        await open_vk(context)
-                        await page.keyboard.press("Escape")
-                        await expect(context).to_be_hidden()
-                        await expect(context_trigger).to_be_focused()
-                    else:
-                        await open_vk(sidebar)
                     await page.locator("[data-source-search]").fill("no-match-102")
                     assert await page.locator("[data-source-empty]").is_visible()
                     await page.locator("[data-source-search]").fill(source.name[:10])
@@ -504,3 +493,64 @@ async def test_first_chat_turn_immediately_shows_source_confirmation(catalog_own
     assert (await client.get("/web/chat", headers=headers)).json()["awaiting_confirmation"] is True
     with tenant_scope(source.tenant_id), service_permission_scope("source", "view"):
         assert await Source.objects.get(id=source.id) is not None
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize(
+    ("platform", "kind", "external_id"),
+    [("vk", "group", "club123"), ("telegram", "channel", "@example_channel")],
+)
+async def test_first_source_uses_the_authenticated_catalog_create_form(monkeypatch, platform, kind, external_id):
+    calls = []
+
+    async def unexpected_provider(self, method, params, **kwargs):
+        calls.append(method)
+        raise AssertionError("Opening or creating a source must not call the provider")
+
+    monkeypatch.setattr(BaseClient, "_make_request", unexpected_provider)
+    async with await _client() as client:
+        user, tenant_id = await _register(client, "FirstSource")
+        source = None
+        try:
+            await _login(client, user.username)
+            empty = await client.get("/web/sources")
+            assert empty.status_code == 200
+            assert 'href="/web/sources/new"' in empty.text
+            assert "data-source-search" not in empty.text
+            create = await client.get("/web/sources/new")
+            assert create.status_code == 200 and "data-source-create-form" in create.text
+            assert external_id in create.text
+            assert await _platform_id(platform)
+            saved = await client.post(
+                "/web/sources",
+                data={
+                    "_csrf": await _csrf(client, "/web/sources/new"),
+                    "name": "First synthetic source",
+                    "platform": platform,
+                    "source_type": kind,
+                    "external_id": external_id,
+                    "next": "/web/sources/new",
+                },
+                follow_redirects=False,
+            )
+            assert saved.status_code == 302
+            with tenant_scope(tenant_id), service_permission_scope("source", "view"):
+                source = await Source.objects.filter(tenant_id=tenant_id, external_id=external_id).first()
+            assert source is not None and source.owner_user_id == user.id
+            assert saved.headers["location"] == "/web/sources"
+            filled = await client.get("/web/sources")
+            assert "First synthetic source" in filled.text and "data-source-search" in filled.text
+            assert not calls
+            if platform == "vk":
+
+                async def lookup_group(key):
+                    assert key == "123"
+                    return {"id": -123}
+
+                assert "Страница найдена" in await vk_identity(
+                    type("StubVK", (), {"resolve_group": staticmethod(lookup_group)})(), kind, source.external_id
+                )
+        finally:
+            if source:
+                await _drop_source(source.id)
+            await _drop(user, tenant_id)

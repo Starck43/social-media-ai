@@ -1,7 +1,7 @@
 """Rendered checks for P22-T48: source management from the catalog and wizard.
 
-The task moved source management out of the standalone list: creation belongs
-to the task wizard and the wizard opens a compact platform-filtered dialog.
+The standalone list links to contextual creation without embedding a form.
+The task wizard still opens a compact platform-filtered dialog.
 P22-T102 moved the full list from Settings to `/web/sources` under «Агент»;
 old `?tab=sources` bookmarks redirect to the gated page. The detail page loses its «create task» shortcut,
 names only explicitly linked tasks and offers VK authorization when the owner's
@@ -208,8 +208,8 @@ def test_dialog_platform_note_names_the_filter(env: Environment) -> None:
     assert "Для этой платформы пока нет источников." in page
 
 
-def test_sources_page_offers_no_manual_creation(env: Environment) -> None:
-    """Creation moved to the task wizard; the list only reads and deletes."""
+def test_sources_page_keeps_creation_fields_out_of_the_catalog(env: Environment) -> None:
+    """The list renders read/delete controls without embedding the creation form."""
     source = _source(3, "Рабочая стена")
     page = env.get_template("web/sources.html").render(**_table_context(sources=[source]))
     assert source.name in page
@@ -235,10 +235,11 @@ def test_schedule_links_use_the_agent_namespace(env: Environment) -> None:
         assert 'href="/web/tasks/7"' not in page
 
 
-def test_sources_page_empty_state_points_to_the_wizard(env: Environment) -> None:
+def test_sources_page_empty_state_points_to_source_creation(env: Environment) -> None:
     page = env.get_template("web/sources.html").render(**_table_context())
-    assert "Источники создаются мастером настройки задачи." in page
-    assert "Добавить" not in page
+    assert 'href="/web/sources/new"' in page
+    assert "Создать источник" in page
+    assert "Создать задачу" not in page
 
 
 def test_settings_has_no_sources_tab_and_old_bookmark_redirects() -> None:
@@ -323,9 +324,11 @@ def test_detail_offers_vk_authorization_when_the_key_needs_action(env: Environme
     page = env.get_template("web/_source_detail_body.html").render(
         **_detail_context(_source(5, "Стена"), source_owner_id=1, owner_connection=_connection())
     )
-    assert "Сбор и доступ" in page
-    assert 'href="/connections/vk/authorize?next=/web/sources/5"' in page
-    assert "Войти в VK заново" in page
+    sidebar = page.split('<aside class="source-detail-sidebar"', 1)[1].split("</aside>", 1)[0]
+    assert "Внешние источники" in sidebar
+    assert "Режим сбора" in sidebar and "Личное подключение" in sidebar
+    assert 'href="/connections/vk/authorize?next=/web/sources/5"' in sidebar
+    assert "Войти в VK заново" in sidebar
 
 
 def test_detail_hides_the_vk_button_when_nothing_needs_action(env: Environment) -> None:

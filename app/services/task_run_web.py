@@ -331,6 +331,7 @@ async def analyze_pages(session, context, step, inputs, resources):
         raise ValueError("invalid_web_budget")
     summary = "Нет прочитанных публичных страниц. Данных для ответа недостаточно."
     text_truncated = any(page.get("text_truncated", False) for page in pages)
+    output_limits = []
     if pages:
         preferred_model = None
         if scenario.text_llm_model_id:
@@ -358,9 +359,14 @@ async def analyze_pages(session, context, step, inputs, resources):
         )
         if not isinstance(response, dict) or not str(response.get("content") or "").strip():
             raise TaskStepUnavailable("web_analysis_unavailable")
-        summary = str(response["content"])[:MAX_SUMMARY_CHARS]
+        content = str(response["content"])
+        if response.get("finish_reason") in ("length", "max_tokens"):
+            output_limits.append("provider_output_limit")
+        if len(content) > MAX_SUMMARY_CHARS:
+            output_limits.append("stored_output_limit")
+        summary = content[:MAX_SUMMARY_CHARS]
     citations, unused, invalid = _evidence(summary, pages)
-    uncertainty = []
+    uncertainty = list(output_limits)
     if not pages:
         uncertainty.append("no_pages")
     elif not citations:
@@ -395,5 +401,7 @@ async def analyze_pages(session, context, step, inputs, resources):
         [reference],
         len(pages),
         references=(reference,),
-        coverage=({"lane": "web_analysis", "status": "unavailable"},) if invalid or not citations else (),
+        coverage=({"lane": "web_analysis", "status": "unavailable"},)
+        if output_limits or invalid or not citations
+        else (),
     )

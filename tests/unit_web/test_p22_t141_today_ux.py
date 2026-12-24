@@ -250,6 +250,129 @@ def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures
         browser.close()
 
 
+def test_modal_refresh_preserves_selected_run_and_keeps_task_wide_browsing():
+    from playwright.sync_api import expect, sync_playwright
+
+    snapshot = {
+        "workspace_id": 7,
+        "user_id": 10,
+        "scope": "mine",
+        "include_dismissed": False,
+        "by_key": {
+            "brief": {"status": "ok", "brief": {"status": "ok", "time_label": "12:04", "warnings": []}},
+            "today_plan": {"status": "ok", "items": [], "hidden_count": 0, "meta": {"agenda": {}}},
+            "needs_action": {"status": "ok", "meta": {}},
+            "awaiting_reply": {"title": "Ждут ответа", "status": "ok", "items": []},
+            "decisions": {"title": "Ждут решения", "status": "ok", "items": []},
+            "attention": {"status": "ok", "items": []},
+        },
+    }
+    raw_html = _render_dashboard(
+        snapshot,
+        personal_feed={
+            "status": "ok",
+            "window_label": "Завершены за последние 24 часа",
+            "has_older": False,
+            "items": [
+                {
+                    "workspace_id": 7,
+                    "workspace_label": "Workspace 7",
+                    "task_id": 21,
+                    "title": "Результат для обновления",
+                    "origin_label": "Ручной запуск",
+                    "run_id": 501,
+                    "finished_at": NOW,
+                    "href": "/web/tasks/21/results",
+                }
+            ],
+        },
+    )
+    doc = raw_html.replace(
+        "<html>",
+        '<html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+        + "".join(
+            f'<script defer src="/static/js/{asset}.js"></script>'
+            for asset in ("shell", "today-actions", "task-results-modal", "task-editor-dialog")
+        )
+        + "</head>",
+    )
+    doc = doc.replace(
+        "</html>",
+        '<a id="wide-opener" data-task-results-open="/web/tasks/21/results" '
+        'data-task-results-title="Все результаты">Все результаты</a></html>',
+    )
+
+    def snippet(selected):
+        attrs = (
+            ' data-results-selected-run="501" data-results-ack-url="/web/today/results/7/501/seen" '
+            'data-results-ack-task="21" data-results-ack-csrf="csrf-token-123"'
+            if selected
+            else ""
+        )
+        return (
+            f'<div class="task-results-view" data-task-results-view data-results-mode="analysis" '
+            f'data-results-task-id="21" data-results-task-title="#21: Fresh" '
+            f'data-results-card-href="/web/tasks/21"{attrs}>'
+            '<form data-task-digest-toggle action="/web/tasks/21/digest-toggle" method="post">'
+            '<input type="hidden" name="_csrf" value="csrf-token-123">'
+            '<button type="submit">Рассылка</button></form>'
+            '<form data-task-results-delete action="/web/tasks/21/results/delete" method="post">'
+            '<input type="hidden" name="_csrf" value="csrf-token-123">'
+            '<button type="submit">Удалить</button></form>'
+            "</div>"
+        )
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        for mode in ("selected", "wide"):
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            gets = []
+
+            def serve(route):
+                url = urlsplit(route.request.url)
+                if url.netloc != "today.invalid":
+                    return route.abort()
+                if url.path.startswith("/static/"):
+                    asset = ROOT / "app" / url.path.lstrip("/")
+                    return route.fulfill(path=str(asset)) if asset.is_file() else route.fulfill(status=404)
+                if url.path == "/web/tasks/21/results" and route.request.method == "GET":
+                    gets.append(parse_qs(url.query))
+                    return route.fulfill(content_type="text/html; charset=utf-8", body=snippet(mode == "selected"))
+                if url.path in {"/web/tasks/21/digest-toggle", "/web/tasks/21/results/delete"}:
+                    return route.fulfill(json={"ok": True})
+                if url.path == "/web/today/results/7/501/seen":
+                    return route.fulfill(json={"ok": True, "run_id": 501, "task_id": 21})
+                return route.fulfill(content_type="text/html; charset=utf-8", body=doc)
+
+            page.route("**/*", serve)
+            page.goto("https://today.invalid/web/")
+            expect(page.locator('[data-fresh-run="501"]')).to_be_visible()
+            modal = page.locator("#task-results-modal")
+            if mode == "selected":
+                page.locator('[data-fresh-run="501"]').get_by_role("link").click()
+                expect(modal.locator("[data-task-results-view]")).to_be_visible()
+                with page.expect_response(
+                    lambda r: r.request.method == "GET" and urlsplit(r.url).path == "/web/tasks/21/results"
+                ):
+                    modal.get_by_role("button", name="Рассылка").click()
+                assert gets[-1] == {"partial": ["1"], "run_id": ["501"]}
+                with page.expect_response(
+                    lambda r: r.request.method == "GET" and urlsplit(r.url).path == "/web/tasks/21/results"
+                ):
+                    modal.get_by_role("button", name="Удалить").click()
+                assert gets[-1] == {"partial": ["1"], "run_id": ["501"]}
+            else:
+                page.locator("#wide-opener").click()
+                expect(modal.locator("[data-task-results-view]")).to_be_visible()
+                with page.expect_response(
+                    lambda r: r.request.method == "GET" and urlsplit(r.url).path == "/web/tasks/21/results"
+                ):
+                    modal.get_by_role("button", name="Удалить").click()
+                assert gets[-1] == {"partial": ["1"]}
+            page.close()
+        browser.close()
+
+
 # ── AC 2: "С чего начать" agent drawer & task-type source connection panel ──
 
 

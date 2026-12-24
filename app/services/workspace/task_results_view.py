@@ -957,14 +957,19 @@ async def build_task_results_payload(
     last_run_at = runs[-1].effective_at if runs else None
 
     all_terminal_runs = all(getattr(run, "status", None) in {"done", "failed", "cancelled", "skipped"} for run in runs)
+    # A run-filtered view cannot prove task-wide deletion eligibility: the deletion
+    # service locks and checks every run of the task. Suppress those controls here
+    # and leave them on the ordinary task-wide view.
     can_delete_analysis = bool(
-        can_edit
+        run_id is None
+        and can_edit
         and not has_denied_artifacts
         and all_terminal_runs
         and _permits(identity, "aianalytics", ActionType.DELETE)
     )
     can_delete_collected = bool(
-        can_edit
+        run_id is None
+        and can_edit
         and not has_denied_artifacts
         and all_terminal_runs
         and _permits(identity, "collecteditem", ActionType.VIEW)
@@ -1066,7 +1071,16 @@ async def selected_run_displayed(session, identity: tuple, task_id: int, run_id:
         row = await task_service._task(session, task_id, identity)
         payload = await build_task_results_payload(session, identity, row, run_id=run_id)
         return run_id in _displayed_run_ids(payload)
-    except Exception:
+    except (
+        PIIError,
+        ExecutionPlanError,
+        PermissionError,
+        LookupError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
         return False
 
 
@@ -1092,6 +1106,7 @@ def slice_task_results_posts(
     ref_id: int | None = None,
     offset: int = 0,
     limit: int = POSTS_PAGE_SIZE,
+    selected_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Slice one admitted results post list for incremental pagination."""
     if offset < 0 or limit < 1 or limit > MAX_POSTS_PAGE_SIZE:
@@ -1148,6 +1163,7 @@ def slice_task_results_posts(
         "show_source_badge": show_source_badge,
         "posts_list_kind": list_kind,
         "posts_ref_id": ref_id,
+        "selected_run_id": selected_run_id,
         "is_posts_page_fragment": True,
     }
 
@@ -1160,15 +1176,17 @@ async def task_results_posts_page(
     offset: int = 0,
     limit: int = POSTS_PAGE_SIZE,
     sort: str = "desc",
+    run_id: int | None = None,
 ) -> dict[str, Any]:
     """Load task and return one paginated slice of an admitted results post list."""
-    payload = await task_results_payload(task_id, sort=sort)
+    payload = await task_results_payload(task_id, sort=sort, run_id=run_id)
     return slice_task_results_posts(
         payload,
         list_kind=list_kind,
         ref_id=ref_id,
         offset=offset,
         limit=limit,
+        selected_run_id=run_id,
     )
 
 

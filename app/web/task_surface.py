@@ -11,6 +11,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import PositiveInt
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -2084,6 +2085,14 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
 
 
+def _parse_results_run_id(raw: str | None) -> int | None:
+    if raw in (None, ""):
+        return None
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 18 or not 0 < int(raw) < 2**63:
+        raise HTTPException(404, "Task results unavailable")
+    return int(raw)
+
+
 @router.get("/tasks/{task_id:int}/results", response_class=HTMLResponse)
 async def task_hub_results(
     request: Request,
@@ -2094,11 +2103,7 @@ async def task_hub_results(
 ):
     from app.services.workspace.task_results_view import task_results_payload
 
-    selected_run_id = None
-    if run_id not in (None, ""):
-        if not run_id.isascii() or not run_id.isdecimal() or len(run_id) > 18 or not 0 < int(run_id) < 2**63:
-            raise HTTPException(404, "Task results unavailable")
-        selected_run_id = int(run_id)
+    selected_run_id = _parse_results_run_id(run_id)
     try:
         if selected_run_id is None:
             payload = await task_results_payload(task_id, sort=sort)
@@ -2108,6 +2113,8 @@ async def task_hub_results(
         raise HTTPException(403, "Task results unavailable") from None
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task results unavailable") from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Task results unavailable") from None
 
     from app.web.digests import task_digest_link
 
@@ -2200,22 +2207,28 @@ async def task_hub_results_posts(
     offset: int = Query(0, ge=0),
     limit: int = Query(10, ge=1, le=50),
     sort: Literal["asc", "desc"] = Query("desc"),
+    run_id: str | None = Query(None),
 ):
     from app.services.workspace.task_results_view import task_results_posts_page
 
+    selected_run_id = _parse_results_run_id(run_id)
+    page_kwargs = {
+        "list_kind": list_kind,
+        "ref_id": ref_id,
+        "offset": offset,
+        "limit": limit,
+        "sort": sort,
+    }
+    if selected_run_id is not None:
+        page_kwargs["run_id"] = selected_run_id
     try:
-        page = await task_results_posts_page(
-            task_id,
-            list_kind=list_kind,
-            ref_id=ref_id,
-            offset=offset,
-            limit=limit,
-            sort=sort,
-        )
+        page = await task_results_posts_page(task_id, **page_kwargs)
     except PermissionError:
         raise HTTPException(403, "Task results unavailable") from None
     except (PlannerUnavailable, LookupError, ValueError):
         raise HTTPException(404, "Task result posts unavailable") from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Task result posts unavailable") from None
 
     return render(request, "web/_post_evidence_items.html", **page)
 

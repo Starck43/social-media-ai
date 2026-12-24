@@ -413,8 +413,11 @@
         if (!resultsUrl) return;
         const state = panel.dataset.resultsState || "";
         if (state === "loading" || (!force && state === "loaded")) return;
+        const currentView = panel.querySelector("[data-task-results-view]");
+        const selectedRunId = currentView?.getAttribute("data-results-selected-run") || "";
         panel.dataset.resultsState = "loading";
         const ok = await loadResultsPartial(panel, resultsUrl, {
+            selectedRunId,
             onLoaded: () => {
                 panel.dataset.resultsState = "loaded";
             },
@@ -966,7 +969,11 @@
                 if (!toggleForm.isConnected) return;
                 if (modal && modal.open && modal.contains(toggleForm)) {
                     const view = toggleForm.closest("[data-task-results-view]");
-                    await loadResultsIntoModal(`/web/tasks/${view.dataset.resultsTaskId}/results`);
+                    const selectedRunId = view?.getAttribute("data-results-selected-run") || "";
+                    await loadResultsIntoModal(
+                        `/web/tasks/${view.dataset.resultsTaskId}/results`,
+                        selectedRunId ? { runId: selectedRunId } : {}
+                    );
                 } else {
                     const panel = toggleForm.closest("[data-task-results-panel]");
                     if (panel) {
@@ -1001,8 +1008,9 @@
             if (!form.isConnected) return;
             if (inModal && modal.open && modal.contains(form)) {
                 const view = form.closest("[data-task-results-view]");
+                const selectedRunId = view?.getAttribute("data-results-selected-run") || "";
                 const href = `/web/tasks/${view.dataset.resultsTaskId}/results`;
-                await loadResultsIntoModal(href);
+                await loadResultsIntoModal(href, selectedRunId ? { runId: selectedRunId } : {});
             } else if (panel && panel.isConnected) {
                 await loadEmbeddedResultsPanel(panel, { force: true });
             }

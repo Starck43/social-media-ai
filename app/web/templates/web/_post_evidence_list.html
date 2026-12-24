@@ -19,7 +19,7 @@
     {% if _can_page and _remaining > 0 %}
     <div class="task-results-posts-pager"
          data-posts-pager
-         data-posts-next-url="/web/tasks/{{ task.id }}/results/posts?list={{ posts_list_kind }}{% if posts_ref_id %}&amp;ref_id={{ posts_ref_id }}{% endif %}&amp;offset={{ _visible_posts|length }}&amp;limit={{ _page_size }}"
+         data-posts-next-url="/web/tasks/{{ task.id }}/results/posts?list={{ posts_list_kind }}{% if posts_ref_id %}&amp;ref_id={{ posts_ref_id }}{% endif %}{% if selected_run_id is defined and selected_run_id %}&amp;run_id={{ selected_run_id }}{% endif %}&amp;offset={{ _visible_posts|length }}&amp;limit={{ _page_size }}"
          data-posts-remaining="{{ _remaining }}">
         <span class="task-results-posts-sentinel" data-posts-sentinel aria-hidden="true"></span>
         <button type="button" class="task-results-posts-more" data-posts-more>Показать ещё ({{ _remaining }})</button>

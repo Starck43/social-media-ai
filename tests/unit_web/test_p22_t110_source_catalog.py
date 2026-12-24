@@ -33,7 +33,7 @@ def test_access_freshness_and_usage_are_distinct():
     assert "Без проверки более 24 ч" in body and "Проверок ещё не было" in body
 
 
-def test_panel_and_catalog_restore_filter_query_and_hash():
+def test_catalog_restores_filter_query_hash_and_can_reset_no_matches():
     def serve(route):
         path = urlsplit(route.request.url).path
         if path == "/web/sources":
@@ -50,16 +50,7 @@ def test_panel_and_catalog_restore_filter_query_and_hash():
         page.set_default_timeout(3500)
         page.route("**/*", serve)
         page.goto("https://app.invalid/web/sources?tenant_id=7#connect")
-        panel = page.locator("[data-sources-connect-panel]")
-        toggle = page.locator("[data-sources-panel-toggle]")
-        for motion in ("no-preference", "reduce"):
-            page.emulate_media(reduced_motion=motion)
-            toggle.click()
-            expect(panel).to_be_hidden()
-            assert panel.evaluate("el => el.inert")
-            toggle.click()
-            expect(panel).to_be_visible()
-            assert not panel.evaluate("el => el.inert")
+        expect(page.locator("[data-sources-connect-panel]")).to_have_count(0)
         page.locator('[data-source-filter="attention"]').click()
         page.locator("[data-source-search]").fill("Стена")
         assert "tenant_id=7" in page.url and page.url.endswith("#connect")
@@ -67,6 +58,12 @@ def test_panel_and_catalog_restore_filter_query_and_hash():
         expect(page.locator("[data-source-search]")).to_have_value("Стена")
         expect(page.locator('[data-source-filter="attention"]')).to_have_attribute("aria-pressed", "true")
         expect(page.locator("[data-source-row]:visible")).to_have_count(1)
+        page.locator("[data-source-search]").fill("not present")
+        expect(page.locator("[data-source-empty]")).to_be_visible()
+        page.locator("[data-source-reset]").click()
+        expect(page.locator("[data-source-search]")).to_be_focused()
+        expect(page.locator("[data-source-row]:visible")).to_have_count(3)
+        assert "tenant_id=7" in page.url and "source_query=" not in page.url
         browser.close()
 
 

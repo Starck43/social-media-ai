@@ -13,10 +13,12 @@ from app.web.source_catalog import source_service_specs
 from app.web.source_connect import workspace_state
 from tests.unit_web.test_p22_t48_source_management import ROOT
 from tests.unit_web.test_p22_t103_source_detail import render
-from tests.unit_web.test_q_24_source_services import HOME, PANEL, catalog
+from tests.unit_web.test_q_24_source_services import PANEL, catalog
+from tests.unit_web.test_q_33_menu_and_connect import _editor_markup
 
 __source_only__ = True
 SETTINGS = "https://app.invalid/web/settings?tab=channels"
+EDITOR = "https://app.invalid/web/tasks/new"
 CONNECTION = "/web/settings/workspace-connections"
 
 
@@ -58,22 +60,16 @@ def test_source_services_are_catalogued_and_never_promote_unknown_or_denied_acce
         "mailru_cloud",
     }
     page = BeautifulSoup(catalog([], email_state="add"), "html.parser")
-    sidebar = page.select_one(PANEL)
-    assert {button["data-source-connect"] for button in sidebar.select("button[data-source-connect]")} == {
-        "vk",
-        "email",
-        "yandex_disk",
-    }
-    assert sidebar.select_one('[data-service-state="unknown"]').parent.get_text(strip=True) == "Облако Mail.ru"
-    assert sidebar.select_one('[data-service-state="unavailable"]') is None
-    readonly = BeautifulSoup(catalog([], readonly=True), "html.parser").select_one(PANEL)
-    assert readonly.select_one("[data-source-connect]") is None
+    assert page.select_one(PANEL) is None
+    assert page.select_one("[data-source-connect]") is None
+    readonly = BeautifulSoup(catalog([], readonly=True), "html.parser")
+    assert readonly.select_one("[data-source-connect], [href='/web/sources/new']") is None
 
 
 @pytest.mark.parametrize(("width", "theme"), [(1440, "dark"), (390, "light")])
 def test_destinations_and_mail_confirmation(width, theme):
     rows, steps = [], []
-    settings_html, source_html = settings_page(), catalog([], email_state="add")
+    settings_html, editor_html = settings_page(), _editor_markup(False)
 
     def respond(route):
         req = route.request
@@ -88,8 +84,8 @@ def test_destinations_and_mail_confirmation(width, theme):
         if req.url == SETTINGS:
             route.fulfill(content_type="text/html", body=settings_html)
             return
-        if parts.path == "/web/sources":
-            route.fulfill(content_type="text/html", body=source_html)
+        if req.url == EDITOR:
+            route.fulfill(content_type="text/html", body=editor_html)
             return
         assert req.headers.get("x-source-connect") == "email"
         assert parts.path in {"/web/settings", CONNECTION, f"{CONNECTION}/19/check"}
@@ -156,13 +152,14 @@ def test_destinations_and_mail_confirmation(width, theme):
             " parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.75"
         )
 
-        page.goto(HOME)
+        page.goto(EDITOR)
         page.evaluate("theme => window.AppTheme.setMode(theme)", theme)
-        wrapper = page.locator(PANEL)
-        if width == 390:
-            page.locator(".source-connect-trigger").press("Enter")
-            wrapper = page.locator("#context-panel")
-        launcher = wrapper.locator('[data-source-connect="email"]')
+        title = page.locator("#create-title")
+        title.fill("Несохранённое письмо")
+        page.get_by_role("button", name="Мастер настройки", exact=True).click()
+        page.locator('input[name="task_type"][value="mail"]').check()
+        page.locator('[data-task-step="type"] [data-task-next]').click()
+        launcher = page.locator('[data-task-step="mail"] [data-source-connect="email"]')
         launcher.press("Enter")
         dialog = page.locator("#source-connect-dialog")
         mailru = dialog.locator('[data-provider="mailru_mail"]')
@@ -177,13 +174,10 @@ def test_destinations_and_mail_confirmation(width, theme):
         expect(dialog.locator(".source-connect-success")).to_have_count(0)
         dialog.get_by_role("button", name="Проверить вход по IMAP").click()
         expect(dialog.locator(".source-connect-success")).to_contain_text("Сервис подключён")
-        expect(launcher).to_have_count(0)
-        expect(page).to_have_url(HOME)
+        expect(page).to_have_url(EDITOR)
         page.keyboard.press("Escape")
-        if width == 390:
-            expect(wrapper).to_be_hidden()
-            expect(page.locator(".source-connect-trigger")).to_be_focused()
-        else:
-            expect(page.locator("#page-content")).to_be_focused()
+        expect(dialog).to_be_hidden()
+        expect(launcher).to_be_focused()
+        expect(title).to_have_value("Несохранённое письмо")
         assert steps == [CONNECTION, f"{CONNECTION}/19/check", f"{CONNECTION}/19/check"]
         browser.close()

@@ -22,6 +22,12 @@
 {% if (sources or resources|default([]) or limited|default(false)) and perms and perms.can('source', 'create') %}
 <a class="ui-button ui-button-primary" href="/web/sources/new">{{ icon('plus') }} Создать источник</a>
 {% endif %}
+{% if sources and perms and perms.can('plannertask', 'view') %}
+<span data-source-sandbox>
+    <a class="ui-button ui-button-quiet" href="/web/tasks/discovery/sandbox" data-unified-task-editor
+       data-unified-task-title="Песочница поиска" data-unified-task-editor-variant="centered">{{ icon('search') }} Песочница поиска</a>
+</span>
+{% endif %}
 {% endblock %}
 {% block content %}
 <div class="source-catalog" data-source-catalog>

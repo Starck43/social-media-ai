@@ -187,3 +187,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
     - [P22-T141-F1 — Fix new-task dock context conflict, scheduled-run plan state and Today UI polish](../tasks/p22-t141-f1.md). **TODO**.
 142. [P22-T142 — Task list run state: upward action menu, failure reason, restart, status borders](../audit/p22/p22-t142.md). **DONE** (2026-12-24; accepted `68b1ca5ba`, integrated `origin/dev`).
 143. [P22-T143 — Contextual source onboarding and lean source catalog](../tasks/p22-t143.md).
+144. [P22-T144 — Mobile shell navigation and drawer](../tasks/p22-t144.md).

@@ -23,6 +23,7 @@ from app.models import (
     TenantUser,
     User,
 )
+from app.models.managers.base_manager import BaseManager
 from app.models.planner import TaskRun
 from app.services.digest import subscriptions
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -48,8 +49,7 @@ async def expire_audit(workspace):
                 pass
 
 
-async def _existing_subscription(session, workspace, task_id, *, foreign=False):
-    """Seed an existing row directly. No public creation or queue admission."""
+async def _existing_alias(session, workspace, task_id, *, foreign=False):
     tenant = workspace.tenants[0].id
     alias = AgentTask(
         tenant_id=workspace.tenants[1].id if foreign else tenant,
@@ -61,6 +61,13 @@ async def _existing_subscription(session, workspace, task_id, *, foreign=False):
     )
     session.add(alias)
     await session.flush()
+    return alias
+
+
+async def _existing_subscription(session, workspace, task_id, *, foreign=False):
+    """Seed an existing row directly. No public creation or queue admission."""
+    tenant = workspace.tenants[0].id
+    alias = await _existing_alias(session, workspace, task_id, foreign=foreign)
     sub = DigestSubscription(
         tenant_id=tenant,
         task_id=task_id,
@@ -466,6 +473,73 @@ async def test_same_workspace_private_task_is_hidden_from_another_member(workspa
     assert response.status_code == 403
     async with async_session_maker() as session:
         assert (await session.get(DigestSubscription, prepared.sid)).is_active
+
+
+@pytest.mark.parametrize("operation", ["create", "foreign", "bulk"])
+async def test_manager_cannot_create_subscription(workspace, operation):
+    assert DigestSubscription.objects is None
+    manager = BaseManager(DigestSubscription)
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Unsubscribed"))
+        async with async_session_maker() as db:
+            alias = await _existing_alias(db, workspace, task.id, foreign=operation == "foreign")
+            values = dict(task_id=task.id, schedule_id=alias.id, period="day")
+            transaction = db.get_transaction()
+            with pytest.raises(PermissionError, match="Direct writes are disabled for DigestSubscription"):
+                if operation == "bulk":
+                    await manager.bulk_create([values], session=db)
+                else:
+                    await manager.create(session=db, **values)
+            assert transaction is not None and db.get_transaction() is transaction
+            assert not await manager.exists(session=db)
+            await db.rollback()
+
+
+@pytest.mark.parametrize("operation", ["relink", "retarget", "resume", "delete_id", "delete_filter", "delete_manager"])
+async def test_manager_cannot_rewrite_or_drop_subscription(workspace, operation):
+    manager = BaseManager(DigestSubscription)
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Existing subscription"))
+        other = await task_service.create(CreateTask(title="Different task"))
+        async with async_session_maker() as db:
+            sub = await _existing_subscription(db, workspace, task.id)
+            sub.protected_handoff = {"mode": "confirmed"}
+            sid, original = sub.id, sub.schedule_id
+            alternate = await _existing_alias(db, workspace, other.id, foreign=True)
+            day = datetime.now(timezone.utc).date()
+            batch = DigestSubscriptionBatch(
+                tenant_id=sub.tenant_id, subscription_id=sid, period_start=day, period_end=day, status="sent"
+            )
+            db.add(batch)
+            await db.flush()
+            point = await db.begin_nested()
+            await subscriptions.configure(db, task.id, "no", timezone_name="UTC")
+            await db.flush()
+            rows = manager.filter(id=sid, session=db)
+            with pytest.raises(PermissionError, match="Direct writes are disabled for DigestSubscription"):
+                if operation == "relink":
+                    await manager.update_by_id(sid, session=db, schedule_id=alternate.id)
+                elif operation == "retarget":
+                    await rows.update(task_id=other.id)
+                elif operation == "resume":
+                    await rows.update(is_active=True)
+                elif operation == "delete_id":
+                    await manager.delete_by_id(sid, session=db)
+                elif operation == "delete_filter":
+                    await rows.delete()
+                else:
+                    await manager.delete(id=sid, session=db)
+            assert db.get_nested_transaction() is point
+            await db.refresh(sub)
+            await db.refresh(batch)
+            assert (sub.task_id, sub.schedule_id, sub.is_active) == (task.id, original, False)
+            assert sub.protected_handoff == {"mode": "cancelled"}
+            assert (batch.subscription_id, batch.status) == (sid, "sent")
+            await point.rollback()
+            restored = await manager.get(id=sid, session=db)
+            assert restored.is_active and restored.protected_handoff == {"mode": "confirmed"}
+            await db.rollback()
+        assert not await manager.exists()
 
 
 @pytest.mark.parametrize("kind", ["wrong_name", "wrong_job", "foreign", "owner", "valid"])

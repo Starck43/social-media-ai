@@ -2,7 +2,9 @@
 {% set _decisions = decisions | default({'items': [], 'total': 0}) %}
 {% set _heading = "Согласования команд" if proposals | default(none) else "Ждут моего решения" %}
 {% if _decisions['total'] == 0 %}
-<p class="task-hub-note">{{ icon('clock-check') }}<span>{{ _heading }} · нет</span></p>
+    {% if _filter_decisions | default(false) %}
+    <p class="task-hub-note">{{ icon('clock-check') }}<span>{{ _heading }} · нет</span></p>
+    {% endif %}
 {% else %}
 <section class="ui-card task-hub-panel" aria-labelledby="task-decisions-title">
     <h2 id="task-decisions-title">

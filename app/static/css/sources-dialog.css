@@ -233,9 +233,19 @@ dialog[open].sources-dialog {
     }
 }
 
+.sources-table th.sources-table-platform-col,
+.sources-table td.sources-table-platform {
+    width: 1%;
+    text-align: center;
+    white-space: nowrap;
+}
+.sources-table td.sources-table-platform .ui-platform-icon {
+    vertical-align: middle;
+}
+
 .source-catalog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .source-catalog [hidden] { display: none !important; }
-.source-catalog .sources-table { min-width: 40rem; }
+.source-catalog .sources-table { min-width: 36rem; }
 /* Names and IDs may be long. Platform and type labels must wrap at words
    in both views, not shrink to a single character on narrow screens. */
 .sources-table td:nth-child(2),
@@ -247,6 +257,126 @@ dialog[open].sources-dialog {
     white-space: nowrap;
     overflow-wrap: normal;
     word-break: normal;
+}
+
+@media (max-width: 639px) {
+    .source-catalog .sources-table-wrap {
+        overflow-x: hidden;
+    }
+
+    .source-catalog .sources-table {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .source-catalog .sources-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .source-catalog .sources-table tbody {
+        display: block;
+        width: 100%;
+    }
+
+    .source-catalog .sources-table tbody tr {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            "platform name actions"
+            "type type actions"
+            "state state actions";
+        align-items: center;
+        column-gap: 0.5rem;
+        row-gap: 0.15rem;
+        padding: 0.65rem 0.75rem;
+        border-bottom: 1px solid var(--color-border);
+    }
+
+    .source-catalog .sources-table tbody tr:last-child {
+        border-bottom: 0;
+    }
+
+    .source-catalog .sources-table td {
+        display: block;
+        width: auto;
+        min-width: 0;
+        max-width: none;
+        padding: 0;
+        border: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .source-catalog .sources-table td:first-child {
+        grid-area: name;
+        min-width: 0;
+        max-width: none;
+    }
+
+    .source-catalog .sources-table td:first-child .sources-table-meta {
+        margin-inline-start: 1rem;
+    }
+
+    .source-catalog .sources-table td.sources-table-platform {
+        grid-area: platform;
+        width: auto;
+        align-self: start;
+        padding-top: 0.15rem;
+    }
+
+    .source-catalog .sources-table td.sources-table-type {
+        grid-area: type;
+        font-size: 0.75rem;
+        color: var(--color-text-secondary);
+        padding-inline-start: 1.75rem;
+    }
+
+    .source-catalog .sources-table td.sources-table-state {
+        grid-area: state;
+        font-size: 0.75rem;
+        color: var(--color-text-secondary);
+        padding-inline-start: 1.75rem;
+    }
+
+    .source-catalog .sources-table td.sources-table-state .sources-table-meta {
+        display: inline;
+        margin-top: 0;
+    }
+
+    .source-catalog .sources-table td.sources-table-state .sources-table-meta::before {
+        content: " · ";
+    }
+
+    .source-catalog .sources-table td.sources-table-actions {
+        grid-area: actions;
+        width: auto;
+        min-width: 0;
+        align-self: start;
+    }
+
+    .source-catalog .source-row-btn {
+        min-width: 36px;
+        min-height: 36px;
+        padding: 0.35rem;
+        justify-content: center;
+    }
+
+    .source-catalog .source-row-btn > span:not(.shell-select-chevron),
+    .source-catalog .source-row-btn .shell-select-chevron {
+        display: none;
+    }
+
+    .source-catalog .source-name-line {
+        flex-wrap: wrap;
+        gap: 0.35rem;
+    }
 }
 .source-tools, .source-actions {
     display: flex;

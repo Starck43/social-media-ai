@@ -17,11 +17,13 @@
         {% for item in rows %}
         {% set _is_done = item.get('is_done') or item.get('task_status') == 'done' %}
         {% set _sched_done = (not _is_done) and item.get('schedule_run_done') %}
+        {% set _is_snoozed = (not _is_done) and (bucket == 'snoozed' or item.get('is_paused') or item.get('actor_state') == 'snoozed') %}
+        {% set _check_state = 'done' if _is_done else ('overdue' if bucket == 'overdue' else ('snoozed' if _is_snoozed else 'open')) %}
         {% set _manage_href = (item.href ~ '?tab=manage') if (item.get('canonical') and '?' not in item.href) else item.href %}
         <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row today-task-card{% if _is_done %} today-done-row{% endif %}">
             {% if _is_done %}
                 {% if item.get('can_reopen') and item.get('task_version') %}
-                <label class="today-check-wrap" title="Вернуть задачу в открытые">
+                <label class="today-check-wrap today-check-wrap--status-{{ _check_state }}" title="Вернуть задачу в открытые">
                     <input type="checkbox"
                            checked
                            class="today-complete-checkbox"
@@ -33,13 +35,13 @@
                     {{ choice_check() }}
                 </label>
                 {% else %}
-                <label class="today-check-wrap today-check-wrap--done">
+                <label class="today-check-wrap today-check-wrap--done today-check-wrap--status-{{ _check_state }}">
                     <input type="checkbox" checked disabled aria-label="Выполнено: {{ item.title }}">
                     {{ choice_check() }}
                 </label>
                 {% endif %}
             {% elif item.get('can_complete') and item.get('task_version') %}
-            <label class="today-check-wrap" title="{{ 'Выполнено по расписанию — нажмите, чтобы закрыть задачу' if _sched_done else 'Отметить задачу выполненной' }}">
+            <label class="today-check-wrap today-check-wrap--status-{{ _check_state }}" title="{{ 'Выполнено по расписанию — нажмите, чтобы закрыть задачу' if _sched_done else 'Отметить задачу выполненной' }}">
                 <input type="checkbox"
                        {% if _sched_done %}checked data-schedule-checked="1"{% endif %}
                        class="today-complete-checkbox"
@@ -52,8 +54,13 @@
                 {{ choice_check() }}
             </label>
             {% elif _sched_done %}
-            <label class="today-check-wrap today-check-wrap--done">
+            <label class="today-check-wrap today-check-wrap--done today-check-wrap--status-{{ _check_state }}">
                 <input type="checkbox" checked disabled data-schedule-checked="1" aria-label="Выполнено по расписанию: {{ item.title }}">
+                {{ choice_check() }}
+            </label>
+            {% elif _is_snoozed and item.get('canonical') %}
+            <label class="today-check-wrap today-check-wrap--done today-check-wrap--status-snoozed" title="Отложено или приостановлено">
+                <input type="checkbox" disabled aria-label="Отложено: {{ item.title }}">
                 {{ choice_check() }}
             </label>
             {% else %}
@@ -110,6 +117,45 @@
                            title="Поручить агенту">{{ icon('chat') }}</a>
                         {% endif %}
 
+                        {% if item.get('canonical') and not _is_done and not item.get('is_paused') and item.get('has_scenario') %}
+                            {% if item.get('active_run') %}
+                            <a href="{{ item.href }}#run-{{ item.active_run.id }}"
+                               class="ui-button ui-button-icon today-run-icon-btn today-run-icon-btn--active"
+                               data-task-run-open
+                               data-task-run-prompt-stop="1"
+                               data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
+                               data-task-run-cancel-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/cancel"
+                               data-task-run-csrf="{{ csrf | default('') }}"
+                               data-task-run-task-url="{{ item.href }}"
+                               data-task-run-title="{{ item.title }}"
+                               data-today-run="{{ item.id }}"
+                               aria-label="Ход выполнения задачи: {{ item.title }}"
+                               title="{{ 'В очереди' if item.active_run.status == 'pending' else 'Выполняется' }}: посмотреть ход">
+                                <span class="task-hub-run-spinner" aria-hidden="true"></span>
+                            </a>
+                            {% elif item.get('run_revision') %}
+                            <form method="post" action="/web/tasks/{{ item.id }}/run" class="today-inline-run-form" data-task-run-form
+                                  data-task-run-title="{{ item.title }}" data-task-run-task-url="{{ item.href }}">
+                                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                                <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
+                                <input type="hidden" name="request_key" value="today-run-{{ item.id }}-{{ item.get('run_revision') }}">
+                                <button type="submit"
+                                        class="ui-button ui-button-icon today-run-icon-btn"
+                                        data-today-run="{{ item.id }}"
+                                        aria-label="Запустить задачу: {{ item.title }}"
+                                        title="Запустить задачу">{{ icon('zap') }}</button>
+                            </form>
+                            {% else %}
+                            <a class="ui-button ui-button-icon today-run-icon-btn"
+                               href="{{ item.href }}#task-editor-automation"
+                               data-unified-task-editor
+                               data-unified-task-title="{{ item.title }}"
+                               data-today-run="{{ item.id }}"
+                               aria-label="Запустить задачу: {{ item.title }}"
+                               title="Запустить задачу">{{ icon('zap') }}</a>
+                            {% endif %}
+                        {% endif %}
+
                         {% if item.get('stale_or_unavailable') and item.get('marker_label') %}
                         {{ status_chip(item.get('marker_label'), tone='warning', icon_name='alert', extra_class='today-meta-chip', data_attrs={'data-today-stale-marker': true}) }}
                         {% endif %}
@@ -126,7 +172,7 @@
                     {% endif %}
                 </div>
 
-                {% set _has_meta = (_is_done and item.get('time_label') and item.get('time_label') != '—') or (not _is_done and item.get('canonical') and (item.get('deadline_label') or bucket == 'overdue' or item.get('recurring') or item.get('is_team'))) or (not _is_done and not item.get('canonical') and (item.get('time_label') or item.get('summary'))) %}
+                {% set _has_meta = (_is_done and item.get('time_label') and item.get('time_label') != '—') or (not _is_done and item.get('canonical')) or (not _is_done and not item.get('canonical') and (item.get('time_label') or item.get('summary'))) %}
                 {% if _has_meta %}
                 <div class="today-row-meta-line">
                     <p class="today-row-meta">
@@ -134,8 +180,12 @@
                         {%- if item.time_label and item.time_label != '—' %}{{ item.time_label }}{% endif -%}
                     {%- elif item.get('canonical') -%}
                         {%- set _parts = namespace(has=false) -%}
-                        {%- if item.deadline_label -%}<span{% if bucket == 'overdue' %} class="today-late"{% endif %}>Срок: {{ item.deadline_label }}</span>{%- set _parts.has = true -%}
-                        {%- elif bucket == 'overdue' -%}<span class="today-late">Просрочено</span>{%- set _parts.has = true -%}{%- endif -%}
+                        {%- if bucket == 'overdue' and item.get('priority') -%}
+                            <span class="task-hub-pill task-hub-priority task-hub-priority--{{ item.priority }} today-overdue-priority" data-today-overdue-priority="{{ item.priority }}">{{ icon('flag') }}<span>{{ item.priority_label }} приоритет</span></span>
+                            {%- set _parts.has = true -%}
+                        {%- endif -%}
+                        {%- if item.deadline_label -%}{% if _parts.has %} {% endif %}<span{% if bucket == 'overdue' %} class="today-late"{% endif %}>Срок: {{ item.deadline_label }}</span>{%- set _parts.has = true -%}
+                        {%- elif bucket == 'overdue' -%}{% if _parts.has %} {% endif %}<span class="today-late">Просрочено</span>{%- set _parts.has = true -%}{%- endif -%}
                         {%- if item.get('recurring') -%}
                             {%- if _parts.has %} · {% endif -%}
                             <span>По расписанию</span>
@@ -143,9 +193,11 @@
                             {%- if item.get('next_run_label') %} · Следующий: {{ item.get('next_run_label') }}{% endif -%}
                             {%- set _parts.has = true -%}
                         {%- endif -%}
+                        {%- if _parts.has %} · {% endif -%}
                         {%- if item.get('is_team') -%}
-                            {%- if _parts.has %} · {% endif -%}
-                            <span data-today-task-team>Командная</span>
+                            <span class="today-visibility-marker" role="img" aria-label="Командная задача" title="Командная задача" data-today-task-team>{{ icon('users', 'today-visibility-icon') }}</span>
+                        {%- else -%}
+                            <span class="today-visibility-marker" role="img" aria-label="Личная задача" title="Личная задача" data-today-task-personal>{{ icon('user', 'today-visibility-icon') }}</span>
                         {%- endif -%}
                     {%- else -%}
                         {%- if item.time_label %}<span class="today-event-time">{{ item.time_label }}</span>{% endif -%}

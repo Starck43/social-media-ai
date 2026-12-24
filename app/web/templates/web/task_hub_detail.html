@@ -77,7 +77,7 @@
 {% block title %}#{{ task.id }}: {{ task.title }} — Задачи{% endblock %}
 {% block page_heading %}#{{ task.id }}: {{ task.title }}{% endblock %}
 
-{% block page_context %}{% include "web/_task_header_pills.html" %}{% endblock %}
+{% block page_context %}{% if not embedded_editor %}{% include "web/_task_header_pills.html" %}{% endif %}{% endblock %}
 
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
@@ -173,6 +173,9 @@
 
     <div class="task-workspace-grid" data-task-workspace-grid>
     <section class="task-editor--panel task-drawer-shell" aria-label="Карточка задачи">
+        {% if embedded_editor %}
+        {% include "web/_task_header_pills.html" %}
+        {% endif %}
         <div class="task-workspace-toolbar">
         <div class="task-drawer-tabs" role="tablist" aria-label="Режимы карточки задачи">
             {% if not is_new_assist %}

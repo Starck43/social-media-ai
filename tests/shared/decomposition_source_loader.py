@@ -7,6 +7,7 @@ Unknown dependencies still follow the original loader's normal import policy.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from tests.source_import_isolation import load_isolated_source
 
@@ -20,6 +21,7 @@ DEPENDENCIES = {
     ),
     "app/models/managers/query_compilation.py": ("app.models.managers.lookup_compiler",),
     "app/models/managers/relation_loading.py": ("app.models.managers.lookup_compiler",),
+    "app/models/managers/job_lifecycle.py": ("app.models.managers.task_inputs",),
     "app/models/managers/job_manager.py": ("app.models.managers.job_lifecycle",),
     "app/models/managers/agent_task_manager.py": ("app.models.managers.task_inputs",),
     "app/jobs/handlers.py": ("app.jobs.job_handlers.digest", "app.jobs.job_handlers.prune"),
@@ -40,3 +42,12 @@ def load_decomposed_source(name, path, imports=None, *, module_imports=None):
                 dependency, ROOT / (dependency.replace(".", "/") + ".py"), bindings
             )
     return load_isolated_source(name, path, bindings, module_imports=module_imports)
+
+
+def load_schedule_storage(check_guards):
+    """Use the real schedule gate with the caller's explicit catalog observation."""
+    return load_decomposed_source(
+        "app.tasks._queue_schedule_storage",
+        ROOT / "app/tasks/schedule_storage.py",
+        {"app.tasks.maintenance": SimpleNamespace(check_guards=check_guards)},
+    )

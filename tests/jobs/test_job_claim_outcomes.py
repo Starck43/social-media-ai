@@ -15,6 +15,8 @@ from unittest.mock import AsyncMock
 
 import test_returned_job_failures as fixtures
 
+from tests.shared.decomposition_source_loader import load_schedule_storage
+
 CLAIMS = fixtures.CLAIMS
 NOW = datetime(2026, 10, 10, tzinfo=timezone.utc)
 PRIVATE = "PRIVATE-CUSTOMER-AND-SQL"
@@ -27,6 +29,7 @@ def row(**changes):
         job_type="learn",
         agent_task_id=9,
         task_run_id=None,
+        initiated_by_user_id=None,
         status="running",
         attempts=2,
         started_at=NOW,
@@ -198,13 +201,12 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 self.tenant_id = previous
 
+        self.check_guards = AsyncMock(return_value=True)
         modules = {
+            "app.tasks.schedule_storage": load_schedule_storage(self.check_guards),
             "app.models.managers.base_manager": fixtures.module_with(BaseManager=Base),
-            **dict.fromkeys(("app.models.scheduling.job",), fixtures.module_with(Job=model)),
-            **dict.fromkeys(
-                ("app.models.scheduling.agent_task", "app.models.scheduling.agent_task"),
-                fixtures.module_with(AgentTask=self.task_model),
-            ),
+            "app.models.scheduling.job": fixtures.module_with(Job=model),
+            "app.models.scheduling.agent_task": fixtures.module_with(AgentTask=self.task_model),
             "sqlalchemy": fixtures.module_with(select=Query),
             "app.core.database": fixtures.module_with(async_session_maker=lambda: Session(self)),
             "app.core.config": fixtures.module_with(settings=SimpleNamespace(JOB_RETRY_BACKOFF_SECONDS=300)),
@@ -220,12 +222,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
             "app.models.managers._claim_manager_test", "app/models/managers/job_manager.py", modules
         )
         self.manager = module.JobManager()
-        self.manager._record_task_result = AsyncMock(side_effect=self.project)
-
-    async def project(self, claim, **kwargs):
-        self.assertTrue(self.committed)
-        self.assertEqual(claim, self.claim)
-        self.assertEqual(self.tenant_id, claim.tenant_id)
+        self.assertFalse(hasattr(self.manager, "_record_task_result"))
 
     async def test_success_locks_full_identity_and_commits_job_and_task_before_receipt(self):
         receipt = await self.manager.mark_done(7, result={"status": "ok"}, llm_cost=0, claim=self.claim)
@@ -237,7 +234,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
             dict(self.queries[0].criteria),
             dict(id=7, tenant_id=31, job_type="learn", agent_task_id=9, status="running", attempts=2, started_at=NOW),
         )
-        self.manager._record_task_result.assert_not_awaited()  # No detached legacy projection.
+        self.check_guards.assert_awaited_once()
         self.assertEqual((self.task.last_status, self.task.last_error), ("ok", None))
         self.assertEqual(self.task.last_run_at, self.stored.finished_at)
         self.assertTrue(self.committed)
@@ -263,13 +260,13 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 receipt = await self.manager.mark_failed(7, "old", result={"old": True}, llm_cost=99, claim=self.claim)
                 self.assertEqual(receipt.acknowledgement, CLAIMS.OutcomeAck.CLAIM_LOST)
                 self.assertEqual(vars(self.stored), before)
-        self.manager._record_task_result.assert_not_awaited()
+        self.check_guards.assert_not_awaited()
 
     async def test_missing_row_loses_without_projection(self):
         self.stored = None
         receipt = await self.manager.mark_done(7, claim=self.claim)
         self.assertEqual(receipt.acknowledgement, CLAIMS.OutcomeAck.CLAIM_LOST)
-        self.manager._record_task_result.assert_not_awaited()
+        self.check_guards.assert_not_awaited()
 
     async def test_heartbeat_change_does_not_revoke_generation(self):
         self.stored.locked_at = NOW + timedelta(minutes=1)
@@ -281,7 +278,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.stored.status, "pending")
         # This test deliberately avoids wall-time equality; exact DB test checks generation policy.
         self.assertGreaterEqual(self.stored.run_at, datetime.now(timezone.utc) + timedelta(seconds=590))
-        self.manager._record_task_result.assert_not_awaited()
+        self.check_guards.assert_not_awaited()
 
     async def test_inline_failure_is_terminal_and_unknown_cost_stays_unknown(self):
         receipt = await self.manager.mark_failed(
@@ -289,7 +286,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(receipt.acknowledgement, CLAIMS.OutcomeAck.FAILED)
         self.assertIsNone(self.stored.llm_cost)
-        self.manager._record_task_result.assert_not_awaited()
+        self.check_guards.assert_awaited_once()
         self.assertEqual((self.task.last_status, self.task.last_error), ("failed", "failed"))
         self.assertTrue(self.committed)
 
@@ -319,7 +316,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, PRIVATE):
             await self.manager.mark_done(7, claim=self.claim)
         self.assertEqual(self.sessions, 1)
-        self.manager._record_task_result.assert_not_awaited()
+        self.check_guards.assert_awaited_once()
 
     async def test_task_write_failure_rolls_back_job_and_returns_no_receipt(self):
         before_job = deepcopy(vars(self.stored))
@@ -330,7 +327,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vars(self.stored), before_job)
         self.assertEqual(vars(self.task), before_task)
         self.assertFalse(self.committed)
-        self.manager._record_task_result.assert_not_awaited()
+        self.check_guards.assert_not_awaited()
 
     async def test_missing_or_foreign_task_is_a_write_error_not_success_or_claim_loss(self):
         foreign = SimpleNamespace(
@@ -344,7 +341,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     await self.manager.mark_done(7, result={"status": "ok"}, claim=self.claim)
                 self.assertEqual(vars(self.stored), before)
                 self.assertFalse(self.committed)
-        self.manager._record_task_result.assert_not_awaited()
+        self.assertEqual(self.check_guards.await_count, 2)
 
     async def test_retry_does_not_write_task_summary(self):
         before = deepcopy(vars(self.task))

@@ -16,9 +16,6 @@ CLAIMS = manager_fixtures.CLAIMS
 class CancelManagerTests(unittest.IsolatedAsyncioTestCase):
     setUp = manager_fixtures.ManagerBoundaryTests.setUp
 
-    async def project(self, *args, **kwargs):
-        self.fail("Cancellation must not call the legacy Task projection")
-
     async def test_matching_snapshot_returns_only_after_commit_and_preserves_evidence(self):
         before = vars(self.stored).copy()
         requested_at = datetime.now(timezone.utc)
@@ -31,7 +28,7 @@ class CancelManagerTests(unittest.IsolatedAsyncioTestCase):
         for key, value in before.items():
             if key not in {"status", "error", "finished_at"}:
                 self.assertEqual(getattr(self.stored, key), value, key)
-        self.manager._record_task_result.assert_not_awaited()
+        self.check_guards.assert_not_awaited()
 
     async def test_every_identity_component_and_running_status_is_required(self):
         for changes in (

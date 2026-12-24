@@ -57,9 +57,6 @@ class PolicyTests(unittest.TestCase):
 class CancellationBoundaryTests(unittest.IsolatedAsyncioTestCase):
     setUp = claim_fixtures.ManagerBoundaryTests.setUp
 
-    async def project(self, *args, **kwargs):
-        self.fail("Cancellation must not invoke detached task projection")
-
     async def test_actual_cancel_is_unconfirmed_and_late_outcomes_cannot_overwrite_evidence(self):
         self.stored.result = {"external_effect": "unresolved"}
         self.stored.llm_cost = 0.25
@@ -77,7 +74,7 @@ class CancellationBoundaryTests(unittest.IsolatedAsyncioTestCase):
         receipt = await self.manager.mark_failed(7, "late failure", allow_retry=True, claim=self.claim)
         self.assertEqual(receipt.acknowledgement, claim_fixtures.CLAIMS.OutcomeAck.CLAIM_LOST)
         self.assertEqual(vars(self.stored), cancelled)
-        self.manager._record_task_result.assert_not_awaited()
+        self.check_guards.assert_not_awaited()
 
 
 class QueueSurfaceTests(unittest.IsolatedAsyncioTestCase):

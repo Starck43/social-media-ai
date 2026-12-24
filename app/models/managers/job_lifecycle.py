@@ -13,8 +13,8 @@ if TYPE_CHECKING:
     from ..scheduling.job import Job
 
 
-async def _project_run(session, tenant_id, run_id, job_id, status, *, code=None):
-    if run_id is not None:
+async def _project_run(session, tenant_id, run_id, job_id, job_type, status, *, code=None):
+    if job_type == "task.execute" and run_id is not None:
         from app.services.task_run_worker import project_job_status
 
         await project_job_status(session, tenant_id, run_id, job_id, status, code=code)
@@ -63,7 +63,7 @@ class JobLifecycleMixin:
         specific job). Cross-tenant by nature: a worker must be able to pick up
         any workspace's job, and the CLI must be able to run any job at all.
         """
-        from sqlalchemy import select
+        from sqlalchemy import or_, select
 
         from app.core.database import async_session_maker
         from app.jobs.attempt_budget import available_attempt_budget
@@ -79,6 +79,8 @@ class JobLifecycleMixin:
                         JobModel.status == "pending",
                         JobModel.run_at <= now,
                         available_attempt_budget(JobModel),
+                        # An ordinary handler must never inherit a canonical run.
+                        or_(JobModel.task_run_id.is_(None), JobModel.job_type == "task.execute"),
                         where_clause,
                     )
                     .order_by(JobModel.run_at.asc())
@@ -92,7 +94,7 @@ class JobLifecycleMixin:
                 job.locked_at = now
                 job.started_at = now
                 job.attempts = (job.attempts or 0) + 1
-                await _project_run(session, job.tenant_id, job.task_run_id, job.id, "running")
+                await _project_run(session, job.tenant_id, job.task_run_id, job.id, job.job_type, "running")
                 await session.flush()
                 # Detach-safe: return after commit, expire_on_commit handles state
                 return job
@@ -298,7 +300,7 @@ class JobLifecycleMixin:
         and this returns False. Canonical retries can also be cancelled because
         their checkpoint tracks the effects committed by earlier attempts.
         """
-        from sqlalchemy import or_, update
+        from sqlalchemy import and_, or_, update
 
         from app.core.database import async_session_maker
         from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR
@@ -315,11 +317,14 @@ class JobLifecycleMixin:
                         .where(
                             JobModel.id == job_id,
                             JobModel.status == "pending",
-                            or_(JobModel.attempts == 0, JobModel.task_run_id.is_not(None)),
+                            or_(
+                                JobModel.attempts == 0,
+                                and_(JobModel.job_type == "task.execute", JobModel.task_run_id.is_not(None)),
+                            ),
                             *scope,
                         )
                         .values(status="failed", error=CANCELLED_BEFORE_START_ERROR, finished_at=now)
-                        .returning(JobModel.tenant_id, JobModel.task_run_id, JobModel.id)
+                        .returning(JobModel.tenant_id, JobModel.task_run_id, JobModel.id, JobModel.job_type)
                         .execution_options(synchronize_session=False)
                     )
                 ).one_or_none()
@@ -439,12 +444,15 @@ class JobLifecycleMixin:
                         cancellation["settled"] = False
                     previous = row.result if isinstance(row.result, dict) else {}
                     row.result = {**previous, "cancellation": cancellation}
-                await _project_run(session, row.tenant_id, row.task_run_id, row.id, "cancelled", code="task_cancelled")
+                await _project_run(
+                    session, row.tenant_id, row.task_run_id, row.id, row.job_type, "cancelled", code="task_cancelled"
+                )
             # Return success only after the cancellation commit is acknowledged.
         return True
 
-    @staticmethod
+    @classmethod
     async def _write_task_outcome(
+        cls,
         session: "AsyncSession",
         claim: "JobClaim",
         *,
@@ -460,12 +468,12 @@ class JobLifecycleMixin:
         """
         from sqlalchemy import select
 
-        from ..scheduling.agent_task import AgentTask
+        schedule = await cls._schedule_model(session)
 
         task = (
             await session.execute(
-                select(AgentTask)
-                .where(AgentTask.id == claim.agent_task_id, AgentTask.tenant_id == claim.tenant_id)
+                select(schedule)
+                .where(schedule.id == claim.agent_task_id, schedule.tenant_id == claim.tenant_id)
                 .with_for_update()
             )
         ).scalar_one_or_none()
@@ -474,9 +482,9 @@ class JobLifecycleMixin:
         task.last_run_at = completed_at
         task.last_status = status
         task.last_error = error
-        from app.models.managers.agent_task_manager import AgentTaskManager
+        from .task_inputs import TaskInputsMixin
 
-        if status == "ok" and AgentTaskManager.wants_deactivate_after_success(task.payload):
+        if status == "ok" and TaskInputsMixin.wants_deactivate_after_success(task.payload):
             # A trial task asked to stop after its first success. Same
             # transaction as the outcome: the task never reads "ok" while
             # still scheduled to fire again.
@@ -530,8 +538,12 @@ class JobLifecycleMixin:
                         .with_for_update()
                     )
                 ).scalar_one_or_none()
-                if row is None or (
-                    claim.job_type == "task.execute" and await claimed_task_run(session, row, claim) is None
+                if (
+                    row is None
+                    or row.initiated_by_user_id != claim.initiated_by_user_id
+                    or row.task_run_id != claim.task_run_id
+                    or (claim.job_type != "task.execute" and row.task_run_id is not None)
+                    or (claim.job_type == "task.execute" and await claimed_task_run(session, row, claim) is None)
                 ):
                     return JobOutcomeReceipt(claim, OutcomeAck.CLAIM_LOST, error="Job claim no longer owned")
                 now = datetime.now(timezone.utc)
@@ -570,7 +582,9 @@ class JobLifecycleMixin:
 
                     run_status = "unknown" if outcome_unconfirmed(row.error) else row.status
                     run_code = {"failed": "task_execution_failed", "unknown": "task_outcome_unknown"}.get(run_status)
-                    await _project_run(session, row.tenant_id, row.task_run_id, row.id, run_status, code=run_code)
+                    await _project_run(
+                        session, row.tenant_id, row.task_run_id, row.id, row.job_type, run_status, code=run_code
+                    )
                 receipt = JobOutcomeReceipt(claim, ack, result=deepcopy(row.result), error=row.error)
             # A receipt is returned only after BOTH rows' commit is acknowledged.
         return receipt
@@ -639,6 +653,7 @@ class JobLifecycleMixin:
             JobModel.error,
             JobModel.task_run_id,
             JobModel.id,
+            JobModel.job_type,
         )
         async with async_session_maker() as session:
             async with session.begin():
@@ -673,10 +688,15 @@ class JobLifecycleMixin:
                         .execution_options(synchronize_session=False)
                     )
                 ).all()
-                for tenant_id, task_id, attempt_started_at, error, run_id, job_id in (*budget_stopped, *quarantined):
-                    await _project_run(session, tenant_id, run_id, job_id, "unknown", code="task_outcome_unknown")
-                    # A mixed reference cannot authorize a second, legacy projection.
-                    if run_id is None:
+                for tenant_id, task_id, attempt_started_at, error, run_id, job_id, job_type in (
+                    *budget_stopped,
+                    *quarantined,
+                ):
+                    await _project_run(
+                        session, tenant_id, run_id, job_id, job_type, "unknown", code="task_outcome_unknown"
+                    )
+                    # Never use the legacy link on a canonical or mixed job.
+                    if run_id is None and job_type != "task.execute":
                         await self._write_stopped_task_outcome(
                             session, tenant_id, task_id, attempt_started_at=attempt_started_at, error=error, now=now
                         )
@@ -698,8 +718,9 @@ class JobLifecycleMixin:
             raise TenantContextError("Stale recovery requires a tenant scope or an explicit bypass")
         return [model.tenant_id == tenant_id]
 
-    @staticmethod
+    @classmethod
     async def _write_stopped_task_outcome(
+        cls,
         session: "AsyncSession",
         tenant_id: int,
         task_id: Optional[int],
@@ -718,14 +739,14 @@ class JobLifecycleMixin:
             return
         from sqlalchemy import or_, update
 
-        from ..scheduling.agent_task import AgentTask
+        schedule = await cls._schedule_model(session)
 
         await session.execute(
-            update(AgentTask)
+            update(schedule)
             .where(
-                AgentTask.id == task_id,
-                AgentTask.tenant_id == tenant_id,
-                or_(AgentTask.last_run_at.is_(None), AgentTask.last_run_at <= attempt_started_at),
+                schedule.id == task_id,
+                schedule.tenant_id == tenant_id,
+                or_(schedule.last_run_at.is_(None), schedule.last_run_at <= attempt_started_at),
             )
             .values(last_status="failed", last_error=error, last_run_at=now)
             .execution_options(synchronize_session=False)

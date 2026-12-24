@@ -2,33 +2,26 @@
 
 import pytest
 
-from app.core.config import settings
-from app.core.database import async_session_maker
 from app.jobs import dispatcher
 from app.models import Job, TenantChannel
-from app.models.billing.billing import PersonalBillingAccount
-from app.services.billing.payer import configure_current_personal_account, consent_current_user_as_task_payer
+from app.services.billing.payer import consent_current_user_as_task_payer
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.fixtures.scheduled_payer import scheduled_payer
 from tests.shared.legacy_task_creation import create_legacy_schedule
-from tests.shared.payer_cleanup import purge_task_payer_consents
 
 
 @pytest.fixture
 async def digest_delivery(workspace, monkeypatch):
     tenant = workspace.tenants[0]
-    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
-    with workspace.scope():
-        account = await configure_current_personal_account("1.00")
-        try:
-            await TenantChannel.objects.create(
-                tenant_id=tenant.id, channel="telegram", chat_id="@chan", is_active=True, is_digest_target=True
-            )
-            yield
-        finally:
-            await purge_tenant_audit_events(tenant.id)
-            await purge_task_payer_consents(tenant.id)
-            async with async_session_maker() as db, db.begin():
-                await db.delete(await db.get(PersonalBillingAccount, account.id))
+    async with scheduled_payer(workspace, monkeypatch):
+        with workspace.scope():
+            try:
+                await TenantChannel.objects.create(
+                    tenant_id=tenant.id, channel="telegram", chat_id="@chan", is_active=True, is_digest_target=True
+                )
+                yield
+            finally:
+                await purge_tenant_audit_events(tenant.id)
 
 
 async def make_schedule(**fields):

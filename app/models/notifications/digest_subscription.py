@@ -22,6 +22,8 @@ S = settings.DB_SCHEMA
 
 
 class DigestSubscription(Base, TenantScopedMixin, TimestampMixin):
+    # Only the lifecycle services may change schedule ownership or remove subscription history.
+    __allow_direct_write__ = False
     __tablename__ = "digest_subscriptions"
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "task_id"], [f"{S}.tasks.tenant_id", f"{S}.tasks.id"], ondelete="CASCADE"),

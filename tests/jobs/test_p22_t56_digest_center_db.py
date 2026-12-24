@@ -241,6 +241,7 @@ async def test_stale_schedule_cannot_rearm_or_advance(workspace, kind):
 async def test_preview_is_scoped_and_repeated_send_is_blocked(workspace, vk_sources, client):
     own = await prepare(workspace, vk_sources, title="Included analysis")
     other = await prepare(workspace, vk_sources, title="Excluded analysis")
+    assert own.sid != other.sid
     response = await client.get(f"/web/digests/preview?subscription_id={own.sid}")
     assert response.status_code == 200
     from bs4 import BeautifulSoup

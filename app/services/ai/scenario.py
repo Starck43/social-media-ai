@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from sqlalchemy import select
 
+from app.core.tenant_context import current_tenant_id
 from app.models import AgentScenario
 from app.types import AgentActionType
 
@@ -104,7 +105,6 @@ async def _scenario_limit_reason() -> Optional[str]:
     resolving it from one place keeps the service free of a tenant parameter it
     would only forward.
     """
-    from app.core.tenant_context import current_tenant_id
     from app.models.managers.tenant_manager import tenants
     from app.services.tenancy.limits import check_scenario_limit
 
@@ -278,28 +278,43 @@ async def _legacy_scenario_storage(session) -> bool:
     return False
 
 
+def _valid_row_id(value: object) -> bool:
+    return type(value) is int and 0 < value <= 2_147_483_647
+
+
+def _selected_workspace(tenant_id: int) -> bool:
+    selected = current_tenant_id()
+    return _valid_row_id(selected) and type(tenant_id) is int and tenant_id == selected
+
+
+async def _scenario_schedule_model(session):
+    if not await _legacy_scenario_storage(session):
+        return None
+    from app.models.scheduling.agent_task import AgentTask
+
+    return AgentTask
+
+
 async def linked_source_scenario(source_id: int, tenant_id: int) -> AgentScenario | None:
     """A taskless run inherits a pin only when all active explicit pins agree.
 
     Include paused schedules as before. Native task plans are private to their
     runs and never supply a shared source default.
     """
-    if any(type(value) is not int or value <= 0 for value in (source_id, tenant_id)):
+    if not _selected_workspace(tenant_id) or not _valid_row_id(source_id):
         return None
 
     from app.core.database import async_session_maker
-    from app.models import AgentTask, Source
-    from app.models.scheduling.agent_task import agent_task_sources
+    from app.models import Source
 
     async with async_session_maker() as session:
-        if not await _legacy_scenario_storage(session):
+        schedule = await _scenario_schedule_model(session)
+        if schedule is None:
             return None
-        links = agent_task_sources.c
         pins = (
-            select(AgentTask.agent_scenario_id)
-            .join(agent_task_sources, links.agent_task_id == AgentTask.id)
-            .join(Source, Source.id == links.source_id)
-            .where(AgentTask.tenant_id == tenant_id, Source.tenant_id == tenant_id, Source.id == source_id)
+            select(schedule.agent_scenario_id)
+            .join(schedule.sources)
+            .where(schedule.tenant_id == tenant_id, Source.tenant_id == tenant_id, Source.id == source_id)
         )
         scenarios = await AgentScenario.objects.filter(
             AgentScenario.id.in_(pins), session=session, tenant_id=tenant_id, is_active=True
@@ -309,18 +324,26 @@ async def linked_source_scenario(source_id: int, tenant_id: int) -> AgentScenari
 
 async def active_scenario_schedules(tenant_id: int, scenario_id: int | None):
     """Historical usage for callers with the separate schedule view grant."""
+    if not _selected_workspace(tenant_id) or (scenario_id is not None and not _valid_row_id(scenario_id)):
+        return []
+
     from app.core.database import async_session_maker
-    from app.models import AgentTask
 
     async with async_session_maker() as session:
-        if not await _legacy_scenario_storage(session):
+        schedule = await _scenario_schedule_model(session)
+        if schedule is None:
             return []
-        qs = AgentTask.objects.filter(session=session, tenant_id=tenant_id, is_active=True)
-        if scenario_id is not None:
-            qs = qs.filter(agent_scenario_id=scenario_id)
-        else:
-            qs = qs.filter(agent_scenario_id__isnull=False)
-        return await qs.order_by(AgentTask.name, AgentTask.id)
+        pin = schedule.agent_scenario_id
+        query = (
+            select(schedule.id, schedule.name, pin)
+            .where(
+                schedule.tenant_id == tenant_id,
+                schedule.is_active.is_(True),
+                pin == scenario_id if scenario_id is not None else pin.is_not(None),
+            )
+            .order_by(schedule.name, schedule.id)
+        )
+        return (await session.execute(query)).all()
 
 
 class ScenarioService:
@@ -458,9 +481,28 @@ class ScenarioService:
         Historical results (`AIAnalytics`, `CollectedItem`, `TaskRun`, prior
         `TaskPlanRevision`s) and the tasks themselves are preserved intact.
         """
+        missing = {
+            "deleted": False,
+            "not_found": True,
+            "paused_tasks": 0,
+            "paused_legacy_tasks": 0,
+            "detached_legacy_tasks": 0,
+            "total_paused": 0,
+        }
+        if tenant_id is None:
+            tenant_id = current_tenant_id()
+        if (
+            not _selected_workspace(tenant_id)
+            or not _valid_row_id(scenario_id)
+            or (actor_user_id is not None and not _valid_row_id(actor_user_id))
+        ):
+            return missing
+
+        from sqlalchemy.orm import load_only
+
         from app.core.database import async_session_maker
         from app.core.pii import PIIError, decrypt_pii, encrypt_pii
-        from app.models import AgentTask, TaskPlanRevision
+        from app.models import TaskPlanRevision
         from app.models.planner import Task, TaskPlanBinding, TaskTrigger
         from app.services.execution_plan_contracts import ExecutionPlanError
         from app.services.task_chat import _latest_definition
@@ -469,21 +511,21 @@ class ScenarioService:
 
         now = datetime.now(timezone.utc)
         async with async_session_maker() as session:
-            query = select(AgentScenario).where(AgentScenario.id == int(scenario_id))
-            if tenant_id is not None:
-                query = query.where(AgentScenario.tenant_id == int(tenant_id))
+            query = select(AgentScenario).where(AgentScenario.id == scenario_id, AgentScenario.tenant_id == tenant_id)
             scenario = await session.scalar(query.with_for_update())
             if scenario is None:
-                return {
-                    "deleted": False,
-                    "not_found": True,
-                    "paused_tasks": 0,
-                    "paused_legacy_tasks": 0,
-                    "detached_legacy_tasks": 0,
-                    "total_paused": 0,
-                }
+                return missing
 
             sc_tenant_id = scenario.tenant_id
+            schedule = await _scenario_schedule_model(session)
+            if schedule is not None:
+                # The FK would otherwise silently SET NULL outside the selected workspace.
+                foreign = select(schedule.id).where(
+                    schedule.agent_scenario_id == scenario.id, schedule.tenant_id != sc_tenant_id
+                )
+                if await session.scalar(select(foreign.exists())):
+                    return missing
+
             sc_name = scenario.name
             pause_comment = f"Сценарий «{sc_name}» удалён — назначьте новый сценарий перед возобновлением"
 
@@ -594,10 +636,11 @@ class ScenarioService:
                     paused_canonical += 1
 
             legacy_tasks = []
-            if await _legacy_scenario_storage(session):
+            if schedule is not None:
                 query = (
-                    select(AgentTask)
-                    .where(AgentTask.tenant_id == sc_tenant_id, AgentTask.agent_scenario_id == scenario.id)
+                    select(schedule)
+                    .options(load_only(schedule.id, schedule.agent_scenario_id, schedule.is_active))
+                    .where(schedule.tenant_id == sc_tenant_id, schedule.agent_scenario_id == scenario.id)
                     .with_for_update()
                 )
                 legacy_tasks = (await session.scalars(query)).all()
@@ -622,7 +665,7 @@ class ScenarioService:
         return {
             "deleted": True,
             "not_found": False,
-            "id": int(scenario_id),
+            "id": scenario_id,
             "name": sc_name,
             "paused_tasks": paused_canonical,
             "paused_legacy_tasks": paused_legacy,

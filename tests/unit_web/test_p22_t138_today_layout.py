@@ -272,14 +272,21 @@ def test_single_primary_cta_and_theme_safe_markup():
     completed_details = dom.select_one("details.today-completed")
     assert completed_details is not None and completed_details.has_attr("open")
 
-    # Only overdue, today, and completed-today render in "Мой план" (borderless container).
+    # Minimal plan groups plus the restore-only hidden group render in the borderless plan.
     plan = dom.select_one('[data-today-section="today_plan"]')
     assert "ui-card" not in (plan.get("class") or [])
     assert [g["data-agenda-group"] for g in plan.select("[data-agenda-group]")] == [
         "overdue",
         "today",
         "completed",
+        "snoozed",
     ]
+    hidden_snoozed = plan.select_one('[data-today-hidden-tasks="snoozed"] [data-agenda-group="snoozed"]')
+    assert hidden_snoozed is not None and "Подождать правки от клиента" in hidden_snoozed.get_text()
+    assert hidden_snoozed.select_one('button[name="operation"][value="restore"]') is not None
+    assert not hidden_snoozed.select(
+        'button[name="operation"][value="snooze"], button[name="operation"][value="dismiss"]'
+    )
 
     # Unified borderless X close button on right sidebars across templates.
     sidebar_close = dom.select_one("[data-today-sidebar-close]")

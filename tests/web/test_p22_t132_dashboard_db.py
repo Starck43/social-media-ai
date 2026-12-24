@@ -413,7 +413,15 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                         <= datetime.now(timezone.utc) + timedelta(hours=4)
                     )
                     assert saved.dismissed is False and saved.seen_at is None
-                await expect(pg.locator(f'[data-today-item="plan:task:{t1.id}:{paused.id}"]')).to_have_count(0)
+                await expect(
+                    pg.locator(f'[data-agenda-group="today"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
+                ).to_have_count(0)
+                snoozed_row = pg.locator(
+                    f'[data-today-hidden-tasks="snoozed"] [data-agenda-group="snoozed"] '
+                    f'[data-today-item="plan:task:{t1.id}:{paused.id}"]'
+                )
+                await expect(snoozed_row).to_be_visible()
+                await expect(snoozed_row.get_by_role("button", name=f"Вернуть: {paused.title}")).to_be_visible()
                 # Reload and new login (new cookie) must preserve this user's snooze/unread independently.
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_be_visible()
@@ -489,7 +497,142 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 assert (await pg.goto("/web/?scope=team&show_dismissed=1")).status == 200
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_have_count(0)
-                await expect(pg.locator(f'[data-today-item="plan:task:{t1.id}:{paused.id}"]')).to_have_count(0)
+                await expect(
+                    pg.locator(f'[data-agenda-group="today"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
+                ).to_have_count(0)
+                snoozed_row = pg.locator(
+                    f'[data-today-hidden-tasks="snoozed"] [data-agenda-group="snoozed"] '
+                    f'[data-today-item="plan:task:{t1.id}:{paused.id}"]'
+                )
+                await expect(snoozed_row).to_be_visible()
+                async with async_session_maker() as db:
+                    reads_before_restore = set(
+                        await db.scalars(
+                            select(today_result_reads.c.run_id).where(
+                                today_result_reads.c.tenant_id == t1.id,
+                                today_result_reads.c.user_id == user.id,
+                            )
+                        )
+                    )
+                    assert (
+                        await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == paused.id))
+                        == "todo"
+                    )
+                async with pg.expect_navigation(wait_until="domcontentloaded"):
+                    await snoozed_row.get_by_role("button", name=f"Вернуть: {paused.title}").click()
+                await expect(
+                    pg.locator(f'[data-agenda-group="today"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
+                ).to_be_visible()
+                await expect(pg.locator('[data-today-hidden-tasks="snoozed"]')).to_have_count(0)
+                async with async_session_maker() as db:
+                    state = today_task_dispositions.c
+                    restored_state = (
+                        await db.execute(
+                            select(state.snoozed_until, state.dismissed).where(
+                                state.tenant_id == t1.id, state.user_id == user.id, state.task_id == paused.id
+                            )
+                        )
+                    ).one()
+                    assert restored_state.snoozed_until is None and restored_state.dismissed is False
+                    assert (
+                        await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == paused.id))
+                        == "todo"
+                    )
+                    reads_after_restore = set(
+                        await db.scalars(
+                            select(today_result_reads.c.run_id).where(
+                                today_result_reads.c.tenant_id == t1.id,
+                                today_result_reads.c.user_id == user.id,
+                            )
+                        )
+                    )
+                    assert reads_after_restore == reads_before_restore
+                dismiss_resp = await client.post(
+                    "/web/today/item-state",
+                    form={
+                        "_csrf": csrf,
+                        "item_key": f"plan:task:{t1.id}:{paused.id}",
+                        "operation": "dismiss",
+                        "scope": "team",
+                        "show_dismissed": "1",
+                    },
+                    max_redirects=0,
+                )
+                assert dismiss_resp.status == 303
+                location = urlsplit(dismiss_resp.headers["location"])
+                assert location.path == "/web/"
+                assert parse_qs(location.query) == {"scope": ["team"], "show_dismissed": ["1"]}
+                assert (await pg.goto(dismiss_resp.headers["location"])).status == 200
+                await expect(
+                    pg.locator(f'[data-agenda-group="today"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
+                ).to_have_count(0)
+                dismissed_row = pg.locator(
+                    f'[data-today-hidden-tasks="dismissed"] [data-agenda-group="dismissed"] '
+                    f'[data-today-item="plan:task:{t1.id}:{paused.id}"]'
+                )
+                await expect(dismissed_row).to_be_visible()
+                await expect(dismissed_row.get_by_role("button", name=f"Вернуть: {paused.title}")).to_be_visible()
+                async with async_session_maker() as db:
+                    state = today_task_dispositions.c
+                    dismissed_state = (
+                        await db.execute(
+                            select(state.snoozed_until, state.dismissed).where(
+                                state.tenant_id == t1.id, state.user_id == user.id, state.task_id == paused.id
+                            )
+                        )
+                    ).one()
+                    assert dismissed_state.dismissed is True and dismissed_state.snoozed_until is None
+                    assert (
+                        await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == paused.id))
+                        == "todo"
+                    )
+                default_home = await client.get("/web/?scope=team")
+                assert default_home.status == 200
+                default_home_dom = BeautifulSoup(await default_home.text(), "html.parser")
+                toggle_link = default_home_dom.select_one("[data-today-toggle-dismissed]")
+                assert toggle_link is not None and "Показать скрытые" in toggle_link.get_text()
+                assert (
+                    default_home_dom.select_one(
+                        f'[data-today-hidden-tasks="dismissed"] [data-today-item="plan:task:{t1.id}:{paused.id}"]'
+                    )
+                    is None
+                )
+                import httpx
+
+                async with async_session_maker() as db, db.begin():
+                    await db.execute(
+                        update(Task)
+                        .where(Task.tenant_id == t1.id, Task.id == paused.id)
+                        .values(assignee_id=workspace.other_user.id)
+                    )
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                ) as other_client:
+                    other_login = await other_client.get("/web/login")
+                    other_csrf = BeautifulSoup(other_login.text, "html.parser").select_one('input[name="_csrf"]')[
+                        "value"
+                    ]
+                    other_logged = await other_client.post(
+                        "/web/login",
+                        data={"username": workspace.other_user.username, "password": pw, "_csrf": other_csrf},
+                        follow_redirects=False,
+                    )
+                    assert other_logged.status_code == 302
+                    other_home = await other_client.get("/web/?scope=team&show_dismissed=1")
+                    assert other_home.status_code == 200
+                    other_dom = BeautifulSoup(other_home.text, "html.parser")
+                    assert (
+                        other_dom.select_one(
+                            f'[data-agenda-group="today"] [data-today-item="plan:task:{t1.id}:{paused.id}"]'
+                        )
+                        is not None
+                    )
+                    assert (
+                        other_dom.select_one(
+                            f'[data-today-hidden-tasks] [data-today-item="plan:task:{t1.id}:{paused.id}"]'
+                        )
+                        is None
+                    )
                 ctl = pg.locator(f'[data-today-complete="{due.id}"]')
                 complete_path = f"/web/tasks/{due.id}/complete"
                 offset = len(server_responses)
@@ -580,6 +723,53 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 await pg.set_viewport_size({"width": 390, "height": 844})
                 await pg.emulate_media(color_scheme="dark")
                 await pg.reload()
+                dismissed_row = pg.locator(
+                    f'[data-today-hidden-tasks="dismissed"] [data-agenda-group="dismissed"] '
+                    f'[data-today-item="plan:task:{t1.id}:{paused.id}"]'
+                )
+                await expect(dismissed_row).to_be_visible()
+                async with async_session_maker() as db:
+                    reads_before_dismissed_restore = set(
+                        await db.scalars(
+                            select(today_result_reads.c.run_id).where(
+                                today_result_reads.c.tenant_id == t1.id,
+                                today_result_reads.c.user_id == user.id,
+                            )
+                        )
+                    )
+                    assert (
+                        await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == paused.id))
+                        == "todo"
+                    )
+                async with pg.expect_navigation(wait_until="domcontentloaded"):
+                    await dismissed_row.get_by_role("button", name=f"Вернуть: {paused.title}").click()
+                await expect(
+                    pg.locator(f'[data-agenda-group="today"] [data-today-item="plan:task:{t1.id}:{paused.id}"]')
+                ).to_be_visible()
+                await expect(pg.locator('[data-today-hidden-tasks="dismissed"]')).to_have_count(0)
+                async with async_session_maker() as db:
+                    state = today_task_dispositions.c
+                    cleared_state = (
+                        await db.execute(
+                            select(state.snoozed_until, state.dismissed).where(
+                                state.tenant_id == t1.id, state.user_id == user.id, state.task_id == paused.id
+                            )
+                        )
+                    ).one()
+                    assert cleared_state.snoozed_until is None and cleared_state.dismissed is False
+                    assert (
+                        await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == paused.id))
+                        == "todo"
+                    )
+                    reads_after_dismissed_restore = set(
+                        await db.scalars(
+                            select(today_result_reads.c.run_id).where(
+                                today_result_reads.c.tenant_id == t1.id,
+                                today_result_reads.c.user_id == user.id,
+                            )
+                        )
+                    )
+                    assert reads_after_dismissed_restore == reads_before_dismissed_restore
                 await expect(pg.locator(f'[data-fresh-run="{r2}"]')).to_have_count(0)
                 await expect(
                     pg.locator(f'a[data-today-delegate][href="/web/chat?conversation=task:{ready.id}"]')
@@ -1639,6 +1829,128 @@ async def test_signed_selected_collection_paging_keeps_run_and_blocks_second_pag
                     )
             finally:
                 await browser.close()
+
+
+async def test_signed_historical_analysis_after_collect_only_plan_visible_before_ack_modal_and_standalone(
+    workspace, vk_sources, monkeypatch
+):
+    from playwright.async_api import async_playwright, expect
+
+    from app.models import AIAnalytics
+    from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+    from tests.web.test_p22_t132_feed_db import _record, _task
+
+    require_isolated_schema()
+    user = workspace.user
+    tenant = workspace.tenants[0]
+    source = vk_sources[0]
+    now = datetime.now(timezone.utc)
+    task = await _task(workspace, 0, "Historical analysis after collect-only plan")
+    plan = json.loads(_vk_collect(source))
+    analysis_ids = []
+    async with async_session_maker() as db, db.begin():
+        for index in (1, 2):
+            row = AIAnalytics(
+                tenant_id=tenant.id,
+                source_id=source,
+                analysis_date=now.date(),
+                analysis_fingerprint=f"p22t141-history-{index}-{uuid4().hex}",
+                summary_data={
+                    "analysis_title": f"Исторический вывод {index}",
+                    "analysis_summary": f"Исторический ответ {index} должен быть видим до отметки",
+                    "main_topics": [],
+                    "post_evidence": [],
+                    "analysis_metadata": {"analysis_timestamp": "2026-12-24T09:00:00Z"},
+                },
+            )
+            db.add(row)
+            await db.flush()
+            analysis_ids.append(row.id)
+    run1 = await _record(
+        task,
+        user,
+        admitted=now - timedelta(hours=2),
+        completions=[("done", "done", now - timedelta(minutes=1))],
+        plan=plan,
+        refs=[{"kind": "analysis", "id": analysis_ids[0], "source_ids": [source]}],
+    )
+    run2 = await _record(
+        task,
+        user,
+        admitted=now - timedelta(hours=1),
+        completions=[("done", "done", now - timedelta(minutes=2))],
+        plan=plan,
+        refs=[{"kind": "analysis", "id": analysis_ids[1], "source_ids": [source]}],
+    )
+    summaries = {
+        run1: "Исторический ответ 1 должен быть видим до отметки",
+        run2: "Исторический ответ 2 должен быть видим до отметки",
+    }
+    pw = "only-this-disposable-history-analysis-login"
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(User).where(User.id == user.id).values(hashed_password=get_password_hash(pw)))
+    with monkeypatch.context() as m:
+        m.setattr(settings, "ENVIRONMENT", "development")
+        app = create_application()
+    async with local_http(app) as base, async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        context = await browser.new_context(
+            base_url=base, viewport={"width": 1440, "height": 900}, service_workers="block"
+        )
+        await context.route(re.compile(r"^(?!" + re.escape(base) + r"(?:/|$))"), lambda route: route.abort())
+        pg = await context.new_page()
+        try:
+            csrf = await login(context, user, pw)
+            selected = await context.request.post(
+                "/web/workspaces/select", form={"_csrf": csrf, "tenant_id": tenant.id}, max_redirects=0
+            )
+            assert selected.status in {302, 303}
+            ordinary = await context.request.get(f"/web/tasks/{task.id}/results")
+            assert ordinary.status == 200
+            ordinary_dom = BeautifulSoup(await ordinary.text(), "html.parser")
+            ordinary_details = ordinary_dom.select_one('section[aria-label="Предыдущие выводы"] details')
+            assert ordinary_details is not None and not ordinary_details.has_attr("open")
+            await pg.goto("/web/")
+            row1 = pg.locator(f'[data-fresh-run="{run1}"]')
+            row2 = pg.locator(f'[data-fresh-run="{run2}"]')
+            await expect(row1).to_be_visible()
+            await expect(row2).to_be_visible()
+            seen_checks = []
+
+            async def guard_seen(route):
+                run_id = int(urlsplit(route.request.url).path.split("/")[-2])
+                expected_text = summaries.get(run_id)
+                visible = await pg.get_by_text(expected_text, exact=False).first.is_visible()
+                seen_checks.append((run_id, bool(visible)))
+                await route.continue_()
+
+            await pg.route("**/web/today/results/*/*/seen", guard_seen)
+            await row1.get_by_role("link").click()
+            modal_view = pg.locator("#task-results-modal [data-task-results-view]")
+            await expect(modal_view).to_have_attribute("data-results-selected-run", str(run1))
+            await expect(modal_view.get_by_text(summaries[run1], exact=False)).to_be_visible()
+            await expect(row1).to_have_count(0)
+            assert seen_checks == [(run1, True)]
+            await pg.keyboard.press("Escape")
+            standalone = await pg.goto(base + f"/web/tasks/{task.id}/results?run_id={run2}")
+            assert standalone is not None and standalone.status == 200
+            standalone_view = pg.locator(f'[data-task-results-view][data-results-selected-run="{run2}"]')
+            await expect(standalone_view).to_be_visible()
+            await expect(standalone_view.get_by_text(summaries[run2], exact=False)).to_be_visible()
+            await expect(standalone_view).to_have_attribute("data-results-ack-state", "done")
+            assert seen_checks == [(run1, True), (run2, True)]
+            async with async_session_maker() as db:
+                saved = set(
+                    await db.scalars(
+                        select(today_result_reads.c.run_id).where(
+                            today_result_reads.c.tenant_id == tenant.id,
+                            today_result_reads.c.user_id == user.id,
+                        )
+                    )
+                )
+            assert saved == {run1, run2}
+        finally:
+            await browser.close()
 
 
 async def test_filtered_results_suppress_deletion_controls_for_unfinished_sibling_and_read_only_viewer(

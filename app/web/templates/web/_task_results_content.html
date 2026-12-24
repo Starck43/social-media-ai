@@ -283,7 +283,7 @@
 
         {% if conclusions %}
         <section class="task-results-section" aria-label="Предыдущие выводы">
-            <details class="ui-card task-result-raw-drawer">
+            <details class="ui-card task-result-raw-drawer"{% if _selected_run %} open{% endif %}>
                 <summary class="task-result-raw-summary">
                     <span>Сохранённые выводы предыдущих запусков</span>
                     <span class="ui-count">{{ conclusions|length }}</span>

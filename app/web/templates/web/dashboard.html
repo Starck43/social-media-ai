@@ -68,6 +68,15 @@
 {% endif %}
 {% endmacro %}
 
+{% macro render_restore_control(item, today, csrf) %}
+<form method="post" action="/web/today/item-state" class="inline-flex" data-today-restore-form>
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="item_key" value="{{ item.item_key }}">
+    {{ today_view_inputs(today) }}
+    <button type="submit" name="operation" value="restore" class="ui-button ui-button-small ui-button-quiet" aria-label="Вернуть: {{ item.title }}" title="Вернуть">{{ icon('arrow', 'today-action-icon') }}<span>Вернуть</span></button>
+</form>
+{% endmacro %}
+
 {% macro render_other_priorities(other, csrf) -%}
     <div class="today-other-chips">
     {% for r in other.get('items') or [] %}
@@ -168,13 +177,16 @@
     {% set attention_has_body = attention_sec and (attention_sec.get('items') or attention_sec.get('status') in ('unavailable', 'denied')) %}
     {% set has_today_sidebar = reply_has_body or attention_has_body %}
     {% set active_plan_total = (overdue_rows|length) + (today_rows|length) %}
-    {% set total_hidden = (((reply_sec or {}).get('hidden_count', 0)) + ((decision_sec or {}).get('hidden_count', 0))) %}
+    {% set snoozed_rows = agenda.get('snoozed', []) %}
+    {% set dismissed_rows = agenda.get('dismissed', []) %}
+    {% set total_hidden = ((plan_sec.get('hidden_count', 0)) + ((reply_sec or {}).get('hidden_count', 0)) + ((decision_sec or {}).get('hidden_count', 0))) %}
+    {% set _has_hidden_plan = snoozed_rows or dismissed_rows or (plan_sec.get('meta') or {}).get('has_dismissed') %}
 
     <div data-today-workspace data-workspace-id="{{ today.workspace_id or '' }}" data-user-id="{{ today.user_id or '' }}"
          class="today-workspace-grid{% if has_today_sidebar %} has-open-sidebar{% endif %}"
          data-today-workspace-grid>
         <div class="today-top-slot">
-            {% if today.include_dismissed or total_hidden > 0 %}
+            {% if today.include_dismissed or total_hidden > 0 or _has_hidden_plan %}
             <div data-today-toolbar class="today-toolbar">
                 <div class="today-toolbar-meta">
                     {% if today.include_dismissed %}
@@ -349,6 +361,62 @@
                         </summary>
                         {{ agenda_list('completed', 'Завершённые задачи', completed_rows, '', today, csrf, show_head=false) }}
                     </details>
+                    {% endif %}
+
+                    {% if snoozed_rows %}
+                    <div class="today-snoozed-wrap" data-today-hidden-tasks="snoozed">
+                        <div class="today-group today-group--snoozed" data-agenda-group="snoozed" role="region" aria-label="Отложенные задачи">
+                            <div class="today-group-head">
+                                <div class="today-group-title-wrap">
+                                    {{ icon('clock', 'today-group-icon') }}
+                                    <h3 class="today-group-title">Отложенные</h3>
+                                    <span class="today-count">{{ snoozed_rows|length }}</span>
+                                </div>
+                            </div>
+                            <ul class="today-list today-task-cards">
+                                {% for item in snoozed_rows %}
+                                <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row today-task-card" data-today-hidden-state="{{ item.actor_state or 'snoozed' }}">
+                                    <div class="today-row-body">
+                                        <div class="today-task-head">
+                                            <div class="today-task-title-group">
+                                                <a class="today-row-title today-task-title" href="{{ item.href }}"><span>{{ item.title }}</span></a>
+                                            </div>
+                                            {{ render_restore_control(item, today, csrf) }}
+                                        </div>
+                                    </div>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if today.include_dismissed and dismissed_rows %}
+                    <div class="today-dismissed-wrap" data-today-hidden-tasks="dismissed">
+                        <div class="today-group today-group--dismissed" data-agenda-group="dismissed" role="region" aria-label="Скрытые задачи">
+                            <div class="today-group-head">
+                                <div class="today-group-title-wrap">
+                                    {{ icon('eye-off', 'today-group-icon') }}
+                                    <h3 class="today-group-title">Скрытые задачи</h3>
+                                    <span class="today-count">{{ dismissed_rows|length }}</span>
+                                </div>
+                            </div>
+                            <ul class="today-list today-task-cards">
+                                {% for item in dismissed_rows %}
+                                <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row today-task-card" data-today-hidden-state="dismissed">
+                                    <div class="today-row-body">
+                                        <div class="today-task-head">
+                                            <div class="today-task-title-group">
+                                                <a class="today-row-title today-task-title" href="{{ item.href }}"><span>{{ item.title }}</span></a>
+                                            </div>
+                                            {{ render_restore_control(item, today, csrf) }}
+                                        </div>
+                                    </div>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                        </div>
+                    </div>
                     {% endif %}
                     {% endif %}
                 {% endif %}

@@ -164,6 +164,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 118. [P22-T118](../audit/p22/p22-t118.md) — DONE 2026-12-16. Preference constraint compatibility at `9b84731f`, merged `b8a90517`. Local public and test_schema verified at 0183.
 119. [P22-T119](../audit/p22/p22-t119.md) — DONE 2026-12-19. Actor-owned Telegram discovery, bounded collection and staging; accepted `daacd1f9`, integrated `75a2ae81`. Synthetic evidence only; no activation.
 120. [P22-T120](../audit/p22/p22-t120.md) — DONE 2026-12-20. One confirmation for paid publication and immediate launch. Accepted `82e64e64`, integrated `1eddb4e2`. Worker outcome tracked separately in ROADMAP.
+    - [P22-T120-F1](../tasks/p22-t120-f1.md) — Web-analysis completeness and attempt journal attribution.
 
 124. [P22-T124 — Responsive shared model picker](../audit/p22/p22-t124.md). **DONE** (2026-12-20; accepted `87ae4433`, integrated `21275140`, [#719](https://github.com/Starck43/social-media-ai/pull/719)).
 125. [P22-T125](../audit/p22/p22-t125.md) — DONE 2026-12-20. Canonical task numbers and private draft setup link. Accepted `8df0497e`, integrated `697b5586`.

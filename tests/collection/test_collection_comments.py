@@ -8,6 +8,7 @@ independently, and every cap that stopped the batch is reported.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -191,11 +192,17 @@ async def test_a_platform_without_comment_support_requests_nothing():
     from app.services.collection.context import build_collection_context
     from app.services.monitoring.collector import ContentCollector
 
-    context = build_collection_context({"collection": {"content_types": ["posts", "comments"]}}, platform="telegram")
+    payload = {"collection": {"content_types": ["posts", "comments"]}}
+    telegram = build_collection_context(payload, platform="telegram")
+    assert telegram.capabilities.comments and "comments_unsupported" not in telegram.warnings
+    context = build_collection_context(payload, platform="unregistered")
+    assert not context.capabilities.comments
+    client = SimpleNamespace(fetch_comments=AsyncMock())
 
-    expansion = await ContentCollector()._expand_comments([_post()], SimpleNamespace(), context, None)
+    expansion = await ContentCollector()._expand_comments([_post()], client, context, None)
 
     assert expansion is None
+    client.fetch_comments.assert_not_awaited()
     assert "comments_unsupported" in context.warnings
 
 
@@ -228,26 +235,31 @@ async def test_source_stage_cap_evidence_counts_parent_posts_not_expanded_commen
     from app.models import CollectionLaneRun, CollectionSeen
     from app.services.monitoring import selection_store
 
-    class _Transaction:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return False
-
     class _Session:
-        def begin(self):
-            return _Transaction()
+        is_active = True
+        active_transaction = False
 
-        async def close(self):
-            return None
+        def in_transaction(self):
+            return self.active_transaction
 
+        @asynccontextmanager
+        async def begin(self):
+            self.active_transaction = True
+            try:
+                yield self
+            finally:
+                self.active_transaction = False
+
+        flush = AsyncMock()
+        close = AsyncMock()
+
+    session = _Session()
     recorded = {}
 
     async def record_lane(_session, **kwargs):
         recorded.update(kwargs)
 
-    monkeypatch.setattr(selection_store, "new_session", _Session)
+    monkeypatch.setattr(selection_store, "new_session", lambda: session)
     monkeypatch.setattr(CollectionSeen.objects, "record_outcomes", AsyncMock())
     monkeypatch.setattr(CollectionLaneRun.objects, "record", record_lane)
     source = SimpleNamespace(id=7, tenant_id=1, params={})
@@ -265,6 +277,10 @@ async def test_source_stage_cap_evidence_counts_parent_posts_not_expanded_commen
         limit_reached=True,
     )
 
+    CollectionSeen.objects.record_outcomes.assert_awaited_once()
+    session.flush.assert_awaited_once_with()
+    session.close.assert_awaited_once_with()
+    assert not session.in_transaction()
     assert recorded["fetched"] == 2
     assert recorded["limit_count"] == 2
     assert recorded["limit_reached"] is True

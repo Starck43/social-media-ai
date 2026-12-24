@@ -17,6 +17,7 @@ from app.models.planner import Task, TaskRun, TaskTrigger
 from app.models.planner.execution_plan import TaskPlanRevision
 from app.services.planner.canonical_tasks import task_service
 from app.web.task_surface import router
+from tests.shared.vk_search_contracts import allow_phrase_search
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -62,16 +63,6 @@ def _preview_form(source_id, **values):
     }
 
 
-def _allow_phrase_search(monkeypatch):
-    """Add only the search method missing from the synthetic wall-only connection."""
-    grants = settings.VK_SERVICE_METHOD_GRANTS
-    assert "newsfeed.search" not in grants
-    monkeypatch.setattr(settings, "VK_SERVICE_METHOD_GRANTS", [*grants, "newsfeed.search"])
-    monkeypatch.setattr(
-        settings, "VK_SERVICE_METHOD_SCOPES", {**settings.VK_SERVICE_METHOD_SCOPES, "newsfeed.search": []}
-    )
-
-
 async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, vk_sources, editor_client, monkeypatch):
     own, foreign = vk_sources
     with workspace.scope():
@@ -96,7 +87,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         assert await _state(task_id) == (0, 0, None)
 
         wall_only = settings.VK_SERVICE_METHOD_GRANTS
-        _allow_phrase_search(monkeypatch)
+        allow_phrase_search(monkeypatch)
         foreign_retry = await editor_client.post(editor, data=_preview_form(foreign, expected_version="1"))
         assert foreign_retry.status_code == 422 and "Выбранный источник недоступен" in foreign_retry.text
         info = await editor_client.post(editor, data=_preview_form(own, expected_version="1"))
@@ -136,7 +127,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
 async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(
     workspace, vk_sources, editor_client, monkeypatch
 ):
-    _allow_phrase_search(monkeypatch)
+    allow_phrase_search(monkeypatch)
     own, foreign = vk_sources
     with workspace.scope():
         title = "Synthetic draft"
@@ -214,7 +205,7 @@ async def test_editor_publishes_an_optional_scenario_but_refuses_a_paused_subscr
     from app.models import DigestSubscription, PersonalBillingAccount
     from app.services.task_execution_plans import execution_plan_service
 
-    _allow_phrase_search(monkeypatch)
+    allow_phrase_search(monkeypatch)
     monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
     account = PersonalBillingAccount(
         user_id=workspace.user.id,
@@ -304,7 +295,7 @@ async def test_published_phrases_filter_existing_post_references(workspace, vk_s
     from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
     from app.services.task_parameters import parse_collection_parameters
 
-    _allow_phrase_search(monkeypatch)
+    allow_phrase_search(monkeypatch)
     source_id, _ = vk_sources
     async with async_session_maker() as session, session.begin():
         expected = CollectedItem(

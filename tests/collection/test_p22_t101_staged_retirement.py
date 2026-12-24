@@ -20,7 +20,7 @@ from app.models.planner.task_run import TaskRun, TaskTrigger
 from app.services.ai.analysis_context import analysis_fingerprint
 from app.services.ai.dedup import item_hash
 from app.services.ai.scenario_schema import compile_scenario_output
-from app.services.execution_plan_contracts import Binding, map_social_plan
+from app.services.execution_plan_contracts import Binding, ExecutionPlanError, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_parameters import parse_collection_parameters
@@ -29,6 +29,7 @@ from app.services.task_run_social import _read_sources, _retire_task_staged
 from app.services.task_run_triggers import task_trigger_service
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import without_schedules
+from tests.shared.vk_search_contracts import allow_phrase_search
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -119,9 +120,23 @@ async def _cover(tenant, source, scenario, digest):
         )
 
 
+async def test_wall_only_grants_cannot_publish_a_phrase_consumer(workspace, drill, vk_sources):
+    with workspace.scope():
+        with pytest.raises(ExecutionPlanError, match="^resource_unavailable$"):
+            await _publish(workspace.tenants[0].id, vk_sources[0], scheduled=True, queries=["orchid"])
+
+
+@pytest.fixture
+def phrase_sources(vk_sources, monkeypatch):
+    allow_phrase_search(monkeypatch)
+    return vk_sources
+
+
 @pytest.mark.parametrize("parked", [False, True])
-async def test_enabled_consumer_keeps_only_its_matching_uncovered_rows(workspace, drill, vk_sources, parked, caplog):
-    tenant, source = workspace.tenants[0].id, vk_sources[0]
+async def test_enabled_consumer_keeps_only_its_matching_uncovered_rows(
+    workspace, drill, phrase_sources, parked, caplog
+):
+    tenant, source = workspace.tenants[0].id, phrase_sources[0]
     with workspace.scope():
         task, _, scenario = await _publish(tenant, source, scheduled=True, window=FIXED, queries=["orchid"])
         inside = await _stage(tenant, source, "White orchid")
@@ -210,8 +225,8 @@ async def test_scope_and_reversal_do_not_drop_legacy_protection(workspace, drill
         assert "task_staged_retirement_failed" not in caplog.text
 
 
-async def test_sibling_comment_matches_even_when_only_parent_is_retiring(workspace, drill, vk_sources, caplog):
-    tenant, source = workspace.tenants[0].id, vk_sources[0]
+async def test_sibling_comment_matches_even_when_only_parent_is_retiring(workspace, drill, phrase_sources, caplog):
+    tenant, source = workspace.tenants[0].id, phrase_sources[0]
     with workspace.scope():
         await _publish(tenant, source, scheduled=True, queries=["orchid"])
         parent = await _stage(tenant, source, "Parent")
@@ -272,8 +287,8 @@ async def test_only_the_current_claim_can_release_its_started_step(workspace, dr
                 progress.unbind(token)
 
 
-async def test_post_without_external_id_still_matches_text(workspace, drill, vk_sources):
-    tenant, source = workspace.tenants[0].id, vk_sources[0]
+async def test_post_without_external_id_still_matches_text(workspace, drill, phrase_sources):
+    tenant, source = workspace.tenants[0].id, phrase_sources[0]
     with workspace.scope():
         await _publish(tenant, source, scheduled=True, queries=["orchid"])
         row = CollectedItem(tenant_id=tenant, source_id=source, platform="vk", text="Orchid")
@@ -369,13 +384,13 @@ async def test_scheduled_read_and_retirement_share_local_midnights(workspace, dr
             assert selected == await _left(source) == expected
 
 
-async def test_staged_retirement_survives_physical_contraction_and_rollback(workspace, drill, vk_sources):
+async def test_staged_retirement_survives_physical_contraction_and_rollback(workspace, drill, phrase_sources):
     from sqlalchemy import text
 
     from app.services.collection.source_deletion import SourceDeleteScopeError, verified_source_contraction
     from tests.shared.maintenance_storage import contract_schedules
 
-    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    tenant, source = workspace.tenants[0].id, phrase_sources[0]
     with workspace.scope():
         _, _, scenario = await _publish(tenant, source, scheduled=True, window=FIXED, queries=["orchid"])
         needed = await _stage(tenant, source, "White orchid")

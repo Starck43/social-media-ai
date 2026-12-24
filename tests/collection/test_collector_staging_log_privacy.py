@@ -62,13 +62,19 @@ class CollectorStagingLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
         self.session = ns(begin=Mock(return_value=self.transaction), close=AsyncMock())
         self.new_session = Mock(return_value=self.session)
         self.store = AsyncMock(return_value=3)
+        self.merge = AsyncMock(return_value=0)
         self.delete = AsyncMock(return_value=2)
         self.hashes = [PRIVATE]
         self.analysed_hashes = Mock(return_value=set(self.hashes))
         imports = {
             "app.core.tenant_context": ns(current_tenant_id=Mock(), is_bypass=Mock(), tenant_scope=Mock()),
-            "app.models": ns(Platform=Mock(), Source=Mock(), CollectedItem=ns(
-                objects=ns(store_items=self.store, delete_hashes=self.delete))),
+            "app.models": ns(
+                Platform=Mock(),
+                Source=Mock(),
+                CollectedItem=ns(
+                    objects=ns(store_items=self.store, merge_reaction_people=self.merge, delete_hashes=self.delete)
+                ),
+            ),
             "app.services.ai.analyzer": ns(AIAnalyzer=Mock()),
             "app.services.social.factory": ns(get_social_client=Mock()),
             "app.types": ns(NotificationType=Mock(), SourceType=Mock()),
@@ -79,18 +85,32 @@ class CollectorStagingLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
             "app.utils.date_parsing": ns(universal_date_parser=Mock(return_value="parsed-date")),
         }
         imports["app.utils.content_attachments"] = load_isolated_source(
-            "_collector_snapshot_fixture", ROOT / "app/utils/content_attachments.py")
+            "_collector_snapshot_fixture", ROOT / "app/utils/content_attachments.py"
+        )
         imports["app.utils.collected_content"] = load_isolated_source(
-            "_collector_row_fixture", ROOT / "app/utils/collected_content.py", imports)
-        self.module = load_isolated_source("_collector_staging_privacy", ROOT / "app/services/monitoring/collector.py", imports)
+            "_collector_row_fixture", ROOT / "app/utils/collected_content.py", imports
+        )
+        self.module = load_isolated_source(
+            "_collector_staging_privacy", ROOT / "app/services/monitoring/collector.py", imports
+        )
         self.sink = RecordSink()
         self.module.logger = logging.Logger("isolated_collector_staging", logging.DEBUG)
         self.module.logger.addHandler(self.sink)
         self.collector = self.module.ContentCollector()
         self.collector.analyzer.completed_hashes = set()
         self.source = ns(id=17, tenant_id=4)
-        self.items = [{"text": PRIVATE, "url": PRIVATE, "external_id": "item", "published_at": "raw-date",
-                       "metrics": {"likes": 3}, "views": 8, "author": {"id": "author"}, "media_type": "text"}]
+        self.items = [
+            {
+                "text": PRIVATE,
+                "url": PRIVATE,
+                "external_id": "item",
+                "published_at": "raw-date",
+                "metrics": {"likes": 3},
+                "views": 8,
+                "author": {"id": "author"},
+                "media_type": "text",
+            }
+        ]
         self.analytics = [ns(summary_data={"content_hashes": self.hashes})]
 
     async def invoke(self, stage):
@@ -119,6 +139,16 @@ class CollectorStagingLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
         self.assert_safe_warning("stage")
         self.session.close.assert_awaited_once_with()
         self.transaction.exit.assert_awaited_once_with(type(error), error, unittest.mock.ANY)
+
+    async def test_merge_failure_keeps_zero_and_rolls_back_without_private_data(self):
+        error = HostileError(PRIVATE)
+        self.merge.side_effect = error
+        self.assertEqual(await self.invoke("stage"), 0)
+        self.store.assert_awaited_once()
+        self.merge.assert_awaited_once_with(*self.store.await_args.args)
+        self.assert_safe_warning("stage")
+        self.transaction.exit.assert_awaited_once_with(type(error), error, unittest.mock.ANY)
+        self.session.close.assert_awaited_once_with()
 
     async def test_retire_failure_keeps_zero_hash_selection_and_close(self):
         self.delete.side_effect = RuntimeError(PRIVATE)
@@ -187,13 +217,31 @@ class CollectorStagingLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stage_success_keeps_exact_rows_and_return(self):
         self.assertEqual(await self.invoke("stage"), 3)
-        self.store.assert_awaited_once_with(self.session, [{
-            "run_id": 29, "source_id": 17, "external_id": "item", "content_hash": PRIVATE,
-            "platform": None, "content_type": "post", "parent_external_id": None, "lane_id": None,
-            "selection_status": "selected", "selection_reason": None,
-            "published_at": "parsed-date", "media_type": "text", "attachments": None, "text": PRIVATE,
-            "metrics": {"likes": 3, "views": 8}, "author": {"id": "author"}, "permalink": PRIVATE,
-        }])
+        self.store.assert_awaited_once_with(
+            self.session,
+            [
+                {
+                    "run_id": 29,
+                    "source_id": 17,
+                    "external_id": "item",
+                    "content_hash": PRIVATE,
+                    "platform": None,
+                    "content_type": "post",
+                    "parent_external_id": None,
+                    "lane_id": None,
+                    "selection_status": "selected",
+                    "selection_reason": None,
+                    "published_at": "parsed-date",
+                    "media_type": "text",
+                    "attachments": None,
+                    "text": PRIVATE,
+                    "metrics": {"likes": 3, "views": 8},
+                    "author": {"id": "author"},
+                    "permalink": PRIVATE,
+                }
+            ],
+        )
+        self.merge.assert_awaited_once_with(*self.store.await_args.args)
         self.assertEqual(self.items[0]["permalink"], PRIVATE)
         self.session.close.assert_awaited_once()
         self.assertFalse(any(r.levelno >= logging.WARNING for r in self.sink.records))

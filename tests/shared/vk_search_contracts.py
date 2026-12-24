@@ -32,6 +32,18 @@ def no_external_search_io(monkeypatch):
     monkeypatch.setattr(vk_client.VKClient, "_make_request", forbidden)
 
 
+def allow_phrase_search(monkeypatch):
+    """Add only the search method missing from the synthetic wall-only connection."""
+    from app.core.config import settings
+
+    grants = settings.VK_SERVICE_METHOD_GRANTS
+    assert "newsfeed.search" not in grants
+    monkeypatch.setattr(settings, "VK_SERVICE_METHOD_GRANTS", [*grants, "newsfeed.search"])
+    monkeypatch.setattr(
+        settings, "VK_SERVICE_METHOD_SCOPES", {**settings.VK_SERVICE_METHOD_SCOPES, "newsfeed.search": []}
+    )
+
+
 def search_adapter(response=None, *, error=None):
     """The adapter sees only a mock transport; no VKClient or token is created."""
     client = SimpleNamespace(_search_response=AsyncMock(return_value=response, side_effect=error))

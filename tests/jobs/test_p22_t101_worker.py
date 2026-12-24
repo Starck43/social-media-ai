@@ -297,21 +297,32 @@ async def test_telegram_scheduled_pin_never_falls_back_to_old_consent(drill, wor
         selection, claim = await _claimed_collection(workspace, schedule=schedule.id, scheduled=True)
         async with async_session_maker() as db:
             pin = await _capture_execution(db, selection, claim)
-        async with async_session_maker() as db, db.begin():
+        # Roll back these synthetic changes after checking the write transaction.
+        async with async_session_maker() as db:
             if change == "inactive":
                 (await db.get(PersonalBillingAccount, account.id)).is_active = False
             else:
-                # Historical consent remains even if the newer payer has no usable account.
+                # The guard requires a configured account at consent time.
+                newer = PersonalBillingAccount(
+                    user_id=workspace.other_user.id,
+                    configured_at=account.configured_at,
+                    daily_limit_usd=account.daily_limit_usd,
+                    policy_version=account.policy_version,
+                )
+                db.add(newer)
+                await db.flush()
                 db.add(
                     TaskBillingPayer(
                         tenant_id=claim.tenant_id,
                         agent_task_id=schedule.id,
-                        payer_user_id=workspace.other_user.id,
-                        consented_by_user_id=workspace.other_user.id,
+                        payer_user_id=newer.user_id,
+                        consented_by_user_id=newer.user_id,
                         consent_version=consent.consent_version + 1,
                     )
                 )
-        async with async_session_maker() as db:
+                await db.flush()
+                newer.configured_at = newer.daily_limit_usd = newer.policy_version = None
+            await db.flush()
             with pytest.raises(AuthorizationUnavailable):
                 await _check_execution(db, pin, lock=True)
 

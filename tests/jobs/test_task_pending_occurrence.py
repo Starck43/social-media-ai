@@ -584,6 +584,60 @@ async def test_historical_job_fixture_preserves_scope_and_caller_rollback(worksp
         assert not await task_job_ids(workspace, task)
 
 
+@pytest.mark.parametrize("generic", [False, True])
+@pytest.mark.parametrize("operation", ["create", "batch", "attach", "detach", "filter_attach", "filter_detach"])
+async def test_public_job_writes_preserve_historical_links(workspace, generic, operation):
+    """Neither manager may create a link or change the attribution of an existing job."""
+    manager = BaseManager(Job) if generic else Job.objects
+    task = await make_task(workspace)
+    linked = await make_job(workspace, task, status="running")
+    with tenant_scope(workspace.id):
+        fields = dict(job_type="learn", payload={}, run_at=utc_now())
+        manual = await manager.create(**fields, agent_task_id=None)
+        detach = operation.endswith("detach")
+        target, value = (linked, None) if detach else (manual, task.id)
+        async with new_session() as session, session.begin():
+            with pytest.raises(PermissionError, match=r"Job\.agent_task_id"):
+                if operation == "create":
+                    await manager.create(session=session, **fields, agent_task_id=task.id)
+                elif operation == "batch":
+                    await manager.bulk_create([fields, dict(fields, agent_task_id=task.id)], session=session)
+                elif operation.startswith("filter_"):
+                    await manager.get_queryset(session).filter(id=target.id).update(agent_task_id=value, attempts=9)
+                else:
+                    await manager.update_by_id(target.id, session=session, agent_task_id=value, attempts=9)
+            assert not session.new
+            assert await manager.count(session=session) == 2
+            # The caller can keep using its transaction after a rejected mixed batch or edit.
+            extra = await manager.bulk_create(
+                [fields, dict(fields, agent_task_id=None)], session=session, return_instances=True
+            )
+            assert len(extra) == 2 and all(row.tenant_id == workspace.id and row.agent_task_id is None for row in extra)
+        assert await manager.count() == 4
+        current = await manager.get(id=linked.id)
+        assert (current.agent_task_id, current.attempts, current.status) == (task.id, 1, "running")
+        assert await task_job_ids(workspace, task) == {linked.id}
+        manual_now = await manager.get(id=manual.id)
+        assert manual_now.agent_task_id is None and manual_now.attempts == 0
+        assert (await manager.update_by_id(manual.id, attempts=2)).attempts == 2
+        assert await manager.filter(id=manual.id).update(attempts=3) == 1
+        assert (await manager.get(id=manual.id)).attempts == 3
+
+
+@pytest.mark.parametrize("value", [0, False])
+async def test_public_job_writes_reject_non_null_falsy_links_before_database_use(workspace, value):
+    with tenant_scope(workspace.id):
+        manager = Job.objects
+        with pytest.raises(PermissionError, match=r"Job\.agent_task_id"):
+            await manager.create(session=object(), agent_task_id=value)
+        with pytest.raises(PermissionError, match=r"Job\.agent_task_id"):
+            await manager.bulk_create([{}, {"agent_task_id": value}], session=object())
+        with pytest.raises(PermissionError, match=r"Job\.agent_task_id"):
+            await manager.update_by_id(1, session=object(), agent_task_id=value)
+        with pytest.raises(PermissionError, match=r"Job\.agent_task_id"):
+            await manager.get_queryset(object()).filter(id=1).update(agent_task_id=value)
+
+
 async def test_generic_batch_writes_remain_available_on_other_models(workspace):
     with tenant_scope(workspace.id):
         rows = await Job.objects.bulk_create(

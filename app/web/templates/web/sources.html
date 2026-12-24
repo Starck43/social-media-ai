@@ -1,11 +1,8 @@
 {% extends "web/base.html" %}
-{% from "web/_icons.html" import icon, brand_icon %}
+{% from "web/_icons.html" import icon %}
 {% from "web/_macros.html" import empty_state_card %}
 {% set has_source_launcher = true %}
-{% set panel_title = "Сервисы источников" %}
 {% set hide_context_panel_trigger = true %}
-{% set hide_panel_handoff = true %}
-{% set context_panel_dialog_handoff = true %}
 {% block title %}Источники{% endblock %}
 {% block page_heading %}Источники{% endblock %}
 {% block extra_head %}
@@ -22,92 +19,73 @@
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% endblock %}
 {% block page_actions %}
-{% if perms and perms.can('plannertask', 'create') %}
-<a class="ui-button ui-button-primary" href="/web/tasks/new" data-unified-task-editor data-unified-task-title="Новая задача">Создать задачу</a>
+{% if (sources or resources|default([]) or limited|default(false)) and perms and perms.can('source', 'create') %}
+<a class="ui-button ui-button-primary" href="/web/sources/new">{{ icon('plus') }} Создать источник</a>
 {% endif %}
-<button type="button" class="ui-button ui-button-quiet ui-button-icon sources-panel-toggle" data-sources-panel-toggle
-        aria-controls="sources-connect-panel" aria-expanded="true"
-        aria-label="Свернуть панель подключения" title="Свернуть панель подключения">{{ icon('panel-right') }}</button>
-{% endblock %}
-{% block right_panel %}
-{% include "web/_sources_connect_panel.html" %}
 {% endblock %}
 {% block content %}
-<div class="sources-page-layout" data-sources-layout>
-    <div class="source-catalog" data-source-catalog>
-        {% if sources or resources|default([]) %}
-        <div class="source-tools" role="group" aria-label="Фильтр источников">
-            {% for key, label in [('all', 'Все'), ('collection', 'Сбор данных'), ('connected', 'Из подключений'), ('attention', 'Требуют внимания'), ('disabled', 'Отключены')] %}
-            <button type="button" class="ui-pill-btn" data-source-filter="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
-            {% endfor %}
-            <span class="text-sm ui-muted" role="status" data-source-count></span>
-        </div>
-        <div class="source-tools source-tools--search">
-            <form class="source-search" role="search" data-source-search-form>
-                <button type="submit" class="source-search-submit" aria-label="Искать источники" title="Искать">{{ icon('search') }}</button>
-                <input type="search" class="ui-control source-search-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или папка">
-            </form>
-            <button type="button" class="ui-button ui-button-soft source-connect-trigger" data-dialog-open="context-panel">{{ icon('settings') }} {{ panel_title }}</button>
-        </div>
-        {% endif %}
-        {% if stale_sources and stale_sources.count %}
-        <p class="text-sm ui-muted">Ожидают проверки: {{ stale_sources.count }} из {{ stale_sources.active_total }}.
-            {% if stale_sources.never %}Ещё не проверяли: {{ stale_sources.never }}.{% endif %}
-        </p>
-        {% endif %}
-        {% if sources %}
-        <section data-source-section="collection">
-            <h2 class="text-sm font-semibold mb-2">Сбор данных</h2>
-            {% set return_to = '/web/sources' ~ ('?' ~ request.url.query if request is defined and request.url is defined and request.url.query else '') %}
-            {% set dialog_mode = false %}
-            {% set show_created = false %}
-            {% set show_lane = true %}
-            {% set catalog = true %}
-            {% set transparent_table = true %}
-            {% include "web/_sources_table.html" %}
-        </section>
-        {% else %}
-        {{ empty_state_card(
-            "Источников пока нет",
-            hint="Источники создаются мастером настройки задачи. Подключите нужный сервис или создайте первую задачу.",
-            cta_label="Создать задачу" if (perms and perms.can('plannertask', 'create')) else "",
-            cta_href="/web/tasks/new",
-            cta_attrs={"data-unified-task-editor": "", "data-unified-task-title": "Новая задача"},
-            secondary_label="Подключить сервис",
-            secondary_attrs={"data-dialog-open": "context-panel"},
-            art="sources",
-            attrs={"data-sources-empty-card": ""},
-        ) }}
-        {% endif %}
-        {% if resources|default([]) %}
-        <section data-source-section>
-            <h2 class="text-sm font-semibold mb-2">Из подключений</h2>
-            <p class="ui-muted text-sm mb-2">Доступны для выбора в задачах. Нажмите на название, чтобы посмотреть подключение.</p>
-            <div class="sources-table-wrap">
-            {% for resource in resources %}
-                <button type="button" class="ui-button ui-button-quiet source-connector" data-source-row="connected"
-                        data-dialog-open="source-connect-dialog" data-source-connect="{{ resource.platform }}">
-                    {{ icon('folder') }}
-                    <span>{{ resource.title }}<small class="sources-table-meta">{{ resource.kind }}{% if resource.path %} · {{ resource.path }}{% endif %}</small></span>
-                    {{ icon('arrow-right') }}
-                </button>
-            {% endfor %}
-            </div>
-        </section>
-        {% endif %}
-        {% if limited|default(false) %}<p class="ui-muted text-sm">Показана только часть доступных ресурсов. Проверьте доступ к сервисам.</p>{% endif %}
-        <p hidden data-source-empty>Ничего не найдено. Измените запрос или фильтр.</p>
+<div class="source-catalog" data-source-catalog>
+    {% if sources or resources|default([]) %}
+    <div class="source-tools" role="group" aria-label="Фильтр источников">
+        {% for key, label in [('all', 'Все'), ('collection', 'Сбор данных'), ('connected', 'Из подключений'), ('attention', 'Требуют внимания'), ('disabled', 'Отключены')] %}
+        <button type="button" class="ui-pill-btn" data-source-filter="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+        {% endfor %}
+        <span class="text-sm ui-muted" role="status" data-source-count></span>
     </div>
-    <aside id="sources-connect-panel" class="sources-connect-panel ui-panel-motion" data-sources-connect-panel aria-labelledby="sources-connect-title">
-        <div class="sources-panel-inner">
-            <div class="sources-panel-heading">
-                <h2 id="sources-connect-title" class="text-sm font-semibold">{{ panel_title }}</h2>
+    <div class="source-tools source-tools--search">
+        <form class="source-search" role="search" data-source-search-form>
+            <button type="submit" class="source-search-submit" aria-label="Искать источники" title="Искать">{{ icon('search') }}</button>
+            <input type="search" class="ui-control source-search-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или папка">
+        </form>
+    </div>
+    {% endif %}
+    {% if stale_sources and stale_sources.count %}
+    <p class="text-sm ui-muted">Ожидают проверки: {{ stale_sources.count }} из {{ stale_sources.active_total }}.
+        {% if stale_sources.never %}Ещё не проверяли: {{ stale_sources.never }}.{% endif %}
+    </p>
+    {% endif %}
+    {% if sources %}
+    <section data-source-section="collection">
+        <h2 class="text-sm font-semibold mb-2">Сбор данных</h2>
+        {% set return_to = '/web/sources' ~ ('?' ~ request.url.query if request is defined and request.url is defined and request.url.query else '') %}
+        {% set dialog_mode = false %}
+        {% set show_created = false %}
+        {% set show_lane = true %}
+        {% set catalog = true %}
+        {% set transparent_table = true %}
+        {% include "web/_sources_table.html" %}
+    </section>
+    {% elif not resources|default([]) and not limited|default(false) %}
+    {{ empty_state_card(
+        "Источников пока нет",
+        hint="Добавьте канал, сообщество или профиль, чтобы выбирать его в задачах.",
+        cta_label="Создать источник" if (perms and perms.can('source', 'create')) else "",
+        cta_href="/web/sources/new",
+        art="sources",
+        attrs={"data-sources-empty-card": ""},
+    ) }}
+    {% endif %}
+    {% if resources|default([]) %}
+    <section data-source-section>
+        <h2 class="text-sm font-semibold mb-2">Из подключений</h2>
+        <p class="ui-muted text-sm mb-2">Доступны для выбора в задачах.</p>
+        <div class="sources-table-wrap">
+        {% for resource in resources %}
+            <div class="source-connector" data-source-row="connected">
+                {{ icon('folder') }}
+                <span>{{ resource.title }}<small class="sources-table-meta">{{ resource.kind }}{% if resource.path %} · {{ resource.path }}{% endif %}</small></span>
             </div>
-            <div class="context-panel-body space-y-3">
-                {% include "web/_sources_connect_panel.html" %}
-            </div>
+        {% endfor %}
         </div>
-    </aside>
+    </section>
+    {% endif %}
+    {% if limited|default(false) %}<p class="ui-muted text-sm">Не удалось проверить все внешние источники. Состояние списка может быть неполным.</p>{% endif %}
+    {% if sources or resources|default([]) %}
+    <div hidden data-source-empty>
+        <p>Ничего не найдено. Измените запрос или фильтр.</p>
+        <button type="button" class="ui-button ui-button-quiet" data-source-reset>Сбросить фильтры</button>
+    </div>
+    {% endif %}
 </div>
 {% include "web/_sources_dialog.html" %}
 {% include "web/_task_editor_dialog.html" %}

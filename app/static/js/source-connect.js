@@ -214,13 +214,10 @@
         if (!['/web/sources', '/sources'].includes(location.pathname) ||
             !location.hash.startsWith('#connect-') || dialog.open) return;
         const target = location.hash.slice('#connect-'.length);
-        const launcher = [...document.querySelectorAll('[data-sources-connect-panel] [data-source-connect]')]
-            .find(button => button.dataset.sourceConnect === target);
-        if (target !== 'vk' && !launcher) return;
+        if (!['vk', 'yandex_disk', 'mailru_cloud'].includes(target)) return;
         history.replaceState(history.state, '', location.pathname + location.search);
         restoredPlatform = target;
-        dialog.shellLauncher = launcher?.getClientRects().length ? launcher :
-            document.querySelector('.source-connect-trigger') || document.getElementById('page-content');
+        dialog.shellLauncher = document.getElementById('page-content');
         dialog.showModal();
         dialog.dispatchEvent(new CustomEvent('app:shell-dialog-open', {detail: {dialog}, bubbles: true, composed: true}));
         restoredPlatform = undefined;

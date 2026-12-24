@@ -59,7 +59,16 @@ def test_legacy_namespaces_keep_colliding_numeric_ids_distinct():
 
 @pytest.mark.parametrize(
     ("tenant_id", "namespace", "legacy_id"),
-    [(0, "planner", 1), (1, "", 1), (1, "planner", 0), (1, " planner", 1)],
+    [
+        (0, "planner", 1),
+        (1, "", 1),
+        (1, "planner", 0),
+        (1, " planner", 1),
+        (True, "planner", 1),
+        (1, "agent", True),
+        (2**31, "planner", 1),
+        (1, "agent", 2**63),
+    ],
 )
 def test_legacy_reference_rejects_unsafe_keys(tenant_id, namespace, legacy_id):
     with pytest.raises(LegacyIdentityError):
@@ -222,7 +231,22 @@ def test_identity_model_and_compatibility_writer_share_stored_namespaces():
     assert legacy.PLANNER_NAMESPACE == PLANNER_NAMESPACE == "planner"
 
 
-def test_namespace_readers_do_not_import_constants_from_migration_service():
+def test_compatibility_writer_reexports_read_only_identity():
+    from app.services.planner import legacy_identity, legacy_migration
+
+    for name in (
+        "LegacyIdentityError",
+        "LegacyReference",
+        "_validate_reference",
+        "resolve_legacy_task",
+        "project_legacy_task",
+    ):
+        assert getattr(legacy_migration, name) is getattr(legacy_identity, name)
+        assert getattr(legacy_identity, name).__module__ == legacy_identity.__name__
+    assert _validate_reference(2**31 - 1, "planner", 2**63 - 1).legacy_id == 2**63 - 1
+
+
+def test_identity_readers_do_not_import_from_migration_service():
     import ast
     from pathlib import Path
 
@@ -230,10 +254,13 @@ def test_namespace_readers_do_not_import_constants_from_migration_service():
     offenders = []
     for path in root.rglob("*.py"):
         source = path.read_text(encoding="utf-8")
-        if "legacy_migration" not in source or "_NAMESPACE" not in source:
+        if "legacy_migration" not in source:
             continue
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.ImportFrom) and node.module == "app.services.planner.legacy_migration":
-                if any(item.name in {"AGENT_NAMESPACE", "PLANNER_NAMESPACE"} for item in node.names):
+                if any(
+                    item.name in {"AGENT_NAMESPACE", "PLANNER_NAMESPACE", "project_legacy_task", "resolve_legacy_task"}
+                    for item in node.names
+                ):
                     offenders.append(f"{path.relative_to(root)}:{node.lineno}")
     assert not offenders, sorted(offenders)

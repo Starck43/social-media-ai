@@ -30,6 +30,8 @@ class Job(Base, TenantScopedMixin, TimestampMixin):
     """Queued background job claimed by the worker (DB-backed queue, no Redis)."""
 
     __tablename__ = "jobs"
+    # Historical attribution belongs to existing rows. Public writes cannot attach or detach a schedule.
+    __read_only_fields__ = ("agent_task_id",)
     __table_args__ = (
         ForeignKeyConstraint(
             ["tenant_id", "task_run_id"],

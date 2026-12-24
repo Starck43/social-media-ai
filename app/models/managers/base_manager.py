@@ -24,10 +24,15 @@ from .relation_loading import Prefetch, RelationLoadingMixin, prefetch, relation
 M = TypeVar("M")
 
 
-def _require_direct_write(model: type) -> None:
-    """Some models require their own manager to validate every write."""
+def _require_direct_write(
+    model: type, *, inserts: Sequence[dict[str, Any]] = (), updates: dict[str, Any] | None = None
+) -> None:
+    """Read-only fields may be absent or null on insert and must be omitted on update."""
     if not getattr(model, "__allow_direct_write__", True):
         raise PermissionError(f"Direct writes are disabled for {model.__name__}")
+    for field in getattr(model, "__read_only_fields__", ()):
+        if (updates is not None and field in updates) or any(row.get(field) is not None for row in inserts):
+            raise PermissionError(f"Direct writes are disabled for {model.__name__}.{field}")
 
 
 class QuerySet(QueryCompilationMixin, Generic[M]):
@@ -340,7 +345,7 @@ class QuerySet(QueryCompilationMixin, Generic[M]):
         """
         from sqlalchemy import update as sa_update
 
-        _require_direct_write(self._manager.model)
+        _require_direct_write(self._manager.model, updates=values)
         if "tenant_id" in values and getattr(self._manager.model, "__tenant_scoped__", False):
             raise ValueError("Workspace ownership is immutable")
         if getattr(self._manager.model, "__personal_scoped__", False) and set(values) & {
@@ -884,7 +889,7 @@ class BaseManager(RelationLoadingMixin, Generic[M]):
                                         is_active=True
                         )
         """
-        _require_direct_write(self.model)
+        _require_direct_write(self.model, inserts=(kwargs,))
         return await self._create_row(session, **kwargs)
 
     async def _create_row(self, session: AsyncSession, **kwargs: Any) -> M:
@@ -916,8 +921,10 @@ class BaseManager(RelationLoadingMixin, Generic[M]):
         if not objects:
             return [] if return_instances else 0
 
-        _require_direct_write(self.model)
-        stamped = [self._personal_values(await self._apply_tenant(session, dict(obj))) for obj in objects]
+        # Validate the same snapshot we will insert before any tenant lookup or flush.
+        rows = [dict(obj) for obj in objects]
+        _require_direct_write(self.model, inserts=rows)
+        stamped = [self._personal_values(await self._apply_tenant(session, row)) for row in rows]
         instances = [self.model(**obj) for obj in stamped]
         session.add_all(instances)
         await session.flush()
@@ -953,7 +960,7 @@ class BaseManager(RelationLoadingMixin, Generic[M]):
                                         email='new@example.com'
                         )
         """
-        _require_direct_write(self.model)
+        _require_direct_write(self.model, updates=kwargs)
         return await self._update_row(instance_id, session, **kwargs)
 
     async def _update_row(self, instance_id: int, session: AsyncSession, **kwargs: Any) -> Optional[M]:

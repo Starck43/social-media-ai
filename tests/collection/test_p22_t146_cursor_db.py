@@ -122,3 +122,27 @@ async def test_cursor_rejects_foreign_workspace(workspace, vk_sources):
         )
     async with async_session_maker() as db:
         assert (await db.get(Source, vk_sources[0])).params == {}
+
+
+@pytest.mark.parametrize("change", ["owner", "grant", "inactive"])
+async def test_stale_cursor_cannot_advance_a_changed_binding(workspace, vk_sources, change):
+    source_id = vk_sources[0]
+    async with async_session_maker() as db, db.begin():
+        source = await db.get(Source, source_id)
+        observed = Source.objects.collection_cursor_identity(source)
+        if change == "owner":
+            source.owner_user_id = workspace.user.id
+        elif change == "grant":
+            source.params = {"telegram_authorization": {"grant_id": 17, "authorization_revision": 4}}
+        else:
+            source.is_active = False
+    with workspace.scope():
+        await Source.objects.update_collection_cursor(
+            source_id,
+            "stale",
+            expected_identity=observed,
+            covered_from=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            covered_to=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        )
+    async with async_session_maker() as db:
+        assert "_collection_cursors" not in (await db.get(Source, source_id)).params

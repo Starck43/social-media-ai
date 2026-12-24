@@ -214,7 +214,8 @@ async def test_read_sources_drops_force_refresh_shifts_cursor_and_skips_closed_w
         async def scalars(self, *_a, **_k):
             return []
 
-    async def fake_update_cursor(source_id, feed_key, *, covered_from, covered_to):
+    async def fake_update_cursor(source_id, feed_key, *, covered_from, covered_to, expected_identity):
+        assert expected_identity == task_run_social.Source.objects.collection_cursor_identity(db_source)
         cursor_updates.append((source_id, feed_key, covered_from, covered_to))
 
     monkeypatch.setattr(collector_mod, "ContentCollector", FakeCollector)
@@ -306,6 +307,13 @@ async def test_read_sources_drops_force_refresh_shifts_cursor_and_skips_closed_w
     assert out.output == []
     assert out.coverage == ({"source_id": 3190, "staged_items": 0},)
 
+    # A different principal must not inherit coverage for the first principal.
+    context.principal_id = 8
+    await task_run_social._read_sources(FakeSession(), context, step_closed, {}, (resource,))
+    assert len(seen_calls) == 3 and len(cursor_updates) == 3
+    assert cursor_updates[-1][1] != feed_key
+    context.principal_id = 7
+
     # 4. Different query -> distinct feed_key -> collects full window again.
     step_new_q = SimpleNamespace(
         operation="social.collect",
@@ -319,10 +327,10 @@ async def test_read_sources_drops_force_refresh_shifts_cursor_and_skips_closed_w
     )
     state["result"] = {"selected_hashes": [], "content_hashes": [], "staged": 0, "limit_reached": True}
     await task_run_social._read_sources(FakeSession(), context, step_new_q, {}, (resource,))
-    assert len(seen_calls) == 3
-    assert seen_calls[2]["params"]["cli_dates"] == {"start_date": "2026-12-10", "end_date": "2026-12-20"}
+    assert len(seen_calls) == 4
+    assert seen_calls[3]["params"]["cli_dates"] == {"start_date": "2026-12-10", "end_date": "2026-12-20"}
     # Truncated run (limit_reached=True) must NOT advance cursor!
-    assert len(cursor_updates) == 2
+    assert len(cursor_updates) == 3
 
     # 5. Widened start_date earlier than covered_from -> must NOT reuse covered_to.
     step_wider = SimpleNamespace(
@@ -337,8 +345,8 @@ async def test_read_sources_drops_force_refresh_shifts_cursor_and_skips_closed_w
     )
     state["result"] = {"selected_hashes": [], "content_hashes": [], "staged": 0, "limit_reached": False}
     await task_run_social._read_sources(FakeSession(), context, step_wider, {}, (resource,))
-    assert len(seen_calls) == 4
-    assert seen_calls[3]["params"]["cli_dates"] == {"start_date": "2026-11-15", "end_date": "2026-12-24"}
+    assert len(seen_calls) == 5
+    assert seen_calls[4]["params"]["cli_dates"] == {"start_date": "2026-11-15", "end_date": "2026-12-24"}
 
     # Confirm build_collection_context agrees on query normalization.
     ctx = build_collection_context(collection_payload, platform="vk", source_id=3190)

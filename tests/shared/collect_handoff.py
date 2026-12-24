@@ -51,6 +51,9 @@ async def prepare_collection(workspace, source_id):
         {
             "source_scope": "selected",
             "source_ids": [source_id],
+            # This drill ticks a future occurrence. Always include a completed UTC day,
+            # even if the next scheduled date is already tomorrow in Kirov.
+            "window": {"type": "rolling", "days": 3},
             "vk_access": pin,
             "trigger": {"type": "schedule", "cron": cron, "timezone": zone},
         },

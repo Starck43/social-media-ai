@@ -32,6 +32,7 @@ def _derived_telegram_feed(source, external_id, source_type, *, query=None):
     feed = SimpleNamespace(
         id=source.id,
         tenant_id=source.tenant_id,
+        owner_user_id=getattr(source, "owner_user_id", None),
         platform_id=source.platform_id,
         platform=source.platform,
         name=source.name,

@@ -55,7 +55,7 @@ def social_window_bounds(plan, window, effective_at):
     )
 
 
-def _collection_feed_key(collector_source, collection, *, derived_feed: bool) -> str:
+def _collection_feed_key(collector_source, collection, *, derived_feed: bool, identity, principal_id, pin) -> str:
     raw_type = getattr(collector_source, "source_type", None)
     type_key = str(getattr(raw_type, "db_value", getattr(raw_type, "value", raw_type)) or "").lower()
     params = getattr(collector_source, "params", None) or {}
@@ -65,6 +65,10 @@ def _collection_feed_key(collector_source, collection, *, derived_feed: bool) ->
     payload = json.dumps(
         [
             "derived" if derived_feed else "source",
+            identity,
+            principal_id,
+            collection.telegram_scope,
+            pin.to_dict() if pin is not None else None,
             collection.platform,
             type_key,
             external_id,
@@ -99,6 +103,7 @@ def _source_without_last_checked(source, params: dict):
     return SimpleNamespace(
         id=source.id,
         tenant_id=source.tenant_id,
+        owner_user_id=getattr(source, "owner_user_id", None),
         platform_id=source.platform_id,
         platform=source.platform,
         name=source.name,
@@ -206,7 +211,12 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 getattr(raw_source_type, "db_value", getattr(raw_source_type, "value", raw_source_type)) or ""
             ).lower()
             allow_source_last_checked = (
-                derived is None and source_type_key != "search" and not collection.intent.queries
+                derived is None
+                and source_type_key != "search"
+                and not collection.intent.queries
+                and not db_source_params.get("_collection_cursors")
+                and tg is None
+                and (pin is None or pin.mode == "api")
             )
             start, end = collection.intent.date_window
             cursor_spec = None
@@ -214,7 +224,15 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             if start is not None and end is not None:
                 start_dt = universal_date_parser(start)
                 end_dt = _end_of_day_if_date_only(end, universal_date_parser(end))
-                feed_key = _collection_feed_key(collector_source, collection, derived_feed=derived is not None)
+                identity = Source.objects.collection_cursor_identity(source)
+                feed_key = _collection_feed_key(
+                    collector_source,
+                    collection,
+                    derived_feed=derived is not None,
+                    identity=identity,
+                    principal_id=context.principal_id,
+                    pin=pin,
+                )
                 _, cursor_to = _read_cursor_bounds(db_source_params, feed_key, start_dt)
                 if cursor_to is not None:
                     effective_from = max(start_dt, cursor_to)
@@ -242,7 +260,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                         }
                     else:
                         params["cli_dates"] = {"start_date": start.isoformat(), "end_date": end.isoformat()}
-                    cursor_spec = (feed_key, start_dt, right_bound)
+                    cursor_spec = (feed_key, start_dt, right_bound, identity)
             if skip_collection:
                 result = {"selected_hashes": [], "content_hashes": [], "staged": 0, "empty": True}
             else:
@@ -299,6 +317,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     cursor_spec[0],
                     covered_from=cursor_spec[1],
                     covered_to=cursor_spec[2],
+                    expected_identity=cursor_spec[3],
                 )
             # Honest "new" measure for the run card: rows actually staged by
             # this run (eligible + deduped), not new_items — the latter

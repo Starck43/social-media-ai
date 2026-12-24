@@ -369,6 +369,26 @@ class SourceManager(BaseManager["Source"]):
 
         return await BaseManager.update_by_id(self, source_id, last_checked=timestamp)
 
+    @staticmethod
+    def collection_cursor_identity(source: Source) -> str:
+        """Compare the observed binding with the locked source, excluding mutable coverage."""
+        params = source.params or {}
+        return json.dumps(
+            [
+                source.tenant_id,
+                source.platform_id,
+                str(source.source_type),
+                source.external_id,
+                getattr(source, "owner_user_id", None),
+                params.get("query"),
+                params.get("mode"),
+                params.get("token_owner"),
+                params.get("telegram_authorization"),
+            ],
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
     @with_db_session
     async def update_collection_cursor(
         self,
@@ -377,6 +397,7 @@ class SourceManager(BaseManager["Source"]):
         *,
         covered_from: datetime,
         covered_to: datetime,
+        expected_identity: str | None = None,
         max_entries: int = 100,
         session: AsyncSession = None,  # type: ignore[assignment]
     ) -> None:
@@ -402,8 +423,20 @@ class SourceManager(BaseManager["Source"]):
         if norm_from > norm_to:
             return
 
-        locked = await session.scalar(select(self.model).where(self.model.id == source_id).with_for_update())
-        if locked is None:
+        locked = await session.scalar(
+            select(self.model)
+            .where(
+                self.model.id == source_id,
+                *self._tenant_criterion(),
+                self.model.is_active.is_(True),
+                self.model.lane_private.is_(False),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked is None or (
+            expected_identity is not None and self.collection_cursor_identity(locked) != expected_identity
+        ):
             return
         params = dict(locked.params) if isinstance(locked.params, dict) else {}
         existing = params.get("_collection_cursors")

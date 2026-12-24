@@ -516,6 +516,8 @@ async def test_task_results_route_partial_standalone_and_errors(monkeypatch):
 
 
 def test_templates_render_results_modal_conclusions_raw_drawer_and_collect_only():
+    from app.web.result_answers import describe
+
     templates_dir = Path(__file__).resolve().parents[2] / "app/web/templates"
     env = Environment(loader=FileSystemLoader(templates_dir), autoescape=True)
     env.filters["human_dt"] = lambda value, tz=None: str(value)
@@ -563,6 +565,7 @@ def test_templates_render_results_modal_conclusions_raw_drawer_and_collect_only(
 
     # 1. Scenario analysis template with expandable raw drawer
     analysis_html = env.get_template("web/_task_results_content.html").render(
+        result_answer_view=describe,
         task={
             "id": 2,
             "title": "Мониторинг VK",
@@ -619,7 +622,10 @@ def test_templates_render_results_modal_conclusions_raw_drawer_and_collect_only(
     assert "Смотреть видео ↗" not in analysis_html
     assert "<audio controls" in analysis_html
     assert "data-post-toggle" in analysis_html
-    assert "/web/analytics/55?return_to=%2Fweb%2Ftasks%2F2%2Fresults" in analysis_html
+    # T134 kept the analytics return URL in the payload and replaced the card link with answer actions.
+    assert "/web/analytics/" not in analysis_html
+    assert "data-answer-copy" in analysis_html
+    assert "<template data-answer-text>Анализ показал высокую активность.</template>" in analysis_html
 
     # 2. Collect-only template with chronological posts
     collect_html = env.get_template("web/_task_results_content.html").render(

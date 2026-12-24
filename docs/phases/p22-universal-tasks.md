@@ -186,3 +186,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 141. [P22-T141 — Today dashboard, workspace switcher and session continuity UX refinements](../audit/p22/p22-t141.md). **DONE** (2026-12-24; accepted `2a85cc0db`, integrated `58f3be5e6`). [Archived card](../archive/tasks/p22-t141.md).
     - [P22-T141-F1 — Fix new-task dock context conflict, scheduled-run plan state and Today UI polish](../tasks/p22-t141-f1.md). **TODO**.
 142. [P22-T142 — Task list run state: upward action menu, failure reason, restart, status borders](../audit/p22/p22-t142.md). **DONE** (2026-12-24; accepted `68b1ca5ba`, integrated `origin/dev`).
+143. [P22-T143 — Contextual source onboarding and lean source catalog](../tasks/p22-t143.md).

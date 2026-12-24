@@ -53,7 +53,7 @@ def _render(section, *, limited=False, embedded=False):
 
 def test_limited_shell_and_embedded_have_no_extra_nav():
     own = _render("dashboard", limited=True)
-    mobile = own.split('data-work-mobile-nav>', 1)[1].split("</nav>", 1)[0]
+    mobile = own.split("data-work-mobile-nav>", 1)[1].split("</nav>", 1)[0]
     assert 'href="/web/tasks"' in mobile
     assert 'href="/web/chat"' not in mobile
     assert 'href="/web/communications"' not in mobile
@@ -70,7 +70,9 @@ def _route(route):
         route.fulfill(status=200, content_type="application/javascript", body=body)
     elif url.path in PAGES:
         route.fulfill(
-            status=200, content_type="text/html; charset=utf-8", body=_render(PAGES[url.path]),
+            status=200,
+            content_type="text/html; charset=utf-8",
+            body=_render(PAGES[url.path]),
         )
     elif url.path.startswith(("/static/css/", "/static/js/")):
         asset = ROOT / "app" / url.path.lstrip("/")
@@ -93,7 +95,10 @@ def test_mobile_shell_rotates_and_keeps_the_drawer_accessible(theme):
         browser = runtime.chromium.launch(executable_path=executable)
         try:
             page = browser.new_page(
-                viewport={"width": 390, "height": 844}, color_scheme=theme, is_mobile=True, has_touch=True,
+                viewport={"width": 390, "height": 844},
+                color_scheme=theme,
+                is_mobile=True,
+                has_touch=True,
             )
             page.route("**/*", _route)
             page.goto("http://mobile-shell.test/web/")

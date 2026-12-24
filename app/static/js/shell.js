@@ -134,17 +134,48 @@
                     document.querySelectorAll('[data-shell-popover]').forEach(other => { if (other !== popover) closePopover(other); });
                     panel.hidden = false;
                     if (popover.matches('[data-popover-select], [data-member-picker], [data-popover-commands]')) {
-                        // Keep option lists inside both the viewport and a scrolling dialog.
+                        // Keep option/command lists inside both the viewport and a scrolling dialog.
                         const rect = trigger.getBoundingClientRect();
                         const dialog = popover.closest('dialog:modal, [role="dialog"]')?.getBoundingClientRect();
                         const top = Math.max(8, dialog ? dialog.top + 8 : 8);
                         const bottom = Math.min(innerHeight - 8, dialog ? dialog.bottom - 8 : innerHeight - 8);
+                        const leftBound = Math.max(8, dialog ? dialog.left + 8 : 8);
+                        const rightBound = Math.min(innerWidth - 8, dialog ? dialog.right - 8 : innerWidth - 8);
                         const above = Math.max(0, rect.top - top - 4);
                         const below = Math.max(0, bottom - rect.bottom - 4);
                         const upwards = below < Math.min(panel.scrollHeight, 320) && above > below;
                         panel.style.top = upwards ? 'auto' : 'calc(100% + 4px)';
                         panel.style.bottom = upwards ? 'calc(100% + 4px)' : 'auto';
                         panel.style.maxHeight = Math.max(44, Math.min(320, innerHeight / 2, upwards ? above : below)) + 'px';
+
+                        panel.style.left = '0';
+                        panel.style.right = 'auto';
+                        const maxWidth = Math.max(120, rightBound - leftBound);
+                        panel.style.maxWidth = `${maxWidth}px`;
+                        const panelWidth = Math.min(panel.getBoundingClientRect().width || panel.offsetWidth || 0, maxWidth);
+                        if (panelWidth > 0) {
+                            const fitsLeftAligned = rect.left + panelWidth <= rightBound;
+                            const fitsRightAligned = rect.right - panelWidth >= leftBound;
+                            if (fitsRightAligned && !fitsLeftAligned) {
+                                panel.style.left = 'auto';
+                                panel.style.right = '0';
+                            } else if (fitsLeftAligned && !fitsRightAligned) {
+                                panel.style.left = '0';
+                                panel.style.right = 'auto';
+                            } else if (rect.left > innerWidth / 2 && fitsRightAligned) {
+                                panel.style.left = 'auto';
+                                panel.style.right = '0';
+                            }
+                            const pr = panel.getBoundingClientRect();
+                            const popLeft = popover.getBoundingClientRect().left;
+                            if (pr.left < leftBound) {
+                                panel.style.left = `${leftBound - popLeft}px`;
+                                panel.style.right = 'auto';
+                            } else if (pr.right > rightBound) {
+                                panel.style.left = `${rightBound - panelWidth - popLeft}px`;
+                                panel.style.right = 'auto';
+                            }
+                        }
                     }
                     trigger.setAttribute('aria-expanded', 'true');
                 };

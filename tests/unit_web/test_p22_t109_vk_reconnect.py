@@ -89,8 +89,14 @@ async def test_expired_token_allows_manual_login_even_if_refresh_might_work(laun
     assert start.status_code == 200
     launch.start.assert_awaited_once_with(7, user_id=1)
     status = _connection(state="renewal_unverified", needs_action=False)
-    assert "Войти в VK заново" in render(owner_connection=status, source_owner_id=1)
+    owner_html = render(owner_connection=status, source_owner_id=1)
+    assert "Войти в VK заново" not in owner_html
+    assert "срок истёк" not in owner_html.lower()
+    assert "Автоматическое продление активно" in owner_html
     assert "data-vk-reconnect" not in render(owner_connection=status, source_owner_id=2)
+    # Reauthorization button appears only when renewal actually failed or refresh ended.
+    reauth = _connection(state="reauth", needs_action=True)
+    assert "Войти в VK заново" in render(owner_connection=reauth, source_owner_id=1)
 
 
 @pytest.mark.parametrize("outcome", ["check", "cancel", "error"])

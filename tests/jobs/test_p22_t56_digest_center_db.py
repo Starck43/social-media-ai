@@ -595,3 +595,99 @@ async def test_stop_and_delete_only_owned_digest_alias(workspace, vk_sources, ki
                 assert not kept.is_active and kept.next_run_at is None
             elif kept:
                 assert kept.is_active and kept.next_run_at == due
+
+
+async def test_canonical_delete_without_schedule_storage_and_after_handback(workspace):
+    import ast
+    import inspect
+
+    from app.core.config import settings
+    from app.models.planner import Task
+    from app.services.commands import task_deletion
+    from app.tasks.maintenance import check_guards
+    from tests.shared.maintenance_storage import contract_schedules
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("physical contraction requires the private drill cluster")
+    service = task_deletion.task_deletion_service
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Native task"))
+        async with async_session_maker() as db:
+            for contract in (True, False):
+                point = await db.begin_nested()
+                if contract:
+                    await contract_schedules(db)
+                assert await check_guards(db) is not contract
+                preview = await service.preview(task.id, scope="occurrence", session=db)
+                await service.confirm(task.id, scope="occurrence", confirmation=preview.confirmation, session=db)
+                assert await db.get(Task, task.id, populate_existing=True) is None
+                await point.rollback()
+                assert await check_guards(db)
+                assert await db.get(Task, task.id, populate_existing=True) is not None
+
+    # An eagerly imported model would still be available after dropping the SQL tables.
+    tree = ast.parse(inspect.getsource(task_deletion))
+    imports = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    assert imports.isdisjoint({"app.models.scheduling.agent_task", "app.services.planner.legacy_migration"})
+    assert not any(isinstance(node, ast.alias) and node.name == "AgentTask" for node in ast.walk(tree))
+    fields = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    assert fields.isdisjoint({"agent_task_id", "owner_task_id"})
+
+
+@pytest.mark.parametrize("locked", ["subscription", "schedule", "job"])
+async def test_digest_cleanup_refuses_busy_rows_and_retries_in_caller_transaction(workspace, locked):
+    from sqlalchemy import text
+
+    from app.models.planner import Task
+    from app.services.commands.task_deletion import task_deletion_service
+    from app.services.planner.tasks import PlannerConflict
+
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Busy digest"))
+        async with async_session_maker() as db, db.begin():
+            sub = await _existing_subscription(db, workspace, task.id)
+            job = Job(
+                tenant_id=sub.tenant_id,
+                agent_task_id=sub.schedule_id,
+                job_type=subscriptions.JOB_TYPE,
+                status="pending",
+                payload={},
+                run_at=datetime.now(timezone.utc),
+            )
+            db.add(job)
+            await db.flush()
+            sid, aid, jid = sub.id, sub.schedule_id, job.id
+
+        async with async_session_maker() as caller, async_session_maker() as worker:
+            preview = await task_deletion_service.preview(task.id, scope="occurrence", session=caller)
+            transaction = caller.get_transaction()
+
+            async def confirm():
+                await task_deletion_service.confirm(
+                    task.id, scope="occurrence", confirmation=preview.confirmation, session=caller
+                )
+
+            async def intact():
+                assert await caller.get(Task, task.id, populate_existing=True) is not None
+                assert (await caller.get(DigestSubscription, sid, populate_existing=True)).is_active
+                assert (await caller.get(AgentTask, aid, populate_existing=True)).is_active
+                assert (await caller.get(Job, jid, populate_existing=True)).agent_task_id == aid
+
+            model, key = {"subscription": (DigestSubscription, sid), "schedule": (AgentTask, aid), "job": (Job, jid)}[
+                locked
+            ]
+            assert await worker.get(model, key, with_for_update=True) is not None
+            # Only NOWAIT should map to worker_busy. A blocking delete must fail this test.
+            await caller.execute(text("SET LOCAL lock_timeout = 0"))
+            await caller.execute(text("SET LOCAL statement_timeout = '3s'"))
+            with pytest.raises(PlannerConflict, match="task_delete_worker_busy"):
+                await confirm()
+            assert transaction is not None and caller.get_transaction() is transaction
+            await intact()
+            await worker.rollback()
+            point = await caller.begin_nested()
+            await confirm()
+            for model, key in ((Task, task.id), (DigestSubscription, sid), (AgentTask, aid), (Job, jid)):
+                assert await caller.get(model, key, populate_existing=True) is None
+            await point.rollback()
+            await intact()

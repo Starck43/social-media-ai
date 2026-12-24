@@ -2,10 +2,8 @@
 {% macro scope_switch(view, scope, can_team, filters_query) -%}
 {% if can_team %}
 {% set _scope_base = '/web/tasks/calendar' if view == 'calendar' else '/web/tasks' %}
-<nav class="ui-segments task-hub-scope" aria-label="Чьи задачи">
-    <a class="ui-segment" href="{{ _scope_base }}?scope=mine{{ filters_query }}" {% if scope == 'mine' %}aria-current="page"{% endif %}>{{ icon('user') }}<span>Мои</span></a>
-    <a class="ui-segment" href="{{ _scope_base }}?scope=team{{ filters_query }}" {% if scope == 'team' %}aria-current="page"{% endif %}>{{ icon('users') }}<span>Команда</span></a>
-</nav>
+<a class="ui-pill-btn task-hub-facet{% if scope == 'mine' %} is-active{% endif %}" data-task-scope="mine" href="{{ _scope_base }}?scope=mine{{ filters_query }}" {% if scope == 'mine' %}aria-current="page"{% endif %}><span>Мои</span></a>
+<a class="ui-pill-btn task-hub-facet{% if scope == 'team' %} is-active{% endif %}" data-task-scope="team" href="{{ _scope_base }}?scope=team{{ filters_query }}" {% if scope == 'team' %}aria-current="page"{% endif %}><span>Команда</span></a>
 {% endif %}
 {%- endmacro %}
 {% set _scope = hub_scope | default('mine') %}

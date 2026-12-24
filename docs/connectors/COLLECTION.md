@@ -540,17 +540,24 @@ the task's `tracked_users`; nothing on a source selects an author
 ([task selection](COLLECTION.md#task-selection-contract)). The removal migration strips the
 key from stored `params`.
 
-`Source.params["monitored_users"]` is **removed**, not deprecated. It was stored
-on a source but only ever read as a fallback for the task list, and a listed user
-could only be collected when a separate `USER` source already existed — which is
-what created two sources for one person (`docs/audit/2026-10-18-vk-raw-content.md`).
-Whose items are analysed is now the task's `tracked_users`; nothing on a source
-selects an author. The removal migration strips the key from stored `params`.
-
 > `force_refresh` is a direct collection diagnostic and may re-fetch the
 > requested API window. Web task/source force controls have been removed;
 > legacy stored force flags are ignored at web task admission. Re-fetching does
 > not bypass durable analysis receipts or trigger a paid re-analysis.
+
+> **VK auto-renewal preview in the Manage tab:** `canonical_task_actions` wraps
+> `load_for_admission` in the read-only `preview_renewable_vk_access()` scope so
+> «Выполнить сейчас» stays visible when an hourly VK access token has expired
+> but a valid `refresh_token` is present (with no blocking refresh failure).
+> Actual run admission still validates and refreshes credentials strictly; note
+> that `app/main.py` enables reload only when `settings.DEBUG` is true, so
+> Python changes require a server restart to take effect.
+
+> **Partial media coverage (`media_uncovered`):** when a scenario requests
+> media analysis and any attachment on a post is not covered, the analyzer
+> intentionally omits that post's hash from `content_hashes` and
+> `analyzed_content_receipts` (`app/services/ai/analyzer.py`), so the post is
+> retried on subsequent runs until covered or switched to a text-only scenario.
 
 ## Platform rate limits
 

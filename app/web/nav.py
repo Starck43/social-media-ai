@@ -167,7 +167,7 @@ SOURCES_SECTION = next(item for item in NAV_ITEMS if item.key == "sources")
 PLANNER_SECTION = NavItem("planner", "/web/planner", "Мои дела", required_permission="planner.task.view")
 
 # Proposed O-3 composition; More is a drawer button in the template.
-MOBILE_NAV_KEYS: tuple[str, ...] = ("dashboard", "chat", "communications", "tasks")
+MOBILE_NAV_KEYS: tuple[str, ...] = ("dashboard", "tasks", "chat", "communications")
 MOBILE_NAV_ITEMS: tuple[NavItem, ...] = tuple(
     item for key in MOBILE_NAV_KEYS for item in NAV_ITEMS if item.key == key and item.ready
 )

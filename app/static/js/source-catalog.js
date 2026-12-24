@@ -1,5 +1,18 @@
 (() => {
     'use strict';
+    const createForm = document.querySelector('[data-source-create-form]');
+    if (createForm) {
+        const platform = createForm.elements.namedItem('platform');
+        const types = createForm.elements.namedItem('source_type');
+        const rules = JSON.parse(createForm.dataset.sourceFieldRules).platforms;
+        const syncTypes = () => {
+            const allowed = rules[platform.value]?.source_types || [];
+            for (const option of types.options) option.hidden = option.disabled = !allowed.includes(option.value);
+            if (!allowed.includes(types.value)) types.value = allowed[0] || '';
+        };
+        platform.addEventListener('change', syncTypes);
+        syncTypes();
+    }
     const catalog = document.querySelector('[data-source-catalog]');
     if (!catalog) return;
     const search = catalog.querySelector('[data-source-search]');
@@ -11,7 +24,7 @@
     }));
     const initial = new URLSearchParams(location.search);
     let filter = [...filters].find(item => item.dataset.sourceFilter === initial.get('source_filter'))?.dataset.sourceFilter || 'all';
-    search.value = initial.get('source_query') || '';
+    if (search) search.value = initial.get('source_query') || '';
     function rememberParent() {
         const parent = location.pathname + location.search + location.hash;
         for (const field of catalog.querySelectorAll('input[name="return_to"]')) field.value = parent;
@@ -28,6 +41,7 @@
         rememberParent();
     }
     function apply() {
+        if (!search) return;
         const query = search.value.trim().toLowerCase();
         for (const item of filters) item.setAttribute('aria-pressed', String(item.dataset.sourceFilter === filter));
         let count = 0;
@@ -39,7 +53,7 @@
         catalog.querySelector('[data-source-count]').textContent = 'Показано ' + count + ' из ' + rows.length;
         catalog.querySelector('[data-source-empty]').hidden = count > 0 || !rows.length;
     }
-    search.addEventListener('input', () => { apply(); rememberFilters(); });
+    search?.addEventListener('input', () => { apply(); rememberFilters(); });
     searchForm?.addEventListener('submit', event => {
         event.preventDefault();
         apply();
@@ -48,6 +62,13 @@
         filter = button.dataset.sourceFilter;
         rememberFilters();
         apply();
+    });
+    catalog.querySelector('[data-source-reset]')?.addEventListener('click', () => {
+        filter = 'all';
+        search.value = '';
+        rememberFilters();
+        apply();
+        search.focus();
     });
     apply();
 
@@ -101,32 +122,6 @@
     detail?.addEventListener('close', () => {
         if (!detail.open && originalService !== savedService()) location.reload();
     });
-
-    const panel = document.querySelector('[data-sources-connect-panel]');
-    const panelToggle = document.querySelector('[data-sources-panel-toggle]');
-    const layout = document.querySelector('[data-sources-layout]');
-    function setConnectPanel(open) {
-        if (!panel || !panelToggle || !layout) return;
-        panel.inert = !open;
-        panel.classList.toggle('ui-panel-away', !open);
-        if (open) layout.removeAttribute('data-panel-collapsed');
-        else layout.setAttribute('data-panel-collapsed', 'true');
-        panelToggle.setAttribute('aria-expanded', String(open));
-        const label = open ? 'Свернуть панель подключения' : 'Развернуть панель подключения';
-        panelToggle.setAttribute('aria-label', label);
-        panelToggle.title = label;
-    }
-    panelToggle?.addEventListener('click', () => setConnectPanel(panelToggle.getAttribute('aria-expanded') !== 'true'));
-
-    const connectTrigger = catalog.querySelector('.source-connect-trigger');
-    const openConnect = () => {
-        if (connectTrigger && connectTrigger.offsetParent !== null) connectTrigger.click();
-        else setConnectPanel(true);
-    };
-    if (location.hash === '#connect') {
-        if (document.readyState === 'complete') openConnect();
-        else document.addEventListener('DOMContentLoaded', openConnect, { once: true });
-    }
 
     const closeActionMenu = picker => {
         if (!picker) return;

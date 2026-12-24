@@ -1,4 +1,4 @@
-"""Source service discovery on Sources. Synthetic catalog and provider responses."""
+"""Source catalog and connector return. Synthetic catalog and provider responses."""
 
 import os
 from urllib.parse import urlsplit
@@ -73,7 +73,7 @@ def detail(source):
 
 
 @pytest.mark.parametrize("width,theme", [(1440, "light"), (390, "dark")])
-def test_connector_list_does_not_depend_on_source_presence_or_status(page, width, theme):
+def test_filtered_catalog_never_opens_the_removed_service_panel(page, width, theme):
     page.set_viewport_size({"width": width, "height": 850})
     sources = [
         _source(1, "Стена"),
@@ -86,39 +86,29 @@ def test_connector_list_does_not_depend_on_source_presence_or_status(page, width
     page.evaluate("theme => window.AppTheme.setMode(theme)", theme)
     page.locator('[data-source-filter="disabled"]').click()
     expect(page.locator("[data-source-row]:visible")).to_have_count(1)
-    panel = page.locator(PANEL)
-    if width == 390:
-        page.locator(".source-connect-trigger").press("Enter")
-        panel = page.locator("#context-panel")
-    visible = panel.locator("[data-source-connect]:visible")
-    expect(visible).to_have_count(2)
-    expect(panel.locator('[data-source-connect="vk"] [data-service-state="renew"]')).to_be_visible()
-    expect(panel.get_by_text("Telegram", exact=True)).to_have_count(0)
-    expect(panel.locator('[data-source-connect="telegram"]')).to_have_count(0)
-    expect(panel.locator("[data-source-sandbox]")).to_be_visible()
-    expect(panel.locator('[data-source-connect="email"]')).to_have_count(0)
-    expect(panel.locator('[data-source-connect="yandex_disk"] [data-service-state="add"]')).to_be_visible()
-    expect(panel.locator('[data-service-state="unknown"]')).to_have_count(1)
-    expect(panel.locator('[data-source-connect="mailru_cloud"], [data-source-connect="bitrix24"]')).to_have_count(0)
-    expect(panel.locator('[data-source-connect="vk"]')).to_have_count(1)
+    expect(page.locator(PANEL)).to_have_count(0)
+    expect(page.locator(".source-connect-trigger")).to_have_count(0)
+    expect(page.locator("[data-source-search]")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 @pytest.mark.parametrize("empty", [True, False])
 def test_empty_or_disabled_never_promotes_unrelated_accounts(page, empty):
     serve(page, [] if empty else [_source(7, "Архив", is_active=False)], readonly=True)
     page.goto(HOME)
-    panel = page.locator(PANEL)
-    expect(panel.locator("[data-source-connect]:visible")).to_have_count(0)
-    expect(panel.get_by_text("ВКонтакте", exact=True)).to_have_count(0)
-    expect(panel.locator('[data-service-state="add"], [data-service-state="renew"]')).to_have_count(0)
-    expect(panel.locator("[data-source-sandbox]")).to_have_count(0)
-    expect(panel.locator("[data-source-connect], [data-other-services]")).to_have_count(0)
+    expect(page.locator(PANEL)).to_have_count(0)
+    expect(page.locator('[href="/web/sources/new"]')).to_have_count(0)
+    if empty:
+        expect(page.locator("[data-sources-empty-card]")).to_be_visible()
+        expect(page.locator("[data-source-search]")).to_have_count(0)
+    else:
+        expect(page.locator("[data-source-search]")).to_be_visible()
 
 
-def test_setup_and_callback_do_not_require_active_source(page):
+def test_verified_callback_does_not_require_a_catalog_launcher(page):
     requests = serve(page, [])
     page.goto(HOME + "#connect")
-    expect(page.locator(PANEL + " [data-source-connect]")).to_have_count(2)
+    expect(page.locator(PANEL)).to_have_count(0)
     page.goto(HOME + "?return=1#connect-vk")
     expect(page.locator("#source-connect-dialog .source-connect-success")).to_be_visible()
     assert requests == ["catalog", "catalog", "vk"]
@@ -135,7 +125,7 @@ def test_last_source_switch_uses_saved_state_and_keeps_filters(page):
     dialog.locator('input[type="checkbox"][name="is_active"]').evaluate("el => el.checked = false")
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    expect(page.locator(PANEL + " [data-source-connect]:visible")).to_have_count(2)
+    expect(page.locator(PANEL)).to_have_count(0)
     assert requests == ["catalog"]
     page.locator(".sources-table-name:visible").click()
     expect(dialog).to_be_visible()
@@ -143,7 +133,13 @@ def test_last_source_switch_uses_saved_state_and_keeps_filters(page):
     sources[0].is_active = False
     dialog.locator("#source-detail-body").evaluate("(el, saved) => el.outerHTML = saved", detail(sources[0]))
     page.keyboard.press("Escape")
-    expect(page.locator(PANEL + " [data-source-connect]:visible")).to_have_count(2)
-    expect(page.locator(PANEL + ' [data-source-connect="vk"]')).to_be_visible()
+    expect(page.locator(PANEL)).to_have_count(0)
+    expect(page.locator("[data-source-catalog] [data-source-connect]")).to_have_count(0)
     expect(page.locator("[data-source-search]")).to_have_value("Стена")
+    page.locator('[data-source-filter="disabled"]').click()
+    expect(page.locator("[data-source-row]:visible")).to_have_count(1)
+    expect(page.locator("[data-source-row]:visible")).to_contain_text("Стена")
+    page.locator('[data-source-filter="connected"]').click()
+    page.locator("[data-source-search]").fill("")
+    expect(page.locator('[data-source-row="connected"]:visible')).to_contain_text("Письма")
     assert requests == ["catalog", "catalog"]

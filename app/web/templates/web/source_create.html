@@ -1,0 +1,29 @@
+{% extends "web/base.html" %}
+{% from "web/_macros.html" import source_fields, empty_state_card %}
+{% block title %}Новый источник{% endblock %}
+{% block page_heading %}Новый источник{% endblock %}
+{% block extra_head %}
+<script defer src="{{ static_v('js/source-catalog.js') }}"></script>
+{% endblock %}
+{% block page_actions %}
+<a class="ui-button ui-button-quiet" href="/web/sources">К списку источников</a>
+{% endblock %}
+{% block content %}
+{% if platforms %}
+<section class="ui-card space-y-4">
+    <p class="ui-muted">Введите идентификатор или короткое имя без ссылки: например, club123 для сообщества VK, id123 для профиля VK или @example_channel для канала Telegram. Сохранение не запускает сбор.</p>
+    <form method="post" action="/web/sources" class="grid gap-4 sm:grid-cols-2" data-source-create-form
+          data-source-field-rules='{{ source_field_rules|tojson }}'>
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="next" value="/web/sources/new">
+        {{ source_fields(platforms, source_types, "source-new", external_id_placeholder="ID или короткое имя") }}
+        <div class="sm:col-span-2 flex flex-wrap gap-2">
+            <button type="submit" class="ui-button ui-button-primary">Создать источник</button>
+            <a class="ui-button ui-button-quiet" href="/web/sources">Отмена</a>
+        </div>
+    </form>
+</section>
+{% else %}
+{{ empty_state_card("Нет доступных платформ", hint="Создание источника пока недоступно.", art="sources") }}
+{% endif %}
+{% endblock %}

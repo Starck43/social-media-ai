@@ -83,9 +83,10 @@ def test_account_menu_expands_only_small_workspace_lists(count, expected_inline)
         assert menus and all(not menu.has_attr("open") for menu in menus)
 
 
-def _editor_markup(embedded):
+def _editor_markup(embedded, **context_overrides):
     ctx = _common_ctx()
     ctx["request"] = NS(query_params={"embedded": "1"} if embedded else {})
+    ctx.update(context_overrides)
     return (
         _templates()
         .get_template("web/task_quick_create.html")
@@ -170,7 +171,8 @@ def test_task_editor_vk_result_and_cancel_preserve_the_draft(page, embedded):  #
     initial = dialog.locator("[data-vk-connect]")
     expect(initial).to_be_visible()
     # Stub only the provider boundary; the shared dialog still verifies the authenticated card.
-    dialog.evaluate("""() => {
+    dialog.evaluate(
+        """() => {
             let attempt = 0;
             window.authorizeSourceVK = async (_url, _anchor, status) => {
                 if (++attempt === 1) {
@@ -179,7 +181,8 @@ def test_task_editor_vk_result_and_cancel_preserve_the_draft(page, embedded):  #
                 }
                 return true;
             };
-        }""")
+        }"""
+    )
     initial.click()
     expect(dialog.get_by_role("alert")).to_contain_text("Вход отменён")
     initial.click()

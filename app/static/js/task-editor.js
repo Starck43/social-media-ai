@@ -261,6 +261,8 @@
         }
 
         function updateChoices() {
+            const calendarConnectors = form.querySelector("[data-work-calendar-connectors]");
+            if (calendarConnectors) calendarConnectors.hidden = value("work_scope") !== "calendar";
             const platforms = selectedPlatforms();
             const platform = platforms[0] || "";
             // The source dialog is filtered by the platform the operator just

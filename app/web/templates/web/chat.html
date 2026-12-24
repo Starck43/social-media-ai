@@ -464,7 +464,7 @@
                 </button>
                 {% if perms and perms.can('source', 'view') %}
                 <a class="ui-button" href="/web/sources" target="_blank" rel="noopener" title="Открыть источники в новой вкладке">Источники ↗</a>
-                <a class="ui-button" href="/web/sources#connect" target="_blank" rel="noopener" title="Выбрать сервис в новой вкладке">Подключить сервис ↗</a>
+                <a class="ui-button" href="/web/settings?tab=connections" target="_blank" rel="noopener" title="Выбрать сервис в новой вкладке">Подключить сервис ↗</a>
                 <button type="button" class="ui-button" @click="draftAction('Помоги выбрать доступные источники для моей задачи. Уточни, какие данные нужны, и предложи подходящие варианты. Не запускай сбор и ничего не меняй.')" :disabled="pending || awaitingConfirmation">Подобрать источники</button>
                 {% endif %}
                 <button type="button" class="ui-button" data-quick-action="help" @click="draftAction('/help')" :disabled="pending || awaitingConfirmation">

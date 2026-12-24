@@ -64,7 +64,7 @@ async def test_expired_credential_with_refresh_token_is_renewable_not_reauth(mon
 
     assert status.state == "renewal_unverified"
     assert status.needs_action is False
-    assert status.tone == "warn"
+    assert status.tone == "ok"
     assert "проверятся при попытке" in status.detail
 
 

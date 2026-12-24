@@ -15,6 +15,7 @@ from app.services.task_parameters import plan_requires_paid_model
 from app.services.task_run_worker import validate_runtime_plan
 from app.services.web_research import ProviderCapabilityConfig, WebResearchRefusal, WebResearchService
 from app.services.workspace.task_results_view import _web_result
+from app.utils.error_kinds import classify_error
 from app.web.task_editor import web_plan
 
 __source_only__ = True
@@ -159,6 +160,51 @@ async def test_only_observed_citations_reach_results(service):
     assert "synthetic text" not in repr(result)
     assert "Compare public claims" in str(llm_client.chat_with_fallback.await_args.args[0])
     assert llm_client.chat_with_fallback.await_args.kwargs["personal_billing_execution"]["job_id"] == 5
+
+
+@pytest.mark.parametrize(
+    "reason,length,input_clipped,limits",
+    [
+        ("stop", 80, False, ()),
+        ("length", 80, False, ("provider_output_limit",)),
+        ("max_tokens", 80, False, ("provider_output_limit",)),
+        ("stop", web.MAX_SUMMARY_CHARS + 1, False, ("stored_output_limit",)),
+        ("length", web.MAX_SUMMARY_CHARS + 1, False, ("provider_output_limit", "stored_output_limit")),
+        ("stop", 80, True, ()),
+    ],
+)
+async def test_analysis_output_limits_are_not_input_truncation(service, reason, length, input_clipped, limits):
+    step = (await _steps())[2]
+    page = {
+        "url": "https://example.org/observed",
+        "title": "Observed",
+        "text": "Synthetic page",
+        "text_truncated": input_clipped,
+        "content_hash": "fixture",
+        "fetched_at": "2026-12-24T12:00:00+00:00",
+        "saved_snippet_id": None,
+    }
+    inputs = {"pages": [[{"kind": "web_pages", "pages": [page], "queries": [], "refusals": [], "is_stub": False}]]}
+    summary = "Observed [1].".ljust(length, "x")
+    llm_client.chat_with_fallback.return_value = {"content": summary, "finish_reason": reason}
+    output = await web.analyze_pages(None, CTX, step, inputs, ())
+    ref = _web_result(SimpleNamespace(id=1), output.references[0])
+    assert ref["summary"] == summary[: web.MAX_SUMMARY_CHARS]
+    assert ref["uncertainty"] == (["truncated"] if input_clipped else list(limits))
+    assert ref["text_truncated"] is input_clipped
+    assert [link["url"] for link in ref["citations"]] == [page["url"]]
+    assert output.coverage == (({"lane": "web_analysis", "status": "unavailable"},) if limits else ())
+    llm_client.chat_with_fallback.assert_awaited_once()
+
+
+@pytest.mark.parametrize("error,code", [(ValueError, "value_error"), (TypeError, "unexpected_error")])
+async def test_malformed_upstream_errors_use_bounded_worker_categories(service, error, code):
+    step = (await _steps())[2]
+    entry = {"kind": "unexpected"} if error is ValueError else {"kind": "web_pages", "pages": None}
+    with pytest.raises(error) as failure:
+        await web.analyze_pages(None, CTX, step, {"pages": [[entry]]}, ())
+    assert classify_error(failure.value) == code
+    llm_client.chat_with_fallback.assert_not_awaited()
 
 
 async def test_permission_loss_is_not_partial_coverage(service, monkeypatch):

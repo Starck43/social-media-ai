@@ -51,6 +51,22 @@ def test_formatting_and_table_choice():
     assert not describe("web", dict(WEB, summary="x" * (MAX_CHARS + 1))).formats
 
 
+def test_output_limit_disclosures_reach_page_copy_and_export():
+    data = payload()
+    item = data["web_research"][0]
+    item["uncertainty"] = ["provider_output_limit", "stored_output_limit"]
+    answer = describe("web", item)
+    page = BeautifulSoup(content(data), "html.parser").get_text(" ", strip=True)
+    for label in (
+        "Ответ неполный: модель достигла лимита вывода.",
+        "Ответ неполный: сохранена только часть текста.",
+    ):
+        assert label in page
+        assert label in answer.text and label in answer.document
+    assert "Длинные страницы прочитаны частично." not in page
+    assert answer.fingerprint != describe("web", WEB).fingerprint
+
+
 def test_noninteractive_markup_and_explicit_citations():
     sample = "<aside>Сноска</aside> ![Фото](https://example.org/photo) [Перейти](https://example.org)"
     rendered = BeautifulSoup(describe("web", dict(WEB, summary=sample)).html, "html.parser")

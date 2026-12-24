@@ -1,7 +1,7 @@
 """Real home acceptance on the existing approved target, without DB bootstrap.
 
-Run only through test-runner/pare-test with --noconftest. Resolve the test target before
-application imports; create and remove only this module's own synthetic rows.
+Run under the shared schema lock with root conftest. Resolve the target
+before application imports and remove only this module's own synthetic rows.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event, text, update
 
 from scripts.setup_test_db import (
     check_existing_schema,
@@ -65,15 +66,17 @@ _endpoint = urlsplit(_target)
 if (_endpoint.hostname, _endpoint.port or 5432, _endpoint.path, _schema) != _APPROVED_TARGET:
     raise RuntimeError("Home acceptance requires the owner-approved existing test target")
 
+from app.core.access_catalog import workspace_grants  # noqa: E402
 from app.core.config import settings  # noqa: E402
-from app.core.database import async_engine  # noqa: E402
-from app.core.permissions import operator_permission_scope  # noqa: E402
+from app.core.database import async_engine, async_session_maker  # noqa: E402
+from app.core.permissions import operator_permission_scope, permission_scope  # noqa: E402
 from app.core.tenant_context import tenant_scope  # noqa: E402
 from app.models import (  # noqa: E402
     AgentScenario,
     AgentTask,
     AIAnalytics,
     DigestRun,
+    Job,
     ModelType,
     Permission,
     Platform,
@@ -88,13 +91,16 @@ from app.models.base import Base  # noqa: E402
 from app.models.identity.role import role_permission  # noqa: E402
 from app.models.managers.agent_task_manager import AgentTaskManager  # noqa: E402
 from app.models.managers.tenant_manager import TenantUserManager  # noqa: E402
+from app.models.planner import Task, TaskPlanRevision, TaskRun, TaskTrigger  # noqa: E402
 from app.models.scheduling.agent_task import agent_task_sources  # noqa: E402
-from app.types import ActionType, PlatformRoleType, SourceType, WorkspaceRoleType  # noqa: E402
+from app.services.planner.canonical_tasks import CreateTask, task_service  # noqa: E402
+from app.types import PlatformRoleType, SourceType, WorkspaceRoleType  # noqa: E402
 from app.web import dashboard  # noqa: E402
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 from tests.shared.legacy_task_creation import create_legacy_schedule  # noqa: E402
 from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules  # noqa: E402
 from tests.shared.platform_catalog import shared_platform
+from tests.web.test_p22_t132_feed_db import _record  # noqa: E402
 from tests.web.test_web_settings import PASSWORD, _client, _login, _name, _register  # noqa: E402
 
 pytestmark = pytest.mark.tenancy
@@ -131,6 +137,11 @@ async def existing_target():
                         Source,
                         AIAnalytics,
                         DigestRun,
+                        Job,
+                        Task,
+                        TaskPlanRevision,
+                        TaskRun,
+                        TaskTrigger,
                         AgentTask,
                     )
                 } | {role_permission.name, agent_task_sources.name}
@@ -296,59 +307,121 @@ async def actor(home, level):
     return user
 
 
+async def _card(home, index, title, visibility):
+    users, tenants, _ = home
+    owner = users[index]
+    with tenant_scope(tenants[index]), permission_scope(owner, member_grants=workspace_grants("owner")):
+        task = await task_service.create(CreateTask(title=title, visibility=visibility))
+    return SimpleNamespace(tenant_id=tenants[index], id=task.id, title=task.title)
+
+
+async def _unread(home, index, *, count=1):
+    """Only completed, individually readable runs qualify for the personal feed."""
+    title = _name("Readable") + " <script>homeStoredText()</script>"
+    task = await _card(home, index, title, "workspace")
+    now = datetime.now(timezone.utc) - timedelta(minutes=2)
+    runs = []
+    for offset in range(count):
+        done = [("done", "done", now - timedelta(seconds=offset))]
+        runs.append(await _record(task, home[0][index], completions=done))
+    return task, runs
+
+
+async def _shared_schedules(home):
+    owner = home[0][0]
+    due = datetime.now(timezone.utc) + timedelta(hours=1)
+    tasks = []
+    for index in range(4):
+        task = await _card(home, 0, _name("SharedSchedule"), "shared")
+        await _record(task, owner, completions=[], scheduled=True)
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(TaskTrigger)
+                .where(TaskTrigger.tenant_id == task.tenant_id, TaskTrigger.task_id == task.id)
+                .values(enabled=True, next_due_at=due + timedelta(minutes=index))
+            )
+        tasks.append(task.id)
+    return tasks
+
+
+async def _check_sources(client, sources):
+    directory = await client.get("/web/sources")
+    assert directory.status_code == 200
+    assert sources[0].name in directory.text and sources[1].name not in directory.text
+
+
+def _check_feed(page, own, foreign, sources):
+    task, runs = own
+    other, hidden = foreign
+    assert page.status_code == 200
+    assert [int(v) for v in re.findall(r'data-fresh-run="(\d+)"', page.text)] == runs[:12]
+    assert f'href="/web/tasks/{task.id}/results"' in page.text
+    assert task.title.split()[0] in page.text and other.title.split()[0] not in page.text
+    assert all(f'data-fresh-run="{run}"' not in page.text for run in hidden)
+    assert "&lt;script&gt;homeStoredText()&lt;/script&gt;" in page.text
+    assert "<script>homeStoredText()</script>" not in page.text
+    assert sources[1].name not in page.text
+    # Loose analytics, bodies of failed digests and old cron entries are not a run receipt.
+    assert f"{sources[0].name}-digest-content" not in page.text
+    assert f"{sources[0].name}-result-" not in page.text
+    for suffix in ("task-0", "task-3", "paused", "inactive-scenario", "inactive-linked-source", "completed-once"):
+        assert f"{sources[0].name}-{suffix}" not in page.text
+    assert "run-now" not in page.text and "data-home-tasks" not in page.text
+    assert "data-home-next-step" not in page.text
+
+
 @pytest.mark.parametrize("level", ["viewer", "manager", "owner", "admin"])
 async def test_real_home_role_matrix_and_bounded_private_results(home, level):
     user = await actor(home, level)
     _, tenant_ids, sources = home
+    own = await _unread(home, 0, count=13)
+    foreign = await _unread(home, 1)
     async with await _client() as client:
         await _login(client, user.username)
         page = await client.get(f"/?tenant_id={tenant_ids[0]}")
-        assert page.status_code == 200
-        assert sources[0].name in page.text
-        assert sources[1].name not in page.text
-        assert page.text.count('class="ui-home-result ') == 5
-        assert f"{sources[0].name}-digest-content" in page.text
-        assert "Доставка: Доставлен частично" in page.text
-        assert "&lt;script&gt;homeStoredText()&lt;/script&gt;" in page.text
-        assert "<script>homeStoredText()</script>" not in page.text
-        assert 'data-coverage="incomplete"' in page.text
-        has_tasks = level in {"owner", "manager"}
-        assert ("data-home-tasks" in page.text) == has_tasks
-        if has_tasks:
-            assert page.text.count('class="ui-home-task ') == 3
-            assert "Ближайшие запуски" in page.text
-            assert f"{sources[0].name}-task-0" in page.text
-            assert f"{sources[0].name}-task-3" not in page.text
-            assert f"{sources[0].name}-paused" not in page.text
-            assert f"{sources[0].name}-inactive-scenario" not in page.text
-            assert f"{sources[0].name}-inactive-linked-source" not in page.text
-            assert f"{sources[0].name}-completed-once" not in page.text
-        assert "run-now" not in page.text and "data-home-next-step" not in page.text
+        _check_feed(page, own, foreign, sources)
+        await _check_sources(client, sources)
+
+
+async def test_legacy_results_preserve_partial_delivery_and_incomplete_coverage(home):
+    """The historical projection is independently scoped and bounded, outside the personal feed."""
+    users, tenants, sources = home
+    with tenant_scope(tenants[0]), permission_scope(users[0], member_grants=workspace_grants("owner")):
+        analyses = await dashboard._recent_results(tenants[0], is_superuser=False, show_sources=True)
+        digests = await dashboard._recent_digests(tenants[0])
+    rows = dashboard._merge_result_feed(analyses, digests)
+    assert len(rows) == 5
+    assert rows[0]["kind"] == "digest"
+    assert rows[0]["summary"] == f"{sources[0].name}-digest-content"
+    assert rows[0]["delivery_status"] == "Доставлен частично"
+    assert all(row["source_name"] == sources[0].name and row["analysis_incomplete"] for row in rows[1:])
+    assert sources[1].name not in str(rows)
+
+
+async def _check_foreign_filter(home, level):
+    user = await actor(home, level)
+    _, tenant_ids, sources = home
+    own = await _unread(home, 0)
+    foreign = await _unread(home, 1)
+    async with await _client() as client:
+        await _login(client, user.username)
+        page = await client.get(f"/?tenant_id={tenant_ids[1]}")
+        _check_feed(page, own, foreign, sources)
+        await _check_sources(client, sources)
 
 
 async def test_non_operator_cannot_widen_home_with_foreign_workspace_filter(home):
-    user = await actor(home, "manager")
-    _, tenant_ids, sources = home
-    async with await _client() as client:
-        await _login(client, user.username)
-        page = await client.get(f"/?tenant_id={tenant_ids[1]}")
-        assert page.status_code == 200
-        assert sources[0].name in page.text and sources[1].name not in page.text
+    await _check_foreign_filter(home, "manager")
 
 
 async def test_platform_admin_cannot_use_home_filter_to_cross_workspaces(home):
-    user = await actor(home, "admin")
-    _, tenant_ids, sources = home
-    async with await _client() as client:
-        await _login(client, user.username)
-        page = await client.get(f"/?tenant_id={tenant_ids[1]}")
-        assert page.status_code == 200
-        assert sources[0].name in page.text and sources[1].name not in page.text
+    await _check_foreign_filter(home, "admin")
 
 
 async def test_missing_membership_rights_hides_data_and_skips_home_queries(home, monkeypatch):
     user = await actor(home, "viewer")
     _, tenant_ids, sources = home
+    _, runs = await _unread(home, 0)
     membership = (await TenantUserManager().web_memberships(user.id))[0]
     await TenantUserManager().update_by_id(membership.id, role_id=None)
     results = AsyncMock(wraps=dashboard._recent_results)
@@ -360,8 +433,10 @@ async def test_missing_membership_rights_hides_data_and_skips_home_queries(home,
         page = await client.get(f"/?tenant_id={tenant_ids[0]}")
         assert page.status_code == 200
         assert all(source.name not in page.text for source in sources)
+        assert f'data-fresh-run="{runs[0]}"' not in page.text
         assert "data-home-tasks" not in page.text and "data-home-next-step" not in page.text
         assert 'href="/analytics' not in page.text and 'href="/sources' not in page.text
+        assert 'href="/web/analytics' not in page.text and 'href="/web/sources' not in page.text
         results.assert_not_awaited()
         tasks.assert_not_awaited()
         assert (await client.get("/sources")).status_code == 403
@@ -371,11 +446,19 @@ async def test_missing_membership_rights_hides_data_and_skips_home_queries(home,
     "role_code, expected_tasks",
     [(WorkspaceRoleType.VIEWER.value, 0), (WorkspaceRoleType.MANAGER.value, 3)],
 )
-async def test_fixed_workspace_role_presets_bound_home_queries(home, role_code, expected_tasks):
+async def test_fixed_workspace_role_presets_bound_home_queries(home, role_code, expected_tasks, monkeypatch):
     user = await actor(home, "viewer")
     membership = (await TenantUserManager().web_memberships(user.id))[0]
     original_role_id = membership.role_id
+    schedule_ids = await _shared_schedules(home)
     source_reads = []
+    schedules = []
+    recent_tasks = dashboard._recent_tasks
+
+    async def observe_tasks(tenant_id):
+        rows = await recent_tasks(tenant_id)
+        schedules.append([row["id"] for row in rows])
+        return rows
 
     def observe_sources(connection, cursor, statement, parameters, context, executemany):
         sql = statement.replace('"', "").lower()
@@ -388,17 +471,18 @@ async def test_fixed_workspace_role_presets_bound_home_queries(home, role_code, 
         await TenantUserManager().update_by_id(membership.id, role_id=role.id)
         async with await _client() as client:
             await _login(client, user.username)
+            monkeypatch.setattr(dashboard, "_recent_tasks", observe_tasks)
             event.listen(async_engine.sync_engine, "before_cursor_execute", observe_sources)
             try:
                 page = await client.get("/")
             finally:
                 event.remove(async_engine.sync_engine, "before_cursor_execute", observe_sources)
             assert page.status_code == 200
-            assert page.text.count('class="ui-home-task ') == expected_tasks
+            assert schedules == [schedule_ids[:expected_tasks]]
             assert source_reads
             assert "Статус расписаний с источниками неизвестен" not in page.text
-            assert 'href="/sources' in page.text
-            assert (await client.get("/sources")).status_code == 200
+            assert 'href="/web/sources"' in page.text
+            await _check_sources(client, home[2])
     finally:
         await TenantUserManager().update_by_id(membership.id, role_id=original_role_id)
 
@@ -424,6 +508,8 @@ async def test_empty_owner_home_has_one_permitted_setup_step(home):
         await _login(client, users[0].username)
         page = await client.get("/")
         assert page.status_code == 200
-        assert "Результатов пока нет" in page.text
+        assert "data-today-onboarding-only" in page.text
+        assert "С чего начать" in page.text and "data-fresh-run=" not in page.text
         assert page.text.count("data-home-next-step") == 1
-        assert "Подключите первый источник" in page.text
+        assert "Подключить источник" in page.text and 'href="/web/sources"' in page.text
+        assert "Создать задачу" in page.text and 'href="/web/tasks/new"' in page.text

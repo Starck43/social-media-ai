@@ -1034,9 +1034,13 @@ async def test_action_preview_honors_schedule_even_with_optional_origins(drill, 
 
 @pytest.mark.parametrize("reference", ["source", "scenario", "schedule"])
 async def test_action_preview_rejects_foreign_origin(drill, workspace, vk_sources, reference):
+    from sqlalchemy.orm import selectinload
+
     from app.agent.toolset.actions import action_send
+    from app.core.permissions import PermissionDeniedError, permission_scope, platform_request_scope
     from app.core.tenant_context import tenant_scope
-    from app.models import BotAction
+    from app.models import BotAction, PlatformRole, User
+    from app.types import PlatformRoleType
 
     own, foreign = (t.id for t in workspace.tenants)
     # Reproduce historical single-column FKs. The current proposal writer refuses these links.
@@ -1052,11 +1056,18 @@ async def test_action_preview_rejects_foreign_origin(drill, workspace, vk_source
             payload={"text": "PRIVATE-EVIDENCE"},
         )
         db.add(action)
+        member = await db.get(User, workspace.user.id, options=[selectinload(User.role)])
+        operator = await db.get(User, workspace.other_user.id)
+        operator.role = await db.scalar(select(PlatformRole).filter_by(codename=PlatformRoleType.SUPERUSER.value))
     with workspace.scope():
         result = await action_send(action.id)
         assert not result["success"] and "PRIVATE" not in str(result)
         assert (await action_send(action.id, dry_run=False))["code"] == "live_action_disabled"
-        with tenant_scope(bypass=True):
+    # Bypass uses platform roles, independent of workspace membership.
+    with tenant_scope(bypass=True), platform_request_scope():
+        with permission_scope(member), pytest.raises(PermissionDeniedError):
+            await action_send(action.id)
+        with permission_scope(operator):
             cross_scope = await action_send(action.id)
             assert not cross_scope["success"] and "PRIVATE" not in str(cross_scope)
 

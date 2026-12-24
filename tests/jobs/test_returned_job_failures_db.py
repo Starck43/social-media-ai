@@ -91,3 +91,18 @@ async def test_inline_path_returns_failed_instead_of_done(workspace, monkeypatch
     result = await dispatcher._run_claimed_inline(job)
     assert result["status"] == "failed" and result["error"] == "llm_call_failed"
     assert result["job_id"] == job.id
+
+
+# Historical observation before the payer fixture correction.
+@pytest.mark.parametrize("kind", ["learn", "reflect"])
+async def test_missing_consent_skips_handler(workspace, kind):
+    _, job = await claimed_job(workspace, kind)
+    handler = AsyncMock(side_effect=AssertionError("missing payer must stop before handler"))
+    await dispatcher.execute_job(job, handler)
+    handler.assert_not_awaited()
+    dispatcher._notify_job_result.assert_not_awaited()
+    with tenant_scope(workspace.id):
+        stored = await Job.objects.get(id=job.id)
+        assert stored.status == "done"
+        assert stored.result == {"status": "skipped", "reason": "task_payer_unavailable"}
+        assert stored.llm_cost is None

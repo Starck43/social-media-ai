@@ -1025,26 +1025,17 @@ async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[s
 )
 async def scenario_delete(id: int) -> dict[str, Any]:
     from app.core.permissions import get_current_user
-    from app.models import AgentScenario
     from app.services.ai.scenario import scenario_service
 
-    scenario = await AgentScenario.objects.get(id=int(id))
-    if scenario is None:
+    result = await scenario_service.delete_scenario_safely(id, actor_user_id=getattr(get_current_user(), "id", None))
+    if result.get("not_found"):
         return {"error": f"Сценарий {id} не найден"}
-
-    actor = get_current_user()
-    actor_id = getattr(actor, "id", None) if actor is not None else None
-    result = await scenario_service.delete_scenario_safely(
-        scenario.id,
-        tenant_id=scenario.tenant_id,
-        actor_user_id=actor_id if isinstance(actor_id, int) else None,
-    )
     if not result.get("deleted"):
         return {"error": f"Не удалось удалить сценарий {id}"}
     return {
         "status": "deleted",
-        "id": scenario.id,
-        "name": scenario.name,
+        "id": result["id"],
+        "name": result["name"],
         "tasks_paused": result["total_paused"],
         "tasks_left_without_scenario": result["paused_tasks"] + result["detached_legacy_tasks"],
     }

@@ -688,18 +688,16 @@ async def scenario_delete(
     if denied is not None:
         return denied
 
-    scenario = await _own_scenario(request, scenario_id)
-    if scenario is None:
+    tenant_id = getattr(request.state, "tenant_id", None)
+    result = None
+    if tenant_id is not None:
+        user = getattr(request.state, "web_user", None)
+        result = await scenario_service.delete_scenario_safely(
+            scenario_id, tenant_id=tenant_id, actor_user_id=getattr(user, "id", None)
+        )
+    if result is None or result.get("not_found"):
         add_flash(request, "error", "Сценарий не найден")
         return RedirectResponse("/scenarios", status_code=302)
-
-    user = getattr(request.state, "web_user", None)
-    actor_user_id = getattr(user, "id", None) if user is not None else None
-    result = await scenario_service.delete_scenario_safely(
-        scenario.id,
-        tenant_id=request.state.tenant_id,
-        actor_user_id=actor_user_id if isinstance(actor_user_id, int) else None,
-    )
     if not result.get("deleted"):
         add_flash(request, "error", "Не удалось удалить сценарий")
         return RedirectResponse("/scenarios", status_code=302)

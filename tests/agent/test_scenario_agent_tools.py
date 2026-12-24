@@ -339,8 +339,13 @@ async def test_delete_reports_the_tasks_that_lose_their_scenario(owned_schedules
     )
 
     owned_schedules.append(task.id)
-    result = await tools.scenario_delete(row.id)
+    with tenant_scope(bypass=True):
+        assert "не найден" in (await tools.scenario_delete(row.id))["error"]
+        assert await AgentScenario.objects.get(id=row.id) is not None
+    with tenant_scope(row.tenant_id):
+        result = await tools.scenario_delete(row.id)
     assert result["status"] == "deleted"
+    assert (result["id"], result["name"]) == (row.id, row.name)
     assert result["tasks_left_without_scenario"] == 1
     assert await AgentScenario.objects.get(id=row.id) is None
 

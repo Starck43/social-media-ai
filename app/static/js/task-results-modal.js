@@ -56,6 +56,19 @@
         return p;
     }
 
+    function resultsFallbackUrl(resultsUrl, selectedRunId) {
+        try {
+            const fallback = new URL(resultsUrl, window.location.origin);
+            fallback.searchParams.delete("partial");
+            if (selectedRunId !== undefined && selectedRunId !== null && String(selectedRunId) !== "") {
+                fallback.searchParams.set("run_id", String(selectedRunId));
+            }
+            return fallback.pathname + fallback.search + fallback.hash;
+        } catch (_) {
+            return resultsUrl;
+        }
+    }
+
     function renderResultsError(container, message, fallbackHref) {
         if (!container) return;
         const box = document.createElement("div");
@@ -116,10 +129,20 @@
             const feed = document.querySelector(".today-fresh-results");
             const groups = feed?.querySelector(".today-results-groups");
             if (groups) {
-                const empty = document.createElement("p");
-                empty.className = "today-empty-inline";
-                empty.textContent = "За этот период новых непросмотренных результатов нет.";
-                groups.replaceWith(empty);
+                const done = document.createElement("div");
+                done.className = "today-empty-inline";
+                done.setAttribute("data-fresh-visible-done", "");
+                done.setAttribute("role", "status");
+                const text = document.createElement("span");
+                text.textContent =
+                    "Видимые новые результаты просмотрены. Обновите ленту, чтобы проверить остальные непросмотренные.";
+                const link = document.createElement("a");
+                link.className = "today-section-link";
+                link.href = window.location.pathname + window.location.search;
+                link.setAttribute("data-fresh-refresh", "");
+                link.textContent = "Обновить ленту →";
+                done.append(text, link);
+                groups.replaceWith(done);
             }
         } else if (totalBadge) {
             totalBadge.textContent = String(total);
@@ -333,23 +356,41 @@
             return true;
         } catch (err) {
             if (err && err.name === "AbortError") return false;
-            renderResultsError(container, "Не удалось загрузить результаты задачи.", resultsUrl);
+            renderResultsError(
+                container,
+                "Не удалось загрузить результаты задачи.",
+                resultsFallbackUrl(resultsUrl, selectedRunId)
+            );
             return false;
         }
     }
 
-    function syncModalHeaderFromView(fallbackTitle, fallbackEditHref, fallbackCardHref) {
+    function resetModalHeader(fallbackTitle, fallbackCardHref) {
+        if (modalTitle) modalTitle.textContent = fallbackTitle || "Загрузка…";
+        if (modalEditLink) {
+            modalEditLink.hidden = true;
+            modalEditLink.removeAttribute("href");
+        }
+        if (modalCardLink) {
+            modalCardLink.href = fallbackCardHref || "/web/tasks";
+        }
+    }
+
+    function syncModalHeaderFromView(fallbackTitle, fallbackCardHref) {
         const view = modalBody ? modalBody.querySelector("[data-task-results-view]") : null;
-        const resolvedTitle = view?.getAttribute("data-results-task-title") || fallbackTitle || "Результаты задачи";
+        if (!view) return;
+        const resolvedTitle = view.getAttribute("data-results-task-title") || fallbackTitle || "Результаты задачи";
         // The loaded server view owns edit rights; a trigger hint cannot grant them.
-        const resolvedEditHref = view ? view.getAttribute("data-results-edit-href") || "" : fallbackEditHref || "";
-        const resolvedCardHref = view?.getAttribute("data-results-card-href") || fallbackCardHref || "/web/tasks";
+        const resolvedEditHref = view.getAttribute("data-results-edit-href") || "";
+        const resolvedCardHref = view.getAttribute("data-results-card-href") || fallbackCardHref || "/web/tasks";
 
         if (modalTitle) modalTitle.textContent = resolvedTitle;
         if (modalEditLink) {
             modalEditLink.hidden = !resolvedEditHref;
             if (resolvedEditHref) {
                 modalEditLink.href = resolvedEditHref;
+            } else {
+                modalEditLink.removeAttribute("href");
             }
         }
         if (modalCardLink) {
@@ -357,9 +398,12 @@
         }
     }
 
-    async function loadResultsIntoModal(resultsUrl, { title, editHref, cardHref, runId, taskId, workspaceId, csrf } = {}) {
+    async function loadResultsIntoModal(resultsUrl, { title, cardHref, runId, taskId, workspaceId, csrf } = {}) {
         if (!modal || !modalBody) return;
         clearAckNotice(modalBody);
+        const safeTitle = title !== undefined && title !== "" ? title : modalTitle?.textContent || "Загрузка…";
+        const safeCardHref = cardHref !== undefined && cardHref !== "" ? cardHref : modalCardLink?.getAttribute("href") || "/web/tasks";
+        resetModalHeader(safeTitle, safeCardHref);
         if (activeController) {
             activeController.abort();
         }
@@ -370,26 +414,32 @@
                 signal,
                 selectedRunId: runId,
                 onLoaded: () => {
-                    syncModalHeaderFromView(title, editHref, cardHref);
                     modalBody.scrollTop = 0;
                 },
             });
             if (!loaded || signal.aborted) return;
             const view = modalBody.querySelector("[data-task-results-view]");
-            if (runId !== undefined && runId !== null && String(runId) !== "") {
-                const marker = view?.getAttribute("data-results-selected-run") || "";
-                const viewTask = view?.getAttribute("data-results-task-id") || "";
-                if (marker !== String(runId) || (taskId && viewTask !== String(taskId))) {
-                    renderResultsError(modalBody, "Не удалось подтвердить выбранный запуск задачи.", resultsUrl);
-                    return;
-                }
+            const marker = view?.getAttribute("data-results-selected-run") || "";
+            const viewTask = view?.getAttribute("data-results-task-id") || "";
+            const hasSelectedRun = runId !== undefined && runId !== null && String(runId) !== "";
+            const expectedTask = taskId !== undefined && taskId !== null && String(taskId) !== "" ? String(taskId) : "";
+            if (!view || (expectedTask && viewTask !== expectedTask) || (hasSelectedRun && marker !== String(runId))) {
+                renderResultsError(
+                    modalBody,
+                    "Не удалось подтвердить выбранный запуск задачи.",
+                    resultsFallbackUrl(resultsUrl, runId)
+                );
+                return;
+            }
+            syncModalHeaderFromView(title, cardHref);
+            if (hasSelectedRun) {
                 const ackUrl =
-                    view?.getAttribute("data-results-ack-url") ||
+                    view.getAttribute("data-results-ack-url") ||
                     (workspaceId
                         ? `/web/today/results/${encodeURIComponent(String(workspaceId))}/${encodeURIComponent(String(runId))}/seen`
                         : "");
-                const ackCsrf = view?.getAttribute("data-results-ack-csrf") || csrf || "";
-                const ackTask = view?.getAttribute("data-results-ack-task") || taskId || "";
+                const ackCsrf = view.getAttribute("data-results-ack-csrf") || csrf || "";
+                const ackTask = view.getAttribute("data-results-ack-task") || taskId || "";
                 if (ackUrl && ackCsrf && ackTask) {
                     await acknowledgeRun({
                         url: ackUrl,
@@ -455,7 +505,7 @@
             calendarModal.close();
         }
         opener = triggerEl || document.activeElement;
-        syncModalHeaderFromView(options.title, options.editHref, options.cardHref);
+        resetModalHeader(options.title, options.cardHref);
         if (!modal.open) {
             modal.showModal();
         }

@@ -976,7 +976,7 @@ async def test_results_get_is_read_only_and_seen_write_enforces_csrf_task_run_ac
     import httpx
     from sqlalchemy.exc import SQLAlchemyError
 
-    from app.services.workspace import task_results_view, today_feed
+    from app.services.workspace import today_feed
     from tests.web.test_p22_t132_feed_db import _record, _task
 
     require_isolated_schema()
@@ -1084,16 +1084,25 @@ async def test_results_get_is_read_only_and_seen_write_enforces_csrf_task_run_ac
         assert failed_storage.json()["error"] == "storage_unavailable"
         assert await read_count(run_a) is None
 
-        real_build = task_results_view.build_task_results_payload
+        from sqlalchemy.ext.asyncio import AsyncSession
 
-        async def fail_selected_projection(session, identity, row, **kwargs):
-            if row.id == task_a.id:
-                raise SQLAlchemyError("synthetic projection failure")
-            return await real_build(session, identity, row, **kwargs)
+        real_scalars = AsyncSession.scalars
+        failure_state = {"mode": "once", "remaining": 1}
+
+        async def failing_projection_scalars(self, statement, *args, **kwargs):
+            sql = str(statement)
+            if "task_runs" in sql and "admitted_inputs_encrypted" in sql:
+                if failure_state["mode"] == "always":
+                    raise SQLAlchemyError("synthetic projection storage failure")
+                if failure_state["mode"] == "once" and failure_state["remaining"] > 0:
+                    failure_state["remaining"] -= 1
+                    raise SQLAlchemyError("synthetic projection storage failure")
+            return await real_scalars(self, statement, *args, **kwargs)
 
         with monkeypatch.context() as m:
-            m.setattr(task_results_view, "build_task_results_payload", fail_selected_projection)
+            m.setattr(AsyncSession, "scalars", failing_projection_scalars)
             partial_feed = await client.get("/web/")
+            failure_state["mode"] = "always"
             projection_get = await client.get(f"/web/tasks/{task_a.id}/results", params={"partial": 1, "run_id": run_a})
             projection_write = await client.post(
                 seen_url, data={"_csrf": csrf, "task_id": str(task_a.id)}, headers=ajax
@@ -1107,11 +1116,9 @@ async def test_results_get_is_read_only_and_seen_write_enforces_csrf_task_run_ac
         assert projection_write.json()["error"] == "storage_unavailable"
         assert await read_count(run_a) is None
 
-        async def fail_all_projection(session, identity, row, **kwargs):
-            raise SQLAlchemyError("synthetic projection failure all")
-
+        failure_state.update(mode="always", remaining=0)
         with monkeypatch.context() as m:
-            m.setattr(task_results_view, "build_task_results_payload", fail_all_projection)
+            m.setattr(AsyncSession, "scalars", failing_projection_scalars)
             unavailable_feed = await client.get("/web/")
         assert unavailable_feed.status_code == 200
         unavailable_dom = BeautifulSoup(unavailable_feed.text, "html.parser")
@@ -1138,6 +1145,173 @@ async def test_results_get_is_read_only_and_seen_write_enforces_csrf_task_run_ac
         )
         assert revoked_write.status_code == 404
         assert await read_count(run_b) is None
+
+
+async def test_signed_fresh_feed_caps_at_twelve_and_persisted_unread_thirteenth_remains(workspace, monkeypatch):
+    import httpx
+
+    from tests.web.test_p22_t132_feed_db import _record, _task
+
+    require_isolated_schema()
+    user = workspace.user
+    tenant = workspace.tenants[0]
+    now = datetime.now(timezone.utc)
+    task = await _task(workspace, 0, "Fresh feed cap fixture")
+    run_ids = []
+    for index in range(13):
+        run_ids.append(
+            await _record(
+                task,
+                user,
+                completions=[("done", "done", now - timedelta(minutes=index + 1))],
+                refs=[{"kind": "web_analysis", "summary": f"Cap fixture result {index + 1:02d}"}],
+            )
+        )
+    pw = "only-this-disposable-feed-cap-login"
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(User).where(User.id == user.id).values(hashed_password=get_password_hash(pw)))
+    with monkeypatch.context() as m:
+        m.setattr(settings, "ENVIRONMENT", "development")
+        app = create_application()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        login_page = await client.get("/web/login")
+        csrf = BeautifulSoup(login_page.text, "html.parser").select_one('input[name="_csrf"]')["value"]
+        logged = await client.post(
+            "/web/login", data={"username": user.username, "password": pw, "_csrf": csrf}, follow_redirects=False
+        )
+        assert logged.status_code == 302
+        home = await client.get("/web/")
+        assert home.status_code == 200
+        dom = BeautifulSoup(home.text, "html.parser")
+        csrf = dom.select_one('input[name="_csrf"]')["value"]
+        rows = dom.select("[data-fresh-run]")
+        assert len(rows) == 12
+        visible_ids = {int(row["data-fresh-run"]) for row in rows}
+        assert visible_ids == set(run_ids[:12])
+        assert run_ids[12] not in visible_ids
+        assert (
+            dom.select_one(".today-fresh-results .today-results-title-wrap .today-count").get_text(strip=True) == "12"
+        )
+        ajax = {"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"}
+        for run_id in run_ids[:12]:
+            response = await client.post(
+                f"/web/today/results/{tenant.id}/{run_id}/seen",
+                data={"_csrf": csrf, "task_id": str(task.id)},
+                headers=ajax,
+            )
+            assert response.status_code == 200 and response.json()["ok"] is True
+        async with async_session_maker() as db:
+            saved = list(
+                await db.scalars(
+                    select(today_result_reads.c.run_id).where(
+                        today_result_reads.c.tenant_id == tenant.id,
+                        today_result_reads.c.user_id == user.id,
+                    )
+                )
+            )
+        assert set(saved) == set(run_ids[:12])
+        assert run_ids[12] not in saved
+        second = await client.get("/web/")
+        assert second.status_code == 200
+        second_dom = BeautifulSoup(second.text, "html.parser")
+        second_rows = second_dom.select("[data-fresh-run]")
+        assert [int(row["data-fresh-run"]) for row in second_rows] == [run_ids[12]]
+        assert (
+            second_dom.select_one(".today-fresh-results .today-results-title-wrap .today-count").get_text(strip=True)
+            == "1"
+        )
+
+
+async def test_signed_browser_feed_bounded_after_twelve_visible_acks_and_refresh_shows_thirteenth(
+    workspace, monkeypatch
+):
+    from playwright.async_api import async_playwright, expect
+
+    from tests.web.test_p22_t132_feed_db import _record, _task
+
+    require_isolated_schema()
+    user = workspace.user
+    tenant = workspace.tenants[0]
+    now = datetime.now(timezone.utc)
+    task = await _task(workspace, 0, "Browser feed cap fixture")
+    run_ids = []
+    for index in range(13):
+        run_ids.append(
+            await _record(
+                task,
+                user,
+                completions=[("done", "done", now - timedelta(minutes=index + 1))],
+                refs=[{"kind": "web_analysis", "summary": f"Browser cap result {index + 1:02d}"}],
+            )
+        )
+    pw = "only-this-disposable-browser-cap-login"
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(User).where(User.id == user.id).values(hashed_password=get_password_hash(pw)))
+    with monkeypatch.context() as m:
+        m.setattr(settings, "ENVIRONMENT", "development")
+        app = create_application()
+    async with local_http(app) as base, async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        context = await browser.new_context(
+            base_url=base, viewport={"width": 1440, "height": 900}, service_workers="block"
+        )
+        await context.route(re.compile(r"^(?!" + re.escape(base) + r"(?:/|$))"), lambda route: route.abort())
+        pg = await context.new_page()
+        try:
+            csrf = await login(context, user, pw)
+            selected = await context.request.post(
+                "/web/workspaces/select", form={"_csrf": csrf, "tenant_id": tenant.id}, max_redirects=0
+            )
+            assert selected.status in {302, 303}
+            await pg.goto("/web/")
+            rows = pg.locator("[data-fresh-run]")
+            await expect(rows).to_have_count(12)
+            visible = {int(await rows.nth(i).get_attribute("data-fresh-run")) for i in range(12)}
+            assert visible == set(run_ids[:12])
+            assert run_ids[12] not in visible
+            await expect(pg.locator(".today-fresh-results .today-results-title-wrap .today-count")).to_have_text("12")
+            modal = pg.locator("#task-results-modal")
+            for index, run_id in enumerate(run_ids[:12]):
+                row = pg.locator(f'[data-fresh-run="{run_id}"]')
+                await expect(row).to_be_visible()
+                await row.get_by_role("link").click()
+                await expect(modal.locator("[data-task-results-view]")).to_contain_text(
+                    f"Browser cap result {index + 1:02d}"
+                )
+                await expect(row).to_have_count(0)
+                await pg.keyboard.press("Escape")
+                await expect(modal).not_to_be_visible()
+            done = pg.locator("[data-fresh-visible-done]")
+            await expect(done).to_be_visible()
+            await expect(done).to_contain_text("Видимые новые результаты просмотрены")
+            await expect(done.locator("[data-fresh-refresh]")).to_have_attribute("href", "/web/")
+            assert "новых непросмотренных результатов нет" not in await pg.content()
+            assert await pg.locator("[data-fresh-run]").count() == 0
+            assert await pg.locator(".today-fresh-results .today-results-title-wrap .today-count").count() == 0
+            async with async_session_maker() as db:
+                saved = list(
+                    await db.scalars(
+                        select(today_result_reads.c.run_id).where(
+                            today_result_reads.c.tenant_id == tenant.id,
+                            today_result_reads.c.user_id == user.id,
+                        )
+                    )
+                )
+            assert set(saved) == set(run_ids[:12])
+            assert run_ids[12] not in saved
+            async with pg.expect_response(
+                lambda r: r.request.method == "GET" and urlsplit(r.url).path == "/web/"
+            ) as refreshed:
+                await done.locator("[data-fresh-refresh]").click()
+            assert (await refreshed.value).status == 200
+            await pg.wait_for_load_state("domcontentloaded")
+            remaining = pg.locator("[data-fresh-run]")
+            await expect(remaining).to_have_count(1)
+            assert int(await remaining.first.get_attribute("data-fresh-run")) == run_ids[12]
+            await expect(pg.locator(".today-fresh-results .today-results-title-wrap .today-count")).to_have_text("1")
+            await expect(pg.locator("[data-fresh-visible-done]")).to_have_count(0)
+        finally:
+            await browser.close()
 
 
 async def test_triage_only_run_stays_unread_because_results_view_does_not_render_it(workspace, monkeypatch):
@@ -1467,11 +1641,17 @@ async def test_signed_selected_collection_paging_keeps_run_and_blocks_second_pag
                 await browser.close()
 
 
-async def test_filtered_results_suppress_deletion_controls_for_unfinished_sibling_and_read_only_viewer(workspace):
+async def test_filtered_results_suppress_deletion_controls_for_unfinished_sibling_and_read_only_viewer(
+    workspace, vk_sources, monkeypatch
+):
+    import httpx
+
     from app.core.access_catalog import workspace_grants
     from app.core.permissions import permission_scope
     from app.core.tenant_context import tenant_scope
+    from app.models import CollectedItem
     from app.services.workspace.task_results_view import task_results_payload
+    from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
     from tests.web.test_p22_t132_feed_db import _record, _task
 
     require_isolated_schema()
@@ -1509,6 +1689,67 @@ async def test_filtered_results_suppress_deletion_controls_for_unfinished_siblin
         assert viewer["can_delete_collected"] is False
         assert viewer["can_delete_results"] is False
     assert pending_run != done_run
+
+    source = vk_sources[0]
+    collected_task = await _task(workspace, 0, "Collected deletion positive control")
+    async with async_session_maker() as db, db.begin():
+        item = CollectedItem(
+            tenant_id=tenant.id,
+            source_id=source,
+            content_hash="d" * 64,
+            external_id="delete-positive-1",
+            content_type="post",
+            text="Visible collected delete positive",
+            published_at=now - timedelta(hours=1),
+        )
+        db.add(item)
+        await db.flush()
+        item_id = item.id
+    collected_run = await _record(
+        collected_task,
+        user,
+        admitted=now - timedelta(hours=2),
+        completions=[("done", "done", now - timedelta(minutes=1))],
+        plan=json.loads(_vk_collect(source)),
+        refs=[{"kind": "collected", "id": item_id, "source_ids": [source]}],
+    )
+    with workspace.scope(0):
+        ordinary = await task_results_payload(collected_task.id)
+        assert ordinary["mode"] == "collection"
+        assert ordinary["can_delete_collected"] is True
+        assert ordinary["can_delete_results"] is True
+        selected_collected = await task_results_payload(collected_task.id, run_id=collected_run)
+        assert selected_collected["can_delete_collected"] is False
+        assert selected_collected["can_delete_results"] is False
+    pw = "only-this-disposable-delete-control-login"
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update(User).where(User.id == user.id).values(hashed_password=get_password_hash(pw)))
+    with monkeypatch.context() as m:
+        m.setattr(settings, "ENVIRONMENT", "development")
+        app = create_application()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        login_page = await client.get("/web/login")
+        csrf = BeautifulSoup(login_page.text, "html.parser").select_one('input[name="_csrf"]')["value"]
+        logged = await client.post(
+            "/web/login", data={"username": user.username, "password": pw, "_csrf": csrf}, follow_redirects=False
+        )
+        assert logged.status_code == 302
+        ordinary_page = await client.get(
+            f"/web/tasks/{collected_task.id}/results", params={"partial": 1}, headers={"accept": "text/html"}
+        )
+        assert ordinary_page.status_code == 200
+        assert "Visible collected delete positive" in ordinary_page.text
+        assert "data-task-results-delete" in ordinary_page.text
+        assert "data-task-results-item-delete" in ordinary_page.text
+        selected_page = await client.get(
+            f"/web/tasks/{collected_task.id}/results",
+            params={"partial": 1, "run_id": collected_run},
+            headers={"accept": "text/html"},
+        )
+        assert selected_page.status_code == 200
+        assert "Visible collected delete positive" in selected_page.text
+        assert "data-task-results-delete" not in selected_page.text
+        assert "data-task-results-item-delete" not in selected_page.text
 
 
 async def test_mode_mismatched_collection_digest_run_is_unoffered_get_rejected_and_unacknowledgeable(

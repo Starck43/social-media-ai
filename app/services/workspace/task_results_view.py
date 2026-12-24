@@ -904,7 +904,7 @@ async def build_task_results_payload(
             )
     comments_by_post: dict[tuple, list[dict]] = {}
     if can_view_source:
-        for run_id, comments in run_collected.items():
+        for material_run_id, comments in run_collected.items():
             for comment in comments:
                 parent_id = str(getattr(comment, "parent_external_id", None) or "")
                 if (
@@ -912,7 +912,7 @@ async def build_task_results_payload(
                     and parent_id
                     and (comment.source_id, parent_id) in post_keys
                 ):
-                    comments_by_post.setdefault((run_id, comment.source_id, parent_id), []).append(
+                    comments_by_post.setdefault((material_run_id, comment.source_id, parent_id), []).append(
                         collected_item_to_evidence(comment)
                     )
         for comments in comments_by_post.values():
@@ -932,14 +932,14 @@ async def build_task_results_payload(
             if sanitized:
                 post_metrics_people.setdefault((c_row.source_id, str(c_row.external_id)), sanitized)
 
-    for run_id, post in surfaces:
+    for material_run_id, post in surfaces:
         key = (post.get("source_id"), str(post.get("external_id") or ""))
         if can_view_source:
             merged_people = _sanitize_reaction_people([*post_metrics_people.get(key, []), *people_by_post.get(key, [])])
         else:
             merged_people = []
         post["reaction_people"] = merged_people
-        post["saved_comments"] = comments_by_post.get((run_id, *key), [])
+        post["saved_comments"] = comments_by_post.get((material_run_id, *key), [])
         platform_key = source_meta.get(post.get("source_id"), {}).get("platform_key")
         is_vk_post = bool(
             can_view_source

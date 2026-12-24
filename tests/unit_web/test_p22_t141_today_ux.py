@@ -221,11 +221,21 @@ def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures
                 expect(modal.locator("[data-results-modal-edit]")).to_be_hidden()
             elif mode == "load_fail":
                 expect(modal.locator(".task-results-error")).to_contain_text("Не удалось загрузить результаты задачи")
+                expect(modal.locator("[data-results-modal-edit]")).to_be_hidden()
+                expect(modal.locator("[data-results-modal-card]")).to_have_attribute("href", "/web/tasks/21")
+                expect(modal.locator(".task-results-error a")).to_have_attribute(
+                    "href", "/web/tasks/21/results?run_id=501"
+                )
                 expect(row).to_have_count(1)
                 assert posts == []
             elif mode == "mismatch":
                 expect(modal.locator(".task-results-error")).to_contain_text(
                     "Не удалось подтвердить выбранный запуск задачи"
+                )
+                expect(modal.locator("[data-results-modal-edit]")).to_be_hidden()
+                expect(modal.locator("[data-results-modal-card]")).to_have_attribute("href", "/web/tasks/21")
+                expect(modal.locator(".task-results-error a")).to_have_attribute(
+                    "href", "/web/tasks/21/results?run_id=501"
                 )
                 expect(row).to_have_count(1)
                 assert posts == []
@@ -246,6 +256,297 @@ def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures
                 expect(modal.locator("[data-results-ack-error]")).to_contain_text("не отмечен просмотренным")
                 expect(row).to_have_count(1)
                 assert len(posts) == 1
+            page.close()
+        browser.close()
+
+
+def test_modal_task_switch_error_keeps_new_task_header_and_selected_fallback():
+    from playwright.sync_api import expect, sync_playwright
+
+    snapshot = {
+        "workspace_id": 7,
+        "user_id": 10,
+        "scope": "mine",
+        "include_dismissed": False,
+        "by_key": {
+            "brief": {"status": "ok", "brief": {"status": "ok", "time_label": "12:04", "warnings": []}},
+            "today_plan": {"status": "ok", "items": [], "hidden_count": 0, "meta": {"agenda": {}}},
+            "needs_action": {"status": "ok", "meta": {}},
+            "awaiting_reply": {"title": "Ждут ответа", "status": "ok", "items": []},
+            "decisions": {"title": "Ждут решения", "status": "ok", "items": []},
+            "attention": {"status": "ok", "items": []},
+        },
+    }
+    raw_html = _render_dashboard(
+        snapshot,
+        personal_feed={
+            "status": "ok",
+            "window_label": "Завершены за последние 24 часа",
+            "has_older": False,
+            "items": [
+                {
+                    "workspace_id": 7,
+                    "workspace_label": "Workspace 7",
+                    "task_id": 21,
+                    "title": "Первый результат",
+                    "origin_label": "Ручной запуск",
+                    "run_id": 501,
+                    "finished_at": NOW,
+                    "href": "/web/tasks/21/results",
+                },
+                {
+                    "workspace_id": 7,
+                    "workspace_label": "Workspace 7",
+                    "task_id": 22,
+                    "title": "Второй результат",
+                    "origin_label": "Ручной запуск",
+                    "run_id": 502,
+                    "finished_at": NOW,
+                    "href": "/web/tasks/22/results",
+                },
+            ],
+        },
+    )
+    doc = raw_html.replace(
+        "<html>",
+        '<html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+        + "".join(
+            f'<script defer src="/static/js/{asset}.js"></script>'
+            for asset in ("shell", "today-actions", "task-results-modal", "task-editor-dialog")
+        )
+        + "</head>",
+    )
+    snippet_a = (
+        '<div class="task-results-view" data-task-results-view data-results-task-id="21" '
+        'data-results-task-title="#21: A editable" data-results-card-href="/web/tasks/21" '
+        'data-results-edit-href="/web/tasks/21?edit=1" data-results-selected-run="501" '
+        'data-results-ack-url="/web/today/results/7/501/seen" data-results-ack-task="21" '
+        'data-results-ack-csrf="csrf-token-123">Только результат A</div>'
+    )
+    snippet_b_mismatch = (
+        '<div class="task-results-view" data-task-results-view data-results-task-id="22" '
+        'data-results-task-title="#22: B mismatch" data-results-card-href="/web/tasks/22" '
+        'data-results-edit-href="/web/tasks/22?edit=1" data-results-selected-run="999" '
+        'data-results-ack-url="/web/today/results/7/999/seen" data-results-ack-task="22" '
+        'data-results-ack-csrf="csrf-token-123">Чужой результат</div>'
+    )
+    snippet_b_correct = (
+        '<div class="task-results-view" data-task-results-view data-results-task-id="22" '
+        'data-results-task-title="#22: B editable" data-results-card-href="/web/tasks/22" '
+        'data-results-edit-href="/web/tasks/22?edit=1" data-results-selected-run="502" '
+        'data-results-ack-url="/web/today/results/7/502/seen" data-results-ack-task="22" '
+        'data-results-ack-csrf="csrf-token-123">Только результат B</div>'
+    )
+    fallback_page = (
+        '<!doctype html><html><head><script defer src="/static/js/task-results-modal.js"></script></head>'
+        f"<body>{snippet_b_correct}</body></html>"
+    )
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        for mode in ("load_fail", "mismatch"):
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            posts = []
+
+            def serve(route):
+                url = urlsplit(route.request.url)
+                if url.netloc != "today.invalid":
+                    return route.abort()
+                if url.path.startswith("/static/"):
+                    asset = ROOT / "app" / url.path.lstrip("/")
+                    return route.fulfill(path=str(asset)) if asset.is_file() else route.fulfill(status=404)
+                if url.path == "/web/tasks/21/results":
+                    return route.fulfill(content_type="text/html; charset=utf-8", body=snippet_a)
+                if url.path == "/web/tasks/22/results":
+                    if parse_qs(url.query).get("partial") == ["1"]:
+                        if mode == "load_fail":
+                            return route.fulfill(status=500, body="error")
+                        return route.fulfill(content_type="text/html; charset=utf-8", body=snippet_b_mismatch)
+                    return route.fulfill(content_type="text/html; charset=utf-8", body=fallback_page)
+                if url.path.startswith("/web/today/results/7/") and url.path.endswith("/seen"):
+                    posts.append((url.path, route.request.post_data or ""))
+                    return route.fulfill(json={"ok": True})
+                return route.fulfill(content_type="text/html; charset=utf-8", body=doc)
+
+            page.route("**/*", serve)
+            page.goto("https://today.invalid/web/")
+            modal = page.locator("#task-results-modal")
+            row_a = page.locator('[data-fresh-run="501"]')
+            row_b = page.locator('[data-fresh-run="502"]')
+            row_a.get_by_role("link").click()
+            expect(modal.locator("[data-task-results-view]")).to_contain_text("Только результат A")
+            expect(modal.locator("[data-results-modal-edit]")).to_be_visible()
+            expect(modal.locator("[data-results-modal-edit]")).to_have_attribute("href", "/web/tasks/21?edit=1")
+            page.keyboard.press("Escape")
+            expect(modal).not_to_be_visible()
+            row_b.get_by_role("link").click()
+            expect(modal).to_be_visible()
+            expect(modal.locator(".task-results-error")).to_be_visible()
+            expect(modal.locator("[data-task-results-modal-title]")).to_have_text("Второй результат")
+            expect(modal.locator("[data-results-modal-edit]")).to_be_hidden()
+            expect(modal.locator("[data-results-modal-card]")).to_have_attribute("href", "/web/tasks/22")
+            fallback = modal.locator(".task-results-error a")
+            expect(fallback).to_have_attribute("href", "/web/tasks/22/results?run_id=502")
+            assert [path for path, _ in posts] == ["/web/today/results/7/501/seen"]
+            fallback.click()
+            page.wait_for_url("**/web/tasks/22/results?run_id=502")
+            expect(page.locator("[data-task-results-view]")).to_contain_text("Только результат B")
+            expect(page.locator("[data-task-results-view]")).not_to_contain_text("Только результат A")
+            expect(page.locator("[data-task-results-view]")).to_have_attribute("data-results-ack-state", "done")
+            assert [path for path, _ in posts] == [
+                "/web/today/results/7/501/seen",
+                "/web/today/results/7/502/seen",
+            ]
+            assert "task_id=22" in posts[-1][1]
+            page.close()
+        browser.close()
+
+
+def test_last_visible_acknowledgement_uses_bounded_refresh_message_and_counts():
+    from playwright.sync_api import expect, sync_playwright
+
+    snapshot = {
+        "workspace_id": 7,
+        "user_id": 10,
+        "scope": "mine",
+        "include_dismissed": False,
+        "by_key": {
+            "brief": {"status": "ok", "brief": {"status": "ok", "time_label": "12:04", "warnings": []}},
+            "today_plan": {"status": "ok", "items": [], "hidden_count": 0, "meta": {"agenda": {}}},
+            "needs_action": {"status": "ok", "meta": {}},
+            "awaiting_reply": {"title": "Ждут ответа", "status": "ok", "items": []},
+            "decisions": {"title": "Ждут решения", "status": "ok", "items": []},
+            "attention": {"status": "ok", "items": []},
+        },
+    }
+
+    def render_with(feed):
+        raw = _render_dashboard(snapshot, personal_feed=feed)
+        return raw.replace(
+            "<html>",
+            '<html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+            + "".join(
+                f'<script defer src="/static/js/{asset}.js"></script>'
+                for asset in ("shell", "today-actions", "task-results-modal", "task-editor-dialog")
+            )
+            + "</head>",
+        )
+
+    def snippet(task_id, run_id, text):
+        return (
+            f'<div class="task-results-view" data-task-results-view data-results-task-id="{task_id}" '
+            f'data-results-task-title="#{task_id}: {text}" data-results-card-href="/web/tasks/{task_id}" '
+            f'data-results-selected-run="{run_id}" data-results-ack-url="/web/today/results/7/{run_id}/seen" '
+            f'data-results-ack-task="{task_id}" data-results-ack-csrf="csrf-token-123">{text}</div>'
+        )
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        for mode in ("two_groups", "partial"):
+            if mode == "two_groups":
+                doc = render_with(
+                    {
+                        "status": "ok",
+                        "window_label": "Завершены за последние 24 часа",
+                        "has_older": False,
+                        "items": [
+                            {
+                                "workspace_id": 7,
+                                "workspace_label": "Workspace 7",
+                                "task_id": 21,
+                                "title": "Первый результат",
+                                "origin_label": "Ручной запуск",
+                                "run_id": 501,
+                                "finished_at": NOW,
+                                "href": "/web/tasks/21/results",
+                            },
+                            {
+                                "workspace_id": 8,
+                                "workspace_label": "Workspace 8",
+                                "task_id": 22,
+                                "title": "Второй результат",
+                                "origin_label": "Ручной запуск",
+                                "run_id": 502,
+                                "finished_at": NOW,
+                                "href": "/web/tasks/22/results",
+                            },
+                        ],
+                    }
+                )
+                row_ids = [501, 502]
+            else:
+                doc = render_with(
+                    {
+                        "status": "partial",
+                        "window_label": "Завершены за последние 24 часа",
+                        "has_older": False,
+                        "items": [
+                            {
+                                "workspace_id": 7,
+                                "workspace_label": "Workspace 7",
+                                "task_id": 23,
+                                "title": "Последний видимый результат",
+                                "origin_label": "Ручной запуск",
+                                "run_id": 601,
+                                "finished_at": NOW,
+                                "href": "/web/tasks/23/results",
+                            }
+                        ],
+                    }
+                )
+                row_ids = [601]
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+
+            def serve(route):
+                url = urlsplit(route.request.url)
+                if url.netloc != "today.invalid":
+                    return route.abort()
+                if url.path.startswith("/static/"):
+                    asset = ROOT / "app" / url.path.lstrip("/")
+                    return route.fulfill(path=str(asset)) if asset.is_file() else route.fulfill(status=404)
+                if url.path.startswith("/web/tasks/") and url.path.endswith("/results"):
+                    query = parse_qs(url.query)
+                    task_id = int(url.path.split("/")[3])
+                    run_id = int(query.get("run_id", ["0"])[0])
+                    return route.fulfill(
+                        content_type="text/html; charset=utf-8",
+                        body=snippet(task_id, run_id, f"Result {run_id}"),
+                    )
+                if url.path.startswith("/web/today/results/7/") and url.path.endswith("/seen"):
+                    return route.fulfill(json={"ok": True})
+                return route.fulfill(content_type="text/html; charset=utf-8", body=doc)
+
+            page.route("**/*", serve)
+            page.goto("https://today.invalid/web/")
+            modal = page.locator("#task-results-modal")
+            for index, run_id in enumerate(row_ids):
+                row = page.locator(f'[data-fresh-run="{run_id}"]')
+                expect(row).to_be_visible()
+                row.get_by_role("link").click()
+                expect(modal.locator("[data-task-results-view]")).to_contain_text(f"Result {run_id}")
+                expect(row).to_have_count(0)
+                page.keyboard.press("Escape")
+                expect(modal).not_to_be_visible()
+                feed = page.locator(".today-fresh-results")
+                if index == 0 and mode == "two_groups":
+                    assert feed.locator(".today-results-ws-group").count() == 1
+                    assert feed.locator(".today-results-ws-group .today-count").inner_text() == "1"
+                    assert feed.locator(".today-results-title-wrap .today-count").inner_text() == "1"
+                    assert feed.locator("[data-fresh-visible-done]").count() == 0
+            feed = page.locator(".today-fresh-results")
+            assert feed.locator(".today-results-ws-group").count() == 0
+            assert feed.locator(".today-results-title-wrap .today-count").count() == 0
+            done = feed.locator("[data-fresh-visible-done]")
+            expect(done).to_be_visible()
+            expect(done).to_contain_text("Видимые новые результаты просмотрены")
+            expect(done).not_to_contain_text("новых непросмотренных результатов нет")
+            expect(done.locator("[data-fresh-refresh]")).to_have_attribute("href", "/web/")
+            if mode == "partial":
+                expect(page.locator(".today-fresh-results")).to_contain_text(
+                    "Часть результатов сейчас нельзя проверить."
+                )
+            else:
+                assert "новых непросмотренных результатов нет" not in page.content()
             page.close()
         browser.close()
 

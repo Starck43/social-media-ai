@@ -1,19 +1,21 @@
 """Retained v1 schedule history must not resolve a colliding native task."""
 
+import builtins
 import json
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, event, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.agent.toolset import tasks, work_tasks
 from app.api.v1.endpoints import tasks as api
 from app.core.config import settings
-from app.core.database import async_session_maker
+from app.core.database import async_engine, async_session_maker
 from app.core.permissions import get_current_user
 from app.core.pii import encrypt_pii
 from app.core.tenant_context import current_tenant_id
@@ -30,6 +32,7 @@ from app.services.planner.legacy_migration import (
     fingerprint,
 )
 from app.services.task_plans import read_saved_task_plan
+from app.services.task_results import schedule_detail
 from app.services.user.auth import get_authenticated_user
 from app.services.workspace.task_surface import _mapped_task_ids
 from app.tasks.maintenance import check_guards
@@ -37,6 +40,7 @@ from app.types import ActionType
 from scripts.inspect_legacy_tasks import inventory
 from scripts.rehearse_task_fence import _check_target
 from tests.planner.test_p22_t85_agent_links_db import _private_app
+from tests.shared.maintenance_storage import committed_contraction
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -588,20 +592,119 @@ async def test_legacy_definition_rechecks_plan_and_role_before_projecting(histor
         assert "PRIVATE" not in str(limited)
 
 
-async def test_sealed_schedule_list_and_rollback(history, workspace):
+@pytest.mark.parametrize("key", [True, 1.0, "1", None, 0, -1, 2**31])
+async def test_invalid_schedule_id_never_reaches_sql(history, key):
+    old, _, _ = history
+    statements = []
+
+    def observe(_connection, _cursor, statement, *_args):
+        statements.append(statement)
+
+    engine = async_engine.sync_engine
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+        assert await schedule_detail(key) is None
+        assert statements == []
+        assert (await schedule_detail(old.id)).name == old.name
+        assert any("legacy_task_ids" in sql and "FOR SHARE" in sql for sql in statements)
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+
+
+async def test_sealed_schedule_list_and_rollback(history, workspace, monkeypatch):
     old, mirror, jobs = history
     async with async_session_maker() as db, db.begin():
         await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
     before = await tasks.task_list()
     assert [item["id"] for item in before] == [old.id]
     assert before[0]["task_url"] == f"/web/tasks/legacy/agent/{old.id}"
+    imports = []
+    original_import = builtins.__import__
+
+    def observe(name, globals=None, locals=None, fromlist=(), level=0):
+        if name.startswith("app.models") and "AgentTask" in (fromlist or ()):
+            imports.append(name)
+        return original_import(name, globals, locals, fromlist, level)
+
     async with _park_history(old, mirror, seal=True):
-        assert await tasks.task_list() == before
-        assert await api.list_tasks(1, 0) == [api._task_response(old)]
-        assert await api.list_tasks(1, 1) == []
-        with workspace.scope(1):
-            assert await tasks.task_list() == []
+        with monkeypatch.context() as trace:
+            trace.setattr(builtins, "__import__", observe)
+            assert await tasks.task_list() == before
+            assert await api.list_tasks(1, 0) == [api._task_response(old)]
+            assert await api.list_tasks(1, 1) == []
+            # The visible canonical target has no issued schedule of its own.
+            assert (await tasks.task_get(mirror.id))["code"] == "task_not_found"
+            with pytest.raises(api.HTTPException) as missing:
+                await api.get_task(mirror.id)
+            assert missing.value.status_code == 404
+            with workspace.scope(1):
+                assert await tasks.task_list() == []
+        assert imports == []
     assert await tasks.task_list() == before
+
+
+async def test_schedule_id_boundary_through_committed_contraction(workspace):
+    if not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires the named disposable clone for committed removal")
+    with workspace.scope():
+        target = await task_service.create(CreateTask(title="Edited canonical title"))
+        tenant = current_tenant_id()
+        now = datetime.now(timezone.utc)
+        last = 2**31 - 1
+        async with async_session_maker() as db, db.begin():
+            (await db.get(Task, target.id)).recurrence_source = "legacy_agent"
+            # Both aliases fit the bigint mapping. Only one fits the original schedule key.
+            for key in (last, last + 1):
+                digest = fingerprint([tenant, key])
+                db.add(
+                    LegacyTaskId(
+                        tenant_id=tenant,
+                        legacy_namespace="agent",
+                        legacy_id=key,
+                        task_id=target.id,
+                        source_fingerprint=digest,
+                        source_updated_at=now,
+                        details={
+                            "source_table": "agent_tasks",
+                            "attached": False,
+                            "job_type": "collect",
+                            "cron_expr": "@once",
+                            "is_active": False,
+                            "next_run_at": None,
+                            "agent_scenario_id": None,
+                            "payload_keys": [],
+                            "source_ids": [],
+                            "retained_dates": {"created_at": now.isoformat(), "last_run_at": None},
+                            "retained_result": {"last_status": "ok", "launch_job_id": None},
+                            "retained_name": encrypt_pii(
+                                f"schedule:v1:{tenant}:{key}:{target.id}:{digest}:Issued {key}"
+                            ),
+                        },
+                    )
+                )
+
+        async def check_details():
+            detail = await api.get_task(last)
+            assert detail.name == f"Issued {last}" and detail.id == last
+            assert (await tasks.task_result(last))["task"]["name"] == detail.name
+            assert (await tasks.task_get(last + 1))["code"] == "task_not_found"
+            with pytest.raises(api.HTTPException) as missing:
+                await api.get_task(last + 1)
+            assert missing.value.status_code == 404
+            return detail
+
+        before = await check_details()
+        assert await tasks.task_list() == []
+        async with committed_contraction():
+            assert await check_details() == before
+            assert await api.list_tasks(2, 0) == [before]
+            assert await api.list_tasks(1, 1) == []
+            assert [item["id"] for item in await tasks.task_list()] == [last]
+            with workspace.scope(1):
+                assert await tasks.task_list() == []
+                assert (await tasks.task_get(last))["code"] == "task_not_found"
+        assert await check_details() == before
+        assert await tasks.task_list() == []
 
 
 async def test_hidden_schedule_does_not_consume_page(history):

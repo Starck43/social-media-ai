@@ -24,7 +24,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
 - [P22-T141-F1](docs/tasks/p22-t141-f1.md) Fix new-task dock context conflict, scheduled-run plan state and Today UI polish — **TODO** · unassigned · — · `P1` · `C2`
-- [P22-T145](docs/tasks/p22-t145.md) Explain deduplicated 0-of-N analysis in run progress modal — **IN_PROGRESS** · Antigravity · `feat/p22-t145-already-analyzed-note` · [dialogue](conversation://b97f8f59-a745-435a-872a-2598d5dc84e6) · `P1` · `C1`
 
 
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`

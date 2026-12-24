@@ -126,8 +126,9 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
     # not load the schedule store through automatically discovered fields.
     agent_scenario: Mapped["AgentScenario | None"] = relationship("AgentScenario")
 
-    # Sources this task operates on (many-to-many). Empty = all active sources.
-    sources: Mapped[list["Source"]] = relationship("Source", secondary=agent_task_sources)
+    # Prefetched snapshot only. Persist additions through add_sources under admission locks.
+    # Losing the last explicit link would widen selection to all active shared sources.
+    sources: Mapped[list["Source"]] = relationship("Source", secondary=agent_task_sources, viewonly=True)
 
     if TYPE_CHECKING:
         from ..managers.base_manager import BaseManager

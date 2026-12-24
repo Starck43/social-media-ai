@@ -73,8 +73,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 * [P22-T101 DB4](docs/audit/p22/p22-t101.md#db-verification) — Investigate detached `Source.platform` in `tests/collection/test_collected_items.py`. Verify the staged receipt prevents action replay and the published date window filters analysis. Both tests stop before the schedule edits.
 
-* [P22-T101 DA](docs/audit/p22/p22-t101.md#da-verification) — Investigate three existing `done` results where `tests/jobs/test_returned_job_failures_db.py` expects `failed`. Verify payer eligibility and whether the handler ran before checking cost, error privacy and the inline result. **IN_PROGRESS** · Codex · [T101 DU](docs/tasks/p22-t101.md#remaining-retirement-work-planning-estimate) · [dialogue](codex://threads/01a28b21-2b31-7ac3-81e4-48c7afc75b23)
-
 * [P22-T101 CR0a and CZ](docs/audit/p22/p22-t101.md#cz-verification) — Compare the Home owner and workspace isolation checks with the personal feed contract. Investigate the missing source names while preserving isolation assertions.
 
 * [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — Owner and task-coauthor digest delivery needs a separate recipient/source authorization design and verification. Existing delivery and activation are unchanged.

@@ -206,6 +206,7 @@
             {% endif %}
             {% if can_open_dialog %}
             <a class="task-drawer-tab" role="tab" href="/web/chat?conversation=task:{{ task.id }}"
+               aria-label="Чат с агентом"
                data-hub-tab-btn="{{ 'agent' if can_delegate_setup else 'chat' }}"
                     aria-selected="{{ 'true' if default_tab == 'agent' else 'false' }}">
                 {{ icon('chat') }}<span class="task-tab-label-long">Чат с агентом</span><span class="task-tab-label-short">Чат</span>

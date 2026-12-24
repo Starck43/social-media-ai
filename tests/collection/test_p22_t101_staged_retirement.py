@@ -27,6 +27,8 @@ from app.services.task_parameters import parse_collection_parameters
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service, validate_admissible_plan
 from app.services.task_run_social import _read_sources, _retire_task_staged
 from app.services.task_run_triggers import task_trigger_service
+from tests.shared.legacy_enqueue import create_legacy_job
+from tests.shared.legacy_source_links import seed_source_links
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import without_schedules
 from tests.shared.vk_search_contracts import allow_phrase_search
@@ -223,6 +225,177 @@ async def test_scope_and_reversal_do_not_drop_legacy_protection(workspace, drill
         assert await _retire(tenant, source, staged) == 0
         assert await _left(source) == {staged}
         assert "task_staged_retirement_failed" not in caplog.text
+
+
+@pytest.mark.parametrize("days", [("2026-06-01", "2026-06-30"), ("2026-06-30", "2026-06-01")])
+async def test_paused_schedule_keeps_each_queued_window(workspace, drill, vk_sources, days):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        scenario = await AgentScenario.objects.create(tenant_id=tenant, name="Two windows", base_prompt="Observe")
+        task = await create_legacy_schedule(
+            tenant_id=tenant,
+            name="Paused",
+            job_type="analyze",
+            cron_expr="@once",
+            agent_scenario_id=scenario.id,
+            is_active=False,
+        )
+        first, last = [await _stage(tenant, source, day, day) for day in days]
+        gap = await _stage(tenant, source, "Between windows", "2026-06-15")
+        for day, status in zip(days, ("running", "pending")):
+            await create_legacy_job(
+                tenant_id=tenant,
+                agent_task_id=task.id,
+                job_type="analyze",
+                status=status,
+                run_at=datetime.now(timezone.utc),
+                payload={"cli_dates": {"start_date": day, "end_date": day}},
+            )
+        assert await _retire(tenant, source, first, gap, last) == 1
+        assert await _left(source) == {first, last}
+
+        fingerprint = analysis_fingerprint(
+            scenario,
+            trigger_config=task.trigger_config,
+            task_payload=task.payload,
+            output_schema=compile_scenario_output(scenario).schema,
+        )
+        async with async_session_maker() as db, db.begin():
+            db.add(
+                AnalyzedContentReceipt(
+                    tenant_id=tenant,
+                    source_id=source,
+                    content_hash=first,
+                    analysis_fingerprint=fingerprint,
+                )
+            )
+        assert await _retire(tenant, source, first, last) == 1
+        assert await _left(source) == {last}
+
+
+@pytest.mark.parametrize("consumer", ["queued", "linked", "default", "explicit"])
+async def test_retirement_observes_callers_uncommitted_consumer(workspace, drill, vk_sources, consumer):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        old = await AgentScenario.objects.create(tenant_id=tenant, name="Previous", base_prompt="Old", is_default=True)
+        pin = await AgentScenario.objects.create(
+            tenant_id=tenant,
+            name="Pending",
+            base_prompt="New",
+            is_active=consumer not in ("default", "explicit"),
+        )
+        active_hash = await _stage(tenant, source, "In window")
+        outside = await _stage(tenant, source, "Out of window", "2026-06-29")
+        payload = {"source_ids": [source], "cli_dates": {"start_date": "2026-06-30"}}
+        if consumer != "queued":
+            if consumer == "explicit":
+                payload["scenario_id"] = pin.id
+            await JobManager().enqueue("analyze", payload, tenant_id=tenant)
+        current = analysis_fingerprint(old, output_schema=compile_scenario_output(old).schema)
+        async with async_session_maker() as db:
+            if consumer in ("queued", "linked"):
+                task = await create_legacy_schedule(
+                    session=db,
+                    tenant_id=tenant,
+                    name="Paused",
+                    job_type="analyze",
+                    cron_expr="@once",
+                    agent_scenario_id=pin.id,
+                    is_active=False,
+                )
+                await seed_source_links(db, task.id, [source])
+                if consumer == "queued":
+                    await create_legacy_job(
+                        session=db,
+                        tenant_id=tenant,
+                        agent_task_id=task.id,
+                        job_type="analyze",
+                        run_at=datetime.now(timezone.utc),
+                        payload=payload,
+                    )
+            else:
+                if consumer == "default":
+                    (await db.get(AgentScenario, old.id)).is_default = False
+                    (await db.get(AgentScenario, pin.id)).is_default = True
+                (await db.get(AgentScenario, pin.id)).is_active = True
+                await db.flush()
+            deleted = await CollectedItem.objects.delete_hashes(
+                db,
+                source,
+                [active_hash, outside],
+                tenant_id=tenant,
+                analysis_fingerprint=current,
+            )
+            assert deleted == 1
+            assert set(await db.scalars(select(CollectedItem.content_hash).filter_by(source_id=source))) == {
+                active_hash
+            }
+            await db.rollback()
+        assert await _left(source) == {active_hash, outside}
+        assert await _retire(tenant, source, active_hash, outside) == 2
+
+
+async def test_analysis_without_run_dates_ignores_stale_source_window(workspace, drill, vk_sources):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        await AgentScenario.objects.create(tenant_id=tenant, name="Default", base_prompt="Current", is_default=True)
+        async with async_session_maker() as db, db.begin():
+            (await db.get(Source, source)).params = {"cli_dates": {"start_date": "2026-07-01"}}
+        await JobManager().enqueue("analyze", {"source_ids": [source]}, tenant_id=tenant)
+        digest = await _stage(tenant, source, "The worker drains all staged dates")
+        async with async_session_maker() as db, db.begin():
+            assert (
+                await CollectedItem.objects.delete_hashes(
+                    db,
+                    source,
+                    [digest],
+                    tenant_id=tenant,
+                    analysis_fingerprint=CURRENT,
+                )
+                == 0
+            )
+        assert await _left(source) == {digest}
+
+
+async def test_retirement_queue_limit_precedes_source_filter(workspace, drill, vk_sources):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        digest = await _stage(tenant, source, "Bounded queue")
+        async with async_session_maker() as db, db.begin():
+            for _ in range(200):
+                db.add(
+                    Job(
+                        tenant_id=tenant,
+                        job_type="analyze",
+                        payload={"source_ids": [vk_sources[1]]},
+                        run_at=datetime.now(timezone.utc),
+                    )
+                )
+        async with async_session_maker() as db:
+            assert (
+                await CollectedItem.objects.delete_hashes(
+                    db,
+                    source,
+                    [digest],
+                    tenant_id=tenant,
+                    analysis_fingerprint=CURRENT,
+                )
+                == 1
+            )
+            await db.rollback()
+        await JobManager().enqueue("analyze", {"source_ids": [vk_sources[1]]}, tenant_id=tenant)
+        async with async_session_maker() as db, db.begin():
+            assert (
+                await CollectedItem.objects.delete_hashes(
+                    db,
+                    source,
+                    [digest],
+                    tenant_id=tenant,
+                    analysis_fingerprint=CURRENT,
+                )
+                == 0
+            )
+        assert await _left(source) == {digest}
 
 
 async def test_sibling_comment_matches_even_when_only_parent_is_retiring(workspace, drill, phrase_sources, caplog):

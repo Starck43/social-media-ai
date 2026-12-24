@@ -133,12 +133,12 @@
                                title="{{ 'В очереди' if item.active_run.status == 'pending' else 'Выполняется' }}: посмотреть ход">
                                 <span class="task-hub-run-spinner" aria-hidden="true"></span>
                             </a>
-                            {% elif item.get('run_revision') %}
+                            {% elif item.get('run_revision') and run_key | default('') %}
                             <form method="post" action="/web/tasks/{{ item.id }}/run" class="today-inline-run-form" data-task-run-form
                                   data-task-run-title="{{ item.title }}" data-task-run-task-url="{{ item.href }}">
                                 <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                                 <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
-                                <input type="hidden" name="request_key" value="today-run-{{ item.id }}-{{ item.get('run_revision') }}">
+                                <input type="hidden" name="request_key" value="{{ run_key }}-{{ item.id }}">
                                 <button type="submit"
                                         class="ui-button ui-button-icon today-run-icon-btn"
                                         data-today-run="{{ item.id }}"

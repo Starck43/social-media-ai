@@ -11,6 +11,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from fastapi import APIRouter, Request
 from sqlalchemy.exc import SQLAlchemyError
@@ -717,6 +718,7 @@ async def dashboard(request: Request):
         home_has_content=bool(personal_feed.get("items")) or local_content,
         today_date_label=_format_russian_date(tz_name),
         today_dock=today_dock,
+        run_key=uuid4().hex,
         personal_feed=personal_feed,
         other_priority=other_priority,
         feed_older=feed_older,

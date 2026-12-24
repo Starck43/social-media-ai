@@ -271,6 +271,10 @@ def test_today_run_button_icons_checkbox_states_and_overdue_priority():
         "render-two-2",
     ]
 
+    no_key = BeautifulSoup(_render_dashboard(snapshot), "html.parser")
+    assert no_key.select_one("form[data-task-run-form]") is None
+    assert no_key.select_one('a[data-today-run="1"]')["href"] == "/web/tasks/1#task-editor-automation"
+
     # Team vs personal icon markers instead of "Командная" text.
     team = dom.select_one('[data-today-item="plan:task:1:1"] [data-today-task-team]')
     personal = dom.select_one('[data-today-item="plan:task:1:2"] [data-today-task-personal]')

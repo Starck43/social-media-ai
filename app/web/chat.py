@@ -494,6 +494,10 @@ async def chat_page(
         (isinstance(context_type, str) and context_type.strip()) or (isinstance(context_id, str) and context_id.strip())
     ):
         raise HTTPException(409, "Новая задача не смешивается с выбранным контекстом.")
+    session_store = getattr(request, "session", None)
+    saved_evidence = session_store.get("evidence_context") if isinstance(session_store, dict) else None
+    if clean_page_context == NEW_TASK_PAGE_CONTEXT and saved_evidence:
+        raise HTTPException(409, "Снимите выбранный контекст, чтобы начать новую задачу.")
     scoped_context = None
     if context_type or context_id or boundary:
         from app.services.knowledge.workspace import resolve_context
@@ -931,6 +935,15 @@ async def chat_send(
             return JSONResponse({"error": "Пустое сообщение"}, status_code=400)
         return RedirectResponse("/chat", status_code=302)
     raw_is_slash = _is_slash_command(text)
+
+    # Reject a task conversation combined with a new-task page intent before
+    # allocating a session/binding as a side effect of _scope_for.
+    if clean_page_context:
+        try:
+            if _conversation_task_id(conversation) is not None:
+                raise HTTPException(409, "Контекст новой задачи доступен только в основном чате.")
+        except TaskChatDenied:
+            pass
 
     # P22-T14: resolve the selected conversation before any model spend. The
     # selector only names it; rights, binding and scenario are rechecked here.

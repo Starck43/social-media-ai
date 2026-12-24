@@ -27,7 +27,7 @@ def _scope(request):
 
 
 def _private(response):
-    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
 

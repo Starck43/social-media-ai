@@ -55,7 +55,7 @@ async def test_manager_settings_context_does_not_expose_raw_policy_json(monkeypa
     assert rendered is response
     assert captured["template"] == "web/settings.html"
     assert "entitlement_policy" not in captured["context"]
-    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Cache-Control"] == "private, no-store"
 
 
 async def test_member_settings_context_does_not_expose_manager_policy(monkeypatch):

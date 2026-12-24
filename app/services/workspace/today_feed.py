@@ -168,7 +168,12 @@ async def _visible_material(session, run, identity):
 
 async def _can_show(session, run, identity):
     try:
-        return await _visible_material(session, run, identity)
+        if not await _visible_material(session, run, identity):
+            return False
+        from app.services.workspace.task_results_view import selected_run_displayed
+
+        # Align the feed and seen write with material actually renderable by the authorized results view.
+        return await selected_run_displayed(session, identity, run.task_id, run.id)
     except (PIIError, ExecutionPlanError, PermissionError, ValueError, KeyError, TypeError, AttributeError):
         # Unsupported, corrupt or superseded provenance is not public data.
         return False

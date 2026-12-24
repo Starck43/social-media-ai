@@ -335,6 +335,7 @@ async def build_task_results_payload(
     *,
     sort: str = "desc",
     can_edit: bool | None = None,
+    run_id: int | None = None,
 ) -> dict[str, Any]:
     """Build the permission-checked task results projection using an active DB session."""
     (item,) = await task_service.project_for_actor([row], session, identity, authoritative=True)
@@ -345,17 +346,14 @@ async def build_task_results_payload(
     if can_edit is None:
         can_edit = await may_edit_plan(session, row, identity)
 
-    runs = list(
-        await session.scalars(
-            select(TaskRun)
-            .where(
-                TaskRun.tenant_id == row.tenant_id,
-                TaskRun.task_id == row.id,
-                TaskRun.admitted_inputs_encrypted != "",
-            )
-            .order_by(TaskRun.effective_at.asc(), TaskRun.id.asc())
-        )
+    run_query = select(TaskRun).where(
+        TaskRun.tenant_id == row.tenant_id,
+        TaskRun.task_id == row.id,
+        TaskRun.admitted_inputs_encrypted != "",
     )
+    if run_id is not None:
+        run_query = run_query.where(TaskRun.id == run_id)
+    runs = list(await session.scalars(run_query.order_by(TaskRun.effective_at.asc(), TaskRun.id.asc())))
 
     can_view_source = _permits(identity, "source", ActionType.VIEW)
     can_view_analytics = _permits(identity, "aianalytics", ActionType.VIEW)
@@ -1010,15 +1008,27 @@ async def build_task_results_payload(
 
 
 def _displayed_run_ids(payload: dict[str, Any]) -> set[int]:
-    """Runs whose authorized material is actually projected into the results view."""
+    """Runs whose authorized material is rendered on the initial results page."""
+    mode = payload.get("mode")
     ids: set[int] = set()
-    for key in ("conclusions", "digests", "web_research"):
-        for entry in payload.get(key) or []:
-            if isinstance(entry, dict) and type(entry.get("run_id")) is int:
-                ids.add(entry["run_id"])
-    for post in payload.get("collected_items") or []:
-        if isinstance(post, dict) and type(post.get("run_id")) is int:
-            ids.add(post["run_id"])
+
+    def add(entry: Any) -> None:
+        if isinstance(entry, dict) and type(entry.get("run_id")) is int:
+            ids.add(entry["run_id"])
+
+    for entry in payload.get("web_research") or []:
+        add(entry)
+    if mode == "analysis":
+        for key in ("conclusions", "digests"):
+            for entry in payload.get(key) or []:
+                add(entry)
+        for post in (payload.get("unanalyzed_items") or [])[:POSTS_PAGE_SIZE]:
+            add(post)
+    elif mode == "collection":
+        for entry in payload.get("conclusions") or []:
+            add(entry)
+        for post in (payload.get("collected_items") or [])[:POSTS_PAGE_SIZE]:
+            add(post)
     return ids
 
 
@@ -1044,10 +1054,20 @@ async def task_results_payload(task_id: int, *, sort: str = "desc", run_id: int 
             )
             if matched is None:
                 raise ValueError("run_unavailable")
-        payload = await build_task_results_payload(session, identity, row, sort=sort)
+        payload = await build_task_results_payload(session, identity, row, sort=sort, run_id=run_id)
         if run_id is not None and run_id not in _displayed_run_ids(payload):
             raise ValueError("run_unavailable")
         return payload
+
+
+async def selected_run_displayed(session, identity: tuple, task_id: int, run_id: int) -> bool:
+    """Whether the selected run has authorized material actually rendered in results."""
+    try:
+        row = await task_service._task(session, task_id, identity)
+        payload = await build_task_results_payload(session, identity, row, run_id=run_id)
+        return run_id in _displayed_run_ids(payload)
+    except Exception:
+        return False
 
 
 def _find_admitted_post(payload: dict[str, Any], *, source_id: int, external_id: str) -> dict[str, Any] | None:

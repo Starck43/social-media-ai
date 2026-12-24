@@ -17,46 +17,48 @@ from app.services.digest.checkpoint_store import (
 )
 from app.services.digest.checkpoints import CheckpointError, new_checkpoint, next_parts
 from app.services.digest.html_parts import SPLITTER_VERSION, split_digest_html
+from tests.shared.fixtures.digest_workspace import digest_workspace
 
 pytestmark = pytest.mark.tenancy
 
 
 @pytest.fixture
 async def frozen_run():
-    tenant = await Tenant.objects.create(slug=f"store-{uuid4().hex}", name="Checkpoint test", plan="business")
-    binding = await TenantChannel.objects.create(
-        tenant_id=tenant.id, channel="telegram", chat_id=f"store-{uuid4().hex}", is_active=True, is_digest_target=True
-    )
-    content = "<b>" + "frozen text 😀 &amp; " * 500 + "</b>"
-    with tenant_scope(tenant.id):
-        run = await DigestRun.objects.create(
-            period="day",
-            period_start=date(2026, 10, 1),
-            period_end=date(2026, 10, 2),
-            channel="auto",
-            content=content,
-            status="pending",
-        )
-        state = new_checkpoint(
-            run_id=run.id,
+    async with digest_workspace() as tenant:
+        binding = await TenantChannel.objects.create(
             tenant_id=tenant.id,
-            generation="fixed",
-            content=content,
-            splitter=SPLITTER_VERSION,
-            targets=[
-                {
-                    "binding_id": binding.id,
-                    "channel": "telegram",
-                    "destination_id": binding.chat_id,
-                    "parts": split_digest_html(content),
-                }
-            ],
+            channel="telegram",
+            chat_id=f"store-{uuid4().hex}",
+            is_active=True,
+            is_digest_target=True,
         )
-        await DigestRun.objects.update_by_id(run.id, delivery_state=state)
-    try:
+        content = "<b>" + "frozen text 😀 &amp; " * 500 + "</b>"
+        with tenant_scope(tenant.id):
+            run = await DigestRun.objects.create(
+                period="day",
+                period_start=date(2026, 10, 1),
+                period_end=date(2026, 10, 2),
+                channel="auto",
+                content=content,
+                status="pending",
+            )
+            state = new_checkpoint(
+                run_id=run.id,
+                tenant_id=tenant.id,
+                generation="fixed",
+                content=content,
+                splitter=SPLITTER_VERSION,
+                targets=[
+                    {
+                        "binding_id": binding.id,
+                        "channel": "telegram",
+                        "destination_id": binding.chat_id,
+                        "parts": split_digest_html(content),
+                    }
+                ],
+            )
+            await DigestRun.objects.update_by_id(run.id, delivery_state=state)
         yield tenant, binding, run, state
-    finally:
-        await Tenant.objects.delete_by_id(tenant.id)
 
 
 async def test_intent_and_each_receipt_are_durable_before_next_part(frozen_run):
@@ -279,8 +281,7 @@ async def test_cancelled_lock_acquisition_invalidates_unknown_session(monkeypatc
 
 async def test_foreign_frozen_binding_cannot_authorize_send(frozen_run):
     tenant, _, run, original = frozen_run
-    other = await Tenant.objects.create(slug=f"other-store-{uuid4().hex}", name="Other", plan="business")
-    try:
+    async with digest_workspace() as other:
         foreign = await TenantChannel.objects.create(
             tenant_id=other.id,
             channel="telegram",
@@ -296,5 +297,3 @@ async def test_foreign_frozen_binding_cannot_authorize_send(frozen_run):
                 with pytest.raises(DeliveryAuthorizationError):
                     await store.begin_part(0, 0)
                 assert (await store.load())[0]["targets"][0]["parts"][0]["status"] == "pending"
-    finally:
-        await Tenant.objects.delete_by_id(other.id)

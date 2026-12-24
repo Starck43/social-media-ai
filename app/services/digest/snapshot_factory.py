@@ -37,20 +37,26 @@ class SnapshotRef:
     generation: str
 
 
+async def lock_digest_workspace(session: AsyncSession, tenant_id: int) -> bool:
+    """Pin the active workspace before taking any schedule lock."""
+    tenant = await session.scalar(
+        select(Tenant.id).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update(read=True)
+    )
+    return tenant is not None
+
+
 async def lock_digest_schedule(session: AsyncSession, tenant_id: int, agent_task_id: int) -> bool:
-    """Pin the existing workspace and digest reference through the caller's write."""
+    """Keep the digest reference stable under the workspace lock."""
     if not await legacy_schedules_available(session):
         return False
     from app.models import AgentTask
 
     task = await session.scalar(
         select(AgentTask.id)
-        .join(Tenant, Tenant.id == AgentTask.tenant_id)
         .where(
             AgentTask.id == agent_task_id,
             AgentTask.tenant_id == tenant_id,
             AgentTask.job_type == "digest",
-            Tenant.is_active.is_(True),
         )
         .with_for_update(read=True)
     )
@@ -90,10 +96,7 @@ async def create_snapshot_in_session(
         raise SnapshotError("Invalid digest snapshot cost")
     parts = split_digest_html(content)
     generation = uuid4().hex
-    tenant = await session.scalar(
-        select(Tenant.id).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update(read=True)
-    )
-    if tenant is None:
+    if not await lock_digest_workspace(session, tenant_id):
         raise TenantContextError("Snapshot workspace is missing or inactive")
     if agent_task_id is not None and not await lock_digest_schedule(session, tenant_id, agent_task_id):
         raise TenantContextError("Snapshot schedule unavailable in this workspace")

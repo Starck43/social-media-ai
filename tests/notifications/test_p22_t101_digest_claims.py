@@ -102,3 +102,58 @@ async def test_retired_claim_fails_before_insert_and_preserves_manual_history():
                 manual = await DigestRun.objects.start_run(agent_task_id=None, **WINDOW)
                 assert manual.tenant_id == tenant.id and manual.agent_task_id is None
             assert (await DigestRun.objects.get(id=manual.id)).status == "pending"
+
+
+async def test_inactive_workspace_cannot_retake_an_existing_run():
+    from app.models import Tenant
+
+    async with digest_workspace() as tenant:
+        with tenant_scope(tenant.id):
+            task = await _schedule()
+            run = await DigestRun.objects.start_run(agent_task_id=task.id, **WINDOW)
+            await DigestRun.objects.update_by_id(run.id, status="failed")
+            await Tenant.objects.update_by_id(tenant.id, is_active=False)
+            with pytest.raises(TenantContextError, match="Digest schedule unavailable"):
+                await DigestRun.objects.start_run(agent_task_id=task.id, force=True, **WINDOW)
+            assert (await DigestRun.objects.get(id=run.id)).status == "failed"
+
+
+async def test_claim_keeps_both_origin_locks_through_insert_and_reuse(monkeypatch):
+    from sqlalchemy.exc import DBAPIError
+
+    from app.models.managers.base_manager import QuerySet
+
+    manager = DigestRun.objects
+    create, update = manager._create_row, QuerySet.update
+    observed = []
+
+    async with digest_workspace() as tenant:
+        with tenant_scope(tenant.id):
+            task = await _schedule()
+
+            async def check_locks(operation):
+                for row in (tenant, task):
+                    identity = type(row).id
+                    async with async_session_maker() as competing:
+                        with pytest.raises(DBAPIError) as conflict:
+                            await competing.scalar(
+                                select(identity).where(identity == row.id).with_for_update(nowait=True)
+                            )
+                        assert conflict.value.orig.sqlstate == "55P03"
+                observed.append(operation)
+
+            async def insert(session, **kwargs):
+                await check_locks("insert")
+                return await create(session, **kwargs)
+
+            async def reuse(query, **kwargs):
+                await check_locks("reuse")
+                return await update(query, **kwargs)
+
+            monkeypatch.setattr(manager, "_create_row", insert)
+            monkeypatch.setattr(QuerySet, "update", reuse)
+            first = await manager.start_run(agent_task_id=task.id, **WINDOW)
+            await manager.update_by_id(first.id, status="failed")
+            second = await manager.start_run(agent_task_id=task.id, **WINDOW)
+            assert observed == ["insert", "reuse"]
+            assert second.id == first.id and second.status == "pending"

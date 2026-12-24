@@ -162,7 +162,7 @@ class DigestRunManager(BaseManager["DigestRun"]):
     @staticmethod
     async def _lock_schedule(session, agent_task_id: int) -> None:
         from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
-        from app.services.digest.snapshot_factory import lock_digest_schedule
+        from app.services.digest.snapshot_factory import lock_digest_schedule, lock_digest_workspace
 
         tenant_id = current_tenant_id()
         if (
@@ -171,6 +171,7 @@ class DigestRunManager(BaseManager["DigestRun"]):
             or tenant_id <= 0
             or type(agent_task_id) is not int
             or not 0 < agent_task_id <= 2_147_483_647
+            or not await lock_digest_workspace(session, tenant_id)
             or not await lock_digest_schedule(session, tenant_id, agent_task_id)
         ):
             raise TenantContextError("Digest schedule unavailable in this workspace")

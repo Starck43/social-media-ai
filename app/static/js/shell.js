@@ -357,6 +357,8 @@
         const finishClose = dialog => {
             if (dialog.open || !dialog.shellDepth) return;
             release(dialog);
+            delete dialog.dataset.shellClosing;
+            dialog.shellCloseTicket = null;
             document.querySelectorAll('[data-dialog-open]').forEach(trigger => {
                 if (trigger.dataset.dialogOpen === dialog.id) trigger.setAttribute('aria-expanded', 'false');
             });
@@ -369,13 +371,36 @@
         const dialogObserver = new MutationObserver(records => {
             records.forEach(record => finishClose(record.target));
         });
+        // Keep the drawer modal (including its focus trap and scroll lock) until
+        // the exit animation settles. Immediate native closes still serve handoffs.
+        const requestDialogClose = dialog => {
+            if (!dialog?.open) return;
+            if (!dialog.classList.contains('shell-drawer') ||
+                window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+                dialog.close();
+                return;
+            }
+            if (dialog.shellCloseTicket) return;
+            const ticket = dialog.shellCloseTicket = {};
+            dialog.dataset.shellClosing = '';
+            const motion = dialog.getAnimations?.().find(animation => animation.animationName === 'shell-drawer-out');
+            const finish = () => {
+                if (dialog.open && dialog.shellCloseTicket === ticket) dialog.close();
+            };
+            if (motion) motion.finished.then(finish, finish);
+            else finish();
+        };
+        window.addEventListener('resize', () => {
+            const drawer = document.getElementById('navigation-drawer');
+            if (drawer?.open && !drawer.shellLauncher?.getClientRects().length) drawer.close();
+        });
         shellDialogs.forEach(dialog => {
             dialogObserver.observe(dialog, { attributes: true, attributeFilter: ['open'] });
             dialog.addEventListener('cancel', event => {
                 if (event.defaultPrevented) return;
                 // Use the same explicit close path for Escape and close buttons.
                 event.preventDefault();
-                dialog.close();
+                requestDialogClose(dialog);
             });
             dialog.addEventListener('close', () => finishClose(dialog));
             dialog.addEventListener('keydown', event => {
@@ -388,7 +413,7 @@
             });
             dialog.addEventListener('click', event => {
                 const rect = dialog.getBoundingClientRect();
-                if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();
+                if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) requestDialogClose(dialog);
             });
         });
         function openDialog(dialog, launcher = document.activeElement) {
@@ -433,7 +458,7 @@
         }
         document.addEventListener('click', event => {
             const close = event.target.closest('[data-dialog-close]');
-            if (close) close.closest('dialog')?.close();
+            if (close) requestDialogClose(close.closest('dialog'));
             const toggle = event.target.closest('[data-dialog-open]');
             if (toggle) openDialog(document.getElementById(toggle.dataset.dialogOpen), toggle);
             const invite = event.target.closest('[data-invite-open]');

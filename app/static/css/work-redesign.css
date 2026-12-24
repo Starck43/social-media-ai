@@ -124,7 +124,7 @@
 
 /* The PDF's mobile navigation reuses the permission-filtered shell items and drawer. */
 .work-mobile-nav { display: none; }
-@media (max-width: 767px) {
+@media (max-width: 767px), (orientation: landscape) and (max-width: 1023px) and (max-height: 600px) and (pointer: coarse) {
     .work-mobile-nav {
         position: fixed; z-index: 40; inset: auto 0 0;
         display: flex; align-items: stretch; justify-content: space-around;
@@ -132,18 +132,54 @@
         padding: 4px max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left));
         border-top: 1px solid var(--color-border); background: var(--color-surface);
     }
-    .work-mobile-nav :is(a, button) {
+    .work-mobile-nav a {
         flex: 1 1 0; min-width: 0; min-height: 48px; display: flex;
         flex-direction: column; align-items: center; justify-content: center; gap: 2px;
         color: var(--color-text-secondary); font-size: .7rem; text-decoration: none;
         background: transparent; border: 0; cursor: pointer;
     }
     .work-mobile-nav [aria-current="page"] { color: var(--color-cyan-600); font-weight: 600; }
-    .work-mobile-nav :is(a, button):focus-visible { outline: 2px solid var(--color-cyan-600); outline-offset: -2px; }
+    .work-mobile-nav a:focus-visible { outline: 2px solid var(--color-cyan-600); outline-offset: -2px; }
     .work-mobile-nav svg { width: 20px; height: 20px; stroke-width: 1.7; }
-    body:has(.work-mobile-nav) .chat-dock-launcher { bottom: calc(76px + env(safe-area-inset-bottom)); }
-    body:has(.work-mobile-nav) .shell-content { margin-bottom: calc(140px + env(safe-area-inset-bottom)); }
-    body:has(.work-mobile-nav) .shell-attention-popup { bottom: calc(136px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 767px) and (orientation: portrait) {
+    body:has(> .work-mobile-nav) .chat-dock-launcher { bottom: calc(76px + env(safe-area-inset-bottom)); }
+    body:has(> .work-mobile-nav) .shell-content { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+    body:has(> .work-mobile-nav) .shell-attention-popup { bottom: calc(136px + env(safe-area-inset-bottom)); }
+}
+
+/* Short touch viewports retain the mobile shell when a phone rotates past 767px. */
+@media (orientation: landscape) and (max-width: 767px),
+       (orientation: landscape) and (max-width: 1023px) and (max-height: 600px) and (pointer: coarse) {
+    body:has(> .work-mobile-nav) {
+        --work-mobile-rail-width: 76px;
+        --work-mobile-rail-space: calc(var(--work-mobile-rail-width) + env(safe-area-inset-right));
+    }
+
+    body:has(> .work-mobile-nav) .shell-layout {
+        margin-right: var(--work-mobile-rail-space);
+    }
+
+    .work-mobile-nav {
+        inset: 0 0 0 auto;
+        box-sizing: border-box;
+        width: var(--work-mobile-rail-space);
+        min-height: 0;
+        flex-direction: column;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
+        border-top: 0;
+        border-left: 1px solid var(--color-border);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .work-mobile-nav a { padding: 4px; text-align: center; }
+    body:has(> .work-mobile-nav) .chat-dock-launcher { right: calc(var(--work-mobile-rail-space) + 12px); }
+    body:has(> .work-mobile-nav) .shell-attention-popup {
+        right: calc(var(--work-mobile-rail-space) + 12px);
+        max-width: calc(100vw - var(--work-mobile-rail-space) - 24px);
+    }
 }
 
 /* Inbox categories belong to the thread list as in the supplied prototype. */

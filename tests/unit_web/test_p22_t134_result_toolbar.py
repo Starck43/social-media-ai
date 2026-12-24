@@ -74,7 +74,8 @@ def test_copy_only_without_export_and_digest_header():
 
 
 @pytest.mark.parametrize(
-    ("width", "drawer", "dark"), [(1440, False, False), (1440, False, True), (390, True, False), (390, True, True)]
+    ("width", "drawer", "dark"),
+    [(1440, False, False), (1440, False, True), (390, True, False), (390, True, True), (720, False, True)],
 )
 def test_toolbar_download_copy_and_escape(width, drawer, dark):
     table = "| Город | Сумма |\n| --- | --- |\n| Киров | 100 |"
@@ -118,8 +119,12 @@ def test_toolbar_download_copy_and_escape(width, drawer, dark):
         trigger = row.get_by_role("button", name="Скачать в формате")
         copy = row.get_by_role("button", name="Копировать ответ")
         expect(trigger).to_be_visible()
+        if width <= 767:
+            for button in (copy, trigger, row.locator("[data-task-results-item-delete] button")):
+                box = button.bounding_box()
+                assert box["width"] >= 44 and box["height"] >= 44
+                assert 0 <= box["x"] and box["x"] + box["width"] <= width
         if drawer:
-            assert copy.bounding_box()["width"] >= 44
             trigger.tap()
         else:
             trigger.focus()

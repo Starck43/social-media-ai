@@ -76,7 +76,13 @@ def test_drawer_confirms_deletion_and_refreshes_in_place(mode, dark, width):
         drawer = page.locator("[data-task-results-modal]")
         expect(drawer).to_have_attribute("open", "")
         label = "Очистить результаты" if mode == "analysis" else "Удалить собранные данные"
-        page.get_by_role("button", name=label, exact=True).click()
+        clear = page.get_by_role("button", name=label, exact=True)
+        expect(clear).to_be_visible()
+        if width <= 767:
+            box = clear.bounding_box()
+            assert box["height"] >= 44
+            assert 0 <= box["x"] and box["x"] + box["width"] <= width
+        clear.click()
         assert not posted
         page.locator("[data-confirm-accept]").click()
         expect(page.locator("[data-task-results-delete]")).to_have_count(0)

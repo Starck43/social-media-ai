@@ -10,9 +10,7 @@ from app.core.personal_catalog_context import current_catalog_owner_id
 from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
 from app.models import AgentTask, Job
-from app.services.billing.payer import consent_current_user_as_task_payer
-from tests.shared.fixtures.scheduled_payer import scheduled_payer
-from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.fixtures.scheduled_payer import claim_scheduled_job, scheduled_payer
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -38,14 +36,7 @@ async def claimed_job(workspace, job_type="learn", *, consent=True):
                 is_active=False,
             )
         assert not has_permission(get_current_user(), "agenttask", "create")
-        if consent:
-            with workspace.scope():
-                payer = await consent_current_user_as_task_payer(task.id)
-                assert payer.payer_user_id == workspace.user.id
-        assert get_current_user() is None
-        pending = await enqueue_legacy_job(job_type, agent_task_id=task.id, max_attempts=3)
-        job = await Job.objects.claim_job(pending.id)
-        assert job is not None and job.attempts == 1 and job.initiated_by_user_id is None
+        job = await claim_scheduled_job(workspace, task, consent=consent)
     return task, job
 
 

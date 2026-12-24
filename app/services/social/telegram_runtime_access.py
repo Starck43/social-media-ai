@@ -16,7 +16,7 @@ from sqlalchemy import and_, select
 from app.core.access_catalog import workspace_grants
 from app.core.permissions import get_current_user
 from app.jobs.claim_outcomes import JobClaim
-from app.models import AgentTask, Job, PersonalBillingAccount, TaskBillingPayer, Tenant, TenantUser, User, WorkspaceRole
+from app.models import Job, PersonalBillingAccount, TaskBillingPayer, Tenant, TenantUser, User, WorkspaceRole
 from app.models.managers.job_lifecycle import JobLifecycleMixin, claimed_task_run
 from app.models.managers.personal_billing_manager import POLICY_VERSION
 from app.services.billing.payer import resolve_scheduled_task_payer
@@ -62,6 +62,7 @@ def _check_context(selection, claim, actor_id=None):
         type(claim) is not JobClaim
         or claim.tenant_id != selection.tenant_id
         or claim.job_type not in ("collect", "task.execute")
+        or (claim.initiated_by_user_id is None and claim.agent_task_id is None)
     ):
         raise AuthorizationUnavailable()
     if actor_id is not None and actor_id != selection.owner_user_id:
@@ -85,13 +86,18 @@ async def _job(session, selection, claim, *, lock=False):
     if claim.job_type == "task.execute":
         if await claimed_task_run(session, job, claim, metadata_only=True, lock=lock) is None:
             raise AuthorizationUnavailable()
+    elif job.task_run_id is not None or claim.task_run_id is not None:
+        # A collect claim cannot vouch for a canonical run or its principal.
+        raise AuthorizationUnavailable()
     digest = _payload_digest(job.payload, selection.source_id)
     return digest, _queued_authorization_id(job.payload, selection)
 
 
-async def _latest_payer(session, claim, *, lock=False):
+async def _require_schedule(session, claim, *, lock=False):
     if claim.agent_task_id is None:
         raise AuthorizationUnavailable()
+    from app.models import AgentTask
+
     # Consent writers first lock Tenant, then AgentTask. Taking matching SHARE
     # locks prevents a new "latest consent" phantom until this transaction ends.
     task = select(AgentTask.id).where(AgentTask.id == claim.agent_task_id, AgentTask.tenant_id == claim.tenant_id)
@@ -99,6 +105,10 @@ async def _latest_payer(session, claim, *, lock=False):
         task = task.with_for_update(read=True)
     if (await session.execute(task)).scalar_one_or_none() is None:
         raise AuthorizationUnavailable()
+
+
+async def _latest_payer(session, claim, *, lock=False):
+    await _require_schedule(session, claim, lock=lock)
     statement = (
         select(
             TaskBillingPayer.id,
@@ -219,12 +229,7 @@ async def _check_execution(session, pin, *, lock=False):
             raise AuthorizationUnavailable()
     elif pin.actor_id != pin.claim.initiated_by_user_id:
         raise AuthorizationUnavailable()
-    if pin.claim.agent_task_id is not None:
-        task = select(AgentTask.id).where(
-            AgentTask.id == pin.claim.agent_task_id, AgentTask.tenant_id == pin.claim.tenant_id
-        )
-        if lock:
-            task = task.with_for_update(read=True)
-        if (await session.execute(task)).scalar_one_or_none() is None:
-            raise AuthorizationUnavailable()
+    elif pin.claim.agent_task_id is not None:
+        # A manual legacy collection has no payer lookup to check its schedule.
+        await _require_schedule(session, pin.claim, lock=lock)
     await _actor_rights(session, pin.claim.tenant_id, pin.actor_id, lock=lock)

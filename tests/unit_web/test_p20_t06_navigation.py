@@ -70,7 +70,7 @@ def test_group_order_and_mobile_order_are_stable():
         "messages",
         "docs",
     ]
-    assert [item.key for item in nav.MOBILE_NAV_ITEMS] == ["dashboard", "chat", "communications", "tasks"]
+    assert [item.key for item in nav.MOBILE_NAV_ITEMS] == ["dashboard", "tasks", "chat", "communications"]
     assert all(item.ready for item in nav.MOBILE_NAV_ITEMS)
     assert all(item.group_label == nav.NAV_GROUP_LABELS[item.group] for item in nav.NAV_ITEMS)
 

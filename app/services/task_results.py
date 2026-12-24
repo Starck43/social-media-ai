@@ -398,7 +398,6 @@ async def schedule_history(*, limit=None, offset=0):
     from sqlalchemy.orm import load_only
 
     from app.core.database import new_session
-    from app.models import AgentTask
     from app.models.planner import LegacyTaskId, Task
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
@@ -413,6 +412,8 @@ async def schedule_history(*, limit=None, offset=0):
         scope = and_(LegacyTaskId.tenant_id == tenant, LegacyTaskId.legacy_namespace == AGENT_NAMESPACE)
         live = await legacy_schedules_available(db)
         if live:
+            from app.models import AgentTask
+
             query = (
                 select(LegacyTaskId, Task, AgentTask)
                 .select_from(AgentTask)
@@ -521,10 +522,10 @@ async def _history_subject(task_id: int):
 
         # Unarchived plans, attached schedules and pre-mapping launches still depend
         # on the old reader. A missing alias is not proof of a visible one.
-        from app.models import AgentTask
-
         if not await legacy_schedules_available(db):
             return None
+        from app.models import AgentTask
+
         query = select(AgentTask).where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
         if row is None:
             query = query.where(~select(LegacyTaskId.id).where(*identity).exists())

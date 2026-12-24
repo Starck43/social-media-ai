@@ -709,7 +709,7 @@ def test_onboarding_start_here_replaces_connect_source_with_agent_drawer_and_tas
     assert any(item.get("label") == "Мониторинг соцсетей" for item in suggestions)
     assert dom.select_one("[data-unified-editor-dialog]") is not None
 
-    # Inside task creation, step "type" offers "Подключить источники" opening right sidebar reusing _sources_connect_panel.html.
+    # Source controls follow the selected task type. Keep the existing connections visible there.
     ctx = _common_ctx()
     ctx["request"] = NS(query_params={})
     editor_html = (
@@ -739,14 +739,11 @@ def test_onboarding_start_here_replaces_connect_source_with_agent_drawer_and_tas
         )
     )
     editor_dom = BeautifulSoup(editor_html, "html.parser")
-    connect_btn = editor_dom.select_one('[data-task-step="type"] [data-task-type-connect-sources]')
-    assert connect_btn is not None
-    assert connect_btn["data-dialog-open"] == "context-panel"
-    assert "Подключить источники" in connect_btn.get_text(strip=True)
-    right_panel = editor_dom.select_one("dialog#context-panel.shell-right-panel")
-    assert right_panel is not None
-    assert right_panel.select_one(".source-services") is not None
-    assert "Группа ВК" in right_panel.get_text()
+    assert not editor_dom.select('[data-task-step="type"] [data-dialog-open], #context-panel [data-source-connect]')
+    platform = editor_dom.select_one('[data-task-step="platform"]')
+    assert platform.select_one('[data-source-connect="vk"]')["data-dialog-open"] == "source-connect-dialog"
+    preview = platform.select_one("[data-configured-sources-preview]")
+    assert preview is not None and "Группа ВК" in preview.get_text() and "ВКонтакте" in preview.get_text()
 
 
 @pytest.mark.asyncio
@@ -1100,8 +1097,13 @@ def _embedded_editor_markup(*, can_connect=True):
                         "id": 1,
                         "name": "Группа ВК",
                         "platform": "vk",
-                        "platform_label": "ВКонтакте",
-                    }
+                    },
+                    {
+                        "id": 2,
+                        "name": "Личный запрос",
+                        "platform": "vk",
+                        "query_anchor": True,
+                    },
                 ],
                 "scenarios": [],
                 "can_digest": False,
@@ -1121,18 +1123,25 @@ def _embedded_editor_markup(*, can_connect=True):
     )
 
 
-def test_embedded_editor_create_type_connect_sources_configured_permissions_and_draft():
+def test_read_only_editor_keeps_source_names_without_connection_actions():
+    dom = BeautifulSoup(_embedded_editor_markup(can_connect=False), "html.parser")
+    assert not dom.select("[data-task-step] [data-source-connect]")
+    preview = dom.select_one('[data-task-step="platform"] [data-configured-sources-preview]')
+    assert preview is not None
+    assert "Группа ВК" in preview.get_text() and "ВКонтакте" in preview.get_text()
+    assert "Личный запрос" not in preview.get_text()
+
+
+@pytest.mark.parametrize("width, theme", [(390, "dark"), (1440, "light")])
+def test_embedded_editor_create_type_connect_sources_configured_permissions_and_draft(width, theme):
     import os
 
     from playwright.sync_api import expect, sync_playwright
 
+    from tests.unit_web.test_p22_t110_source_connections import card
+
     allowed = _embedded_editor_markup(can_connect=True)
-    denied = _embedded_editor_markup(can_connect=False)
-    denied_dom = BeautifulSoup(denied, "html.parser")
-    denied_panel = denied_dom.select_one("dialog#context-panel.shell-right-panel")
-    assert denied_panel is not None
-    assert "Группа ВК" in denied_panel.get_text()
-    assert not denied_panel.select("[data-source-connect]")
+    vk_card = card("vk", "renew")
 
     from tests.shared.settings_layout_fixtures import ROOT as SHARED_ROOT
     from tests.shared.settings_layout_fixtures import context, environment
@@ -1149,8 +1158,8 @@ def test_embedded_editor_create_type_connect_sources_configured_permissions_and_
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
-        page = browser.new_page(viewport={"width": 1440, "height": 1000})
-        posts = []
+        page = browser.new_page(viewport={"width": width, "height": 1000}, color_scheme=theme)
+        reads, posts = [], []
 
         def serve(route):
             url = urlsplit(route.request.url)
@@ -1163,6 +1172,9 @@ def test_embedded_editor_create_type_connect_sources_configured_permissions_and_
                 return route.fulfill(content_type="text/html; charset=utf-8", body=host_html)
             if url.path == "/web/tasks/new":
                 return route.fulfill(content_type="text/html; charset=utf-8", body=allowed)
+            if url.path == "/web/settings":
+                reads.append(route.request.headers.get("x-source-connect"))
+                return route.fulfill(content_type="text/html; charset=utf-8", body=vk_card)
             asset = SHARED_ROOT / "app" / url.path.lstrip("/")
             if url.path.startswith("/static/") and asset.is_file():
                 return route.fulfill(path=str(asset))
@@ -1180,18 +1192,27 @@ def test_embedded_editor_create_type_connect_sources_configured_permissions_and_
         surface.get_by_role("button", name="Мастер настройки", exact=True).click()
         type_step = surface.locator('[data-task-step="type"]')
         expect(type_step).to_be_visible()
-        connect = type_step.locator("[data-task-type-connect-sources]")
-        expect(connect).to_be_visible()
-        connect.click()
-        panel = surface.locator("dialog#context-panel.shell-right-panel")
+        expect(type_step.locator("[data-dialog-open]")).to_have_count(0)
+        type_step.locator('input[value="social"]').check()
+        type_step.locator("[data-task-next]").click()
+        platform = surface.locator('[data-task-step="platform"]')
+        preview = platform.locator("[data-configured-sources-preview]")
+        expect(preview).to_be_visible()
+        expect(preview).to_contain_text("Группа ВК")
+        expect(preview).to_contain_text("ВКонтакте")
+        expect(preview).not_to_contain_text("Личный запрос")
+        assert reads == []
+        connect = platform.locator('[data-source-connect="vk"]')
+        connect.press("Enter")
+        panel = surface.locator("#source-connect-dialog")
         expect(panel).to_be_visible()
-        expect(panel).to_contain_text("Подключить источники")
-        expect(panel).to_contain_text("Группа ВК")
-        expect(panel.locator('[data-source-connect="vk"]')).to_be_visible()
-        panel.locator("[data-dialog-close]").click()
+        expect(panel.locator("[data-vk-connect]")).to_be_visible()
+        page.keyboard.press("Escape")
         expect(panel).to_be_hidden()
+        expect(connect).to_be_focused()
         expect(title).to_have_value("Черновик новой задачи")
-        assert posts == []
+        expect(editor_dialog).to_be_visible()
+        assert reads == ["vk"] and posts == []
         browser.close()
 
 

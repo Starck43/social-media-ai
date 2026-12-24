@@ -189,10 +189,13 @@ def test_detail_layout_edit_and_single_confirm(width, theme):
             page.goto("http://fixture.test/analytics/16")
             page.evaluate("(theme) => document.documentElement.classList.toggle('dark', theme === 'dark')", theme)
             heading = page.locator("#page-heading")
-            assert heading.evaluate("e => getComputedStyle(e).fontSize") == ("28px" if width == 390 else "36px")
-            for section in ("tasks", "sources", "scenarios", "analytics"):
+            # The uniform shell H1 applies equally to Today and all detail sections.
+            expected = ["20px" if width == 390 else "22px", "650"]
+            for section in ("analytics", "dashboard", "tasks", "sources", "scenarios", "analytics"):
                 page.evaluate("(s) => document.body.dataset.shellSection = s", section)
-                assert heading.evaluate("e => getComputedStyle(e).fontSize") == ("28px" if width == 390 else "36px")
+                assert (
+                    heading.evaluate("e => [getComputedStyle(e).fontSize, getComputedStyle(e).fontWeight]") == expected
+                )
             nav = page.locator('nav[aria-label="Навигация анализа"]')
             assert (
                 nav.get_by_role("link", name="Редактировать задачу №21").get_attribute("href") == "/web/tasks/21?edit=1"

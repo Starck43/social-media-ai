@@ -9,12 +9,20 @@ from app.services.collection.source_delete_review import reviewed_source_delete
 from app.services.collection.source_deletion import (
     SourceDeleteScopeError,
     current_source_reader_keys,
+    delete_source,
     verified_source_contraction,
 )
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
-from tests.shared.maintenance_storage import contract_schedules
+from tests.shared.legacy_source_links import LegacySourceLinks, seed_source_links
+from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.maintenance_storage import (
+    contract_schedules,
+    observed_schedule_imports,
+    observed_sql,
+    without_schedules,
+)
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -125,3 +133,103 @@ async def test_renaming_the_relations_is_not_a_physical_contraction(drill, works
             with pytest.raises(SourceDeleteScopeError):
                 await current_source_reader_keys(db, workspace.tenants[0].id, [vk_sources[0]])
         await point.rollback()
+
+
+@pytest.mark.parametrize("physical", [False, True], ids=["parked", "dropped"])
+async def test_retired_source_delete_never_resolves_historical_models(drill, workspace, vk_sources, physical):
+    tenant = workspace.tenants[0].id
+    source, foreign = vk_sources
+
+    async def check(db):
+        with observed_schedule_imports() as imports, observed_sql() as queries:
+            assert await delete_source(db, source_id=foreign, tenant_id=tenant) is None
+            preview = await reviewed_source_delete(db, source_id=source, tenant_id=tenant)
+            assert preview.links == ()
+            deleted = await reviewed_source_delete(db, source_id=source, tenant_id=tenant, confirmation=preview.sign())
+            assert deleted.source_id == source
+            assert await db.get(Source, source) is None
+        assert imports == []
+        assert not any(
+            f"FROM t12_drill.{table}" in query for query in queries for table in ("agent_tasks", "agent_task_sources")
+        )
+
+    with workspace.scope():
+        if physical:
+            async with async_session_maker() as db:
+                point = await db.begin_nested()
+                await db.execute(text(_SEAL))
+                async with verified_source_contraction(db):
+                    await contract_schedules(db)
+                    await check(db)
+                await point.rollback()
+        else:
+            async with without_schedules(seal=True, sources=True):
+                async with async_session_maker() as db:
+                    await check(db)
+                    await db.rollback()
+
+        async with async_session_maker() as db, observed_schedule_imports() as imports:
+            assert (await reviewed_source_delete(db, source_id=source, tenant_id=tenant)).links == ()
+            assert await db.get(Source, foreign) is not None
+        assert imports
+
+
+@pytest.mark.parametrize("field", ["source_id", "tenant_id"])
+async def test_out_of_range_source_scope_stops_before_admission(drill, workspace, vk_sources, field):
+    values = dict(tenant_id=workspace.tenants[0].id, source_id=vk_sources[0])
+    values[field] = 2**31
+    with workspace.scope(), observed_sql() as queries:
+        async with async_session_maker() as db:
+            with pytest.raises(ValueError, match="source_scope_invalid"):
+                await delete_source(db, **values)
+            assert queries == [] and not db.in_transaction()
+
+
+async def test_paused_link_confirmation_covers_exact_siblings_and_minimal_locked_fields(drill, workspace, vk_sources):
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        original = await Source.objects.get(id=source)
+        siblings = [
+            await Source.objects.create(
+                name=f"Sibling {i}",
+                external_id=str(i),
+                platform_id=original.platform_id,
+                source_type=original.source_type,
+                params={},
+                is_active=True,
+            )
+            for i in (102, 103)
+        ]
+        task = await create_legacy_schedule(
+            name="Paused reader",
+            job_type="collect",
+            cron_expr="@once",
+            is_active=False,
+            payload={"queries": ["private test query"]},
+        )
+        async with async_session_maker() as db, db.begin():
+            await seed_source_links(db, task.id, [source, siblings[0].id])
+        async with async_session_maker() as db, observed_sql() as queries:
+            before = await reviewed_source_delete(db, source_id=source, tenant_id=tenant)
+        assert before.links == ((task.id, source), (task.id, siblings[0].id))
+        links = LegacySourceLinks()
+        assert await links.set_sources(task.id, [source, siblings[1].id]) == 2
+        async with async_session_maker() as db:
+            stale = await reviewed_source_delete(db, source_id=source, tenant_id=tenant, confirmation=before.sign())
+            assert stale.reason == "source_delete_review_required"
+            fresh = await reviewed_source_delete(db, source_id=source, tenant_id=tenant)
+            assert fresh.links == ((task.id, source), (task.id, siblings[1].id))
+            assert (
+                await reviewed_source_delete(db, source_id=source, tenant_id=tenant, confirmation=fresh.sign())
+            ).source_id == source
+            assert await links.get_sources(task.id, session=db) == [siblings[1].id]
+            await db.rollback()
+        assert await links.get_sources(task.id) == [source, siblings[1].id]
+        locked = [q for q in queries if "FOR UPDATE" in q]
+        source_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.sources " in q)
+        task_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.agent_tasks " in q)
+        links_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.agent_task_sources " in q)
+        assert source_lock < task_lock < links_lock
+        query = locked[task_lock]
+        assert "ORDER BY t12_drill.agent_tasks.id" in query
+        assert "agent_tasks.payload" not in query and "agent_tasks.trigger_config" not in query

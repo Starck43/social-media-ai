@@ -7,6 +7,8 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from sqlalchemy import inspect
+
 _TG_HANDLE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,63}$")
 
 
@@ -69,7 +71,13 @@ def _build_permalink(source: Any, external_id: str | int | None) -> str | None:
     if not eid:
         return None
     params = getattr(source, "params", None) or {}
-    platform_code = (params.get("platform") or getattr(getattr(source, "platform", None), "code", "") or "").lower()
+    platform_code = params.get("platform")
+    if not platform_code:
+        # Staging also receives detached sources. An optional link must never lazy-load the relationship.
+        state = inspect(source, raiseerr=False)
+        if state is None or "platform" not in state.unloaded:
+            platform_code = getattr(getattr(source, "platform", None), "code", None)
+    platform_code = (platform_code or "").lower()
     try:
         if "vk" in platform_code:
             # VK post ids arrive as "{owner_id}_{post_id}" or bare "{post_id}".

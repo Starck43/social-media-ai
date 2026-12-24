@@ -38,7 +38,7 @@
 
 
 {# The onboarding wizard posts four fields. Keep each label paired with its prefixed input. #}
-{% macro source_fields(platforms, source_types, idp, external_id_placeholder="{{ external_id_placeholder }}") -%}
+{% macro source_fields(platforms, source_types, idp, external_id_placeholder="123456789, @channel или https://vk.com/club1") -%}
     <div>
         <label for="{{ idp }}-name" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Название (опционально)</label>
         <input id="{{ idp }}-name" name="name" maxlength="100" placeholder="Мой источник"
@@ -65,7 +65,7 @@
     <div>
         <label for="{{ idp }}-external_id" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Внешний ID</label>
         <input id="{{ idp }}-external_id" name="external_id" required maxlength="200"
-               placeholder="123456789, @channel или https://vk.com/club1"
+               placeholder="{{ external_id_placeholder }}"
                class="{{ control('font-mono') }}">
     </div>
 {%- endmacro %}

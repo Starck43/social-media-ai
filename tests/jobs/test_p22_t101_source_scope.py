@@ -454,6 +454,105 @@ async def test_stale_schedule_cannot_create_work(drill, workspace, vk_sources, m
             await db.rollback()
 
 
+@pytest.mark.parametrize("case", ["foreign_task", "foreign_source", "relationship", "bool", "missing"])
+async def test_scoped_action_history_import_rejects_invalid_origins(drill, workspace, vk_sources, case):
+    from app.models import BotAction
+
+    own, foreign = (row.id for row in workspace.tenants[:2])
+    with workspace.scope():
+        async with async_session_maker() as db:
+            task = await _schedule(db, own, "Own")
+            other = await _schedule(db, foreign, "Foreign")
+            values = {"agent_task_id": task, "source_id": vk_sources[0]}
+            if case == "foreign_task":
+                values["agent_task_id"] = other
+            elif case == "foreign_source":
+                values["source_id"] = vk_sources[1]
+            elif case == "relationship":
+                values["source"] = await db.get(Source, vk_sources[1])
+            elif case == "bool":
+                values["agent_task_id"] = True
+            else:
+                values["agent_task_id"] = 2**31 - 1
+            with pytest.raises(PermissionError, match="Action reference outside origin workspace"):
+                await BotAction.objects.create(session=db, **values)
+            assert not await BotAction.objects.exists(session=db)
+            imported = await BotAction.objects.create(session=db, agent_task_id=task, source_id=vk_sources[0])
+            assert (imported.tenant_id, imported.agent_task_id, imported.source_id) == (own, task, vk_sources[0])
+            await db.rollback()
+        assert not await BotAction.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ["insert", "mixed", "attach", "detach", "filtered_attach", "filtered_detach"],
+)
+@pytest.mark.parametrize("generic", [True, False], ids=["generic", "registered"])
+async def test_public_action_link_cannot_bypass_import_or_rewrite_history(drill, workspace, operation, generic):
+    from app.models import BotAction
+    from app.models.managers.base_manager import BaseManager
+
+    manager = BaseManager(BotAction) if generic else BotAction.objects
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db:
+            task = await _schedule(db, tenant, "Evidence")
+            linked = await BotAction.objects.create(session=db, agent_task_id=task)
+            manual = await manager.create(session=db, agent_task_id=None)
+            assert await manager.bulk_create([{}, {"agent_task_id": None}], session=db) == 2
+            if operation == "insert" and not generic:
+                # A registered import is the sole documented exception to the generic link guard.
+                assert linked.agent_task_id == task
+            else:
+                with pytest.raises(PermissionError, match="BotAction.agent_task_id"):
+                    if operation == "insert":
+                        await manager.create(session=db, agent_task_id=task)
+                    elif operation == "mixed":
+                        await manager.bulk_create([{}, {"agent_task_id": task}], session=db)
+                    elif operation == "attach":
+                        await manager.update_by_id(manual.id, session=db, agent_task_id=task)
+                    elif operation == "detach":
+                        await manager.update_by_id(linked.id, session=db, agent_task_id=None)
+                    elif operation == "filtered_attach":
+                        await manager.filter(session=db, id=manual.id).update(agent_task_id=task)
+                    else:
+                        await manager.filter(session=db, id=linked.id).update(agent_task_id=None)
+            assert db.in_transaction()
+            assert await manager.count(session=db) == 4
+            assert (await manager.get(id=linked.id, session=db)).agent_task_id == task
+            assert (await manager.get(id=manual.id, session=db)).agent_task_id is None
+            await db.rollback()
+        assert not await BotAction.objects.exists()
+
+
+async def test_action_history_import_across_retirement_and_reversal(drill, workspace):
+    from app.models import BotAction
+    from tests.shared.maintenance_storage import contract_schedules
+
+    async def refused(db):
+        with pytest.raises(PermissionError, match="retired_schedule_reference"):
+            await BotAction.objects.create(session=db, agent_task_id=71)
+        assert not await BotAction.objects.exists(session=db)
+        manual = await BotAction.objects.create(session=db)
+        assert manual.agent_task_id is None
+
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True):
+            async with async_session_maker() as db:
+                await refused(db)
+                await db.rollback()
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            await refused(db)
+            await point.rollback()
+            task = await _schedule(db, workspace.tenants[0].id, "Restored")
+            imported = await BotAction.objects.create(session=db, agent_task_id=task)
+            assert imported.agent_task_id == task
+            await db.rollback()
+        assert not await BotAction.objects.exists()
+
+
 async def test_unlinked_proposal_survives_handback(drill, workspace, vk_sources):
     from app.models import BotAction
 

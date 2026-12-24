@@ -2231,16 +2231,6 @@ body[data-shell-section="tasks"]:has(.task-drawer-pane:not([hidden]) > .task-dra
     display: none;
 }
 
-[data-task-context-toggle] {
-    display: none;
-}
-
-@media (min-width: 64rem) {
-    [data-task-context-toggle]:not([hidden]) {
-        display: inline-flex;
-    }
-}
-
 @media (max-width: 767px) {
     body[data-shell-section="tasks"] .shell-page-heading:has(.task-drawer-top-bar) {
         display: grid;

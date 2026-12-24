@@ -59,6 +59,8 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
         selected = await client.post("/web/workspaces/select", data={"tenant_id": tenant.id, "_csrf": token})
         assert selected.status_code in {302, 303}
 
+        launch_keys = []
+
         async def probe():
             with workspace.scope():
                 assert await _recent_tasks(tenant.id) == [{"id": task.id, "next_run_at": now}]
@@ -77,7 +79,14 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
             finally:
                 event.remove(async_engine.sync_engine, "before_cursor_execute", trace)
             row = f'[data-today-item="plan:task:{tenant.id}:{task.id}"]'
-            count = len(BeautifulSoup(home.text, "html.parser").select(row))
+            dom = BeautifulSoup(home.text, "html.parser")
+            count = len(dom.select(row))
+            form = dom.select_one(f'{row} form[data-task-run-form][action="/web/tasks/{task.id}/run"]')
+            assert form is not None and form["method"] == "post"
+            assert form.select_one('input[name="expected_revision"]')["value"] == "1"
+            key = form.select_one('input[name="request_key"]')["value"]
+            assert key and len(key) <= 128
+            launch_keys.append(key)
             match = re.search(r"window.__chatConversation = (.+);", chat.text)
             target = json.loads(match[1]) if match else {}
             return (
@@ -100,6 +109,7 @@ async def test_signed_home_and_chat_without_schedules(workspace, monkeypatch):
             during = await probe()
         after = await probe()
         assert [before, during, after] == [(200, 1, 200, 200, 200, 1, True, 0)] * 3
+        assert len(set(launch_keys)) == 3, "fresh pages must allow a new run of the unchanged revision"
 
 
 async def test_upcoming_schedules_filter_before_the_limit(workspace):

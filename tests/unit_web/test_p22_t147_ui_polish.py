@@ -249,7 +249,7 @@ def test_today_run_button_icons_checkbox_states_and_overdue_priority():
             "attention": {"status": "ok", "items": []},
         },
     }
-    html = _render_dashboard(snapshot)
+    html = _render_dashboard(snapshot, run_key="render-one")
     dom = BeautifulSoup(html, "html.parser")
 
     # Run modal included on dashboard and run buttons shown regardless of schedule.
@@ -262,6 +262,14 @@ def test_today_run_button_icons_checkbox_states_and_overdue_priority():
         dom.select_one('[data-today-item="plan:task:1:2"] form[action="/web/tasks/2/run"] button[data-today-run="2"]')
         is not None
     )
+
+    keys = [field["value"] for field in dom.select('form[data-task-run-form] input[name="request_key"]')]
+    assert keys == ["render-one-1", "render-one-2"]
+    next_page = BeautifulSoup(_render_dashboard(snapshot, run_key="render-two"), "html.parser")
+    assert [field["value"] for field in next_page.select('form[data-task-run-form] input[name="request_key"]')] == [
+        "render-two-1",
+        "render-two-2",
+    ]
 
     # Team vs personal icon markers instead of "Командная" text.
     team = dom.select_one('[data-today-item="plan:task:1:1"] [data-today-task-team]')

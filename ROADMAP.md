@@ -22,7 +22,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P22-T120-F1](docs/tasks/p22-t120-f1.md) Verify web-analysis completeness and link exact worker attempts — **IN_PROGRESS** · Astra · `Sentinel_50468834a4008191bf803739c3883d92` · `P1` · `C3`
 
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
 - [P22-T141-F1](docs/tasks/p22-t141-f1.md) Fix new-task dock context conflict, scheduled-run plan state and Today UI polish — **TODO** · unassigned · — · `P1` · `C2`
@@ -76,7 +75,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 * [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — Owner and task-coauthor digest delivery needs a separate recipient/source authorization design and verification. Existing delivery and activation are unchanged.
 
-* [P22-T120](docs/audit/p22/p22-t120.md) — Investigate worker failures #33 (`unexpected_error`) and #34 (`value_error`). The authorized retry #35 finished with partial coverage and a truncated analysis. Check output completeness and missing job attribution in the web analysis attempt journal. No automatic replay.
+* [P22-T120](docs/audit/p22/p22-t120.md) — Historical worker failures #33 (`unexpected_error`) and #34 (`value_error`) and the cause of partial coverage in authorized retry #35 remain unverified. [T120-F1](docs/audit/p22/p22-t120-f1.md) delivered future output-limit disclosure and exact Job journal attribution; it did not diagnose or reconstruct those runs. No automatic replay.
 
 * [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors after P22-T105, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 

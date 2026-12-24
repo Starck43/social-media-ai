@@ -244,6 +244,9 @@ class ChatFallbackJournalTests(unittest.IsolatedAsyncioTestCase):
             self.scope,
         )
         self.models, self.errors, self.forwarded, self.journaled = [], {}, [], []
+        self.attempt_rows = []
+        self.claim = None
+        self.tenant_id = 7
         self.scope["_llm_models"] = AsyncMock(side_effect=lambda query: list(self.models))
         self.scope["LLMClientFactory"] = NS(create=self.create)
 
@@ -251,12 +254,28 @@ class ChatFallbackJournalTests(unittest.IsolatedAsyncioTestCase):
         fake.STAGE_CHAT = journal.STAGE_CHAT
         fake.chat_attempt_envelope = journal.chat_attempt_envelope
 
-        async def sink(envelopes, *, purpose):
+        async def sink(envelopes, *, purpose, task_payload=None):
             self.journaled.append((purpose, envelopes))
-            return 1
+            recorded = Journal()
+            count = await journal.record_scoped_attempts(
+                envelopes,
+                purpose=purpose,
+                tenant_id=self.tenant_id,
+                task_payload=task_payload,
+                journal=recorded,
+                tariff_resolver=AsyncMock(return_value={}),
+            )
+            self.attempt_rows.extend(recorded.rows)
+            return count
 
         fake.journal_scoped_attempts = sink
-        names = ("app", "app.services", "app.services.ai")
+        names = ("app", "app.core", "app.jobs", "app.services", "app.services.ai")
+        tenant = ModuleType("app.core.tenant_context")
+        tenant.current_tenant_id = lambda: self.tenant_id
+        progress = ModuleType("app.jobs.progress")
+        progress.current_claim = lambda: self.claim
+        worker = ModuleType("app.services.task_run_worker")
+        worker.JOB_TYPE = "task.execute"
         # The executed source imports the billing guard by its full path; the
         # isolated run has no such package, so the stub package carries the
         # double instead of letting a real import (and a real error type) leak in.
@@ -271,6 +290,9 @@ class ChatFallbackJournalTests(unittest.IsolatedAsyncioTestCase):
                 "app.services.billing.errors": billing_errors,
                 "app.services.ai.attempt_journal": fake,
                 "app.services.ai.cache_pricing": cache_pricing,
+                "app.core.tenant_context": tenant,
+                "app.jobs.progress": progress,
+                "app.services.task_run_worker": worker,
             },
         )
         self.modules.start()
@@ -319,6 +341,40 @@ class ChatFallbackJournalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ok["accounting_usage"], {"prompt_tokens": 9, "completion_tokens": 2})
         self.assertEqual((failed["request"]["model"], ok["request"]["model"]), ("m1", "m2"))
         self.assertNotEqual(failed["request"]["dispatch_id"], ok["request"]["dispatch_id"])
+
+    async def test_web_attempts_follow_exact_canonical_job_including_fallback(self):
+        self.models = [self.model(1), self.model(2)]
+        self.errors[1] = HTTPStatusError(429)
+        self.claim = NS(job_id=81, tenant_id=7, task_run_id=9, job_type="task.execute", agent_task_id=999)
+        execution = {"job_id": 81, "initiated_by_user_id": 4}
+        await self.chat(accounting_purpose="web_analysis", personal_billing_execution=execution)
+        self.assertEqual([(row["tenant_id"], row["job_id"]) for row in self.attempt_rows], [(7, 81), (7, 81)])
+        self.assertEqual([row["agent_task_id"] for row in self.attempt_rows], [None, None])
+        self.assertEqual([row["outcome"] for row in self.attempt_rows], ["failed_transport", "succeeded"])
+        self.assertEqual(len({row["attempt_key"] for row in self.attempt_rows}), 2)
+        self.assertEqual([kwargs["personal_billing_execution"] for kwargs in self.forwarded], [execution] * 2)
+        self.assertNotIn(PRIVATE, repr(self.attempt_rows))
+
+    async def test_web_attempt_ignores_legacy_foreign_or_adjacent_job_attribution(self):
+        self.models = [self.model(1)]
+        execution = {"job_id": 81, "initiated_by_user_id": 4}
+        for claim in (
+            None,
+            NS(job_id=82, tenant_id=7, task_run_id=9, job_type="task.execute"),
+            NS(job_id=81, tenant_id=8, task_run_id=9, job_type="task.execute"),
+            NS(job_id=81, tenant_id=7, task_run_id=9, job_type="legacy.execute"),
+            NS(job_id=81, tenant_id=7, task_run_id=None, job_type="task.execute"),
+        ):
+            with self.subTest(claim=claim):
+                self.claim = claim
+                result = await self.chat(accounting_purpose="web_analysis", personal_billing_execution=execution)
+                self.assertEqual(result["content"], PRIVATE)
+                self.assertEqual(self.attempt_rows, [])
+        self.claim = NS(job_id=82, tenant_id=7, task_run_id=10, job_type="task.execute")
+        await self.chat(accounting_purpose="web_analysis", personal_billing_execution={"job_id": 82})
+        await self.chat(accounting_purpose="chat", personal_billing_execution={"job_id": 82})
+        self.assertEqual([row["job_id"] for row in self.attempt_rows], [82, None])
+        self.assertEqual([row["agent_task_id"] for row in self.attempt_rows], [None, None])
 
     async def test_nonretryable_error_is_journaled_and_still_raised(self):
         self.models = [self.model(1), self.model(2)]

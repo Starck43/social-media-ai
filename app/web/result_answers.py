@@ -124,6 +124,8 @@ def describe(kind, item):
         if item.get("text_truncated"):
             notes.append("Длинные страницы прочитаны частично.")
         for key, label in (
+            ("provider_output_limit", "Ответ неполный: модель достигла лимита вывода."),
+            ("stored_output_limit", "Ответ неполный: сохранена только часть текста."),
             ("unknown_citation", "Есть неподтверждённые ссылки."),
             ("empty_search", "Страницы не найдены."),
             ("partial_search", "Поиск неполный."),

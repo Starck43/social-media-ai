@@ -1588,7 +1588,12 @@ async def _llm_models(query) -> list[LLMModel]:
 
 
 async def journal_chat_attempt(
-    client: Any, purpose: str, response: Optional[dict[str, Any]], dispatch_id: str | None = None
+    client: Any,
+    purpose: str,
+    response: Optional[dict[str, Any]],
+    dispatch_id: str | None = None,
+    *,
+    execution_job_id: int | None = None,
 ) -> None:
     """Journal one chat HTTP try in the ambient tenant scope; never breaks the call.
 
@@ -1627,7 +1632,27 @@ async def journal_chat_attempt(
             api_format=getattr(client.provider, "api_format", None),
             model_row_id=getattr(client.model, "id", None),
         )
-        await journal_scoped_attempts({STAGE_CHAT: envelope}, purpose=purpose)
+        journal_options = {}
+        if purpose == "web_analysis" and execution_job_id is not None:
+            from app.core.tenant_context import current_tenant_id
+            from app.jobs.progress import current_claim
+            from app.services.task_run_worker import JOB_TYPE
+
+            claim = current_claim()
+            if (
+                type(execution_job_id) is not int
+                or claim is None
+                or claim.job_type != JOB_TYPE
+                or claim.task_run_id is None
+                or claim.job_id != execution_job_id
+                or claim.tenant_id != current_tenant_id()
+            ):
+                logger.warning("web_analysis_journal_claim_mismatch")
+                return
+            # Use the acquired canonical claim, never a legacy task ID or an
+            # arbitrary caller/payload identifier as journal evidence.
+            journal_options["task_payload"] = {"job_id": claim.job_id}
+        await journal_scoped_attempts({STAGE_CHAT: envelope}, purpose=purpose, **journal_options)
     except Exception:
         logger.warning("attempt_journal_write_failed purpose=%s", purpose)
 
@@ -1663,6 +1688,10 @@ async def chat_with_fallback(
     agent_effort = kwargs.pop("agent_effort", None)
     accounting_purpose = kwargs.pop("accounting_purpose", "chat")
     kwargs.setdefault("personal_billing_purpose", accounting_purpose)
+    journal_options = {}
+    execution = kwargs.get("personal_billing_execution")
+    if accounting_purpose == "web_analysis" and isinstance(execution, dict):
+        journal_options["execution_job_id"] = execution.get("job_id")
     loader = globals().get("_catalog_read_scope")
     scope = loader() if loader else None
     if scope is None:
@@ -1766,10 +1795,11 @@ async def chat_with_fallback(
                     accounting_purpose,
                     None,
                     dispatch_id=getattr(error, "personal_dispatch_id", None) or getattr(error, "dispatch_id", None),
+                    **journal_options,
                 )
                 raise
             dispatch_id = response.pop("_personal_dispatch_id", None) if isinstance(response, dict) else None
-            await journal_chat_attempt(client, accounting_purpose, response, dispatch_id=dispatch_id)
+            await journal_chat_attempt(client, accounting_purpose, response, dispatch_id=dispatch_id, **journal_options)
             if not _chat_response_usable(response):
                 reason = _empty_reply_reason(response)
                 logger.warning(

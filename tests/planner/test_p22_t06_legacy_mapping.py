@@ -259,7 +259,14 @@ def test_identity_readers_do_not_import_from_migration_service():
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.ImportFrom) and node.module == "app.services.planner.legacy_migration":
                 if any(
-                    item.name in {"AGENT_NAMESPACE", "PLANNER_NAMESPACE", "project_legacy_task", "resolve_legacy_task"}
+                    item.name
+                    in {
+                        "AGENT_NAMESPACE",
+                        "PLANNER_NAMESPACE",
+                        "project_legacy_task",
+                        "resolve_legacy_task",
+                        "fingerprint",
+                    }
                     for item in node.names
                 ):
                     offenders.append(f"{path.relative_to(root)}:{node.lineno}")

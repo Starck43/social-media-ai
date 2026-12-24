@@ -188,6 +188,39 @@ async def test_filtered_delete_keeps_an_explicit_transaction(drill, workspace):
             await point.rollback()
 
 
+@pytest.mark.parametrize("filtered", [False, True])
+async def test_direct_delete_rechecks_concurrent_lane_assignment(drill, workspace, vk_sources, filtered):
+    import asyncio
+
+    from sqlalchemy import text
+
+    shared = vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as assigning, async_session_maker() as deleting:
+            owner = await _schedule(assigning, workspace.tenants[0].id, "New owner")
+            lane = await Source.objects.update_by_id(shared, session=assigning, owner_task_id=owner)
+            assert lane.lane_private and lane.owner_task_id == owner
+            pid = await deleting.scalar(text("SELECT pg_backend_pid()"))
+            transaction = deleting.get_transaction()
+
+            async with asyncio.TaskGroup() as group:
+                if filtered:
+                    operation = Source.objects.filter(session=deleting, id=shared).delete()
+                else:
+                    operation = Source.objects.delete_by_id(shared, session=deleting)
+                removal = group.create_task(operation)
+                blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+                async with asyncio.timeout(5):
+                    while not await assigning.scalar(blocked, {"pid": pid}):
+                        await asyncio.sleep(0.01)
+                await assigning.commit()
+            assert not removal.result()
+            assert transaction is not None and deleting.get_transaction() is transaction
+            assert (await deleting.get(Source, shared)).owner_task_id == owner
+            await deleting.rollback()
+        assert (await Source.objects.get(id=shared)).owner_task_id == owner
+
+
 async def _loaded(task_id):
     return (await AgentTask.objects.filter(id=task_id).prefetch_related("sources"))[0]
 

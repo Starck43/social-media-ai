@@ -234,7 +234,9 @@
         </div>
         {% endif %}
         <div class="task-hub-detail-links">
-            <a class="task-hub-detail-link" href="{{ item.href }}">
+            <a class="task-hub-detail-link" href="{{ item.href }}"
+               data-unified-task-editor
+               data-unified-task-title="#{{ item.id }}: {{ item.title }}">
                 {{ icon('arrow-right') }}<span>Открыть карточку задачи</span>
             </a>
             {% if item.get('setup_draft') %}

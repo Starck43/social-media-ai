@@ -101,7 +101,7 @@
 {% endblock %}
 
 {% block page_actions %}
-<a class="ui-control task-editor-back" href="/web/tasks" aria-label="К списку задач">{{ icon('arrow-left') }}<span>К списку задач</span></a>
+<a class="ui-control task-editor-back" href="/web/tasks" aria-label="К списку задач" title="К списку задач">{{ icon('arrow-left') }}<span class="task-editor-back-text">К списку задач</span></a>
 {% endblock %}
 
 {% block heading_tools_before_notifications %}
@@ -208,16 +208,8 @@
             <a class="task-drawer-tab" role="tab" href="/web/chat?conversation=task:{{ task.id }}"
                data-hub-tab-btn="{{ 'agent' if can_delegate_setup else 'chat' }}"
                     aria-selected="{{ 'true' if default_tab == 'agent' else 'false' }}">
-                {{ icon('chat') }}<span>Чат с агентом</span>
+                {{ icon('chat') }}<span class="task-tab-label-long">Чат с агентом</span><span class="task-tab-label-short">Чат</span>
             </a>
-            {% endif %}
-        </div>
-        <div class="task-panel-actions">
-            {% if has_type_settings %}
-            <button type="button" class="task-methodology-toggle-btn" data-type-toggle hidden
-                    aria-expanded="false" aria-controls="task-type-sidebar">
-                {{ icon('sliders') }}<span>Настройки сбора</span>
-            </button>
             {% endif %}
         </div>
         </div>
@@ -658,6 +650,12 @@
                             <span>{{ automation_type_label }}</span>
                             <span class="task-hub-pill task-hub-pill--scenario">Настроено</span>
                         </div>
+                        {% if has_type_settings %}
+                        <button type="button" class="task-methodology-toggle-btn" data-type-toggle hidden
+                                aria-expanded="false" aria-controls="task-type-sidebar">
+                            {{ icon('sliders') }}<span>Настройки сбора</span>
+                        </button>
+                        {% endif %}
                     </div>
 
                     <dl class="task-editor-facts">

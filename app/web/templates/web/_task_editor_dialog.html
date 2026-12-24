@@ -8,7 +8,7 @@
                 aria-label="Вернуться к форме"
                 title="Вернуться к форме">{{ icon('arrow-left') }}</button>
         <h2 id="task-dialog-heading">Редактор задачи</h2>
-        <form method="dialog"><button class="ui-control task-editor-back" aria-label="Закрыть редактор">×</button></form>
+        <form method="dialog"><button class="ui-control task-editor-back task-dialog-close-btn" aria-label="Закрыть редактор" title="Закрыть"><span class="task-dialog-close-icon" aria-hidden="true">×</span><span class="task-dialog-back-icon" aria-hidden="true">{{ icon('arrow-left') }}</span></button></form>
     </header>
     <iframe title="Редактор задачи"></iframe>
     <div class="task-editor-dialog-loader" data-dialog-loader role="status" aria-live="polite" hidden>

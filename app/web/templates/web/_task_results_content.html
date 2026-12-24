@@ -79,6 +79,8 @@
             <h3>Покрытие и ограничения</h3>
             <p>Прочитано страниц: {{ brief.fetched }}. Использовано в ответе: {{ brief.citations|length }}.</p>
             {% if brief.text_truncated %}<p>Длинные страницы прочитаны частично.</p>{% endif %}
+            {% if 'provider_output_limit' in brief.uncertainty %}<p>Ответ неполный: модель достигла лимита вывода.</p>{% endif %}
+            {% if 'stored_output_limit' in brief.uncertainty %}<p>Ответ неполный: сохранена только часть текста.</p>{% endif %}
             {% if 'unknown_citation' in brief.uncertainty %}<p>Некоторые номера ссылок не соответствуют прочитанным страницам.</p>{% endif %}
             {% if 'empty_search' in brief.uncertainty %}<p>Поиск не нашёл страниц.</p>{% endif %}
             {% if 'partial_search' in brief.uncertainty %}<p>Часть результатов поиска исключена.</p>{% endif %}

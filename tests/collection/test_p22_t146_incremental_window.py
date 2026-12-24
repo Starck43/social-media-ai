@@ -343,3 +343,34 @@ async def test_read_sources_drops_force_refresh_shifts_cursor_and_skips_closed_w
     # Confirm build_collection_context agrees on query normalization.
     ctx = build_collection_context(collection_payload, platform="vk", source_id=3190)
     assert ctx.intent.queries == ("дизайнер",)
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize("derived", [True, False])
+def test_incremental_views_retain_telegram_selection(explicit, derived):
+    from app.services.collection.task_telegram_discovery import _derived_telegram_feed
+    from app.services.social.telegram_grant_access import source_grant_selection
+    from app.services.task_run_social import _source_without_last_checked
+
+    params = {"telegram_authorization": {"grant_id": 90, "authorization_revision": 2}}
+    if explicit:
+        params["token_owner"] = 23
+    source = SimpleNamespace(
+        id=11,
+        platform_id=24,
+        tenant_id=7,
+        owner_user_id=23,
+        platform=None,
+        name="test",
+        params=params,
+        external_id="synthetic",
+        source_type=SourceType.SEARCH,
+        last_checked=datetime(2026, 12, 20, tzinfo=timezone.utc),
+    )
+    selection = source_grant_selection(source)
+    if derived:
+        view, _ = _derived_telegram_feed(source, "another", SourceType.SEARCH, query="synthetic")
+    else:
+        view = _source_without_last_checked(source, dict(params))
+    assert view.last_checked is None and source.last_checked is not None
+    assert source_grant_selection(view) == selection

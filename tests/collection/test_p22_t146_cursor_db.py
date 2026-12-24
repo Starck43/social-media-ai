@@ -9,25 +9,25 @@ import pytest
 from sqlalchemy import delete
 
 from app.core.database import async_session_maker
-from app.models import Platform, Source, Tenant
+from app.models import Platform, Source
 from app.types import PlatformType, SourceType
 
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-async def test_update_collection_cursor_merges_isolates_and_caps():
+async def test_update_collection_cursor_merges_isolates_and_caps(workspace):
+    with workspace.scope():
+        await _exercise_cursor(workspace.tenants[0].id)
+
+
+async def _exercise_cursor(tenant_id):
     suffix = secrets.token_hex(4)
-    tenant_id = None
     source_id = None
     platform_id = None
     created_platform = False
     try:
         async with async_session_maker() as session, session.begin():
-            tenant = Tenant(name=f"t146-{suffix}", slug=f"t146-{suffix}")
-            session.add(tenant)
-            await session.flush()
-            tenant_id = tenant.id
-
             from sqlalchemy import select
 
             platform = await session.scalar(select(Platform).where(Platform.platform_type == PlatformType.VK))
@@ -110,5 +110,15 @@ async def test_update_collection_cursor_merges_isolates_and_caps():
                 await session.execute(delete(Source).where(Source.id == source_id))
             if created_platform and platform_id is not None:
                 await session.execute(delete(Platform).where(Platform.id == platform_id))
-            if tenant_id is not None:
-                await session.execute(delete(Tenant).where(Tenant.id == tenant_id))
+
+
+async def test_cursor_rejects_foreign_workspace(workspace, vk_sources):
+    with workspace.scope(1):
+        await Source.objects.update_collection_cursor(
+            vk_sources[0],
+            "foreign",
+            covered_from=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            covered_to=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        )
+    async with async_session_maker() as db:
+        assert (await db.get(Source, vk_sources[0])).params == {}

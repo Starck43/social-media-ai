@@ -19,11 +19,11 @@ from app.models.planner import (
     TaskBackfillRun,
     TaskLink,
 )
+from app.models.planner.legacy import AGENT_NAMESPACE
 from app.models.scheduling import AgentTask
 from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
 
 PLANNER_NAMESPACE = "planner"
-AGENT_NAMESPACE = "agent"
 _NAMESPACES = frozenset({PLANNER_NAMESPACE, AGENT_NAMESPACE})
 
 

@@ -8,7 +8,7 @@ import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from sqlalchemy import literal_column, select
+from sqlalchemy import delete, literal_column, select
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -87,6 +87,55 @@ async def stop_digest_alias(session, subscription, *, nowait=False):
         schedule.is_active = False
         schedule.next_run_at = None
     return schedule
+
+
+@asynccontextmanager
+async def _deleting_task_subscriptions(session, task_ids: list[int]):
+    """Remove batches before artifact checks, but keep source links visible until those checks finish."""
+    # The deletion command has authorized and locked these tasks in the current workspace.
+    tenant_id = _tenant()
+    subscriptions = list(
+        await session.scalars(
+            select(DigestSubscription)
+            .where(DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(task_ids))
+            .order_by(DigestSubscription.id)
+            .with_for_update(nowait=True)
+            .execution_options(populate_existing=True)
+        )
+    )
+    schedule_ids = set()
+    if subscriptions:
+        for sub in subscriptions:
+            schedule = await stop_digest_alias(session, sub, nowait=True)
+            if schedule is not None:
+                schedule_ids.add(schedule.id)
+        if schedule_ids:
+            from app.models import Source
+
+            # A private source retains its owner and the owner's job history.
+            schedule_ids.difference_update(
+                await session.scalars(select(Source.owner_task_id).where(Source.owner_task_id.in_(schedule_ids)))
+            )
+        await session.execute(
+            delete(DigestSubscription).where(
+                DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(task_ids)
+            )
+        )
+
+    yield
+
+    if schedule_ids:
+        from app.models import AgentTask
+
+        # A worker may already hold a delivery job while waiting for the subscription we locked.
+        jobs = (
+            select(Job.id)
+            .where(Job.tenant_id == tenant_id, Job.agent_task_id.in_(schedule_ids))
+            .order_by(Job.id)
+            .with_for_update(nowait=True)
+        )
+        await session.execute(delete(Job).where(Job.tenant_id == tenant_id, Job.id.in_(jobs)))
+        await session.execute(delete(AgentTask).where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(schedule_ids)))
 
 
 async def for_task(session, task_id):

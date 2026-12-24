@@ -21,6 +21,8 @@ from app.models.base import Base, TenantScopedMixin, TimestampMixin
 
 from .task import S
 
+AGENT_NAMESPACE = "agent"
+
 
 class LegacyTaskId(Base, TenantScopedMixin, TimestampMixin):
     """One tenant-scoped legacy identity resolved to one canonical Task."""

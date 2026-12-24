@@ -10,12 +10,10 @@ from sqlalchemy.exc import DBAPIError
 from app.core.config import settings
 from app.core.database import with_db_session
 from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR, OPERATOR_CANCELLED_ERROR
-from app.models import Job, Source
-from app.models.notifications.digest_subscription import DigestSubscription
+from app.models import Job
 from app.models.planner import LegacyTaskId, Task, TaskBackfillRecord, TaskRun, TaskTrigger
-from app.models.scheduling.agent_task import AgentTask
+from app.models.planner.legacy import AGENT_NAMESPACE
 from app.services.planner.canonical_tasks import task_service
-from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.services.planner.tasks import PlannerConflict
 from app.services.task_run_admission import _digest
 from app.services.workspace.task_result_deletion import reclaim_task_artifacts
@@ -226,57 +224,29 @@ async def _hard_delete_task_tree(
     run_job_ids = {run.job_id for run in own_runs if type(run.job_id) is int}
     run_job_ids.update(job.id for job in jobs)
 
-    subscriptions = list(
-        await session.scalars(
-            select(DigestSubscription)
-            .where(DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(ids))
-            .order_by(DigestSubscription.id)
-            .with_for_update(nowait=True)
-            .execution_options(populate_existing=True)
-        )
-    )
-    schedule_ids = set()
-    if subscriptions:
-        from app.services.digest.subscriptions import stop_digest_alias
+    from app.services.digest.subscriptions import _deleting_task_subscriptions
 
-        for sub in subscriptions:
-            schedule = await stop_digest_alias(session, sub, nowait=True)
-            if schedule is not None:
-                schedule_ids.add(schedule.id)
-        if schedule_ids:
-            # A private source retains its owner and the owner's job history.
-            schedule_ids.difference_update(
-                await session.scalars(select(Source.owner_task_id).where(Source.owner_task_id.in_(schedule_ids)))
-            )
+    async with _deleting_task_subscriptions(session, ids):
+        await reclaim_task_artifacts(session, tenant_id, set(ids), own_runs, all_tenant_runs)
+
+        from app.services.task_chat import discard_task_conversations
+
+        for row in rows:
+            await discard_task_conversations(session, row.id)
+
         await session.execute(
-            delete(DigestSubscription).where(
-                DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(ids)
+            delete(TaskBackfillRecord).where(
+                TaskBackfillRecord.tenant_id == tenant_id, TaskBackfillRecord.task_id.in_(ids)
             )
         )
 
-    await reclaim_task_artifacts(session, tenant_id, set(ids), own_runs, all_tenant_runs)
-
-    from app.services.task_chat import discard_task_conversations
-
-    for row in rows:
-        await discard_task_conversations(session, row.id)
-
-    await session.execute(
-        delete(TaskBackfillRecord).where(TaskBackfillRecord.tenant_id == tenant_id, TaskBackfillRecord.task_id.in_(ids))
-    )
-
-    job_filters = []
-    if all_run_ids:
-        job_filters.append(Job.task_run_id.in_(all_run_ids))
-    if run_job_ids:
-        job_filters.append(Job.id.in_(run_job_ids))
-    if schedule_ids:
-        job_filters.append(Job.agent_task_id.in_(schedule_ids))
-    if job_filters:
-        await session.execute(delete(Job).where(Job.tenant_id == tenant_id, or_(*job_filters)))
-
-    if schedule_ids:
-        await session.execute(delete(AgentTask).where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(schedule_ids)))
+        job_filters = []
+        if all_run_ids:
+            job_filters.append(Job.task_run_id.in_(all_run_ids))
+        if run_job_ids:
+            job_filters.append(Job.id.in_(run_job_ids))
+        if job_filters:
+            await session.execute(delete(Job).where(Job.tenant_id == tenant_id, or_(*job_filters)))
 
     await session.execute(
         update(Task)

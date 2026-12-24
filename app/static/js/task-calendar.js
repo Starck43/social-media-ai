@@ -9,26 +9,81 @@
     const modalDialog = document.querySelector('[data-calendar-task-dialog]');
     const modalList = modalDialog ? modalDialog.querySelector('[data-calendar-modal-list]') : null;
     const modalHeading = modalDialog ? modalDialog.querySelector('[data-calendar-modal-heading]') : null;
+    const dayDialog = document.querySelector('[data-calendar-day-dialog]');
+    const dayDialogTitle = dayDialog ? dayDialog.querySelector('[data-calendar-day-title]') : null;
+    const dayDialogCount = dayDialog ? dayDialog.querySelector('[data-calendar-day-count]') : null;
+    const dayDialogList = dayDialog ? dayDialog.querySelector('[data-calendar-day-list]') : null;
     let modalOpener = null;
+    let dayOpener = null;
 
-    const entries = [];
+    const rawEntries = [];
     document.querySelectorAll('[data-calendar-provider]').forEach(provider => {
         if (provider.dataset.calendarGridEligible === 'false') return;
         provider.querySelectorAll('[data-calendar-item]').forEach(row => {
             const titleNode = row.querySelector('[data-calendar-link], [data-calendar-title]');
             const date = row.dataset.date;
             if (!titleNode || !/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
-            entries.push({
+            rawEntries.push({
                 date,
                 time: row.dataset.time || '',
                 title: titleNode.textContent.trim(),
                 href: titleNode.getAttribute('href'),
                 cardId: row.dataset.calendarCardId || titleNode.dataset.calendarCardId || '',
                 kind: provider.dataset.calendarProvider,
+                taskKind: row.dataset.taskKind || '',
                 kindLabel: row.dataset.kind || '',
+                status: row.dataset.status || '',
+                statusLabel: row.dataset.statusLabel || '',
+                priority: row.dataset.priority || '',
+                priorityLabel: row.dataset.priorityLabel || '',
+                overdue: row.dataset.overdue === 'true',
             });
         });
     });
+
+    // Dedupe same canonical task on the same date (prefer deadline/completion over scheduled run).
+    const seenTaskDate = new Map();
+    const entries = [];
+    const entryWeight = (e) => {
+        if (e.taskKind === 'completed' || e.taskKind === 'cancelled') return 4;
+        if (e.taskKind === 'deadline' || e.taskKind === 'commitment_deadline') return 3;
+        if (e.taskKind === 'run') return 1;
+        return 2;
+    };
+    rawEntries.forEach(entry => {
+        if (entry.kind === 'planner' && entry.cardId) {
+            const key = `${entry.cardId}:${entry.date}`;
+            const prev = seenTaskDate.get(key);
+            if (prev) {
+                if (entryWeight(entry) > entryWeight(prev.entry)) {
+                    entries[prev.idx] = entry;
+                    prev.entry = entry;
+                }
+                return;
+            }
+            seenTaskDate.set(key, { idx: entries.length, entry });
+        }
+        entries.push(entry);
+    });
+
+    const dotTone = (entry) => {
+        if (entry.kind === 'event') return 'event';
+        if (entry.status === 'done' || entry.taskKind === 'completed') return 'done';
+        if (entry.status === 'cancelled' || entry.taskKind === 'cancelled') return 'cancelled';
+        if (entry.overdue) return 'overdue';
+        if (entry.priority === 'critical') return 'critical';
+        if (entry.priority === 'high') return 'high';
+        if (entry.priority === 'low') return 'low';
+        return 'medium';
+    };
+
+    const pluralTasks = (n) => {
+        const mod10 = n % 10;
+        const mod100 = n % 100;
+        if (mod10 === 1 && mod100 !== 11) return `${n} задача`;
+        if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} задачи`;
+        return `${n} задач`;
+    };
 
     const months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
         'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -39,6 +94,56 @@
     let year = Number(calendar.dataset.year);
     let month = Number(calendar.dataset.month) - 1;
     const pad = n => String(n).padStart(2, '0');
+
+    const byDate = new Map();
+    entries.forEach(entry => {
+        if (!byDate.has(entry.date)) byDate.set(entry.date, []);
+        byDate.get(entry.date).push(entry);
+    });
+
+    const MAX_DESKTOP_ENTRIES = 3;
+
+    const openDayDialog = (iso, accessibleDate, dayEntries, triggerEl) => {
+        if (!dayDialog || !dayDialogList || typeof dayDialog.showModal !== 'function' || !dayEntries.length) return;
+        dayOpener = triggerEl || document.activeElement;
+        if (dayDialogTitle) dayDialogTitle.textContent = accessibleDate;
+        if (dayDialogCount) dayDialogCount.textContent = String(dayEntries.length);
+        dayDialogList.replaceChildren();
+        dayEntries.forEach(entry => {
+            const li = document.createElement('li');
+            const tone = dotTone(entry);
+            li.className = `task-calendar-day-item${tone === 'done' ? ' is-done' : ''}${tone === 'cancelled' ? ' is-cancelled' : ''}`;
+            const dot = document.createElement('span');
+            dot.className = `task-cal-dot task-cal-dot--${tone}`;
+            dot.setAttribute('aria-hidden', 'true');
+            const body = document.createElement('div');
+            body.className = 'task-calendar-day-item-body';
+            const titleEl = entry.href ? document.createElement('a') : document.createElement('span');
+            titleEl.className = 'task-calendar-day-item-title';
+            titleEl.textContent = entry.title;
+            if (entry.href) {
+                titleEl.href = entry.href;
+                if (entry.cardId) {
+                    titleEl.setAttribute('data-unified-task-editor', '');
+                    titleEl.setAttribute('data-unified-task-title', entry.title);
+                }
+            }
+            const metaParts = [];
+            if (entry.statusLabel) metaParts.push(entry.statusLabel);
+            if (entry.overdue && tone === 'overdue') metaParts.push('Просрочена');
+            if (entry.priorityLabel) metaParts.push(entry.priorityLabel);
+            if (entry.time) metaParts.push(entry.time);
+            if (entry.kindLabel && !metaParts.includes(entry.kindLabel)) metaParts.push(entry.kindLabel);
+            const meta = document.createElement('div');
+            meta.className = 'task-calendar-day-item-meta';
+            meta.textContent = metaParts.join(' · ');
+            body.append(titleEl);
+            if (metaParts.length) body.append(meta);
+            li.append(dot, body);
+            dayDialogList.append(li);
+        });
+        if (!dayDialog.open) dayDialog.showModal();
+    };
 
     const draw = () => {
         heading.textContent = `${monthNames[month]} ${year}`;
@@ -57,28 +162,68 @@
         for (let i = 0; i < cells; i++) {
             const date = new Date(Date.UTC(year, month, i - start + 1));
             const iso = `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+            const dayEntries = byDate.get(iso) || [];
             const cell = document.createElement('div');
             cell.className = 'task-calendar-day';
+            cell.dataset.dayIso = iso;
             cell.setAttribute('role', 'listitem');
             const accessibleDate = `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
-            cell.setAttribute('aria-label', accessibleDate);
+            cell.setAttribute(
+                'aria-label',
+                dayEntries.length ? `${accessibleDate} — ${pluralTasks(dayEntries.length)}` : accessibleDate
+            );
             if (date.getUTCMonth() !== month) cell.classList.add('is-outside');
             if (iso === current) cell.classList.add('is-today');
+            if (dayEntries.length) {
+                cell.classList.add('has-entries');
+                cell.tabIndex = 0;
+            }
             const number = document.createElement('time');
+            number.className = 'task-calendar-day-num';
             number.dateTime = iso;
             number.setAttribute('aria-hidden', 'true');
             number.textContent = date.getUTCDate();
             cell.append(number);
-            entries.filter(entry => entry.date === iso).forEach(entry => {
-                const entryNode = entry.href ? document.createElement('a') : document.createElement('span');
-                if (entry.href) entryNode.href = entry.href;
-                if (entry.cardId) entryNode.dataset.calendarCardId = entry.cardId;
-                entryNode.className = `task-calendar-entry task-calendar-entry--${entry.kind}`;
-                entryNode.textContent = `${entry.time ? entry.time + ' ' : ''}${entry.title}`;
-                entryNode.title = entry.kindLabel ? `${entry.kindLabel}: ${entry.title}` : entry.title;
-                entryNode.setAttribute('aria-label', `${entry.title}, ${accessibleDate}${entry.time ? ', ' + entry.time : ''}${entry.kindLabel ? ', ' + entry.kindLabel : ''}`);
-                cell.append(entryNode);
-            });
+
+            if (dayEntries.length) {
+                const dots = document.createElement('div');
+                dots.className = 'task-calendar-dots';
+                dots.setAttribute('aria-hidden', 'true');
+                dayEntries.forEach(entry => {
+                    const dot = document.createElement('span');
+                    dot.className = `task-cal-dot task-cal-dot--${dotTone(entry)}`;
+                    dots.append(dot);
+                });
+                cell.append(dots);
+
+                const listWrap = document.createElement('div');
+                listWrap.className = 'task-calendar-day-entries';
+                dayEntries.slice(0, MAX_DESKTOP_ENTRIES).forEach(entry => {
+                    const tone = dotTone(entry);
+                    const entryNode = entry.href ? document.createElement('a') : document.createElement('span');
+                    if (entry.href) entryNode.href = entry.href;
+                    if (entry.cardId) entryNode.dataset.calendarCardId = entry.cardId;
+                    entryNode.className = `task-calendar-entry task-calendar-entry--${entry.kind} task-calendar-entry--${tone}`;
+                    const dot = document.createElement('span');
+                    dot.className = `task-cal-dot task-cal-dot--${tone}`;
+                    dot.setAttribute('aria-hidden', 'true');
+                    const text = document.createElement('span');
+                    text.className = 'task-calendar-entry-text';
+                    text.textContent = `${entry.time ? entry.time + ' ' : ''}${entry.title}`;
+                    entryNode.append(dot, text);
+                    entryNode.title = entry.kindLabel ? `${entry.kindLabel}: ${entry.title}` : entry.title;
+                    entryNode.setAttribute('aria-label', `${entry.title}, ${accessibleDate}${entry.time ? ', ' + entry.time : ''}${entry.kindLabel ? ', ' + entry.kindLabel : ''}`);
+                    listWrap.append(entryNode);
+                });
+                if (dayEntries.length > MAX_DESKTOP_ENTRIES) {
+                    const moreBtn = document.createElement('button');
+                    moreBtn.type = 'button';
+                    moreBtn.className = 'task-calendar-more';
+                    moreBtn.textContent = `+${dayEntries.length - MAX_DESKTOP_ENTRIES} ещё`;
+                    listWrap.append(moreBtn);
+                }
+                cell.append(listWrap);
+            }
             grid.append(cell);
         }
     };
@@ -128,16 +273,62 @@
         });
     }
 
+    if (dayDialog) {
+        dayDialog.addEventListener('close', () => {
+            dayDialogList?.replaceChildren();
+            if (dayOpener && dayOpener.isConnected) {
+                dayOpener.focus();
+            }
+            dayOpener = null;
+        });
+        dayDialog.addEventListener('click', event => {
+            if (event.target === dayDialog) {
+                const rect = dayDialog.getBoundingClientRect();
+                if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+                    dayDialog.close();
+                }
+            }
+            const link = event.target.closest('a[data-unified-task-editor]');
+            if (link && dayDialog.open) {
+                dayDialog.close();
+            }
+        });
+    }
+
+    const triggerDay = (cell, event) => {
+        const iso = cell?.dataset.dayIso;
+        if (!iso) return;
+        const dayEntries = byDate.get(iso) || [];
+        if (!dayEntries.length) return;
+        const [, mm, dd] = iso.split('-').map(Number);
+        const yyyy = Number(iso.split('-')[0]);
+        openDayDialog(iso, `${dd} ${months[mm - 1]} ${yyyy}`, dayEntries, cell);
+    };
+
     grid.addEventListener('click', event => {
         const entryLink = event.target.closest('a.task-calendar-entry[data-calendar-card-id]');
-        if (!entryLink) return;
-        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
-            return;
+        if (entryLink && window.innerWidth > 640) {
+            if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+                return;
+            }
+            const cardId = entryLink.dataset.calendarCardId;
+            if (cardId && openTaskModal(cardId, entryLink.getAttribute('title') || entryLink.textContent.trim(), entryLink)) {
+                event.preventDefault();
+                return;
+            }
         }
-        const cardId = entryLink.dataset.calendarCardId;
-        if (!cardId) return;
-        if (openTaskModal(cardId, entryLink.getAttribute('title') || entryLink.textContent.trim(), entryLink)) {
+        const cell = event.target.closest('.task-calendar-day.has-entries');
+        if (cell) {
+            triggerDay(cell, event);
+        }
+    });
+
+    grid.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        const cell = event.target.closest('.task-calendar-day.has-entries');
+        if (cell && event.target === cell) {
             event.preventDefault();
+            triggerDay(cell, event);
         }
     });
 

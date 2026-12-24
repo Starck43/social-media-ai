@@ -128,6 +128,7 @@ async def calendar_view(
     month=None,
     before_planner=None,
     before_event=None,
+    include_closed: bool = False,
 ):
     zone = ZoneInfo(timezone_name)
     now = datetime.now(zone)
@@ -198,18 +199,30 @@ async def calendar_view(
                                 start_utc=start_utc,
                                 end_utc=end_utc,
                                 exclude_task_ids=set(mapped.values()),
+                                include_closed=include_closed,
                                 limit=PAGE_SIZE,
                             )
                         except (PermissionError, PlannerUnavailable, ValueError, AttributeError, TypeError):
                             canonical_deadlines = []
                         for deadline in canonical_deadlines:
                             is_commitment = bool(deadline.get("is_commitment"))
+                            dl_status = deadline.get("status") or ""
+                            if dl_status == "done":
+                                item_kind, item_label = "completed", "Завершена"
+                            elif dl_status == "cancelled":
+                                item_kind, item_label = "cancelled", "Отменена"
+                            elif is_commitment:
+                                item_kind, item_label = "commitment_deadline", "Договорённость"
+                            else:
+                                item_kind, item_label = "deadline", "Срок"
                             items.append(
                                 {
                                     "key": f"task:{deadline['task_id']}",
                                     "title": deadline["title"],
-                                    "kind": "commitment_deadline" if is_commitment else "deadline",
-                                    "kind_label": "Договорённость" if is_commitment else "Срок",
+                                    "kind": item_kind,
+                                    "kind_label": item_label,
+                                    "status": dl_status,
+                                    "priority": deadline.get("priority") or "",
                                     "canonical_task_id": int(deadline["task_id"]),
                                     "href": f"/tasks/{deadline['task_id']}",
                                     **calendar_schedule(deadline["when"], zone),
@@ -251,6 +264,8 @@ async def calendar_view(
                                     "href": f"/tasks/{pending['task_id']}",
                                     "kind": "run",
                                     "kind_label": "Запуск",
+                                    "status": pending.get("status") or "",
+                                    "priority": pending.get("priority") or "",
                                     **calendar_schedule(pending["next_due_at"], zone),
                                 }
                             )

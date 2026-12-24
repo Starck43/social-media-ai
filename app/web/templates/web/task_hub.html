@@ -38,13 +38,6 @@
 {% set task_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ _facet_qs %}
 {% set list_url = '/web/tasks?scope=' ~ _scope ~ task_filters %}
 <div class="task-hub" data-task-hub="unified-list">
-    {% set hub_view = 'list' %}
-    {% set hub_scope = _scope %}
-    {% set hub_status = _status %}
-    {% set hub_priority = _priority %}
-    {% set hub_can_team = page.can_team | default(false) %}
-    {% include "web/_task_hub_toolbar.html" %}
-
     <form class="task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач" onchange="this.requestSubmit()">
         <input type="hidden" name="scope" value="{{ _scope }}">
         {% if _filter_commitments %}<input type="hidden" name="boundary" value="{{ _boundary }}">{% endif %}
@@ -75,6 +68,13 @@
             {{ scope_switch('list', _scope, page.can_team | default(false), task_filters) }}
         </div>
     </form>
+
+    {% set hub_view = 'list' %}
+    {% set hub_scope = _scope %}
+    {% set hub_status = _status %}
+    {% set hub_priority = _priority %}
+    {% set hub_can_team = page.can_team | default(false) %}
+    {% include "web/_task_hub_toolbar.html" %}
 
     {% if _filter_commitments %}
     <p class="task-hub-note">Здесь показаны подтверждённые договорённости.

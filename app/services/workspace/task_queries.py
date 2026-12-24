@@ -337,24 +337,38 @@ async def canonical_deadlines_in_range(
     start_utc: datetime,
     end_utc: datetime,
     exclude_task_ids: set[int] | tuple[int, ...] = (),
+    include_closed: bool = False,
     limit: int = 50,
 ):
-    """Open canonical task deadlines in range, excluding calendar-owned rows (`recurrence_source == 'calendar'`).
+    """Canonical task deadlines in range, excluding calendar-owned rows (`recurrence_source == 'calendar'`).
 
-    Distinguishes accepted commitment tasks (`is_commitment=True`) from regular deadlines
-    so the calendar never duplicates Google/Yandex calendar events or mapped legacy planner rows.
+    When ``include_closed`` is true, completed/cancelled tasks whose completion
+    (or fallback due) date falls in range are returned too, so calendar views
+    can mark completion days distinctly. Never duplicates Google/Yandex events
+    or mapped legacy planner rows.
     """
     if type(limit) is not int or not 1 <= limit <= PAGE_LIMIT:
         raise ValueError("invalid_page")
+    date_match = or_(
+        and_(Task.due_date.is_not(None), Task.due_date >= first_day, Task.due_date < next_day),
+        and_(Task.due_at.is_not(None), Task.due_at >= start_utc, Task.due_at < end_utc),
+    )
+    if include_closed:
+        closed_match = and_(
+            Task.status.in_(("done", "cancelled")),
+            or_(
+                and_(Task.completed_at.is_not(None), Task.completed_at >= start_utc, Task.completed_at < end_utc),
+                and_(Task.completed_at.is_(None), date_match),
+            ),
+        )
+        eligibility = or_(and_(Task.status.in_(OPEN_STATUSES), date_match), closed_match)
+    else:
+        eligibility = and_(Task.status.in_(OPEN_STATUSES), date_match)
     query = select(Task, approved_commitment().label("is_commitment")).where(
         Task.tenant_id == identity[0],
         task_service.visibility(identity[1], identity[2]),
-        Task.status.in_(OPEN_STATUSES),
         Task.recurrence_source != "calendar",
-        or_(
-            and_(Task.due_date.is_not(None), Task.due_date >= first_day, Task.due_date < next_day),
-            and_(Task.due_at.is_not(None), Task.due_at >= start_utc, Task.due_at < end_utc),
-        ),
+        eligibility,
     )
     excluded = tuple(sorted({int(tid) for tid in exclude_task_ids if type(tid) is int and tid > 0}))
     if excluded:
@@ -362,7 +376,10 @@ async def canonical_deadlines_in_range(
     rows = list((await session.execute(query.order_by(Task.id.desc()).limit(limit))).all())
     results = []
     for task, is_commitment in rows:
-        when = task.due_at or task.due_date
+        if task.status in ("done", "cancelled"):
+            when = task.completed_at or task.due_at or task.due_date
+        else:
+            when = task.due_at or task.due_date
         if when is None:
             continue
         results.append(
@@ -371,6 +388,8 @@ async def canonical_deadlines_in_range(
                 "title": task_service.project(task).title,
                 "when": when,
                 "is_commitment": bool(is_commitment),
+                "status": task.status,
+                "priority": task.priority,
             }
         )
     return results

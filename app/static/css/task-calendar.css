@@ -1,36 +1,454 @@
-.task-calendar { min-width: 0; padding: 0 1.25rem 1.25rem; }
-.task-calendar[hidden] { display: none; }
-.task-calendar-toolbar { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .85rem; }
-.task-calendar-toolbar h3 { margin: 0; min-width: 12rem; text-align: center; font-size: 1rem; font-weight: 600; text-transform: capitalize; }
-.task-calendar-modal { width: min(100vw - 2rem, 52rem); max-width: none; padding-bottom: 1.5rem; }
-.task-calendar-modal-list { padding: 0; margin: 0; }
-.task-hub-row--modal { cursor: default; }
+.task-calendar-panel {
+    padding: 0;
+    overflow: hidden;
+}
+
+.task-calendar-sync-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-surface-secondary);
+    font-size: .8125rem;
+    color: var(--color-text-secondary);
+}
+
+.task-calendar-sync-bar--warn {
+    background: var(--color-warning-bg);
+    color: var(--color-warning);
+}
+
+.task-calendar-sync-link {
+    min-height: 30px;
+    height: 30px;
+    padding: 0 10px;
+    font-size: .78rem;
+    white-space: nowrap;
+}
+
+.task-calendar {
+    min-width: 0;
+    padding: 14px;
+}
+
+.task-calendar[hidden] {
+    display: none;
+}
+
+.task-calendar-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.task-calendar-toolbar h2 {
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: center;
+    font-size: 1rem;
+    font-weight: 650;
+    color: var(--color-text);
+    text-transform: capitalize;
+}
+
+.ui-shell .task-calendar-nav-btn,
+.task-calendar-nav-btn {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+}
+
+.ui-shell .task-calendar-today-btn,
+.task-calendar-today-btn {
+    min-height: 34px;
+    height: 34px;
+    padding: 0 12px;
+    font-size: .8125rem;
+    white-space: nowrap;
+}
+
+.task-calendar-scroll {
+    overflow: visible;
+}
+
+.task-calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+}
+
+.task-calendar-weekday {
+    text-align: center;
+    color: var(--color-text-secondary);
+    font: 600 .72rem var(--cn-mono);
+    text-transform: uppercase;
+    padding: 4px 0 6px;
+}
+
+.task-calendar-day {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 6.2rem;
+    padding: 6px 7px;
+    gap: 4px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-control);
+    text-align: left;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.task-calendar-day.is-outside {
+    opacity: .42;
+    background: transparent;
+}
+
+.task-calendar-day.has-entries {
+    cursor: pointer;
+}
+
+.task-calendar-day.has-entries:hover {
+    border-color: color-mix(in srgb, var(--ui-accent) 55%, var(--color-border));
+    background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
+}
+
+.task-calendar-day.has-entries:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: -1px;
+}
+
+.task-calendar-day-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    font: 600 .76rem var(--cn-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text);
+    flex-shrink: 0;
+}
+
+.task-calendar-day.is-today {
+    border-color: color-mix(in srgb, var(--ui-accent) 65%, var(--color-border));
+}
+
+.task-calendar-day.is-today .task-calendar-day-num {
+    background: var(--ui-accent);
+    color: var(--color-surface);
+}
+
+.task-calendar-day-entries {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.task-calendar-entry {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 3px 6px;
+    border-radius: var(--ui-radius-badge);
+    background: var(--color-surface-secondary);
+    color: var(--color-text);
+    font-size: .74rem;
+    line-height: 1.25;
+    text-decoration: none;
+    overflow: hidden;
+}
+
+.task-calendar-entry-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.task-calendar-entry:hover,
+.task-calendar-entry:focus-visible {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+    outline: 0;
+}
+
+.task-calendar-entry--done .task-calendar-entry-text,
+.task-calendar-entry--cancelled .task-calendar-entry-text {
+    text-decoration: line-through;
+    color: var(--color-text-secondary);
+}
+
+.task-calendar-more {
+    align-self: flex-start;
+    padding: 1px 5px;
+    border: 0;
+    border-radius: var(--ui-radius-badge);
+    background: transparent;
+    color: var(--ui-accent);
+    font-size: .72rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.task-calendar-dots {
+    display: none;
+}
+
+.task-cal-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--color-slate-400);
+}
+
+.task-cal-dot--overdue {
+    background: #ef4444;
+    box-shadow: 0 0 0 2px color-mix(in srgb, #ef4444 26%, transparent);
+}
+
+.task-cal-dot--critical { background: #f97316; }
+.task-cal-dot--high { background: var(--color-warning); }
+.task-cal-dot--medium { background: var(--ui-accent); }
+.task-cal-dot--low { background: var(--color-slate-400); }
+.task-cal-dot--done { background: var(--color-success); }
+.task-cal-dot--cancelled { background: var(--color-text-secondary); }
+.task-cal-dot--event { background: #8b5cf6; }
+
+.task-calendar-key {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 14px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--color-border);
+    font-size: .72rem;
+    color: var(--color-text-secondary);
+}
+
+.task-calendar-key span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+
+.task-calendar-modal {
+    width: min(100vw - 2rem, 52rem);
+    max-width: none;
+    padding-bottom: 1.5rem;
+}
+
+.task-calendar-modal-list {
+    padding: 0;
+    margin: 0;
+}
+
+.task-hub-row--modal {
+    cursor: default;
+}
+
 .task-hub-row--modal:hover,
-.task-hub-row--modal:focus-within { background: var(--color-surface); }
-.task-calendar-scroll { overflow-x: auto; }
-.task-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(6.5rem, 1fr)); gap: .25rem; }
-.task-calendar-weekday { text-align: center; color: var(--color-text-secondary); font: .75rem var(--cn-mono); padding: .5rem; }
-.task-calendar-day { min-width: 0; min-height: 6rem; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--ui-radius-control); padding: .5rem; }
-.task-calendar-day.is-outside { opacity: .6; }
-.task-calendar-day.is-today { border-color: var(--color-cyan-600); box-shadow: inset 0 0 0 1px var(--color-cyan-600); }
-.task-calendar-day > time { display: block; font: 600 .75rem var(--cn-mono); font-variant-numeric: tabular-nums; }
-.task-calendar-entry { display: block; margin-top: .25rem; padding: .25rem .4rem; border-radius: var(--ui-radius-badge); background: var(--color-surface-secondary); color: var(--color-text); font-size: .75rem; overflow-wrap: anywhere; text-decoration: none; border-left: 3px solid var(--color-border-strong); }
-.task-calendar-entry:hover, .task-calendar-entry:focus-visible { text-decoration: underline; outline: 2px solid var(--color-cyan-600); }
-.task-calendar-entry--event { border-left-color: var(--color-cyan-600); }
-.task-calendar-entry--agent { border-left-color: var(--color-success); }
-.task-calendar-entry--planner { border-left-color: var(--color-violet-600, #7c3aed); }
-.task-calendar-legend { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: .75rem; color: var(--color-text-secondary); font-size: .75rem; }
-.task-calendar-legend span::before { content: ''; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; margin-right: .3rem; background: var(--color-border-strong); }
-.task-calendar-legend span:nth-child(2)::before { background: var(--color-cyan-600); }
-.task-calendar-legend span:nth-child(3)::before { background: var(--color-success); }
+.task-hub-row--modal:focus-within {
+    background: var(--color-surface);
+}
+
+/* Compact, elegant day task list dialog */
+dialog.task-calendar-day-dialog {
+    width: min(calc(100vw - 1.5rem), 28rem);
+    max-width: none;
+    max-height: min(80dvh, 36rem);
+    padding: 0;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-card);
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: 0 20px 50px rgb(2 6 23 / .42);
+    overflow: hidden;
+}
+
+dialog.task-calendar-day-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+dialog.task-calendar-day-dialog::backdrop {
+    background: rgb(2 6 23 / .58);
+}
+
+.task-calendar-day-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--color-border);
+    margin: 0;
+}
+
+.task-calendar-day-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.task-calendar-day-heading h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 650;
+    color: var(--color-text);
+}
+
+.task-calendar-day-list {
+    margin: 0;
+    padding: 8px 12px 12px;
+    list-style: none;
+    overflow-y: auto;
+    display: grid;
+    gap: 6px;
+}
+
+.task-calendar-day-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-control);
+    background: color-mix(in srgb, var(--color-surface-secondary) 45%, var(--color-surface));
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.task-calendar-day-item:hover {
+    border-color: color-mix(in srgb, var(--ui-accent) 55%, var(--color-border));
+    background: var(--ui-accent-soft);
+}
+
+.task-calendar-day-item .task-cal-dot {
+    width: 9px;
+    height: 9px;
+    margin-top: 5px;
+}
+
+.task-calendar-day-item-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: grid;
+    gap: 3px;
+}
+
+.task-calendar-day-item-title {
+    font-size: .875rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-text);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.task-calendar-day-item-title:hover {
+    color: var(--ui-accent);
+    text-decoration: underline;
+}
+
+.task-calendar-day-item.is-done .task-calendar-day-item-title,
+.task-calendar-day-item.is-cancelled .task-calendar-day-item-title {
+    text-decoration: line-through;
+    color: var(--color-text-secondary);
+}
+
+.task-calendar-day-item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    font-size: .74rem;
+    color: var(--color-text-secondary);
+}
+
 @media (max-width: 640px) {
-  .task-calendar-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .2rem; }
-  .task-calendar-weekday { padding: .25rem 0; }
-  .task-calendar-day { min-height: 3.4rem; padding: .3rem .1rem; border-radius: var(--ui-radius-control); text-align:center; }
-  .task-calendar-entry { min-height: 40px; display:grid; place-items:center; border:0; padding:0; font-size:0; background:transparent; }
-  .task-calendar-entry::after { content:''; width:.55rem; height:.55rem; border-radius:50%; background:var(--color-border-strong); }
-  .task-calendar-entry--event::after { background:var(--color-cyan-600); }
-  .task-calendar-entry--agent::after { background:var(--color-success); }
-  .task-calendar-entry--planner::after { background:var(--color-violet-600, #7c3aed); }
-  .task-calendar-toolbar h3 { min-width: 9rem; flex:1; }
+    .task-calendar {
+        padding: 10px 8px 12px;
+    }
+
+    .task-calendar-grid {
+        gap: 3px;
+    }
+
+    .task-calendar-weekday {
+        font-size: .66rem;
+        padding: 2px 0 4px;
+    }
+
+    .task-calendar-day {
+        min-height: 3.4rem;
+        padding: 6px 2px;
+        align-items: center;
+        gap: 5px;
+        text-align: center;
+    }
+
+    .task-calendar-day-num {
+        width: 24px;
+        height: 24px;
+        font-size: .76rem;
+    }
+
+    .task-calendar-day-entries {
+        display: none;
+    }
+
+    .task-calendar-dots {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 3px;
+        max-width: 34px;
+    }
+
+    .task-calendar-dots .task-cal-dot {
+        width: 6px;
+        height: 6px;
+    }
+
+    .task-calendar-key {
+        gap: 5px 10px;
+        font-size: .68rem;
+    }
+
+    .task-calendar-toolbar h2 {
+        font-size: .92rem;
+    }
+
+    .ui-shell .task-calendar-nav-btn,
+    .task-calendar-nav-btn {
+        width: 32px;
+        min-width: 32px;
+        height: 32px;
+        min-height: 32px;
+    }
+
+    .ui-shell .task-calendar-today-btn,
+    .task-calendar-today-btn {
+        min-height: 32px;
+        height: 32px;
+        padding: 0 9px;
+        font-size: .76rem;
+    }
 }

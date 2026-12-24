@@ -29,6 +29,28 @@
 {% set _cal_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ ('&year=' ~ year ~ '&month=' ~ month if (year | default(none) and month | default(none)) else '') %}
 {% set calendar_url = '/web/tasks/calendar?scope=' ~ _scope ~ _cal_filters %}
 <div class="task-hub" data-task-hub="calendar">
+    <form class="task-hub-query" method="get" action="/web/tasks/calendar" aria-label="Фильтры задач" onchange="this.requestSubmit()">
+        <input type="hidden" name="scope" value="{{ _scope }}">
+        {% if year | default(none) %}<input type="hidden" name="year" value="{{ year }}">{% endif %}
+        {% if month | default(none) %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
+        <div class="task-hub-query-row">
+            <div class="task-hub-field">
+                <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
+                {{ work_picker('status', 'task-hub-status', [('all', 'Все'), ('open', 'Текущие'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+            </div>
+            <div class="task-hub-field">
+                <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
+                {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+            </div>
+        </div>
+        {% if _page.get('can_team', false) %}
+        <div class="task-hub-facets" role="group" aria-label="Чьи задачи">
+            {{ scope_switch('calendar', _scope, true, _cal_filters) }}
+        </div>
+        {% endif %}
+        <noscript><button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button></noscript>
+    </form>
+
     {% set hub_view = 'calendar' %}
     {% set hub_scope = _scope %}
     {% set hub_status = _status %}
@@ -36,82 +58,60 @@
     {% set hub_can_team = _page.get('can_team', false) %}
     {% include "web/_task_hub_toolbar.html" %}
 
-    <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks/calendar" aria-label="Фильтры задач">
-        <input type="hidden" name="scope" value="{{ _scope }}">
-        {% if year | default(none) %}<input type="hidden" name="year" value="{{ year }}">{% endif %}
-        {% if month | default(none) %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
-        <div class="task-hub-field">
-            <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
-            {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')], _status, 'Статус') }}
-        </div>
-        <div class="task-hub-field">
-            <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
-            {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
-        </div>
-        <button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button>
-        {{ scope_switch('calendar', _scope, _page.get('can_team', false), _cal_filters) }}
-    </form>
-
     {% include "web/_task_hub_decisions.html" %}
 
     {% set _event_provider = providers | selectattr('kind', 'equalto', 'event') | first | default(none) %}
     {% set _planner_provider = providers | selectattr('kind', 'equalto', 'planner') | first | default(none) %}
-    <section class="ui-card task-hub-panel" aria-labelledby="calendar-title">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="calendar-title">{{ icon('calendar') }}<span>{% if _scope == 'team' %}Календарь команды{% else %}Календарь задач{% endif %}</span></h2>
-            <nav class="flex flex-wrap items-center gap-2" aria-label="Настройки календарей" data-calendar-settings-links>
-                <a class="ui-button ui-button-soft text-xs" href="/web/settings?tab=connections#conn-ws-google_calendar">Настройки Google Календаря</a>
-                <a class="ui-button ui-button-soft text-xs" href="/web/settings?tab=connections#conn-ws-yandex_calendar">Настройки Яндекс Календаря</a>
-            </nav>
+    {% set _sync_offers = calendar_sync_offers | default([]) %}
+    <section class="ui-card task-hub-panel task-calendar-panel" aria-label="Календарь задач">
+        {% if _event_provider and _event_provider['status'] in ('reauth', 'sync_required') %}
+        <div class="task-calendar-sync-bar task-calendar-sync-bar--warn" role="status" data-calendar-event-status="{{ _event_provider['status'] }}">
+            <span>{% if _event_provider['status'] == 'reauth' %}Требуется повторная авторизация календаря.{% else %}Синхронизируйте подключённый календарь, чтобы видеть события.{% endif %}</span>
+            <a class="ui-button ui-button-soft task-calendar-sync-link" href="/web/settings?tab=connections">Настройки</a>
         </div>
-        <p class="task-hub-note">Нажмите на задачу в сетке, чтобы открыть карточку с подробностями, действиями и поручением агенту.</p>
-        {% if _event_provider and _event_provider['status'] not in ('available', 'denied') %}
-        <div class="mb-3 rounded-lg border {% if _event_provider['status'] == 'reauth' %}border-amber-200 bg-amber-50/80 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200{% else %}border-slate-200 bg-slate-50/80 text-slate-800 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-100{% endif %} px-3 py-2 text-xs" role="status" data-calendar-event-status="{{ _event_provider['status'] }}">
-            <p class="font-medium">
-                {% if _event_provider['status'] == 'not_configured' %}
-                    Внешний календарь не выбран: подключите Google Календарь или Яндекс Календарь в настройках.
-                {% elif _event_provider['status'] == 'sync_required' %}
-                    События внешнего календаря ещё не загружены: выполните синхронизацию в настройках.
-                {% elif _event_provider['status'] == 'reauth' %}
-                    Требуется повторная авторизация подключённого календаря.
-                {% else %}
-                    События внешнего календаря сейчас недоступны. Проверьте подключение в настройках.
-                {% endif %}
-            </p>
+        {% elif _sync_offers %}
+        <div class="task-calendar-sync-bar" role="status" data-calendar-settings-links data-calendar-event-status="not_configured">
+            <span>Синхронизируйте задачи с календарём:</span>
+            {% for offer in _sync_offers %}
+            <a class="ui-button ui-button-soft task-calendar-sync-link" href="{{ offer.href }}">{{ offer.label }}</a>
+            {% endfor %}
         </div>
         {% endif %}
         <div class="task-calendar" data-task-calendar data-year="{{ year }}" data-month="{{ month }}" data-today="{{ today }}" hidden>
             <div class="task-calendar-toolbar">
-                <button type="button" class="ui-button ui-button-icon" data-calendar-prev aria-label="Предыдущий месяц" title="Предыдущий месяц">{{ icon('arrow-left') }}</button>
-                <h3 data-calendar-month aria-live="polite"></h3>
-                <button type="button" class="ui-button ui-button-icon" data-calendar-next aria-label="Следующий месяц" title="Следующий месяц">{{ icon('arrow') }}</button>
-                <button type="button" class="ui-button" data-calendar-today>Сегодня</button>
+                <button type="button" class="ui-button ui-button-icon task-calendar-nav-btn" data-calendar-prev aria-label="Предыдущий месяц" title="Предыдущий месяц">{{ icon('arrow-left') }}</button>
+                <h2 id="calendar-title" data-calendar-month aria-live="polite"></h2>
+                <button type="button" class="ui-button ui-button-icon task-calendar-nav-btn" data-calendar-next aria-label="Следующий месяц" title="Следующий месяц">{{ icon('arrow') }}</button>
+                <button type="button" class="ui-button task-calendar-today-btn" data-calendar-today>Сегодня</button>
             </div>
             <div class="task-calendar-scroll">
                 <div class="task-calendar-grid" data-calendar-grid role="list" aria-label="Дни выбранного месяца"></div>
             </div>
+            <div class="task-calendar-key" aria-label="Обозначение цветов точек">
+                <span><i class="task-cal-dot task-cal-dot--overdue" aria-hidden="true"></i>Просрочена</span>
+                <span><i class="task-cal-dot task-cal-dot--critical" aria-hidden="true"></i>Критич.</span>
+                <span><i class="task-cal-dot task-cal-dot--high" aria-hidden="true"></i>Высокий</span>
+                <span><i class="task-cal-dot task-cal-dot--medium" aria-hidden="true"></i>Обычный</span>
+                <span><i class="task-cal-dot task-cal-dot--low" aria-hidden="true"></i>Низкий</span>
+                <span><i class="task-cal-dot task-cal-dot--done" aria-hidden="true"></i>Закрыта</span>
+            </div>
         </div>
         {% if _planner_provider and _planner_provider.get('pending_truncated') %}
-        <p role="status" class="ui-muted" data-calendar-run-limit>Показаны не все запуски по расписанию за месяц.</p>
+        <p role="status" class="ui-muted text-xs px-4 pb-3" data-calendar-run-limit>Показаны не все запуски по расписанию за месяц.</p>
         {% elif _planner_provider and _planner_provider.get('pending_status') in ('denied', 'unavailable') %}
-        <p role="status" class="ui-muted">Запуски по расписанию недоступны.</p>
+        <p role="status" class="ui-muted text-xs px-4 pb-3">Запуски по расписанию недоступны.</p>
         {% endif %}
-        {% if _event_provider and _event_provider['status'] == 'available' %}
-            {% if _event_provider.get('grid_eligible') is false or _event_provider.get('range_complete') == false %}
-            <section class="mt-4 border-t border-slate-200 pt-4 space-y-3 dark:border-slate-700" aria-labelledby="calendar-event-inventory-title" data-calendar-event-inventory>
+        {% if _event_provider and _event_provider['status'] == 'available' and (_event_provider.get('grid_eligible') is false or _event_provider.get('range_complete') == false) %}
+            <section class="mt-4 border-t border-slate-200 px-4 py-4 space-y-3 dark:border-slate-700" aria-labelledby="calendar-event-inventory-title" data-calendar-event-inventory>
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
-                    <h3 id="calendar-event-inventory-title" class="text-sm font-semibold text-slate-900 dark:text-slate-100">События внешнего календаря (список)</h3>
-                    <span class="text-xs ui-muted">Показано: {{ _event_provider['items']|length }}</span>
+                    <h3 id="calendar-event-inventory-title" class="text-sm font-semibold text-slate-900 dark:text-slate-100">События внешнего календаря</h3>
+                    <span class="text-xs ui-muted">{{ _event_provider['items']|length }}</span>
                 </div>
-                <p role="status" class="text-xs ui-muted">
-                    {% if _event_provider.get('inventory_only') %}
-                        Показана страница сохранённых событий (например, для Яндекс Календаря CalDAV), а не полная выборка за месяц; в месячную сетку она не добавлена, повторы могут быть не развёрнуты.
-                    {% elif _event_provider.get('grid_eligible') is false %}
-                        Выборка событий за месяц неполная и показана только списком ниже, без добавления в месячную сетку.
-                    {% else %}
-                        Список событий может быть неполным; повторы календаря могут быть не развёрнуты.
-                    {% endif %}
-                </p>
+                {% if _event_provider.get('inventory_only') %}
+                <p role="status" class="text-xs ui-muted">Сохранённые события (например, Яндекс Календаря CalDAV) показаны списком без добавления в сетку.</p>
+                {% elif _event_provider.get('grid_eligible') is false %}
+                <p role="status" class="text-xs ui-muted">Неполная выборка за месяц показана списком без добавления в сетку.</p>
+                {% endif %}
                 {% if _event_provider['items'] %}
                 <ul class="space-y-2" data-calendar-inventory-list>
                     {% for item in _event_provider['items'] %}
@@ -124,8 +124,6 @@
                     </li>
                     {% endfor %}
                 </ul>
-                {% else %}
-                <p class="text-xs ui-muted">Сохранённых событий календаря на этой странице нет.</p>
                 {% endif %}
                 {% if _event_provider.get('next_before_id') %}
                 <div>
@@ -133,22 +131,30 @@
                 </div>
                 {% endif %}
             </section>
-            {% elif not _event_provider['items'] %}
-            <p class="mt-3 text-xs ui-muted" role="status" data-calendar-event-empty>Событий внешнего календаря за выбранный месяц нет.</p>
-            {% endif %}
         {% endif %}
         {% for provider in providers %}
         <section hidden aria-hidden="true" class="task-calendar-source border-t pt-4 space-y-3" aria-labelledby="calendar-{{ provider.kind }}" data-calendar-provider="{{ provider.kind }}" data-calendar-grid-eligible="{{ 'false' if provider.get('grid_eligible') is false else 'true' }}">
             <h3 id="calendar-{{ provider['kind'] }}" class="font-semibold">{{ {'planner': 'Сроки и запуски', 'event': 'События календаря'}.get(provider['kind'], 'Задачи') }}</h3>
             {% if provider['status'] == 'denied' %}<p class="ui-muted">Нет доступа к этому типу элементов.</p>
             {% elif provider['status'] != 'available' %}<p role="status" class="ui-muted">{% if provider['status'] == 'not_configured' %}Выберите календарь в настройках.{% elif provider['status'] == 'sync_required' %}Обновите подключённый календарь в настройках.{% elif provider['status'] == 'reauth' %}Подключите календарь заново.{% else %}Раздел сейчас недоступен. Проверьте подключение в настройках.{% endif %}</p>{% if provider['kind'] == 'event' %}<a class="underline" href="/web/settings?tab=connections#conn-ws-google_calendar">Настройки календаря</a>{% endif %}
-            {% elif provider['items'] %}{% if provider['kind'] == 'event' and provider.get('range_complete') == false %}<p role="status" class="ui-muted">{% if provider.get('inventory_only') %}Это страница сохранённых событий, а не выборка за месяц; в сетку она не добавлена. Повторы могут быть не развёрнуты.{% elif provider.get('grid_eligible') is false %}Выборка событий за месяц неполная и показана только списком, без добавления в сетку.{% else %}Список событий может быть неполным; повторы календаря могут быть не развёрнуты.{% endif %}</p>{% endif %}{% if provider['kind'] == 'event' %}<a class="underline" href="/web/settings?tab=connections">Настройки календаря</a>{% endif %}<ul class="space-y-2">{% for item in provider['items'] %}{% set _cid = item.get('canonical_task_id') %}{% set _card = _cards.get(_cid) if _cid else none %}{% set _href = _card.href if _card else item.href %}<li class="flex flex-wrap justify-between gap-3 rounded border p-3" data-calendar-item data-date="{{ item.date }}" data-time="{{ item.time }}" data-kind="{{ item.kind_label }}"{% if _card %} data-calendar-card-id="{{ _card.id }}"{% endif %}>{% if _href %}<a class="underline" data-calendar-link href="{{ _href }}"{% if _card %} data-calendar-card-id="{{ _card.id }}"{% endif %}>{{ item.title }}</a>{% else %}<span data-calendar-title>{{ item.title }}</span>{% endif %}<span class="text-xs ui-muted"><span class="rounded-full bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{{ item.kind_label }}</span> <time datetime="{{ item.when }}">{{ item.when }}</time></span></li>{% endfor %}</ul>
+            {% elif provider['items'] %}{% if provider['kind'] == 'event' and provider.get('range_complete') == false %}<p role="status" class="ui-muted">{% if provider.get('inventory_only') %}Это страница сохранённых событий, а не выборка за месяц; в сетку она не добавлена. Повторы могут быть не развёрнуты.{% elif provider.get('grid_eligible') is false %}Выборка событий за месяц неполная и показана только списком, без добавления в сетку.{% else %}Список событий может быть неполным; повторы календаря могут быть не развёрнуты.{% endif %}</p>{% endif %}{% if provider['kind'] == 'event' %}<a class="underline" href="/web/settings?tab=connections">Настройки календаря</a>{% endif %}<ul class="space-y-2">{% for item in provider['items'] %}{% set _cid = item.get('canonical_task_id') %}{% set _card = _cards.get(_cid) if _cid else none %}{% set _href = _card.href if _card else item.href %}{% set _status_val = (_card.status if _card else item.get('status', '')) %}{% set _priority_val = (_card.priority if _card else item.get('priority', '')) %}{% set _overdue_val = 'true' if (_card and _card.get('overdue')) else 'false' %}<li class="flex flex-wrap justify-between gap-3 rounded border p-3" data-calendar-item data-date="{{ item.date }}" data-time="{{ item.time }}" data-kind="{{ item.kind_label }}" data-task-kind="{{ item.get('kind', '') }}" data-status="{{ _status_val }}" data-status-label="{{ _card.status_label if _card else '' }}" data-priority="{{ _priority_val }}" data-priority-label="{{ _card.priority_label if _card else '' }}" data-overdue="{{ _overdue_val }}"{% if _card %} data-calendar-card-id="{{ _card.id }}"{% endif %}>{% if _href %}<a class="underline" data-calendar-link href="{{ _href }}"{% if _card %} data-calendar-card-id="{{ _card.id }}"{% endif %}>{{ item.title }}</a>{% else %}<span data-calendar-title>{{ item.title }}</span>{% endif %}<span class="text-xs ui-muted"><span class="rounded-full bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{{ item.kind_label }}</span> <time datetime="{{ item.when }}">{{ item.when }}</time></span></li>{% endfor %}</ul>
             {% elif provider['kind'] == 'event' %}{% if provider.get('range_complete') == false %}<p role="status" class="ui-muted">{% if provider.get('inventory_only') %}Это страница сохранённых событий, а не выборка за месяц; в сетку она не добавлена. Повторы могут быть не развёрнуты.{% elif provider.get('grid_eligible') is false %}Выборка событий за месяц неполная и показана только списком, без добавления в сетку.{% else %}Список событий может быть неполным; повторы календаря могут быть не развёрнуты.{% endif %}</p>{% endif %}<a class="underline" href="/web/settings?tab=connections">Настройки календаря</a><p class="ui-muted">На этой странице элементов нет.</p>
             {% else %}<p class="ui-muted">На этой странице элементов нет.</p>{% endif %}
             {% if provider['next_before_id'] %}<a class="ui-control inline-flex min-h-[44px] items-center" href="?year={{ year }}&month={{ month }}&scope={{ _scope }}&status={{ _status }}{% if _priority %}&priority={{ _priority }}{% endif %}&before_{{ provider['kind'] }}={{ provider['next_before_id'] }}">Показать более ранние</a>{% endif %}
         </section>{% endfor %}
     </section>
 </div>
+
+<dialog id="task-calendar-day-dialog" class="shell-dialog task-calendar-day-dialog" data-calendar-day-dialog aria-labelledby="task-calendar-day-title">
+    <div class="shell-dialog-heading task-calendar-day-head">
+        <div class="task-calendar-day-heading">
+            <h2 id="task-calendar-day-title" data-calendar-day-title>Задачи дня</h2>
+            <span class="ui-count" data-calendar-day-count>0</span>
+        </div>
+        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть список дня">{{ icon('close') }}</button>
+    </div>
+    <ul class="task-calendar-day-list" data-calendar-day-list></ul>
+</dialog>
 
 {% if _cards %}
 <div hidden aria-hidden="true">

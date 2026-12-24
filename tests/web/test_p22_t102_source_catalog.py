@@ -519,7 +519,7 @@ async def test_first_source_uses_the_authenticated_catalog_create_form(monkeypat
             saved = await client.post(
                 "/web/sources",
                 data={
-                    "_csrf": _csrf(create.text),
+                    "_csrf": await _csrf(client, "/web/sources/new"),
                     "name": "First synthetic source",
                     "platform": "vk",
                     "source_type": "group",

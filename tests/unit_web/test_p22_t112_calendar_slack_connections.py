@@ -1134,15 +1134,58 @@ def _render_task_calendar(*, event_provider, truncated=False):
 
 
 def test_task_calendar_exposes_visible_settings_links_and_honest_inventory_states():
-    # 1. Empty / not_configured state
+    # 1. Empty / not_configured state without pre-configured providers hides sync prompt
     html_empty = _render_task_calendar(
         event_provider={"kind": "event", "status": "not_configured", "items": [], "grid_eligible": True}
     )
     visible_head = html_empty.split("<section hidden", 1)[0]
-    assert "data-calendar-settings-links" in visible_head
-    assert "/web/settings?tab=connections#conn-ws-google_calendar" in visible_head
-    assert "/web/settings?tab=connections#conn-ws-yandex_calendar" in visible_head
-    assert 'data-calendar-event-status="not_configured"' in visible_head
+    assert "data-calendar-settings-links" not in visible_head
+    assert 'data-calendar-event-status="not_configured"' not in visible_head
+
+    # 1b. When a provider IS configured on the server, offer sync only for that provider
+    def _render_with_offers(offers):
+        ctx = settings_context("connections")
+        ctx.update(
+            year=2026,
+            month=6,
+            today="2026-06-15",
+            providers=[
+                {
+                    "kind": "planner",
+                    "status": "available",
+                    "items": [],
+                    "grid_eligible": True,
+                    "range_complete": True,
+                    "inventory_only": False,
+                    "next_before_id": None,
+                },
+                {
+                    "kind": "event",
+                    "status": "not_configured",
+                    "items": [],
+                    "grid_eligible": True,
+                    "range_complete": True,
+                    "inventory_only": False,
+                    "next_before_id": None,
+                },
+            ],
+            calendar_sync_offers=offers,
+        )
+        return settings_env().get_template("web/task_calendar.html").render(**ctx)
+
+    html_offered = _render_with_offers(
+        [
+            {
+                "provider": "google_calendar",
+                "label": "Google Календарь",
+                "href": "/web/settings?tab=connections#conn-ws-google_calendar",
+            }
+        ]
+    )
+    visible_offered = html_offered.split("<section hidden", 1)[0]
+    assert "data-calendar-settings-links" in visible_offered
+    assert "/web/settings?tab=connections#conn-ws-google_calendar" in visible_offered
+    assert "/web/settings?tab=connections#conn-ws-yandex_calendar" not in visible_offered
 
     # 2. Unavailable / reauth state
     html_reauth = _render_task_calendar(
@@ -1197,8 +1240,9 @@ def test_task_calendar_exposes_visible_settings_links_and_honest_inventory_state
 
 def test_task_calendar_and_google_oauth_callback_wire_sources_return():
     cal_tpl = (ROOT / "app/web/templates/web/task_calendar.html").read_text()
-    assert "/web/settings?tab=connections#conn-ws-google_calendar" in cal_tpl
-    assert "/web/settings?tab=connections#conn-ws-yandex_calendar" in cal_tpl
+    assert "calendar_sync_offers" in cal_tpl
+    assert "data-calendar-settings-links" in cal_tpl
+    assert "offer.href" in cal_tpl
 
     oauth_src = (ROOT / "app/web/settings_oauth.py").read_text()
     assert 'consume_source_return(request, "google_calendar", state)' in oauth_src

@@ -1477,7 +1477,7 @@ async def task_calendar(
     after_agent_at: str | None = Query(None, max_length=80),
     after_agent_id: int | None = Query(None, gt=0),
     scope: Literal["mine", "team"] = "mine",
-    status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "open",
+    status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "all",
     priority: Literal["", "low", "medium", "high", "critical"] = "",
 ):
     if (year is None) != (month is None):
@@ -1487,6 +1487,7 @@ async def task_calendar(
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import calendar_view
     from app.tasks.cron import resolve_tz
+    from app.web.source_connect import google_calendar_oauth_configured
 
     # The workspace's own zone is the only time source; the page takes no client-supplied timezone.
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
@@ -1496,6 +1497,7 @@ async def task_calendar(
         month=month,
         before_planner=before_planner,
         before_event=before_event,
+        include_closed=True,
     )
     task_ids = [
         item["canonical_task_id"]
@@ -1519,6 +1521,17 @@ async def task_calendar(
             else:
                 filtered_providers.append(provider)
         data = {**data, "providers": filtered_providers}
+    event_provider = next((p for p in data.get("providers", []) if p.get("kind") == "event"), None)
+    calendar_sync_offers: list[dict[str, str]] = []
+    if event_provider and event_provider.get("status") == "not_configured":
+        if google_calendar_oauth_configured():
+            calendar_sync_offers.append(
+                {
+                    "provider": "google_calendar",
+                    "label": "Google Календарь",
+                    "href": "/web/settings?tab=connections#conn-ws-google_calendar",
+                }
+            )
     chrome = await _task_hub_chrome_context(request, scope=scope, status=status, priority=priority)
     chrome["page"]["items"] = list(task_cards.values())
     return render(
@@ -1527,6 +1540,7 @@ async def task_calendar(
         section="tasks",
         active_tab="calendar",
         task_cards=task_cards,
+        calendar_sync_offers=calendar_sync_offers,
         **chrome,
         **data,
     )

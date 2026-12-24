@@ -8,9 +8,15 @@ from sqlalchemy.orm import joinedload
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
+from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, AgentTask, TaskPlanRevision, TenantUser
 from app.models.planner import Task, TaskTrigger
-from app.services.ai.scenario import _legacy_scenario_storage, scenario_service
+from app.services.ai.scenario import (
+    _legacy_scenario_storage,
+    active_scenario_schedules,
+    linked_source_scenario,
+    scenario_service,
+)
 from app.services.execution_plan_contracts import Binding, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
@@ -19,7 +25,12 @@ from app.types import ActionType
 from app.web.perms import WebPerms
 from app.web.scenarios import _scenario_usage_map
 from tests.shared.legacy_task_creation import create_legacy_schedule
-from tests.shared.maintenance_storage import contract_schedules, without_schedules
+from tests.shared.maintenance_storage import (
+    contract_schedules,
+    observed_schedule_imports,
+    observed_sql,
+    without_schedules,
+)
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -189,3 +200,102 @@ async def test_unrecognized_parking_schema_still_owns_scenario_fk(drill):
             with pytest.raises(RuntimeError, match="scenario guard missing"):
                 await _legacy_scenario_storage(db)
             await point.rollback()
+
+
+@pytest.mark.parametrize("consumer", ["source", "usage", "delete"])
+async def test_contracted_scenario_paths_skip_model_resolution(workspace, linked, vk_sources, consumer):
+    sid, _ = linked
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True, scenarios=True):
+            with observed_schedule_imports() as imports, observed_sql() as queries:
+                if consumer == "source":
+                    assert await linked_source_scenario(vk_sources[0], tenant) is None
+                elif consumer == "usage":
+                    assert await active_scenario_schedules(tenant, sid) == []
+                else:
+                    assert await scenario_service.delete_scenario(sid)
+            assert imports == []
+            assert not any("FROM t12_drill.agent_tasks" in query for query in queries)
+
+
+@pytest.mark.parametrize("bad", [True, False, 0, -1, "1", 1.0, 2**31])
+async def test_invalid_scenario_references_stop_before_sql(workspace, drill, bad):
+    tenant = workspace.tenants[0].id
+    with workspace.scope(), observed_sql() as queries:
+        assert await linked_source_scenario(bad, tenant) is None
+        assert await linked_source_scenario(1, bad) is None
+        assert await active_scenario_schedules(tenant, bad) == []
+        assert await active_scenario_schedules(bad, None) == []
+        for sid, scope, actor in ((bad, tenant, None), (1, bad, None), (1, tenant, bad)):
+            result = await scenario_service.delete_scenario_safely(sid, tenant_id=scope, actor_user_id=actor)
+            assert result["not_found"] and not result["deleted"] and result["total_paused"] == 0
+        assert queries == []
+
+
+@pytest.mark.parametrize("scope", ["foreign", "bypass", "unselected", "operator"])
+async def test_scenario_links_require_selected_workspace(workspace, linked, vk_sources, scope):
+    sid, tid = linked
+    tenant, other = (row.id for row in workspace.tenants)
+    selected = other if scope in ("foreign", "operator") else None
+    with tenant_scope(selected, bypass=scope in ("bypass", "operator")), observed_sql() as queries:
+        assert await linked_source_scenario(vk_sources[0], tenant) is None
+        assert await active_scenario_schedules(tenant, sid) == []
+        result = await scenario_service.delete_scenario_safely(sid, tenant_id=tenant)
+        assert result["not_found"] and not result["deleted"]
+        assert queries == []
+    async with async_session_maker() as db:
+        assert await db.get(AgentScenario, sid) is not None
+        assert (await db.get(Task, tid)).paused_at is None
+
+
+async def test_scenario_delete_api_form_uses_selected_workspace(workspace, linked):
+    sid, tid = linked
+    with workspace.scope(1):
+        assert not await scenario_service.delete_scenario(sid)
+    async with async_session_maker() as db:
+        assert await db.get(AgentScenario, sid) is not None
+        assert (await db.get(Task, tid)).paused_at is None
+        assert await db.get(TaskPlanRevision, (workspace.tenants[0].id, tid, 2)) is None
+    with workspace.scope():
+        assert await scenario_service.delete_scenario(sid)
+
+
+async def test_scenario_delete_refuses_foreign_schedule_detach(workspace, linked):
+    sid, tid = linked
+    # Reproduce an inconsistent historical FK without relaxing the normal binding check.
+    with workspace.scope(1):
+        row = await create_legacy_schedule(name="Other", job_type="analyze", cron_expr="0 7 * * *", is_active=True)
+    async with async_session_maker() as db, db.begin():
+        (await db.get(AgentTask, row.id)).agent_scenario_id = sid
+    with workspace.scope():
+        assert not await scenario_service.delete_scenario(sid)
+    async with async_session_maker() as db:
+        foreign = await db.get(AgentTask, row.id)
+        assert foreign.agent_scenario_id == sid and foreign.is_active
+        assert await db.get(AgentScenario, sid) is not None
+        assert (await db.get(Task, tid)).paused_at is None
+        assert await db.scalar(select(TaskTrigger.enabled).where(TaskTrigger.task_id == tid))
+
+
+async def test_historical_usage_reads_only_display_fields(workspace, linked):
+    sid, _ = linked
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        rows = [
+            await create_legacy_schedule(
+                name=name, agent_scenario_id=sid, job_type="analyze", cron_expr="0 7 * * *", is_active=True
+            )
+            for name in ("Zulu", "Alpha", "current")
+        ]
+        with observed_sql() as queries:
+            visible = await active_scenario_schedules(tenant, sid)
+        assert [(r.id, r.name, r.agent_scenario_id) for r in visible] == [
+            (r.id, r.name, sid) for r in (rows[1], rows[0], rows[2])
+        ]
+        (read,) = [q for q in queries if "FROM t12_drill.agent_tasks" in q]
+        assert not any(column in read for column in ("payload", "cron_expr", "last_error"))
+        usage = await _scenario_usage_map(await _request(workspace))
+        assert [item["name"] for item in usage[sid]] == ["Alpha", "Current", "Zulu"]
+    with tenant_scope(tenant, bypass=True):
+        assert [r.id for r in await active_scenario_schedules(tenant, None)] == [r.id for r in visible]

@@ -624,7 +624,7 @@ async def test_report_ids_rejected_before_lookup_or_authorization_queries(worksp
         assert statements == []
 
 
-@pytest.mark.parametrize("case", ["foreign", "mismatch", "pending", "incomplete", "malformed"])
+@pytest.mark.parametrize("case", ["foreign", "mismatch", "pending", "incomplete", "malformed", "undated", "reversed"])
 async def test_unavailable_report_never_resolves_a_schedule(history, workspace, case):
     old, mirror, (first, _, _) = history
     async with async_session_maker() as db, db.begin():
@@ -635,9 +635,15 @@ async def test_unavailable_report_never_resolves_a_schedule(history, workspace, 
             job.result = {"pipeline": {"stages": ["digest"]}}
         elif case != "incomplete":
             report = {"text": "Private", "report_start": "2026-10-01", "report_end": "2026-10-07"}
+            if case == "undated":
+                del report["report_end"]
+            if case == "reversed":
+                report["report_start"] = "2026-10-08"
             job.result = {"pipeline": {"stages": {"digest": {"state": "completed", "result": report}}}}
     missing = (
-        "Generated task digest unavailable" if case in ("incomplete", "malformed") else "Retained task run unavailable"
+        "Retained task run unavailable"
+        if case in ("foreign", "mismatch", "pending")
+        else "Generated task digest unavailable"
     )
     with workspace.scope(int(case == "foreign")), _observed_sql() as statements, observed_schedule_imports() as imports:
         with pytest.raises(ValueError, match=missing):

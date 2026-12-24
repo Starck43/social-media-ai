@@ -16,52 +16,31 @@ from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import AgentTask, DigestRun, Job
 from app.models.managers.digest_run_manager import DIGEST_RUN_IN_PROGRESS, FORCED_TAKEOVER_AFTER
 from app.services.digest import builder
+from tests.shared.fixtures.digest_delivery import dispatch_digest, make_schedule
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
-from tests.shared.legacy_task_deletion import delete_legacy_schedules
-from tests.shared.legacy_task_edits import update_legacy_schedule
 
 SCHEDULE_NAME = "it-digest-lease"
 
-
-@pytest.fixture(autouse=True)
-async def _cleanup():
-    async def wipe():
-        await DigestRun.objects.delete()
-        await Job.objects.delete(job_type="digest")
-        await delete_legacy_schedules(name=SCHEDULE_NAME)
-
-    # Only this test's jobs may run: park foreign schedules and undrained jobs.
-    foreign = [t.id for t in await AgentTask.objects.all() if t.name != SCHEDULE_NAME and t.is_active]
-    for task_id in foreign:
-        await AgentTask.objects.update_by_id(task_id, is_active=False)
-    await Job.objects.delete(status="pending")
-    await wipe()
-    try:
-        yield
-    finally:
-        await wipe()
-        for task_id in foreign:
-            await update_legacy_schedule(task_id, is_active=True)
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db", "tests.shared.fixtures.digest_delivery")
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures("digest_delivery")]
 
 
-@pytest.fixture(autouse=True)
-async def _bound_digest_recipient(_cleanup):
-    from app.core.config import settings
-    from app.models import Tenant, TenantChannel
-
-    tenant = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
-    binding = await TenantChannel.objects.create(
-        tenant_id=tenant.id, channel="telegram", chat_id="@chan", is_active=True, is_digest_target=True
-    )
-    try:
-        yield
-    finally:
-        await TenantChannel.objects.delete_by_id(binding.id)
-
-
-async def test_lease_loss_mid_send_stops_for_review_without_resend(monkeypatch):
+async def test_lease_loss_mid_send_stops_for_review_without_resend(workspace, monkeypatch):
     from app.channels import registry as registry_module
     from app.core.tenant_context import tenant_scope
+
+    # This second, fixture-owned workspace must never be parked, drained or reaped.
+    with workspace.scope(1):
+        other = await create_legacy_schedule(
+            name=SCHEDULE_NAME, cron_expr="0 9 * * *", job_type="digest", is_active=True
+        )
+        parked = await create_legacy_schedule(name="parked", cron_expr="0 9 * * *", job_type="digest", is_active=False)
+        pending = await enqueue_legacy_job("digest", agent_task_id=other.id)
+        stale_job = await enqueue_legacy_job("digest", agent_task_id=other.id)
+        assert await dispatcher.jobs.claim_job(stale_job.id)
+        stale = datetime.now(timezone.utc) - timedelta(minutes=31)
+        assert await Job.objects.filter(id=stale_job.id).update(locked_at=stale) == 1
 
     sends, summaries = [], []
     reaped = asyncio.Event()
@@ -71,11 +50,10 @@ async def test_lease_loss_mid_send_stops_for_review_without_resend(monkeypatch):
             sends.append(text)
             if len(sends) == 1:
                 # The worker stalls mid-send; another worker's reaper declares the lease stale.
-                (running,) = await Job.objects.filter(job_type="digest", status="running")
+                (running,) = await Job.objects.filter(id=first.id, job_type="digest", status="running")
                 stale = datetime.now(timezone.utc) - timedelta(minutes=31)
                 assert await Job.objects.filter(id=running.id).update(locked_at=stale) == 1
-                with tenant_scope(bypass=True):
-                    assert await dispatcher.jobs.reap_stale() == 1
+                assert await dispatcher.jobs.reap_stale() == 1
                 reaped.set()
                 await asyncio.Event().wait()  # never returns: the send outcome stays unknown
             return {"success": True, "message_id": 77}
@@ -89,7 +67,7 @@ async def test_lease_loss_mid_send_stops_for_review_without_resend(monkeypatch):
 
     async def gated_renew(claim, now=None):
         renewals.append(claim.job_id)
-        if len(renewals) > 1:  # heartbeat renewals wait until the reaper has taken the row
+        if claim.job_id == first.id and len(renewals) > 1:  # heartbeat renewals wait until the reaper has taken the row
             await reaped.wait()
         return await real_renew(claim, now)
 
@@ -100,15 +78,16 @@ async def test_lease_loss_mid_send_stops_for_review_without_resend(monkeypatch):
     monkeypatch.setattr(dispatcher, "_ORDINARY_HEARTBEAT_SECONDS", 0.01)
     monkeypatch.setattr(dispatcher.jobs, "renew_claim", gated_renew)
 
-    schedule = await create_legacy_schedule(
+    schedule = await make_schedule(
         name=SCHEDULE_NAME, cron_expr="0 9 * * *", job_type="digest", payload={"period": "day"}, is_active=True
     )
-    first = await dispatcher.jobs.enqueue(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
+    first = await enqueue_legacy_job(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
 
     # The heartbeat sees the lost claim and stops the handler; the worker does not
     # turn that into a handler failure or an automatic replay.
     with pytest.raises(JobClaimLostError):
-        await asyncio.wait_for(dispatcher.drain(), timeout=10)
+        await asyncio.wait_for(dispatch_digest(schedule), timeout=10)
+    assert reaped.is_set() and renewals[:2] == [first.id, first.id]
     assert len(sends) == 1 and len(summaries) == 1
 
     lost = await Job.objects.get(id=first.id)
@@ -117,9 +96,10 @@ async def test_lease_loss_mid_send_stops_for_review_without_resend(monkeypatch):
     assert run.status == "pending" and run.message_id is None  # delivery unknown, kept as evidence
 
     # Nothing is requeued, and an explicit scheduled re-attempt stops before cost or send.
-    assert await dispatcher.drain() == 0
-    retry = await dispatcher.jobs.enqueue(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
-    assert await dispatcher.drain() == 1
+    assert await dispatch_digest(schedule) == 0
+    assert await Job.objects.filter(status="pending") == []
+    retry = await enqueue_legacy_job(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
+    assert await dispatch_digest(schedule) == 1
     stopped = await Job.objects.get(id=retry.id)
     assert stopped.status == "failed" and stopped.error == DIGEST_RUN_IN_PROGRESS  # visible to the operator
     assert len(sends) == 1 and len(summaries) == 1
@@ -134,3 +114,10 @@ async def test_lease_loss_mid_send_stops_for_review_without_resend(monkeypatch):
     assert forced["status"] == "sent" and len(sends) == 2 and len(summaries) == 2
     runs = await DigestRun.objects.filter(agent_task_id=schedule.id)
     assert len(runs) == 1 and runs[0].id == run.id and runs[0].status == "sent"
+
+    with workspace.scope(1):
+        assert (await AgentTask.objects.get(id=other.id)).is_active
+        assert not (await AgentTask.objects.get(id=parked.id)).is_active
+        assert (await Job.objects.get(id=pending.id)).status == "pending"
+        running = await Job.objects.get(id=stale_job.id)
+        assert running.status == "running" and running.locked_at == stale

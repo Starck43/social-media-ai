@@ -5,7 +5,6 @@ only the LLM summary and the outbound channel HTTP call are stubbed.
 """
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,52 +13,14 @@ from app.jobs.handlers import handle_digest
 from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import AgentTask, DigestRun, Job
 from app.services.digest import builder
-from tests.shared.legacy_enqueue import tick_tenant
-from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.fixtures.digest_delivery import dispatch_digest, make_schedule
+from tests.shared.legacy_enqueue import enqueue_legacy_job, tick_tenant
 
 SCHEDULE_NAME = "it-e2e-digest"
 ONCE_NAME = "it-e2e-once"
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
-pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
-
-
-@pytest.fixture(autouse=True)
-async def _delivery_workspace(workspace, monkeypatch):
-    """Only this fixture's workspace may receive notifications and audit events."""
-    from types import SimpleNamespace
-
-    from app.models import TenantChannel
-    from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
-
-    tenant = workspace.tenants[0]
-    account = SimpleNamespace(user_id=workspace.user.id, is_active=True, configured_at=None)
-    monkeypatch.setattr("app.services.billing.payer.resolve_scheduled_task_payer", AsyncMock(return_value=account))
-    monkeypatch.setattr("app.services.billing.payer.consent_current_user_as_task_payer", AsyncMock())
-    try:
-        with workspace.scope():
-            await TenantChannel.objects.create(
-                tenant_id=tenant.id, channel="telegram", chat_id="@chan", is_active=True, is_digest_target=True
-            )
-            yield
-    finally:
-        await purge_tenant_audit_events(tenant.id)
-
-
-async def _dispatch(schedule):
-    """Claim only the queue entry owned by this test."""
-    pending = await Job.objects.filter(agent_task_id=schedule.id, job_type="digest", status="pending")
-    if not pending:
-        return 0
-    (job,) = pending
-    claimed = await dispatcher.jobs.claim_job(job.id)
-    assert claimed is not None
-    await dispatcher._execute_claimed(claimed)
-    return 1
-
-
-async def make_schedule(name=SCHEDULE_NAME, **fields):
-    return await create_legacy_schedule(name=name, **fields)
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db", "tests.shared.fixtures.digest_delivery")
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures("digest_delivery")]
 
 
 async def test_dispatcher_passes_agent_task_id_to_handler(monkeypatch):
@@ -78,9 +39,9 @@ async def test_dispatcher_passes_agent_task_id_to_handler(monkeypatch):
         payload={"period": "week"},
         is_active=True,
     )
-    await dispatcher.jobs.enqueue(job_type="digest", payload=schedule.payload, agent_task_id=schedule.id)
+    await enqueue_legacy_job(job_type="digest", payload=schedule.payload, agent_task_id=schedule.id)
 
-    assert await _dispatch(schedule) == 1
+    assert await dispatch_digest(schedule) == 1
     assert seen["agent_task_id"] == schedule.id
     assert seen["period"] == "week"
     assert isinstance(seen["job_id"], int)
@@ -125,7 +86,7 @@ async def test_schedule_to_channel_end_to_end(monkeypatch):
     assert refreshed.last_status == "queued"
 
     # Worker claims its job → digest built and delivered
-    assert await _dispatch(schedule) == 1
+    assert await dispatch_digest(schedule) == 1
     assert len(sent) == 1 and "Тестовая сводка" in sent[0]
     assert (await AgentTask.objects.get(id=schedule.id)).last_status == "ok"
 
@@ -138,9 +99,9 @@ async def test_schedule_to_channel_end_to_end(monkeypatch):
 
     # Re-running the same period is a no-op (idempotent), and a fresh job
     # for it does not deliver a second message.
-    again = await dispatcher.jobs.enqueue(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
+    again = await enqueue_legacy_job(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
     assert again.id != job.id
-    assert await _dispatch(schedule) == 1
+    assert await dispatch_digest(schedule) == 1
     assert len(sent) == 1
 
     skipped = await Job.objects.get(id=again.id)
@@ -188,8 +149,8 @@ async def test_failed_delivery_stops_for_review_and_reattempt_reuses_run_row(mon
         is_active=True,
     )
 
-    await dispatcher.jobs.enqueue(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
-    assert await _dispatch(schedule) == 1
+    await enqueue_legacy_job(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
+    assert await dispatch_digest(schedule) == 1
     assert len(attempts) == 1
 
     (failed,) = await Job.objects.filter(job_type="digest")
@@ -201,12 +162,12 @@ async def test_failed_delivery_stops_for_review_and_reattempt_reuses_run_row(mon
     assert run.status == "failed"
 
     # No automatic retry: nothing is left to drain and nothing else went out.
-    assert await _dispatch(schedule) == 0
+    assert await dispatch_digest(schedule) == 0
     assert len(attempts) == 1
 
     # Explicit re-attempt for the same period: a new job, the same run row.
-    await dispatcher.jobs.enqueue(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
-    assert await _dispatch(schedule) == 1
+    await enqueue_legacy_job(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
+    assert await dispatch_digest(schedule) == 1
 
     assert len(attempts) == 2  # second attempt really went out
     retried = max(await Job.objects.filter(job_type="digest"), key=lambda job: job.id)

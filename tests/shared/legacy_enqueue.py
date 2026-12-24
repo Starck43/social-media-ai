@@ -6,6 +6,47 @@ from datetime import datetime, timezone
 from typing import Any
 
 
+async def enqueue_legacy_job(
+    job_type: str,
+    payload: dict | None = None,
+    *,
+    agent_task_id: int,
+    tenant_id: int | None = None,
+    initiated_by_user_id: int | None = None,
+    run_at: datetime | None = None,
+    max_attempts: int | None = None,
+    session=None,
+):
+    """Seed an existing linked job with the original transaction and queue checks."""
+    from app.core.config import settings
+    from app.models.managers.job_manager import JobManager
+    from app.tasks.schedule_storage import delivery_paused, require_schedule_storage
+
+    if delivery_paused(job_type):
+        raise PermissionError("scheduled_delivery_paused")
+    if agent_task_id is None:
+        raise ValueError("Historical jobs require a schedule")
+    jobs = JobManager()
+    async with jobs._get_owned_session(session) as owned:
+        await require_schedule_storage(owned)
+        if job_type == "collect":
+            from app.services.social.telegram_queue_selection import _snapshot_queue_bindings
+
+            stamped = await jobs._apply_tenant(owned, {"tenant_id": tenant_id})
+            tenant_id = stamped["tenant_id"]
+            payload = await _snapshot_queue_bindings(owned, payload, tenant_id)
+        return await jobs.create(
+            session=owned,
+            tenant_id=tenant_id,
+            job_type=job_type,
+            payload=payload or {},
+            agent_task_id=agent_task_id,
+            initiated_by_user_id=initiated_by_user_id,
+            run_at=run_at or datetime.now(timezone.utc),
+            max_attempts=max_attempts or settings.JOB_MAX_ATTEMPTS,
+        )
+
+
 async def enqueue_task_run(
     task: Any,
     extra_payload: dict[str, Any] | None = None,

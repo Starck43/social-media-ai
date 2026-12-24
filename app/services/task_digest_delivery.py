@@ -59,7 +59,7 @@ def _report(job: Any) -> dict:
 
 
 async def _bind_report(task_id: int, job_id: int) -> dict:
-    from app.models import AgentTask, Job
+    from app.models import Job
 
     async with async_session_maker() as session:
         async with session.begin():
@@ -77,6 +77,8 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
             # Do not look up a schedule for a missing or foreign report.
             if job is None:
                 raise ValueError("Retained task run unavailable")
+            from app.models import AgentTask
+
             task = await session.scalar(
                 select(AgentTask.id).where(
                     AgentTask.id == task_id,

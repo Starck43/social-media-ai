@@ -156,12 +156,13 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *,
 
 
 async def _history_policy(tenant_id: int) -> tuple[int, int] | None:
-    from app.models import AgentTask
     from app.tasks.schedule_storage import legacy_schedules_available
 
     async with async_session_maker() as db:
         if not await legacy_schedules_available(db):
             return None
+        from app.models import AgentTask
+
         payloads = await db.scalars(
             select(AgentTask.payload)
             .where(AgentTask.tenant_id == tenant_id, AgentTask.job_type == "prune", AgentTask.is_active.is_(True))

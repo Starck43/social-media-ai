@@ -132,9 +132,28 @@ def test_mobile_shell_rotates_and_keeps_the_drawer_accessible(theme):
 
             burger.click()
             playwright.expect(close).to_be_focused()
+            # Settle the real opening animation before rotating an already-open
+            # drawer. The fixture has no Tailwind reset, so a guessed left edge
+            # would conflate content-box width with viewport anchoring.
+            drawer.evaluate(
+                """node => Promise.all(node.getAnimations()
+                    .filter(animation => animation.animationName === 'shell-drawer-in')
+                    .map(animation => animation.finished))"""
+            )
+            assert drawer.evaluate("node => node.getBoundingClientRect().right === innerWidth")
             page.set_viewport_size({"width": 844, "height": 390})
             playwright.expect(drawer).to_be_visible()
-            assert drawer.bounding_box()["x"] >= 500
+            playwright.expect(close).to_be_focused()
+            alignment = drawer.evaluate(
+                """node => {
+                    const {left, right} = node.getBoundingClientRect();
+                    return {
+                        onRight: left > innerWidth / 2 && right === innerWidth,
+                        reopening: node.getAnimations().some(animation => animation.playState === 'running'),
+                    };
+                }"""
+            )
+            assert alignment == {"onRight": True, "reopening": False}
             close.evaluate("(button) => button.click()")
             assert drawer.evaluate("node => node.open && node.hasAttribute('data-shell-closing')")
             playwright.expect(drawer).to_be_hidden()

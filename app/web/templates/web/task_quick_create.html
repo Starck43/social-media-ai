@@ -21,9 +21,11 @@
 {% endif %}
 {% endblock %}
 {% block right_panel %}
-{% set hide_source_sandbox = true %}
-{% set configured_sources_preview = (automation.get('sources') or [])[:8] %}
-{% include "web/_sources_connect_panel.html" %}
+{% if editing_task %}
+    {% set hide_source_sandbox = true %}
+    {% set configured_sources_preview = (automation.get('sources') or [])[:8] %}
+    {% include "web/_sources_connect_panel.html" %}
+{% endif %}
 {% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">

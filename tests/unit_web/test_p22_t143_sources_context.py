@@ -87,7 +87,7 @@ def test_external_sources_sidebar_never_lets_a_peer_reconnect_another_owners_vk(
 
 def test_connectors_live_in_the_relevant_task_wizard_steps():
     page = BeautifulSoup(_editor_markup(False), "html.parser")
-    assert not page.select('[data-task-step="type"] [data-dialog-open]')
+    assert not page.select('[data-task-step="type"] [data-dialog-open], #context-panel [data-source-connect]')
     for step, expected in (("platform", {"vk", "telegram"}), ("mail", {"email", "telegram"}), ("web", set())):
         assert {
             node["data-source-connect"] for node in page.select(f'[data-task-step="{step}"] [data-source-connect]')

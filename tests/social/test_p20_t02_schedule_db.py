@@ -567,8 +567,8 @@ async def test_brief_handoff_during_preview_preserves_window_for_current_schedul
 
 @pytest.fixture
 async def brief_cursor(brief_world, monkeypatch):
-    from scripts import rehearse_brief_handoff
     from scripts.rehearse_task_fence import _check_target
+    from tests.shared import legacy_brief_handoff
 
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("private socket-only signed brief rehearsal")
@@ -608,7 +608,7 @@ async def brief_cursor(brief_world, monkeypatch):
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION t12_drill.fence_brief()
         """))
     try:
-        yield rehearse_brief_handoff
+        yield legacy_brief_handoff
     finally:
         async with async_session_maker() as db, db.begin():
             await _check_target(db)

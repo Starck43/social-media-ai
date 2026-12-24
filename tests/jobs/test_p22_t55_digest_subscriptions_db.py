@@ -555,8 +555,8 @@ async def cursor_drill(workspace):
     from sqlalchemy import text
 
     from app.core.config import settings
-    from scripts import rehearse_digest_handoff as drill
     from scripts.rehearse_task_fence import _check_target
+    from tests.shared import legacy_digest_handoff as drill
 
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("private socket-only subscription cursor rehearsal")

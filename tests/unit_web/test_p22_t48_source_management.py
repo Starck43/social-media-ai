@@ -324,9 +324,11 @@ def test_detail_offers_vk_authorization_when_the_key_needs_action(env: Environme
     page = env.get_template("web/_source_detail_body.html").render(
         **_detail_context(_source(5, "Стена"), source_owner_id=1, owner_connection=_connection())
     )
-    assert "Сбор и доступ" in page
-    assert 'href="/connections/vk/authorize?next=/web/sources/5"' in page
-    assert "Войти в VK заново" in page
+    sidebar = page.split('<aside class="source-detail-sidebar"', 1)[1].split("</aside>", 1)[0]
+    assert "Внешние источники" in sidebar
+    assert "Режим сбора" in sidebar and "Личное подключение" in sidebar
+    assert 'href="/connections/vk/authorize?next=/web/sources/5"' in sidebar
+    assert "Войти в VK заново" in sidebar
 
 
 def test_detail_hides_the_vk_button_when_nothing_needs_action(env: Environment) -> None:

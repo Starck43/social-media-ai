@@ -133,6 +133,13 @@ def test_last_source_switch_uses_saved_state_and_keeps_filters(page):
     sources[0].is_active = False
     dialog.locator("#source-detail-body").evaluate("(el, saved) => el.outerHTML = saved", detail(sources[0]))
     page.keyboard.press("Escape")
-    expect(page.locator(PANEL + " [data-source-connect]:visible")).to_have_count(2)
+    expect(page.locator(PANEL)).to_have_count(0)
+    expect(page.locator("[data-source-catalog] [data-source-connect]")).to_have_count(0)
     expect(page.locator("[data-source-search]")).to_have_value("Стена")
+    page.locator('[data-source-filter="disabled"]').click()
+    expect(page.locator("[data-source-row]:visible")).to_have_count(1)
+    expect(page.locator("[data-source-row]:visible")).to_contain_text("Стена")
+    page.locator('[data-source-filter="connected"]').click()
+    page.locator("[data-source-search]").fill("")
+    expect(page.locator('[data-source-row="connected"]:visible')).to_contain_text("Письма")
     assert requests == ["catalog", "catalog"]

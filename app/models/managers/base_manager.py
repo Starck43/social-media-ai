@@ -474,15 +474,17 @@ class QuerySet(QueryCompilationMixin, Generic[M]):
         if self._kw_filters:
             conditions.extend(LookupCompiler.compile_filters(self._manager.model, self._kw_filters))
 
-        # Create DELETE statement
+        # Apply the model scope in the DELETE itself so a concurrent change is rechecked after waiting.
+        delete_filter = getattr(self._manager.model, "__direct_delete_filter__", None)
+        if delete_filter is not None:
+            conditions.append(delete_filter())
         stmt: Any = delete(self._manager.model)
         if conditions:
             stmt = stmt.where(and_(*conditions))
 
-        # Execute deletion
+        # _get_session commits owned sessions only. A supplied transaction belongs to the caller.
         async with self._get_session() as session:
             result: Any = await session.execute(stmt)
-            await session.commit()
             return int(result.rowcount or 0)
 
     async def raw_sql(self, sql: str, params: list[Any] | None = None) -> Sequence[M]:
@@ -993,6 +995,8 @@ class BaseManager(RelationLoadingMixin, Generic[M]):
                         success = await User.objects.delete_by_id(1)
         """
         _require_direct_write(self.model)
+        if hasattr(self.model, "__direct_delete_filter__"):
+            return bool(await self.filter(id=instance_id, session=session).delete())
         return await self._delete_row(instance_id, session)
 
     async def _delete_row(self, instance_id: int, session: AsyncSession) -> bool:

@@ -70,7 +70,7 @@ class SourceManager(BaseManager["Source"]):
 
     @require_permission("source", ActionType.CREATE)
     async def create(self, *args: Any, session: AsyncSession | None = None, **kwargs: Any) -> "Source":
-        if "owner_card_id" in kwargs or "lane_private" in kwargs:
+        if {"owner_card_id", "lane_private", "tenant"}.intersection(kwargs):
             raise PermissionError("source_lane_ownership_reserved")
         if type(kwargs.get("params")) is dict and "telegram_authorization" in kwargs["params"]:
             raise PermissionError("telegram_source_picker_required")
@@ -82,7 +82,7 @@ class SourceManager(BaseManager["Source"]):
                 owner = await AgentTaskManager().lock_source_target(db, stamped["owner_task_id"])
                 if owner is None or owner.tenant_id != stamped["tenant_id"]:
                     raise ValueError("Source owner is unavailable in this workspace")
-                return await super().create(*args, session=db, **stamped)
+                return await self._create_row(*args, session=db, **stamped)
         if session is not None:
             return await super().create(*args, session=session, **kwargs)
         return await super().create(*args, **kwargs)
@@ -92,7 +92,7 @@ class SourceManager(BaseManager["Source"]):
     async def update_by_id(
         self, instance_id: int, *args: Any, session: AsyncSession | None = None, **kwargs: Any
     ) -> Optional["Source"]:
-        if "owner_card_id" in kwargs or "lane_private" in kwargs:
+        if {"owner_card_id", "lane_private", "tenant"}.intersection(kwargs):
             raise PermissionError("source_lane_ownership_reserved")
         owner = None
         if kwargs.get("owner_task_id") is not None:
@@ -123,6 +123,8 @@ class SourceManager(BaseManager["Source"]):
                 # Match the database guard in the instance returned to the caller.
                 kwargs["is_active"] = False
         _protect_telegram_binding(row, kwargs)
+        if "owner_task_id" in kwargs:
+            return await self._update_row(instance_id, *args, session=session, **kwargs)
         return await super().update_by_id(instance_id, *args, session=session, **kwargs)
 
     @require_permission("source", ActionType.DELETE)

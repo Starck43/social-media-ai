@@ -211,7 +211,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
         from ..scheduling.maintenance import MaintenanceSchedule
 
-        if type(task_id) is not int or task_id <= 0:
+        if type(task_id) is not int or not 0 < task_id <= 2_147_483_647:
             raise ValueError("Invalid task ID")
         task = await self._lock_task_for_mutation(session, task_id)
         if task is not None and await has_maintenance_schedules(session):

@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 @app_label("collection")
 class Source(Base, TenantScopedMixin, TimestampMixin):
     __tablename__ = "sources"
+    # Only the registered writer validates a schedule owner. Never override tenant scope via the relationship.
+    __read_only_fields__ = ("owner_task_id", "owner_card_id", "lane_private", "tenant")
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_source_tenant_id"),
@@ -120,6 +122,11 @@ class Source(Base, TenantScopedMixin, TimestampMixin):
         objects: ClassVar[SourceManager]
     else:
         objects: ClassVar = None
+
+    @classmethod
+    def __direct_delete_filter__(cls):
+        """Private history requires the source deletion service, even after its owner disappears."""
+        return cls.lane_private.is_(False)
 
     @classmethod
     def available_for_task_binding(cls, tenant_id: int):

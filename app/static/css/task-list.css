@@ -472,9 +472,9 @@ body[data-shell-section="tasks"] .shell-content {
     font-weight: 600;
 }
 
-.shell-popover.task-hub-actions-picker .task-hub-actions-panel { left: auto; right: 0; width: max-content; min-width: 13.5rem; white-space: nowrap; }
+.shell-popover.task-hub-actions-picker .task-hub-actions-panel { left: 0; right: auto; width: max-content; min-width: 12.5rem; max-width: calc(100vw - 16px); white-space: nowrap; }
 
-.shell-popover.task-hub-actions-picker .task-hub-actions-panel [data-task-menu-command] { display: flex; align-items: center; justify-content: flex-start; gap: .65rem; min-height: 48px; }
+.shell-popover.task-hub-actions-picker .task-hub-actions-panel [data-task-menu-command] { display: flex; align-items: center; justify-content: flex-start; gap: .6rem; min-height: 40px; padding: .4rem .65rem; }
 
 .task-hub-actions-panel [data-task-menu-command] .ui-icon {
     width: 1rem;
@@ -684,16 +684,30 @@ body[data-shell-section="tasks"] .shell-content {
 
     .task-hub-row-actions .task-hub-run-btn,
     .task-hub-row-actions .task-hub-actions-trigger {
-        min-height: 38px;
+        min-height: 34px;
+        padding: .28rem .58rem;
+        gap: .32rem;
+        font-size: .8125rem;
         width: auto;
         justify-content: center;
     }
 
+    .task-hub-row-actions .task-hub-run-btn .ui-icon,
+    .task-hub-row-actions .task-hub-actions-trigger .ui-icon {
+        width: .9rem;
+        height: .9rem;
+    }
+
+    .task-hub-row-actions .task-hub-restart-btn {
+        min-height: 34px;
+        padding-inline: .45rem;
+    }
+
     .task-hub-row-actions > .task-hub-expand-btn {
-        flex: 0 0 38px;
-        width: 38px;
-        min-width: 38px;
-        min-height: 38px;
+        flex: 0 0 34px;
+        width: 34px;
+        min-width: 34px;
+        min-height: 34px;
         padding: 0;
         margin-left: auto;
         justify-content: center;

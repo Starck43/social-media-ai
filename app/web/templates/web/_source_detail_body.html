@@ -229,17 +229,20 @@
                         <div data-source-connection="{{ source.id }}"
                              data-vk-owner="{{ key_owner_id if owns_key and owner_connection.platform == 'vk' else '' }}"
                              data-connection-state="{{ owner_connection.state }}">
+                            {% set _auto_renewable = owner_connection.platform == 'vk' and owner_connection.state in ('renewable', 'renewal_unverified') and not owner_connection.needs_action %}
                             <div class="source-line">
                                 {{ connection_badge(owner_connection) }}
-                                {% if owner_connection.detail and owner_connection.detail|lower not in readiness_hint|default('')|lower %}
+                                {% if _auto_renewable %}
+                                    <span class="source-caption ui-muted">Автоматическое продление активно</span>
+                                {% elif owner_connection.detail and owner_connection.detail|lower not in readiness_hint|default('')|lower %}
                                     <span class="source-caption ui-muted">{{ owner_connection.detail }}</span>
                                 {% endif %}
                             </div>
-                            {% if owner_connection.platform == 'vk' and owner_connection.can_connect and (owner_connection.needs_action or owner_connection.state == 'renewal_unverified') %}
+                            {% if owner_connection.platform == 'vk' and owner_connection.can_connect and owner_connection.needs_action %}
                                 {% if owns_key %}
                                     <a class="ui-button ui-button-soft sources-connect-vk" data-vk-reconnect
                                        href="/connections/vk/authorize?next=/web/sources/{{ source.id }}" target="_blank" rel="noopener">
-                                        {% if owner_connection.state in ('reauth', 'renewal_unverified') %}Войти в VK заново{% else %}Подключить VK{% endif %}
+                                        {% if owner_connection.state == 'reauth' %}Войти в VK заново{% else %}Подключить VK{% endif %}
                                     </a>
                                 {% elif key_owner_id is not none %}
                                     <p class="source-caption">Ключ принадлежит {{ source_owner.username if (source_owner | default(none)) else 'участнику #' ~ key_owner_id }} — попросите владельца войти в VK заново.</p>

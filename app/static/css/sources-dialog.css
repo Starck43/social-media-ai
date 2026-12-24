@@ -362,9 +362,9 @@ dialog[open].sources-dialog {
     }
 
     .source-catalog .source-row-btn {
-        min-width: 36px;
-        min-height: 36px;
-        padding: 0.35rem;
+        min-width: 34px;
+        min-height: 34px;
+        padding: 0.3rem;
         justify-content: center;
     }
 

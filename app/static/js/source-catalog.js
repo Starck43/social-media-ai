@@ -137,9 +137,16 @@
         if (!trigger || !menu || menu.hidden) return;
         const rect = trigger.getBoundingClientRect();
         menu.style.position = 'fixed';
-        menu.style.left = 'auto';
-        const rightGap = Math.max(8, window.innerWidth - rect.right);
-        menu.style.right = `${rightGap}px`;
+        const maxWidth = Math.max(120, window.innerWidth - 16);
+        menu.style.maxWidth = `${maxWidth}px`;
+        const menuWidth = Math.min(menu.getBoundingClientRect().width || menu.offsetWidth || 216, maxWidth);
+        if (rect.right - menuWidth >= 8) {
+            menu.style.left = 'auto';
+            menu.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
+        } else {
+            menu.style.right = 'auto';
+            menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8))}px`;
+        }
         const menuHeight = menu.offsetHeight || 180;
         const spaceBelow = window.innerHeight - rect.bottom - 8;
         const spaceAbove = rect.top - 8;

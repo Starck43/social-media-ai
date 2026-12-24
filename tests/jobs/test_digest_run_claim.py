@@ -1,19 +1,21 @@
 """Standalone tests for the scheduled digest run-row claim (`DigestRunManager.start_run`).
 
-Owner: python tests/test_digest_run_claim.py
+Run via python -m pytest tests/jobs/test_digest_run_claim.py
 No application/DB imports: the manager source is loaded with a recording
 `BaseManager` double, so these cases pin the conditional-claim decisions; the
-real PostgreSQL race is covered by tests/test_digest_builder.py.
+real PostgreSQL race is covered by tests/notifications/test_digest_builder.py.
 """
 
 import asyncio
 import unittest
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from source_import_isolation import load_isolated_source
 from sqlalchemy.exc import IntegrityError
+
+from tests.source_import_isolation import load_isolated_source
 
 ROOT = Path(__file__).resolve().parents[2]
 START, END = date(2026, 10, 11), date(2026, 10, 11)
@@ -39,12 +41,22 @@ class BaseManagerDouble:
         self.update_count = 1
         self.create_error = None
 
-    async def get(self, **kwargs):
+    @asynccontextmanager
+    async def _get_owned_session(self):
+        yield self
+
+    async def _create_row(self, session, **kwargs):
+        assert session is self
+        return await self.create(**kwargs)
+
+    async def get(self, *, session, **kwargs):
+        assert session is self
         if "id" in kwargs:
             return self.rows.get(kwargs["id"])
         return next(iter(self.rows.values()), None)
 
-    def filter(self, **kwargs):
+    def filter(self, *, session, **kwargs):
+        assert session is self
         return Filtered(self, kwargs)
 
     async def create(self, **kwargs):
@@ -74,8 +86,15 @@ class StartRunClaimTests(unittest.TestCase):
     def setUp(self):
         self.manager = MODULE.DigestRunManager()
 
+        async def lock(session, identity):
+            self.assertIs(session, self.manager)
+            self.assertEqual(identity, 7)
+
+        # The DB boundary has its own real PostgreSQL tests. Exercise claim decisions here.
+        self.manager._lock_schedule = lock
+
     def existing(self, status, age=timedelta(0)):
-        row = SimpleNamespace(id=5, status=status, updated_at=datetime.now(timezone.utc) - age)
+        row = SimpleNamespace(id=5, status=status, delivery_state=None, updated_at=datetime.now(timezone.utc) - age)
         self.manager.rows[5] = row
         return row
 
@@ -86,7 +105,13 @@ class StartRunClaimTests(unittest.TestCase):
             self.manager.updates,
             [
                 (
-                    {"id": 5, "status": "failed", "updated_at": row.updated_at},
+                    {
+                        "id": 5,
+                        "status": "failed",
+                        "updated_at": row.updated_at,
+                        "agent_task_id": 7,
+                        "delivery_state__isnull": True,
+                    },
                     {"status": "pending", "channel": "auto", "message_id": None, "error": None},
                 )
             ],
@@ -109,7 +134,16 @@ class StartRunClaimTests(unittest.TestCase):
     def test_force_takes_over_only_a_stale_pending_row(self):
         row = self.existing("pending", age=STALE)
         self.assertIs(start(self.manager, force=True), row)
-        self.assertEqual(self.manager.updates[0][0], {"id": 5, "status": "pending", "updated_at": row.updated_at})
+        self.assertEqual(
+            self.manager.updates[0][0],
+            {
+                "id": 5,
+                "status": "pending",
+                "updated_at": row.updated_at,
+                "agent_task_id": 7,
+                "delivery_state__isnull": True,
+            },
+        )
 
     def test_force_on_a_fresh_pending_row_is_in_progress_without_any_write(self):
         self.existing("pending", age=timedelta(minutes=5))

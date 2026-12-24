@@ -231,8 +231,8 @@ async def test_scheduled_attempt_stops_when_run_row_is_in_flight(monkeypatch):
     monkeypatch.setattr(builder, "_summarize", fake_summarize)
     schedule = await _schedule("it-digest-busy")
     start, end = builder.period_bounds("day")
-    in_flight = await DigestRun.objects.create(
-        agent_task_id=schedule.id, period="day", period_start=start, period_end=end, channel="auto", status="pending"
+    in_flight = await DigestRun.objects.start_run(
+        agent_task_id=schedule.id, period="day", period_start=start, period_end=end, channel="auto"
     )
 
     result = await builder.build_and_publish(period="day", agent_task_id=schedule.id)
@@ -328,8 +328,8 @@ async def test_simultaneous_claims_of_one_stale_row_have_one_winner():
     schedule = await _schedule("it-digest-version")
     start, end = builder.period_bounds("day")
     stale_at = datetime.now(timezone.utc) - FORCED_TAKEOVER_AFTER - timedelta(minutes=1)
-    row = await DigestRun.objects.create(
-        agent_task_id=schedule.id, period="day", period_start=start, period_end=end, channel="auto", status="pending"
+    row = await DigestRun.objects.start_run(
+        agent_task_id=schedule.id, period="day", period_start=start, period_end=end, channel="auto"
     )
     assert await DigestRun.objects.filter(id=row.id).update(updated_at=stale_at) == 1
     observed = await DigestRun.objects.get(id=row.id)

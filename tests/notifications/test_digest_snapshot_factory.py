@@ -169,15 +169,14 @@ async def test_existing_schedule_window_is_never_overwritten_or_guessed_unsent(w
         with service_permission_scope("agenttask", "create"):
             task = await create_legacy_schedule(name="existing-snapshot", cron_expr="0 9 * * *", job_type="digest")
         assert not has_permission(get_current_user(), "agenttask", "create")
-        old = await DigestRun.objects.create(
+        old = await DigestRun.objects.start_run(
             agent_task_id=task.id,
             period="day",
             period_start=date(2026, 10, 8),
             period_end=date(2026, 10, 8),
             channel="auto",
-            content="legacy",
-            status="failed",
         )
+        await DigestRun.objects.update_by_id(old.id, content="legacy", status="failed")
         with pytest.raises(SnapshotConflict):
             await create_snapshot(**args(agent_task_id=task.id))
         row = await DigestRun.objects.get(id=old.id)

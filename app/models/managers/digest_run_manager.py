@@ -115,41 +115,65 @@ class DigestRunManager(BaseManager["DigestRun"]):
         `force` (the operator's explicit resend) may take over a `pending` row
         only once it is stale (`FORCED_TAKEOVER_AFTER` without a write), so a
         resend never races an attempt still in flight.
+        Never take over a checkpoint, including an unrecognized one.
         Every reuse is conditional on the observed status *and* `updated_at`
         version: of two simultaneous claims of the same row only one matches.
         """
-        if agent_task_id is not None:
-            existing = await self.get(
-                agent_task_id=agent_task_id,
-                period_start=period_start,
-                period_end=period_end,
-            )
-            if existing is not None:
-                if existing.status == "pending" and not (force and pending_is_stale(existing.updated_at)):
-                    raise DigestRunInProgress(existing.id)
-                taken = await self.filter(
-                    id=existing.id, status=existing.status, updated_at=existing.updated_at
-                ).update(status="pending", channel=channel, message_id=None, error=None)
-                if taken != 1:
-                    raise DigestRunInProgress(existing.id)
-                return await self.get(id=existing.id)
+        fields = dict(
+            agent_task_id=agent_task_id,
+            period=period,
+            period_start=period_start,
+            period_end=period_end,
+            channel=channel,
+            status="pending",
+        )
+        if agent_task_id is None:
+            return await self.create(**fields)
 
         from sqlalchemy.exc import IntegrityError
 
-        try:
-            return await self.create(
-                agent_task_id=agent_task_id,
-                period=period,
-                period_start=period_start,
-                period_end=period_end,
-                channel=channel,
-                status="pending",
+        async with self._get_owned_session() as session:
+            await self._lock_schedule(session, agent_task_id)
+            existing = await self.get(
+                session=session, agent_task_id=agent_task_id, period_start=period_start, period_end=period_end
             )
-        except IntegrityError:
-            if agent_task_id is None:
-                raise
-            # A concurrent attempt inserted the row for this schedule+period first.
-            raise DigestRunInProgress() from None
+            if existing is None:
+                try:
+                    return await self._create_row(session, **fields)
+                except IntegrityError:
+                    # A competing insertion can win after our scoped lookup.
+                    raise DigestRunInProgress() from None
+            if existing.delivery_state is not None or (
+                existing.status == "pending" and not (force and pending_is_stale(existing.updated_at))
+            ):
+                raise DigestRunInProgress(existing.id)
+            taken = await self.filter(
+                session=session,
+                id=existing.id,
+                agent_task_id=agent_task_id,
+                status=existing.status,
+                updated_at=existing.updated_at,
+                delivery_state__isnull=True,
+            ).update(status="pending", channel=channel, message_id=None, error=None)
+            if taken != 1:
+                raise DigestRunInProgress(existing.id)
+            return await self.get(id=existing.id, session=session)
+
+    @staticmethod
+    async def _lock_schedule(session, agent_task_id: int) -> None:
+        from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
+        from app.services.digest.snapshot_factory import lock_digest_schedule
+
+        tenant_id = current_tenant_id()
+        if (
+            is_bypass()
+            or type(tenant_id) is not int
+            or tenant_id <= 0
+            or type(agent_task_id) is not int
+            or not 0 < agent_task_id <= 2_147_483_647
+            or not await lock_digest_schedule(session, tenant_id, agent_task_id)
+        ):
+            raise TenantContextError("Digest schedule unavailable in this workspace")
 
 
 digest_runs = DigestRunManager()

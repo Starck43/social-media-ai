@@ -37,6 +37,26 @@ class SnapshotRef:
     generation: str
 
 
+async def lock_digest_schedule(session: AsyncSession, tenant_id: int, agent_task_id: int) -> bool:
+    """Pin the existing workspace and digest reference through the caller's write."""
+    if not await legacy_schedules_available(session):
+        return False
+    from app.models import AgentTask
+
+    task = await session.scalar(
+        select(AgentTask.id)
+        .join(Tenant, Tenant.id == AgentTask.tenant_id)
+        .where(
+            AgentTask.id == agent_task_id,
+            AgentTask.tenant_id == tenant_id,
+            AgentTask.job_type == "digest",
+            Tenant.is_active.is_(True),
+        )
+        .with_for_update(read=True)
+    )
+    return task is not None
+
+
 async def create_snapshot_in_session(
     session: AsyncSession,
     *,
@@ -75,18 +95,8 @@ async def create_snapshot_in_session(
     )
     if tenant is None:
         raise TenantContextError("Snapshot workspace is missing or inactive")
-    if agent_task_id is not None:
-        if not await legacy_schedules_available(session):
-            raise TenantContextError("Snapshot schedule unavailable in this workspace")
-        from app.models import AgentTask
-
-        task = await session.scalar(
-            select(AgentTask.id)
-            .where(AgentTask.id == agent_task_id, AgentTask.tenant_id == tenant_id, AgentTask.job_type == "digest")
-            .with_for_update(read=True)
-        )
-        if task is None:
-            raise TenantContextError("Snapshot schedule unavailable in this workspace")
+    if agent_task_id is not None and not await lock_digest_schedule(session, tenant_id, agent_task_id):
+        raise TenantContextError("Snapshot schedule unavailable in this workspace")
     bindings = (
         await session.scalars(
             select(TenantChannel)

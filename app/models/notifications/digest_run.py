@@ -20,6 +20,8 @@ class DigestRun(Base, TenantScopedMixin, TimestampMixin):
     """One digest build+delivery attempt (audit + idempotency per period)."""
 
     __tablename__ = "digest_runs"
+    # Only a validated scheduled claim or a locked snapshot may set this link.
+    __read_only_fields__ = ("agent_task_id",)
     __table_args__ = (
         UniqueConstraint("agent_task_id", "period_start", "period_end", name="uq_digest_agent_task_period"),
         Index("ix_digest_runs_tenant_id", "tenant_id"),

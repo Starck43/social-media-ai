@@ -6,6 +6,72 @@
     const dialogCloseBtn = dialog ? dialog.querySelector('header form[method="dialog"] button') : null;
     const loader = dialog ? dialog.querySelector("[data-dialog-loader]") : null;
     let frameResizeObserver = null;
+    let closeTimer = null;
+    let isClosing = false;
+
+    function prefersReducedMotion() {
+        return Boolean(
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        );
+    }
+
+    function openDialogAnimated() {
+        if (!dialog) return;
+        if (closeTimer) {
+            clearTimeout(closeTimer);
+            closeTimer = null;
+        }
+        isClosing = false;
+        if (isCenteredDialog() || prefersReducedMotion()) {
+            dialog.classList.remove("is-closing");
+            dialog.classList.add("is-open");
+            if (!dialog.open) dialog.showModal();
+            return;
+        }
+        if (!dialog.open) {
+            dialog.classList.remove("is-open", "is-closing");
+            dialog.showModal();
+            // Force a layout commit at translateX(100%) before activating the slide-in transition.
+            void dialog.offsetWidth;
+            requestAnimationFrame(() => {
+                if (dialog.open && !isClosing) {
+                    dialog.classList.add("is-open");
+                }
+            });
+        } else {
+            dialog.classList.remove("is-closing");
+            dialog.classList.add("is-open");
+        }
+    }
+
+    function closeDialogAnimated() {
+        if (!dialog || !dialog.open) return;
+        if (isCenteredDialog() || prefersReducedMotion()) {
+            dialog.close();
+            return;
+        }
+        if (isClosing) return;
+        isClosing = true;
+        dialog.classList.remove("is-open");
+        dialog.classList.add("is-closing");
+        const finishClose = () => {
+            if (!isClosing) return;
+            if (closeTimer) {
+                clearTimeout(closeTimer);
+                closeTimer = null;
+            }
+            dialog.removeEventListener("transitionend", onTransitionEnd);
+            if (dialog.open) dialog.close();
+        };
+        const onTransitionEnd = (event) => {
+            if (event.target === dialog && event.propertyName === "transform") {
+                finishClose();
+            }
+        };
+        dialog.addEventListener("transitionend", onTransitionEnd);
+        closeTimer = window.setTimeout(finishClose, 320);
+    }
 
     function setDialogLoading(loading) {
         if (loader) loader.hidden = !loading;
@@ -559,7 +625,7 @@
         resetFrameHeight();
         const url = new URL(href, window.location.origin);
         url.searchParams.set("embedded", "1");
-        if (!dialog.open) dialog.showModal();
+        openDialogAnimated();
         setDialogLoading(true);
         frame.src = url.href;
     }
@@ -652,7 +718,7 @@
                 const parentDialog = window.parent?.document?.querySelector("[data-unified-editor-dialog]");
                 if (parentDialog && typeof parentDialog.close === "function") {
                     event.preventDefault();
-                    parentDialog.close();
+                    window.parent.postMessage({ type: "task-editor-close", refresh: false }, window.location.origin);
                     return;
                 }
             } catch (_) {}
@@ -828,6 +894,9 @@
             } else if (iframeDirty && frame.contentWindow) {
                 event.preventDefault();
                 frame.contentWindow.postMessage({ type: "task-editor-show-unsaved" }, window.location.origin);
+            } else if (!isCenteredDialog() && !prefersReducedMotion()) {
+                event.preventDefault();
+                closeDialogAnimated();
             }
         });
 
@@ -836,6 +905,9 @@
                 if (iframeDirty && frame.contentWindow) {
                     event.preventDefault();
                     frame.contentWindow.postMessage({ type: "task-editor-show-unsaved" }, window.location.origin);
+                } else if (!isCenteredDialog() && !prefersReducedMotion()) {
+                    event.preventDefault();
+                    closeDialogAnimated();
                 }
             });
         }
@@ -861,13 +933,13 @@
             } else if (event.data?.type === "task-editor-saved") {
                 iframeDirty = false;
                 needsParentRefresh = true;
-                if (sandbox) dialog.close();
+                if (sandbox) closeDialogAnimated();
             } else if (event.data?.type === "task-editor-title" && heading && typeof event.data.title === "string") {
                 heading.textContent = event.data.title;
             } else if (event.data?.type === "task-editor-close") {
                 needsParentRefresh = Boolean(event.data.refresh || needsParentRefresh);
                 iframeDirty = false;
-                dialog.close();
+                closeDialogAnimated();
             } else if (event.data?.type === "task-editor-mode") {
                 if (event.data.mode === "agent" && event.data.manualHref) {
                     setReturnManual(event.data.manualHref);
@@ -900,6 +972,12 @@
         });
 
         dialog.addEventListener("close", () => {
+            if (closeTimer) {
+                clearTimeout(closeTimer);
+                closeTimer = null;
+            }
+            isClosing = false;
+            dialog.classList.remove("is-open", "is-closing");
             setInstructionsOpen(false);
             setReturnManual("");
             setDialogLoading(false);

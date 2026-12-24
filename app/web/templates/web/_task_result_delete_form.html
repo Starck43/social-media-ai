@@ -1,9 +1,9 @@
 {# Shared visual/confirmation form for existing monitoring actions, not an authority check. #}
-{% macro monitoring_result_delete_form(task_id, kind, csrf_token, confirmation, heading, item_id=none) -%}
+{% macro monitoring_result_delete_form(task_id, kind, csrf_token, confirmation, heading, item_id=none, confirm_label='Удалить') -%}
     <form method="post" action="/web/tasks/{{ task_id }}/results/delete"
           {% if item_id is none %}class="task-results-quick-delete" data-task-results-delete
           {% else %}class="task-result-item-delete-form" data-task-results-item-delete
-          {% endif %}data-confirm="{{ confirmation }}" data-confirm-title="{{ heading }}" data-confirm-label="Удалить">
+          {% endif %}data-confirm="{{ confirmation }}" data-confirm-title="{{ heading }}" data-confirm-label="{{ confirm_label }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="kind" value="{{ kind }}">
         {% if item_id is not none %}<input type="hidden" name="item_id" value="{{ item_id }}">{% endif %}

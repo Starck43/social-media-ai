@@ -75,7 +75,7 @@ def test_drawer_confirms_deletion_and_refreshes_in_place(mode, dark, width):
         page.locator("#opener").click()
         drawer = page.locator("[data-task-results-modal]")
         expect(drawer).to_have_attribute("open", "")
-        label = "Удалить сценарий и связанные данные" if mode == "analysis" else "Удалить собранные данные"
+        label = "Очистить результаты" if mode == "analysis" else "Удалить собранные данные"
         page.get_by_role("button", name=label, exact=True).click()
         assert not posted
         page.locator("[data-confirm-accept]").click()

@@ -6,6 +6,66 @@ body[data-shell-section="tasks"] .shell-content {
     margin-inline: auto;
 }
 
+body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    margin-bottom: 1rem;
+    border-radius: var(--ui-radius-card);
+    background: var(--color-surface-secondary);
+    border-bottom: 1px solid var(--color-border);
+}
+
+body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-title {
+    grid-column: 1;
+    grid-row: 1;
+    flex: 0 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+}
+
+body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-title h1 {
+    line-height: 1.2;
+}
+
+body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: start;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+}
+
+body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-heading-tools {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.ui-shell .task-hub-new-btn,
+.task-hub-new-btn {
+    min-height: 34px;
+    height: 34px;
+    padding: 0 12px;
+    font-size: .8125rem;
+    line-height: 1;
+    white-space: nowrap;
+    gap: .3rem;
+}
+
+.task-hub-new-btn .ui-icon {
+    width: .95rem;
+    height: .95rem;
+    flex-shrink: 0;
+}
+
 .task-hub {
     display: grid;
     min-width: 0;
@@ -22,8 +82,57 @@ body[data-shell-section="tasks"] .shell-content {
 }
 
 .task-hub-toolbar {
-    justify-content: space-between;
-    gap: .75rem;
+    justify-content: center;
+    gap: .5rem;
+}
+
+.task-hub-toolbar.task-hub-query {
+    justify-content: flex-start;
+}
+
+.task-hub-view-switch {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    gap: .4rem;
+}
+
+.task-hub-view-switch .ui-segment {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--color-text-secondary);
+}
+
+.task-hub-view-switch .ui-segment:hover {
+    color: var(--color-text);
+    background: transparent;
+}
+
+.task-hub-view-switch .ui-segment[aria-current="page"] {
+    background: var(--color-surface);
+    border-color: var(--color-border-strong);
+    color: var(--ui-accent);
+    font-weight: 600;
+}
+
+.task-hub-scope {
+    margin-inline-start: auto;
+    flex-wrap: nowrap;
+    padding: .18rem;
+    gap: .15rem;
+}
+
+.task-hub-scope .ui-segment {
+    min-height: 32px;
+    padding: .25rem .6rem;
+    gap: .3rem;
+    font-size: .8rem;
+    line-height: 1.2;
+}
+
+.task-hub-scope .ui-segment .ui-icon {
+    width: .85rem;
+    height: .85rem;
 }
 
 .task-hub-query {
@@ -609,37 +718,79 @@ body[data-shell-section="tasks"] .shell-content {
     color: var(--color-text-secondary);
 }
 
+@media (max-width: 767px) {
+    body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) {
+        min-height: 56px;
+        margin: calc(-1 * max(16px, env(safe-area-inset-top)))
+                calc(-1 * max(16px, var(--shell-content-safe-right, var(--shell-safe-right, 0px))))
+                12px
+                calc(-1 * max(16px, var(--shell-safe-left, 0px)));
+        padding: max(8px, env(safe-area-inset-top))
+                 max(12px, var(--shell-content-safe-right, var(--shell-safe-right, 0px)))
+                 8px
+                 max(16px, var(--shell-safe-left, 0px)));
+        border-radius: 0;
+        gap: 8px;
+    }
+
+    body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-title h1 {
+        font-size: 1.2rem;
+    }
+
+    .ui-shell .task-hub-new-btn,
+    .task-hub-new-btn {
+        min-height: 32px;
+        height: 32px;
+        padding: 0 10px;
+        font-size: .78rem;
+    }
+}
+
 @media (max-width: 639px) {
     .task-hub-toolbar {
         flex-wrap: nowrap;
+        justify-content: center;
         gap: .35rem;
     }
 
     .task-hub-toolbar .ui-segments {
         flex: 0 1 auto;
         flex-wrap: nowrap;
-        padding: .15rem;
-        gap: .12rem;
+        padding: 0;
+        gap: .25rem;
         border-radius: var(--ui-radius-control);
     }
 
     .task-hub-toolbar .ui-segment {
         min-height: 32px;
-        padding: .22rem .42rem;
-        gap: .25rem;
-        font-size: .75rem;
+        padding: .24rem .6rem;
+        gap: .28rem;
+        font-size: .78rem;
         line-height: 1.2;
     }
 
     .task-hub-toolbar .ui-segment .ui-icon {
-        width: .82rem;
-        height: .82rem;
+        width: .85rem;
+        height: .85rem;
     }
 
     .task-hub-query-row {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: .5rem;
+    }
+
+    .task-hub-scope {
+        grid-column: 1 / -1;
+        justify-self: start;
+        margin-inline-start: 0;
+        padding: .15rem;
+    }
+
+    .task-hub-scope .ui-segment {
+        min-height: 30px;
+        padding: .22rem .55rem;
+        font-size: .78rem;
     }
 
     .task-hub-query-row .task-hub-field {

@@ -221,6 +221,94 @@ async def test_direct_delete_rechecks_concurrent_lane_assignment(drill, workspac
         assert (await Source.objects.get(id=shared)).owner_task_id == owner
 
 
+@pytest.mark.parametrize("operation", ["construct", "replace", "append", "remove", "clear"])
+async def test_schedule_source_projection_cannot_write_links(drill, workspace, vk_sources, operation):
+    from sqlalchemy.orm import selectinload
+
+    shared = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db:
+            source = await db.get(Source, shared)
+            other = Source(
+                tenant_id=tenant,
+                platform_id=source.platform_id,
+                name="Another shared source",
+                source_type=source.source_type,
+                external_id="another",
+            )
+            db.add(other)
+            await db.flush()
+            if operation == "construct":
+                task = AgentTask(tenant_id=tenant, name="New", job_type="collect", cron_expr="@once", sources=[source])
+                db.add(task)
+                await db.flush()
+                expected = []
+            else:
+                task_id = await _schedule(db, tenant, "Explicit")
+                await db.execute(agent_task_sources.insert().values(agent_task_id=task_id, source_id=shared))
+                task = await db.get(AgentTask, task_id, options=[selectinload(AgentTask.sources)])
+                assert task.sources == [source]
+                if operation == "replace":
+                    task.sources = [other]
+                elif operation == "append":
+                    task.sources.append(other)
+                elif operation == "remove":
+                    task.sources.remove(source)
+                else:
+                    task.sources.clear()
+                expected = [shared]
+
+            await db.flush()
+            assert await AgentTask.objects.get_sources(task.id, session=db) == expected
+            # A fresh projection, not the caller's local list, controls the next admission.
+            await db.refresh(task, attribute_names=["sources"])
+            assert [row.id for row in task.sources] == expected
+            if expected:
+                assert [row.id for row in await _resolve_sources(task)] == [shared]
+            else:
+                assert not task.sources
+            await db.rollback()
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+async def test_schedule_removal_leaves_link_cleanup_to_the_fk(drill, workspace, vk_sources, loaded):
+    from sqlalchemy import event
+
+    tenant = workspace.tenants[0].id
+    shared = vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db:
+            task_id = await _schedule(db, tenant, "Removal")
+            await db.execute(agent_task_sources.insert().values(agent_task_id=task_id, source_id=shared))
+            point = await db.begin_nested()
+            task = await db.get(AgentTask, task_id)
+            if loaded:
+                await db.refresh(task, attribute_names=["sources"])
+                assert [source.id for source in task.sources] == [shared]
+            connection = (await db.connection()).sync_connection
+            statements = []
+
+            def capture(conn, cursor, statement, parameters, context, executemany):
+                if "agent_task_sources" in statement:
+                    statements.append(statement)
+
+            event.listen(connection, "before_cursor_execute", capture)
+            try:
+                await db.delete(task)
+                await db.flush()
+            finally:
+                event.remove(connection, "before_cursor_execute", capture)
+            assert not statements
+            assert not await db.scalar(
+                select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == task_id)
+            )
+            assert await db.get(Source, shared) is not None
+            await point.rollback()
+            assert await AgentTask.objects.get_sources(task_id, session=db) == [shared]
+            await db.rollback()
+
+
 async def _loaded(task_id):
     return (await AgentTask.objects.filter(id=task_id).prefetch_related("sources"))[0]
 

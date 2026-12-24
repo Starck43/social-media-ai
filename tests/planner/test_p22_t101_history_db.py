@@ -3,7 +3,7 @@
 import builtins
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 
 import httpx
@@ -16,7 +16,7 @@ from app.agent.toolset import tasks, work_tasks
 from app.api.v1.endpoints import tasks as api
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
-from app.core.permissions import get_current_user
+from app.core.permissions import PermissionDeniedError, get_current_user
 from app.core.pii import encrypt_pii
 from app.core.tenant_context import current_tenant_id
 from app.models import AgentTask, Job, Source, TenantUser
@@ -32,7 +32,7 @@ from app.services.planner.legacy_migration import (
     fingerprint,
 )
 from app.services.task_plans import read_saved_task_plan
-from app.services.task_results import schedule_detail
+from app.services.task_results import schedule_detail, task_configuration
 from app.services.user.auth import get_authenticated_user
 from app.services.workspace.task_surface import _mapped_task_ids
 from app.tasks.maintenance import check_guards
@@ -592,9 +592,8 @@ async def test_legacy_definition_rechecks_plan_and_role_before_projecting(histor
         assert "PRIVATE" not in str(limited)
 
 
-@pytest.mark.parametrize("key", [True, 1.0, "1", None, 0, -1, 2**31])
-async def test_invalid_schedule_id_never_reaches_sql(history, key):
-    old, _, _ = history
+@contextmanager
+def _observed_sql():
     statements = []
 
     def observe(_connection, _cursor, statement, *_args):
@@ -603,12 +602,77 @@ async def test_invalid_schedule_id_never_reaches_sql(history, key):
     engine = async_engine.sync_engine
     event.listen(engine, "before_cursor_execute", observe)
     try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+
+
+@pytest.mark.parametrize("key", [True, 1.0, "1", None, 0, -1, 2**31])
+async def test_invalid_schedule_id_never_reaches_sql(history, key):
+    old, _, _ = history
+    with _observed_sql() as statements:
         assert await schedule_detail(key) is None
         assert statements == []
         assert (await schedule_detail(old.id)).name == old.name
         assert any("legacy_task_ids" in sql and "FOR SHARE" in sql for sql in statements)
-    finally:
-        event.remove(engine, "before_cursor_execute", observe)
+
+
+@pytest.fixture
+async def chat_plan(history, workspace, vk_sources):
+    """P8-T39 used pre-mapping grants. Exercise the real source relationship and scope."""
+    old, mirror, _ = history
+    local, _ = vk_sources
+    payload = _selected_plan(local)
+    payload["task_plan"].update(scenario_id=12, api_token="PRIVATE_TOKEN_SENTINEL")
+    payload["provider_token"] = "SECRET_SENTINEL"
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(LegacyTaskId).where(LegacyTaskId.task_id == mirror.id))
+        row = await db.get(AgentTask, old.id)
+        row.job_type = "analyze"
+        row.payload = payload
+        await db.execute(agent_task_sources.insert().values(agent_task_id=old.id, source_id=local))
+    grants = frozenset((model, ActionType.VIEW) for model in ("agenttask", "source", "agentscenario"))
+    with workspace.scope(grants=grants):
+        yield old.id
+
+
+async def test_task_configuration_denial_happens_before_any_query(chat_plan, workspace):
+    with workspace.scope(grants=frozenset()), _observed_sql() as statements:
+        with pytest.raises(PermissionDeniedError):
+            await task_configuration(chat_plan)
+        assert statements == []
+
+
+async def test_task_configuration_returns_canonical_plan_without_raw_payload(chat_plan, vk_sources):
+    with _observed_sql() as statements:
+        result = await task_configuration(chat_plan)
+    assert any("JOIN t12_drill.agent_task_sources" in sql for sql in statements)
+    assert result["plan_status"] == "available"
+    assert result["plan"]["goal"] == "Find recent public updates"
+    assert result["plan"]["source_ids"] == [vk_sources[0]]
+    assert result["plan"]["window"] == {"type": "rolling", "days": 14}
+    assert result["plan"]["scenario_id"] == 12
+    assert "PRIVATE_TOKEN_SENTINEL" not in str(result)
+    assert "SECRET_SENTINEL" not in str(result)
+    assert "api_token" not in str(result)
+
+
+async def test_task_configuration_hides_stale_selected_scope(chat_plan, vk_sources):
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, chat_plan)
+        row.payload = {**row.payload, "task_plan": {**row.payload["task_plan"], "source_ids": [vk_sources[1]]}}
+    result = await task_configuration(chat_plan)
+    assert result["plan"] is None
+    assert result["plan_status"] == "scope_changed"
+
+
+async def test_task_configuration_hides_source_scope_without_source_view(chat_plan, workspace):
+    grants = frozenset({("agenttask", ActionType.VIEW), ("agentscenario", ActionType.VIEW)})
+    with workspace.scope(grants=grants), _observed_sql() as statements:
+        result = await task_configuration(chat_plan)
+    assert result["plan"] is None
+    assert result["plan_status"] == "source_access_required"
+    assert not any("JOIN t12_drill.agent_task_sources" in sql for sql in statements)
 
 
 async def test_unmapped_nonpositive_id_cannot_consume_a_live_page(history):

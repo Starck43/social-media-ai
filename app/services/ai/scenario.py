@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from collections.abc import Iterable
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -295,7 +296,7 @@ async def _scenario_schedule_model(session):
     return AgentTask
 
 
-async def linked_source_scenario(source_id: int, tenant_id: int) -> AgentScenario | None:
+async def linked_source_scenario(source_id: int, tenant_id: int, *, session=None) -> AgentScenario | None:
     """A taskless run inherits a pin only when all active explicit pins agree.
 
     Include paused schedules as before. Native task plans are private to their
@@ -307,8 +308,8 @@ async def linked_source_scenario(source_id: int, tenant_id: int) -> AgentScenari
     from app.core.database import async_session_maker
     from app.models import Source
 
-    async with async_session_maker() as session:
-        schedule = await _scenario_schedule_model(session)
+    async with nullcontext(session) if session is not None else async_session_maker() as db:
+        schedule = await _scenario_schedule_model(db)
         if schedule is None:
             return None
         pins = (
@@ -317,7 +318,7 @@ async def linked_source_scenario(source_id: int, tenant_id: int) -> AgentScenari
             .where(schedule.tenant_id == tenant_id, Source.tenant_id == tenant_id, Source.id == source_id)
         )
         scenarios = await AgentScenario.objects.filter(
-            AgentScenario.id.in_(pins), session=session, tenant_id=tenant_id, is_active=True
+            AgentScenario.id.in_(pins), session=db, tenant_id=tenant_id, is_active=True
         ).limit(2)
         return scenarios[0] if len(scenarios) == 1 else None
 

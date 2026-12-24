@@ -731,7 +731,7 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
         """Keep staged rows needed by another active or queued context in its date window."""
         from app.models import AnalyzedContentReceipt, CollectedItem, Job
         from app.services.collection.source_deletion import legacy_source_storage
-        from app.services.collection.staged_consumers import canonical_consumers
+        from app.services.collection.staged_consumers import canonical_consumers, historical_consumers
 
         rows = (
             await session.scalars(
@@ -752,7 +752,9 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
         dates = {row.content_hash: row.published_at.date() if row.published_at is not None else None for row in rows}
         pending.update(set(hashes) - dates.keys())
         if await legacy_source_storage(session, staged=True):
-            await self._legacy_consumers(source_id, tenant_id, dates, current_fingerprint, pending, context_hashes)
+            await historical_consumers(
+                session, source_id, tenant_id, dates, current_fingerprint, pending, context_hashes
+            )
         elif await session.scalar(
             select(Job.id)
             .where(
@@ -791,122 +793,6 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
                     eligible - completed.get(fingerprint, set()) - completed_by_scenario.get(scenario_id, set())
                 )
         return pending
-
-    @staticmethod
-    async def _legacy_consumers(source_id, tenant_id, dates, current_fingerprint, pending, context_hashes):
-        from app.models import AgentScenario, Job, Source
-        from app.models.managers.agent_task_manager import AgentTaskManager
-        from app.services.ai.analysis_context import analysis_fingerprint
-        from app.services.ai.scenario_schema import compile_scenario_output
-        from app.utils.date_parsing import universal_date_parser
-
-        hashes = dates.keys()
-        contexts: list[tuple[Any, dict[str, Any], dict[str, Any]]] = []
-        task_manager = AgentTaskManager()
-        scheduled = await task_manager.filter(
-            tenant_id=tenant_id, is_active=True, job_type__in=["analyze", "collect"]
-        ).prefetch_related("sources", "agent_scenario")
-        jobs = await Job.objects.filter(
-            tenant_id=tenant_id, status__in=["pending", "running"], job_type__in=["analyze", "collect"]
-        ).limit(201)
-        if len(jobs) > 200:
-            # A truncated queue is not proof of complete consumption.
-            pending.update(hashes)
-            return
-        queued_task_ids = {job.agent_task_id for job in jobs if job.agent_task_id}
-        queued_payloads = {job.agent_task_id: job.payload for job in jobs if job.agent_task_id}
-        queued = (
-            await task_manager.filter(
-                tenant_id=tenant_id, id__in=list(queued_task_ids), job_type__in=["analyze", "collect"]
-            ).prefetch_related("sources", "agent_scenario")
-            if queued_task_ids
-            else []
-        )
-        known_ids = set()
-        for task in scheduled:
-            if task.id in known_ids:
-                continue
-            known_ids.add(task.id)
-            contexts.append((task, task.payload if isinstance(task.payload, dict) else {}, {}))
-        for task in queued:
-            job_payload = queued_payloads.get(task.id)
-            contexts.append(
-                (
-                    task,
-                    task.payload if isinstance(task.payload, dict) else {},
-                    job_payload if isinstance(job_payload, dict) else {},
-                )
-            )
-        for job in jobs:
-            if job.agent_task_id is not None or job.job_type != "analyze":
-                continue
-            job_payload = job.payload if isinstance(job.payload, dict) else {}
-            source_ids = job_payload.get("source_ids")
-            if isinstance(source_ids, list) and source_ids and source_id not in source_ids:
-                continue
-            contexts.append((None, {}, job_payload))
-
-        default_scenario = await AgentScenario.objects.get_default_scenario(tenant_id=tenant_id)
-        source = await Source.objects.filter(id=source_id, tenant_id=tenant_id).first()
-        for task, task_payload, job_payload in contexts:
-            if task is not None and task.job_type == "collect" and not task_payload.get("analyze_inline"):
-                continue
-            if task is not None and task.sources and all(item.id != source_id for item in task.sources):
-                continue
-            if task is None:
-                scenario = None
-                if job_payload.get("scenario_id"):
-                    scenario = await AgentScenario.objects.filter(
-                        id=job_payload["scenario_id"], tenant_id=tenant_id
-                    ).first()
-                if scenario is None:
-                    from app.services.ai.scenario import linked_source_scenario
-
-                    scenario = await linked_source_scenario(source_id, tenant_id)
-                task_payload = {}
-            else:
-                scenario = task.agent_scenario
-            if scenario is None and task_payload.get("scenario_id"):
-                scenario = await AgentScenario.objects.filter(
-                    id=task_payload["scenario_id"], tenant_id=tenant_id
-                ).first()
-            if scenario is None or not scenario.is_active:
-                scenario = default_scenario
-            if scenario is None or not scenario.is_active:
-                # A broken active context is still a possible future consumer.
-                pending.update(hashes)
-                continue
-            try:
-                output_contract = compile_scenario_output(scenario)
-                fingerprint = analysis_fingerprint(
-                    scenario,
-                    trigger_config=task.trigger_config if task is not None else None,
-                    task_payload=task_payload,
-                    output_schema=output_contract.schema,
-                )
-            except Exception:
-                pending.update(hashes)
-                continue
-            if fingerprint == current_fingerprint:
-                continue
-            effective_dates = job_payload.get("cli_dates") or task_payload.get("cli_dates")
-            if not effective_dates and source is not None and isinstance(source.params, dict):
-                effective_dates = source.params.get("cli_dates")
-            start = end = None
-            if isinstance(effective_dates, dict):
-                start_value = universal_date_parser(effective_dates.get("start_date"))
-                end_value = universal_date_parser(effective_dates.get("end_date"))
-                start = start_value.date() if start_value else None
-                end = end_value.date() if end_value else None
-            eligible = {
-                digest
-                for digest in hashes
-                if dates.get(digest) is None
-                or ((start is None or dates[digest] >= start) and (end is None or dates[digest] <= end))
-            }
-            if eligible:
-                force = task is None and bool(job_payload.get("force_reanalyze"))
-                context_hashes.setdefault((fingerprint, None if force else scenario.id), set()).update(eligible)
 
     @staticmethod
     async def delete_run(session: Any, run_id: int) -> int:

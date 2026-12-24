@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import Text, cast
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import require_permission
 from app.types import ActionType
@@ -13,10 +14,8 @@ from .base_manager import BaseManager
 class AgentScenarioManager(BaseManager):
     """Manager for bot scenario operations.
 
-    No method takes a session: reads go through the queryset, so the tenant
-    guard in `BaseManager` applies. The previous signatures took a caller-owned
-    `AsyncSession` and ran hand-built `select()` statements on it, which
-    bypassed that guard — a scenario from another workspace was reachable.
+    All reads use the tenant-guarded queryset, including default selection
+    inside a caller-owned transaction.
 
     User-facing writes are gated by the caller's platform role
     (`agentscenario.create/update/delete`).
@@ -42,7 +41,9 @@ class AgentScenarioManager(BaseManager):
     async def delete_by_id(self, instance_id: int) -> bool:
         return await super().delete_by_id(instance_id)
 
-    async def get_default_scenario(self, *, tenant_id: Optional[int] = None) -> Optional[object]:
+    async def get_default_scenario(
+        self, *, tenant_id: Optional[int] = None, session: AsyncSession | None = None
+    ) -> Optional[object]:
         """
         Retrieve the default scenario for the tenant in scope.
 
@@ -50,7 +51,7 @@ class AgentScenarioManager(BaseManager):
         exists. `tenant_id` narrows explicitly (operator runs); otherwise the
         ambient tenant context decides.
         """
-        qs = self.filter(is_default=True, is_active=True)
+        qs = self.filter(session=session, is_default=True, is_active=True)
         if tenant_id is not None:
             qs = qs.filter(tenant_id=tenant_id)
         return await qs.first()

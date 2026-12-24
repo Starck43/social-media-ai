@@ -395,6 +395,33 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                 raise ValueError(f"Task {task_id} belongs to workspace outside the job's scope")
             return None
 
+    async def staged_schedules(self, session: AsyncSession, source_id: int, queued_ids: set[int]):
+        """Read active and still queued settings without loading historical relationships."""
+        from sqlalchemy import or_, select
+
+        from app.core.tenant_context import TenantContextError, current_tenant_id
+        from app.models.collection.source import Source
+
+        tenant_id = current_tenant_id()
+        if type(tenant_id) is not int or not 0 < tenant_id <= 2_147_483_647:
+            raise TenantContextError("Staged schedule lookup requires a selected workspace")
+        schedule = await self._schedule_model(session)
+        query = select(
+            schedule.id,
+            schedule.job_type,
+            schedule.is_active,
+            schedule.payload,
+            schedule.trigger_config,
+            schedule.agent_scenario_id,
+            schedule.sources.any().label("has_links"),
+            schedule.sources.any((Source.id == source_id) & (Source.tenant_id == tenant_id)).label("links_source"),
+        ).where(
+            schedule.tenant_id == tenant_id,
+            schedule.job_type.in_(("analyze", "collect")),
+            or_(schedule.is_active.is_(True), schedule.id.in_(queued_ids)),
+        )
+        return (await session.execute(query)).all()
+
     async def pipeline_schedule_state(self, task_id: int):
         """Recheck live activation without reloading the admitted configuration."""
         from sqlalchemy import select

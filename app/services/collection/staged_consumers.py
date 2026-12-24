@@ -147,3 +147,152 @@ async def canonical_consumers(session, rows, current_fingerprint):
             if fingerprint != current_fingerprint:
                 contexts.setdefault((fingerprint, scenario.id), set()).update(eligible)
     return pending, contexts
+
+
+def _reads_staged_source(source, task, payload):
+    """Match explicit links and admitted plan snapshots without widening a private lane."""
+    from app.jobs.source_activity import job_source_ids
+
+    if source.lane_private and (task is None or task.id != source.owner_task_id):
+        return False
+    if task is None:
+        return source.id in job_source_ids(payload, None, {}, {source.id})
+    plan = (task.payload or {}).get("task_plan")
+    if isinstance(plan, dict) and plan.get("source_scope") in ("selected", "all", "discovery"):
+        snapshot = {**payload, "task_plan": plan}
+        return source.id in job_source_ids(snapshot, None, {}, {source.id})
+    return task.links_source or (not task.has_links and not source.lane_private)
+
+
+def _window_hashes(dates, task_payload, payload):
+    from app.utils.date_parsing import parse_date
+
+    # Both handlers resolve the run window before reading any individual
+    # source. A leftover source.params window cannot narrow their backlog.
+    window = payload.get("cli_dates") or task_payload.get("cli_dates")
+    if not isinstance(window, dict) or "staged_window" in payload:
+        return dates.keys()
+    start = parse_date(window.get("start_date"))
+    end = parse_date(window.get("end_date"))
+    return {
+        digest
+        for digest, day in dates.items()
+        if day is None or ((start is None or day >= start) and (end is None or day <= end))
+    }
+
+
+async def historical_consumers(session, source_id, tenant_id, dates, current_fingerprint, pending, context_hashes):
+    """Resolve each historical consumer under the caller's source-storage guard."""
+    from app.core.tenant_context import current_tenant_id
+    from app.jobs.source_activity import ACTIVE_JOB_STATUSES, SOURCE_JOB_TYPES, job_source_ids
+    from app.models import AgentScenario, Job, Source
+    from app.services.ai.scenario import linked_source_scenario
+
+    selected = current_tenant_id()
+    if type(selected) is not int or selected != tenant_id:
+        # A platform bypass cannot stand in for a worker's selected workspace.
+        pending.update(dates)
+        return
+    jobs = (
+        await Job.objects.filter(
+            session=session,
+            tenant_id=tenant_id,
+            status__in=list(ACTIVE_JOB_STATUSES),
+            job_type__in=list(SOURCE_JOB_TYPES),
+        )
+        .values(Job.agent_task_id, Job.job_type, Job.payload)
+        .limit(201)
+        .rows()
+    )
+    if len(jobs) > 200:
+        pending.update(dates)
+        return
+
+    queued_ids = {job.agent_task_id for job in jobs if job.agent_task_id is not None}
+    schedules = await Job.objects.staged_schedules(session, source_id, queued_ids)
+    by_id = {task.id: task for task in schedules}
+    if queued_ids - by_id.keys():
+        pending.update(dates)
+        return
+    # A schedule is a future consumer in its own right. Each issued Job
+    # may have a distinct window, even after the schedule has been paused.
+    contexts = [(task, task.job_type, {}) for task in schedules if task.is_active]
+    contexts.extend((by_id.get(job.agent_task_id), job.job_type, job.payload) for job in jobs)
+    if not contexts:
+        return
+    source = (
+        await Source.objects.filter(session=session, tenant_id=tenant_id, id=source_id)
+        .values(
+            Source.id,
+            Source.lane_private,
+            Source.owner_task_id,
+        )
+        .first_row()
+    )
+    if source is None:
+        pending.update(dates)
+        return
+    analyses = []
+    for task, kind, payload in contexts:
+        if not isinstance(payload, dict) or (task is not None and not isinstance(task.payload, dict)):
+            pending.update(dates)
+            return
+        task_payload = task.payload if task is not None else {}
+        if "retry_of_job_id" in payload:
+            # A detached replay uses frozen settings and may have a private
+            # lane. Live links and defaults cannot prove its work complete.
+            if source_id in job_source_ids(payload, None, {}, {source_id}):
+                pending.update(dates)
+                return
+            continue
+        if kind == "collect":
+            inline = task_payload.get("analyze_inline")
+            if not (payload.get("analyze_inline") if inline is None else inline):
+                continue
+        if not _reads_staged_source(source, task, payload):
+            continue
+        pin = task.agent_scenario_id if task is not None else None
+        scenario_id = pin or task_payload.get("scenario_id") or payload.get("scenario_id")
+        if scenario_id is not None and (type(scenario_id) is not int or not 0 < scenario_id <= 2_147_483_647):
+            pending.update(dates)
+            return
+        analyses.append((task, payload, scenario_id))
+
+    if not analyses:
+        return
+    scenario_ids = {sid for _, _, sid in analyses if sid is not None}
+    scenarios = {
+        row.id: row
+        for row in await AgentScenario.objects.filter(session=session, tenant_id=tenant_id, id__in=list(scenario_ids))
+    }
+    if any(task is None and sid is None for task, _, sid in analyses):
+        scenarios[None] = await linked_source_scenario(source_id, tenant_id, session=session)
+    default = await AgentScenario.objects.get_default_scenario(tenant_id=tenant_id, session=session)
+    for task, payload, scenario_id in analyses:
+        task_payload = task.payload if task is not None else {}
+        scenario = scenarios.get(scenario_id) if scenario_id is not None or task is None else None
+        if scenario is None or not scenario.is_active:
+            plan = task_payload.get("task_plan")
+            if (task is not None and task.agent_scenario_id and scenario is None) or (
+                isinstance(plan, dict) and plan.get("version") == 2
+            ):
+                pending.update(dates)
+                return
+            scenario = default
+        if scenario is None:
+            pending.update(dates)
+            return
+        try:
+            fingerprint = analysis_fingerprint(
+                scenario,
+                trigger_config=task.trigger_config if task is not None else None,
+                task_payload=task_payload,
+                output_schema=compile_scenario_output(scenario).schema,
+            )
+        except Exception:
+            pending.update(dates)
+            return
+        if fingerprint != current_fingerprint:
+            eligible = _window_hashes(dates, task_payload, payload)
+            force = task is None and bool(payload.get("force_reanalyze"))
+            context_hashes.setdefault((fingerprint, None if force else scenario.id), set()).update(eligible)

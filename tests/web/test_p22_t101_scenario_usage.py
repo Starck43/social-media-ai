@@ -328,3 +328,28 @@ async def test_agent_delete_never_coerces_a_scenario_id(workspace, linked):
         }
     async with async_session_maker() as db:
         assert (await db.get(Task, tid)).paused_by_user_id == workspace.user.id
+
+
+async def test_web_delete_checks_workspace_and_argument_before_lookup(workspace, linked):
+    from app.admin.csrf import CSRFTokenManager
+    from app.web.scenarios import scenario_delete
+
+    sid, _ = linked
+    with workspace.scope():
+        request = await _request(workspace)
+        manager = CSRFTokenManager("synthetic scenario deletion")
+        request.app = SimpleNamespace(state=SimpleNamespace(csrf_manager=manager))
+        request.state.web_user = workspace.user
+        request.session = {}
+        token = manager.generate_token()
+        with observed_sql() as queries:
+            response = await scenario_delete(request, sid, "invalid")
+            assert response.headers["location"] == f"/scenarios/{sid}"
+            assert "Сессия истекла" in request.session["_flashes"][-1]["text"]
+            for tenant, value in ((workspace.tenants[0].id, 2**31), (None, sid), (workspace.tenants[1].id, sid)):
+                request.state.tenant_id = tenant
+                response = await scenario_delete(request, value, token)
+                assert response.status_code == 302 and response.headers["location"] == "/scenarios"
+                assert request.session["_flashes"][-1] == {"kind": "error", "text": "Сценарий не найден"}
+            assert queries == []
+        assert await AgentScenario.objects.get(id=sid) is not None

@@ -17,10 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
-from app.models import AgentTask, DigestRun, Tenant, TenantChannel
+from app.models import DigestRun, Tenant, TenantChannel
 from app.services.digest.checkpoints import new_checkpoint
 from app.services.digest.html_parts import SPLITTER_VERSION, split_digest_html
-
+from app.tasks.schedule_storage import legacy_schedules_available
 
 class SnapshotError(ValueError):
     """No new snapshot can be safely created from this request/configuration."""
@@ -75,6 +75,10 @@ async def create_snapshot_in_session(
     if tenant is None:
         raise TenantContextError("Snapshot workspace is missing or inactive")
     if agent_task_id is not None:
+        if not await legacy_schedules_available(session):
+            raise TenantContextError("Snapshot schedule unavailable in this workspace")
+        from app.models import AgentTask
+
         task = await session.scalar(
             select(AgentTask.id)
             .where(AgentTask.id == agent_task_id, AgentTask.tenant_id == tenant_id, AgentTask.job_type == "digest")

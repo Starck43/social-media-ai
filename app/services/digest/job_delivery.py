@@ -23,12 +23,13 @@ from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.claim_outcomes import JobClaim
-from app.models import AgentTask, DigestRun, Job, Source, Tenant
+from app.models import DigestRun, Job, Source, Tenant
 from app.services.digest.checkpoint_store import DeliveryAuthorizationError, locked_checkpoint
 from app.services.digest.checkpoints import load_checkpoint
 from app.services.digest.delivery_outcomes import DeliveryFailure, summarize_delivery
 from app.services.digest.html_parts import SPLITTER_VERSION
 from app.services.digest.snapshot_factory import create_snapshot_in_session
+from app.tasks.schedule_storage import legacy_schedules_available
 
 REFERENCE_KEY = "digest_delivery"
 
@@ -110,6 +111,10 @@ async def _owned_job(session, job: Any, *, lock: bool = False) -> Job:
     if active is None:
         raise DeliveryFailure("workspace_inactive")
     if row.agent_task_id is not None:
+        if not await legacy_schedules_available(session):
+            raise DeliveryFailure("schedule_unavailable")
+        from app.models import AgentTask
+
         task = await session.scalar(select(AgentTask.id).where(
             AgentTask.id == row.agent_task_id, AgentTask.tenant_id == row.tenant_id,
             AgentTask.job_type == "digest", AgentTask.is_active.is_(True),
@@ -124,19 +129,30 @@ async def assert_legacy_allowed(*, agent_task_id: int | None, period: str) -> No
     if agent_task_id is None:
         return
     from app.services.digest.builder import period_bounds
+    tenant_id = _scope()
     start, end = period_bounds(period)
     async with async_session_maker() as session:
-        protected = await session.scalar(select(DigestRun.id).where(
-            DigestRun.tenant_id == _scope(), DigestRun.agent_task_id == agent_task_id,
-            DigestRun.period_start == start, DigestRun.period_end == end,
-            DigestRun.delivery_state.is_not(None),
-        ))
+        if not await legacy_schedules_available(session):
+            raise DeliveryFailure("schedule_unavailable")
+        protected = await session.scalar(
+            select(DigestRun.id).where(
+                DigestRun.tenant_id == tenant_id,
+                DigestRun.agent_task_id == agent_task_id,
+                DigestRun.period_start == start,
+                DigestRun.period_end == end,
+                DigestRun.delivery_state.is_not(None),
+            )
+        )
         if protected is not None:
             raise DeliveryFailure("checkpoint_run_requires_job_resume")
-        results = await session.scalars(select(Job.result).where(
-            Job.tenant_id == _scope(), Job.agent_task_id == agent_task_id,
-            Job.job_type == "digest", Job.result.is_not(None),
-        ))
+        results = await session.scalars(
+            select(Job.result).where(
+                Job.tenant_id == tenant_id,
+                Job.agent_task_id == agent_task_id,
+                Job.job_type == "digest",
+                Job.result.is_not(None),
+            )
+        )
         for result in results:
             ref = _reference(result)
             if ref and (ref["start"], ref["end"]) == (start.isoformat(), end.isoformat()):

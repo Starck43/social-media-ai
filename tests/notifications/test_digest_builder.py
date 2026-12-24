@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.core.permissions import get_current_user, has_permission, service_permission_scope
+from app.core.tenant_context import tenant_scope
 from app.models import DigestRun
 from app.models.managers.digest_run_manager import (
     DIGEST_RUN_IN_PROGRESS,
@@ -14,36 +16,18 @@ from app.models.managers.digest_run_manager import (
     DigestRunInProgress,
 )
 from app.services.digest import builder
+from tests.shared.fixtures.digest_workspace import digest_workspace
 from tests.shared.legacy_task_creation import create_legacy_schedule
-from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules
 from tests.shared.platform_catalog import shared_platform
 
-TASK_NAMES = [
-    "it-digest",
-    "it-digest-2",
-    "it-digest-cost",
-    "it-digest-partial",
-    "it-digest-chunks",
-    "it-digest-busy",
-    "it-digest-race",
-    "it-digest-force-race",
-    "it-digest-version",
-]
+pytestmark = pytest.mark.tenancy
 
 
 @pytest.fixture(autouse=True)
-async def _cleanup():
-    from app.core.config import settings
-    from app.core.tenant_context import tenant_scope
-    from app.models import Tenant
-
-    tenant = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
-    with tenant_scope(tenant.id):
-        await DigestRun.objects.delete()
-        await delete_legacy_schedules(name__in=TASK_NAMES)
-        yield
-        await DigestRun.objects.delete()
-        await delete_legacy_schedules(name__in=TASK_NAMES)
+async def digest_scope():
+    async with digest_workspace() as tenant:
+        with tenant_scope(tenant.id):
+            yield tenant
 
 
 async def test_skipped_when_no_channels(monkeypatch):
@@ -74,13 +58,7 @@ async def test_sent_and_idempotent(monkeypatch):
     monkeypatch.setattr("app.channels.registry.broadcast_digest", fake_broadcast)
     monkeypatch.setattr(builder, "_summarize", fake_summarize)
 
-    schedule = await create_legacy_schedule(
-        name="it-digest",
-        cron_expr="0 9 * * *",
-        job_type="digest",
-        payload={"period": "day"},
-        is_active=True,
-    )
+    schedule = await _schedule("it-digest")
 
     result = await builder.build_and_publish(period="day", agent_task_id=schedule.id)
     assert result["status"] == "sent"
@@ -135,13 +113,7 @@ async def test_scheduled_retry_reuses_run_row(monkeypatch):
     monkeypatch.setattr("app.channels.registry.broadcast_digest", fake_broadcast)
     monkeypatch.setattr(builder, "_summarize", fake_summarize)
 
-    schedule = await create_legacy_schedule(
-        name="it-digest-2",
-        cron_expr="0 9 * * *",
-        job_type="digest",
-        payload={"period": "day"},
-        is_active=True,
-    )
+    schedule = await _schedule("it-digest-2")
 
     with pytest.raises(builder.DigestDeliveryError):
         await builder.build_and_publish(period="day", agent_task_id=schedule.id)
@@ -158,9 +130,12 @@ async def test_scheduled_retry_reuses_run_row(monkeypatch):
 
 
 async def _schedule(name):
-    return await create_legacy_schedule(
-        name=name, cron_expr="0 9 * * *", job_type="digest", payload={"period": "day"}, is_active=True
-    )
+    with service_permission_scope("agenttask", "create"):
+        schedule = await create_legacy_schedule(
+            name=name, cron_expr="0 9 * * *", job_type="digest", payload={"period": "day"}, is_active=True
+        )
+    assert not has_permission(get_current_user(), "agenttask", "create")
+    return schedule
 
 
 async def test_partial_delivery_is_terminal_and_not_resent(monkeypatch):
@@ -450,13 +425,7 @@ async def test_retry_accumulates_llm_cost(monkeypatch):
     monkeypatch.setattr("app.channels.registry.broadcast_digest", fake_broadcast)
     monkeypatch.setattr(builder, "_summarize", fake_summarize)
 
-    schedule = await create_legacy_schedule(
-        name="it-digest-cost",
-        cron_expr="0 9 * * *",
-        job_type="digest",
-        payload={"period": "day"},
-        is_active=True,
-    )
+    schedule = await _schedule("it-digest-cost")
 
     with pytest.raises(builder.DigestDeliveryError):
         await builder.build_and_publish(period="day", agent_task_id=schedule.id)
@@ -471,66 +440,65 @@ async def test_retry_accumulates_llm_cost(monkeypatch):
 async def test_handle_digest_wires_sources_and_scenario(monkeypatch):
     """The handler passes the task's sources and scenario analyze_type into the builder."""
     from app.jobs.handlers import handle_digest
-    from app.models import AgentScenario, Platform, Source
+    from app.models import AgentScenario, Source
     from app.types import SourceType
     from tests.shared.legacy_web_form import _replace_task_sources
 
     platform = await shared_platform("vk")
-    source = await Source.objects.create(
-        platform_id=platform.id,
-        name="digest-source",
-        source_type=SourceType.CHANNEL,
-        external_id="digest-source",
-        is_active=True,
-    )
-    scenario = await AgentScenario.objects.create(
-        name="digest-scn",
-        analysis_types=["toxicity", "brand_mentions"],
-    )
-    task = await create_legacy_schedule(
-        name=f"t_{uuid.uuid4().hex[:6]}",
-        job_type="digest",
-        cron_expr="@once",
-        payload={"period": "week", "group_by": "sources"},
-        agent_scenario_id=scenario.id,
-        is_active=True,
-    )
-    try:
+    with service_permission_scope("source", "create"):
+        source = await Source.objects.create(
+            platform_id=platform.id,
+            name="digest-source",
+            source_type=SourceType.CHANNEL,
+            external_id="digest-source",
+            is_active=True,
+        )
+    with service_permission_scope("agentscenario", "create"):
+        scenario = await AgentScenario.objects.create(
+            name="digest-scn",
+            analysis_types=["toxicity", "brand_mentions"],
+        )
+    with service_permission_scope("agenttask", "create"):
+        task = await create_legacy_schedule(
+            name=f"t_{uuid.uuid4().hex[:6]}",
+            job_type="digest",
+            cron_expr="@once",
+            payload={"period": "week", "group_by": "sources"},
+            agent_scenario_id=scenario.id,
+            is_active=True,
+        )
+    with service_permission_scope("agenttask", "update"):
         await _replace_task_sources(task.id, [source.id], task.tenant_id)
 
-        captured = {}
+    assert not has_permission(get_current_user(), "agenttask", "update")
+    captured = {}
 
-        async def fake_build(period, agent_task_id, force, source_ids, group_by, time_breakdown, scenario_id):
-            captured.update(
-                period=period,
-                agent_task_id=agent_task_id,
-                force=force,
-                source_ids=source_ids,
-                group_by=group_by,
-                time_breakdown=time_breakdown,
-                scenario_id=scenario_id,
-            )
-            return {"status": "sent", "results": {}}
+    async def fake_build(period, agent_task_id, force, source_ids, group_by, time_breakdown, scenario_id):
+        captured.update(
+            period=period,
+            agent_task_id=agent_task_id,
+            force=force,
+            source_ids=source_ids,
+            group_by=group_by,
+            time_breakdown=time_breakdown,
+            scenario_id=scenario_id,
+        )
+        return {"status": "sent", "results": {}}
 
-        monkeypatch.setattr("app.services.digest.builder.build_and_publish", fake_build)
-        await handle_digest({"agent_task_id": task.id})
+    monkeypatch.setattr("app.services.digest.builder.build_and_publish", fake_build)
+    await handle_digest({"agent_task_id": task.id})
 
-        assert captured["period"] == "week"
-        assert captured["source_ids"] == [source.id]
-        assert captured["group_by"] == "sources"
-        assert captured["time_breakdown"] is False
-        assert captured["scenario_id"] == scenario.id
-    finally:
-        await delete_legacy_schedule(task.id)
-        await AgentScenario.objects.delete_by_id(scenario.id)
-        await Source.objects.delete_by_id(source.id)
+    assert captured["period"] == "week"
+    assert captured["source_ids"] == [source.id]
+    assert captured["group_by"] == "sources"
+    assert captured["time_breakdown"] is False
+    assert captured["scenario_id"] == scenario.id
 
 
-async def test_broadcast_digest_sends_to_tenant_digest_targets(monkeypatch):
+async def test_broadcast_digest_sends_to_tenant_digest_targets(monkeypatch, digest_scope):
     """Step 3: every active tenant channel with is_digest_target=True gets the digest."""
     from app.channels import registry as registry_module
-    from app.core.tenant_context import tenant_scope
-    from app.models import Tenant, TenantChannel
+    from app.models import TenantChannel
 
     sent = []
 
@@ -543,24 +511,16 @@ async def test_broadcast_digest_sends_to_tenant_digest_targets(monkeypatch):
     monkeypatch.setattr(registry_module.settings, "MAX_CHANNEL_ID", "")
     monkeypatch.setattr(registry_module, "get_channel", lambda name: StubChannel())
 
-    tenant = await Tenant.objects.get(slug="owner")
-    rows = [
+    telegram, maximum, private = (f"digest-{uuid.uuid4().hex}" for _ in range(3))
+    for channel, destination, kind, active in (
+        ("telegram", telegram, "channel", True),
+        ("max", maximum, "channel", True),
+        ("telegram", private, "private", False),
+    ):
         await TenantChannel.objects.create(
-            tenant_id=tenant.id, channel="telegram", chat_id="111", kind="channel", is_digest_target=True
-        ),
-        await TenantChannel.objects.create(
-            tenant_id=tenant.id, channel="max", chat_id="222", kind="channel", is_digest_target=True
-        ),
-        await TenantChannel.objects.create(
-            tenant_id=tenant.id, channel="telegram", chat_id="333", kind="private", is_digest_target=False
-        ),
-    ]
-    try:
-        with tenant_scope(tenant.id):
-            results = await registry_module.broadcast_digest("hello")
-        assert len(sent) == 2
-        assert ("111", "hello") in sent and ("222", "hello") in sent
-        assert len(results) == 2
-    finally:
-        for row in rows:
-            await TenantChannel.objects.delete_by_id(row.id)
+            tenant_id=digest_scope.id, channel=channel, chat_id=destination, kind=kind, is_digest_target=active
+        )
+    results = await registry_module.broadcast_digest("hello")
+    assert len(sent) == 2
+    assert (telegram, "hello") in sent and (maximum, "hello") in sent
+    assert len(results) == 2

@@ -13,6 +13,7 @@ from app.services.digest import snapshot_factory as module
 from app.services.digest.checkpoint_store import locked_checkpoint
 from app.services.digest.checkpoints import next_parts
 from app.services.digest.snapshot_factory import SnapshotConflict, SnapshotError, create_snapshot
+from tests.shared.fixtures.digest_workspace import digest_workspace
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
@@ -20,11 +21,8 @@ pytestmark = pytest.mark.tenancy
 
 @pytest.fixture
 async def workspace():
-    tenant = await Tenant.objects.create(slug=f"snapshot-{uuid4().hex}", name="Snapshot", plan="business")
-    try:
+    async with digest_workspace() as tenant:
         yield tenant
-    finally:
-        await Tenant.objects.delete_by_id(tenant.id)
 
 
 async def binding(tenant, **kwargs):
@@ -95,20 +93,18 @@ async def test_failure_after_id_allocation_rolls_back_entire_snapshot(workspace,
 
 
 async def test_only_current_owned_active_targets_and_normalized_dedup(workspace):
-    first = await binding(workspace, chat_id="@MixedCase")
-    await binding(workspace, chat_id="@mixedcase")
+    destination = f"@MixedCase{uuid4().hex[:12]}"
+    first = await binding(workspace, chat_id=destination)
+    await binding(workspace, chat_id=destination.lower())
     await binding(workspace, is_active=False)
     await binding(workspace, is_digest_target=False)
-    other = await Tenant.objects.create(slug=f"foreign-snapshot-{uuid4().hex}", name="Other", plan="business")
-    try:
+    async with digest_workspace() as other:
         await binding(other)
         with tenant_scope(workspace.id):
             ref = await create_snapshot(**args())
             targets = (await DigestRun.objects.get(id=ref.run_id)).delivery_state["targets"]
             assert len(targets) == 1 and targets[0]["binding_id"] == first.id
-            assert targets[0]["destination_id"] == "@mixedcase"
-    finally:
-        await Tenant.objects.delete_by_id(other.id)
+            assert targets[0]["destination_id"] == destination.lower()
 
 
 async def test_no_targets_or_inactive_workspace_creates_no_run(workspace):
@@ -150,8 +146,7 @@ async def test_bad_identity_window_or_cost_creates_no_run(workspace, change):
 
 async def test_schedule_must_be_owned_and_digest_type(workspace):
     await binding(workspace)
-    other = await Tenant.objects.create(slug=f"foreign-task-{uuid4().hex}", name="Other", plan="business")
-    try:
+    async with digest_workspace() as other:
         with tenant_scope(other.id):
             with service_permission_scope("agenttask", "create"):
                 foreign = await create_legacy_schedule(name="snapshot-task", cron_expr="0 9 * * *", job_type="digest")
@@ -166,8 +161,6 @@ async def test_schedule_must_be_owned_and_digest_type(workspace):
                 with pytest.raises(TenantContextError):
                     await create_snapshot(**args(agent_task_id=task_id))
             assert await DigestRun.objects.filter() == []
-    finally:
-        await Tenant.objects.delete_by_id(other.id)
 
 
 async def test_existing_schedule_window_is_never_overwritten_or_guessed_unsent(workspace):

@@ -25,6 +25,9 @@ async def handle_digest(payload: dict[str, Any], *, load_task, task_payload) -> 
     from app.services.digest.builder import build_and_publish
 
     task = await load_task(payload.get("agent_task_id"))
+    if payload.get("agent_task_id") is not None and task is None:
+        # Only an explicitly manual run may proceed without its scheduled source scope.
+        return {"status": "failed", "error": "schedule_unavailable"}
     resolved_task_payload = task_payload(task)
 
     period = resolved_task_payload.get("period", payload.get("period", "day"))

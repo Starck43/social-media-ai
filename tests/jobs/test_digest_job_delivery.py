@@ -1,7 +1,6 @@
 """Isolated PostgreSQL integration cases. All HTTP/LLM boundaries are mocked.
 
 These tests MUST run with tests/conftest.py's dedicated test database/schema.
-They were prepared, not executed in the implementation sandbox.
 """
 
 import asyncio
@@ -14,7 +13,6 @@ import pytest
 from sqlalchemy import UniqueConstraint
 from sqlalchemy.exc import IntegrityError
 
-from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission, service_permission_scope
 from app.core.tenant_context import tenant_scope
@@ -24,6 +22,7 @@ from app.services.digest import builder
 from app.services.digest import job_delivery as module
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.digest.snapshot_factory import create_snapshot_in_session
+from tests.shared.fixtures.digest_workspace import digest_workspace
 
 pytestmark = pytest.mark.tenancy
 DAY = date(2026, 10, 9)
@@ -31,17 +30,8 @@ DAY = date(2026, 10, 9)
 
 @pytest.fixture
 async def workspace():
-    seed = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
-    tenant = await Tenant.objects.create(
-        slug=f"job-delivery-{uuid4().hex}",
-        name="Delivery",
-        plan="business",
-        plan_holder_user_id=seed.plan_holder_user_id,
-    )
-    try:
+    async with digest_workspace() as tenant:
         yield tenant
-    finally:
-        await Tenant.objects.delete_by_id(tenant.id)
 
 
 @pytest.fixture

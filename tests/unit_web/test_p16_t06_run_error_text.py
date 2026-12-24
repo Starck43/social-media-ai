@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import pytest
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -176,6 +177,114 @@ def test_phase_macro_uses_honest_received_and_covered_labels():
     assert "Получено записей: 5" in html
     assert "Обработано записей: 4 из 5" in html
     assert "не все вложения проанализированы" in html
+
+
+def test_analysis_phase_explains_already_analyzed_only_with_reason():
+    from app.web.task_progress import canonical_run_progress
+
+    env = Environment(
+        loader=ChoiceLoader(
+            [
+                DictLoader({"base.html": "{% block content %}{% endblock %}"}),
+                FileSystemLoader(ROOT / "app/web/templates"),
+            ],
+        ),
+        autoescape=select_autoescape(("html",)),
+    )
+    tpl = env.from_string('{% from "web/_run_progress.html" import canonical_phases %}{{ canonical_phases(phases) }}')
+
+    dedup_view = canonical_run_progress(
+        _run(
+            status="done",
+            steps={
+                "collect": {"status": "done", "count": 55, "sources": [{"source_id": 3190, "staged_items": 0}]},
+                "analyze": {
+                    "status": "done",
+                    "count": 0,
+                    "sources": [{"source_id": 3190, "received": 55, "covered": 0, "reason": "already_analyzed"}],
+                },
+            },
+        )
+    )
+    _, analyze = dedup_view["phases"]
+    assert analyze["reason_text"] == "все записи уже проанализированы ранее — новых результатов нет"
+    dedup_html = tpl.render(phases=dedup_view["phases"])
+    assert "Обработано записей: 0 из 55" in dedup_html
+    assert "все записи уже проанализированы ранее — новых результатов нет" in dedup_html
+
+    plain_view = canonical_run_progress(
+        _run(
+            status="done",
+            steps={
+                "collect": {"status": "done", "count": 55},
+                "analyze": {
+                    "status": "done",
+                    "count": 0,
+                    "sources": [{"source_id": 3190, "received": 55, "covered": 0, "reason": None}],
+                },
+            },
+        )
+    )
+    _, plain_analyze = plain_view["phases"]
+    assert "reason_text" not in plain_analyze
+    assert "уже проанализированы" not in tpl.render(phases=plain_view["phases"])
+
+
+@pytest.mark.asyncio
+async def test_analyze_posts_marks_already_analyzed_only_when_all_hashes_covered(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services import task_run_social
+    from app.services.ai import analyzer as analyzer_mod
+
+    rows = [
+        SimpleNamespace(id=1, source_id=3190, content_hash="h1", as_agent_item=lambda: {"content_hash": "h1"}),
+        SimpleNamespace(id=2, source_id=3190, content_hash="h2", as_agent_item=lambda: {"content_hash": "h2"}),
+    ]
+
+    class FakeSession:
+        async def scalar(self, *_a, **_k):
+            return SimpleNamespace(id=3190, tenant_id=1)
+
+        async def scalars(self, *_a, **_k):
+            return rows
+
+    class FakeParams:
+        targets = {}
+
+    monkeypatch.setattr(task_run_social, "pinned_scenario", lambda *_a: SimpleNamespace(id=10))
+    monkeypatch.setattr(task_run_social, "_retire_task_staged", AsyncMock(return_value=0))
+    monkeypatch.setattr(task_run_social, "_record_uncovered_attempts", AsyncMock(return_value=0))
+    monkeypatch.setattr("app.services.task_parameters.parse_step_parameters", lambda *_a: FakeParams())
+
+    state = {"completed": {"h1", "h2"}}
+
+    class FakeAnalyzer:
+        def __init__(self):
+            self.reported_errors = 0
+            self.completed_hashes = set()
+            self.current_fingerprint = "fp"
+
+        async def analyze_content(self, *_a, **_k):
+            self.completed_hashes = set(state["completed"])
+            return []
+
+    monkeypatch.setattr(analyzer_mod, "AIAnalyzer", FakeAnalyzer)
+    resource = SimpleNamespace(selection=SimpleNamespace(resource_id=3190))
+    context = SimpleNamespace(tenant_id=1, job_id=100, principal_id=2)
+    step = SimpleNamespace(operation="social.analyze", parameters={}, scenario_id=10)
+
+    out_dedup = await task_run_social.analyze_posts(
+        FakeSession(), context, step, {"posts": [[[3190, 1], [3190, 2]]]}, (resource,)
+    )
+    assert out_dedup.coverage == ({"source_id": 3190, "received": 2, "covered": 0, "reason": "already_analyzed"},)
+
+    state["completed"] = {"h1"}
+    out_partial = await task_run_social.analyze_posts(
+        FakeSession(), context, step, {"posts": [[[3190, 1], [3190, 2]]]}, (resource,)
+    )
+    assert out_partial.coverage == ({"source_id": 3190, "received": 2, "covered": 0, "reason": None},)
 
 
 def test_browser_history_refreshes_after_modal_admission_event():

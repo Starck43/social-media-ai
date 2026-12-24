@@ -399,6 +399,8 @@ async def analyze_posts(session, context, step, inputs, resources):
         if uncovered_hashes:
             await _record_uncovered_attempts(source_id=source_id, hashes=uncovered_hashes)
         input_hashes = {row.content_hash for row in rows if isinstance(row.content_hash, str) and row.content_hash}
+        if not analytics and input_hashes and input_hashes <= completed_hashes:
+            limit_codes.add("already_analyzed")
         coverage.append(
             {
                 "source_id": source_id,

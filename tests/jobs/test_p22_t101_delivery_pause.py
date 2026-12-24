@@ -47,6 +47,8 @@ async def test_no_configuration_or_admission_with_rollout_enabled(monkeypatch):
     for kind in ("social.brief", "social.brief.native", "digest.subscription"):
         with pytest.raises(PermissionError, match="scheduled_delivery_paused"):
             await JobManager().enqueue(kind)
+        with pytest.raises(PermissionError, match="scheduled_delivery_paused"):
+            await JobManager().enqueue(kind, agent_task_id=1)
     assert not any(delivery_paused(kind) for kind in ("digest", "collect", "analyze", "planner.events.daily"))
 
 

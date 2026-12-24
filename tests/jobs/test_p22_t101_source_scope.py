@@ -338,6 +338,62 @@ async def test_source_replacement_cannot_bypass_an_owned_job(drill, workspace, v
             assert list(await db.scalars(select(Job.id).where(Job.agent_task_id == task))) == [first.id]
 
 
+@pytest.mark.parametrize(
+    "method,kind",
+    [
+        ("enqueue", "digest"),
+        ("enqueue", "collect"),
+        ("enqueue", "analyze"),
+        ("admit_source_job", "collect"),
+        ("admit_source_job", "analyze"),
+    ],
+)
+async def test_intact_schedule_cannot_authorize_new_queue_work(drill, workspace, vk_sources, method, kind):
+    from app.models.managers.job_manager import JobManager
+    from app.tasks.schedule_storage import ScheduleRetired
+
+    tenant = workspace.tenants[0].id
+    manager = JobManager()
+    submit = getattr(manager, method)
+    payload = {"source_ids": [vk_sources[0]]}
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            schedule = await _schedule(db, tenant, "Existing schedule", kind)
+        with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
+            await submit(kind, payload, agent_task_id=schedule)
+        async with async_session_maker() as db, db.begin():
+            for reference in (schedule, 0, False):
+                with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
+                    await submit(kind, payload, agent_task_id=reference, session=db)
+            assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None
+            manual = await submit(kind, payload, agent_task_id=None, session=db)
+            assert manual.agent_task_id is None and manual.tenant_id == tenant
+        async with async_session_maker() as db:
+            assert list(await db.scalars(select(Job.id).where(Job.tenant_id == tenant))) == [manual.id]
+
+
+async def test_linked_inline_source_stops_before_claim_or_dispatch(drill, workspace, vk_sources):
+    from datetime import datetime, timedelta, timezone
+
+    from app.jobs.dispatcher import run_job_inline
+    from app.tasks.schedule_storage import ScheduleRetired
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            schedule = await _schedule(db, tenant, "Inline")
+        with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
+            # The pre-fence comparison must never reach a live handler.
+            await run_job_inline(
+                "collect",
+                {"source_ids": [vk_sources[0]]},
+                agent_task_id=schedule,
+                run_at=datetime.now(timezone.utc) + timedelta(days=1),
+            )
+        async with async_session_maker() as db:
+            assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None
+
+
 @pytest.mark.parametrize("method", ["admit", "collect", "analyze", "proposal"])
 async def test_stale_schedule_cannot_create_work(drill, workspace, vk_sources, method):
     from app.models import BotAction

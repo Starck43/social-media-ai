@@ -9,6 +9,8 @@ T06 — nothing here re-implements rights, versions or admission.
 import json
 from typing import Annotated, Literal
 
+from fastapi import Depends, Header, HTTPException, Path, Query
+
 from app.api.deps import require_model_perm
 from app.api.v1.conventions import business_router, validate_business_routes
 from app.core.tenant_context import current_tenant_id
@@ -55,15 +57,12 @@ from app.schemas.work_tasks import (
     WorkTaskUpdate,
     WorkTaskVersion,
 )
-from app.types import ActionType
-from fastapi import Depends, Header, HTTPException, Path, Query
-
 from app.services.commands.task_closure import task_closure_service
 from app.services.commands.task_decisions import task_decision_service
 from app.services.commands.task_deletion import task_deletion_service
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import CanonicalTaskOut, task_service
-from app.services.planner.legacy_migration import project_legacy_task
+from app.services.planner.legacy_identity import project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_editor_drafts import save_draft
 from app.services.task_execution_plans import execution_plan_service
@@ -74,6 +73,7 @@ from app.services.workspace.task_result_deletion import delete_task_results
 from app.services.workspace.task_results_data import task_results_data
 from app.services.workspace.task_run_window import run_window
 from app.services.workspace.task_surface import canonical_task_actions
+from app.types import ActionType
 
 router = business_router("tasks", permission=require_model_perm("plannertask", ActionType.VIEW))
 

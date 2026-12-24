@@ -301,7 +301,7 @@ async def tracker_action(request: Request):
 async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
     """Resolve a historical ID without confusing it with a canonical task ID."""
     from app.core.tenant_context import current_tenant_id
-    from app.services.planner.legacy_migration import project_legacy_task
+    from app.services.planner.legacy_identity import project_legacy_task
 
     if not _can(request, "plannertask"):
         return None

@@ -399,8 +399,7 @@ async def work_task_decide(task_id: int, confirmation: str, reason: str = "") ->
 
 async def work_task_resolve_legacy(namespace: str, legacy_id: int) -> dict:
     from app.core.tenant_context import current_tenant_id
-
-    from app.services.planner.legacy_migration import project_legacy_task
+    from app.services.planner.legacy_identity import project_legacy_task
 
     projected = await _call(project_legacy_task(current_tenant_id(), namespace, legacy_id))
     if _failed(projected):

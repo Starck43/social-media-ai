@@ -271,24 +271,26 @@ def test_legacy_resolution_translates_map_and_projection_refusals(monkeypatch, c
     from app.agent.toolset import work_tasks as tool
     from app.core import database
     from app.core.tenant_context import tenant_scope
-    from app.services.planner import legacy_migration
+    from app.services.planner import legacy_identity
 
     @asynccontextmanager
     async def session_factory():
         yield object()
 
     async def lookup(*_args, **_kwargs):
+        assert _kwargs == {"tenant_id": 1, "namespace": "planner", "legacy_id": 1}
         if case == "invalid":
-            raise legacy_migration.LegacyIdentityError("invalid_legacy_namespace")
+            raise legacy_identity.LegacyIdentityError("invalid_legacy_namespace")
         return None if case == "missing" else SimpleNamespace(id=2)
 
     async def project(*_args, **_kwargs):
+        assert _args == (2,)
         if case == "denied":
             raise PermissionError("denied")
         raise PlannerUnavailable("gone")
 
     monkeypatch.setattr(database, "async_session_maker", session_factory)
-    monkeypatch.setattr(legacy_migration, "resolve_legacy_task", lookup)
+    monkeypatch.setattr(legacy_identity, "resolve_legacy_task", lookup)
     monkeypatch.setattr(api.task_service, "get", project)
     with tenant_scope(1):
         with pytest.raises(HTTPException) as caught:

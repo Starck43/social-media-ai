@@ -47,6 +47,47 @@ async def enqueue_legacy_job(
         )
 
 
+async def admit_legacy_source_job(
+    job_type: str,
+    payload: dict,
+    *,
+    agent_task_id: int,
+    tenant_id: int | None = None,
+    initiated_by_user_id: int | None = None,
+    run_at: datetime | None = None,
+    session=None,
+):
+    """Compare a linked admission against the real source gate before inserting its fixture."""
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.jobs.source_activity import SOURCE_JOB_TYPES, SourceJobBusy, source_conflict
+    from app.models.managers.job_manager import JobManager
+
+    if job_type not in SOURCE_JOB_TYPES:
+        raise ValueError("Source admission only accepts collect/analyze")
+    jobs = JobManager()
+    async with jobs._get_owned_session(session) as db:
+        if tenant_id is None and not is_bypass():
+            tenant_id = current_tenant_id()
+        stamped = await jobs._apply_tenant(db, {"tenant_id": tenant_id})
+        tenant_id = stamped["tenant_id"]
+        await jobs.lock_source_admission(db, tenant_id)
+        context = await jobs._source_activity_context(db, tenant_id, agent_task_id)
+        existing = source_conflict(payload, agent_task_id, *context)
+        if existing is not None:
+            if session is None:
+                db.expunge(existing)
+            raise SourceJobBusy(existing)
+        return await enqueue_legacy_job(
+            job_type,
+            payload,
+            agent_task_id=agent_task_id,
+            tenant_id=tenant_id,
+            initiated_by_user_id=initiated_by_user_id,
+            run_at=run_at,
+            session=db,
+        )
+
+
 async def enqueue_task_run(
     task: Any,
     extra_payload: dict[str, Any] | None = None,

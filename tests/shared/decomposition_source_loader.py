@@ -12,7 +12,7 @@ from tests.source_import_isolation import load_isolated_source
 
 ROOT = Path(__file__).resolve().parents[2]
 DEPENDENCIES = {
-    "tests/shared/legacy_admission.py": ("app.models.managers.agent_task_manager",),
+    "tests/shared/legacy_admission.py": ("app.models.managers.agent_task_manager", "tests.shared.legacy_enqueue"),
     "app/models/managers/base_manager.py": (
         "app.models.managers.lookup_compiler",
         "app.models.managers.query_compilation",

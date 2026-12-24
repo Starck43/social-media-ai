@@ -45,6 +45,7 @@ from app.models.managers.base_manager import BaseManager
 from app.models.managers.job_manager import JobManager
 from app.tasks.schedule_storage import ScheduleRetired
 from app.types import AgentActionType, BotTriggerType, SourceType
+from tests.shared import legacy_enqueue
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
@@ -777,19 +778,19 @@ async def test_admission_holding_its_transaction_makes_deletion_wait_then_clean_
     task = await make_task(tenant, next_run_at=utc_now() - timedelta(minutes=1))
     inserted = asyncio.Event()
     release_admission = asyncio.Event()
-    original_enqueue = JobManager.enqueue
+    original_enqueue = legacy_enqueue.enqueue_legacy_job
     paused = False
 
-    async def gated_enqueue(self, *args, **kwargs):
+    async def gated_enqueue(*args, **kwargs):
         nonlocal paused
-        job = await original_enqueue(self, *args, **kwargs)
+        job = await original_enqueue(*args, **kwargs)
         if not paused:
             paused = True
             inserted.set()
             await release_admission.wait()
         return job
 
-    monkeypatch.setattr(JobManager, "enqueue", gated_enqueue)
+    monkeypatch.setattr(legacy_enqueue, "enqueue_legacy_job", gated_enqueue)
     admission = asyncio.create_task(admit_manual(tenant, task))
     deletion = None
     try:

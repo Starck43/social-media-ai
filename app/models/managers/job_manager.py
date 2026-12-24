@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 
-from app.tasks.schedule_storage import delivery_paused, require_schedule_storage
+from app.tasks.schedule_storage import ScheduleRetired, delivery_paused, require_schedule_storage
 
 from .base_manager import BaseManager
 from .job_lifecycle import JobLifecycleMixin
@@ -205,32 +205,29 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         `tenant_id` is honoured only in bypass mode (CLI/worker): it lets the
         caller stamp the owning tenant's id explicitly instead of falling back
         to the bootstrap owner workspace. In a normal tenant scope it is
-        ignored (the scope wins).
+        ignored (the scope wins). A historical schedule link may only
+        be read on an existing job, never supplied for a new one.
         """
         from app.core.config import settings
 
         if delivery_paused(job_type):
             raise PermissionError("scheduled_delivery_paused")
+        if agent_task_id is not None:
+            raise ScheduleRetired("retired_schedule_reference")
         fields = dict(
             job_type=job_type,
-            agent_task_id=agent_task_id,
             initiated_by_user_id=initiated_by_user_id,
             run_at=run_at or datetime.now(timezone.utc),
             max_attempts=max_attempts or settings.JOB_MAX_ATTEMPTS,
         )
-        if job_type != "collect" and agent_task_id is None:
+        if job_type != "collect":
             # BaseManager.create already owns the transaction and stamps the tenant.
             if session is not None:
                 fields["session"] = session
             return await self.create(tenant_id=tenant_id, payload=payload or {}, **fields)
 
-        # Check the schedule and select collection grants inside the insertion transaction.
+        # Select collection grants inside the insertion transaction.
         async with self._get_owned_session(session) as owned:
-            if agent_task_id is not None:
-                await require_schedule_storage(owned)
-            if job_type != "collect":
-                return await self.create(session=owned, tenant_id=tenant_id, payload=payload or {}, **fields)
-
             from app.services.social.telegram_queue_selection import _snapshot_queue_bindings
 
             stamped = await self._apply_tenant(owned, {"tenant_id": tenant_id})
@@ -261,6 +258,8 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
 
         if job_type not in SOURCE_JOB_TYPES:
             raise ValueError("Source admission only accepts collect/analyze")
+        if agent_task_id is not None:
+            raise ScheduleRetired("retired_schedule_reference")
         if session is None:
             from app.core.database import async_session_maker
 
@@ -270,7 +269,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                         return await self.admit_source_job(
                             job_type,
                             payload,
-                            agent_task_id=agent_task_id,
                             tenant_id=tenant_id,
                             initiated_by_user_id=initiated_by_user_id,
                             run_at=run_at,
@@ -289,14 +287,13 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         stamped = await self._apply_tenant(session, {"tenant_id": tenant_id})
         tenant_id = stamped["tenant_id"]
         await self.lock_source_admission(session, tenant_id)
-        jobs, task_sources, active = await self._source_activity_context(session, tenant_id, agent_task_id)
-        existing = source_conflict(payload, agent_task_id, jobs, task_sources, active)
+        jobs, task_sources, active = await self._source_activity_context(session, tenant_id)
+        existing = source_conflict(payload, None, jobs, task_sources, active)
         if existing is not None:
             raise SourceJobBusy(existing)
         return await self.enqueue(
             job_type,
             payload,
-            agent_task_id=agent_task_id,
             tenant_id=tenant_id,
             initiated_by_user_id=initiated_by_user_id,
             run_at=run_at,

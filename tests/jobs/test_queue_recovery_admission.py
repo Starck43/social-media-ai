@@ -294,12 +294,6 @@ class ContextError(RuntimeError):
     pass
 
 
-class SourceJobBusy(RuntimeError):
-    def __init__(self, job):
-        self.job = job
-        super().__init__("source already busy")
-
-
 class Fixture:
     def __init__(self):
         self.tenant = 31
@@ -367,8 +361,6 @@ class Fixture:
             "sqlalchemy": SA,
         }
         self.job_module = load("app.models.managers._closure_jobs", "app/models/managers/job_manager.py", imports)
-        # The scheduler double models a live store. PostgreSQL checks run in the T101 drill.
-        self.job_module.require_schedule_storage = AsyncMock()
         self.job_manager = self.job_module.JobManager()
         # Existing task-lock/schedule tests double the new outer workspace gate;
         # actual source-overlap and workspace-lock tests live in test_source_job_admission.py.
@@ -427,9 +419,7 @@ class Fixture:
                 SimpleNamespace(AgentTask=Task),
             ),
             **dict.fromkeys(("app.models.collection.source",), SimpleNamespace(Source=Source)),
-            "app.jobs.source_activity": SimpleNamespace(
-                SOURCE_JOB_TYPES={"collect", "analyze"}, SourceJobBusy=SourceJobBusy
-            ),
+            "app.jobs.source_activity": load("app.jobs._closure_activity", "app/jobs/source_activity.py"),
             "app.models.managers.job_manager": SimpleNamespace(JobManager=self.job_module.JobManager),
             "app.core.database": SimpleNamespace(
                 async_session_maker=lambda: Session(self), with_db_session=with_db_session_double(lambda: Session(self))
@@ -443,6 +433,9 @@ class Fixture:
             # This in-memory transaction models an intact pre-switch store.
             {"app.tasks.maintenance": SimpleNamespace(check_guards=AsyncMock(return_value=True))},
         )
+        storage = imports["app.tasks.schedule_storage"]
+        self.require_schedule_storage = AsyncMock(wraps=storage.require_schedule_storage)
+        storage.require_schedule_storage = self.require_schedule_storage
         self.module = load("app.models.managers._closure_tasks", "tests/shared/legacy_admission.py", imports)
         self.manager = self.module.LegacyAdmission()
 
@@ -467,7 +460,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(f.audit_events[0]["job_id"], f.jobs[0].id)
         self.assertEqual(f.sessions, 1)
         self.assertIsInstance(f.create_calls[0][0], Session)
-        f.job_module.require_schedule_storage.assert_awaited_once_with(f.create_calls[0][0])
+        f.require_schedule_storage.assert_awaited_once_with(f.create_calls[0][0])
         self.assertEqual(f.jobs[0].run_at, NOW)
         self.assertEqual(f.jobs[0].agent_task_id, 7)
         self.assertEqual(f.cron_calls, [("0 * * * *", "Europe/Kirov", NOW)])

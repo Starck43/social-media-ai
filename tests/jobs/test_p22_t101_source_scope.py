@@ -16,7 +16,7 @@ from app.services.task_plans import apply_task_plan
 from tests.jobs.test_p22_t12_system_schedules import NOW
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
 from tests.shared.legacy_admission import LegacyAdmission
-from tests.shared.legacy_enqueue import get_due
+from tests.shared.legacy_enqueue import admit_legacy_source_job, get_due
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.maintenance_storage import without_schedules
 
@@ -321,17 +321,22 @@ async def test_source_replacement_cannot_bypass_an_owned_job(drill, workspace, v
         async with async_session_maker() as db, db.begin():
             task = await _schedule(db, workspace.tenants[0].id, "Owned occurrence", kind)
         payload = {"source_ids": [vk_sources[0]]}
-        first = await manager.admit_source_job(kind, payload, agent_task_id=task, run_at=NOW)
+        first = await admit_legacy_source_job(kind, payload, agent_task_id=task, run_at=NOW)
         claim = JobClaim.capture(await manager.claim_job(first.id, now=NOW))
         with pytest.raises(TypeError, match="supersede_unfinished"):
             await manager.admit_source_job(kind, payload, agent_task_id=task, supersede_unfinished=True)
-        with pytest.raises(SourceJobBusy) as conflict:
+        with pytest.raises(PermissionError, match="retired_schedule_reference"):
             await manager.admit_source_job(kind, payload, agent_task_id=task)
-        assert conflict.value.job.id == first.id and conflict.value.job.status == "running"
-        async with async_session_maker() as db, db.begin():
-            with pytest.raises(SourceJobBusy) as owned:
-                await manager.admit_source_job(kind, payload, agent_task_id=task, session=db)
-            assert owned.value.job in db and owned.value.job is await db.get(Job, first.id)
+        # Both the historical same-task comparison and a current manual
+        # request must respect the running job and preserve its evidence.
+        for submit, kwargs in ((admit_legacy_source_job, {"agent_task_id": task}), (manager.admit_source_job, {})):
+            with pytest.raises(SourceJobBusy) as conflict:
+                await submit(kind, payload, **kwargs)
+            assert conflict.value.job.id == first.id and conflict.value.job.status == "running"
+            async with async_session_maker() as db, db.begin():
+                with pytest.raises(SourceJobBusy) as owned:
+                    await submit(kind, payload, **kwargs, session=db)
+                assert owned.value.job in db and owned.value.job is await db.get(Job, first.id)
         finished = await manager.mark_done(first.id, {"kept": True}, claim=claim)
         assert finished.acknowledgement == OutcomeAck.DONE
         async with async_session_maker() as db:
@@ -442,7 +447,9 @@ async def test_stale_schedule_cannot_create_work(drill, workspace, vk_sources, m
             await verify(db)
             await point.rollback()
             schedule = await _schedule(db, tenant, "Restored")
-            job = await manager.admit_source_job("analyze", payload, agent_task_id=schedule, session=db)
+            with pytest.raises(PermissionError, match="retired_schedule_reference"):
+                await manager.admit_source_job("analyze", payload, agent_task_id=schedule, session=db)
+            job = await admit_legacy_source_job("analyze", payload, agent_task_id=schedule, session=db)
             assert job.agent_task_id == schedule
             await db.rollback()
 

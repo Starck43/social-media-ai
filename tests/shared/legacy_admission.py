@@ -206,8 +206,8 @@ class LegacyAdmission(AgentTaskManager):
         from app.core.config import settings
         from app.core.tenant_context import TenantContextError
         from app.models.collection.source import Source
-        from app.models.managers.job_manager import JobManager
         from app.tasks.cron import next_run_at
+        from tests.shared.legacy_enqueue import admit_legacy_source_job, enqueue_legacy_job
 
         tenant_id = audit_context["tenant_id"]
         if not scheduled:
@@ -465,28 +465,17 @@ class LegacyAdmission(AgentTaskManager):
                 if active_own is not None:
                     return _busy_admission_receipt(row.id, active_own)
 
-            jobs = JobManager()
+            enqueue = admit_legacy_source_job if row.job_type in SOURCE_JOB_TYPES else enqueue_legacy_job
             try:
-                if row.job_type in SOURCE_JOB_TYPES:
-                    job = await jobs.admit_source_job(
-                        job_type=row.job_type,
-                        payload=payload,
-                        agent_task_id=row.id,
-                        tenant_id=tenant_id,
-                        initiated_by_user_id=initiated_by_user_id,
-                        run_at=now,
-                        session=session,
-                    )
-                else:
-                    job = await jobs.enqueue(
-                        job_type=row.job_type,
-                        payload=payload,
-                        agent_task_id=row.id,
-                        tenant_id=tenant_id,
-                        initiated_by_user_id=initiated_by_user_id,
-                        run_at=now,
-                        session=session,
-                    )
+                job = await enqueue(
+                    job_type=row.job_type,
+                    payload=payload,
+                    agent_task_id=row.id,
+                    tenant_id=tenant_id,
+                    initiated_by_user_id=initiated_by_user_id,
+                    run_at=now,
+                    session=session,
+                )
             except SourceJobBusy as busy:
                 # No trigger/schedule/once-state writes: the existing
                 # job may belong to a different task or methodology.

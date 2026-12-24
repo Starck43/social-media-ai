@@ -21,7 +21,10 @@ pytestmark = pytest.mark.tenancy
 
 @pytest.fixture
 async def workspace(monkeypatch):
-    tenant = await Tenant.objects.create(slug=f"returned-failure-{uuid4().hex}", name="Returned failure test", plan="business")
+    from app.core.config import settings
+
+    holder = await Tenant.objects.get(slug=settings.DEFAULT_TENANT_SLUG)
+    tenant = await Tenant.objects.create(plan_holder_user_id=holder.plan_holder_user_id, slug=f"returned-failure-{uuid4().hex}", name="Returned failure test", plan="business")
     monkeypatch.setattr(dispatcher, "_notify_job_result", AsyncMock())
     try:
         yield tenant

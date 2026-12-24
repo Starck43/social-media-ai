@@ -2,7 +2,7 @@
 
 import ast
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
@@ -87,12 +87,17 @@ class HandlerSeamTests(unittest.IsolatedAsyncioTestCase):
                 "learn": "handle_learn",
                 "reflect": "handle_reflect",
                 "comms.email.sync": "handle_email_sync",
+                "digest.subscription": "handle_digest_subscription",
+                "planner.events.daily": "handle_planner_events",
+                "social.brief": "handle_social_brief",
+                "social.brief.native": "handle_native_morning_brief",
             },
         )
 
 
 class PruneSeamTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.workspace = AsyncMock(return_value=NS(analysis_retention_days=None, raw_retention_days=None))
         self.audit = AsyncMock(return_value=2)
         self.staged = AsyncMock(return_value=1)
         self.messages_prune = AsyncMock(return_value=4)
@@ -110,6 +115,7 @@ class PruneSeamTests(unittest.IsolatedAsyncioTestCase):
                 "app.core.database": NS(new_session=lambda: self.session),
                 "app.core.tenant_context": NS(current_tenant_id=lambda: 7),
                 "app.models": NS(
+                    Tenant=NS(objects=NS(get=self.workspace)),
                     ActionAuditEvent=NS(objects=NS(delete_expired=self.audit)),
                     CollectedItem=NS(objects=NS(delete_older_than=self.staged)),
                     AIAnalytics=NS(objects=NS(delete_expired=self.analytics)),
@@ -133,11 +139,24 @@ class PruneSeamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["analytics_deleted"], 3)
         self.assertEqual(result["staged_deleted"], 1)
         self.assertEqual(result["messages_deleted"], 4)
+        self.workspace.assert_awaited_once_with(id=7)
         self.audit.assert_awaited_once()
         self.assertIsNotNone(self.audit.await_args.kwargs["now"].utcoffset())
         self.messages_prune.assert_awaited_once()
         self.analytics.assert_awaited_once_with(self.cutoff)
         self.session.close.assert_awaited_once()
+        self.logger.warning.assert_not_called()
+
+    async def test_workspace_retention_uses_separate_analysis_and_raw_limits(self):
+        self.workspace.return_value = NS(analysis_retention_days=14, raw_retention_days=3)
+        result = await self.prune({"job_id": 23})
+        self.workspace.assert_awaited_once_with(id=7)
+        now = self.audit.await_args.kwargs["now"]
+        self.analytics.assert_awaited_once_with(now - timedelta(days=14))
+        self.staged.assert_awaited_once_with(self.session, 3)
+        self.assertEqual(result["analysis_retention_days"], 14)
+        self.assertEqual(result["staged_days"], 3)
+        self.assertEqual(self.messages_prune.await_args.kwargs["tenant_id"], 7)
         self.logger.warning.assert_not_called()
 
     async def test_job_history_mode_keeps_audit_counts_and_policy(self):
@@ -154,6 +173,7 @@ class PruneSeamTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.cleanup_jobs.assert_awaited_once_with(tenant_id=7)
+        self.workspace.assert_not_awaited()
         self.staged.assert_not_awaited()
 
     async def test_audit_failure_is_redacted_and_does_not_stop_content_retention(self):

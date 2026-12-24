@@ -611,6 +611,14 @@ async def test_invalid_schedule_id_never_reaches_sql(history, key):
         event.remove(engine, "before_cursor_execute", observe)
 
 
+async def test_unmapped_nonpositive_id_cannot_consume_a_live_page(history):
+    old, _, _ = history
+    async with async_session_maker() as db, db.begin():
+        db.add(AgentTask(id=-1, tenant_id=old.tenant_id, name="Invalid", job_type="collect", cron_expr="@once"))
+    assert await api.list_tasks(1, 0) == [api._task_response(old)]
+    assert [item["id"] for item in await tasks.task_list()] == [old.id]
+
+
 async def test_sealed_schedule_list_and_rollback(history, workspace, monkeypatch):
     old, mirror, jobs = history
     async with async_session_maker() as db, db.begin():

@@ -3,6 +3,8 @@
 from types import SimpleNamespace as NS
 from urllib.parse import urlsplit
 
+import pytest
+from bs4 import BeautifulSoup
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import create_engine
 
@@ -111,3 +113,78 @@ def test_count_once_across_owned_legacy_and_plan_links():
         run("INSERT INTO sources VALUES(13,8,NULL,NULL)")
         run("INSERT INTO agent_task_sources VALUES(13,2),(14,2)")
         assert db.execute(source_usage_statement(7, [13, 14])).all() == []
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("wizard", [False, True], ids=("catalog", "wizard"))
+def test_source_table_layout_and_delete_controls(width, theme, wizard):
+    """The catalog turns into cards on phones. Only the wizard scrolls horizontally."""
+    context = _table_context(
+        sources=[_source(7, "Обычный источник"), _source(8, "Связанный источник")],
+        delete_blockers={8: "Последний источник задачи"},
+        selectable={7},
+        platform="vk",
+    )
+    catalog_page = BeautifulSoup(render("sources", **context), "html.parser")
+    content = (
+        render("_sources_dialog_content", **context) if wizard else catalog_page.select_one("[data-source-catalog]")
+    )
+    sheets = [link["href"] for link in catalog_page.select('link[rel="stylesheet"]')]
+    assert sheets.count("/static/css/sources-dialog.css") == 1
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": width, "height": 900}, color_scheme=theme)
+            page.route("**/*", lambda route: route.abort())
+            page.set_content(
+                f'<!doctype html><html class="{theme}" lang="ru"><body class="ui-shell" style="margin:0">'
+                f'<main style="padding:0 16px">{content}</main></body></html>'
+            )
+            for href in sheets:
+                assert href.startswith("/static/css/")
+                page.add_style_tag(path=str(ROOT / "app" / href[1:]))
+            region = page.get_by_role("region", name="Таблица источников")
+            expect(region).to_have_attribute("tabindex", "0")
+            region.focus()
+            expect(region).to_be_focused()
+            table = region.locator("table")
+            headings = table.locator("thead th")
+            assert [text.strip() for text in headings.all_text_contents()] == [
+                "Название",
+                "Платформа",
+                "Тип",
+                "Статус" if wizard else "Сбор",
+                "Действия",
+            ]
+            assert headings.evaluate_all("cells => cells.every(c => getComputedStyle(c).whiteSpace === 'nowrap')")
+            assert table.locator("thead").bounding_box()["height"] < 50
+            assert region.evaluate(
+                "el => el.getBoundingClientRect().right <= innerWidth && el.clientHeight < innerHeight"
+            )
+            rows = table.locator("tbody tr")
+            expect(rows).to_have_count(2)
+            for row in rows.all():
+                expect(row.locator(".ui-platform-icon--vk")).to_have_attribute("title", "ВКонтакте")
+                expect(row.locator(".sources-table-type")).to_have_text("Пользователь")
+            expect(rows.first.locator('form[data-source-review="/web/sources/7/delete-review"]')).to_have_count(1)
+            expect(rows.last.locator("form[data-source-review]")).to_have_count(0)
+            expect(rows.last.locator(".sources-delete")).to_be_disabled()
+            expect(rows.last.locator(".sources-delete")).to_have_attribute("title", "Последний источник задачи")
+
+            mobile_card = width == 390 and not wizard
+            assert rows.first.evaluate("el => getComputedStyle(el).display") == ("grid" if mobile_card else "table-row")
+            assert region.evaluate("el => el.scrollWidth > el.clientWidth") == (wizard and width == 390)
+            if mobile_card:
+                assert rows.first.evaluate(
+                    "row => Array.from(row.cells).every(c => c.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1)"
+                )
+            else:
+                assert table.bounding_box()["width"] >= (40 if wizard else 36) * 16
+            if wizard and width == 390:
+                assert region.evaluate("el => { el.scrollLeft = el.scrollWidth; return el.scrollLeft > 0 }")
+                assert rows.first.locator(".sources-delete").bounding_box()["x"] < width
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        finally:
+            browser.close()

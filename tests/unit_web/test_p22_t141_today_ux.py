@@ -527,24 +527,6 @@ async def test_new_task_page_context_reaches_agent_boundary_without_evidence_res
     assert getattr(get_conflict.value, "status_code", None) == 409
     assert get_req.session["evidence_context"] == saved
 
-    # Full-chat GET with a saved evidence selection rejects new-task handoff before clearing it.
-    get_mod, _ = _load_chat_module(resolve_fn=forbidden_resolve)
-    saved = {"context_type": "document", "context_id": "9", "boundary": "cloud", "tenant_id": 12}
-    get_req = NS(
-        headers={},
-        state=NS(
-            web_user=NS(id=7),
-            tenant_id=12,
-            memberships=[],
-            web_perms=NS(can_open_chat=True),
-        ),
-        session={"evidence_context": dict(saved)},
-    )
-    with pytest.raises(Exception) as get_conflict:
-        await get_mod.chat_page(get_req, page_context="new_task")
-    assert getattr(get_conflict.value, "status_code", None) == 409
-    assert get_req.session["evidence_context"] == saved
-
 
 def test_full_chat_switch_clears_new_task_page_context():
     import os

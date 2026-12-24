@@ -183,5 +183,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 139. [P22-T139 — Task editor scenario block and instructions icon](../audit/p22/p22-t139.md). **DONE** (2026-12-22; accepted `cbd37975b`, integrated `ab714a081`).
     - [P22-T139-F1 — Scenario header and stable choice chips](../audit/p22/p22-t139-f1.md). **DONE** (2026-12-22; accepted `4dbd1f399`, integrated `4d389a88d`).
 140. [P22-T140 — Quiet VK renewal for canonical task runs](../audit/p22/p22-t140.md). **DONE** (2026-12-23; accepted `54d9d1b5`, integrated `5ce09450`, [#749](https://github.com/Starck43/social-media-ai/pull/749)).
-141. [P22-T141 — Today dashboard, workspace switcher and session continuity UX refinements](../tasks/p22-t141.md).
+141. [P22-T141 — Today dashboard, workspace switcher and session continuity UX refinements](../audit/p22/p22-t141.md). **DONE** (2026-12-24; accepted `2a85cc0db`, integrated `58f3be5e6`). [Archived card](../archive/tasks/p22-t141.md).
 142. [P22-T142 — Task list run state: upward action menu, failure reason, restart, status borders](../audit/p22/p22-t142.md). **DONE** (2026-12-24; accepted `68b1ca5ba`, integrated `origin/dev`).

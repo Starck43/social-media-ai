@@ -22,6 +22,7 @@ from app.services.digest.checkpoints import new_checkpoint
 from app.services.digest.html_parts import SPLITTER_VERSION, split_digest_html
 from app.tasks.schedule_storage import legacy_schedules_available
 
+
 class SnapshotError(ValueError):
     """No new snapshot can be safely created from this request/configuration."""
 
@@ -109,7 +110,9 @@ async def create_snapshot_in_session(
         if key in seen:
             continue
         seen.add(key)
-        targets.append({"binding_id": binding.id, "channel": binding.channel, "destination_id": destination, "parts": parts})
+        targets.append(
+            {"binding_id": binding.id, "channel": binding.channel, "destination_id": destination, "parts": parts}
+        )
     if not targets:
         raise SnapshotError("No owned active digest destinations")
     run = DigestRun(

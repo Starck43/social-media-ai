@@ -1099,6 +1099,168 @@ async def test_action_preview_preserves_issued_origin_after_fk_removal(drill, wo
         assert (await BotAction.objects.get(id=action.id)).origin_snapshot == action.origin_snapshot
 
 
+@pytest.mark.parametrize("identity", [False, True, 0, -1, 2**31, 1.0, "1"])
+@pytest.mark.parametrize("consumer", ["collect", "analyze"])
+async def test_invalid_schedule_stops_before_job_inputs(drill, workspace, monkeypatch, identity, consumer):
+    from unittest.mock import AsyncMock
+
+    from app.jobs import handlers
+
+    resolve = AsyncMock(side_effect=AssertionError("Invalid schedule expanded its source scope"))
+    monkeypatch.setattr(handlers, "_resolve_sources", resolve)
+    handler = handlers.handle_collect if consumer == "collect" else handlers.handle_analyze
+    with workspace.scope(), observed_sql() as statements:
+        with pytest.raises(ValueError, match="invalid_job_schedule_id"):
+            await handler({"agent_task_id": identity, "dry_run": True})
+        resolve.assert_not_awaited()
+        assert statements == []
+
+
+@pytest.mark.parametrize("bypass", [False, True])
+async def test_job_schedule_miss_never_reads_foreign_payload(drill, workspace, vk_sources, bypass):
+    from app.core.tenant_context import tenant_scope
+    from app.jobs.handlers import _load_task
+
+    tenant, foreign = (row.id for row in workspace.tenants)
+    async with async_session_maker() as db, db.begin():
+        other = await _schedule(db, foreign, "Hidden")
+    with tenant_scope(tenant, bypass=bypass), observed_sql() as statements:
+        with pytest.raises(ValueError, match="belongs to workspace"):
+            await _load_task(other)
+        reads = [s for s in statements if "FROM t12_drill.agent_tasks" in s]
+        assert reads and all("tenant_id" in sql.partition("WHERE")[2] or "payload" not in sql for sql in reads)
+        assert sum("FROM pg_trigger" in sql for sql in statements) == 1
+        assert not any("FROM t12_drill.sources" in sql for sql in statements)
+    with workspace.scope():
+        missing = await _load_task(2**31 - 1)
+        assert missing is None
+        assert [s.id for s in await _resolve_sources(missing, {"source_ids": [vk_sources[0]]})] == [vk_sources[0]]
+
+
+async def test_job_schedule_needs_a_selected_workspace(drill, workspace):
+    from app.core.tenant_context import TenantContextError, tenant_scope
+    from app.jobs.handlers import _load_task
+
+    async with async_session_maker() as db, db.begin():
+        own = await _schedule(db, workspace.tenants[0].id, "Selected only")
+    with tenant_scope(bypass=True), observed_sql() as statements:
+        assert await _load_task(None) is None
+        with pytest.raises(TenantContextError):
+            await _load_task(own)
+        assert statements == []
+
+
+@pytest.mark.parametrize("consumer", ["job", "stage"])
+async def test_retirement_precedes_execution_model_import(drill, workspace, consumer):
+    from types import SimpleNamespace
+
+    from app.jobs.handlers import _load_task
+    from app.services.task_pipeline import _authorized_task
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True):
+            with observed_schedule_imports() as imports, observed_sql() as statements:
+                with pytest.raises(PermissionError, match="retired_schedule_reference"):
+                    if consumer == "job":
+                        await _load_task(71)
+                    else:
+                        await _authorized_task(
+                            SimpleNamespace(id=71, tenant_id=workspace.tenants[0].id), {}, stage="collect"
+                        )
+                assert imports == []
+                assert not any("FROM t12_drill.agent_tasks" in sql for sql in statements)
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("agent_task_id", 0),
+        ("agent_task_id", -1),
+        ("agent_task_id", 2**31),
+        ("job_id", 0),
+        ("job_id", 2**31),
+        ("attempts", 0),
+        ("attempts", 2**31),
+        ("_trusted_initiated_by_user_id", False),
+        ("_trusted_initiated_by_user_id", 2**31),
+        ("version", True),
+        ("task_id", True),
+        ("task_id", 1.0),
+    ],
+)
+async def test_pipeline_refuses_invalid_claim_before_sql(drill, workspace, field, value):
+    from app.services.task_pipeline import execute_task_pipeline
+
+    snapshot = {"version": 1, "task_id": 1}
+    payload = {"agent_task_id": 1, "job_id": 1, "attempts": 1, "_effective_snapshot": snapshot}
+    if field in snapshot:
+        snapshot[field] = value
+        error = "pipeline_admission_snapshot_missing"
+    else:
+        payload[field] = value
+        error = "pipeline_job_identity_invalid"
+        if field == "agent_task_id":
+            snapshot["task_id"] = value
+    with workspace.scope(), observed_sql() as statements:
+        with pytest.raises(ValueError, match=error):
+            await execute_task_pipeline(payload)
+        assert statements == []
+
+
+@pytest.mark.parametrize("field", ["version", "task_id", "job_id"])
+async def test_pipeline_receipt_distinguishes_boolean_from_one(field):
+    from app.services.task_pipeline import PipelineReviewRequired, _valid_checkpoint
+
+    receipt = {"version": 1, "job_id": 1, "task_id": 1, "attempt": 1, "stages": {}}
+    receipt[field] = True
+    with pytest.raises(PipelineReviewRequired, match="pipeline_checkpoint_invalid_requires_review"):
+        _valid_checkpoint(receipt, job_id=1, task_id=1)
+
+
+@pytest.mark.parametrize("change", ["foreign", "wrong_launch", "stale_attempt", "not_once"])
+async def test_stage_only_reads_scoped_launch_state(drill, workspace, change):
+    from types import SimpleNamespace
+
+    from app.services.task_pipeline import _authorized_task
+
+    tenant, foreign = (row.id for row in workspace.tenants)
+    owner = foreign if change == "foreign" else tenant
+    async with async_session_maker() as db, db.begin():
+        task_id = await _schedule(db, owner, "One shot", "analyze")
+        row = await db.get(AgentTask, task_id)
+        row.is_active = False
+        job = Job(
+            tenant_id=owner,
+            agent_task_id=task_id,
+            job_type="analyze",
+            payload={},
+            status="running",
+            run_at=NOW,
+            started_at=NOW,
+            attempts=2,
+        )
+        db.add(job)
+        await db.flush()
+        row.launch_job_id = job.id
+        job_id = job.id
+    task = SimpleNamespace(id=task_id, tenant_id=tenant)
+    payload = {
+        "agent_task_id": task_id,
+        "job_id": job_id + int(change == "wrong_launch"),
+        "attempts": 1 if change == "stale_attempt" else 2,
+        "_effective_snapshot": {"once": change != "not_once"},
+    }
+    with workspace.scope(), observed_sql() as statements:
+        with pytest.raises(PermissionError, match="pipeline_task_inactive"):
+            await _authorized_task(task, payload, stage="analyze")
+        (query,) = [s for s in statements if "FROM t12_drill.agent_tasks" in s]
+        assert "tenant_id" in query.partition("WHERE")[2]
+        assert "is_active" in query and "cron_expr" in query and "launch_job_id" in query
+        assert "payload" not in query and "trigger_config" not in query and "agent_task_sources" not in query
+        assert any("FROM t12_drill.jobs" in s for s in statements) == (change == "stale_attempt")
+
+
 @pytest.mark.parametrize("consumer", ["collect", "analyze", "stage", "preview"])
 async def test_retired_reference_stops_before_source_resolution(drill, workspace, monkeypatch, consumer):
     from types import SimpleNamespace

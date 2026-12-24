@@ -36,7 +36,7 @@ def observed_schedule_imports():
     original_import = builtins.__import__
 
     def observe(name, globals=None, locals=None, fromlist=(), level=0):
-        if name.startswith("app.models") and "AgentTask" in (fromlist or ()):
+        if (name.startswith("app.models") or name == "scheduling.agent_task") and "AgentTask" in (fromlist or ()):
             imports.append(name)
         return original_import(name, globals, locals, fromlist, level)
 

@@ -11,9 +11,10 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.tenant_context import tenant_scope
-from app.models import Job, Source
+from app.models import Source
 from app.types import SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
+from tests.shared.legacy_enqueue import create_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_web_form import _activate_selected_sources, _replace_task_sources
@@ -47,7 +48,7 @@ async def _run_collect(task):
     from app.jobs.handlers import handle_collect
 
     now = datetime.now(timezone.utc)
-    job = await Job.objects.create(
+    job = await create_legacy_job(
         job_type="collect",
         agent_task_id=task.id,
         status="running",

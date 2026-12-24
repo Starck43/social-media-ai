@@ -23,6 +23,7 @@ from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX, outcome_unconfi
 from app.models import AgentTask, Job, Tenant
 from app.models.managers import job_lifecycle as manager_module
 from app.models.managers.job_manager import JobManager
+from tests.shared.legacy_enqueue import create_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
@@ -61,7 +62,8 @@ async def workspaces(monkeypatch):
 
 async def make_job(tenant, *, status="running", locked_at=STALE, task=None, attempts=2):
     with tenant_scope(tenant.id):
-        return await Job.objects.create(
+        create = Job.objects.create if task is None else create_legacy_job
+        return await create(
             job_type="learn",
             payload={"test": "stale-reap"},
             run_at=NOW,

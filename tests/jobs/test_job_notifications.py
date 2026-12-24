@@ -17,6 +17,7 @@ from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.dispatcher import _notify_job_result, execute_job
 from app.models import AgentTask, Job, Notification
 from app.models.managers.tenant_manager import tenants
+from tests.shared.legacy_enqueue import create_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 
@@ -36,9 +37,9 @@ async def _make_task(tenant_id: int) -> AgentTask:
         )
 
 
-async def _make_job(tenant_id: int, task_id: int | None, *, max_attempts: int = 1) -> Job:
+async def _make_job(tenant_id: int, task_id: int, *, max_attempts: int = 1) -> Job:
     with tenant_scope(bypass=True):
-        pending = await Job.objects.create(
+        pending = await create_legacy_job(
             job_type="collect",
             payload={},
             tenant_id=tenant_id,

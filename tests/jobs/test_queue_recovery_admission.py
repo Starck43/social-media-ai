@@ -266,6 +266,9 @@ class Base:
         return kwargs | {"tenant_id": self.fixture.tenant}
 
     async def create(self, *, session=None, **kwargs):
+        return await self._create_row(session, **kwargs)
+
+    async def _create_row(self, session, **kwargs):
         self.fixture.create_calls.append((session, kwargs.copy()))
         job = SimpleNamespace(**(kwargs | {"id": 100 + len(self.fixture.jobs), "tenant_id": self.fixture.tenant}))
         self.fixture.jobs.append(job)

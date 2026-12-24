@@ -7,7 +7,6 @@ Simulated concurrency is NOT proof of PostgreSQL transaction/locking behavior.
 from __future__ import annotations
 
 import asyncio
-import copy
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -313,6 +312,9 @@ class Fixture:
                 return values | {"tenant_id": tid}
 
             async def create(self, *, session, **values):
+                return await self._create_row(session, **values)
+
+            async def _create_row(self, session, **values):
                 assert session.locked == values["tenant_id"]
                 job = Job(
                     id=100 + len(fixture.jobs),

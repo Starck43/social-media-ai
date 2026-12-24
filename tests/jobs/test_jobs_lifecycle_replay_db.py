@@ -22,6 +22,7 @@ from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRM
 from app.models import AgentTask, Job, Platform, PlatformRole, Source, Tenant, User
 from app.models.managers.job_manager import JobManager
 from app.types import PlatformType, SourceType
+from tests.shared.legacy_enqueue import create_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
@@ -112,7 +113,8 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
         if explicit_tenant is not None and explicit_tenant != tenant.id:
             raise ValueError(f"create_job tenant {tenant.id} conflicts with explicit tenant_id {explicit_tenant}")
         with tenant_scope(tenant.id):
-            return await Job.objects.create(**(values | changes))
+            create = Job.objects.create if changes.get("agent_task_id") is None else create_legacy_job
+            return await create(**(values | changes))
 
     async def test_retention_override_scope_protection_and_deactivation(self):
         policy = await self.create_task(

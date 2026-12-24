@@ -19,6 +19,7 @@ from app.main import create_application
 from app.models import DigestRun, Job, Notification, NotificationReceipt, TenantUser, WorkspaceRole
 from app.services.notifications import delivery_signal as ds
 from tests.shared.fixtures.personal_workspace import personal_world
+from tests.shared.legacy_enqueue import create_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.web_session import session_cookie
 
@@ -53,7 +54,7 @@ async def evidence(personal_world):
                 (None, "done", None),
             ):
                 jobs.append(
-                    await Job.objects.create(
+                    await create_legacy_job(
                         job_type="digest",
                         agent_task_id=task.id,
                         initiated_by_user_id=actor,

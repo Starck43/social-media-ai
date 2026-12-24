@@ -6,6 +6,23 @@ from datetime import datetime, timezone
 from typing import Any
 
 
+async def create_legacy_job(*, agent_task_id: int, session=None, **fields: Any):
+    """Restore a linked row as recorded, including a past claim or paused delivery.
+
+    This fixture does not perform admission, rebuild snapshots or enqueue a run.
+    Use the public manager for unlinked jobs.
+    """
+    from app.models.managers.job_manager import JobManager
+    from app.tasks.schedule_storage import require_schedule_storage
+
+    if agent_task_id is None:
+        raise ValueError("Historical jobs require a schedule")
+    jobs = JobManager()
+    async with jobs._get_owned_session(session) as owned:
+        await require_schedule_storage(owned)
+        return await jobs._create_row(owned, agent_task_id=agent_task_id, **fields)
+
+
 async def enqueue_legacy_job(
     job_type: str,
     payload: dict | None = None,
@@ -35,7 +52,7 @@ async def enqueue_legacy_job(
             stamped = await jobs._apply_tenant(owned, {"tenant_id": tenant_id})
             tenant_id = stamped["tenant_id"]
             payload = await _snapshot_queue_bindings(owned, payload, tenant_id)
-        return await jobs.create(
+        return await jobs._create_row(
             session=owned,
             tenant_id=tenant_id,
             job_type=job_type,

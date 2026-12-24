@@ -26,7 +26,7 @@ from sqlalchemy import delete, text, update
 
 from app.core.database import new_session
 from app.core.permissions import permission_scope, service_permission_scope
-from app.core.tenant_context import tenant_scope
+from app.core.tenant_context import TenantContextError, tenant_scope
 from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
 from app.models import (
     ActionAuditEvent,
@@ -105,7 +105,7 @@ async def make_task(
 async def make_job(tenant: Tenant, task: AgentTask, *, status: str = "pending", error: str | None = None) -> Job:
     stamp = utc_now()
     with tenant_scope(tenant.id):
-        return await Job.objects.create(
+        return await legacy_enqueue.create_legacy_job(
             job_type=task.job_type,
             payload={"period": "day"},
             agent_task_id=task.id,
@@ -176,7 +176,7 @@ async def make_source_task(tenant: Tenant) -> AgentTask:
 async def make_source_occurrence(tenant: Tenant, task: AgentTask, source_ids: list[int]) -> Job:
     """The queued occurrence as admission would have snapshotted it."""
     with tenant_scope(tenant.id):
-        return await Job.objects.create(
+        return await legacy_enqueue.create_legacy_job(
             job_type=task.job_type,
             payload={"source_ids": list(source_ids)},
             agent_task_id=task.id,
@@ -404,6 +404,7 @@ async def test_a_pending_row_with_an_unconfirmed_outcome_is_not_dropped_by_an_ed
     unconfirmed_error = OUTCOME_UNCONFIRMED_PREFIX + "queue outcome needs operator review"
     retained = await make_job(tenant, task, error=unconfirmed_error)
     stale = await make_job(tenant, task)
+    assert await task_job_ids(tenant, task) == {stale.id, retained.id}
 
     await update_task(tenant, task, cron_expr="30 9 * * *")
 
@@ -564,6 +565,23 @@ async def test_generic_batch_writes_refuse_schedules(workspace, generic, operati
         assert await manager.count() == 1
         assert (await manager.get(id=task.id)).dry_run is False
     assert await task_job_ids(workspace, task) == {queued.id}
+
+
+async def test_historical_job_fixture_preserves_scope_and_caller_rollback(workspace):
+    task = await make_task(workspace)
+    fields = dict(job_type=task.job_type, run_at=utc_now())
+    with tenant_scope(workspace.id):
+        with pytest.raises(ValueError, match="Historical jobs require a schedule"):
+            await legacy_enqueue.create_legacy_job(agent_task_id=None, **fields)
+        with pytest.raises(TenantContextError):
+            await legacy_enqueue.create_legacy_job(agent_task_id=task.id, tenant_id=workspace.id + 1, **fields)
+        async with new_session() as session:
+            job = await legacy_enqueue.create_legacy_job(agent_task_id=task.id, session=session, **fields)
+            assert job.tenant_id == workspace.id and job.agent_task_id == task.id
+            assert await Job.objects.get(id=job.id, session=session) is job
+            assert not await task_job_ids(workspace, task)
+            await session.rollback()
+        assert not await task_job_ids(workspace, task)
 
 
 async def test_generic_batch_writes_remain_available_on_other_models(workspace):

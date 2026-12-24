@@ -23,6 +23,8 @@ class BotAction(Base, TenantScopedMixin, TimestampMixin):
     """
 
     __tablename__ = "bot_actions"
+    # Historical imports and sealed proposals validate their own origin before insertion.
+    __read_only_fields__ = ("agent_task_id",)
     __table_args__ = (
         UniqueConstraint("tenant_id", "idempotency_key", name="uq_bot_actions_tenant_idempotency"),
         Index("ix_bot_actions_tenant_id", "tenant_id"),

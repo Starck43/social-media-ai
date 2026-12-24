@@ -197,8 +197,23 @@ class BotActionManager(BaseManager["BotAction"]):
         async with self._get_owned_session() as session:
             return await self._insert_proposal(session, values)
 
-    async def _insert_proposal(self, session, values):
-        """Shared atomic persistence for validated trusted proposal producers."""
+    @with_db_session
+    async def create(self, session: AsyncSession, **kwargs: Any) -> BotAction:
+        """Import historical rows without bypassing workspace or storage checks."""
+        if kwargs.get("agent_task_id") is None:
+            return await super().create(session=session, **kwargs)
+        if {"scenario", "source", "analytics"}.intersection(kwargs):
+            raise PermissionError("Action reference outside origin workspace")
+        if kwargs.get("tenant_id") is None and current_tenant_id() is None:
+            raise PermissionError("Action origin workspace required")
+        values = await self._apply_tenant(session, kwargs)
+        if type(values["tenant_id"]) is not int or not 0 < values["tenant_id"] <= 2_147_483_647:
+            raise PermissionError("Action origin workspace required")
+        await self._validate_references(session, values)
+        return await self._create_row(session, **values)
+
+    @staticmethod
+    async def _validate_references(session: AsyncSession, values: dict[str, Any]) -> None:
         from app.models import AgentScenario, AIAnalytics, Source
 
         references = {"source_id": Source, "agent_scenario_id": AgentScenario, "analytics_id": AIAnalytics}
@@ -210,10 +225,21 @@ class BotActionManager(BaseManager["BotAction"]):
 
             references["agent_task_id"] = AgentTask
         for name, cls in references.items():
-            if values.get(name) is not None and not await session.scalar(
-                select(cls.id).where(cls.id == values[name], cls.tenant_id == values["tenant_id"])
+            identity = values.get(name)
+            if identity is None:
+                continue
+            if (
+                type(identity) is not int
+                or not 0 < identity <= 2_147_483_647
+                or not await session.scalar(
+                    select(cls.id).where(cls.id == identity, cls.tenant_id == values["tenant_id"])
+                )
             ):
                 raise PermissionError("Action reference outside origin workspace")
+
+    async def _insert_proposal(self, session, values):
+        """Shared atomic persistence for validated trusted proposal producers."""
+        await self._validate_references(session, values)
         statement = (
             insert(self.model)
             .values(**values)

@@ -1,14 +1,66 @@
 import asyncio
 import logging
 from abc import ABC, abstractmethod
+from datetime import date, datetime, timezone
 
 import httpx
 
 from app.core.config import settings
 from app.models import Source
 from app.types import SourceType
+from app.utils.date_parsing import universal_date_parser
 
 logger = logging.getLogger(__name__)
+
+
+def _end_of_day_if_date_only(value, parsed: datetime | None) -> datetime | None:
+    """Extend a date-only bound to 23:59:59 UTC; leave explicit timestamps intact."""
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    is_date_only = (isinstance(value, date) and not isinstance(value, datetime)) or (
+        isinstance(value, str) and "T" not in value and " " not in value and ":" not in value
+    )
+    if is_date_only:
+        return parsed.replace(hour=23, minute=59, second=59, microsecond=0)
+    return parsed
+
+
+def effective_collection_window(
+    start_date,
+    end_date,
+    last_checked,
+    *,
+    force_refresh: bool = False,
+    now: datetime | None = None,
+) -> tuple[datetime | None, datetime | None, bool]:
+    """Compute `(effective_from, right_bound, is_empty)` for a collection run.
+
+    `force_refresh=True` preserves explicit CLI/API/agent full-range reads by
+    ignoring `last_checked` and bypassing the empty-window short-circuit.
+    """
+    start_dt = universal_date_parser(start_date) if start_date else None
+    end_dt = _end_of_day_if_date_only(end_date, universal_date_parser(end_date) if end_date else None)
+    if force_refresh and start_dt is not None:
+        return start_dt, end_dt, False
+
+    checked_dt = universal_date_parser(last_checked) if last_checked else None
+    if start_dt is not None and checked_dt is not None:
+        effective_from = max(start_dt, checked_dt)
+    else:
+        effective_from = checked_dt if checked_dt is not None else start_dt
+
+    now_dt = now if now is not None else datetime.now(timezone.utc)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    right_bound = min(end_dt, now_dt) if end_dt is not None else now_dt
+
+    if start_dt is not None and end_dt is not None and start_dt > end_dt:
+        return effective_from, right_bound, True
+    if not force_refresh and checked_dt is not None and effective_from >= right_bound:
+        return effective_from, right_bound, True
+    return effective_from, right_bound, False
 
 
 class BaseClient(ABC):
@@ -68,11 +120,27 @@ class BaseClient(ABC):
 
         # Get date filters from source. `wall.get` does not accept
         # start_time/end_time (VK ignores them), so the window is enforced here
-        # after each page — not only for a forced refresh. Without this a task's
-        # configured start date let older posts through.
+        # after each page — not only for a forced refresh. Without `force_refresh`,
+        # shift the lower bound to `source.last_checked` and skip empty windows.
         cli_dates = source.params.get("cli_dates", {}) if source.params else {}
+        force_refresh = bool((source.params or {}).get("force_refresh", False))
         start_date = cli_dates.get("start_date")
         end_date = cli_dates.get("end_date")
+        effective_from, right_bound, is_empty = effective_collection_window(
+            start_date,
+            end_date,
+            getattr(source, "last_checked", None),
+            force_refresh=force_refresh,
+        )
+        if is_empty:
+            logger.info(
+                "Skipping full collection for source %s: effective window is empty (%s >= %s)",
+                getattr(source, "id", None),
+                effective_from,
+                right_bound,
+            )
+            return []
+        filter_start = effective_from if (not force_refresh and effective_from is not None) else start_date
 
         pages_collected = 0
 
@@ -90,9 +158,9 @@ class BaseClient(ABC):
                 break
 
             items = raw_items
-            if start_date:
-                filtered_items = self._filter_items_by_date(items, start_date)
-                logger.info(f"Date filtering: {len(items)} -> {len(filtered_items)} items after {start_date}")
+            if filter_start:
+                filtered_items = self._filter_items_by_date(items, filter_start)
+                logger.info(f"Date filtering: {len(items)} -> {len(filtered_items)} items after {filter_start}")
                 if not filtered_items:
                     # Newest-first pages: once a whole page is older than the
                     # window, every later page is too.
@@ -187,18 +255,9 @@ class BaseClient(ABC):
 
     def _filter_items_before_date(self, items: list, end_date) -> list:
         """Drop items published after the window's end (inclusive end-of-day)."""
-        from datetime import datetime, timezone
-
-        from app.utils.date_parsing import universal_date_parser
-
-        end_dt = universal_date_parser(end_date)
+        end_dt = _end_of_day_if_date_only(end_date, universal_date_parser(end_date))
         if not end_dt:
             return items
-        if end_dt.tzinfo is None:
-            end_dt = end_dt.replace(tzinfo=timezone.utc)
-        # A date-only end means "through that day", not midnight at its start.
-        if getattr(end_date, "hour", None) is None and getattr(end_date, "minute", None) is None:
-            end_dt = end_dt.replace(hour=23, minute=59, second=59)
 
         filtered = []
         for item in items:

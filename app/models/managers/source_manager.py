@@ -369,6 +369,79 @@ class SourceManager(BaseManager["Source"]):
 
         return await BaseManager.update_by_id(self, source_id, last_checked=timestamp)
 
+    @with_db_session
+    async def update_collection_cursor(
+        self,
+        source_id: int,
+        feed_key: str,
+        *,
+        covered_from: datetime,
+        covered_to: datetime,
+        max_entries: int = 100,
+        session: AsyncSession = None,  # type: ignore[assignment]
+    ) -> None:
+        """Record a bounded contiguous `[covered_from, covered_to]` cursor on a source.
+
+        Collector bookkeeping in a short standalone `FOR UPDATE` transaction so
+        concurrent derived feeds never clobber each other or unrelated params.
+        """
+        from app.utils.date_parsing import universal_date_parser
+
+        if not isinstance(feed_key, str) or not feed_key or len(feed_key) > 64:
+            raise ValueError("invalid_collection_feed_key")
+        norm_from = (
+            covered_from.replace(tzinfo=timezone.utc)
+            if covered_from.tzinfo is None
+            else covered_from.astimezone(timezone.utc)
+        )
+        norm_to = (
+            covered_to.replace(tzinfo=timezone.utc)
+            if covered_to.tzinfo is None
+            else covered_to.astimezone(timezone.utc)
+        )
+        if norm_from > norm_to:
+            return
+
+        locked = await session.scalar(select(self.model).where(self.model.id == source_id).with_for_update())
+        if locked is None:
+            return
+        params = dict(locked.params) if isinstance(locked.params, dict) else {}
+        existing = params.get("_collection_cursors")
+        cursors = dict(existing) if isinstance(existing, dict) else {}
+
+        prev = cursors.get(feed_key)
+        if isinstance(prev, dict):
+            prev_from = universal_date_parser(prev.get("covered_from"))
+            prev_to = universal_date_parser(prev.get("covered_to"))
+            if (
+                prev_from is not None
+                and prev_to is not None
+                and prev_from <= prev_to
+                and prev_from <= norm_to
+                and norm_from <= prev_to
+            ):
+                norm_from = min(prev_from, norm_from)
+                norm_to = max(prev_to, norm_to)
+
+        cursors[feed_key] = {
+            "covered_from": norm_from.isoformat(),
+            "covered_to": norm_to.isoformat(),
+        }
+        if len(cursors) > max_entries:
+            ranked = sorted(
+                cursors.items(),
+                key=lambda item: (
+                    universal_date_parser(item[1].get("covered_to")) if isinstance(item[1], dict) else None
+                )
+                or datetime.min.replace(tzinfo=timezone.utc),
+                reverse=True,
+            )
+            cursors = dict(ranked[:max_entries])
+
+        params["_collection_cursors"] = cursors
+        locked.params = params
+        await session.flush()
+
     async def get_stats(self) -> dict:
         """
         Get statistics about sources.

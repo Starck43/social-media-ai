@@ -4,6 +4,8 @@ import json
 import logging
 from contextlib import nullcontext
 from datetime import datetime, time, timedelta, timezone
+from hashlib import sha256
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, or_, select
@@ -50,6 +52,61 @@ def social_window_bounds(plan, window, effective_at):
     return (
         datetime.combine(start, time.min, zone).astimezone(timezone.utc),
         datetime.combine(end + timedelta(days=1), time.min, zone).astimezone(timezone.utc),
+    )
+
+
+def _collection_feed_key(collector_source, collection, *, derived_feed: bool) -> str:
+    raw_type = getattr(collector_source, "source_type", None)
+    type_key = str(getattr(raw_type, "db_value", getattr(raw_type, "value", raw_type)) or "").lower()
+    params = getattr(collector_source, "params", None) or {}
+    external_id = str(params.get("_derived_external_id") or getattr(collector_source, "external_id", "") or "").strip()
+    feed_query = str(params.get("query") or "").strip().casefold()
+    queries = tuple(sorted({q.strip().casefold() for q in (collection.intent.queries or ()) if q and q.strip()}))
+    payload = json.dumps(
+        [
+            "derived" if derived_feed else "source",
+            collection.platform,
+            type_key,
+            external_id,
+            feed_query,
+            queries,
+            collection.intent.queries_match,
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def _read_cursor_bounds(source_params, feed_key: str, start_dt: datetime) -> tuple[datetime | None, datetime | None]:
+    from app.utils.date_parsing import universal_date_parser
+
+    cursors = source_params.get("_collection_cursors") if isinstance(source_params, dict) else None
+    entry = cursors.get(feed_key) if isinstance(cursors, dict) else None
+    if not isinstance(entry, dict):
+        return None, None
+    covered_from = universal_date_parser(entry.get("covered_from"))
+    covered_to = universal_date_parser(entry.get("covered_to"))
+    if covered_from is None or covered_to is None or covered_from > covered_to:
+        return None, None
+    # A widened start date earlier than the recorded prefix cannot reuse `covered_to`.
+    if start_dt < covered_from:
+        return None, None
+    return covered_from, covered_to
+
+
+def _source_without_last_checked(source, params: dict):
+    return SimpleNamespace(
+        id=source.id,
+        tenant_id=source.tenant_id,
+        platform_id=source.platform_id,
+        platform=source.platform,
+        name=source.name,
+        external_id=source.external_id,
+        source_type=source.source_type,
+        params=params,
+        last_checked=None,
+        last_item_id=getattr(source, "last_item_id", None),
     )
 
 
@@ -121,6 +178,8 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 selection_scope = SelectionScope(
                     keywords=collection.intent.queries, match=collection.intent.queries_match
                 )
+            db_source_params = dict(source.params or {})
+            db_source_last_checked = getattr(source, "last_checked", None)
             pin = selection.vk_access
             collector_source = source
             if derived is not None:
@@ -136,40 +195,111 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 if pin is not None
                 else nullcontext()
             )
+            from app.services.social.base import _end_of_day_if_date_only
+            from app.utils.date_parsing import universal_date_parser
+
             original_params = collector_source.params
             params = dict(original_params or {})
+            params.pop("force_refresh", None)
+            raw_source_type = getattr(collector_source, "source_type", None)
+            source_type_key = str(
+                getattr(raw_source_type, "db_value", getattr(raw_source_type, "value", raw_source_type)) or ""
+            ).lower()
+            allow_source_last_checked = (
+                derived is None and source_type_key != "search" and not collection.intent.queries
+            )
             start, end = collection.intent.date_window
+            cursor_spec = None
+            skip_collection = False
             if start is not None and end is not None:
-                params["cli_dates"] = {"start_date": start.isoformat(), "end_date": end.isoformat()}
-                if collection.platform in ("vk", "telegram") and collection.intent.discovery.queries:
-                    params["force_refresh"] = True
-            collector_source.params = params
-            try:
-                with access:
-                    result = await ContentCollector().collect_from_source(
-                        collector_source,
-                        analyze=False,
-                        run_id=context.job_id,
-                        collection_context=collection,
-                        selection_scope=selection_scope,
-                        report_empty=True,
-                        **({"derived_feed": True} if derived is not None else {}),
+                start_dt = universal_date_parser(start)
+                end_dt = _end_of_day_if_date_only(end, universal_date_parser(end))
+                feed_key = _collection_feed_key(collector_source, collection, derived_feed=derived is not None)
+                _, cursor_to = _read_cursor_bounds(db_source_params, feed_key, start_dt)
+                if cursor_to is not None:
+                    effective_from = max(start_dt, cursor_to)
+                elif allow_source_last_checked and db_source_last_checked is not None:
+                    checked_dt = universal_date_parser(db_source_last_checked)
+                    effective_from = max(start_dt, checked_dt) if checked_dt is not None else start_dt
+                else:
+                    effective_from = start_dt
+                run_started_at = datetime.now(timezone.utc)
+                right_bound = min(end_dt, run_started_at) if end_dt is not None else run_started_at
+                if (end_dt is not None and start_dt > end_dt) or effective_from >= right_bound:
+                    skip_collection = True
+                    logger.info(
+                        "collection_window_already_covered source_id=%s feed_key=%s effective_from=%s right_bound=%s",
+                        source.id,
+                        feed_key,
+                        effective_from.isoformat(),
+                        right_bound.isoformat(),
                     )
-            except (
-                VKConnectionDenied,
-                VKSelectedRequestError,
-                PlatformConfigurationError,
-                AuthorizationRequired,
-                AuthorizationUnavailable,
-                SourceRateLimited,
-            ) as error:
-                from app.services.task_run_worker import _bounded_step_error
+                else:
+                    if effective_from > start_dt:
+                        params["cli_dates"] = {
+                            "start_date": effective_from.isoformat(),
+                            "end_date": end_dt.isoformat() if end_dt is not None else end.isoformat(),
+                        }
+                    else:
+                        params["cli_dates"] = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+                    cursor_spec = (feed_key, start_dt, right_bound)
+            if skip_collection:
+                result = {"selected_hashes": [], "content_hashes": [], "staged": 0, "empty": True}
+            else:
+                if not allow_source_last_checked and getattr(collector_source, "last_checked", None) is not None:
+                    run_source = _source_without_last_checked(collector_source, params)
+                    restore_params = False
+                else:
+                    collector_source.params = params
+                    run_source = collector_source
+                    restore_params = True
+                try:
+                    with access:
+                        result = await ContentCollector().collect_from_source(
+                            run_source,
+                            analyze=False,
+                            run_id=context.job_id,
+                            collection_context=collection,
+                            selection_scope=selection_scope,
+                            report_empty=True,
+                            **({"derived_feed": True} if derived is not None else {}),
+                        )
+                except (
+                    VKConnectionDenied,
+                    VKSelectedRequestError,
+                    PlatformConfigurationError,
+                    AuthorizationRequired,
+                    AuthorizationUnavailable,
+                    SourceRateLimited,
+                ) as error:
+                    from app.services.task_run_worker import _bounded_step_error
 
-                raise TaskStepUnavailable(f"social_collection_unavailable:{_bounded_step_error(error)}") from None
-            finally:
-                collector_source.params = original_params
-            if result is None or result.get("error"):
-                raise TaskStepUnavailable("social_collection_unavailable")
+                    raise TaskStepUnavailable(f"social_collection_unavailable:{_bounded_step_error(error)}") from None
+                finally:
+                    if restore_params:
+                        collector_source.params = original_params
+                if result is None or result.get("error"):
+                    raise TaskStepUnavailable("social_collection_unavailable")
+            comments = result.get("comments")
+            comments_incomplete = (
+                collection.platform in ("vk", "telegram")
+                and collection.includes_comments
+                and ((comments is None and result.get("parent_count", 0)) or (comments and comments.get("errors")))
+            )
+            if (
+                not skip_collection
+                and cursor_spec is not None
+                and not context.plan.dry_run
+                and not result.get("limit_reached")
+                and not result.get("public_coverage_limited")
+                and not comments_incomplete
+            ):
+                await Source.objects.update_collection_cursor(
+                    source.id,
+                    cursor_spec[0],
+                    covered_from=cursor_spec[1],
+                    covered_to=cursor_spec[2],
+                )
             # Honest "new" measure for the run card: rows actually staged by
             # this run (eligible + deduped), not new_items — the latter
             # counts fetched identities before the eligibility filter and
@@ -183,12 +313,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             )
             if result.get("public_coverage_limited"):
                 coverage.append({"source_id": source.id, "lane": "vk_public_content", "status": "unavailable"})
-            comments = result.get("comments")
-            if (
-                collection.platform in ("vk", "telegram")
-                and collection.includes_comments
-                and ((comments is None and result.get("parent_count", 0)) or (comments and comments.get("errors")))
-            ):
+            if comments_incomplete:
                 coverage.append(
                     {"source_id": source.id, "lane": f"{collection.platform}_comments", "status": "unavailable"}
                 )

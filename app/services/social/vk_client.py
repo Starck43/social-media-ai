@@ -516,10 +516,16 @@ class VKClient(BaseClient):
             date_from = cli_dates.get("start_date")
             date_to = cli_dates.get("end_date")
 
-        # Priority 2: incremental collection - use last_checked
+        # Priority 2: incremental collection - use max(start_date, last_checked)
         elif source.last_checked:
-            logger.info(f"Incremental mode - using last_checked: {source.last_checked}")
-            date_from = source.last_checked
+            start_dt = universal_date_parser(cli_dates.get("start_date")) if cli_dates.get("start_date") else None
+            checked_dt = universal_date_parser(source.last_checked)
+            if start_dt is not None and checked_dt is not None and start_dt > checked_dt:
+                logger.info("Incremental mode - using cli start_date newer than last_checked")
+                date_from = start_dt
+            else:
+                logger.info(f"Incremental mode - using last_checked: {source.last_checked}")
+                date_from = source.last_checked
             date_to = cli_dates.get("end_date")  # Can use CLI end_date in incremental mode
 
         # Priority 3: first collection or no last_checked - use CLI dates if available

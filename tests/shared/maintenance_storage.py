@@ -1,6 +1,7 @@
 """Reversibly park only reviewed synthetic schedules on the T85 private cluster."""
 
-from contextlib import asynccontextmanager
+import builtins
+from contextlib import asynccontextmanager, contextmanager
 
 import pytest
 from sqlalchemy import text
@@ -10,6 +11,22 @@ from app.tasks.maintenance import check_guards
 from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, storage_dependencies
 from scripts.rehearse_task_fence import _check_target
 from scripts.transfer_system_schedule import inspect_schedule
+
+
+@contextmanager
+def observed_schedule_imports():
+    """Record requests for the old model without changing any import result."""
+    imports = []
+    original_import = builtins.__import__
+
+    def observe(name, globals=None, locals=None, fromlist=(), level=0):
+        if name.startswith("app.models") and "AgentTask" in (fromlist or ()):
+            imports.append(name)
+        return original_import(name, globals, locals, fromlist, level)
+
+    with pytest.MonkeyPatch.context() as trace:
+        trace.setattr(builtins, "__import__", observe)
+        yield imports
 
 
 @asynccontextmanager

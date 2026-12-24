@@ -1,6 +1,5 @@
 """Retained v1 schedule history must not resolve a colliding native task."""
 
-import builtins
 import json
 import os
 from contextlib import asynccontextmanager, contextmanager
@@ -40,7 +39,7 @@ from app.types import ActionType
 from scripts.inspect_legacy_tasks import inventory
 from scripts.rehearse_task_fence import _check_target
 from tests.planner.test_p22_t85_agent_links_db import _private_app
-from tests.shared.maintenance_storage import committed_contraction
+from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -683,24 +682,15 @@ async def test_unmapped_nonpositive_id_cannot_consume_a_live_page(history):
     assert [item["id"] for item in await tasks.task_list()] == [old.id]
 
 
-async def test_sealed_schedule_list_and_rollback(history, workspace, monkeypatch):
+async def test_sealed_schedule_list_and_rollback(history, workspace):
     old, mirror, jobs = history
     async with async_session_maker() as db, db.begin():
         await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
     before = await tasks.task_list()
     assert [item["id"] for item in before] == [old.id]
     assert before[0]["task_url"] == f"/web/tasks/legacy/agent/{old.id}"
-    imports = []
-    original_import = builtins.__import__
-
-    def observe(name, globals=None, locals=None, fromlist=(), level=0):
-        if name.startswith("app.models") and "AgentTask" in (fromlist or ()):
-            imports.append(name)
-        return original_import(name, globals, locals, fromlist, level)
-
     async with _park_history(old, mirror, seal=True):
-        with monkeypatch.context() as trace:
-            trace.setattr(builtins, "__import__", observe)
+        with observed_schedule_imports() as imports:
             assert await tasks.task_list() == before
             assert await api.list_tasks(1, 0) == [api._task_response(old)]
             assert await api.list_tasks(1, 1) == []

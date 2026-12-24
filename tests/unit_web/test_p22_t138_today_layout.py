@@ -23,6 +23,7 @@ def _render_state(
     include_completed=False,
     include_in_progress=False,
     include_paused=False,
+    include_snoozed=False,
     include_vk_warning=False,
     unavailable_sections=(),
     extra_attention=(),
@@ -63,7 +64,10 @@ def _render_state(
         rows.append(done)
     if include_paused:
         rows.append(row(5, "Подождать правки от клиента", due_date=date(2026, 12, 22), paused_at=NOW))
-    ag = pack_agenda(rows, {})
+    if include_snoozed:
+        rows.append(row(6, "Отложенная задача", due_date=date(2026, 12, 20), priority="medium"))
+    states = {"plan:task:7:6": {"state": "snoozed"}} if include_snoozed else {}
+    ag = pack_agenda(rows, states)
 
     plan_status = "unavailable" if "today_plan" in unavailable_sections else "ok"
     reply_status = "unavailable" if "awaiting_reply" in unavailable_sections else "ok"
@@ -207,6 +211,7 @@ def test_single_primary_cta_and_theme_safe_markup():
         include_completed=True,
         include_in_progress=True,
         include_paused=True,
+        include_snoozed=True,
         include_vk_warning=True,
     )
     dom = BeautifulSoup(html, "html.parser")
@@ -223,11 +228,9 @@ def test_single_primary_cta_and_theme_safe_markup():
     assert "Отправить дайджест" in brief_text
     assert "Согласовать тираж" in brief_text
 
-    # Brief VK warning launches the source-connect dialog directly (like /sources sidebar).
-    vk_warn = dom.select_one('[data-today-section="brief"] a.today-brief-warn[data-source-connect="vk"]')
-    assert vk_warn is not None
-    assert vk_warn["data-dialog-open"] == "source-connect-dialog"
-    assert vk_warn["data-service-state"] == "renew"
+    # Brief omits duplicate connection warning pills; warnings live in #today-attention right sidebar.
+    assert dom.select_one('[data-today-section="brief"] .today-brief-warnings') is None
+    assert dom.select_one('#today-attention [data-source-connect="vk"]') is not None
 
     # Single visible solid primary CTA on screen ("Перейти в чат").
     visible_primaries = [el for el in dom.select(".ui-button-primary") if el.find_parent("dialog") is None]
@@ -259,30 +262,39 @@ def test_single_primary_cta_and_theme_safe_markup():
     cb = dom.select_one('input[type="checkbox"][data-today-complete="7"]')
     assert cb is not None and cb.find_next_sibling(class_="sc-choice-circle") is not None
     title_link = dom.select_one('[data-today-item="plan:task:7:7"] a.today-row-title')
-    assert title_link is not None and title_link["href"] == "/web/tasks/7?tab=manage"
+    assert title_link is not None and title_link["href"] == "/web/tasks/7/results"
+    assert title_link["data-task-results-open"] == "/web/tasks/7/results"
+    manage_link = dom.select_one('[data-today-item="plan:task:7:7"] a[data-today-manage="7"]')
+    assert manage_link is not None and manage_link["href"] == "/web/tasks/7?tab=manage"
     done_cb = dom.select_one('[data-agenda-group="completed"] input[type="checkbox"][checked][data-today-reopen="4"]')
     assert done_cb is not None and not done_cb.has_attr("disabled")
     assert done_cb.find_next_sibling(class_="sc-choice-circle") is not None
 
-    # Scope tabs removed; team tasks display a compact "Командная" badge instead.
+    # Scope tabs removed; team tasks display a compact "Командная" marker; status/priority chips omitted.
     assert dom.select_one("[data-today-scope-switch]") is None
     assert "Командная" in dom.select_one('[data-today-item="plan:task:7:7"] [data-today-task-team]').get_text()
-
-    # Status chips render for in_progress, paused, and completed today tasks.
-    assert "В работе" in dom.select_one('[data-today-task-status="in_progress"]').get_text()
-    assert "Приостановлена" in dom.select_one('[data-today-task-status="paused"]').get_text()
-    assert "Закрыта сегодня" in dom.select_one('[data-today-task-status="done"]').get_text()
+    assert dom.select_one('[data-today-task-status="in_progress"]') is None
     completed_details = dom.select_one("details.today-completed")
     assert completed_details is not None and completed_details.has_attr("open")
 
-    # Deferred ("Отложенные") sits at the end inside "Мой план", after completed today.
+    # Minimal plan groups plus the restore-only hidden group render in the borderless plan.
     plan = dom.select_one('[data-today-section="today_plan"]')
+    assert "ui-card" not in (plan.get("class") or [])
     assert [g["data-agenda-group"] for g in plan.select("[data-agenda-group]")] == [
         "overdue",
         "today",
         "completed",
         "snoozed",
     ]
+    hidden_snoozed = plan.select_one('[data-today-hidden-tasks="snoozed"] [data-agenda-group="snoozed"]')
+    assert hidden_snoozed is not None and "Отложенная задача" in hidden_snoozed.get_text()
+    assert hidden_snoozed.select_one('button[name="operation"][value="restore"]') is not None
+    assert not hidden_snoozed.select(
+        'button[name="operation"][value="snooze"], button[name="operation"][value="dismiss"]'
+    )
+    # A task-level pause alone is not a personal disposition and gets no restore action.
+    assert plan.select_one('[data-today-item="plan:task:7:5"]') is None
+    assert "Вернуть: Подождать правки от клиента" not in plan.get_text()
 
     # Unified borderless X close button on right sidebars across templates.
     sidebar_close = dom.select_one("[data-today-sidebar-close]")
@@ -388,17 +400,15 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
         overdue_box = page.locator('[data-agenda-group="overdue"]').bounding_box()
         today_box = page.locator('[data-agenda-group="today"]').bounding_box()
         completed_box = page.locator('[data-agenda-group="completed"]').bounding_box()
-        snoozed_box = page.locator('[data-agenda-group="snoozed"]').bounding_box()
-        assert overdue_box and today_box and completed_box and snoozed_box
-        assert overdue_box["y"] < today_box["y"] < completed_box["y"] < snoozed_box["y"]
-        assert snoozed_box["y"] - (completed_box["y"] + completed_box["height"]) >= 20
+        assert overdue_box and today_box and completed_box
+        assert overdue_box["y"] < today_box["y"] < completed_box["y"]
 
-        # Nested plan blocks have no borders.
+        # "Мой план" container and nested plan blocks have no borders.
         for sel in (
+            '[data-today-section="today_plan"]',
             '[data-agenda-group="overdue"]',
             '[data-agenda-group="today"]',
             ".today-completed",
-            ".today-snoozed-wrap",
         ):
             bw = page.locator(sel).evaluate(
                 "el => { const s = getComputedStyle(el); return [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth]; }"
@@ -485,12 +495,12 @@ def test_chromium_layout_checkbox_confirm_and_sidebar_placement(width, theme):
 @pytest.mark.parametrize(
     ("entry", "outcome", "width"),
     [
-        ("brief", "recovered", 1440),
+        ("attention", "recovered", 1440),
         ("attention", "recovered", 390),
-        ("brief", "cancel", 390),
+        ("attention", "cancel", 390),
         ("attention", "still_stale", 1440),
-        ("brief", "unavailable", 1440),
-        ("brief", "context_changed", 1440),
+        ("attention", "unavailable", 1440),
+        ("attention", "context_changed", 1440),
     ],
 )
 def test_vk_today_reconciliation_updates_only_the_verified_personal_warning(entry, outcome, width):
@@ -604,7 +614,7 @@ def test_vk_today_reconciliation_updates_only_the_verified_personal_warning(entr
             with page.expect_request(lambda req: req.url == url and not req.is_navigation_request()):
                 launcher.click()
             expect(dlg.locator(".source-connect-success")).to_be_visible()
-        expect(summary).to_have_count(1)
+        expect(summary).to_have_count(0)
         expect(row).to_have_count(1)
 
         # Close while the authoritative Today refresh is pending.
@@ -622,10 +632,9 @@ def test_vk_today_reconciliation_updates_only_the_verified_personal_warning(entr
             expect(summary).to_have_count(0)
             expect(row).to_have_count(0)
             expect(attention.locator(".today-count")).to_have_text("2")
-            focus = page.locator(".today-brief-title") if entry == "brief" else attention
-            expect(focus).to_be_focused()
+            expect(attention).to_be_focused()
         else:
-            expect(summary).to_have_count(1)
+            expect(summary).to_have_count(0)
             expect(row).to_have_count(1)
             expect(attention.locator(".today-count")).to_have_text("3")
         for node in (decision, digest_row, other_vk):

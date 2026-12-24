@@ -40,7 +40,12 @@
 <nav class="task-wizard-stepper" data-wizard-stepper aria-label="Этапы настройки" hidden></nav>
 
 <section data-task-step="type" class="task-editor-step">
-    {{ step_header("Что должна делать задача?", "Выберите тип выполнения — дальнейшие шаги подстроятся автоматически.") }}
+    <div class="flex flex-wrap items-start justify-between gap-2">
+        {{ step_header("Что должна делать задача?", "Выберите тип выполнения — дальнейшие шаги подстроятся автоматически.") }}
+        <button type="button" class="ui-button ui-button-soft ui-button-small" data-dialog-open="context-panel" data-task-type-connect-sources>
+            <span>Подключить источники</span>
+        </button>
+    </div>
     <div class="task-editor-choices" role="radiogroup" aria-label="Тип задачи">
         <label class="task-editor-choice task-editor-choice-card">
             <input type="radio" name="task_type" value="manual" {% if task_type == "manual" %}checked{% endif %}>

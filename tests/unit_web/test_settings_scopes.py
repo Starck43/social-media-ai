@@ -231,7 +231,7 @@ async def test_member_does_not_query_other_people_or_hidden_configuration(gatewa
     ns, calls = gateway
     response = await ns["settings_page"](request(tab))
     assert calls == ([("models", 101)] if tab == "agent" else [])
-    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Cache-Control"] == "private, no-store"
     assert response.context["tab"] == {"agent": "models", "channels": "account"}.get(tab, tab)
     assert response.context["settings_team_visible"] is False
     assert "maintenance_controls" not in response.context

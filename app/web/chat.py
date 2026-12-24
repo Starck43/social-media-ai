@@ -46,6 +46,22 @@ MAX_CONNECTOR_SEARCH_FORM_BYTES = 65_536
 # P22-T14: the global conversation lives at `/chat`, and `/chat` stays a
 # compatible entry to the same page and endpoints. The selector is server-side.
 CHAT_ENTRY_PATHS = ("/chat", "/chat")
+# Page intents are non-evidence handoffs: they never resolve catalog records or widen data access.
+PAGE_CONTEXTS = frozenset({"new_task"})
+NEW_TASK_PAGE_CONTEXT = "new_task"
+_NEW_TASK_PAGE_PREFIX = (
+    "[Контекст страницы: Новая задача — подбор типа задачи, источников и расписания. "
+    "Помоги создать задачу; пока не запускай выполнение без подтверждения.]\n"
+)
+
+
+def _clean_page_context(raw: str | None) -> str:
+    value = raw.strip() if isinstance(raw, str) else ""
+    if not value:
+        return ""
+    if value not in PAGE_CONTEXTS:
+        raise HTTPException(400, "Некорректный контекст страницы")
+    return value
 
 
 def _chat_path(request: Request) -> str:
@@ -457,6 +473,7 @@ async def chat_page(
     context_title: str | None = None,
     context_ref: str | None = None,
     conversation: str | None = None,
+    page_context: str | None = None,
 ):
     """Render the transcript; opens no session and spends nothing.
 
@@ -472,6 +489,15 @@ async def chat_page(
     if denied is not None:
         return denied
 
+    clean_page_context = _clean_page_context(page_context)
+    if clean_page_context and (
+        (isinstance(context_type, str) and context_type.strip()) or (isinstance(context_id, str) and context_id.strip())
+    ):
+        raise HTTPException(409, "Новая задача не смешивается с выбранным контекстом.")
+    session_store = getattr(request, "session", None)
+    saved_evidence = session_store.get("evidence_context") if isinstance(session_store, dict) else None
+    if clean_page_context == NEW_TASK_PAGE_CONTEXT and saved_evidence:
+        raise HTTPException(409, "Снимите выбранный контекст, чтобы начать новую задачу.")
     scoped_context = None
     if context_type or context_id or boundary:
         from app.services.knowledge.workspace import resolve_context
@@ -501,6 +527,7 @@ async def chat_page(
                     "scoped_context": scoped_context,
                     "active_boundary": active_boundary,
                     "connector_search": connector_search,
+                    "page_context": clean_page_context,
                 }
             )
         return render(
@@ -516,6 +543,7 @@ async def chat_page(
             conversation=_scope_public(None),
             conversation_value="main",
             conversation_tabs=[],
+            page_context=clean_page_context,
         )
 
     connector_search = await _company_connector_search_options(user.id)
@@ -526,6 +554,8 @@ async def chat_page(
         scope = await task_chat_service.conversation(_conversation_task_id(conversation))
     except TaskChatDenied as exc:
         return _scope_error_page(request, exc.reason, is_ajax)
+    if scope.is_task and clean_page_context:
+        raise HTTPException(409, "Контекст новой задачи доступен только в основном чате.")
     messages = await _transcript(scope.session_id)
 
     # Enrich messages with formatted fields
@@ -552,6 +582,7 @@ async def chat_page(
                 "connector_search": connector_search,
                 "conversation": _scope_public(scope),
                 "conversation_value": _conversation_value(scope),
+                "page_context": clean_page_context,
                 **await _tabs(request),
             }
         )
@@ -578,6 +609,7 @@ async def chat_page(
         scoped_context=scoped_context,
         active_boundary=active_boundary,
         connector_search=connector_search,
+        page_context=clean_page_context,
         chat_model=_chat_model_context(request, policy_dict, chat_models),
         chat_model_choices=chat_models,
         can_select_chat_model=bool(can_manage is not None and can_manage(tenant_id)),
@@ -817,6 +849,7 @@ async def chat_send(
     boundary: str | None = Form(None),
     conversation: Annotated[str, Form()] = "",
     draft_context: str | None = Form(None),
+    page_context: str | None = Form(None),
 ):
     """Run one agent turn and show the answer on the same page.
 
@@ -844,6 +877,7 @@ async def chat_send(
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
         return RedirectResponse("/chat", status_code=302)
     user, tenant_id = actor
+    clean_page_context = _clean_page_context(page_context)
 
     if task_id is not None:
         if is_ajax:
@@ -855,6 +889,13 @@ async def chat_send(
     saved_context = (session_store.get("evidence_context") if isinstance(session_store, dict) else None) or {}
     if saved_context and saved_context.get("tenant_id") != tenant_id:
         raise HTTPException(403, "Контекст принадлежит другому пространству. Снимите выбор.")
+    if clean_page_context == NEW_TASK_PAGE_CONTEXT:
+        if saved_context:
+            raise HTTPException(409, "Снимите выбранный контекст, чтобы начать новую задачу.")
+        if (isinstance(context_type, str) and context_type.strip()) or (
+            isinstance(context_id, str) and context_id.strip()
+        ):
+            raise HTTPException(409, "Новая задача не смешивается с выбранным контекстом.")
     selected_context = None
     # Reject a forged replacement of the selected record/boundary. A GET handoff
     # is required to change context; a normal GET /chat explicitly clears it.
@@ -895,6 +936,15 @@ async def chat_send(
         return RedirectResponse("/chat", status_code=302)
     raw_is_slash = _is_slash_command(text)
 
+    # Reject a task conversation combined with a new-task page intent before
+    # allocating a session/binding as a side effect of _scope_for.
+    if clean_page_context:
+        try:
+            if _conversation_task_id(conversation) is not None:
+                raise HTTPException(409, "Контекст новой задачи доступен только в основном чате.")
+        except TaskChatDenied:
+            pass
+
     # P22-T14: resolve the selected conversation before any model spend. The
     # selector only names it; rights, binding and scenario are rechecked here.
     try:
@@ -908,11 +958,14 @@ async def chat_send(
         add_flash(request, "error", message)
         return RedirectResponse(_chat_path(request), status_code=303)
 
+    if scope.is_task and clean_page_context:
+        raise HTTPException(409, "Контекст новой задачи доступен только в основном чате.")
+    pending_confirmation = await _confirmation_pending(scope.session_id)
     if scope.is_task:
         # A slash command (/stop clears the dialog, /help, ...) is handled by the
         # runtime by its first token; wrapping it in the task topic would turn
         # it into an ordinary model prompt.
-        if not _is_slash_command(text) and not await _confirmation_pending(scope.session_id):
+        if not _is_slash_command(text) and not pending_confirmation:
             text = (
                 f"[Разговор по задаче: #{scope.task_id} {scope.title}"
                 + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
@@ -984,12 +1037,14 @@ async def chat_send(
         )
 
     clean_draft = (draft_context if isinstance(draft_context, str) else "").strip()
-    if clean_draft and not raw_is_slash and not await _confirmation_pending(scope.session_id):
+    if clean_draft and not raw_is_slash and not pending_confirmation:
         text = (
             "[Черновик сценария со страницы — используй заполненные поля как отправную точку, "
             "не переспрашивай уже указанное]\n"
             f"{clean_draft[:4000]}\n\n{text}"
         )
+    if clean_page_context == NEW_TASK_PAGE_CONTEXT and not raw_is_slash and not pending_confirmation:
+        text = f"{_NEW_TASK_PAGE_PREFIX}{text}"
 
     from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message, web_session_id
 
@@ -1084,6 +1139,7 @@ async def chat_send(
             scoped_context=selected_context,
             active_boundary=(selected_context or {}).get("boundary") or "cloud",
             connector_search=await _company_connector_search_options(user.id),
+            page_context=clean_page_context,
             chat_model={"label": "", "is_auto": True},
             conversation=_scope_public(scope),
             conversation_value=_conversation_value(scope),

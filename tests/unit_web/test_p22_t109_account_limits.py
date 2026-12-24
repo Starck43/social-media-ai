@@ -36,8 +36,12 @@ def test_menu_keeps_scope_and_actions_while_collapsing_switches(mode, menu_id):
     assert ("data-invite-open" in html) == (mode == "owner-team")
     assert 'action="/web/logout"' in html and "Настройки аккаунта" in html
     assert 'href="/web/settings/telegram-accounts"' not in html
-    switcher = html.split('<details class="shell-workspace-switcher"', 1)[1].split("</details>", 1)[0]
-    assert "open" not in switcher.split(">", 1)[0]
+    switcher = html.split("data-shell-workspace-group>", 1)[1].split('<div class="shell-menu-group">', 1)[0]
+    if ctx["tenant"]:
+        assert 'class="shell-workspaces-inline"' in switcher
+    else:
+        assert '<details class="shell-workspace-switcher"' in switcher
+        assert "open" not in switcher.split(">", 1)[0]
     assert 'action="/workspaces/new"' in switcher
     if ctx["tenant"]:
         assert 'href="/web/settings?tab=account#account-tariff"' in html
@@ -171,6 +175,8 @@ def test_account_summary_and_workspace_switch_in_browser(width, dark):
         workspaces=[
             NS(active=True, tenant=ctx["tenant"], role="viewer"),
             NS(active=False, tenant=NS(id=99, name="Соседнее пространство"), role="viewer"),
+            NS(active=False, tenant=NS(id=100, name="Третье пространство"), role="viewer"),
+            NS(active=False, tenant=NS(id=101, name="Четвёртое пространство"), role="viewer"),
         ],
     )
     html = environment().get_template("web/settings.html").render(**ctx)

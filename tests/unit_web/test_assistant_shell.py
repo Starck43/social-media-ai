@@ -165,7 +165,7 @@ async def test_invite_partial_only_loads_active_target_and_disables_cache():
     )
     assert await scope["invite_dialog"](request) is response
     query.assert_awaited_once_with(request, 7, ("team",))
-    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Cache-Control"] == "private, no-store"
 
 
 def test_one_time_code_is_bound_to_issuing_workspace():

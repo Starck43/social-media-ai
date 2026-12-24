@@ -133,7 +133,7 @@ async def test_open_real_inbox_and_issued_url_after_schedule_edit_and_deletion(d
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://synthetic.invalid") as client:
         for link in (issued_url, inbox_url):
             response = await client.get(link)
-            assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+            assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
             assert response.json() == {
                 "start": original.start.isoformat(),
                 "end": original.end.isoformat(),

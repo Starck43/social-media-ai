@@ -180,6 +180,6 @@
 {% if is_posts_page_fragment | default(false) and has_more | default(false) and task is defined and task.id and posts_list_kind is defined and posts_list_kind %}
 <li hidden
     data-posts-next-sentinel
-    data-posts-next-url="/web/tasks/{{ task.id }}/results/posts?list={{ posts_list_kind }}{% if posts_ref_id %}&amp;ref_id={{ posts_ref_id }}{% endif %}&amp;offset={{ next_offset }}&amp;limit={{ page_size | default(10) }}"
+    data-posts-next-url="/web/tasks/{{ task.id }}/results/posts?list={{ posts_list_kind }}{% if posts_ref_id %}&amp;ref_id={{ posts_ref_id }}{% endif %}{% if selected_run_id is defined and selected_run_id %}&amp;run_id={{ selected_run_id }}{% endif %}&amp;offset={{ next_offset }}&amp;limit={{ page_size | default(10) }}"
     data-posts-remaining="{{ remaining_posts }}"></li>
 {% endif %}

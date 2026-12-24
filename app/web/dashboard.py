@@ -671,12 +671,25 @@ async def dashboard(request: Request):
         create_section = section_of("/web/tasks/new")
         open_task_create = create_section is None or allows(create_section, perms)
         today_dock.update(
-            summary="С чего начать в этом пространстве",
+            title="Новая задача",
+            summary="Подбор типа задачи, источников и расписания",
             suggestions=[
                 {
-                    "label": "Помоги начать",
+                    "label": "Мониторинг соцсетей",
+                    "prompt": "Помоги создать задачу мониторинга соцсетей: какие источники подключить и как настроить расписание? Пока ничего не запускай.",
+                },
+                {
+                    "label": "Разбор почты и переписки",
+                    "prompt": "Помоги настроить задачу разбора входящих писем и сообщений по важным контактам. Пока ничего не запускай.",
+                },
+                {
+                    "label": "Поиск и обзор в интернете",
+                    "prompt": "Помоги создать задачу веб-исследования по теме или ссылкам с регулярной сводкой. Пока ничего не запускай.",
+                },
+                {
+                    "label": "Подобрать первую задачу",
                     "prompt": "Помоги выбрать первую задачу и источник для этого пространства. Ничего не запускай.",
-                }
+                },
             ],
         )
     elif next_step:
@@ -721,7 +734,9 @@ def _today_return(form):
     for key in ("show_dismissed", "older"):
         if form.get(key) == "1":
             query[key] = "1"
-    return RedirectResponse("/web/?" + urlencode(query), status_code=303, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(
+        "/web/?" + urlencode(query), status_code=303, headers={"Cache-Control": "private, no-store"}
+    )
 
 
 @router.post("/today/item-state")
@@ -806,25 +821,42 @@ async def today_item_state(request: Request):
 
 @router.post("/today/results/{workspace_id}/{run_id}/seen")
 async def today_result_seen(request: Request, workspace_id: int, run_id: int):
-    """A POST explicitly marks just one accessible terminal run for this viewer."""
+    """A POST explicitly marks just one accessible terminal run for this viewer.
+
+    The write rechecks actor, CSRF, active web membership, workspace, exact task
+    and run material access. GET results views never record seen state.
+    """
     from fastapi.responses import JSONResponse
 
     from app.web.deps import ensure_csrf
 
+    headers = {"Cache-Control": "private, no-store"}
+    is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest" or "application/json" in (
+        request.headers.get("accept") or ""
+    )
     form = await request.form()
     user = getattr(request.state, "web_user", None)
     if user is None or not getattr(user, "is_active", False) or not ensure_csrf(request, str(form.get("_csrf") or "")):
-        return JSONResponse({"error": "forbidden"}, status_code=403)
-    if not (0 < workspace_id < 2**63 and 0 < run_id < 2**63):
-        return JSONResponse({"error": "not_found"}, status_code=404)
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403, headers=headers)
+    raw_task = str(form.get("task_id") or "")
+    if (
+        not raw_task.isascii()
+        or not raw_task.isdecimal()
+        or len(raw_task) > 18
+        or not (0 < workspace_id < 2**63 and 0 < run_id < 2**63 and 0 < int(raw_task) < 2**63)
+    ):
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404, headers=headers)
+    task_id = int(raw_task)
     try:
         from app.services.workspace.today_feed import mark_result_seen
 
-        saved = await mark_result_seen(request, workspace_id, run_id)
+        saved = await mark_result_seen(request, workspace_id, run_id, task_id=task_id)
     except (SQLAlchemyError, ImportError):
-        return JSONResponse({"error": "storage_unavailable"}, status_code=503)
+        return JSONResponse({"ok": False, "error": "storage_unavailable"}, status_code=503, headers=headers)
     if not saved:
-        return JSONResponse({"error": "not_found"}, status_code=404)
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404, headers=headers)
+    if is_ajax:
+        return JSONResponse({"ok": True, "run_id": run_id, "task_id": task_id}, headers=headers)
     return _today_return(form)
 
 
@@ -853,8 +885,11 @@ async def today_open_other_task(request: Request, workspace_id: int, task_id: in
     except (SQLAlchemyError, ImportError):
         return JSONResponse({"error": "storage_unavailable"}, status_code=503)
     if not allowed:
-        return JSONResponse({"error": "not_found"}, status_code=404)
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
     # Only allow these two fixed, re-authorizing project routes. No redirect input or automatic POST.
-    suffix = "/results" if result_id is not None else ""
-    response = RedirectResponse(f"/web/tasks/{task_id}{suffix}", status_code=303, headers={"Cache-Control": "no-store"})
+    # Seen state is recorded only by an explicit POST after the authorized results view loads.
+    suffix = f"/results?run_id={result_id}" if result_id is not None else ""
+    response = RedirectResponse(
+        f"/web/tasks/{task_id}{suffix}", status_code=303, headers={"Cache-Control": "private, no-store"}
+    )
     return remember_workspace(request, response, user.id, workspace_id)

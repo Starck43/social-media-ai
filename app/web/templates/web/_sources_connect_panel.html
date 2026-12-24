@@ -1,7 +1,22 @@
 {% from "web/_empty_services_sidebar.html" import service_buttons %}
-{% set can_connect = perms and perms.can('plannertask', 'view') and perms.can('plannertask', 'update') %}
-{{ service_buttons(connectors|default([]), connector_states|default({}), can_connect) }}
-{% if perms and perms.can('plannertask', 'view') %}
+{% set can_connect = perms and perms.can('plannertask', 'view') and (perms.can('plannertask', 'update') or perms.can('plannertask', 'create')) %}
+{{ service_buttons(connectors|default(section_services|default([]), true), connector_states|default({}), can_connect) }}
+{% if configured_sources_preview|default([]) %}
+<section class="space-y-1.5 pt-2 ui-divider-t" data-configured-sources-preview>
+    <h3 class="text-xs font-semibold">Настроенные источники</h3>
+    <ul class="space-y-1 text-xs">
+        {% for src in configured_sources_preview %}
+        {% set _src_name = src.get('name') or src.get('title') or src.get('external_id') or '' %}
+        {% set _src_kind = src.get('platform_label') or src.get('platform') or src.get('kind') or '' %}
+        <li class="flex items-center justify-between gap-2 py-1">
+            <span class="truncate font-medium">{{ _src_name }}</span>
+            <span class="ui-muted shrink-0">{{ _src_kind }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+{% if not hide_source_sandbox|default(false) and perms and perms.can('plannertask', 'view') %}
 <section class="source-sandbox" data-source-sandbox>
     <h3>Песочница поиска</h3>
     <p class="text-sm ui-muted">Проверьте запрос до создания задачи.</p>

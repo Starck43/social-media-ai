@@ -335,6 +335,7 @@ async def build_task_results_payload(
     *,
     sort: str = "desc",
     can_edit: bool | None = None,
+    run_id: int | None = None,
 ) -> dict[str, Any]:
     """Build the permission-checked task results projection using an active DB session."""
     (item,) = await task_service.project_for_actor([row], session, identity, authoritative=True)
@@ -345,17 +346,14 @@ async def build_task_results_payload(
     if can_edit is None:
         can_edit = await may_edit_plan(session, row, identity)
 
-    runs = list(
-        await session.scalars(
-            select(TaskRun)
-            .where(
-                TaskRun.tenant_id == row.tenant_id,
-                TaskRun.task_id == row.id,
-                TaskRun.admitted_inputs_encrypted != "",
-            )
-            .order_by(TaskRun.effective_at.asc(), TaskRun.id.asc())
-        )
+    run_query = select(TaskRun).where(
+        TaskRun.tenant_id == row.tenant_id,
+        TaskRun.task_id == row.id,
+        TaskRun.admitted_inputs_encrypted != "",
     )
+    if run_id is not None:
+        run_query = run_query.where(TaskRun.id == run_id)
+    runs = list(await session.scalars(run_query.order_by(TaskRun.effective_at.asc(), TaskRun.id.asc())))
 
     can_view_source = _permits(identity, "source", ActionType.VIEW)
     can_view_analytics = _permits(identity, "aianalytics", ActionType.VIEW)
@@ -906,7 +904,7 @@ async def build_task_results_payload(
             )
     comments_by_post: dict[tuple, list[dict]] = {}
     if can_view_source:
-        for run_id, comments in run_collected.items():
+        for material_run_id, comments in run_collected.items():
             for comment in comments:
                 parent_id = str(getattr(comment, "parent_external_id", None) or "")
                 if (
@@ -914,7 +912,7 @@ async def build_task_results_payload(
                     and parent_id
                     and (comment.source_id, parent_id) in post_keys
                 ):
-                    comments_by_post.setdefault((run_id, comment.source_id, parent_id), []).append(
+                    comments_by_post.setdefault((material_run_id, comment.source_id, parent_id), []).append(
                         collected_item_to_evidence(comment)
                     )
         for comments in comments_by_post.values():
@@ -934,14 +932,14 @@ async def build_task_results_payload(
             if sanitized:
                 post_metrics_people.setdefault((c_row.source_id, str(c_row.external_id)), sanitized)
 
-    for run_id, post in surfaces:
+    for material_run_id, post in surfaces:
         key = (post.get("source_id"), str(post.get("external_id") or ""))
         if can_view_source:
             merged_people = _sanitize_reaction_people([*post_metrics_people.get(key, []), *people_by_post.get(key, [])])
         else:
             merged_people = []
         post["reaction_people"] = merged_people
-        post["saved_comments"] = comments_by_post.get((run_id, *key), [])
+        post["saved_comments"] = comments_by_post.get((material_run_id, *key), [])
         platform_key = source_meta.get(post.get("source_id"), {}).get("platform_key")
         is_vk_post = bool(
             can_view_source
@@ -959,14 +957,19 @@ async def build_task_results_payload(
     last_run_at = runs[-1].effective_at if runs else None
 
     all_terminal_runs = all(getattr(run, "status", None) in {"done", "failed", "cancelled", "skipped"} for run in runs)
+    # A run-filtered view cannot prove task-wide deletion eligibility: the deletion
+    # service locks and checks every run of the task. Suppress those controls here
+    # and leave them on the ordinary task-wide view.
     can_delete_analysis = bool(
-        can_edit
+        run_id is None
+        and can_edit
         and not has_denied_artifacts
         and all_terminal_runs
         and _permits(identity, "aianalytics", ActionType.DELETE)
     )
     can_delete_collected = bool(
-        can_edit
+        run_id is None
+        and can_edit
         and not has_denied_artifacts
         and all_terminal_runs
         and _permits(identity, "collecteditem", ActionType.VIEW)
@@ -1009,12 +1012,76 @@ async def build_task_results_payload(
     }
 
 
-async def task_results_payload(task_id: int, *, sort: str = "desc") -> dict[str, Any]:
-    """Load task and return its authorized results view."""
+def _displayed_run_ids(payload: dict[str, Any]) -> set[int]:
+    """Runs whose authorized material is rendered on the initial results page."""
+    mode = payload.get("mode")
+    ids: set[int] = set()
+
+    def add(entry: Any) -> None:
+        if isinstance(entry, dict) and type(entry.get("run_id")) is int:
+            ids.add(entry["run_id"])
+
+    for entry in payload.get("web_research") or []:
+        add(entry)
+    if mode == "analysis":
+        for key in ("conclusions", "digests"):
+            for entry in payload.get(key) or []:
+                add(entry)
+        for post in (payload.get("unanalyzed_items") or [])[:POSTS_PAGE_SIZE]:
+            add(post)
+    elif mode == "collection":
+        for entry in payload.get("conclusions") or []:
+            add(entry)
+        for post in (payload.get("collected_items") or [])[:POSTS_PAGE_SIZE]:
+            add(post)
+    return ids
+
+
+async def task_results_payload(task_id: int, *, sort: str = "desc", run_id: int | None = None) -> dict[str, Any]:
+    """Load task and return its authorized results view.
+
+    When run_id is supplied, the view proves that this terminal run belongs to
+    this authorized task and that its authorized material is actually rendered
+    before exposing any run-specific acknowledgement data.
+    """
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.VIEW)
         row = await task_service._task(session, task_id, identity)
-        return await build_task_results_payload(session, identity, row, sort=sort)
+        if run_id is not None:
+            matched = await session.scalar(
+                select(TaskRun.id).where(
+                    TaskRun.tenant_id == row.tenant_id,
+                    TaskRun.task_id == row.id,
+                    TaskRun.id == run_id,
+                    TaskRun.status == "done",
+                    TaskRun.admitted_inputs_encrypted != "",
+                )
+            )
+            if matched is None:
+                raise ValueError("run_unavailable")
+        payload = await build_task_results_payload(session, identity, row, sort=sort, run_id=run_id)
+        if run_id is not None and run_id not in _displayed_run_ids(payload):
+            raise ValueError("run_unavailable")
+        return payload
+
+
+async def selected_run_displayed(session, identity: tuple, task_id: int, run_id: int) -> bool:
+    """Whether the selected run has authorized material actually rendered in results."""
+    try:
+        row = await task_service._task(session, task_id, identity)
+        payload = await build_task_results_payload(session, identity, row, run_id=run_id)
+        return run_id in _displayed_run_ids(payload)
+    except (
+        PIIError,
+        ExecutionPlanError,
+        PermissionError,
+        LookupError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        return False
 
 
 def _find_admitted_post(payload: dict[str, Any], *, source_id: int, external_id: str) -> dict[str, Any] | None:
@@ -1039,6 +1106,7 @@ def slice_task_results_posts(
     ref_id: int | None = None,
     offset: int = 0,
     limit: int = POSTS_PAGE_SIZE,
+    selected_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Slice one admitted results post list for incremental pagination."""
     if offset < 0 or limit < 1 or limit > MAX_POSTS_PAGE_SIZE:
@@ -1095,6 +1163,7 @@ def slice_task_results_posts(
         "show_source_badge": show_source_badge,
         "posts_list_kind": list_kind,
         "posts_ref_id": ref_id,
+        "selected_run_id": selected_run_id,
         "is_posts_page_fragment": True,
     }
 
@@ -1107,15 +1176,17 @@ async def task_results_posts_page(
     offset: int = 0,
     limit: int = POSTS_PAGE_SIZE,
     sort: str = "desc",
+    run_id: int | None = None,
 ) -> dict[str, Any]:
     """Load task and return one paginated slice of an admitted results post list."""
-    payload = await task_results_payload(task_id, sort=sort)
+    payload = await task_results_payload(task_id, sort=sort, run_id=run_id)
     return slice_task_results_posts(
         payload,
         list_kind=list_kind,
         ref_id=ref_id,
         offset=offset,
         limit=limit,
+        selected_run_id=run_id,
     )
 
 

@@ -169,16 +169,14 @@ def test_markup_groups_rechecked_cross_workspace_and_no_implicit_actions():
     assert dom.select_one('.today-cols-rail [data-today-section="awaiting_reply"]')
     assert dom.select_one('.today-decisions-slot [data-today-section="decisions"]')
     assert dom.select_one('[data-agenda-group="overdue"] [data-today-item="plan:task:7:3"]')
-    assert dom.select_one('[data-agenda-group="today"] [data-today-delegate]')["href"] == "/web/tasks/5?tab=agent"
-    assert not dom.select('[data-fresh-run="55"] a[href*="tasks/22"]')
     assert (
-        "Все результаты задачи"
-        in dom.select_one('[data-fresh-run="55"] form[action="/web/today/tasks/8/22/open"]').get_text()
+        dom.select_one('[data-agenda-group="today"] [data-today-delegate]')["href"] == "/web/chat?conversation=task:5"
     )
+    assert not dom.select('[data-fresh-run="55"] a[href*="tasks/22"]')
+    assert "Замер зала" in dom.select_one('[data-fresh-run="55"] form[action="/web/today/tasks/8/22/open"]').get_text()
     assert dom.select_one('[data-fresh-run="55"] input[name=run_id]')["value"] == "55"
     assert any(
-        a.get_text(strip=True) == "Все результаты задачи"
-        for a in dom.select("[data-fresh-run] a[data-task-results-open]")
+        a.get_text(strip=True) == "Ежедневный отчёт" for a in dom.select("[data-fresh-run] a[data-task-results-open]")
     )
     assert "Замер зала" not in (dom.select_one("[data-dock-context-data]") or {}).get("text", "")
     assert not BeautifulSoup(rendered(readonly=True), "html.parser").select(
@@ -191,9 +189,9 @@ def test_agenda_private_setup_uses_task_chat_not_results(chat_available):
     dom = BeautifulSoup(rendered(draft_flags={"setup_draft": True, "can_resume_setup": chat_available}), "html.parser")
     draft = dom.select_one('[data-today-item="plan:task:7:3"]')
     assert not draft.select('[data-task-results-open], [href$="/results"]')
-    links = draft.select('a[href="/web/tasks/3?tab=agent"]')
+    links = draft.select('a[href="/web/chat?conversation=task:3"][data-task-chat-open]')
     if chat_available:
-        assert len(links) == 1 and links[0].get_text(strip=True) == "Завершить настройку с агентом"
+        assert len(links) == 1 and "Завершить настройку с агентом" in links[0]["title"]
     else:
         assert not links and "Не настроено" in draft.get_text()
     configured = dom.select_one('[data-today-item="plan:task:7:5"]')
@@ -265,7 +263,7 @@ def test_chromium_confirm_cancel_result_modal_and_focus(width, theme):
         expect(pg.locator("#task-results-modal")).not_to_be_visible()
         trigger.click()
         with pg.expect_request(lambda req: req.method == "POST" and req.url.endswith("/web/tasks/3/complete")):
-            dlg.get_by_role("button", name="Закрыть задачу").click()
+            dlg.get_by_role("button", name="Да, подтверждаю").click()
         expect(dlg).not_to_be_visible()
         assert [path for path, _ in posts] == ["/web/tasks/3/complete"] and "expected_version" in posts[0][1]
         b.close()

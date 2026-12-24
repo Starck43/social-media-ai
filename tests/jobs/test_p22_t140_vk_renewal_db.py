@@ -167,6 +167,42 @@ async def _assert_rotated(lane):
         assert not second.meta.get("refresh_attempt")
 
 
+@pytest.mark.parametrize("state", ["renewable", "no_secret", "pending", "failed", "no_method"])
+async def test_manage_tab_uses_real_refresh_presence_without_renewing(lane, p22_t41_client, state):
+    from app.services.workspace.task_surface import canonical_task_actions
+
+    await _expire(lane)
+    async with async_session_maker() as db, db.begin():
+        pin = await db.get(UserCredential, lane.pin)
+        if state == "no_secret":
+            pin.refresh_secret_encrypted = ""
+        elif state == "pending":
+            pin.meta = {**pin.meta, "refresh_attempt": {"state": "pending"}}
+        elif state == "failed":
+            pin.meta = {**pin.meta, "refresh_failed_at": datetime.now(timezone.utc).isoformat()}
+        elif state == "no_method":
+            pin.meta = {**pin.meta, "vk_method_grants": ["users.get"]}
+        before = (pin.meta, pin.expires_at, pin.refresh_secret_encrypted)
+
+    visible = state == "renewable"
+    with lane.scope():
+        for embedded in ("0", "1"):
+            page = await p22_t41_client.get(f"/web/tasks/{lane.task}?tab=manage&embedded={embedded}")
+            assert page.status_code == 200
+            assert ("data-task-run-form" in page.text) is visible
+            if visible:
+                assert f'name="expected_revision" value="{lane.ref.revision}"' in page.text
+            assert "test-refresh-" not in page.text and "test-access-" not in page.text
+        with vk_connections.without_vk_renewal():
+            strict = await canonical_task_actions(lane.task)
+        assert all(item["reference"] != "run" for item in strict["actions"])
+    assert lane.refresh == [] and lane.reads == []
+    async with async_session_maker() as db:
+        pin = await db.get(UserCredential, lane.pin)
+        assert (pin.meta, pin.expires_at, pin.refresh_secret_encrypted) == before
+        assert await db.scalar(select(Job.id).where(Job.tenant_id == lane.tenant)) is None
+
+
 async def test_expired_manual_button_rotates_only_its_pin(lane, p22_t41_client):
     await _expire(lane)
     response = await _manual(lane, "manual", p22_t41_client)

@@ -418,13 +418,19 @@ async def schedule_history(*, limit=None, offset=0):
                 select(LegacyTaskId, Task, AgentTask)
                 .select_from(AgentTask)
                 .outerjoin(LegacyTaskId, and_(scope, LegacyTaskId.legacy_id == AgentTask.id))
-                .where(AgentTask.tenant_id == tenant)
+                .where(AgentTask.tenant_id == tenant, AgentTask.id > 0)
                 .order_by(AgentTask.id)
             )
         else:
             if not mapped:
                 return []
-            query = select(LegacyTaskId, Task).select_from(LegacyTaskId).where(scope).order_by(LegacyTaskId.legacy_id)
+            # The shared alias key is wider than the original schedule ID.
+            query = (
+                select(LegacyTaskId, Task)
+                .select_from(LegacyTaskId)
+                .where(scope, LegacyTaskId.legacy_id.between(1, 2_147_483_647))
+                .order_by(LegacyTaskId.legacy_id)
+            )
         query = query.outerjoin(
             Task,
             and_(
@@ -484,7 +490,7 @@ async def _history_subject(task_id: int):
     from app.services.planner.canonical_tasks import task_service
     from app.tasks.schedule_storage import legacy_schedules_available
 
-    if not 0 < task_id <= 2_147_483_647:
+    if type(task_id) is not int or not 0 < task_id <= 2_147_483_647:
         return None
     async with new_session() as db:
         context = await _history_actor(db)

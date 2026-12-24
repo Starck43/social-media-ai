@@ -207,8 +207,6 @@ class BotActionManager(BaseManager["BotAction"]):
         if kwargs.get("tenant_id") is None and current_tenant_id() is None:
             raise PermissionError("Action origin workspace required")
         values = await self._apply_tenant(session, kwargs)
-        if type(values["tenant_id"]) is not int or not 0 < values["tenant_id"] <= 2_147_483_647:
-            raise PermissionError("Action origin workspace required")
         await self._validate_references(session, values)
         return await self._create_row(session, **values)
 
@@ -216,25 +214,35 @@ class BotActionManager(BaseManager["BotAction"]):
     async def _validate_references(session: AsyncSession, values: dict[str, Any]) -> None:
         from app.models import AgentScenario, AIAnalytics, Source
 
+        tenant_id = values["tenant_id"]
         references = {"source_id": Source, "agent_scenario_id": AgentScenario, "analytics_id": AIAnalytics}
-        if values.get("agent_task_id") is not None:
-            from app.models import AgentTask
+        linked = values.get("agent_task_id") is not None
+        if linked:
+            from app.models import AgentTask, Tenant
             from app.tasks.schedule_storage import require_schedule_storage
 
             await require_schedule_storage(session)
-
-            references["agent_task_id"] = AgentTask
+            # Acquire the FK locks before insertion, in workspace, schedule and evidence order.
+            # A concurrent removal must fail validation without aborting the caller's transaction.
+            if (
+                type(tenant_id) is not int
+                or not 0 < tenant_id <= 2_147_483_647
+                or not await session.scalar(
+                    select(Tenant.id).where(Tenant.id == tenant_id).with_for_update(read=True, key_share=True)
+                )
+            ):
+                raise PermissionError("Action origin workspace required")
+            references = {"agent_task_id": AgentTask, **references}
         for name, cls in references.items():
             identity = values.get(name)
             if identity is None:
                 continue
-            if (
-                type(identity) is not int
-                or not 0 < identity <= 2_147_483_647
-                or not await session.scalar(
-                    select(cls.id).where(cls.id == identity, cls.tenant_id == values["tenant_id"])
-                )
-            ):
+            if type(identity) is not int or not 0 < identity <= 2_147_483_647:
+                raise PermissionError("Action reference outside origin workspace")
+            query = select(cls.id).where(cls.id == identity, cls.tenant_id == tenant_id)
+            if linked:
+                query = query.with_for_update(read=True, key_share=True)
+            if not await session.scalar(query):
                 raise PermissionError("Action reference outside origin workspace")
 
     async def _insert_proposal(self, session, values):

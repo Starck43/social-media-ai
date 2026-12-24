@@ -7,7 +7,6 @@ workspaces and deletes them afterwards (CASCADE removes their rows).
 
 from __future__ import annotations
 
-import importlib
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -15,25 +14,18 @@ import pytest
 
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentScenario, BotAction, Notification, Platform, Source, Tenant
+from app.models import AgentScenario, BotAction, Notification, Source
 from app.types import AgentActionType, BotActionStatus, NotificationType, PlatformType, SourceType
 from tests.shared.platform_catalog import shared_platform
 
+pytest_plugins = ("tests.shared.fixtures.personal_workspace",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
 @pytest.fixture
-async def workspaces():
-    created = []
-    with tenant_scope(bypass=True):
-        for label in ("a", "b"):
-            created.append(await Tenant.objects.create(slug=f"p10t26-{label}-{uuid.uuid4().hex[:8]}", name=label))
-    try:
-        yield created
-    finally:
-        with tenant_scope(bypass=True):
-            for tenant in created:
-                await Tenant.objects.delete_by_id(tenant.id)
+def workspaces(personal_world):
+    """Both workspaces have their own synthetic plan holder and cascade cleanup."""
+    return personal_world.tenants
 
 
 async def _notify(ntype=NotificationType.REPORT_READY, **extra):

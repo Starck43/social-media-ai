@@ -42,6 +42,7 @@ _KNOWN_SCOPES = frozenset(
 
 
 _read_only = ContextVar("vk_read_only", default=False)
+_preview_renewable = ContextVar("vk_preview_renewable", default=False)
 
 
 @contextmanager
@@ -52,6 +53,16 @@ def without_vk_renewal():
         yield
     finally:
         _read_only.reset(token)
+
+
+@contextmanager
+def preview_renewable_vk_access():
+    """Read-only action-display probe: treat auto-renewable expired VK tokens as runnable."""
+    token = _preview_renewable.set(True)
+    try:
+        yield
+    finally:
+        _preview_renewable.reset(token)
 
 
 @dataclass
@@ -496,6 +507,34 @@ async def check_canonical_read_access(
         allow_expired=allow_expired,
     )
     probe = _run_probe.get()
+    if (
+        not allow_expired
+        and not _read_only.get()
+        and _preview_renewable.get()
+        and probe is None
+        and selection.mode == "user"
+        and decision.reason == "connection_expired"
+    ):
+        otherwise = decide_vk_access(
+            selection,
+            _canonical_read_snapshot(snapshot),
+            tenant_id=tenant_id,
+            active_member_ids=members,
+            required_methods=required_methods,
+            allow_expired=True,
+        )
+        if not otherwise.allowed:
+            return otherwise
+        meta = getattr(row, "meta", None)
+        if (
+            isinstance(meta, Mapping)
+            and meta.get("refresh_available") is True
+            and getattr(row, "has_refresh_secret", False) is True
+            and not meta.get("refresh_attempt")
+            and not refresh_failure_blocks(meta.get("refresh_failed_at"), now=datetime.now(timezone.utc))
+        ):
+            return otherwise
+        return decision
     if (
         not allow_expired
         and not _read_only.get()

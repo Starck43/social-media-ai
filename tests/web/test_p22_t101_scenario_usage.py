@@ -307,3 +307,24 @@ async def test_historical_usage_reads_only_display_fields(workspace, linked):
         assert [item["name"] for item in usage[sid]] == ["Alpha", "Current", "Zulu"]
     with tenant_scope(tenant, bypass=True):
         assert [r.id for r in await active_scenario_schedules(tenant, None)] == [r.id for r in visible]
+
+
+async def test_agent_delete_never_coerces_a_scenario_id(workspace, linked):
+    from app.agent.toolset.scenarios import scenario_delete
+
+    sid, tid = linked
+    with workspace.scope():
+        with observed_sql() as queries:
+            for bad in (float(sid), str(sid), True, 2**31):
+                assert "не найден" in (await scenario_delete(bad))["error"]
+            assert queries == []
+        result = await scenario_delete(sid)
+        assert result == {
+            "status": "deleted",
+            "id": sid,
+            "name": "Method",
+            "tasks_paused": 1,
+            "tasks_left_without_scenario": 1,
+        }
+    async with async_session_maker() as db:
+        assert (await db.get(Task, tid)).paused_by_user_id == workspace.user.id

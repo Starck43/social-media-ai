@@ -167,3 +167,42 @@ def test_mobile_shell_rotates_and_keeps_the_drawer_accessible(theme):
             assert page.locator("body").evaluate("body => body.style.overflow") == ""
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("path,has_rail", [("/web/", True), ("/web/sources", False)])
+def test_wide_touch_landscape_reserves_simulated_notch_insets(path, has_rail):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+        if not executable and not Path(runtime.chromium.executable_path).is_file():
+            pytest.skip("Chromium is not installed")
+        browser = runtime.chromium.launch(executable_path=executable)
+        try:
+            page = browser.new_page(viewport={"width": 844, "height": 390}, is_mobile=True, has_touch=True)
+            page.route("**/*", _route)
+            page.goto("http://mobile-shell.test" + path)
+            # Chromium's desktop-based emulation has no hardware notch. Replace
+            # the CSS inputs with nonzero insets while exercising actual layout.
+            page.add_style_tag(content=".ui-shell { --shell-safe-left: 58px; --shell-safe-right: 46px; }")
+            assert page.locator(".shell-page-heading").bounding_box()["x"] >= 58
+            burger = page.get_by_role("button", name="Открыть навигацию").bounding_box()
+            rail = page.locator("[data-work-mobile-nav]")
+            content = page.locator(".shell-content")
+            assert content.evaluate("el => getComputedStyle(el).paddingLeft") == "58px"
+            if has_rail:
+                assert content.evaluate("el => getComputedStyle(el).paddingRight") == "16px"
+                rail_box = rail.bounding_box()
+                assert rail_box["width"] == 76 + 46
+                assert rail.evaluate("el => getComputedStyle(el).paddingRight") == "46px"
+                assert burger["x"] + burger["width"] < rail_box["x"]
+                for link in rail.get_by_role("link").all():
+                    box = link.bounding_box()
+                    assert box["x"] + box["width"] <= 844 - 46
+            else:
+                assert rail.count() == 0
+                assert content.evaluate("el => getComputedStyle(el).paddingRight") == "46px"
+                assert burger["x"] + burger["width"] <= 844 - 46
+            dock = page.locator(".chat-dock-launcher").bounding_box()
+            assert dock["x"] + dock["width"] <= 844 - 46
+        finally:
+            browser.close()

@@ -1,4 +1,9 @@
 /* Stable shell, independent of page-specific styles and Tailwind breakpoints. */
+.ui-shell {
+    --shell-safe-left: env(safe-area-inset-left, 0px);
+    --shell-safe-right: env(safe-area-inset-right, 0px);
+}
+
 .shell-layout {
 	display: flex;
 	min-height: 100dvh;
@@ -580,7 +585,7 @@ dialog.shell-right-panel {
 
 .chat-dock-launcher {
 	position: fixed;
-	right: max(20px, env(safe-area-inset-right));
+	right: max(20px, var(--shell-safe-right));
 	bottom: calc(20px + env(safe-area-inset-bottom));
 	z-index: 30;
 }
@@ -809,7 +814,7 @@ body[data-shell-section="chat"] .chat-window {
 
 .shell-attention-popup {
 	position: fixed;
-	right: 1rem;
+	right: max(1rem, var(--shell-safe-right));
 	bottom: calc(80px + env(safe-area-inset-bottom));
 	z-index: 35;
 	width: min(320px, calc(100vw - 2rem));
@@ -932,13 +937,6 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-nav-group {
 .shell-content {
     padding-top: 20px;
     padding-inline: 20px;
-}
-
-@media (max-width: 767px), (orientation: landscape) and (max-width: 1023px) and (max-height: 600px) and (pointer: coarse) {
-    .shell-content {
-        padding-top: max(14px, env(safe-area-inset-top));
-        padding-inline: 14px;
-    }
 }
 
 .shell-popover-panel,
@@ -1117,7 +1115,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:
 dialog.shell-drawer {
     position: fixed;
     inset: 0 0 0 auto;
-    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) 12px;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, var(--shell-safe-right)) max(14px, env(safe-area-inset-bottom)) 12px;
     border: 0;
     border-left: 1px solid var(--color-border);
     border-radius: var(--ui-radius-card) 0 0 var(--ui-radius-card);
@@ -1148,7 +1146,7 @@ dialog.shell-drawer {
 .shell-drawer > [data-dialog-close] {
     position: absolute;
     top: max(10px, env(safe-area-inset-top));
-    right: max(10px, env(safe-area-inset-right));
+    right: max(10px, var(--shell-safe-right));
     z-index: 5;
 }
 
@@ -1172,15 +1170,16 @@ dialog.shell-drawer {
     -webkit-overflow-scrolling: touch;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (orientation: landscape) and (max-width: 1023px) and (max-height: 600px) and (pointer: coarse) {
     .shell-content {
         padding-top: max(16px, env(safe-area-inset-top));
-        padding-left: max(16px, env(safe-area-inset-left));
-        padding-right: max(16px, env(safe-area-inset-right));
+        padding-left: max(16px, var(--shell-safe-left));
+        padding-right: max(16px, var(--shell-content-safe-right, var(--shell-safe-right)));
     }
 
     .shell-page > .shell-flashes {
-        padding-inline: 0;
+        padding-left: var(--shell-safe-left);
+        padding-right: var(--shell-content-safe-right, var(--shell-safe-right));
     }
 
     .shell-mobile-toggle {

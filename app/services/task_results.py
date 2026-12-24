@@ -10,6 +10,7 @@ from typing import Any
 from app.core.permissions import get_current_user, has_permission, require_permission
 from app.core.pii import PIIError, decrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
+from app.services.planner.legacy_fingerprint import fingerprint
 from app.services.task_contracts import agent_task_url
 from app.types import ActionType
 
@@ -181,7 +182,6 @@ class _RetainedSchedule:
 def _retained_plan(alias, task, identity):
     """Only the original owner may open a sealed selection at its exact mirror revision."""
     from app.core.access_catalog import workspace_grants
-    from app.services.planner.legacy_migration import fingerprint
     from app.services.task_plans import read_saved_task_plan
 
     tenant, actor, role = identity
@@ -240,8 +240,6 @@ def _retained_plan(alias, task, identity):
 
 def _attachment_prefix(alias, parent, actor):
     """Bind the issued title to its private parent, independently of the editable parent title."""
-    from app.services.planner.legacy_migration import fingerprint
-
     metadata = dict(alias.details)
     metadata.pop("retained_name", None)
     if (

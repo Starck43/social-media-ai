@@ -37,6 +37,7 @@ def test_stored_fingerprint_preserves_v1_json_bytes():
 def test_writer_reexports_the_readers_fingerprint():
     from app.services.planner import legacy_fingerprint
 
+    assert legacy_migration._json_default is legacy_fingerprint._json_default
     assert legacy_migration.fingerprint is legacy_fingerprint.fingerprint
     assert legacy_fingerprint.fingerprint.__module__ == legacy_fingerprint.__name__
 

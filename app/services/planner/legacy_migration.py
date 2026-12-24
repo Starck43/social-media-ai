@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from hashlib import sha256
 from typing import Any
 
 from sqlalchemy import func, inspect, or_, select, update
@@ -20,7 +19,7 @@ from app.models.planner import (
 )
 from app.models.planner.legacy import AGENT_NAMESPACE, PLANNER_NAMESPACE
 from app.models.scheduling import AgentTask
-from app.services.planner import legacy_identity
+from app.services.planner import legacy_fingerprint, legacy_identity
 from app.services.planner.legacy_identity import (
     LegacyIdentityError,
     LegacyReference,
@@ -29,7 +28,9 @@ from app.services.planner.legacy_identity import (
 )
 from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
 
-# Preserve the historical projection import for callers outside the runtime.
+# Preserve historical imports for migration scripts and compatibility callers.
+_json_default = legacy_fingerprint._json_default
+fingerprint = legacy_fingerprint.fingerprint
 project_legacy_task = legacy_identity.project_legacy_task
 
 
@@ -43,19 +44,6 @@ class LegacyExecutionTransferred(LegacyMappingConflict):
     def __init__(self, schedule_id: int):
         super().__init__("execution_transferred")
         self.schedule_id = schedule_id
-
-
-def _json_default(value: Any):
-    if isinstance(value, datetime):
-        return value.astimezone(timezone.utc).isoformat()
-    if hasattr(value, "value"):
-        return value.value
-    return str(value)
-
-
-def fingerprint(value: Any) -> str:
-    encoded = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=_json_default)
-    return sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _planner_fingerprint(row: PlannerTask) -> str:

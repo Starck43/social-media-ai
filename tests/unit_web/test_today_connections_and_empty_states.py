@@ -27,29 +27,15 @@ def _templates() -> Environment:
     return env
 
 
-def _base_ctx(section: str = "scenarios") -> dict:
-    perms = NS(
-        can_open_chat=True,
-        can_manage_sources=True,
-        can_manage_workspace_connections=True,
-        can_view_reports=True,
-        can_view_communications=True,
-        can_reply_communications=True,
-        can_view_planner=True,
-        can_manage_planner=True,
-        can_view_evidence=True,
-        can_export_evidence=True,
-        can_manage_scenarios=True,
-        can_view_digests=True,
-        can_manage_digests=True,
-        can_view_analytics=True,
-        is_owner=True,
-        workspace_role="OWNER",
-    )
+def _dashboard_context(perms, snapshot) -> dict:
+    from tests.shared.template_shell import shell_user
+
     return {
+        "today": snapshot,
+        "next_step": None,
+        "section": "dashboard",
         "tenant": {"id": 7, "name": "Workspace 7"},
-        "user": NS(id=10, username="alice", email="alice@example.com", role=None, has_admin_access=lambda: False),
-        "section": section,
+        "user": shell_user(id=10, username="alice"),
         "nav": [],
         "mobile_nav": [],
         "workspaces": [],
@@ -62,7 +48,7 @@ def _base_ctx(section: str = "scenarios") -> dict:
         "tenants": [],
         "filter_tenant_id": None,
         "_tz": "Europe/Moscow",
-        "request": NS(url=NS(path=f"/web/{section}", query=""), query_params={}),
+        "request": NS(url=NS(path="/web/", query=""), query_params={}),
         "perms": perms,
         "member_level": None,
     }
@@ -70,9 +56,8 @@ def _base_ctx(section: str = "scenarios") -> dict:
 
 @pytest.mark.asyncio
 async def test_today_connections_surfaces_only_broken_configured_services_with_1click_reconnect():
-    from test_p20_t07_today_home import ALL_RIGHTS, FakePerms, _render_dashboard
-
     from app.services.workspace.today import TodayProjection
+    from tests.unit_web.test_p20_t07_today_home import ALL_RIGHTS, FakePerms
 
     class Repo:
         async def brief(self, *_a):
@@ -166,22 +151,23 @@ async def test_today_connections_surfaces_only_broken_configured_services_with_1
     assert items[0]["connect_state"] == "renew"
     assert items[1]["connect_state"] == "renew"
 
-    html = _render_dashboard(snap, perms=perms)
-    section = BeautifulSoup(html, "html.parser").select_one("[data-today-sidebar] #today-attention")
+    # The real base owns the shared dialog, the dashboard supplies its launcher script.
+    html = _templates().get_template("web/dashboard.html").render(**_dashboard_context(perms, snap))
+    dom = BeautifulSoup(html, "html.parser")
+    section = dom.select_one("[data-today-sidebar] #today-attention")
     assert section is not None and not section.has_attr("hidden")
     assert "today-section-attention" in section["class"] and "ui-card" not in section["class"]
     buttons = section.select('button[data-dialog-open="source-connect-dialog"][data-source-connect]')
     assert [button["data-source-connect"] for button in buttons] == platforms
-    assert 'id="source-connect-dialog"' in html
-    assert "source-connect.js" in html
+    assert len(dom.select("dialog#source-connect-dialog")) == 1
+    assert len(dom.select('script[src$="/source-connect.js"]')) == 1
 
 
 @pytest.mark.asyncio
 async def test_today_attention_hides_auto_renewable_vk_without_needs_action():
     """P22-T140-F1: quiet UI skips renewal_unverified/renewable when needs_action=False."""
-    from test_p20_t07_today_home import ALL_RIGHTS, FakePerms
-
     from app.services.workspace.today import TodayProjection
+    from tests.unit_web.test_p20_t07_today_home import ALL_RIGHTS, FakePerms
 
     class AutoRenewRepo:
         async def brief(self, *_a):

@@ -33,6 +33,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
+- [P22-T148](docs/tasks/p22-t148.md) Restore historical schedule admin display coverage after #756 — **IN_PROGRESS** · Astra · `Sentinel_7d60d88f43bc81918d88417cbdf0415b` · `P2` · `C1`
+
 
 
 

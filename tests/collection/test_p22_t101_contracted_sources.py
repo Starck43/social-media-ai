@@ -168,9 +168,10 @@ async def test_retired_source_delete_never_resolves_historical_models(drill, wor
                     await check(db)
                     await db.rollback()
 
-        async with async_session_maker() as db, observed_schedule_imports() as imports:
-            assert (await reviewed_source_delete(db, source_id=source, tenant_id=tenant)).links == ()
-            assert await db.get(Source, foreign) is not None
+        async with async_session_maker() as db:
+            with observed_schedule_imports() as imports:
+                assert (await reviewed_source_delete(db, source_id=source, tenant_id=tenant)).links == ()
+                assert await db.get(Source, foreign) is not None
         assert imports
 
 
@@ -209,8 +210,9 @@ async def test_paused_link_confirmation_covers_exact_siblings_and_minimal_locked
         )
         async with async_session_maker() as db, db.begin():
             await seed_source_links(db, task.id, [source, siblings[0].id])
-        async with async_session_maker() as db, observed_sql() as queries:
-            before = await reviewed_source_delete(db, source_id=source, tenant_id=tenant)
+        async with async_session_maker() as db:
+            with observed_sql() as queries:
+                before = await reviewed_source_delete(db, source_id=source, tenant_id=tenant)
         assert before.links == ((task.id, source), (task.id, siblings[0].id))
         links = LegacySourceLinks()
         assert await links.set_sources(task.id, [source, siblings[1].id]) == 2

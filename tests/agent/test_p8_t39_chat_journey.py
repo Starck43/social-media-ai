@@ -1,8 +1,30 @@
-"""Tool error sanitization. P8-T39 selected-plan checks run in test_p22_t101_history_db."""
+"""Saved chat plans and tool error sanitization. P8-T39 selected-plan checks run in test_p22_t101_history_db."""
 
 import pytest
 
 __source_only__ = True
+
+
+def test_chat_plan_projection_requires_a_versioned_block_and_omits_extensions():
+    from app.services.task_plans import read_saved_task_plan, task_plan_block
+
+    assert read_saved_task_plan({"collection": {"queries": ["legacy"]}}) is None
+    plan = read_saved_task_plan(
+        {
+            "task_plan": {
+                "version": 1,
+                "source_scope": "all",
+                "collection": {"queries": ["roadwork"]},
+                "window": {"type": "rolling", "days": 2},
+                "trigger": {"type": "once"},
+                "extension": "PRIVATE",
+            }
+        }
+    )
+    assert plan is not None and plan.source_scope == "all"
+    assert plan.collection.queries == ("roadwork",) and plan.window.days == 2
+    public = task_plan_block(plan)
+    assert "extension" not in public and "PRIVATE" not in str(public)
 
 
 @pytest.mark.parametrize(

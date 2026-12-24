@@ -23,6 +23,7 @@ from app.services.digest import job_delivery as module
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.digest.snapshot_factory import create_snapshot_in_session
 from tests.shared.fixtures.digest_workspace import digest_workspace
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 
 pytestmark = pytest.mark.tenancy
 DAY = date(2026, 10, 9)
@@ -58,7 +59,8 @@ async def target(tenant, destination="one"):
 
 
 async def claim(payload=None, task_id=None):
-    row = await JobManager().enqueue("digest", payload=payload or {"period": "day"}, agent_task_id=task_id)
+    enqueue = JobManager().enqueue if task_id is None else enqueue_legacy_job
+    row = await enqueue("digest", payload=payload or {"period": "day"}, agent_task_id=task_id)
     return await JobManager.claim_job(row.id)
 
 

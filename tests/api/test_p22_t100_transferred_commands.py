@@ -513,9 +513,9 @@ async def test_operator_schedule_reads_across_retirement(drill, workspace, opera
                     assert denied.exit_code == 4 and "Same name" not in denied.output
                     assert json.loads(denied.stdout)["error"]["code"] == "operator_required"
         if operation == "report":
-            from app.models.managers.job_manager import JobManager
+            from tests.shared.legacy_enqueue import enqueue_legacy_job
 
-            job = await JobManager().enqueue("analyze", {}, agent_task_id=schedules[0].id)
+            job = await enqueue_legacy_job("analyze", {}, agent_task_id=schedules[0].id)
             async with async_session_maker() as db, db.begin():
                 await db.execute(update(Job).where(Job.id == job.id).values(status="done"))
             with pytest.raises(ValueError, match="Generated task digest unavailable"):

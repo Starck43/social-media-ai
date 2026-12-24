@@ -12,6 +12,7 @@ from app.services.planner.legacy_migration import compatibility_writer
 from app.services.social import brief_schedule as brief
 from app.services.social.morning_brief import local_window
 from scripts.rehearse_task_fence import _check_target
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 
 
 def _require(ok, reason):
@@ -180,7 +181,7 @@ async def admit(task_id, observed_due):
             "scheduled_for": cursor.due.isoformat(),
             "occurrence_token": brief.occurrence_token(task.tenant_id, task.id, cursor.token, cursor.due),
         }
-        job = await JobManager().enqueue("social.brief", payload, agent_task_id=task.id, run_at=now, session=db)
+        job = await enqueue_legacy_job("social.brief", payload, agent_task_id=task.id, run_at=now, session=db)
         await ActionAuditEvent.objects.record_success(
             session=db,
             actor_kind="scheduler",

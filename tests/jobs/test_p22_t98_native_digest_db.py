@@ -30,7 +30,7 @@ from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
-from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_enqueue import enqueue_legacy_job, tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -198,7 +198,8 @@ async def test_stale_native_job_cannot_send(native, workspace, delivery, monkeyp
 async def test_forged_payload_and_legacy_manual_do_not_take_the_window(native, workspace, delivery):
     with tenant_scope(workspace.tenants[0].id):
         for alias in (None, native.schedule_id):
-            job = await JobManager().enqueue(
+            enqueue = JobManager().enqueue if alias is None else enqueue_legacy_job
+            job = await enqueue(
                 subscriptions.JOB_TYPE,
                 agent_task_id=alias,
                 payload={"subscription_id": native.sid, "due_at": DUE.isoformat()},

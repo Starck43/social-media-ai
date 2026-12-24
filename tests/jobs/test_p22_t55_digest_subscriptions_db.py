@@ -24,7 +24,7 @@ from app.services.task_run_admission import task_run_service
 from app.types import ActionType
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.shared.legacy_delivery import configure_subscription
-from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_enqueue import enqueue_legacy_job, tick_tenant
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -102,7 +102,7 @@ async def delivery(workspace, monkeypatch):
 
 async def execute(workspace, prepared, *, tomorrow=False):
     with tenant_scope(workspace.tenants[0].id):
-        job = await JobManager().enqueue(
+        job = await enqueue_legacy_job(
             module.JOB_TYPE, payload={"subscription_id": -1}, agent_task_id=prepared.schedule_id
         )
     if tomorrow:
@@ -528,7 +528,7 @@ async def test_lost_digest_attempt_cannot_write_failure_on_the_successor(workspa
     prepared = await prepare(workspace, vk_sources)
     tenant = workspace.tenants[0].id
     with tenant_scope(tenant):
-        job = await JobManager().enqueue(module.JOB_TYPE, agent_task_id=prepared.schedule_id)
+        job = await enqueue_legacy_job(module.JOB_TYPE, agent_task_id=prepared.schedule_id)
         claim = JobClaim.capture(await JobManager.claim_job(job.id))
         monkeypatch.setattr(module, "current_claim", lambda: claim)
 

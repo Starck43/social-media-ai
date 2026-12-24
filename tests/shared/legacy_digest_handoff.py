@@ -17,6 +17,7 @@ from app.services.task_execution_plans import _permits
 from app.tasks.cron import next_run_at, resolve_tz
 from app.types import ActionType
 from scripts.rehearse_task_fence import _check_target
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 
 
 def _require(ok, reason):
@@ -181,7 +182,7 @@ async def admit(sid, observed_due):
         await _reconcile(db, sub, cursor)
         zone = resolve_tz(await db.get(Tenant, sub.tenant_id))
         due = next_run_at(subscriptions.PRESETS[sub.period], zone, after=now)
-        job = await JobManager().enqueue(subscriptions.JOB_TYPE, agent_task_id=alias.id, run_at=now, session=db)
+        job = await enqueue_legacy_job(subscriptions.JOB_TYPE, agent_task_id=alias.id, run_at=now, session=db)
         await ActionAuditEvent.objects.record_success(
             session=db,
             actor_kind="scheduler",

@@ -33,13 +33,13 @@ from app.core.database import async_session_maker
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job, Platform, PlatformRole, Source, Tenant, User
-from app.models.managers.job_manager import JobManager
 from app.services.collection.source_deletion import (
     SourceDeleteBlocked,
     SourceDeletion,
     TaskRef,
     delete_source,
 )
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
@@ -395,7 +395,7 @@ async def test_a_queued_occurrence_of_a_running_task_keeps_its_source():
         source = await _source(tenant.id, "queued-source")
         await _link(task, [source.id])
         with tenant_scope(tenant.id):
-            pending = await JobManager().enqueue("collect", agent_task_id=task.id, run_at=NOW, max_attempts=3)
+            pending = await enqueue_legacy_job("collect", agent_task_id=task.id, run_at=NOW, max_attempts=3)
         assert pending is not None
 
         removal = await _delete(tenant.id, source.id)

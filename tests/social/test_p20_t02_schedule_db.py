@@ -628,7 +628,7 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
     from app.services.notifications.inbox import PersonalInbox
     from app.services.social.brief_schedule import next_occurrence
     from tests.shared.legacy_brief_dispatch import execute_comparison_job
-    from tests.shared.legacy_enqueue import tick_tenant
+    from tests.shared.legacy_enqueue import enqueue_legacy_job, tick_tenant
 
     world = brief_world
     tenant, recipient = world.tenants[0].id, world.users[0].id
@@ -663,7 +663,7 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
             async with async_session_maker() as db, db.begin():
                 (await db.get(AgentTask, task.id)).next_run_at = due
         with pytest.raises(IntegrityError):
-            await JobManager().enqueue("social.brief", task.payload, agent_task_id=task.id)
+            await enqueue_legacy_job("social.brief", task.payload, agent_task_id=task.id)
         first, second, old = await asyncio.gather(
             brief_cursor.admit(task.id, due), brief_cursor.admit(task.id, due), tick_tenant(tenant)
         )

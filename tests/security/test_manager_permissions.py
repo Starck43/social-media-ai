@@ -21,6 +21,7 @@ from app.models.managers.agent_scenario_manager import AgentScenarioManager
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.source_manager import SourceManager
 from app.types import PlatformRoleType, WorkspaceRoleType
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
@@ -125,7 +126,7 @@ async def test_worker_can_record_an_outcome_without_user_write_grants(workspace)
     tenant = workspace.tenants[0].id
     with workspace.scope():
         task = await create_legacy_schedule(name="receipt", cron_expr="@once", job_type="digest")
-        pending = await Job.objects.enqueue("digest", agent_task_id=task.id)
+        pending = await enqueue_legacy_job("digest", agent_task_id=task.id)
         acquired = await Job.objects.claim_job(pending.id)
     with tenant_scope(tenant), _member(workspace.other_user, "viewer"):
         receipt = await Job.objects.mark_failed(

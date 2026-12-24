@@ -41,6 +41,7 @@ from app.models import AgentTask, Job, PlatformRole, Tenant, User, WorkspaceRole
 from app.models.managers.job_manager import JobManager
 from app.models.managers.tenant_manager import tenant_users, tenants
 from app.services import task_pipeline
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
@@ -113,7 +114,8 @@ async def _claimed_analyze(workspace, *, task_id=None):
     manager = JobManager()
     now = datetime.now(timezone.utc)
     with tenant_scope(workspace.tenant.id):
-        pending = await manager.enqueue(
+        enqueue = manager.enqueue if task_id is None else enqueue_legacy_job
+        pending = await enqueue(
             "analyze",
             agent_task_id=task_id,
             payload={},

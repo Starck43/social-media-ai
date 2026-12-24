@@ -37,6 +37,7 @@ from app.services.collection.intent import parse_collection_intent
 from app.services.collection.mention_lanes import mention_lane_queries, mention_note
 from app.services.collection.planner import query_source_spec
 from app.types import SourceType
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
@@ -295,7 +296,8 @@ async def wall_source(workspace, platform):
 async def _claimed_payload(task):
     from app.models.managers.job_manager import JobManager
 
-    job = await JobManager().enqueue("collect", {}, agent_task_id=task.id)
+    job = await enqueue_legacy_job("collect", {"_telegram_source_grants": {"forged": True}}, agent_task_id=task.id)
+    assert job.payload == {} and job.tenant_id == task.tenant_id and job.agent_task_id == task.id
     assert await JobManager.claim_job(job.id)
     return {"agent_task_id": task.id, "job_id": job.id}
 

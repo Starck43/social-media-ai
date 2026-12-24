@@ -34,6 +34,7 @@ from app.core.tenant_context import TenantContextError, tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.models import AgentTask, Job, Tenant
 from app.models.managers.job_manager import JobManager
+from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 NOW = datetime(2026, 10, 10, tzinfo=timezone.utc)
@@ -75,7 +76,8 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def acquired(self, *, task_id=None):
         with tenant_scope(self.own.id):
-            pending = await self.manager.enqueue("learn", agent_task_id=task_id, run_at=NOW, max_attempts=3)
+            enqueue = self.manager.enqueue if task_id is None else enqueue_legacy_job
+            pending = await enqueue("learn", agent_task_id=task_id, run_at=NOW, max_attempts=3)
             job = await self.manager.claim_job(pending.id)
         self.assertIsNotNone(job)
         self.assertEqual(job.status, "running")

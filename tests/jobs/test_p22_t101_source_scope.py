@@ -18,7 +18,7 @@ from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import admit_legacy_source_job, get_due
 from tests.shared.legacy_source_links import LegacySourceLinks
-from tests.shared.maintenance_storage import without_schedules
+from tests.shared.maintenance_storage import observed_sql, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -893,6 +893,12 @@ async def test_unlinked_proposal_survives_handback(drill, workspace, vk_sources)
         async with without_schedules(seal=True, sources=True):
             action, created = await BotAction.objects.propose(**proposal)
             assert created and action.dry_run and action.agent_task_id is None
+            from app.agent.toolset.actions import action_send
+
+            with observed_sql() as statements:
+                result = await action_send(action.id)
+            assert result["success"] and result["preview_only"] and result["payload"] == action.payload
+            assert not any("agent_tasks" in sql or "legacy_task_ids" in sql for sql in statements)
             with pytest.raises(PermissionError, match="retired_schedule_reference"):
                 await BotAction.objects.propose(**proposal, agent_task_id=71)
         replay, created = await BotAction.objects.propose(**proposal)
@@ -922,6 +928,161 @@ async def test_live_task_proposal_checks_workspace_and_replays_once(drill, works
         assert created and action.dry_run and action.agent_task_id == schedule
         replay, created = await BotAction.objects.propose(**proposal)
         assert not created and replay.id == action.id and replay.origin_snapshot["agent_task_id"] == schedule
+
+
+@pytest.mark.parametrize("identity", [False, True, 0, -1, 2**31, 1.0, "1"])
+async def test_action_guard_rejects_malformed_link_before_sql(drill, workspace, identity):
+    from types import SimpleNamespace
+
+    from app.services.social.guards import guards_checker
+
+    with workspace.scope(), observed_sql() as statements:
+        action = SimpleNamespace(tenant_id=workspace.tenants[0].id, agent_task_id=identity)
+        assert not (await guards_checker.check_for_action(action))[0]
+        assert statements == []
+
+
+@pytest.mark.parametrize("snapshot", [{"agent_task_id": 2}, {"agent_task_id": True}, {"agent_task_id": None}, []])
+async def test_action_guard_rejects_inconsistent_origin_before_sql(drill, workspace, snapshot):
+    from types import SimpleNamespace
+
+    from app.services.social.guards import guards_checker
+
+    with workspace.scope(), observed_sql() as statements:
+        action = SimpleNamespace(tenant_id=workspace.tenants[0].id, agent_task_id=1, origin_snapshot=snapshot)
+        assert not (await guards_checker.check_for_action(action))[0]
+        assert statements == []
+
+
+async def test_action_guard_rejects_invisible_schedule_and_unscoped_reads(drill, workspace):
+    from types import SimpleNamespace
+
+    from app.core.tenant_context import tenant_scope
+    from app.services.social.guards import guards_checker
+
+    own, foreign = (t.id for t in workspace.tenants)
+    async with async_session_maker() as db, db.begin():
+        schedule = await _schedule(db, own, "Scoped")
+    action = SimpleNamespace(tenant_id=own, agent_task_id=schedule)
+    with workspace.scope():
+        assert await guards_checker.check_for_action(action) == (True, None)
+        missing = SimpleNamespace(tenant_id=own, agent_task_id=2**31 - 1)
+        assert not (await guards_checker.check_for_action(missing))[0]
+    with workspace.scope(1):
+        assert not (await guards_checker.check_for_action(action))[0]
+        foreign_link = SimpleNamespace(tenant_id=foreign, agent_task_id=schedule)
+        assert not (await guards_checker.check_for_action(foreign_link))[0]
+    with tenant_scope(bypass=True):
+        assert not (await guards_checker.check_for_action(foreign_link))[0]
+
+
+async def test_action_guard_reads_only_live_limits(drill, workspace):
+    from types import SimpleNamespace
+
+    from app.services.social.guards import guards_checker
+
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task = await _schedule(db, workspace.tenants[0].id, "Existing")
+        with observed_sql() as statements:
+            assert await guards_checker.check_for_action(SimpleNamespace(agent_task_id=task)) == (True, None)
+        (query,) = [s for s in statements if "FROM t12_drill.agent_tasks" in s]
+        assert "rate_limit_per_hour" in query and "cooldown_seconds" in query and "tenant_id" in query
+        assert "payload" not in query and "agent_task_sources" not in query and "cron_expr" not in query
+
+
+@pytest.mark.parametrize("origin", ["neither", "source", "scenario", "both"])
+@pytest.mark.parametrize("budget", ["hourly", "cooldown"])
+async def test_action_preview_honors_schedule_even_with_optional_origins(drill, workspace, vk_sources, origin, budget):
+    from app.agent.toolset.actions import action_send
+    from app.models import BotAction
+    from app.types import BotActionStatus
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            schedule = await _schedule(db, tenant, "Limited")
+            other = await _schedule(db, tenant, "Separate")
+            scenario = AgentScenario(tenant_id=tenant, name="Scenario", is_active=True)
+            db.add(scenario)
+            limit = {"rate_limit_per_hour": 1} if budget == "hourly" else {"cooldown_seconds": 3600}
+            await db.execute(update(AgentTask).where(AgentTask.id.in_([schedule, other])).values(**limit))
+        values = dict(
+            origin="task",
+            capability="synthetic.queue",
+            target_ref="opaque",
+            payload={"text": "PRIVATE-EVIDENCE"},
+            source_id=vk_sources[0] if origin in {"source", "both"} else None,
+            agent_scenario_id=scenario.id if origin in {"scenario", "both"} else None,
+        )
+        action, created = await BotAction.objects.propose(**values, idempotency_key="limited", agent_task_id=schedule)
+        assert created
+        second, _ = await BotAction.objects.propose(**values, idempotency_key="separate", agent_task_id=other)
+        await BotAction.objects.create(agent_task_id=schedule, status=BotActionStatus.EXECUTED)
+        with observed_sql() as statements:
+            blocked = await action_send(action.id)
+            allowed = await action_send(second.id)
+        assert blocked["code"] == "guards_blocked" and not blocked["success"] and "PRIVATE" not in str(blocked)
+        assert allowed["success"] and allowed["preview_only"] and allowed["dry_run"]
+        assert allowed["payload"] == values["payload"]
+        assert ("result" in allowed) is (origin == "both")
+        assert not any(sql.lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE")) for sql in statements)
+        replay, created = await BotAction.objects.propose(**values, idempotency_key="limited", agent_task_id=schedule)
+        assert not created and replay.id == action.id and replay.status == BotActionStatus.PENDING
+        assert replay.origin_snapshot == action.origin_snapshot and replay.payload_hash == action.payload_hash
+        assert replay.attempts == 0 and replay.confirmed_at is None and replay.result is None
+
+
+@pytest.mark.parametrize("reference", ["source", "scenario", "schedule"])
+async def test_action_preview_rejects_foreign_origin(drill, workspace, vk_sources, reference):
+    from app.agent.toolset.actions import action_send
+    from app.models import BotAction
+
+    own, foreign = (t.id for t in workspace.tenants)
+    # Reproduce historical single-column FKs. The current proposal writer refuses these links.
+    async with async_session_maker() as db, db.begin():
+        scenario = AgentScenario(tenant_id=foreign if reference == "scenario" else own, name="Historical")
+        db.add(scenario)
+        await db.flush()
+        action = BotAction(
+            tenant_id=own,
+            agent_task_id=await _schedule(db, foreign, "Foreign") if reference == "schedule" else None,
+            agent_scenario_id=None if reference == "source" else scenario.id,
+            source_id=None if reference == "scenario" else vk_sources[int(reference == "source")],
+            payload={"text": "PRIVATE-EVIDENCE"},
+        )
+        db.add(action)
+    with workspace.scope():
+        result = await action_send(action.id)
+        assert not result["success"] and "PRIVATE" not in str(result)
+        assert (await action_send(action.id, dry_run=False))["code"] == "live_action_disabled"
+
+
+async def test_action_preview_preserves_issued_origin_after_fk_removal(drill, workspace):
+    from app.agent.toolset.actions import action_send
+    from app.models import BotAction
+
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task = await _schedule(db, workspace.tenants[0].id, "Removed")
+        action, _ = await BotAction.objects.propose(
+            origin="task",
+            idempotency_key="issued",
+            agent_task_id=task,
+            capability="synthetic.queue",
+            target_ref="opaque",
+            payload={"text": "PRIVATE-EVIDENCE"},
+        )
+        assert (await action_send(action.id))["success"]
+        async with async_session_maker() as db, db.begin():
+            await db.delete(await db.get(AgentTask, task))
+        retained = await BotAction.objects.get(id=action.id)
+        assert retained.agent_task_id is None and retained.origin_snapshot["agent_task_id"] == task
+        with observed_sql() as statements:
+            result = await action_send(action.id)
+        assert not result["success"] and result["code"] == "guards_blocked" and "PRIVATE" not in str(result)
+        assert not any("agent_tasks" in sql or "legacy_task_ids" in sql for sql in statements)
+        assert (await BotAction.objects.get(id=action.id)).origin_snapshot == action.origin_snapshot
 
 
 @pytest.mark.parametrize("consumer", ["collect", "analyze", "stage", "preview"])

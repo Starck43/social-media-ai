@@ -1,5 +1,8 @@
 {% extends "web/base.html" %}
 {% set has_source_launcher = true %}
+{% set can_connect = perms is defined and perms and perms.can is defined
+                     and perms.can('plannertask', 'view')
+                     and (perms.can('plannertask', 'update') or perms.can('plannertask', 'create')) %}
 {% set panel_title = "Подключить источники" %}
 {% set hide_context_panel_trigger = true %}
 {% set hide_panel_handoff = true %}
@@ -14,6 +17,13 @@
 {% set automation = automation | default({'platforms': {}}) %}
 {% block title %}{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }} — AI Assistant{% endblock %}
 {% block page_heading %}{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}{% endblock %}
+{% set preview = namespace(items=[]) %}
+{% for src in automation.get('sources') or [] if preview.items|length < 8 %}
+    {% if src.get('platform') in automation.platforms and not src.get('query_anchor') and src.get('source_type') != 'search' %}
+        {% set preview.items = preview.items + [src] %}
+    {% endif %}
+{% endfor %}
+{% set configured_sources_preview = preview.items %}
 {% block page_actions %}
 {% if not embedded_editor %}
 {% set _page_back_href = '/web/tasks/' ~ editing_task.id if editing_task else (cancel_href | default(context.href if context else '/web/tasks')) %}
@@ -23,7 +33,6 @@
 {% block right_panel %}
 {% if editing_task %}
     {% set hide_source_sandbox = true %}
-    {% set configured_sources_preview = (automation.get('sources') or [])[:8] %}
     {% include "web/_sources_connect_panel.html" %}
 {% endif %}
 {% endblock %}

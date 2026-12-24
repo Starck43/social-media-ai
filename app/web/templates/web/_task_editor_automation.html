@@ -15,10 +15,12 @@
 {% endmacro %}
 
 {% macro connector_launcher(platform, title, label) -%}
+{% if can_connect %}
 <button type="button" class="ui-button ui-button-quiet"
         data-dialog-open="source-connect-dialog" data-source-connect="{{ platform }}" data-connect-title="{{ title }}">
     {{ label }}
 </button>
+{% endif %}
 {%- endmacro %}
 
 {% import "web/_social_fields.html" as social %}
@@ -340,7 +342,7 @@
             {% set calendar_launchers.items = calendar_launchers.items + [spec] %}
         {% endif %}
     {% endfor %}
-    {% if calendar_launchers.items %}
+    {% if can_connect and calendar_launchers.items %}
     <div class="task-editor-inline-actions" data-work-calendar-connectors {% if work_scope_val != 'calendar' %}hidden{% endif %}>
         {% for spec in calendar_launchers.items %}
             {{ connector_launcher(spec.platform, spec.title, ('Подключить ' if calendar_states[spec.platform] == 'add' else 'Проверить доступ: ') ~ spec.title) }}
@@ -392,6 +394,9 @@
 <section data-task-step="platform" class="task-editor-step">
     {{ step_header("Где искать публикации?", "Выберите одну или несколько платформ, из которых задача будет собирать данные.") }}
     {{ social.platforms(automation.platforms, selected_platforms) }}
+    {% if not editing_task and configured_sources_preview %}
+        {% with preview_only=true %}{% include "web/_sources_connect_panel.html" %}{% endwith %}
+    {% endif %}
     <div class="task-editor-inline-actions">
         {% if 'vk' in automation.platforms %}{{ connector_launcher("vk", "ВКонтакте", "Подключить или проверить VK") }}{% endif %}
         {% if 'telegram' in automation.platforms %}{{ connector_launcher("telegram", "Telegram", "Подключить или проверить Telegram") }}{% endif %}

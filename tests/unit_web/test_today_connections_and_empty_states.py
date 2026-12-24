@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
+from bs4 import BeautifulSoup
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,13 +167,11 @@ async def test_today_connections_surfaces_only_broken_configured_services_with_1
     assert items[1]["connect_state"] == "renew"
 
     html = _render_dashboard(snap, perms=perms)
-    # Borderless section class (no bordered ui-card wrapper on #today-attention)
-    assert 'id="today-attention"' in html
-    assert 'class="min-w-0 today-section today-section-attention"' in html
-    assert 'data-dialog-open="source-connect-dialog"' in html
-    assert 'data-source-connect="vk"' in html
-    assert 'data-source-connect="google_calendar"' in html
-    assert 'data-source-connect="yandex_disk"' in html
+    section = BeautifulSoup(html, "html.parser").select_one("[data-today-sidebar] #today-attention")
+    assert section is not None and not section.has_attr("hidden")
+    assert "today-section-attention" in section["class"] and "ui-card" not in section["class"]
+    buttons = section.select('button[data-dialog-open="source-connect-dialog"][data-source-connect]')
+    assert [button["data-source-connect"] for button in buttons] == platforms
     assert 'id="source-connect-dialog"' in html
     assert "source-connect.js" in html
 

@@ -230,9 +230,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
         from ..collection.source import Source
 
+        # Read the locked columns directly. A caller may have loaded the source before a custody change.
         sources = (
-            await db.scalars(
-                select(Source)
+            await db.execute(
+                select(Source.id, Source.owner_task_id, Source.lane_private)
                 .where(Source.tenant_id == task.tenant_id, Source.id.in_(values))
                 .order_by(Source.id)
                 .with_for_update()
@@ -257,9 +258,12 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
         if type(task_id) is not int or task_id <= 0:
             raise ValueError("Invalid task ID")
-        if any(type(value) is not int or value <= 0 for value in source_ids):
-            raise ValueError("Invalid source IDs")
-        values = sorted(set(source_ids))
+        unique_ids = set()
+        for value in source_ids:
+            if type(value) is not int or not 0 < value <= 2_147_483_647:
+                raise ValueError("Invalid source IDs")
+            unique_ids.add(value)
+        values = sorted(unique_ids)
         if not values:
             return 0
         async with self._get_owned_session(session) as db:

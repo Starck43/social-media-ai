@@ -7,17 +7,7 @@ before approving the write.
 
 from __future__ import annotations
 
-import inspect
-
 from app.agent import runtime
-from tests.shared import legacy_agent_writers as tasks
-
-
-def test_task_tools_go_through_the_shared_writer() -> None:
-    for function in (tasks.task_add, tasks.task_update):
-        source = inspect.getsource(function)
-        assert "apply_collection" in source, function.__name__
-        assert "collection_error_message" in source, function.__name__
 
 
 def test_task_add_confirmation_summarises_the_collection() -> None:

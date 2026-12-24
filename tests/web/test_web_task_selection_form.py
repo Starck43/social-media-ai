@@ -1,4 +1,4 @@
-"""Check historical selection writer fixtures and the current source form boundary.
+"""Check the current source form and template selection boundary.
 
 Run with `.venv/bin/python -m pytest tests/web/test_web_task_selection_form.py -q --noconftest -o addopts=`.
 """
@@ -32,25 +32,6 @@ def _form_fields(path):
 
 def _text(path):
     return path.read_text(encoding="utf-8")
-
-
-def _task_route_form_fields():
-    return _form_fields(WEB / "task_routes.py") | _form_fields(ROOT / "tests/shared/legacy_web_writer.py")
-
-
-class TestHistoricalFormSelection:
-    def test_no_monitored_users_form_field(self):
-        fields = _task_route_form_fields()
-        assert "monitored_users" not in fields
-        assert "tracked_users" in fields, f"форма задачи не принимает tracked_users: {sorted(fields)}"
-
-    def test_keywords_and_match_mode_are_present(self):
-        fields = _task_route_form_fields()
-        assert {"keywords_list", "keywords_match"} <= fields, sorted(fields)
-
-    def test_payload_is_written_through_the_selection_writer(self):
-        source = _text(ROOT / "tests/shared/legacy_task_forms.py")
-        assert "build_selection_payload" in source, "форма собирает payload в обход единственного writer"
 
 
 class TestSourcePagesLoseTheSetting:

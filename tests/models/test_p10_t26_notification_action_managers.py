@@ -16,9 +16,10 @@ from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, BotAction, Notification, Source
 from app.types import AgentActionType, BotActionStatus, NotificationType, PlatformType, SourceType
+from tests.shared.fixtures import personal_workspace
 from tests.shared.platform_catalog import shared_platform
 
-pytest_plugins = ("tests.shared.fixtures.personal_workspace",)
+personal_world = personal_workspace.personal_world
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 

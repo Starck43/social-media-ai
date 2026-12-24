@@ -558,6 +558,7 @@ async def test_action_import_refuses_concurrent_schedule_removal_without_losing_
             await removing.delete(await removing.get(AgentTask, task))
             await removing.flush()
             pid = await writer.scalar(text("SELECT pg_backend_pid()"))
+            transaction = writer.get_transaction()
 
             async def import_history():
                 with pytest.raises(PermissionError, match="Action reference outside origin workspace"):
@@ -571,6 +572,7 @@ async def test_action_import_refuses_concurrent_schedule_removal_without_losing_
                     while not await removing.scalar(blocked, {"pid": pid}):
                         await asyncio.sleep(0.01)
                 await removing.commit()
+            assert transaction is not None and writer.get_transaction() is transaction
             assert not await BotAction.objects.exists(session=writer)
             manual = await BotAction.objects.create(session=writer)
             assert manual.agent_task_id is None

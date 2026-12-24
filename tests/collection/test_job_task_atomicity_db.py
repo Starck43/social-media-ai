@@ -23,7 +23,8 @@ from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
 from app.jobs.claim_outcomes import OutcomeAck
-from app.models import AgentTask, TenantUser, WorkspaceRole
+from app.models import AgentTask, PlatformRole, TenantUser, User, WorkspaceRole
+from app.services.billing.payer import resolve_scheduled_workspace_owner
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
 
@@ -153,13 +154,27 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
         # The scheduled learn handler needs an active catalog owner. Without
         # that membership the real catalog boundary returns a skip before dispatch.
         owner = await WorkspaceRole.objects.get(codename="owner")
-        holder = self.own.plan_holder_user_id
+        role = await PlatformRole.objects.get(codename="user")
+        tag = f"ack-loss-{uuid4().hex}"
+        user = await User.objects.create(
+            username=tag, email=f"{tag}@example.invalid", hashed_password="synthetic", role_id=role.id, is_active=True
+        )
+        self.addAsyncCleanup(User.objects.delete_by_id, user.id)
         async with async_session_maker() as session, session.begin():
             session.add(
                 TenantUser(
-                    tenant_id=self.own.id, channel="web", user_id=holder, external_user_id=str(holder), role_id=owner.id
+                    tenant_id=self.own.id,
+                    channel="web",
+                    user_id=user.id,
+                    external_user_id=str(user.id),
+                    role_id=owner.id,
+                    is_active=True,
                 )
             )
+        with tenant_scope(self.own.id):
+            payer = await resolve_scheduled_workspace_owner(tenant_id=self.own.id)
+        self.assertIsNotNone(payer)
+        self.assertEqual(payer.user_id, user.id)
         await self.seed_summary()
         job, claim = await self.acquired(task_id=self.task.id)
 

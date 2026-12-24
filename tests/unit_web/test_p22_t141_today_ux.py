@@ -158,6 +158,10 @@ def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures
     assert 'href="/web/tasks/21/results?run_id=501"' in doc
     assert 'data-task-results-workspace-id="7"' in doc
     assert 'data-task-results-csrf="csrf-token-123"' in doc
+    doc = doc.replace(
+        'class="today-row-title today-result-title today-result-title-link"',
+        'class="today-row-title today-result-title today-result-title-link" data-task-edit-href="/web/tasks/21?edit=1#task-editor-summary"',
+    )
 
     snippet = """<div class="task-results-view" data-task-results-view data-results-mode="analysis"
         data-results-task-id="21" data-results-task-title="#21: Fresh" data-results-card-href="/web/tasks/21"
@@ -166,7 +170,7 @@ def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
-        for mode in ("success", "load_fail", "mismatch", "ack_fail"):
+        for mode in ("success", "load_fail", "mismatch", "ack_fail", "retry_success"):
             page = browser.new_page(viewport={"width": 1280, "height": 800})
             posts, gets = [], []
 
@@ -180,7 +184,7 @@ def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures
                         return route.fulfill(path=str(asset)) if asset.is_file() else route.fulfill(status=404)
                     if url.path == "/web/tasks/21/results":
                         gets.append(url)
-                        if scenario == "load_fail":
+                        if scenario == "load_fail" or (scenario == "retry_success" and len(gets) == 1):
                             return route.fulfill(status=500, body="error")
                         run_id = parse_qs(url.query).get("run_id", [""])[0]
                         selected = "999" if scenario == "mismatch" else run_id
@@ -214,6 +218,7 @@ def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures
                 assert gets and parse_qs(gets[-1].query) == {"partial": ["1"], "run_id": ["501"]}
                 assert len(posts) == 1 and posts[0][0] == "/web/today/results/7/501/seen"
                 assert "_csrf=csrf-token-123" in posts[0][1] and "task_id=21" in posts[0][1]
+                expect(modal.locator("[data-results-modal-edit]")).to_be_hidden()
             elif mode == "load_fail":
                 expect(modal.locator(".task-results-error")).to_contain_text("Не удалось загрузить результаты задачи")
                 expect(row).to_have_count(1)
@@ -224,6 +229,18 @@ def test_fresh_result_modal_only_acknowledges_verified_run_and_surfaces_failures
                 )
                 expect(row).to_have_count(1)
                 assert posts == []
+            elif mode == "retry_success":
+                expect(modal.locator(".task-results-error")).to_contain_text("Не удалось загрузить результаты задачи")
+                expect(row).to_have_count(1)
+                assert posts == []
+                page.keyboard.press("Escape")
+                expect(modal).not_to_be_visible()
+                row.get_by_role("link", name="Первый результат").click()
+                expect(modal.locator("[data-task-results-view]")).to_be_visible()
+                expect(modal.locator(".task-results-error")).to_have_count(0)
+                expect(modal.locator("[data-results-ack-error]")).to_have_count(0)
+                expect(row).to_have_count(0)
+                assert len(posts) == 1
             else:
                 expect(modal.locator("[data-task-results-view]")).to_be_visible()
                 expect(modal.locator("[data-results-ack-error]")).to_contain_text("не отмечен просмотренным")
@@ -355,6 +372,200 @@ async def test_new_task_page_context_reaches_agent_boundary_without_evidence_res
         )
     assert getattr(exc_info.value, "status_code", None) == 400
     assert len(turns) == 1
+
+    # Pending confirmation/cancellation replies stay literal for the runtime confirmation gate.
+    async def pending_confirmation(_session_id):
+        return True
+
+    original_pending = chat_mod._confirmation_pending
+    chat_mod._confirmation_pending = pending_confirmation
+    try:
+        for reply in ("да", "нет"):
+            pending_response = await chat_mod.chat_send(
+                req,
+                text=reply,
+                token="valid-csrf",
+                page_context="new_task",
+                context_type="",
+                context_id="",
+                boundary="cloud",
+                conversation="main",
+            )
+            assert pending_response.status_code == 200
+            assert turns[-1]["text"] == reply
+    finally:
+        chat_mod._confirmation_pending = original_pending
+
+    # A previously selected cloud evidence record cannot silently leak into a new-task dock turn.
+    req.session = {
+        "evidence_context": {
+            "context_type": "document",
+            "context_id": "9",
+            "boundary": "cloud",
+            "tenant_id": 12,
+        }
+    }
+    before_turns = len(turns)
+    with pytest.raises(Exception) as conflict:
+        await chat_mod.chat_send(
+            req,
+            text="Создай новую задачу",
+            token="valid-csrf",
+            page_context="new_task",
+            context_type="",
+            context_id="",
+            boundary="cloud",
+            conversation="main",
+        )
+    assert getattr(conflict.value, "status_code", None) == 409
+    assert len(turns) == before_turns
+    assert req.session["evidence_context"]["context_id"] == "9"
+
+    # An explicitly selected record still resolves and reaches the runtime with its evidence.
+    async def allowed_resolve(context_type, context_id, boundary):
+        return {
+            "id": context_id,
+            "context_id": str(context_id),
+            "type": context_type,
+            "title": "Договор",
+            "source_ref": f"document:{context_id}",
+            "ref": f"document:{context_id}",
+            "citation_anchor": "#1",
+            "revision_hash": "sha256:123",
+            "excerpt": "Краткая выдержка",
+            "data_boundary": boundary,
+            "boundary": boundary,
+            "is_local_only": False,
+        }
+
+    evidence_mod, evidence_turns = _load_chat_module(resolve_fn=allowed_resolve)
+    evidence_req = NS(
+        headers={"x-requested-with": "XMLHttpRequest", "accept": "application/json"},
+        state=NS(
+            web_user=NS(id=7),
+            tenant_id=12,
+            memberships=[],
+            web_perms=NS(can_open_chat=True),
+        ),
+        session={
+            "evidence_context": {
+                "context_type": "document",
+                "context_id": "9",
+                "boundary": "cloud",
+                "tenant_id": 12,
+            }
+        },
+    )
+    evidence_response = await evidence_mod.chat_send(
+        evidence_req,
+        text="Проверь условия",
+        token="valid-csrf",
+        context_type="document",
+        context_id="9",
+        boundary="cloud",
+        conversation="main",
+    )
+    assert evidence_response.status_code == 200
+    assert "Договор" in evidence_turns[-1]["text"] and "Краткая выдержка" in evidence_turns[-1]["text"]
+
+    scope_mod, scope_turns = _load_chat_module(resolve_fn=forbidden_resolve)
+
+    async def task_scope(*_args, **_kwargs):
+        return NS(
+            is_task=True,
+            session_id=None,
+            task_id=5,
+            title="Задача",
+            scenario_name="",
+            step="",
+            kind="task",
+            available=True,
+            delegation=True,
+            reason="",
+        )
+
+    scope_mod._scope_for = task_scope
+    task_req = NS(
+        headers={"x-requested-with": "XMLHttpRequest", "accept": "application/json"},
+        state=NS(
+            web_user=NS(id=7),
+            tenant_id=12,
+            memberships=[],
+            web_perms=NS(can_open_chat=True),
+        ),
+        session={},
+    )
+    with pytest.raises(Exception) as task_conflict:
+        await scope_mod.chat_send(
+            task_req,
+            text="Создай новую задачу",
+            token="valid-csrf",
+            page_context="new_task",
+            context_type="",
+            context_id="",
+            boundary="cloud",
+            conversation="task:5",
+        )
+    assert getattr(task_conflict.value, "status_code", None) == 409
+    assert scope_turns == []
+
+
+def test_full_chat_switch_clears_new_task_page_context():
+    import os
+
+    from playwright.sync_api import sync_playwright
+
+    page_html = """<html><body>
+    <input type="hidden" name="page_context" value="new_task" data-chat-page-context>
+    <script>
+      window.__chatPageContext = 'new_task';
+      window.__chatConversation = {value: 'main', kind: 'main', title: 'Основной чат', available: true};
+    </script>
+    <script src="/static/js/chat.js"></script>
+    </body></html>"""
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page()
+
+        def serve(route):
+            url = urlsplit(route.request.url)
+            if url.netloc != "chat.invalid":
+                return route.abort()
+            if url.path == "/static/js/chat.js":
+                return route.fulfill(path=str(ROOT / "app/static/js/chat.js"))
+            if url.path == "/web/chat" and "conversation" in parse_qs(url.query):
+                return route.fulfill(
+                    json={
+                        "conversation": {
+                            "value": "task:5",
+                            "kind": "task",
+                            "task_id": 5,
+                            "title": "Задача",
+                            "available": True,
+                        },
+                        "conversation_tabs": [],
+                        "messages": [],
+                        "awaiting_confirmation": False,
+                    }
+                )
+            return route.fulfill(content_type="text/html; charset=utf-8", body=page_html)
+
+        page.route("**/*", serve)
+        page.goto("https://chat.invalid/web/chat?page_context=new_task")
+        cleared = page.evaluate("""async () => {
+                const app = chatApp();
+                app.$nextTick = (cb) => cb && cb();
+                app.visibleMessages = (items) => items;
+                app.stashDraft = () => {};
+                app.restoreDraft = () => {};
+                app.scrollToBottom = () => {};
+                app.onScroll = () => {};
+                await app.selectConversation('task:5');
+                return [window.__chatPageContext, document.querySelector('[data-chat-page-context]').value, app.conversation.value];
+            }""")
+        assert cleared == ["", "", "task:5"]
+        browser.close()
 
 
 def test_onboarding_new_task_dock_preserves_intent_to_agent_request():
@@ -577,8 +788,8 @@ async def test_last_workspace_survives_logout_relogin_and_csrf_matches_24h_sessi
     real_app = create_application()
     assert real_app.state.csrf_manager.expire_seconds == 60 * 60 * 24
 
-    # 3. Full middleware + logout + login cycle restores the exact last active workspace, clears stale flashes,
-    # revalidates revoked membership, isolates accounts and applies private, no-store to HTML and redirects.
+    # 3. Middleware cycle with mocked user/membership/auth doubles restores the exact last active workspace,
+    # clears stale flashes, revalidates revoked membership, isolates accounts and applies private/no-store.
     users_by_token = {
         "jwt-42": NS(id=42, username="starck", is_active=True, role=None),
         "jwt-43": NS(id=43, username="other", is_active=True, role=None),
@@ -1041,10 +1252,14 @@ def test_today_plan_minimal_cards_centered_confirm_and_right_drawers(width, them
         if u.path.endswith("/results"):
             return route.fulfill(content_type="text/html; charset=utf-8", body=content(payload()))
         if u.path == "/web/tasks/21":
-            return route.fulfill(
-                content_type="text/html; charset=utf-8",
-                body="<html><body><main id='page-content'>Карточка управления</main></body></html>",
-            )
+            from tests.unit_web.test_p22_t41_task_edit_ux import _detail_ctx
+
+            manage_ctx = _detail_ctx(title="Согласовать правки к запуску акции")
+            manage_ctx["task"]["id"] = 21
+            manage_ctx["embedded_editor"] = True
+            manage_ctx["request"] = NS(query_params={"tab": "manage", "embedded": "1"}, url=NS(path="/web/tasks/21"))
+            manage_html = _templates().get_template("web/task_hub_detail.html").render(**manage_ctx)
+            return route.fulfill(content_type="text/html; charset=utf-8", body=manage_html)
         if u.path == "/web/chat":
             q = parse_qs(u.query)
             return route.fulfill(
@@ -1101,6 +1316,11 @@ def test_today_plan_minimal_cards_centered_confirm_and_right_drawers(width, them
         expect(editor_dlg).to_be_visible()
         editor_box = editor_dlg.bounding_box()
         assert editor_box is not None and abs((editor_box["x"] + editor_box["width"]) - width) <= 2
+        manage_frame = page.frame_locator("dialog[data-unified-editor-dialog] iframe")
+        expect(manage_frame.locator('[data-task-card="21"]')).to_be_visible()
+        expect(manage_frame.locator("#task-editor-manage")).to_be_visible()
+        expect(manage_frame.locator("#task-editor-manage")).to_contain_text("Автоматическое выполнение не настроено")
+        expect(manage_frame.locator("#task-editor-manage")).to_contain_text("Результаты и история запусков")
         page.keyboard.press("Escape")
         expect(editor_dlg).not_to_be_visible()
 

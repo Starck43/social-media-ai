@@ -135,7 +135,7 @@ async def notification_inbox_page(request: Request, page: int = Query(1, ge=1)):
         return _unavailable(401)
     entries, has_more = await PersonalInbox(user).history(page)
     response = render(request, "web/notification_inbox.html", entries=entries, page=page, has_more=has_more)
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -202,7 +202,7 @@ async def notification_open_landing(request: Request, notification_id: int, inte
         )
         return remember_workspace(request, response, user.id, entry.event.tenant_id)
     response = render(request, "web/notification_open.html", entry=entries[0])
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -235,7 +235,7 @@ async def delivery_signal_landing(request: Request, workspace_id: int):
     if getattr(request.state, "tenant_id", None) == workspace_id:
         return RedirectResponse(DELIVERY_DESTINATION, status_code=303, headers={"Cache-Control": "no-store"})
     response = render(request, "web/delivery_signal_open.html", workspace_id=workspace_id)
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 

@@ -183,13 +183,21 @@ async def test_empty_workspace_has_one_card_and_no_personal_vk_breadcrumb(site):
     assert len(doc.select("[data-home-next-step]")) == 1 and "С чего начать" in only.get_text()
     assert only.select_one('a[href="/web/tasks"]')
     assert not only.select_one('a[href="/web/tasks/new"]')
-    assert only.select_one('a[href="/web/sources"]')
+    assert not only.select('a[href="/web/sources"]')
+    agent = only.select_one('button[data-ask-agent-trigger][data-page-context="new_task"]')
+    assert agent is not None and "Поручить агенту" in agent.get_text()
+    assert not agent.has_attr("data-context-id")
     assert not doc.select(
         "[data-today-section],[data-today-toolbar],[data-today-other-workspaces],[data-services-panel]"
     )
     assert WARNING not in html
     dock = json.loads(doc.select_one("[data-dock-context-data]").string)
-    assert [s["label"] for s in dock["suggestions"]] == ["Помоги начать"]
+    assert [s["label"] for s in dock["suggestions"]] == [
+        "Мониторинг соцсетей",
+        "Разбор почты и переписки",
+        "Поиск и обзор в интернете",
+        "Подобрать первую задачу",
+    ]
     assert doc.select_one('a[href="/web/settings?tab=account"]')
     assert [query.await_count for query in site.task_reads] == [4, 5]
     site.schedules.assert_awaited_once()
@@ -208,11 +216,13 @@ async def test_authorized_other_work_remains_separate_from_first_steps(site):
     assert ANOTHER_RESULT in other.get_text() and ANOTHER_TASK in other.get_text()
     assert other.select_one('form[action="/web/today/tasks/12/15/open"] input[value="fixture-csrf"]')
     result = other.select_one(f'[data-fresh-run="{RESULT_ID}"]')
-    assert result.select_one(
-        f'form[action="/web/today/tasks/{OTHER_WORKSPACE}/{TASK_ID}/open"] input[name="run_id"][value="{RESULT_ID}"]'
-    )
-    read = result.select_one(f'form[action="/web/today/results/{OTHER_WORKSPACE}/{RESULT_ID}/seen"]')
-    assert read.select_one('input[name="scope"][value="team"]')
+    open_form = result.select_one(f'form[action="/web/today/tasks/{OTHER_WORKSPACE}/{TASK_ID}/open"]')
+    assert open_form is not None
+    assert open_form.select_one(f'input[name="run_id"][value="{RESULT_ID}"]')
+    assert open_form.select_one('input[name="_csrf"][value="fixture-csrf"]')
+    assert open_form.select_one('input[name="destination"][value="results"]')
+    assert not result.select('form[action*="/seen"]')
+    assert not result.select("[data-task-results-run-id], [data-task-results-open]")
     assert not doc.select('[data-today-section="brief"],[data-agenda-group]')
 
 
@@ -383,7 +393,8 @@ async def test_compact_card_and_foreign_result_in_both_themes(site, size):
                 await page.evaluate("(mode) => window.AppTheme.setMode(mode)", theme)
                 assert await page.evaluate("window.AppTheme.isDark") is (theme == "dark")
                 await expect(page.get_by_role("link", name="Открыть задачи", exact=True)).to_be_visible()
-                await expect(page.get_by_role("link", name="Подключить источник", exact=True)).to_be_visible()
+                await expect(page.get_by_role("button", name="Поручить агенту", exact=True)).to_be_visible()
+                await expect(page.get_by_role("link", name="Подключить источник", exact=True)).to_have_count(0)
                 await expect(
                     page.locator(f"[data-today-other-workspaces] [data-fresh-run='{RESULT_ID}']")
                 ).to_be_visible()

@@ -99,6 +99,33 @@
         }
     }
 
+    function refreshFreshResultCounts() {
+        document.querySelectorAll("[data-fresh-workspace-group]").forEach((group) => {
+            const count = group.querySelectorAll("[data-fresh-run]").length;
+            if (count === 0) {
+                group.remove();
+                return;
+            }
+            const badge = group.querySelector(".today-results-ws-head .today-count");
+            if (badge) badge.textContent = String(count);
+        });
+        const total = document.querySelectorAll("[data-fresh-run]").length;
+        const totalBadge = document.querySelector(".today-fresh-results .today-results-title-wrap .today-count");
+        if (total === 0) {
+            if (totalBadge) totalBadge.remove();
+            const feed = document.querySelector(".today-fresh-results");
+            const groups = feed?.querySelector(".today-results-groups");
+            if (groups) {
+                const empty = document.createElement("p");
+                empty.className = "today-empty-inline";
+                empty.textContent = "За этот период новых непросмотренных результатов нет.";
+                groups.replaceWith(empty);
+            }
+        } else if (totalBadge) {
+            totalBadge.textContent = String(total);
+        }
+    }
+
     function markFreshRunSeen(runId) {
         if (runId === undefined || runId === null || String(runId) === "") return;
         document.querySelectorAll("[data-fresh-run]").forEach((row) => {
@@ -106,6 +133,7 @@
                 row.remove();
             }
         });
+        refreshFreshResultCounts();
     }
 
     async function acknowledgeRun({ url, csrf, taskId, runId, scope, signal, onSuccess }) {
@@ -313,7 +341,8 @@
     function syncModalHeaderFromView(fallbackTitle, fallbackEditHref, fallbackCardHref) {
         const view = modalBody ? modalBody.querySelector("[data-task-results-view]") : null;
         const resolvedTitle = view?.getAttribute("data-results-task-title") || fallbackTitle || "Результаты задачи";
-        const resolvedEditHref = view?.getAttribute("data-results-edit-href") || fallbackEditHref || "";
+        // The loaded server view owns edit rights; a trigger hint cannot grant them.
+        const resolvedEditHref = view ? view.getAttribute("data-results-edit-href") || "" : fallbackEditHref || "";
         const resolvedCardHref = view?.getAttribute("data-results-card-href") || fallbackCardHref || "/web/tasks";
 
         if (modalTitle) modalTitle.textContent = resolvedTitle;
@@ -330,6 +359,7 @@
 
     async function loadResultsIntoModal(resultsUrl, { title, editHref, cardHref, runId, taskId, workspaceId, csrf } = {}) {
         if (!modal || !modalBody) return;
+        clearAckNotice(modalBody);
         if (activeController) {
             activeController.abort();
         }
@@ -434,6 +464,7 @@
             activeController.abort();
             activeController = null;
         }
+        clearAckNotice(modalBody);
         disconnectPagers(modalBody);
         if (modal && modal.open) {
             modal.close();

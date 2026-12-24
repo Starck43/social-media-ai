@@ -1009,11 +1009,25 @@ async def build_task_results_payload(
     }
 
 
+def _displayed_run_ids(payload: dict[str, Any]) -> set[int]:
+    """Runs whose authorized material is actually projected into the results view."""
+    ids: set[int] = set()
+    for key in ("conclusions", "digests", "web_research"):
+        for entry in payload.get(key) or []:
+            if isinstance(entry, dict) and type(entry.get("run_id")) is int:
+                ids.add(entry["run_id"])
+    for post in payload.get("collected_items") or []:
+        if isinstance(post, dict) and type(post.get("run_id")) is int:
+            ids.add(post["run_id"])
+    return ids
+
+
 async def task_results_payload(task_id: int, *, sort: str = "desc", run_id: int | None = None) -> dict[str, Any]:
     """Load task and return its authorized results view.
 
     When run_id is supplied, the view proves that this terminal run belongs to
-    this authorized task before rendering any run-specific acknowledgement data.
+    this authorized task and that its authorized material is actually rendered
+    before exposing any run-specific acknowledgement data.
     """
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.VIEW)
@@ -1030,7 +1044,10 @@ async def task_results_payload(task_id: int, *, sort: str = "desc", run_id: int 
             )
             if matched is None:
                 raise ValueError("run_unavailable")
-        return await build_task_results_payload(session, identity, row, sort=sort)
+        payload = await build_task_results_payload(session, identity, row, sort=sort)
+        if run_id is not None and run_id not in _displayed_run_ids(payload):
+            raise ValueError("run_unavailable")
+        return payload
 
 
 def _find_admitted_post(payload: dict[str, Any], *, source_id: int, external_id: str) -> dict[str, Any] | None:

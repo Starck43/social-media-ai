@@ -490,6 +490,10 @@ async def chat_page(
         return denied
 
     clean_page_context = _clean_page_context(page_context)
+    if clean_page_context and (
+        (isinstance(context_type, str) and context_type.strip()) or (isinstance(context_id, str) and context_id.strip())
+    ):
+        raise HTTPException(409, "Новая задача не смешивается с выбранным контекстом.")
     scoped_context = None
     if context_type or context_id or boundary:
         from app.services.knowledge.workspace import resolve_context
@@ -546,6 +550,8 @@ async def chat_page(
         scope = await task_chat_service.conversation(_conversation_task_id(conversation))
     except TaskChatDenied as exc:
         return _scope_error_page(request, exc.reason, is_ajax)
+    if scope.is_task and clean_page_context:
+        raise HTTPException(409, "Контекст новой задачи доступен только в основном чате.")
     messages = await _transcript(scope.session_id)
 
     # Enrich messages with formatted fields
@@ -879,6 +885,13 @@ async def chat_send(
     saved_context = (session_store.get("evidence_context") if isinstance(session_store, dict) else None) or {}
     if saved_context and saved_context.get("tenant_id") != tenant_id:
         raise HTTPException(403, "Контекст принадлежит другому пространству. Снимите выбор.")
+    if clean_page_context == NEW_TASK_PAGE_CONTEXT:
+        if saved_context:
+            raise HTTPException(409, "Снимите выбранный контекст, чтобы начать новую задачу.")
+        if (isinstance(context_type, str) and context_type.strip()) or (
+            isinstance(context_id, str) and context_id.strip()
+        ):
+            raise HTTPException(409, "Новая задача не смешивается с выбранным контекстом.")
     selected_context = None
     # Reject a forged replacement of the selected record/boundary. A GET handoff
     # is required to change context; a normal GET /chat explicitly clears it.
@@ -932,11 +945,14 @@ async def chat_send(
         add_flash(request, "error", message)
         return RedirectResponse(_chat_path(request), status_code=303)
 
+    if scope.is_task and clean_page_context:
+        raise HTTPException(409, "Контекст новой задачи доступен только в основном чате.")
+    pending_confirmation = await _confirmation_pending(scope.session_id)
     if scope.is_task:
         # A slash command (/stop clears the dialog, /help, ...) is handled by the
         # runtime by its first token; wrapping it in the task topic would turn
         # it into an ordinary model prompt.
-        if not _is_slash_command(text) and not await _confirmation_pending(scope.session_id):
+        if not _is_slash_command(text) and not pending_confirmation:
             text = (
                 f"[Разговор по задаче: #{scope.task_id} {scope.title}"
                 + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
@@ -1008,13 +1024,13 @@ async def chat_send(
         )
 
     clean_draft = (draft_context if isinstance(draft_context, str) else "").strip()
-    if clean_draft and not raw_is_slash and not await _confirmation_pending(scope.session_id):
+    if clean_draft and not raw_is_slash and not pending_confirmation:
         text = (
             "[Черновик сценария со страницы — используй заполненные поля как отправную точку, "
             "не переспрашивай уже указанное]\n"
             f"{clean_draft[:4000]}\n\n{text}"
         )
-    if clean_page_context == NEW_TASK_PAGE_CONTEXT and not raw_is_slash:
+    if clean_page_context == NEW_TASK_PAGE_CONTEXT and not raw_is_slash and not pending_confirmation:
         text = f"{_NEW_TASK_PAGE_PREFIX}{text}"
 
     from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message, web_session_id

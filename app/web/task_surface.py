@@ -277,7 +277,7 @@ async def task_hub(
         run_key=uuid4().hex,
     )
     if proposals:
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = "private, no-store"
     elif tracker:
         response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -1424,7 +1424,7 @@ async def task_discovery_sandbox(
         refusal=refusal,
         selected_city_label=selected_city_label,
     )
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 

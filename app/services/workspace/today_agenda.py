@@ -44,7 +44,11 @@ def describe(row, schedule, now):
     scheduled_status = getattr(row, "last_scheduled_run_status", None)
     if scheduled_status is None and last_by_schedule:
         scheduled_status = last_status
-    last_by_schedule = last_by_schedule or scheduled_status is not None
+    # The newest scheduled occurrence decides execution; a later pending/skipped/
+    # cancelled occurrence never keeps an earlier success checked.
+    last_by_schedule = (
+        scheduled_status in EXECUTED_RUN_STATUSES if scheduled_status is not None else bool(last_by_schedule)
+    )
     today = now.date()
     late = (due_at < now if due_at else due_day < today) if due_day else False
     if (
@@ -204,7 +208,6 @@ async def decorate_tasks(session, rows, identity, *, now):
             TaskRun.tenant_id == tenant_id,
             TaskRun.task_id.in_(task_ids),
             TaskRun.trigger_id.is_not(None),
-            TaskRun.status.in_(EXECUTED_RUN_STATUSES),
         )
         .subquery()
     )
@@ -295,7 +298,7 @@ async def decorate_tasks(session, rows, identity, *, now):
             trigger_enabled=bool(trigger and trigger.enabled),
             trigger_next=trigger.next_due_at if trigger else None,
             last_run_status=last.get(row.id),
-            last_run_by_schedule=row.id in last_scheduled,
+            last_run_by_schedule=last_scheduled.get(row.id) in EXECUTED_RUN_STATUSES,
             last_scheduled_run_status=last_scheduled.get(row.id),
             occurrence_index=row.occurrence_index,
             may_complete=can_edit,

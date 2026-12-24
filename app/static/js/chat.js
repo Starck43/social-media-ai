@@ -962,6 +962,12 @@ function chatApp() {
                         return
                     }
                     this.conversation = data.conversation;
+                    // A dock page intent belongs to its original handoff, never to a switched conversation.
+                    if (window.__chatPageContext) {
+                        window.__chatPageContext = '';
+                        const pageContextInput = document.querySelector('[data-chat-page-context]');
+                        if (pageContextInput) pageContextInput.value = '';
+                    }
                     this.conversationTabs = data.conversation_tabs || this.conversationTabs;
                     this.savedCursor = data.saved_cursor || null;
                     this.older = data.older || null;

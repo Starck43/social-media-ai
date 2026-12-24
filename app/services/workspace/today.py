@@ -505,14 +505,18 @@ class TodayRepository:
             trigger = select(TaskTrigger.id).where(
                 TaskTrigger.tenant_id == workspace_id, TaskTrigger.task_id == Task.id
             )
-            has_scheduled_run = exists(
-                select(TaskRun.id).where(
+            latest_scheduled_status = (
+                select(TaskRun.status)
+                .where(
                     TaskRun.tenant_id == workspace_id,
                     TaskRun.task_id == Task.id,
                     TaskRun.trigger_id.is_not(None),
-                    TaskRun.status.in_(EXECUTED_RUN_STATUSES),
                 )
+                .order_by(TaskRun.created_at.desc(), TaskRun.id.desc())
+                .limit(1)
+                .scalar_subquery()
             )
+            has_scheduled_run = func.coalesce(latest_scheduled_status.in_(EXECUTED_RUN_STATUSES), False)
             any_schedule = or_(Task.recurrence.is_not(None), Task.recurrence_source != "planner", exists(trigger))
             late = or_(Task.due_at < now, Task.due_date < day)
             late = func.coalesce(late, False)

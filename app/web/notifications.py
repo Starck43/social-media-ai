@@ -135,7 +135,7 @@ async def notification_inbox_page(request: Request, page: int = Query(1, ge=1)):
         return _unavailable(401)
     entries, has_more = await PersonalInbox(user).history(page)
     response = render(request, "web/notification_inbox.html", entries=entries, page=page, has_more=has_more)
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -198,11 +198,13 @@ async def notification_open_landing(request: Request, notification_id: int, inte
             return _unavailable(403)
         entry = entries[0]
         response = RedirectResponse(
-            entry.destination, status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+            entry.destination,
+            status_code=303,
+            headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
         )
         return remember_workspace(request, response, user.id, entry.event.tenant_id)
     response = render(request, "web/notification_open.html", entry=entries[0])
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -217,7 +219,7 @@ async def notification_open(request: Request, notification_id: int, token: str =
     if not entries:
         return _unavailable(404)
     entry = entries[0]
-    response = RedirectResponse(entry.destination, status_code=303, headers={"Cache-Control": "no-store"})
+    response = RedirectResponse(entry.destination, status_code=303, headers={"Cache-Control": "private, no-store"})
     return remember_workspace(request, response, user.id, entry.event.tenant_id)
 
 
@@ -235,7 +237,7 @@ async def delivery_signal_landing(request: Request, workspace_id: int):
     if getattr(request.state, "tenant_id", None) == workspace_id:
         return RedirectResponse(DELIVERY_DESTINATION, status_code=303, headers={"Cache-Control": "no-store"})
     response = render(request, "web/delivery_signal_open.html", workspace_id=workspace_id)
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -247,5 +249,5 @@ async def delivery_signal_open(request: Request, workspace_id: int, token: str =
     # Membership and grant are re-read on this request; the path ID alone is not trusted.
     if not await navigation_allowed(user, workspace_id):
         return _unavailable(404)
-    response = RedirectResponse(DELIVERY_DESTINATION, status_code=303, headers={"Cache-Control": "no-store"})
+    response = RedirectResponse(DELIVERY_DESTINATION, status_code=303, headers={"Cache-Control": "private, no-store"})
     return remember_workspace(request, response, user.id, workspace_id)

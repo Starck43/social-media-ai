@@ -387,15 +387,64 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account-arrow {
 }
 
 .shell-workspaces {
+	display: grid;
+	gap: 3px;
 	padding: 0;
 	margin: 0;
 	list-style: none;
 }
 
+.shell-workspace-inline-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 8px 4px;
+	font-size: .75rem;
+	font-weight: 600;
+	color: var(--color-text-secondary);
+}
+
 .shell-workspace-current {
-	padding: 8px;
-	border-radius: var(--ui-radius-badge);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 7px 10px;
+	border-radius: var(--ui-radius-control);
+	border: 1px solid color-mix(in srgb, var(--ui-accent) 42%, var(--color-border));
 	background: var(--ui-accent-soft);
+	box-shadow: inset 3px 0 var(--ui-accent);
+}
+
+.shell-workspace-current .shell-menu-label {
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.shell-workspace-item-text {
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.shell-workspace-active-mark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	border-radius: 999px;
+	background: var(--ui-accent);
+	color: var(--color-surface);
+	flex-shrink: 0;
+}
+
+html.dark .shell-workspace-active-mark {
+	color: #020617;
+}
+
+.shell-workspace-active-mark .ui-icon {
+	width: 13px;
+	height: 13px;
 }
 
 .shell-account-panel .shell-workspaces button {

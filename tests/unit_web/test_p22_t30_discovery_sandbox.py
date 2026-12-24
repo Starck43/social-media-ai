@@ -200,7 +200,7 @@ def test_sandbox_requires_plannertask_and_source_view_and_sets_no_store(monkeypa
     monkeypatch.setattr(task_editor, "sandbox_vk_sources", AsyncMock(return_value=[]))
     res = allowed.get("/web/tasks/discovery/sandbox")
     assert res.status_code == 200
-    assert res.headers["cache-control"] == "no-store"
+    assert res.headers["cache-control"] == "private, no-store"
     assert "Песочница поиска ВКонтакте" in res.text
     assert "← К задачам" not in res.text
 
@@ -240,7 +240,7 @@ def test_sandbox_and_editor_preview_return_identical_preview_population_results(
         "&kinds=community&kinds=person&limit=10&run=1"
     )
     assert sandbox_res.status_code == 200
-    assert sandbox_res.headers["cache-control"] == "no-store"
+    assert sandbox_res.headers["cache-control"] == "private, no-store"
     sandbox_calls = list(fake_vk.calls)
 
     assert api_calls == sandbox_calls
@@ -313,7 +313,7 @@ def test_sandbox_renders_refusal_code_and_hint_without_empty_list(monkeypatch, c
     monkeypatch.setattr(task_editor, "editor_discovery", fail_discovery)
     res = client.get("/web/tasks/discovery/sandbox?queries=дизайн&city=Киров&city_id=66&run=1")
     assert res.status_code == 200
-    assert res.headers["cache-control"] == "no-store"
+    assert res.headers["cache-control"] == "private, no-store"
     assert "data-sandbox-refusal" in res.text
     assert code in res.text
     assert hint in res.text

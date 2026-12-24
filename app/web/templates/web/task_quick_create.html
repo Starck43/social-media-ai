@@ -1,5 +1,9 @@
 {% extends "web/base.html" %}
 {% set has_source_launcher = true %}
+{% set panel_title = "Подключить источники" %}
+{% set hide_context_panel_trigger = true %}
+{% set hide_panel_handoff = true %}
+{% set context_panel_dialog_handoff = true %}
 {% from "web/_icons.html" import icon %}
 {% from "web/_pickers.html" import work_picker %}
 {% set editing_task = editing_task | default(none) %}
@@ -15,6 +19,11 @@
 {% set _page_back_href = '/web/tasks/' ~ editing_task.id if editing_task else (cancel_href | default(context.href if context else '/web/tasks')) %}
 <a class="ui-control" href="{{ _page_back_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a>
 {% endif %}
+{% endblock %}
+{% block right_panel %}
+{% set hide_source_sandbox = true %}
+{% set configured_sources_preview = (automation.get('sources') or [])[:8] %}
+{% include "web/_sources_connect_panel.html" %}
 {% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">

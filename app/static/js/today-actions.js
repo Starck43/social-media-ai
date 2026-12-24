@@ -120,7 +120,24 @@
     if (!dialog || dialog.dataset.wired) return;
     dialog.dataset.wired = '1';
     dialog.addEventListener('click', (event) => {
-      if (event.target === dialog) dialog.close();
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      if (
+        !rect.width ||
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      ) {
+        dialog.close();
+      }
+    });
+    dialog.addEventListener('close', () => {
+      const launcher = dialog._todayLauncher;
+      dialog._todayLauncher = null;
+      if (launcher && launcher.isConnected && typeof launcher.focus === 'function') {
+        launcher.focus();
+      }
     });
     dialog.querySelectorAll('[data-today-dialog-close]').forEach((btn) => {
       btn.addEventListener('click', () => dialog.close());
@@ -145,12 +162,14 @@
     const version = trigger.dataset.taskVersion;
     if (!form || !/^[1-9]\d*$/.test(version)) return;
     wireDialogClose(dialog);
+    dialog._todayLauncher = trigger;
+    dialog.shellLauncher = trigger;
     form.action = '/web/tasks/' + taskId + (isReopen ? '/reopen' : '/complete');
     form.dataset.mode = isReopen ? 'reopen' : 'complete';
     form.elements.expected_version.value = version;
     const submitBtn = form.querySelector('[type=submit]');
     submitBtn.disabled = false;
-    submitBtn.textContent = isReopen ? 'Открыть задачу' : 'Закрыть задачу';
+    submitBtn.textContent = 'Да, подтверждаю';
     form.querySelector('[role=status]').textContent = '';
     const titleEl = dialog.querySelector('#today-complete-title');
     if (titleEl) titleEl.textContent = isReopen ? 'Открыть задачу снова?' : 'Закрыть задачу?';
@@ -164,6 +183,7 @@
     }
     dialog.querySelector('[data-today-recurring-note]').hidden = isReopen || trigger.dataset.recurring !== '1';
     dialog.showModal();
+    dialog.dispatchEvent(new CustomEvent('app:shell-dialog-open', { detail: { dialog }, bubbles: true }));
   });
 
   document.addEventListener('submit', async (event) => {

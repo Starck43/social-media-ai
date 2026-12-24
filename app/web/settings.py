@@ -529,7 +529,7 @@ async def settings_page(request: Request):
                 service_state=service_state,
                 **context,
             )
-            response.headers["Cache-Control"] = "no-store"
+            response.headers["Cache-Control"] = "private, no-store"
             return response
         context["connections"] = connection_cards
     elif tab == "channels" and manage:
@@ -540,7 +540,7 @@ async def settings_page(request: Request):
         )
 
     response = render(request, "web/settings.html", section="settings", **context)
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -1071,7 +1071,7 @@ async def invite_dialog(request: Request):
         issued_invite=_pop_issued_invite(request),
         open_invites=await _open_invites(request, tenant_id, ("team",)),
     )
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -1589,7 +1589,7 @@ def _verify_yandex_browse_csrf(request: Request, token: str) -> bool:
 
 def _private_file_response(response: HTMLResponse) -> HTMLResponse:
     """Do not cache listings or load third-party scripts alongside file names."""
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = (

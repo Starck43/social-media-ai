@@ -6,9 +6,13 @@
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сегодня — AI Assistant{% endblock %}
 {% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/today-agenda.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-results.css') }}">
 <script defer src="{{ static_v('js/task-results-modal.js') }}"></script>
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 {% if has_source_launcher %}
 <script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
@@ -64,13 +68,22 @@
 {% endif %}
 {% endmacro %}
 
+{% macro render_restore_control(item, today, csrf) %}
+<form method="post" action="/web/today/item-state" class="inline-flex" data-today-restore-form>
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="item_key" value="{{ item.item_key }}">
+    {{ today_view_inputs(today) }}
+    <button type="submit" name="operation" value="restore" class="ui-button ui-button-small ui-button-quiet" aria-label="Вернуть: {{ item.title }}" title="Вернуть">{{ icon('arrow', 'today-action-icon') }}<span>Вернуть</span></button>
+</form>
+{% endmacro %}
+
 {% macro render_other_priorities(other, csrf) -%}
     <div class="today-other-chips">
     {% for r in other.get('items') or [] %}
     <form method="post" action="/web/today/tasks/{{ r.workspace_id }}/{{ r.task_id }}/open" class="inline-flex">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <button class="today-other-chip{% if r.late %} today-other-chip--late{% endif %}" title="Перейти в пространство и открыть задачу">
-            <span class="today-other-chip-tag">{{ 'Просрочено' if r.late else 'Приоритет' }}</span>
+            <span class="today-other-chip-tag">{{ 'Просрочено:' if r.late else 'Приоритет:' }}</span>
             <span class="today-other-chip-title">{{ r.title }}</span>
             <span class="today-other-chip-ws">{{ r.workspace_label }} →</span>
         </button>
@@ -105,14 +118,28 @@
     {% endif %}
 
     {% if start_here_only|default(false) %}
+    {% set _new_task_suggestions = _dock_ctx.get('suggestions') or [
+        {"label": "Мониторинг соцсетей", "prompt": "Помоги создать задачу мониторинга соцсетей: какие источники подключить и как настроить расписание? Пока ничего не запускай."},
+        {"label": "Разбор почты и переписки", "prompt": "Помоги настроить задачу разбора входящих писем и сообщений по важным контактам. Пока ничего не запускай."},
+        {"label": "Поиск и обзор в интернете", "prompt": "Помоги создать задачу веб-исследования по теме или ссылкам с регулярной сводкой. Пока ничего не запускай."},
+        {"label": "Подобрать первую задачу", "prompt": "Помоги выбрать первую задачу и источник для этого пространства. Ничего не запускай."}
+    ] %}
     <div class="space-y-5" data-today-onboarding-only data-workspace-id="{{ today.workspace_id }}">
         {{ empty_state_card(
             "С чего начать",
-            hint="Создайте задачу или подключите первый источник. Когда появятся результаты, они будут видны здесь.",
+            hint="Создайте первую задачу или поручите настройку агенту. Когда появятся результаты, они будут видны здесь.",
             cta_label="Создать задачу" if open_task_create else "Открыть задачи",
             cta_href="/web/tasks/new" if open_task_create else "/web/tasks",
-            secondary_label="Подключить источник",
-            secondary_href="/web/sources",
+            cta_attrs={"data-unified-task-editor": "", "data-unified-task-title": "Новая задача"} if open_task_create else {},
+            secondary_label="Поручить агенту" if can_open_chat else "",
+            secondary_attrs={
+                "data-ask-agent-trigger": "",
+                "data-dock-heading": "Поручить агенту",
+                "data-page-context": "new_task",
+                "data-context-title": "Новая задача",
+                "data-context-summary": "Подбор типа задачи, источников и расписания",
+                "data-context-suggestions": _new_task_suggestions | tojson | forceescape
+            } if can_open_chat else {},
             attrs={"data-home-next-step": ""},
         ) }}
         {% set other = other_priority|default({}) %}
@@ -141,10 +168,7 @@
     {% set agenda = {} if task_state_unknown|default(false) else ((plan_sec.get('meta') or {}).get('agenda') or {}) %}
     {% set today_rows = agenda.get('today', plan_sec.get('items', [])) %}
     {% set overdue_rows = agenda.get('overdue', []) %}
-    {% set current_rows = agenda.get('current', []) %}
-    {% set snoozed_rows = agenda.get('snoozed', []) %}
     {% set completed_rows = agenda.get('completed', []) %}
-    {% set dismissed_rows = agenda.get('dismissed', []) %}
     {% set plan_readable = (plan_sec.get('status') not in ('denied', 'unavailable')) and not task_state_unknown|default(false) %}
     {% set reply_readable = reply_sec and reply_sec.get('status') not in ('denied', 'unavailable') %}
     {% set decision_readable = decision_sec and decision_sec.get('status') not in ('denied', 'unavailable') %}
@@ -152,14 +176,17 @@
     {% set decision_has_body = decision_sec and (decision_sec.get('items') or decision_sec.get('status') in ('unavailable', 'denied') or needs_meta.get('decisions_status') == 'unavailable') %}
     {% set attention_has_body = attention_sec and (attention_sec.get('items') or attention_sec.get('status') in ('unavailable', 'denied')) %}
     {% set has_today_sidebar = reply_has_body or attention_has_body %}
-    {% set active_plan_total = (overdue_rows|length) + (today_rows|length) + (current_rows|length) %}
+    {% set active_plan_total = (overdue_rows|length) + (today_rows|length) %}
+    {% set snoozed_rows = agenda.get('snoozed', []) %}
+    {% set dismissed_rows = agenda.get('dismissed', []) %}
     {% set total_hidden = ((plan_sec.get('hidden_count', 0)) + ((reply_sec or {}).get('hidden_count', 0)) + ((decision_sec or {}).get('hidden_count', 0))) %}
+    {% set _has_hidden_plan = snoozed_rows or dismissed_rows or (plan_sec.get('meta') or {}).get('has_dismissed') %}
 
     <div data-today-workspace data-workspace-id="{{ today.workspace_id or '' }}" data-user-id="{{ today.user_id or '' }}"
          class="today-workspace-grid{% if has_today_sidebar %} has-open-sidebar{% endif %}"
          data-today-workspace-grid>
         <div class="today-top-slot">
-            {% if today.include_dismissed or total_hidden > 0 or ((plan_sec.get('meta') or {}).get('has_dismissed')) %}
+            {% if today.include_dismissed or total_hidden > 0 or _has_hidden_plan %}
             <div data-today-toolbar class="today-toolbar">
                 <div class="today-toolbar-meta">
                     {% if today.include_dismissed %}
@@ -284,31 +311,6 @@
                 </p>
                 {% endif %}
 
-                {% if brief.get('warnings') %}
-                {% set _att_items = (attention_sec or {}).get('items') or [] %}
-                <div class="today-brief-warnings">
-                    {% for w in brief.get('warnings') %}
-                    {% set _w_key = w.get('item_key') or '' %}
-                    {% set _w_matches = (_att_items | selectattr('item_key', 'equalto', _w_key) | list) if _w_key else [] %}
-                    {% set _w_att = _w_matches[0] if _w_matches else {} %}
-                    {% set _w_plat = w.get('connect_platform') or _w_att.get('connect_platform') or '' %}
-                    {% if _w_plat %}
-                    <a href="{{ w.href }}"
-                       class="today-brief-warn"
-                       data-dialog-open="source-connect-dialog"
-                       data-source-connect="{{ _w_plat }}"
-                       data-service-state="{{ _w_att.get('connect_state') or 'renew' }}"
-                       {% if _w_plat == 'vk' and _w_att.get('kind') == 'personal_connection' %}data-today-personal-vk-open="{{ _w_key }}"{% endif %}
-                       data-connect-title="{{ _w_att.get('connect_title') or w.label }}">
-                        {{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span>
-                    </a>
-                    {% else %}
-                    <a href="{{ w.href }}" data-today-brief-warning class="today-brief-warn">{{ icon('alert', 'today-action-icon') }}<span>{{ w.label }} →</span></a>
-                    {% endif %}
-                    {% endfor %}
-                </div>
-                {% endif %}
-
                 <div class="today-brief-results">
                     {% include "web/_today_fresh_results.html" %}
                 </div>
@@ -316,7 +318,7 @@
         </div>
 
         <div class="today-plan-slot" id="today-agenda">
-            <section data-today-section="today_plan" class="ui-card min-w-0 today-section today-plan-card" aria-label="Мой план и задачи">
+            <section data-today-section="today_plan" class="min-w-0 today-section today-plan-card" aria-label="Мой план и задачи">
                 <div class="today-section-head today-plan-head">
                     <h2>Мой план{% if plan_readable and active_plan_total %} <span class="today-count" aria-label="Активных дел: {{ active_plan_total }}">{{ active_plan_total }}</span>{% endif %}</h2>
                     <a href="/web/tasks" class="today-section-link">Все задачи →</a>
@@ -343,12 +345,9 @@
                     {% if not task_state_unknown|default(false) %}
                     <div class="today-plan-groups">
                         {% if overdue_rows %}
-                        {{ agenda_list('overdue', 'Просроченные', overdue_rows, 'Просроченных разовых задач нет.', render_item_state_controls, today, csrf) }}
+                        {{ agenda_list('overdue', 'Просроченные', overdue_rows, 'Просроченных разовых задач нет.', today, csrf) }}
                         {% endif %}
-                        {{ agenda_list('today', 'План на сегодня', today_rows, 'На сегодня задач и встреч нет.', render_item_state_controls, today, csrf) }}
-                        {% if current_rows %}
-                        {{ agenda_list('current', 'Текущие дела', current_rows, 'Других открытых задач нет.', render_item_state_controls, today, csrf) }}
-                        {% endif %}
+                        {{ agenda_list('today', 'План на сегодня', today_rows, 'На сегодня задач и встреч нет.', today, csrf) }}
                     </div>
 
                     {% if completed_rows %}
@@ -360,19 +359,63 @@
                                 {{ icon('chevron-down', 'today-completed-chevron') }}
                             </span>
                         </summary>
-                        {{ agenda_list('completed', 'Завершённые задачи', completed_rows, '', render_item_state_controls, today, csrf, show_head=false) }}
+                        {{ agenda_list('completed', 'Завершённые задачи', completed_rows, '', today, csrf, show_head=false) }}
                     </details>
                     {% endif %}
 
                     {% if snoozed_rows %}
-                    <div class="today-snoozed-wrap">
-                        {{ agenda_list('snoozed', 'Отложенные', snoozed_rows, 'Отложенных задач нет.', render_item_state_controls, today, csrf) }}
+                    <div class="today-snoozed-wrap" data-today-hidden-tasks="snoozed">
+                        <div class="today-group today-group--snoozed" data-agenda-group="snoozed" role="region" aria-label="Отложенные задачи">
+                            <div class="today-group-head">
+                                <div class="today-group-title-wrap">
+                                    {{ icon('clock', 'today-group-icon') }}
+                                    <h3 class="today-group-title">Отложенные</h3>
+                                    <span class="today-count">{{ snoozed_rows|length }}</span>
+                                </div>
+                            </div>
+                            <ul class="today-list today-task-cards">
+                                {% for item in snoozed_rows %}
+                                <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row today-task-card" data-today-hidden-state="{{ item.actor_state or 'snoozed' }}">
+                                    <div class="today-row-body">
+                                        <div class="today-task-head">
+                                            <div class="today-task-title-group">
+                                                <a class="today-row-title today-task-title" href="{{ item.href }}"><span>{{ item.title }}</span></a>
+                                            </div>
+                                            {{ render_restore_control(item, today, csrf) }}
+                                        </div>
+                                    </div>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                        </div>
                     </div>
                     {% endif %}
 
                     {% if today.include_dismissed and dismissed_rows %}
-                    <div class="today-dismissed-wrap">
-                        {{ agenda_list('dismissed', 'Скрытые задачи', dismissed_rows, '', render_item_state_controls, today, csrf) }}
+                    <div class="today-dismissed-wrap" data-today-hidden-tasks="dismissed">
+                        <div class="today-group today-group--dismissed" data-agenda-group="dismissed" role="region" aria-label="Скрытые задачи">
+                            <div class="today-group-head">
+                                <div class="today-group-title-wrap">
+                                    {{ icon('eye-off', 'today-group-icon') }}
+                                    <h3 class="today-group-title">Скрытые задачи</h3>
+                                    <span class="today-count">{{ dismissed_rows|length }}</span>
+                                </div>
+                            </div>
+                            <ul class="today-list today-task-cards">
+                                {% for item in dismissed_rows %}
+                                <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row today-task-card" data-today-hidden-state="dismissed">
+                                    <div class="today-row-body">
+                                        <div class="today-task-head">
+                                            <div class="today-task-title-group">
+                                                <a class="today-row-title today-task-title" href="{{ item.href }}"><span>{{ item.title }}</span></a>
+                                            </div>
+                                            {{ render_restore_control(item, today, csrf) }}
+                                        </div>
+                                    </div>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                        </div>
                     </div>
                     {% endif %}
                     {% endif %}
@@ -649,19 +692,19 @@
     </div>
 
     {% include "web/_task_results_modal.html" %}
-    <dialog id="today-complete-dialog" class="today-drawer" aria-labelledby="today-complete-title">
-        <header class="today-drawer-head">
+    <dialog id="today-complete-dialog" class="shell-dialog today-confirm-dialog" aria-labelledby="today-complete-title">
+        <header class="shell-dialog-heading pb-3 mb-3 border-b border-slate-200 dark:border-slate-800">
             <h2 id="today-complete-title">Закрыть задачу?</h2>
-            <button type="button" class="ui-button ui-button-icon ui-button-quiet" data-today-dialog-close aria-label="Закрыть">{{ icon('close') }}</button>
+            <button type="button" class="ui-sidebar-close" data-today-dialog-close aria-label="Закрыть">{{ icon('close') }}</button>
         </header>
-        <div class="today-drawer-body space-y-3">
-            <p>Задача <strong data-today-complete-label></strong><span data-today-complete-action> будет отмечена как выполненная.</span></p>
+        <div class="space-y-3 text-sm">
+            <p>Задача «<strong data-today-complete-label></strong>»<span data-today-complete-action> будет отмечена как выполненная.</span></p>
             <p class="today-row-meta" data-today-recurring-note hidden>Закрывается эта задача. Следующее повторение, если оно ещё предусмотрено расписанием, остаётся отдельным делом.</p>
-            <form method="post" data-today-complete-form class="space-y-3">
+            <form method="post" data-today-complete-form class="space-y-3 pt-2">
                 <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="">
-                <div class="flex flex-wrap items-center gap-2">
+                <div class="flex flex-wrap items-center justify-end gap-2">
                     <button type="button" class="ui-button" data-today-dialog-close autofocus>Отмена</button>
-                    <button type="submit" class="ui-button ui-button-primary" disabled>Закрыть задачу</button>
+                    <button type="submit" class="ui-button ui-button-primary" disabled>Да, подтверждаю</button>
                 </div>
                 <p role="status" data-today-complete-status class="text-xs ui-muted"></p>
             </form>
@@ -750,5 +793,7 @@
         ) }}
     </div>
     {% endif %}
+    {% include "web/_task_editor_dialog.html" %}
+    {% set task_chat_list = true %}{% include "web/_task_chat.html" %}
 </div>
 {% endblock %}

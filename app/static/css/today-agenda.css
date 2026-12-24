@@ -409,12 +409,98 @@ a.today-signal-lead:hover,
     border-top: 1px solid var(--color-border);
 }
 
-/* ── Unread Results Feed (flat inline rows, no nested boxes) ───────────── */
+/* ── Unread Results Feed (grouped by workspace, clickable titles) ───────── */
 .today-fresh-results {
     display: flex;
     flex-direction: column;
-    gap: .45rem;
+    gap: .55rem;
     min-width: 0;
+}
+
+.today-results-groups {
+    display: flex;
+    flex-direction: column;
+    gap: .75rem;
+}
+
+.today-results-ws-group {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+}
+
+.today-results-ws-group + .today-results-ws-group {
+    padding-top: .65rem;
+    border-top: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
+}
+
+.today-results-ws-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .35rem .75rem;
+}
+
+.today-results-ws-label {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    font-size: .78125rem;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+.today-results-ws-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--ui-accent);
+    flex: none;
+}
+
+.today-results-ws-switch {
+    min-height: 28px !important;
+    padding: .1rem .35rem;
+    border: 0;
+    background: transparent;
+    font-size: .78125rem;
+    font-weight: 500;
+    color: var(--ui-accent);
+    cursor: pointer;
+}
+
+.today-results-ws-switch:hover {
+    text-decoration: underline;
+}
+
+.today-result-open-form {
+    margin: 0;
+    display: inline;
+}
+
+.ui-shell button.today-result-open-btn,
+.today-result-title-link {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    min-height: 0 !important;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-text);
+    font-size: .875rem;
+    font-weight: 600;
+    line-height: 1.38;
+    text-align: left;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.ui-shell button.today-result-open-btn:hover,
+.today-result-title-link:hover {
+    color: var(--ui-accent);
+    text-decoration: underline;
+    text-underline-offset: .16em;
 }
 
 .today-results-head {
@@ -496,24 +582,47 @@ a.today-signal-lead:hover,
     font-size: .75rem;
 }
 
-/* ── Unified Plan Card & Grouped Agenda ─────────────────────────────────── */
-.today-plan-card {
+/* ── Borderless Plan Section & /tasks-style Minimal Task Cards ──────────── */
+.ui-home .today-plan-card {
     display: flex;
     flex-direction: column;
-    gap: .25rem;
+    gap: .35rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
 }
 
 .today-plan-head {
-    padding-bottom: .75rem;
+    padding-bottom: .5rem;
     margin-bottom: 0;
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 0;
 }
 
 .today-plan-groups {
     display: flex;
     flex-direction: column;
     gap: 1.15rem;
-    padding-top: .75rem;
+    padding-top: .25rem;
+}
+
+.today-task-cards {
+    display: grid;
+    gap: .65rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+dialog.shell-dialog.today-confirm-dialog {
+    inset: 0;
+    margin: auto;
+    width: min(28rem, calc(100vw - 2rem));
+    height: fit-content;
+    max-height: calc(100dvh - 2rem);
+    border-radius: var(--ui-radius-card);
+    padding: 1.25rem 1.35rem;
 }
 
 .today-group {
@@ -586,27 +695,90 @@ a.today-signal-lead:hover,
     color: var(--color-warning);
 }
 
-/* ── Streamlined Agenda Row & Circular Choice Checkbox ──────────────────── */
-.ui-home .today-agenda-row {
+/* ── Streamlined /tasks-inspired Agenda Card & Circular Choice Checkbox ── */
+.ui-home .today-agenda-row.today-task-card {
     display: grid;
-    grid-template-columns: 2rem minmax(0, 1fr) auto;
-    gap: .3rem .6rem;
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    gap: .35rem .65rem;
     align-items: start;
-    padding: .65rem .35rem;
-    border-radius: var(--ui-radius-control);
-    transition: background-color 120ms ease;
+    padding: .85rem 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-card);
+    background: var(--color-surface);
+    transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.ui-home .today-agenda-row:first-child {
-    padding-top: .5rem;
+.ui-home .today-agenda-row.today-task-card:hover,
+.ui-home .today-agenda-row.today-task-card:focus-within {
+    border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--color-border));
+    background: color-mix(in srgb, var(--color-surface-secondary) 50%, var(--color-surface));
 }
 
-.ui-home .today-agenda-row:hover {
-    background: color-mix(in srgb, var(--color-surface-secondary) 65%, transparent);
+.ui-home .today-group--overdue .today-agenda-row.today-task-card:hover {
+    border-color: color-mix(in srgb, var(--color-danger) 42%, var(--color-border));
+    background: color-mix(in srgb, var(--color-danger-bg) 28%, var(--color-surface));
 }
 
-.ui-home .today-group--overdue .today-agenda-row:hover {
-    background: color-mix(in srgb, var(--color-danger-bg) 42%, var(--color-surface));
+.today-task-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .5rem .85rem;
+    min-width: 0;
+}
+
+.today-task-title-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .35rem .5rem;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.today-task-title {
+    font-size: .96875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--color-text);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.today-task-title:hover,
+.today-task-title:focus-visible {
+    color: var(--ui-accent);
+    text-decoration: underline;
+    text-underline-offset: .16em;
+}
+
+.ui-home .today-agent-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    min-width: 30px !important;
+    height: 30px;
+    min-height: 30px !important;
+    padding: 0;
+    border-radius: 999px;
+    align-self: center;
+    flex-shrink: 0;
+}
+
+.ui-home .today-agent-icon-btn .ui-icon {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+}
+
+.ui-home .today-manage-btn {
+    margin-left: auto;
+    flex-shrink: 0;
+    min-height: 30px !important;
+    padding: .2rem .55rem;
+    font-size: .78125rem;
+    white-space: nowrap;
 }
 
 .today-check-wrap {
@@ -1123,7 +1295,8 @@ a.today-signal-lead:hover,
         min-height: 40px;
     }
 
-    .ui-home .today-agenda-row {
+    .ui-home .today-agenda-row,
+    .ui-home .today-agenda-row.today-task-card {
         grid-template-columns: 40px minmax(0, 1fr);
     }
 

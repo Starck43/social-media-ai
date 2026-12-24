@@ -63,7 +63,9 @@ def setup_admin(app):
     # --- CSRF ---
     # Reuse the manager `app/main.py` already published: one token issuer per
     # process, so every surface verifies the tokens any of them minted.
-    csrf_manager = getattr(app.state, "csrf_manager", None) or CSRFTokenManager(secret_key=settings.SECRET_KEY)
+    csrf_manager = getattr(app.state, "csrf_manager", None) or CSRFTokenManager(
+        secret_key=settings.SECRET_KEY, expire_minutes=60 * 24
+    )
     app.state.csrf_manager = csrf_manager
 
     from .endpoints import router as admin_router

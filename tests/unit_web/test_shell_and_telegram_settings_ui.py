@@ -61,9 +61,9 @@ def test_shell_dropdown_consolidates_account_settings_and_moves_invite_into_work
     assert ">Настройки<" not in html
     assert "/web/settings/telegram-accounts" not in html
 
-    # "Пригласить в пространство" lives inside <details class="shell-workspace-switcher">
-    before_switcher, switcher = html.split('<details class="shell-workspace-switcher"', 1)
-    switcher = switcher.split("</details>", 1)[0]
+    # "Пригласить в пространство" lives inside the workspace group section
+    before_switcher, switcher = html.split("data-shell-workspace-group>", 1)
+    switcher = switcher.split('<div class="shell-menu-group">', 1)[0]
     assert "data-invite-open" not in before_switcher
     assert "data-invite-open" in switcher
     assert "Пригласить в пространство" in switcher

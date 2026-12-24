@@ -140,8 +140,8 @@ def create_application() -> FastAPI:
     application.include_router(web_router, include_in_schema=False)
     application.include_router(chat_root_router, include_in_schema=False)
 
-    # CSRF token issuer shared by the web UI and sqladmin forms.
-    application.state.csrf_manager = CSRFTokenManager(secret_key=settings.SECRET_KEY)
+    # CSRF token issuer shared by the web UI and sqladmin forms (aligned with the 24h session cookie).
+    application.state.csrf_manager = CSRFTokenManager(secret_key=settings.SECRET_KEY, expire_minutes=60 * 24)
 
     # Registered before PlatformScopeMiddleware on purpose: `add_middleware`
     # puts the newest entry outermost, so TenantUIMiddleware ends up INSIDE

@@ -1,4 +1,52 @@
 {% from "web/_macros.html" import icon %}
+{% macro workspace_role_hint(is_owner, role_label) -%}
+    {%- if is_owner or role_label == 'Владелец' -%}Владелец{%- else -%}{{ role_label }}{%- endif -%}
+{%- endmacro %}
+{% macro render_workspace_items() -%}
+    <ul class="shell-workspaces">
+        {% for w in workspaces %}
+        <li>
+            {% if w.active %}
+            {% set _active_owner = (perms and perms.is_owner) or w.is_owner|default(false) or (w.role|default('')|lower == 'owner') %}
+            {% set _active_role = 'Владелец' if _active_owner else (member_level.label if member_level else (w.role_label|default(w.role or 'Роль не назначена'))) %}
+            <div class="shell-workspace-current" aria-current="true">
+                <div class="shell-workspace-item-text">
+                    <span class="shell-menu-label">{{ w.tenant.name }}</span>
+                    <span class="shell-menu-hint">{{ workspace_role_hint(_active_owner, _active_role) }}</span>
+                </div>
+                <span class="shell-workspace-active-mark" aria-hidden="true">{{ icon('check') }}</span>
+            </div>
+            {% else %}
+            {% set _item_owner = w.is_owner|default(false) or (w.role|default('')|lower == 'owner') %}
+            {% set _item_role = 'Владелец' if _item_owner else (w.role_label|default(w.role or 'Роль не назначена')) %}
+            <form method="post" action="/workspaces/select">
+                <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="tenant_id" value="{{ w.tenant.id }}">
+                <button aria-label="Переключиться в пространство «{{ w.tenant.name }}»">
+                    <span class="shell-menu-label">{{ w.tenant.name }}</span>
+                    <span class="shell-menu-hint">{{ workspace_role_hint(_item_owner, _item_role) }}</span>
+                </button>
+            </form>
+            {% endif %}
+        </li>
+        {% else %}
+        <li class="shell-workspace-current"{% if tenant %} aria-current="true"{% endif %}>
+            <div class="shell-workspace-item-text">
+                <span class="shell-menu-label">{{ tenant.name if tenant else 'Нет пространства' }}</span>
+                {% if tenant and perms %}
+                {% set _fallback_role = 'Владелец' if perms.is_owner else (member_level.label if member_level else (perms.workspace_role or 'Роль не назначена')) %}
+                <span class="shell-menu-hint">{{ workspace_role_hint(perms.is_owner, _fallback_role) }}</span>
+                {% endif %}
+            </div>
+            {% if tenant %}<span class="shell-workspace-active-mark" aria-hidden="true">{{ icon('check') }}</span>{% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    <div class="shell-workspace-switcher-actions">
+        {% if tenant and perms and perms.can_manage_workspace(tenant.id) %}<button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog" aria-label="Пригласить в пространство">{{ icon('mentions') }}<span>Пригласить в пространство</span></button>{% endif %}
+        <form method="post" action="/workspaces/new"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('plus') }}<span>Создать пространство</span></button></form>
+        {% if not tenant %}<a href="/web/invite">{{ icon('chain') }}<span>Присоединиться по коду</span></a>{% endif %}
+    </div>
+{%- endmacro %}
 <div class="shell-brand">
     <span class="shell-brand-mark" aria-hidden="true">{{ icon('zap') }}</span>
     <span class="shell-brand-name">AI Assistant</span>
@@ -26,8 +74,17 @@
                     {{ icon('arrow-right') }}
                 </a>
             </section>
-            <div class="shell-menu-group">
-                <details class="shell-workspace-switcher" aria-labelledby="workspaces-{{ menu_id }}"{% if 0 < workspaces|length <= 3 %} open{% endif %}>
+            <div class="shell-menu-group" data-shell-workspace-group>
+                {% if 0 < workspaces|length <= 3 %}
+                <section class="shell-workspaces-inline" aria-labelledby="workspaces-{{ menu_id }}">
+                    <div id="workspaces-{{ menu_id }}" class="shell-workspace-inline-head">
+                        {{ icon('layers') }}
+                        <span>Пространства</span>
+                    </div>
+                    {{ render_workspace_items() }}
+                </section>
+                {% else %}
+                <details class="shell-workspace-switcher" aria-labelledby="workspaces-{{ menu_id }}">
                     <summary id="workspaces-{{ menu_id }}">
                         {{ icon('layers') }}
                         <span class="shell-workspace-summary">
@@ -36,31 +93,9 @@
                         </span>
                         {{ icon('chevron-down') }}
                     </summary>
-                    <ul class="shell-workspaces">
-                        {% for w in workspaces %}
-                        <li>
-                            {% if w.active %}
-                            <div class="shell-workspace-current" aria-current="true">
-                                <span class="shell-menu-label">{{ w.tenant.name }}</span>
-                                <span class="shell-menu-hint">Активное · {{ 'Своё пространство' if perms and perms.is_owner else 'Доступ предоставлен' }} · {{ 'Владелец' if perms and perms.is_owner else (member_level.label if member_level else (w.role_label|default(w.role or 'Роль не назначена'))) }}</span>
-                            </div>
-                            {% else %}
-                            <form method="post" action="/workspaces/select">
-                                <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="tenant_id" value="{{ w.tenant.id }}">
-                                <button aria-label="Переключиться в пространство «{{ w.tenant.name }}»"><span class="shell-menu-label">{{ w.tenant.name }}</span><span class="shell-menu-hint">{{ 'Своё пространство' if w.is_owner|default(false) else 'Доступ предоставлен' }} · {{ w.role_label|default(w.role or 'Роль не назначена') }}</span></button>
-                            </form>
-                            {% endif %}
-                        </li>
-                        {% else %}
-                        <li class="shell-workspace-current"><span class="shell-menu-label">{{ tenant.name if tenant else 'Нет пространства' }}</span>{% if tenant and perms %}<span class="shell-menu-hint">Активное · {{ 'Своё пространство' if perms and perms.is_owner else 'Доступ предоставлен' }} · {{ 'Владелец' if perms.is_owner else (member_level.label if member_level else (perms.workspace_role or 'Роль не назначена')) }}</span>{% endif %}</li>
-                        {% endfor %}
-                    </ul>
-                    <div class="shell-workspace-switcher-actions">
-                        {% if tenant and perms and perms.can_manage_workspace(tenant.id) %}<button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog" aria-label="Пригласить в пространство">{{ icon('mentions') }}<span>Пригласить в пространство</span></button>{% endif %}
-                        <form method="post" action="/workspaces/new"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('plus') }}<span>Создать пространство</span></button></form>
-                        {% if not tenant %}<a href="/web/invite">{{ icon('chain') }}<span>Присоединиться по коду</span></a>{% endif %}
-                    </div>
+                    {{ render_workspace_items() }}
                 </details>
+                {% endif %}
             </div>
             <div class="shell-menu-group">
                 {% if user and user.has_admin_access() %}<a href="/admin/" target="_blank" rel="noopener">{{ icon('monitor') }}<span>Администрирование ↗</span></a>{% endif %}

@@ -15,6 +15,7 @@
     window.__chatOlder = {{ older | default(none) | tojson }};
     window.__chatMessages = {{ (messages | default([])) | tojson }};
     window.__chatEvidenceContext = {{ (scoped_context if scoped_context is defined else none) | tojson }};
+    window.__chatPageContext = {{ (page_context if page_context is defined else '') | tojson }};
     window.__chatAttachmentPolicy = {{ (attachment_policy if attachment_policy is defined else none) | tojson }};
     window.__chatConnectorSearch = {{ (connector_search if connector_search is defined else {'enabled': false, 'devices': []}) | tojson }};
     window.__chatConversation = {{ (conversation if conversation is defined else {'value': 'main', 'title': 'Основной чат', 'available': true}) | tojson }};
@@ -380,6 +381,7 @@
                 </div>
             </div>
             <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="page_context" value="{{ page_context if page_context is defined else '' }}" data-chat-page-context>
             <input
                 type="file"
                 x-ref="attachmentInput"

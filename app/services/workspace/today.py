@@ -489,11 +489,11 @@ class TodayRepository:
 
         from app.core.database import async_session_maker
         from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.models.planner import Task, TaskTrigger
+        from app.models.planner import Task, TaskRun, TaskTrigger
         from app.models.planner.today_result_read import today_task_dispositions as state
         from app.services.planner.canonical_tasks import task_service
         from app.services.workspace.task_queries import day_bounds
-        from app.services.workspace.today_agenda import PRIORITIES, decorate_tasks
+        from app.services.workspace.today_agenda import EXECUTED_RUN_STATUSES, PRIORITIES, decorate_tasks
         from app.types import ActionType
 
         if is_bypass() or current_tenant_id() != workspace_id:
@@ -505,6 +505,18 @@ class TodayRepository:
             trigger = select(TaskTrigger.id).where(
                 TaskTrigger.tenant_id == workspace_id, TaskTrigger.task_id == Task.id
             )
+            latest_scheduled_status = (
+                select(TaskRun.status)
+                .where(
+                    TaskRun.tenant_id == workspace_id,
+                    TaskRun.task_id == Task.id,
+                    TaskRun.trigger_id.is_not(None),
+                )
+                .order_by(TaskRun.created_at.desc(), TaskRun.id.desc())
+                .limit(1)
+                .scalar_subquery()
+            )
+            has_scheduled_run = func.coalesce(latest_scheduled_status.in_(EXECUTED_RUN_STATUSES), False)
             any_schedule = or_(Task.recurrence.is_not(None), Task.recurrence_source != "planner", exists(trigger))
             late = or_(Task.due_at < now, Task.due_date < day)
             late = func.coalesce(late, False)
@@ -517,13 +529,15 @@ class TodayRepository:
                         TaskTrigger.enabled.is_(True), TaskTrigger.next_due_at >= start, TaskTrigger.next_due_at < end
                     )
                 ),
+                and_(exists(trigger.where(TaskTrigger.enabled.is_(True))), has_scheduled_run),
             )
             today_due = func.coalesce(today_due, False)
             marked = select(state.c.task_id).where(
                 state.c.tenant_id == workspace_id, state.c.user_id == identity[1], state.c.task_id == Task.id
             )
-            snooze = or_(Task.paused_at.is_not(None), exists(marked.where(state.c.snoozed_until > now)))
+            personal_snooze = exists(marked.where(state.c.snoozed_until > now))
             hidden = exists(marked.where(state.c.dismissed.is_(True)))
+            active = and_(~hidden, Task.paused_at.is_(None), ~personal_snooze)
             query = select(Task).where(
                 Task.tenant_id == workspace_id,
                 task_service.visibility(identity[1], identity[2]),
@@ -531,7 +545,7 @@ class TodayRepository:
                 or_(
                     ~exists(trigger), exists(trigger.where(TaskTrigger.enabled.is_(True))), Task.paused_at.is_not(None)
                 ),
-                ~(and_(exists(trigger), Task.recurrence.is_(None), late)),
+                or_(~(and_(exists(trigger), Task.recurrence.is_(None), late)), has_scheduled_run),
             )
             if view == "mine":
                 query = task_service.filter_list(query, identity, "mine")
@@ -546,22 +560,21 @@ class TodayRepository:
             )
             rows = {}
             for category in (
-                and_(~hidden, ~snooze, overdue),
-                and_(~hidden, ~snooze, ~overdue, today_due),
-                and_(~hidden, ~snooze, ~overdue, ~today_due),
-                and_(~hidden, snooze),
+                and_(active, overdue),
+                and_(active, ~overdue, today_due),
+                and_(active, ~overdue, ~today_due),
+                and_(~hidden, personal_snooze),
                 hidden,
             ):
                 rows.update((r.id, r) for r in await session.scalars(query.where(category).limit(min(limit * 2, 100))))
-            # Keep ordinary tasks closed today discoverable without crowding any open bucket.
-            # A completed recurring series disappears from the agenda, not from unread run history.
+            # Keep authorized tasks closed today discoverable (strikethrough in Today),
+            # while reopenability is still restricted to ordinary single tasks.
             closed = select(Task).where(
                 Task.tenant_id == workspace_id,
                 task_service.visibility(identity[1], identity[2]),
                 Task.status == "done",
                 Task.completed_at >= start,
                 Task.completed_at < end,
-                ~any_schedule,
             )
             closed = task_service.filter_list(closed, identity, "mine").order_by(Task.completed_at.desc(), Task.id)
             rows.update((r.id, r) for r in await session.scalars(closed.limit(limit)))
@@ -1239,9 +1252,7 @@ class TodayProjection:
                     from app.services.workspace.today_agenda import describe
 
                     agenda = describe(ptask, schedule, local_now)
-                    if agenda is None and (
-                        not is_done or getattr(ptask, "recurrence", None) or getattr(ptask, "trigger_exists", False)
-                    ):
+                    if agenda is None and not is_done:
                         continue
                     is_overdue = bool(agenda and agenda["agenda_bucket"] == "overdue")
                     next_run = _to_local_dt(getattr(ptask, "trigger_next", None), local_now.tzinfo)

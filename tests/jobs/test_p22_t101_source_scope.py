@@ -525,6 +525,59 @@ async def test_public_action_link_cannot_bypass_import_or_rewrite_history(drill,
         assert not await BotAction.objects.exists()
 
 
+async def test_action_history_import_requires_an_explicit_workspace_in_bypass(drill, workspace):
+    from app.core.tenant_context import tenant_scope
+    from app.models import BotAction
+
+    tenant = workspace.tenants[0].id
+    with tenant_scope(bypass=True):
+        async with async_session_maker() as db:
+            task = await _schedule(db, tenant, "Scoped")
+            for invalid in (None, True, 2**31):
+                with pytest.raises(PermissionError, match="Action origin workspace required"):
+                    await BotAction.objects.create(session=db, tenant_id=invalid, agent_task_id=task)
+            assert not await BotAction.objects.exists(session=db)
+            imported = await BotAction.objects.create(session=db, tenant_id=tenant, agent_task_id=task)
+            assert (imported.tenant_id, imported.agent_task_id) == (tenant, task)
+            await db.rollback()
+
+
+async def test_action_import_refuses_concurrent_schedule_removal_without_losing_the_transaction(drill, workspace):
+    import asyncio
+
+    from sqlalchemy import text
+
+    from app.models import BotAction
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task = await _schedule(db, tenant, "Retiring")
+
+        async with async_session_maker() as removing, async_session_maker() as writer:
+            await removing.delete(await removing.get(AgentTask, task))
+            await removing.flush()
+            pid = await writer.scalar(text("SELECT pg_backend_pid()"))
+
+            async def import_history():
+                with pytest.raises(PermissionError, match="Action reference outside origin workspace"):
+                    await BotAction.objects.create(session=writer, agent_task_id=task)
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(import_history())
+                # Commit only after this exact writer is blocked by this removal.
+                blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+                async with asyncio.timeout(5):
+                    while not await removing.scalar(blocked, {"pid": pid}):
+                        await asyncio.sleep(0.01)
+                await removing.commit()
+            assert not await BotAction.objects.exists(session=writer)
+            manual = await BotAction.objects.create(session=writer)
+            assert manual.agent_task_id is None
+            await writer.rollback()
+        assert not await BotAction.objects.exists()
+
+
 async def test_action_history_import_across_retirement_and_reversal(drill, workspace):
     from app.models import BotAction
     from tests.shared.maintenance_storage import contract_schedules

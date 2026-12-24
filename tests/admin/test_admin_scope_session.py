@@ -39,6 +39,7 @@ from app.core.personal_catalog_context import catalog_execution_scope
 from app.core.tenant_context import tenant_scope
 from app.models import LLMModel, LLMProvider, PlatformRole, Source, Tenant, TenantUser, User
 from app.types import PlatformRoleType
+from tests.shared.fixtures import personal_workspace
 
 pytestmark = pytest.mark.tenancy
 
@@ -349,16 +350,29 @@ async def test_the_platform_owner_reads_every_workspace_but_only_their_catalogue
 # --- workspace writes -----------------------------------------------------
 
 
+personal_world = personal_workspace.personal_world
+
+
+@pytest.fixture
+async def fk_actor():
+    actor = await _user("sess-fk")
+    try:
+        yield actor
+    finally:
+        with setup_scope():
+            await User.objects.delete_by_id(actor.id)
+
+
 @pytest.mark.asyncio
-async def test_a_forged_cross_workspace_foreign_key_is_refused_at_flush():
+async def test_a_forged_cross_workspace_foreign_key_is_refused_at_flush(personal_world, fk_actor):
     """A raw FK from another workspace is refused by the session, not just hidden.
 
     This is the forged-POST case: the form no longer offers the row, but SQLAdmin
     writes many-to-one relationships as raw FK values. The session must validate
     them in the same transaction.
     """
-    actor = await _user("sess-fk")
-    active, foreign = await _workspace(), await _workspace()
+    actor = fk_actor
+    active, foreign = personal_world.tenants
     await _member(active, actor, "admin")
     own_source = await _source(active, "fk-own")
     own_scenario = await _scenario(active, "fk-own")

@@ -4,13 +4,29 @@ import builtins
 from contextlib import asynccontextmanager, contextmanager
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
-from app.core.database import async_session_maker
+from app.core.database import async_engine, async_session_maker
 from app.tasks.maintenance import check_guards
 from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, storage_dependencies
 from scripts.rehearse_task_fence import _check_target
 from scripts.transfer_system_schedule import inspect_schedule
+
+
+@contextmanager
+def observed_sql():
+    """Capture statement text only, without parameters or changing execution."""
+    statements = []
+
+    def observe(_connection, _cursor, statement, *_args):
+        statements.append(statement)
+
+    engine = async_engine.sync_engine
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
 
 
 @contextmanager
@@ -259,8 +275,6 @@ async def observe_private_restart():
     import select
     import sys
 
-    from app.core.database import async_engine
-
     expected = os.environ.get("T101_RESTART_REHEARSAL")
     if not expected:
         return
@@ -296,8 +310,6 @@ async def committed_contraction(*, reviewed=None):
     import os
     import re
     import subprocess
-
-    from app.core.database import async_engine
 
     await async_engine.dispose()
     async with async_session_maker() as db, db.begin():

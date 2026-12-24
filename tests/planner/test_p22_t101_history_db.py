@@ -2,19 +2,19 @@
 
 import json
 import os
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, event, select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.agent.toolset import tasks, work_tasks
 from app.api.v1.endpoints import tasks as api
 from app.core.config import settings
-from app.core.database import async_engine, async_session_maker
+from app.core.database import async_session_maker
 from app.core.permissions import PermissionDeniedError, get_current_user
 from app.core.pii import encrypt_pii
 from app.core.tenant_context import current_tenant_id
@@ -40,7 +40,7 @@ from app.types import ActionType
 from scripts.inspect_legacy_tasks import inventory
 from scripts.rehearse_task_fence import _check_target
 from tests.planner.test_p22_t85_agent_links_db import _private_app
-from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports
+from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports, observed_sql
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -599,24 +599,9 @@ async def test_legacy_definition_rechecks_plan_and_role_before_projecting(histor
         assert "PRIVATE" not in str(limited)
 
 
-@contextmanager
-def _observed_sql():
-    statements = []
-
-    def observe(_connection, _cursor, statement, *_args):
-        statements.append(statement)
-
-    engine = async_engine.sync_engine
-    event.listen(engine, "before_cursor_execute", observe)
-    try:
-        yield statements
-    finally:
-        event.remove(engine, "before_cursor_execute", observe)
-
-
 @pytest.mark.parametrize("key", [True, 1.0, "1", None, 0, -1, 2**31])
 async def test_report_ids_rejected_before_lookup_or_authorization_queries(workspace, key):
-    with workspace.scope(), _observed_sql() as statements:
+    with workspace.scope(), observed_sql() as statements:
         for read in (send_task_digest, _bind_report):
             for ids in ((key, 1), (1, key)):
                 with pytest.raises(ValueError, match="Persisted task and run IDs required"):
@@ -645,7 +630,7 @@ async def test_unavailable_report_never_resolves_a_schedule(history, workspace, 
         if case in ("foreign", "mismatch", "pending")
         else "Generated task digest unavailable"
     )
-    with workspace.scope(int(case == "foreign")), _observed_sql() as statements, observed_schedule_imports() as imports:
+    with workspace.scope(int(case == "foreign")), observed_sql() as statements, observed_schedule_imports() as imports:
         with pytest.raises(ValueError, match=missing):
             await _bind_report(mirror.id if case == "mismatch" else old.id, first.id)
     assert any("FROM t12_drill.jobs" in sql and "FOR UPDATE" in sql for sql in statements)
@@ -666,7 +651,7 @@ async def test_exact_terminal_job_reuses_its_report_receipt(history, status):
             "pipeline": {"stages": {"digest": {"state": "completed", "result": {"text": "Issued"}}}},
             "task_digest_delivery": reference,
         }
-    with _observed_sql() as statements:
+    with observed_sql() as statements:
         assert await _bind_report(old.id, first.id) == reference
     assert "FOR UPDATE" in statements[0] and "FROM t12_drill.jobs" in statements[0]
     assert any("FROM t12_drill.agent_tasks" in sql for sql in statements[1:])
@@ -678,7 +663,7 @@ async def test_missing_report_after_committed_contraction(workspace):
         pytest.skip("requires the named disposable clone for committed removal")
     with workspace.scope():
         async with committed_contraction():
-            with observed_schedule_imports() as imports, _observed_sql() as statements:
+            with observed_schedule_imports() as imports, observed_sql() as statements:
                 with pytest.raises(ValueError, match="Retained task run unavailable"):
                     await _bind_report(2**31 - 1, 2**31 - 1)
             assert any("FOR UPDATE" in sql for sql in statements)
@@ -689,7 +674,7 @@ async def test_missing_report_after_committed_contraction(workspace):
 @pytest.mark.parametrize("key", [True, 1.0, "1", None, 0, -1, 2**31])
 async def test_invalid_schedule_id_never_reaches_sql(history, key):
     old, _, _ = history
-    with _observed_sql() as statements:
+    with observed_sql() as statements:
         assert await schedule_detail(key) is None
         assert statements == []
         assert (await schedule_detail(old.id)).name == old.name
@@ -716,14 +701,14 @@ async def chat_plan(history, workspace, vk_sources):
 
 
 async def test_task_configuration_denial_happens_before_any_query(chat_plan, workspace):
-    with workspace.scope(grants=frozenset()), _observed_sql() as statements:
+    with workspace.scope(grants=frozenset()), observed_sql() as statements:
         with pytest.raises(PermissionDeniedError):
             await task_configuration(chat_plan)
         assert statements == []
 
 
 async def test_task_configuration_returns_canonical_plan_without_raw_payload(chat_plan, vk_sources):
-    with _observed_sql() as statements:
+    with observed_sql() as statements:
         result = await task_configuration(chat_plan)
     assert any("JOIN t12_drill.agent_task_sources" in sql for sql in statements)
     assert result["plan_status"] == "available"
@@ -747,7 +732,7 @@ async def test_task_configuration_hides_stale_selected_scope(chat_plan, vk_sourc
 
 async def test_task_configuration_hides_source_scope_without_source_view(chat_plan, workspace):
     grants = frozenset({("agenttask", ActionType.VIEW), ("agentscenario", ActionType.VIEW)})
-    with workspace.scope(grants=grants), _observed_sql() as statements:
+    with workspace.scope(grants=grants), observed_sql() as statements:
         result = await task_configuration(chat_plan)
     assert result["plan"] is None
     assert result["plan_status"] == "source_access_required"

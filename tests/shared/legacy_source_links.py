@@ -1,4 +1,4 @@
-"""Historical replace-all transaction for comparison tests only."""
+"""Historical schedule links and replace-all transactions for comparison tests only."""
 
 from __future__ import annotations
 
@@ -11,6 +11,15 @@ from app.models.managers.job_manager import JobManager
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.legacy_migration import compatibility_writer
 from app.types import ActionType
+
+
+async def seed_source_links(session: AsyncSession, task_id: int, source_ids: list[int]) -> None:
+    """Seed already issued links in the fixture transaction without a live admission or refresh."""
+    if source_ids:
+        await session.execute(
+            agent_task_sources.insert(),
+            [{"agent_task_id": task_id, "source_id": source_id} for source_id in source_ids],
+        )
 
 
 class LegacySourceLinks(AgentTaskManager):
@@ -30,10 +39,6 @@ class LegacySourceLinks(AgentTaskManager):
             if values != await self.get_sources(task_id, session=db):
                 await JobManager().delete_pending_for_task(db, tenant_id=task.tenant_id, task_id=task_id)
                 await db.execute(delete(agent_task_sources).where(agent_task_sources.c.agent_task_id == task_id))
-                if values:
-                    await db.execute(
-                        agent_task_sources.insert(),
-                        [{"agent_task_id": task_id, "source_id": source_id} for source_id in values],
-                    )
+                await seed_source_links(db, task_id, values)
                 await compatibility_writer.refresh_agent(db, task)
             return len(values)

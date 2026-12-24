@@ -40,6 +40,7 @@ from app.core.tenant_context import tenant_scope
 from app.models import LLMModel, LLMProvider, PlatformRole, Source, Tenant, TenantUser, User
 from app.types import PlatformRoleType
 from tests.shared.fixtures import personal_workspace
+from tests.shared.legacy_source_links import seed_source_links
 
 pytestmark = pytest.mark.tenancy
 
@@ -382,12 +383,17 @@ async def test_a_forged_cross_workspace_foreign_key_is_refused_at_flush(personal
     try:
         async with _platform_grants("scheduling.task", "collection.source", "analysis.scenario"):
             async with ADMIN_SESSION() as session:
-                # A legitimate link inside the active workspace goes through.
+                # The scenario FK is legitimate. Editing the local source snapshot cannot create a link.
                 task = _task(active, own_scenario.id, "fk-allowed")
                 task.sources = [own_source]
                 session.add(task)
                 await session.flush()
                 assert task.id is not None
+                await session.refresh(task, attribute_names=["sources"])
+                assert task.sources == []
+                await seed_source_links(session, task.id, [own_source.id])
+                await session.refresh(task, attribute_names=["sources"])
+                assert [row.id for row in task.sources] == [own_source.id]
 
             async with ADMIN_SESSION() as session:
                 forged = _task(active, foreign_scenario.id, "fk-forged")

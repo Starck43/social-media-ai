@@ -22,6 +22,7 @@ from app.models import AgentTask, Platform, Source, Tenant
 from app.models.managers import base_manager as manager_module
 from app.models.managers.base_manager import BaseManager, Prefetch
 from app.types import SourceType
+from tests.shared.legacy_source_links import seed_source_links
 
 pytestmark = pytest.mark.tenancy
 
@@ -86,12 +87,12 @@ async def pg_boundaries(monkeypatch):
                         job_type="learn",
                         payload={},
                         is_active=False,
-                        sources=sources if index == 0 else [],
                     )
-                    for index, (tenant, suffix) in enumerate(zip(tenants, ("-own", "-other")))
+                    for tenant, suffix in zip(tenants, ("-own", "-other"))
                 ]
                 session.add_all(tasks)
                 await session.flush()
+                await seed_source_links(session, tasks[0].id, [source.id for source in sources])
         yield SimpleNamespace(
             prefix=prefix,
             own=tenants[0].id,

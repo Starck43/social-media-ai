@@ -19,6 +19,7 @@ from app.models.tenancy.entitlement_usage import EntitlementUsage
 from app.tasks.maintenance import definition_hash
 from scripts.rehearse_task_fence import _check_target
 from tests.admin.test_p22_t82_job_controls import SECRET, confirmation, console, reload_job, seed
+from tests.shared.legacy_source_links import seed_source_links
 from tests.shared.maintenance_storage import without_schedules
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -312,7 +313,7 @@ async def test_registered_details_survive_schedule_removal(detail_records, ident
 
 
 async def test_issued_history_and_ledger_keep_explicit_origin(detail_records):
-    from app.models import BotAction, Source
+    from app.models import BotAction
 
     client, tenant, source, scenario, _ = detail_records
     async with async_session_maker() as db, db.begin():
@@ -323,10 +324,10 @@ async def test_issued_history_and_ledger_keep_explicit_origin(detail_records):
             cron_expr="@once",
             is_active=False,
             agent_scenario_id=scenario.id,
-            sources=[await db.get(Source, source.id)],
         )
         db.add(history)
         await db.flush()
+        await seed_source_links(db, history.id, [source.id])
         origin = BotAction(tenant_id=tenant, agent_task_id=history.id, capability="retained.preview")
         db.add(origin)
         await db.flush()

@@ -323,7 +323,7 @@ async def _snapshot(
             UserCredential.meta,
         ]
         if include_refresh_status:
-            # Only the canonical renewal probe needs storage presence, never ciphertext.
+            # Canonical run and action previews need only the presence flag, never ciphertext.
             columns.append(
                 and_(
                     UserCredential.refresh_secret_encrypted.is_not(None), UserCredential.refresh_secret_encrypted != ""
@@ -372,7 +372,9 @@ async def _authorized_snapshot(
             tenant_id=tenant_id,
             actor_id=actor_id,
             include_credential=include_credential,
-            include_refresh_status=canonical_read and _run_probe.get() is not None and not _read_only.get(),
+            include_refresh_status=canonical_read
+            and not _read_only.get()
+            and (_run_probe.get() is not None or _preview_renewable.get()),
         )
     except Exception:
         raise _deny("vk_access_connection_unavailable") from None

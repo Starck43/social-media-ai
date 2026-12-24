@@ -400,3 +400,106 @@ async def test_quarantine_never_projects_a_canonical_run_onto_a_legacy_schedule(
         untouched = await db.get(AgentTask, legacy.id)
         assert untouched.last_status is None and untouched.last_error is None and untouched.last_run_at is None
     provider.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["terminal", "recovery"])
+@pytest.mark.parametrize("sealed", [True, False])
+async def test_linked_outcome_checks_storage_before_projection(workspace, provider, path, sealed):
+    from app.tasks.schedule_storage import ScheduleRetired
+
+    now = datetime.now(timezone.utc)
+    tenant = workspace.tenants[0].id
+    claim = JobClaim(77, tenant, "learn", 71, 1, now)
+    error, reason = (
+        (ScheduleRetired, "retired_schedule_reference") if sealed else (RuntimeError, "maintenance guard missing")
+    )
+    with workspace.scope():
+        async with without_schedules(seal=sealed, sources=sealed):
+            async with async_session_maker() as db, db.begin():
+                with observed_sql() as statements, observed_schedule_imports() as imports:
+                    with pytest.raises(error, match=reason):
+                        if path == "terminal":
+                            await JobManager._write_task_outcome(db, claim, status="ok", error=None, completed_at=now)
+                        else:
+                            await JobManager._write_stopped_task_outcome(
+                                db, tenant, 71, attempt_started_at=now, error="held", now=now
+                            )
+                    assert imports == []
+                    assert not any("t12_drill.agent_tasks " in sql for sql in statements)
+                assert await db.scalar(select(1)) == 1
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize("transition", ["claim", "pending", "retry_cancel", "cancel", "done", "retry", "stale"])
+async def test_ordinary_job_cannot_project_a_mixed_run(workspace, provider, transition):
+    receipt = await _manual(workspace)
+    manager = JobManager()
+    pending = transition in {"claim", "pending", "retry_cancel"}
+    if not pending:
+        assert await manager.claim_job(receipt.job_id) is not None
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, receipt.job_id)
+        legacy = AgentTask(tenant_id=job.tenant_id, name="Other", cron_expr="@once", job_type="learn")
+        db.add(legacy)
+        await db.flush()
+        job.job_type = "learn"
+        job.agent_task_id = legacy.id
+        if transition == "retry_cancel":
+            job.attempts = 1
+        if transition == "stale":
+            job.locked_at = datetime.now(timezone.utc) - timedelta(hours=2)
+        run = await db.get(TaskRun, receipt.run_id)
+        assert run.job_id == job.id and job.task_run_id == run.id
+        prior = (run.status, run.result, run.checkpoint_encrypted)
+
+    with workspace.scope(), observed_schedule_imports() as imports:
+        if transition == "claim":
+            assert await manager.claim_job(job.id) is None
+        elif transition in {"pending", "retry_cancel"}:
+            assert await manager.cancel_pending(job.id) == (transition == "pending")
+        elif transition == "cancel":
+            assert await manager.cancel_running(JobClaim.capture(job)) is True
+        elif transition == "stale":
+            assert await manager.reap_stale(timeout_minutes=30) == 1
+        else:
+            claim = JobClaim.capture(job)
+            if transition == "done":
+                outcome = await manager.mark_done(job.id, result={"ignored": True}, llm_cost=2, claim=claim)
+            else:
+                outcome = await manager.mark_failed(job.id, "retry", allow_retry=True, claim=claim)
+            assert outcome.acknowledgement == OutcomeAck.CLAIM_LOST and outcome.result is None
+        assert imports == []
+    async with async_session_maker() as db:
+        current = await db.get(Job, job.id)
+        assert current.status == ("failed" if transition in {"pending", "cancel", "stale"} else job.status)
+        assert (current.attempts, current.llm_cost, current.result) == (job.attempts, job.llm_cost, job.result)
+        run = await db.get(TaskRun, receipt.run_id)
+        assert (run.status, run.result, run.checkpoint_encrypted) == prior
+        task = await db.get(AgentTask, legacy.id)
+        assert task.last_status is None and task.last_run_at is None and task.last_error is None
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["actor", "claim_run"])
+async def test_ordinary_settlement_keeps_exact_actor_and_run_identity(workspace, provider, change):
+    from dataclasses import replace
+
+    manager = JobManager()
+    with workspace.scope():
+        pending = await manager.enqueue("learn", initiated_by_user_id=workspace.user.id)
+        job = await manager.claim_job(pending.id)
+        claim = JobClaim.capture(job)
+        if change == "actor":
+            async with async_session_maker() as db, db.begin():
+                (await db.get(Job, job.id)).initiated_by_user_id = workspace.other_user.id
+        else:
+            claim = replace(claim, task_run_id=1)
+        with observed_schedule_imports() as imports:
+            retry = await manager.mark_failed(job.id, "stale", allow_retry=True, claim=claim)
+            done = await manager.mark_done(job.id, result={"stale": True}, llm_cost=2, claim=claim)
+            assert retry.acknowledgement == done.acknowledgement == OutcomeAck.CLAIM_LOST
+            assert imports == []
+        live = await manager.get(id=job.id)
+        assert live.status == "running" and live.result is None and live.llm_cost == job.llm_cost
+        assert live.error is None and live.finished_at is None
+    provider.assert_not_called()

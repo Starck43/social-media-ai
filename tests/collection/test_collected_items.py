@@ -19,12 +19,10 @@ import pytest
 
 from app.core.tenant_context import tenant_scope
 from app.models import (
-    AgentTask,
     CollectedItem,
     CollectionCandidate,
     CollectionLaneRun,
     CollectionSeen,
-    Platform,
     Source,
 )
 from app.services.collection.pages import Page
@@ -35,6 +33,8 @@ from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
 
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+
 
 def _items(n=3):
     """A stable batch: same ids, same text, no changing metrics."""
@@ -44,16 +44,27 @@ def _items(n=3):
     ]
 
 
-@pytest.fixture
-async def source():
+async def _create_source():
     p = await shared_platform("vk")
-    s = await Source.objects.create(
+    return await Source.objects.create(
         platform_id=p.id,
         name="stage-src",
         source_type=SourceType.CHANNEL.name,
         external_id="stage",
         is_active=True,
     )
+
+
+@pytest.fixture
+async def analysis_source(workspace):
+    """Keep the scenario, schedule and worker evidence in one disposable workspace."""
+    with workspace.scope():
+        yield await _create_source()
+
+
+@pytest.fixture
+async def source():
+    s = await _create_source()
     yield s
     await CollectedItem.objects.filter(source_id=s.id).delete()
     await CollectionCandidate.objects.filter(source_id=s.id).delete()
@@ -73,6 +84,17 @@ def _source_tenant_scope(request):
     source = request.getfixturevalue("source")
     with tenant_scope(source.tenant_id):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _restore_social_client():
+    from app.services.monitoring import collector
+
+    original = collector.get_social_client
+    try:
+        yield
+    finally:
+        collector.get_social_client = original
 
 
 def _collector(items, analyzer=None):
@@ -690,6 +712,31 @@ async def test_staged_items_count_as_seen_even_before_analysis(source):
     assert await count_new_items(items, source.id) == 0
 
 
+@pytest.mark.tenancy
+async def test_permalinks_never_require_an_unloaded_source_platform(analysis_source):
+    from sqlalchemy import inspect
+
+    from app.core.database import async_session_maker
+    from app.utils.collected_content import build_staged_rows
+
+    def link(source, **changes):
+        item = {**_items(1)[0], **changes}
+        return build_staged_rows([item], source, run_id=123)[0]["permalink"]
+
+    assert inspect(analysis_source).detached and "platform" in inspect(analysis_source).unloaded
+    assert link(analysis_source) is None
+    assert link(analysis_source, permalink="https://example.org/original") == "https://example.org/original"
+    assert link(analysis_source, permalink="http://localhost/private") is None
+    async with async_session_maker() as db:
+        attached = await db.get(Source, analysis_source.id)
+        assert "platform" in inspect(attached).unloaded
+        assert link(attached) is None
+        assert "platform" in inspect(attached).unloaded
+    assert link(SimpleNamespace(id=7, params={}, platform=SimpleNamespace(code="vk"))) == "https://vk.com/wall1_0"
+    telegram = SimpleNamespace(id=8, params={"mode": "push", "username": "sample_channel"})
+    assert link(telegram, external_id="123") == "https://t.me/sample_channel/123"
+
+
 async def _task_with_scenario(job_type="analyze"):
     """A task owning an active scenario, so handle_analyze gets past its gates."""
     from app.models import AgentScenario
@@ -711,11 +758,13 @@ async def _task_with_scenario(job_type="analyze"):
     return task, scenario
 
 
-async def test_analyze_retires_staged_rows_after_a_saved_analysis(source, monkeypatch):
+@pytest.mark.tenancy
+async def test_analyze_retires_staged_rows_after_a_saved_analysis(analysis_source, monkeypatch):
     """Content the analysis has actually consumed is no longer kept around."""
     from app.jobs import handlers
     from app.services.ai import analyzer as analyzer_mod
 
+    source = analysis_source
     _allow_test_analysis_entitlements(monkeypatch)
 
     c = _collector(_items(2))
@@ -745,17 +794,22 @@ async def test_analyze_retires_staged_rows_after_a_saved_analysis(source, monkey
     assert len(await CollectedItem.objects.filter(source_id=source.id)) == 0
 
 
-async def test_failed_analysis_keeps_staged_rows(source, monkeypatch):
+@pytest.mark.tenancy
+async def test_failed_analysis_keeps_staged_rows(analysis_source, monkeypatch):
     """A failed analysis must not cost us the only copy of the content."""
     from app.jobs import handlers
     from app.services.ai import analyzer as analyzer_mod
 
+    source = analysis_source
     _allow_test_analysis_entitlements(monkeypatch)
 
     c = _collector(_items(3))
     await c.collect_from_source(source, analyze=False, run_id=666)
 
+    attempted = []
+
     async def failing(self, content, source_, **kwargs):
+        attempted.append((source_.id, len(content)))
         return None
 
     monkeypatch.setattr(analyzer_mod.AIAnalyzer, "analyze_content", failing)
@@ -765,10 +819,12 @@ async def test_failed_analysis_keeps_staged_rows(source, monkeypatch):
     finally:
         await delete_legacy_schedule(task.id)
 
+    assert attempted == [(source.id, 3)]
     assert len(await CollectedItem.objects.filter(source_id=source.id)) == 3
 
 
-async def test_receipt_only_staged_skip_does_not_replay_old_analytics_actions(source, monkeypatch):
+@pytest.mark.tenancy
+async def test_receipt_only_staged_skip_does_not_replay_old_analytics_actions(analysis_source, monkeypatch):
     """A deleted-analytics receipt skip cannot replay recent results as actions."""
     from datetime import date
     from unittest.mock import AsyncMock
@@ -779,6 +835,7 @@ async def test_receipt_only_staged_skip_does_not_replay_old_analytics_actions(so
     from app.services.ai.dedup import item_hash
     from app.types import AgentActionType
 
+    source = analysis_source
     _allow_test_analysis_entitlements(monkeypatch)
 
     items = _items(1)
@@ -792,7 +849,10 @@ async def test_receipt_only_staged_skip_does_not_replay_old_analytics_actions(so
         response_payload={"response": "old response"},
     )
 
+    attempted = []
+
     async def receipt_hit(self, content, source_, **kwargs):
+        attempted.append((source_.id, [item_hash(item) for item in content]))
         self.completed_hashes = {item_hash(items[0])}
         self.current_fingerprint = "a" * 64
         return None
@@ -808,6 +868,7 @@ async def test_receipt_only_staged_skip_does_not_replay_old_analytics_actions(so
         await AIAnalytics.objects.delete_by_id(old.id)
         await delete_legacy_schedule(task.id)
 
+    assert attempted == [(source.id, [item_hash(items[0])])]
     assert result["actions_created"] == 0
     assert result["analyzed"] == 0
     action_create.assert_not_awaited()
@@ -877,7 +938,8 @@ async def test_prune_sweeps_raw_content_nobody_analysed(source):
     assert len(await CollectedItem.objects.filter(source_id=source.id)) == 0
 
 
-async def test_analyze_window_filters_staged_items_by_published_at(source, monkeypatch):
+@pytest.mark.tenancy
+async def test_analyze_window_filters_staged_items_by_published_at(analysis_source, monkeypatch):
     """An analyze run only drains staged items inside the task's content window.
 
     Regression: the task's `cli_dates.start_date` gated collection (the VK
@@ -887,6 +949,7 @@ async def test_analyze_window_filters_staged_items_by_published_at(source, monke
     from app.jobs import handlers
     from app.services.ai import analyzer as analyzer_mod
 
+    source = analysis_source
     _allow_test_analysis_entitlements(monkeypatch)
 
     # Two batches: one inside the window, one outside.
@@ -914,7 +977,6 @@ async def test_analyze_window_filters_staged_items_by_published_at(source, monke
     task, scenario = await _task_with_scenario()
     # Window: only 2026-06-01 onward.
     await update_legacy_schedule(task.id, payload={"cli_dates": {"start_date": "2026-06-01"}})
-    task = await AgentTask.objects.get(id=task.id)
     try:
         await handlers.handle_analyze({"agent_task_id": task.id})
     finally:
@@ -928,11 +990,13 @@ async def test_analyze_window_filters_staged_items_by_published_at(source, monke
     assert {r.text for r in remaining} == {"снаружи 0", "снаружи 1"}
 
 
-async def test_analyze_without_window_drains_all_staged(source, monkeypatch):
+@pytest.mark.tenancy
+async def test_analyze_without_window_drains_all_staged(analysis_source, monkeypatch):
     """No window configured → the old behaviour: drain everything staged."""
     from app.jobs import handlers
     from app.services.ai import analyzer as analyzer_mod
 
+    source = analysis_source
     _allow_test_analysis_entitlements(monkeypatch)
 
     c = _collector(_items(3))

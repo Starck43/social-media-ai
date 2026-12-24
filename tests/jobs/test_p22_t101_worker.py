@@ -1,6 +1,7 @@
 """Canonical scheduler, execution and outcome identity on either side of the T85 fence."""
 
 import asyncio
+import runpy
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
@@ -13,19 +14,22 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim, JobClaimLostError, OutcomeAck
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentTask, Job, TenantUser
+from app.models import AgentTask, Job, PersonalBillingAccount, TaskBillingPayer, TenantUser
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun, TaskTrigger
 from app.services import task_run_operations
+from app.services.billing.payer import configure_current_personal_account, consent_current_user_as_task_payer
+from app.services.social import telegram_runtime_access
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import SourceGrantSelection
 from app.services.social.telegram_runtime_access import _capture_execution, _check_execution
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from tests.jobs.test_p22_t04_run_admission_db import _publish
-from tests.shared.maintenance_storage import without_schedules
+from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql, without_schedules
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db", "tests.shared.collect_handoff")
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
@@ -136,25 +140,45 @@ async def test_finalizer_rechecks_the_admitted_pair(workspace, provider, change)
     provider.assert_not_called()
 
 
+def _telegram_metadata(workspace):
+    # Synthetic queued metadata only. No grant is opened or session decrypted.
+    selection = SourceGrantSelection(1, workspace.tenants[0].id, 2, "synthetic", workspace.user.id, 3, 4)
+    return selection, {
+        "source_ids": [selection.source_id],
+        "_telegram_source_grants": {str(selection.source_id): {**asdict(selection), "authorization_id": 5}},
+    }
+
+
+async def _claimed_collection(workspace, *, schedule=None, scheduled=False):
+    selection, payload = _telegram_metadata(workspace)
+    async with async_session_maker() as db, db.begin():
+        job = Job(
+            tenant_id=selection.tenant_id,
+            initiated_by_user_id=None if scheduled else workspace.user.id,
+            agent_task_id=schedule,
+            job_type="collect",
+            run_at=datetime.now(timezone.utc),
+            payload=payload,
+        )
+        db.add(job)
+    return selection, JobClaim.capture(await JobManager.claim_job(job.id))
+
+
 async def test_telegram_metadata_pin_rechecks_run_principal(workspace, provider):
     receipt = await _manual(workspace)
-    tenant = workspace.tenants[0].id
-    # Isolate the metadata boundary with a synthetic queued pin. This does
-    # not open a Telegram grant, decrypt a session or authorize source access.
-    selection = SourceGrantSelection(1, tenant, 2, "synthetic", workspace.user.id, 3, 4)
+    selection, payload = _telegram_metadata(workspace)
     async with async_session_maker() as db, db.begin():
-        job = await db.get(Job, receipt.job_id)
-        job.payload = {
-            "source_ids": [1],
-            "_telegram_source_grants": {"1": {**asdict(selection), "authorization_id": 5}},
-        }
+        (await db.get(Job, receipt.job_id)).payload = payload
     claim = JobClaim.capture(await JobManager.claim_job(receipt.job_id))
     with workspace.scope():
         async with without_schedules(seal=True):
-            async with async_session_maker() as db:
-                pin = await _capture_execution(db, selection, claim)
-                assert pin.actor_id == workspace.user.id and pin.payer_account_id is None
-                await _check_execution(db, pin, lock=True)
+            with observed_schedule_imports() as imports, observed_sql() as statements:
+                async with async_session_maker() as db:
+                    pin = await _capture_execution(db, selection, claim)
+                    assert pin.actor_id == workspace.user.id and pin.payer_account_id is None
+                    await _check_execution(db, pin, lock=True)
+                assert any("FROM t12_drill.task_runs" in sql and "FOR SHARE" in sql for sql in statements)
+                assert imports == [] and not any("agent_tasks" in sql for sql in statements)
             async with async_session_maker() as db, db.begin():
                 (await db.get(TaskRun, receipt.run_id)).principal_id = workspace.other_user.id
             async with async_session_maker() as db:
@@ -163,6 +187,133 @@ async def test_telegram_metadata_pin_rechecks_run_principal(workspace, provider)
                 with pytest.raises(AuthorizationUnavailable):
                     await _capture_execution(db, selection, claim)
     provider.assert_not_called()
+
+
+async def test_telegram_taskless_collection_never_loads_schedule(workspace, provider):
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            selection, claim = await _claimed_collection(workspace)
+            with observed_schedule_imports() as imports, observed_sql() as statements:
+                # Execute a fresh module body without replacing the live module or its pin type.
+                runpy.run_path(telegram_runtime_access.__file__)
+                async with async_session_maker() as db:
+                    pin = await _capture_execution(db, selection, claim)
+                    assert pin.actor_id == workspace.user.id and pin.payer_account_id is None
+                    await _check_execution(db, pin, lock=True)
+                assert imports == []
+                assert not any("agent_tasks" in sql or "task_billing_payers" in sql for sql in statements)
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["run", "payload", "grant", "owner", "generation", "rights"])
+async def test_telegram_collection_rechecks_acquired_identity(workspace, provider, change):
+    receipt = await _manual(workspace) if change == "run" else None
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            selection, claim = await _claimed_collection(workspace)
+            async with async_session_maker() as db:
+                pin = await _capture_execution(db, selection, claim)
+            async with async_session_maker() as db, db.begin():
+                job = await db.get(Job, claim.job_id)
+                if change == "run":
+                    job.task_run_id = receipt.run_id
+                elif change == "payload":
+                    job.payload = {**job.payload, "source_ids": [1, 2]}
+                elif change == "grant":
+                    binding = {**asdict(selection), "authorization_id": 6}
+                    job.payload = {**job.payload, "_telegram_source_grants": {"1": binding}}
+                elif change == "owner":
+                    job.initiated_by_user_id = workspace.other_user.id
+                elif change == "generation":
+                    job.attempts += 1
+                else:
+                    member = await db.scalar(
+                        select(TenantUser).filter_by(tenant_id=claim.tenant_id, user_id=workspace.user.id)
+                    )
+                    member.role_id = workspace.viewer_role
+            async with async_session_maker() as db:
+                with pytest.raises(AuthorizationUnavailable):
+                    await _check_execution(db, pin, lock=True)
+                if change == "run":
+                    with pytest.raises(AuthorizationUnavailable):
+                        await _capture_execution(db, selection, claim)
+    provider.assert_not_called()
+
+
+async def test_telegram_taskless_collection_requires_initiator(workspace, provider):
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            selection, claim = await _claimed_collection(workspace, scheduled=True)
+            async with async_session_maker() as db:
+                with pytest.raises(AuthorizationUnavailable):
+                    await _capture_execution(db, selection, claim)
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+async def test_telegram_legacy_schedule_locked_once_per_check(drill, workspace, scheduled):
+    with workspace.scope():
+        schedule = await create_legacy_schedule(name="EN", cron_expr="@once", job_type="collect")
+        if scheduled:
+            account = await configure_current_personal_account("5")
+            consent = await consent_current_user_as_task_payer(schedule.id)
+        selection, claim = await _claimed_collection(workspace, schedule=schedule.id, scheduled=scheduled)
+        async with async_session_maker() as db:
+            pin = await _capture_execution(db, selection, claim)
+            if scheduled:
+                assert (pin.payer_consent_id, pin.payer_account_id) == (consent.id, account.id)
+            else:
+                assert pin.payer_consent_id is pin.payer_account_id is None
+            for lock in (False, True, True):
+                with observed_sql() as statements:
+                    await _check_execution(db, pin, lock=lock)
+                reads = [sql for sql in statements if "FROM t12_drill.agent_tasks" in sql]
+                assert len(reads) == 1
+                assert ("FOR SHARE" in reads[0]) is lock
+                if lock:
+                    tenant = next(sql for sql in statements if "FROM t12_drill.tenants" in sql)
+                    assert "FOR SHARE" in tenant and statements.index(tenant) < statements.index(reads[0])
+                    if scheduled:
+                        payer = next(sql for sql in statements if "FROM t12_drill.task_billing_payers" in sql)
+                        assert "FOR SHARE" in payer and statements.index(reads[0]) < statements.index(payer)
+
+
+async def test_telegram_legacy_collection_refuses_foreign_schedule(drill, workspace):
+    with workspace.scope(1):
+        foreign = await create_legacy_schedule(name="EN foreign", cron_expr="@once", job_type="collect")
+    with workspace.scope():
+        selection, claim = await _claimed_collection(workspace, schedule=foreign.id)
+        async with async_session_maker() as db:
+            with pytest.raises(AuthorizationUnavailable):
+                await _capture_execution(db, selection, claim)
+
+
+@pytest.mark.parametrize("change", ["inactive", "newer_unconfigured"])
+async def test_telegram_scheduled_pin_never_falls_back_to_old_consent(drill, workspace, change):
+    with workspace.scope():
+        schedule = await create_legacy_schedule(name="EN", cron_expr="@once", job_type="collect")
+        account = await configure_current_personal_account("5")
+        consent = await consent_current_user_as_task_payer(schedule.id)
+        selection, claim = await _claimed_collection(workspace, schedule=schedule.id, scheduled=True)
+        async with async_session_maker() as db:
+            pin = await _capture_execution(db, selection, claim)
+        async with async_session_maker() as db, db.begin():
+            if change == "inactive":
+                (await db.get(PersonalBillingAccount, account.id)).is_active = False
+            else:
+                # Historical consent remains even if the newer payer has no usable account.
+                db.add(
+                    TaskBillingPayer(
+                        tenant_id=claim.tenant_id,
+                        agent_task_id=schedule.id,
+                        payer_user_id=workspace.other_user.id,
+                        consented_by_user_id=workspace.other_user.id,
+                        consent_version=consent.consent_version + 1,
+                    )
+                )
+        async with async_session_maker() as db:
+            with pytest.raises(AuthorizationUnavailable):
+                await _check_execution(db, pin, lock=True)
 
 
 @pytest.mark.parametrize("change", ["none", "revoked", "payer", "started"])

@@ -77,7 +77,7 @@
 {% block title %}#{{ task.id }}: {{ task.title }} — Задачи{% endblock %}
 {% block page_heading %}#{{ task.id }}: {{ task.title }}{% endblock %}
 
-{% block page_context %}{% include "web/_task_header_pills.html" %}{% endblock %}
+{% block page_context %}{% if not embedded_editor %}{% include "web/_task_header_pills.html" %}{% endif %}{% endblock %}
 
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">

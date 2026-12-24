@@ -286,11 +286,96 @@ def test_today_run_button_icons_checkbox_states_and_overdue_priority():
     assert ".today-check-wrap--status-done .sc-choice-circle" in css
 
 
-# ── AC 6: Embedded task drawer renders header pills inside panel ────────────
+# ── AC 6: Embedded task drawer renders header pills once inside panel ──────
 
 
 def test_task_hub_detail_renders_header_pills_when_embedded():
-    tpl = (ROOT / "app/web/templates/web/task_hub_detail.html").read_text(encoding="utf-8")
-    marker = '{% if embedded_editor %}\n        {% include "web/_task_header_pills.html" %}\n        {% endif %}'
-    assert marker in tpl
-    assert tpl.index(marker) < tpl.index('<div class="task-workspace-toolbar">')
+    from tests.unit_web.test_p22_t41_task_edit_ux import _detail_ctx
+
+    env = _templates()
+    tpl = env.get_template("web/task_hub_detail.html")
+
+    emb_dom = BeautifulSoup(tpl.render(**{**_detail_ctx(), "embedded_editor": True}), "html.parser")
+    assert len(emb_dom.select(".task-drawer-top-bar")) == 1
+    assert len(emb_dom.select("#task-pill-priority-trigger")) == 1
+    assert emb_dom.select_one(".task-drawer-shell .task-drawer-top-bar") is not None
+    assert emb_dom.select_one(".shell-page-heading .task-drawer-top-bar") is None
+
+    page_dom = BeautifulSoup(tpl.render(**{**_detail_ctx(), "embedded_editor": False}), "html.parser")
+    assert len(page_dom.select(".task-drawer-top-bar")) == 1
+    assert len(page_dom.select("#task-pill-priority-trigger")) == 1
+    assert page_dom.select_one(".shell-page-heading .task-drawer-top-bar") is not None
+    assert page_dom.select_one(".task-drawer-shell .task-drawer-top-bar") is None
+
+
+# ── AC 4 backend: today_agenda.decorate_tasks scenario & fail-closed gating ─
+
+
+def test_decorate_tasks_exposes_scenario_active_run_and_gates_run_revision(monkeypatch):
+    import asyncio
+
+    from app.services import task_editor_drafts
+    from app.services.planner import canonical_tasks
+    from app.services.workspace import task_hub, today_agenda
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return list(self._rows)
+
+    class _FakeSession:
+        async def scalars(self, _stmt):
+            return _FakeResult([])
+
+        async def execute(self, _stmt):
+            return _FakeResult([])
+
+    async def _fake_can_edit(_session, row, _identity):
+        return row.id != 2
+
+    async def _fake_drafts(*_args, **_kwargs):
+        return set(), False
+
+    async def _fake_scenarios(_session, _identity, _task_ids):
+        return {
+            1: {"has_scenario": True, "scenario_name": "Sc 1", "run_revision": 7},
+            2: {"has_scenario": True, "scenario_name": "Sc 2", "run_revision": 5},
+            3: {"has_scenario": True, "scenario_name": "Sc 3", "run_revision": 4},
+        }
+
+    async def _fake_active_runs(_session, _task_ids):
+        return {1: {"id": 99, "status": "running", "status_label": "Выполняется", "progress": None}}
+
+    monkeypatch.setattr(canonical_tasks.task_service, "action_allowed", lambda *_: True)
+    monkeypatch.setattr(canonical_tasks.task_service, "_can_edit", _fake_can_edit)
+    monkeypatch.setattr(task_editor_drafts, "setup_draft_affordances", _fake_drafts)
+    monkeypatch.setattr(task_hub, "_task_scenarios", _fake_scenarios)
+    monkeypatch.setattr(task_hub, "_active_runs", _fake_active_runs)
+
+    rows = [
+        NS(
+            id=1, status="in_progress", paused_at=None, recurrence=None, recurrence_source="planner", occurrence_index=0
+        ),
+        NS(
+            id=2, status="in_progress", paused_at=None, recurrence=None, recurrence_source="planner", occurrence_index=0
+        ),
+        NS(id=3, status="in_progress", paused_at=NOW, recurrence=None, recurrence_source="planner", occurrence_index=0),
+        NS(id=4, status="todo", paused_at=None, recurrence=None, recurrence_source="planner", occurrence_index=0),
+    ]
+    details = asyncio.run(today_agenda.decorate_tasks(_FakeSession(), rows, (1, 10, set()), now=NOW))
+
+    assert details[1]["has_scenario"] is True
+    assert details[1]["run_revision"] == 7
+    assert details[1]["active_run"]["id"] == 99
+
+    # Fail-closed: viewer without edit permission or paused task never gets run_revision.
+    assert details[2]["has_scenario"] is True
+    assert details[2]["run_revision"] is None
+    assert details[3]["has_scenario"] is True
+    assert details[3]["run_revision"] is None
+
+    assert details[4]["has_scenario"] is False
+    assert details[4]["run_revision"] is None
+    assert details[4]["active_run"] is None

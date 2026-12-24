@@ -72,7 +72,10 @@ async def test_vk_manual_key_does_not_claim_a_verified_provider_login(monkeypatc
     metadata.assert_awaited_once_with(user_id=9, platform="vk", kind="user_token")
     row.meta = {"user_id": 123, "refresh_available": False}
     assert source_connect.vk_state(await connection_status("vk", 9)) == "connected"
-    assert source_connect.vk_state(_connection(state="renewal_unverified")) == "renew"
+    assert source_connect.vk_state(_connection(state="renewal_unverified", needs_action=False)) == "connected"
+    assert source_connect.vk_state(_connection(state="renewable", needs_action=False)) == "connected"
+    assert source_connect.vk_state(_connection(state="renewal_unverified", needs_action=True)) == "renew"
+    assert source_connect.vk_state(_connection(state="reauth", needs_action=True)) == "renew"
     assert source_connect.vk_state(_connection(can_connect=False)) == "unavailable"
 
 

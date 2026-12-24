@@ -1663,8 +1663,10 @@ class TodayProjection:
                 state = getattr(status, "state", None)
                 if plat not in platform_labels:
                     continue
-                # Show only already-configured connections that expired or need renewal.
-                if state not in {"reauth", "renewable", "renewal_unverified"}:
+                # Show only already-configured connections that actually need reauthorization.
+                if state != "reauth" and not (
+                    state in {"renewable", "renewal_unverified"} and bool(getattr(status, "needs_action", False))
+                ):
                     continue
                 if not has_live_overview and (
                     not getattr(status, "needs_action", False) or not getattr(status, "can_connect", False)

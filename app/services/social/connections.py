@@ -164,8 +164,8 @@ class ConnectionStatus:
         """Badge tone for the templates: ok | warn | bad | idle."""
         return {
             "connected": "ok",
-            "renewable": "warn",  # compatibility with older callers
-            "renewal_unverified": "warn",
+            "renewable": "ok",  # auto-renewed on run; warn only on reauth
+            "renewal_unverified": "ok",
             "reauth": "bad",
             "missing": "warn",
             "unconfigured": "idle",

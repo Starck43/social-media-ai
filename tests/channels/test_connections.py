@@ -140,7 +140,7 @@ async def test_expired_but_renewable_is_not_the_users_problem(credentials_key, a
     status = await connection_status("vk", web_user.id)
     assert status.state == "renewal_unverified"
     assert status.needs_action is False, "a token that renews itself must never nag"
-    assert status.tone == "warn"
+    assert status.tone == "ok"
 
 
 async def test_expired_without_refresh_asks_for_a_reauth(credentials_key, app_configured, web_user):

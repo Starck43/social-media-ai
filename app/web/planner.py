@@ -35,7 +35,7 @@ async def planner_page(request: Request):
 @router.get("/planner/{task_id}/edit")
 async def planner_task_page(request: Request, task_id: int = Path(gt=0)):
     """Keep old task links on their canonical card through the verified mapping."""
-    from app.services.planner.legacy_migration import PLANNER_NAMESPACE
+    from app.models.planner.legacy import PLANNER_NAMESPACE
     from app.web.task_surface import legacy_task_link
 
     canonical = await legacy_task_link(request, PLANNER_NAMESPACE, task_id, edit=True)

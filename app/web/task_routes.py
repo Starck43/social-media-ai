@@ -50,7 +50,7 @@ async def legacy_tasks_list(request: Request):
 
 @router.get("/{task_id}/edit")
 async def legacy_task_edit(request: Request, task_id: int = Path(gt=0, le=2_147_483_647)):
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+    from app.models.planner.legacy import AGENT_NAMESPACE
 
     from .task_surface import legacy_task_link
 
@@ -61,7 +61,7 @@ async def legacy_task_edit(request: Request, task_id: int = Path(gt=0, le=2_147_
 @router.get("/legacy/agent/{task_id}")
 async def legacy_agent_card(request: Request, task_id: int = Path(gt=0, le=2_147_483_647)):
     """Resolve an AgentTask link at click time using the current actor's visibility."""
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+    from app.models.planner.legacy import AGENT_NAMESPACE
 
     from .task_surface import legacy_task_link
 

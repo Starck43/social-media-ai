@@ -11,10 +11,9 @@ from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import Task, Tenant, TenantUser, User, WorkspaceRole
-from app.models.planner.legacy import LegacyTaskId
+from app.models.planner.legacy import PLANNER_NAMESPACE, LegacyTaskId
 from app.services.calendar.service import calendar_service
 from app.services.planner.canonical_tasks import task_service
-from app.services.planner.legacy_migration import PLANNER_NAMESPACE
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
 from app.types import ActionType
 

@@ -22,6 +22,7 @@ from app.models.base import Base, TenantScopedMixin, TimestampMixin
 from .task import S
 
 AGENT_NAMESPACE = "agent"
+PLANNER_NAMESPACE = "planner"
 
 
 class LegacyTaskId(Base, TenantScopedMixin, TimestampMixin):

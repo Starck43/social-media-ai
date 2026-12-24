@@ -61,8 +61,8 @@ async def _refuse_schedule_write(task_id: int, *commands: str):
     from app.core.database import new_session
     from app.core.tenant_context import current_tenant_id
     from app.models.planner import LegacyTaskId, Task
+    from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.tasks.schedule_storage import legacy_schedules_available
 
     tenant = current_tenant_id()

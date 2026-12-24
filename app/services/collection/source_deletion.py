@@ -248,9 +248,8 @@ def source_reader_keys(tenant_id: int, source_ids: list[int]):
     from sqlalchemy import and_, union
 
     from app.models import Source
-    from app.models.planner.legacy import LegacyTaskId
+    from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
     from app.models.scheduling.agent_task import AgentTask, agent_task_sources
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
 
     links = agent_task_sources.c
     explicit = (

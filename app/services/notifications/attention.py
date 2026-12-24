@@ -34,8 +34,8 @@ async def schedule_destinations(session, identity, ids):
     from sqlalchemy import and_, select
 
     from app.models.planner import LegacyTaskId, Task
+    from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.services.task_contracts import agent_task_url
     from app.tasks.schedule_storage import legacy_schedules_available
 

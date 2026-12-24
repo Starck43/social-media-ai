@@ -185,9 +185,9 @@ async def available_operations(session, job) -> tuple[str, ...]:
     from app.core.tenant_context import current_tenant_id
     from app.models.audit.action_audit_event import ActionAuditEvent
     from app.models.planner import LegacyTaskId, TaskRun
+    from app.models.planner.legacy import AGENT_NAMESPACE
     from app.models.scheduling.job import Job
     from app.models.scheduling.maintenance import MaintenanceSchedule
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.tasks.maintenance import has_maintenance_schedules
     from app.tasks.schedule_storage import legacy_schedules_available
 

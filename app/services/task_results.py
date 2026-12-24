@@ -402,8 +402,8 @@ async def schedule_history(*, limit=None, offset=0):
     from app.core.database import new_session
     from app.models import AgentTask
     from app.models.planner import LegacyTaskId, Task
+    from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.tasks.schedule_storage import legacy_schedules_available
 
     async with new_session() as db:
@@ -481,8 +481,8 @@ async def _history_subject(task_id: int):
 
     from app.core.database import new_session
     from app.models.planner import LegacyTaskId, Task
+    from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.tasks.schedule_storage import legacy_schedules_available
 
     if not 0 < task_id <= 2_147_483_647:

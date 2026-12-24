@@ -1202,8 +1202,7 @@ async def _analysis_readers(tenant_id: int, source_id: int, *, source_is_active:
         linked = [task.id for task in schedules if any(source.id == source_id for source in task.sources)]
         if not linked:
             return schedules, {}, titles
-        from app.models.planner.legacy import LegacyTaskId
-        from app.services.planner.legacy_migration import AGENT_NAMESPACE
+        from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
 
         aliases = await session.execute(
             select(LegacyTaskId.legacy_id, Task.id)

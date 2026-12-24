@@ -39,6 +39,155 @@ async def _schedule(db, tenant, name, kind="collect", *, scenario_id=None):
     return row.id
 
 
+async def _source_fields(db, shared, external_id):
+    from app.types import SourceType
+
+    return dict(
+        platform_id=(await db.get(Source, shared)).platform_id,
+        source_type=SourceType.SEARCH,
+        name="Synthetic source",
+        external_id=external_id,
+    )
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ["create", "bulk", "base_bulk", "bind", "detach", "filtered", "card", "private", "tenant", "registered_tenant"],
+)
+async def test_direct_source_ownership_is_reserved(drill, workspace, vk_sources, operation):
+    from app.models.managers.base_manager import BaseManager
+
+    tenant, foreign = workspace.tenants
+    card = None
+    with workspace.scope():
+        if operation == "card":
+            card = await task_service.create(CreateTask(title="Unrelated task"))
+        async with async_session_maker() as db:
+            manager = BaseManager(Source)
+            owner = await _schedule(db, tenant.id, "Historical owner")
+            shared = vk_sources[0]
+            lane = await _lane(db, workspace, shared, owner_task_id=owner)
+            fields = await _source_fields(db, shared, "ordinary")
+            linked = dict(fields, external_id="linked", owner_task_id=owner)
+            transaction = db.get_transaction()
+            with pytest.raises(PermissionError, match="Source[.]|source_lane_ownership_reserved"):
+                if operation == "create":
+                    await manager.create(session=db, **linked)
+                elif operation in {"bulk", "base_bulk"}:
+                    target = Source.objects if operation == "bulk" else manager
+                    await target.bulk_create([fields, linked], session=db)
+                elif operation == "bind":
+                    await manager.update_by_id(shared, session=db, owner_task_id=owner)
+                elif operation == "detach":
+                    await manager.update_by_id(lane, session=db, owner_task_id=None)
+                elif operation == "filtered":
+                    await Source.objects.filter(session=db, id=lane).update(owner_task_id=None)
+                elif operation == "card":
+                    await manager.filter(session=db, id=shared).update(owner_card_id=card.id)
+                elif operation == "private":
+                    await manager.create(session=db, lane_private=True, **fields)
+                else:
+                    target = Source.objects if operation == "registered_tenant" else manager
+                    await target.create(session=db, tenant=await db.get(Tenant, foreign.id), **fields)
+            assert transaction is not None and db.get_transaction() is transaction
+            assert await manager.count(session=db) == 2
+            assert (await db.get(Source, lane)).owner_task_id == owner
+            assert not (await db.get(Source, shared)).lane_private
+            assert not await db.scalar(select(Source.id).where(Source.external_id.in_(["ordinary", "linked"])))
+            await db.rollback()
+
+
+@pytest.mark.parametrize("operation", ["registered", "base", "filtered", "mixed", "quarantined", "canonical"])
+async def test_direct_source_delete_excludes_private_lanes(drill, workspace, vk_sources, operation):
+    from app.models.managers.base_manager import BaseManager
+
+    shared, foreign = vk_sources
+    with workspace.scope():
+        card = await task_service.create(CreateTask(title="Dormant owner")) if operation == "canonical" else None
+        async with async_session_maker() as db:
+            manager = BaseManager(Source)
+            if card:
+                lane = await _lane(db, workspace, shared, owner_card_id=card.id)
+            else:
+                owner = await _schedule(db, workspace.tenants[0].id, "Historical owner")
+                lane = await _lane(db, workspace, shared, owner_task_id=owner)
+            if operation == "quarantined":
+                await Source.objects.update_by_id(lane, session=db, owner_task_id=None)
+            transaction = db.get_transaction()
+            if operation == "registered":
+                assert not await Source.objects.delete_by_id(lane, session=db)
+            elif operation == "base":
+                assert not await manager.delete_by_id(lane, session=db)
+            elif operation == "mixed":
+                assert await manager.delete(session=db, id__in=[shared, lane, foreign]) == 1
+                assert await db.get(Source, shared) is None
+            else:
+                assert await Source.objects.filter(session=db, id=lane).delete() == 0
+            assert transaction is not None and db.get_transaction() is transaction
+            assert (await db.get(Source, lane)).lane_private
+            assert await db.get(Source, foreign) is not None
+            await db.rollback()
+        assert await Source.objects.get(id=shared) is not None
+
+
+async def test_source_owner_admission_and_handback(drill, workspace, vk_sources):
+    from app.models.managers.base_manager import BaseManager
+    from tests.shared.maintenance_storage import contract_schedules
+
+    tenant, foreign = workspace.tenants
+    shared = vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db:
+            fields = await _source_fields(db, shared, "validated")
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            with pytest.raises(PermissionError, match="retired_schedule_reference"):
+                await Source.objects.create(session=db, owner_task_id=71, **fields)
+            with pytest.raises(PermissionError, match="retired_schedule_reference"):
+                await Source.objects.update_by_id(shared, session=db, owner_task_id=71)
+            ordinary = await Source.objects.create(session=db, **fields)
+            assert await Source.objects.delete_by_id(ordinary.id, session=db)
+            assert db.get_nested_transaction() is point
+            await point.rollback()
+
+            owner = await _schedule(db, tenant.id, "Restored owner")
+            other = await _schedule(db, tenant.id, "Unrelated owner")
+            hidden = await _schedule(db, foreign.id, "Foreign owner")
+            for invalid in (True, -1, 2**31, hidden):
+                with pytest.raises(ValueError):
+                    await Source.objects.create(session=db, owner_task_id=invalid, **fields)
+                with pytest.raises(ValueError):
+                    await Source.objects.update_by_id(shared, session=db, owner_task_id=invalid)
+            lane = await Source.objects.create(session=db, owner_task_id=owner, **fields)
+            assert lane.lane_private and lane.owner_task_id == owner
+            with pytest.raises(ValueError, match="cannot be reassigned"):
+                await Source.objects.update_by_id(lane.id, session=db, owner_task_id=other)
+            for reserved in ({"owner_card_id": None}, {"lane_private": False}):
+                with pytest.raises(PermissionError, match="source_lane_ownership_reserved"):
+                    await Source.objects.update_by_id(lane.id, session=db, **reserved)
+            detached = await Source.objects.update_by_id(lane.id, session=db, owner_task_id=None)
+            assert detached.owner_task_id is None and detached.lane_private and not detached.is_active
+            assigned = await Source.objects.update_by_id(shared, session=db, owner_task_id=owner)
+            assert assigned.lane_private and assigned.owner_task_id == owner
+            ordinary = await BaseManager(Source).create(session=db, **dict(fields, external_id="unlinked"))
+            assert await Source.objects.update_by_id(ordinary.id, session=db, name="Edited")
+            assert await Source.objects.delete_by_id(ordinary.id, session=db)
+            await db.rollback()
+        assert not (await Source.objects.get(id=shared)).lane_private
+        assert not await Source.objects.exists(external_id="validated")
+
+
+async def test_filtered_delete_keeps_an_explicit_transaction(drill, workspace):
+    from app.models.managers.base_manager import BaseManager
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            assert await BaseManager(CollectedItem).filter(session=db, id=-1).delete() == 0
+            assert db.get_nested_transaction() is point
+            await point.rollback()
+
+
 async def _loaded(task_id):
     return (await AgentTask.objects.filter(id=task_id).prefetch_related("sources"))[0]
 

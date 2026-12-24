@@ -1799,9 +1799,7 @@ async def chat_with_fallback(
                 )
                 raise
             dispatch_id = response.pop("_personal_dispatch_id", None) if isinstance(response, dict) else None
-            await journal_chat_attempt(
-                client, accounting_purpose, response, dispatch_id=dispatch_id, **journal_options
-            )
+            await journal_chat_attempt(client, accounting_purpose, response, dispatch_id=dispatch_id, **journal_options)
             if not _chat_response_usable(response):
                 reason = _empty_reply_reason(response)
                 logger.warning(

@@ -401,7 +401,7 @@ async def analyze_pages(session, context, step, inputs, resources):
         [reference],
         len(pages),
         references=(reference,),
-        coverage=({"lane": "web_analysis", "status": "unavailable"},)
-        if output_limits or invalid or not citations
-        else (),
+        coverage=(
+            ({"lane": "web_analysis", "status": "unavailable"},) if output_limits or invalid or not citations else ()
+        ),
     )

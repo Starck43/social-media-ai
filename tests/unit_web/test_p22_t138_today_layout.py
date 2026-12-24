@@ -270,9 +270,11 @@ def test_single_primary_cta_and_theme_safe_markup():
     assert done_cb is not None and not done_cb.has_attr("disabled")
     assert done_cb.find_next_sibling(class_="sc-choice-circle") is not None
 
-    # Scope tabs removed; team tasks display a compact "Командная" marker; status/priority chips omitted.
+    # Scope tabs removed; team tasks display a compact icon marker; status/priority chips omitted on non-overdue rows.
     assert dom.select_one("[data-today-scope-switch]") is None
-    assert "Командная" in dom.select_one('[data-today-item="plan:task:7:7"] [data-today-task-team]').get_text()
+    team_marker = dom.select_one('[data-today-item="plan:task:7:7"] [data-today-task-team]')
+    assert team_marker is not None and team_marker.get("aria-label") == "Командная задача"
+    assert team_marker.select_one("svg.today-visibility-icon") is not None
     assert dom.select_one('[data-today-task-status="in_progress"]') is None
     completed_details = dom.select_one("details.today-completed")
     assert completed_details is not None and completed_details.has_attr("open")

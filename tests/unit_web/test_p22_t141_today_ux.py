@@ -1672,10 +1672,13 @@ def test_today_plan_minimal_cards_centered_confirm_and_right_drawers(width, them
     failed_cb = plan.select_one('input[type="checkbox"][data-today-complete="1"]')
     assert failed_cb is not None and not failed_cb.has_attr("checked")
 
-    # AC 8: Minimal /tasks-inspired cards — no #ID, no "В работе", no "Критический приоритет", no "Скрыть"/"Отложить".
+    # AC 8: Minimal /tasks-inspired cards — no #ID, no "В работе", no "Скрыть"/"Отложить".
+    # P22-T147: overdue tasks display their priority badge; non-overdue rows omit it.
     plan_text = plan.get_text(" ", strip=True)
-    for unwanted in ("#21", "#17", "#1", "#22", "В работе", "Критический приоритет", "Закрыта сегодня"):
+    for unwanted in ("#21", "#17", "#1", "#22", "В работе", "Закрыта сегодня"):
         assert unwanted not in plan_text
+    assert "Критический приоритет" in plan.select_one('[data-agenda-group="overdue"]').get_text(" ", strip=True)
+    assert "приоритет" not in plan.select_one('[data-agenda-group="today"]').get_text(" ", strip=True)
     assert not plan.select('button[value="snooze"], button[value="dismiss"]')
     assert not [a for a in plan.select("a.ui-button") if "Результаты" in a.get_text(" ", strip=True)]
 

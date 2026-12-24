@@ -1,5 +1,5 @@
 {% from "web/_macros.html" import tenant_field %}
-{% from "web/_icons.html" import icon %}
+{% from "web/_icons.html" import icon, platform_icon %}
 {# Shared by the source catalog and the task wizard. #}
 {% set catalog = catalog|default(false) %}
 {% set table_id = table_id | default('sources-table-wrap') %}
@@ -17,7 +17,7 @@
         <thead>
         <tr>
             <th scope="col">Название</th>
-            <th scope="col">Платформа</th>
+            <th scope="col" class="sources-table-platform-col">Платформа</th>
             <th scope="col">Тип</th>
             <th scope="col">{{ 'Сбор' if catalog else 'Статус' }}</th>
             {% if show_created %}<th scope="col">Создан</th>{% endif %}
@@ -67,9 +67,10 @@
                 </span>
                 {% endif %}
             </td>
-            <td>{{ source.platform.name }}</td>
-            <td>{{ 'Сохранённый поиск' if source.source_type.db_value == 'search' else source.source_type.display_name }}</td>
-            <td>
+            {% set platform_key = source.platform.platform_type.db_value if source.platform and source.platform.platform_type is defined and source.platform.platform_type else '' %}
+            <td class="sources-table-platform">{{ platform_icon(platform_key, source.platform.name) }}</td>
+            <td class="sources-table-type">{{ 'Сохранённый поиск' if source.source_type.db_value == 'search' else source.source_type.display_name }}</td>
+            <td class="sources-table-state">
                 {% if catalog %}
                     <span>{{ 'Включён' if source.is_active else 'Выключен' }}</span>
                     {% if source.is_active %}

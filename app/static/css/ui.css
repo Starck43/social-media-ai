@@ -375,6 +375,17 @@ input:focus-visible + .sc-choice-circle { outline: 2px solid var(--ui-accent); o
 input:disabled + .sc-choice-circle { opacity: .6; }
 .ui-brand { flex: none; width: 1.1rem; height: 1.1rem; color: var(--color-text-secondary); }
 .ui-brand-name { color: var(--color-text-secondary); font-size: .75rem; }
+.ui-platform-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    color: var(--color-text-secondary);
+}
+.ui-platform-icon .ui-icon,
+.ui-platform-icon .ui-brand { width: 1.1rem; height: 1.1rem; color: currentColor; }
 .ui-search-picker { width: 100%; min-width: 0; }
 .ui-search-picker [data-popover-trigger] {
     width: 100%;

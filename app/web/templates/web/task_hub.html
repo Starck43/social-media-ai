@@ -29,8 +29,11 @@
 {% set _filter_commitments = 'commitments' in _active_filters %}
 {% set _filter_decisions = 'decisions' in _active_filters %}
 {% set _filter_today = 'today' in _active_filters %}
+{% set _filter_overdue = 'overdue' in _active_filters %}
+{% set _filter_scheduled = 'scheduled' in _active_filters %}
+{% set _filter_important = 'important' in _active_filters %}
 {% set _boundary = boundary | default('cloud') %}
-{% set _facet_qs = ('&filter=commitments&boundary=' ~ _boundary if _filter_commitments else '') ~ ('&filter=today' if _filter_today else '') ~ ('&filter=decisions' if _filter_decisions else '') %}
+{% set _facet_qs = ('&filter=today' if _filter_today else '') ~ ('&filter=overdue' if _filter_overdue else '') ~ ('&filter=scheduled' if _filter_scheduled else '') ~ ('&filter=important' if _filter_important else '') ~ ('&filter=commitments&boundary=' ~ _boundary if _filter_commitments else '') ~ ('&filter=decisions' if _filter_decisions else '') %}
 {% set task_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ _facet_qs %}
 {% set list_url = '/web/tasks?scope=' ~ _scope ~ task_filters %}
 <div class="task-hub" data-task-hub="unified-list">
@@ -41,22 +44,23 @@
     {% set hub_can_team = page.can_team | default(false) %}
     {% include "web/_task_hub_toolbar.html" %}
 
-    <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач" onchange="this.requestSubmit()">
+    <form class="task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач" onchange="this.requestSubmit()">
         <input type="hidden" name="scope" value="{{ _scope }}">
         {% if _filter_commitments %}<input type="hidden" name="boundary" value="{{ _boundary }}">{% endif %}
-        <div class="task-hub-field task-hub-facets" role="group" aria-label="Быстрые фильтры">
-            <label class="ui-control task-hub-facet" data-task-filter="commitments">
-                <input type="checkbox" name="filter" value="commitments" {% if _filter_commitments %}checked{% endif %}>
-                <span>Договорённости</span>
+        <div class="task-hub-facets" role="group" aria-label="Быстрые фильтры">
+            {% for key, label, active in [
+                ('today', 'Сегодня', _filter_today),
+                ('overdue', 'Просроченные', _filter_overdue),
+                ('scheduled', 'По расписанию', _filter_scheduled),
+                ('important', 'Важные', _filter_important),
+                ('commitments', 'Договорённости', _filter_commitments),
+                ('decisions', 'Ждут моего решения', _filter_decisions),
+            ] %}
+            <label class="ui-pill-btn task-hub-facet{% if active %} is-active{% endif %}" data-task-filter="{{ key }}">
+                <input type="checkbox" class="sr-only" name="filter" value="{{ key }}" {% if active %}checked{% endif %}>
+                <span>{{ label }}</span>
             </label>
-            <label class="ui-control task-hub-facet" data-task-filter="today">
-                <input type="checkbox" name="filter" value="today" {% if _filter_today %}checked{% endif %}>
-                <span>Сегодня</span>
-            </label>
-            <label class="ui-control task-hub-facet" data-task-filter="decisions">
-                <input type="checkbox" name="filter" value="decisions" {% if _filter_decisions %}checked{% endif %}>
-                <span>Ждут моего решения</span>
-            </label>
+            {% endfor %}
         </div>
         <div class="task-hub-query-row">
             <div class="task-hub-field">
@@ -78,7 +82,7 @@
     {% include "web/_task_hub_decisions.html" %}
     {% if proposals | default(none) %}{% include "web/_task_proposals.html" %}{% endif %}
 
-    {% set _tasks_welcome_empty = (not page['items'] and not _filter_decisions and not (tracker | default(none) and (tracker.page or tracker.issue))) %}
+    {% set _tasks_welcome_empty = (not page['items'] and not _active_filters and not _priority and _status == 'open' and not (tracker | default(none) and (tracker.page or tracker.issue))) %}
     {% if _tasks_welcome_empty %}
     <div class="empty-services-layout" data-empty-services-layout>
         <div class="empty-services-main">
@@ -125,7 +129,7 @@
         {% endif %}
         {% elif not (tracker | default(none) and (tracker.page or tracker.issue)) %}
         <div class="task-hub-empty" role="status" data-task-hub-empty>
-            <p class="task-hub-empty-title">Нет задач, которые ждут решения по этим фильтрам</p>
+            <p class="task-hub-empty-title">{{ 'Нет задач, которые ждут решения по этим фильтрам' if _filter_decisions else 'По выбранным фильтрам задач нет' }}</p>
             <a class="ui-button" href="/web/tasks?scope={{ _scope }}">Сбросить фильтры</a>
         </div>
         {% endif %}

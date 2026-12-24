@@ -101,6 +101,7 @@ def describe(row, schedule, now):
     visibility = str(getattr(row, "visibility", "private") or "private")
     return {
         "agenda_bucket": bucket,
+        "priority": priority,
         "priority_label": label,
         "priority_rank": rank,
         "deadline_label": deadline,
@@ -119,6 +120,10 @@ def describe(row, schedule, now):
         "can_complete": bool(getattr(row, "may_complete", False) and not paused),
         "task_version": getattr(row, "version", 0),
         "can_delegate": bool(getattr(row, "delegable", False) and not paused),
+        "has_scenario": bool(getattr(row, "has_scenario", False)),
+        "run_revision": getattr(row, "run_revision", None),
+        "active_run": getattr(row, "active_run", None),
+        "can_run": bool(getattr(row, "has_scenario", False) and not paused and status in {"todo", "in_progress"}),
         "canonical": bool(getattr(row, "canonical_task", False)),
         "setup_draft": bool(getattr(row, "setup_draft", False)),
         "can_resume_setup": bool(getattr(row, "can_resume_setup", False)),
@@ -264,13 +269,20 @@ async def decorate_tasks(session, rows, identity, *, now):
         and row.id not in successors
         and await task_service._can_edit(session, row, identity)
     }
+    from app.services.workspace.task_hub import _active_runs, _task_scenarios
+
     drafts, chat_available = await setup_draft_affordances(
         session, identity, rows, planned_ids=plans, editable_ids=editable
     )
+    scenarios = await _task_scenarios(session, identity, task_ids)
+    active_runs = await _active_runs(session, task_ids)
     details = {}
     for row in rows:
         trigger = triggers.get(row.id)
         can_edit = row.id in editable
+        sc_info = scenarios.get(row.id, {})
+        has_scenario = bool(sc_info.get("has_scenario", False))
+        run_revision = sc_info.get("run_revision") if can_edit and not row.paused_at else None
         delegable = False
         if row.id in plans and can_edit and not row.paused_at:
             # Read the true published revision; a redacted display/preview is not a credential pin.
@@ -311,6 +323,9 @@ async def decorate_tasks(session, rows, identity, *, now):
             may_complete=can_edit,
             may_reopen=row.id in reopenable,
             delegable=delegable,
+            has_scenario=has_scenario,
+            run_revision=run_revision,
+            active_run=active_runs.get(row.id),
             setup_draft=row.id in drafts,
             can_resume_setup=row.id in drafts and chat_available,
         )

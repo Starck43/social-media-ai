@@ -191,3 +191,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 144. [P22-T144 — Mobile shell navigation and drawer](../audit/p22/p22-t144.md). **DONE** (2026-12-24; accepted `2b550eb4`, merged `b824af72`, [#754](https://github.com/Starck43/social-media-ai/pull/754)).
 145. [P22-T145 — Explain deduplicated 0-of-N analysis in run progress modal](../audit/p22/p22-t145.md). **DONE** (2026-12-24; accepted `255cb708f`, integrated `d8c5cc241`). [Archived card](../archive/tasks/p22-t145.md).
 146. [P22-T146 — Incremental collection windows and empty-range short-circuit](../audit/p22/p22-t146.md). **DONE** (2026-12-24; accepted `9c734eabb`, integrated `ca396ebb2`). [Archived card](../archive/tasks/p22-t146.md).
+147. [P22-T147 — Sources icons/mobile fit, compact Tasks filters & Today/Drawer UI polish](../tasks/p22-t147.md). **IN_PROGRESS**.

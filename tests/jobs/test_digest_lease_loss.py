@@ -16,14 +16,14 @@ from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import AgentTask, DigestRun, Job
 from app.models.managers.digest_run_manager import DIGEST_RUN_IN_PROGRESS, FORCED_TAKEOVER_AFTER
 from app.services.digest import builder
-from tests.shared.fixtures.digest_delivery import dispatch_digest, make_schedule
+from tests.shared.fixtures.digest_delivery import digest_delivery, dispatch_digest, make_schedule
 from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 SCHEDULE_NAME = "it-digest-lease"
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db", "tests.shared.fixtures.digest_delivery")
-pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures("digest_delivery")]
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures(digest_delivery.__name__)]
 
 
 async def test_lease_loss_mid_send_stops_for_review_without_resend(workspace, monkeypatch):

@@ -13,14 +13,14 @@ from app.jobs.handlers import handle_digest
 from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import AgentTask, DigestRun, Job
 from app.services.digest import builder
-from tests.shared.fixtures.digest_delivery import dispatch_digest, make_schedule
+from tests.shared.fixtures.digest_delivery import digest_delivery, dispatch_digest, make_schedule
 from tests.shared.legacy_enqueue import enqueue_legacy_job, tick_tenant
 
 SCHEDULE_NAME = "it-e2e-digest"
 ONCE_NAME = "it-e2e-once"
 
-pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db", "tests.shared.fixtures.digest_delivery")
-pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures("digest_delivery")]
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures(digest_delivery.__name__)]
 
 
 async def test_dispatcher_passes_agent_task_id_to_handler(monkeypatch):

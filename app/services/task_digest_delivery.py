@@ -48,12 +48,17 @@ async def _fresh_delivery_actor():
     return user, grants
 
 
+def _require_report_ids(task_id: int, job_id: int) -> None:
+    if any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in (task_id, job_id)):
+        raise ValueError("Persisted task and run IDs required")
+
+
 def _report(job: Any) -> dict:
-    result = job.result if isinstance(job.result, dict) else {}
-    pipeline = result.get("pipeline") or {}
-    stage = (pipeline.get("stages") or {}).get("digest") or {}
-    report = stage.get("result") or {}
-    if stage.get("state") != "completed" or not isinstance(report.get("text"), str) or not report["text"].strip():
+    pipeline = job.result.get("pipeline") if isinstance(job.result, dict) else None
+    stages = pipeline.get("stages") if isinstance(pipeline, dict) else None
+    stage = stages.get("digest") if isinstance(stages, dict) else None
+    report = stage.get("result") if isinstance(stage, dict) and stage.get("state") == "completed" else None
+    if not isinstance(report, dict) or not isinstance(report.get("text"), str) or not report["text"].strip():
         raise ValueError("Generated task digest unavailable")
     return report
 
@@ -61,6 +66,7 @@ def _report(job: Any) -> dict:
 async def _bind_report(task_id: int, job_id: int) -> dict:
     from app.models import Job
 
+    _require_report_ids(task_id, job_id)
     async with async_session_maker() as session:
         async with session.begin():
             job = await session.scalar(
@@ -68,6 +74,7 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
                 .where(
                     Job.id == job_id,
                     Job.agent_task_id == task_id,
+                    Job.task_run_id.is_(None),
                     Job.tenant_id == current_tenant_id(),
                     Job.status.in_(("done", "failed")),
                 )
@@ -77,6 +84,19 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
             # Do not look up a schedule for a missing or foreign report.
             if job is None:
                 raise ValueError("Retained task run unavailable")
+            report = _report(job)
+            result = dict(job.result)
+            reference = result.get("task_digest_delivery")
+            if reference is None:
+                # Only a new snapshot needs the original report window.
+                try:
+                    start = date.fromisoformat(report["report_start"])
+                    end = date.fromisoformat(report["report_end"])
+                except (KeyError, TypeError, ValueError):
+                    raise ValueError("Generated task digest unavailable") from None
+                if start > end:
+                    raise ValueError("Generated task digest unavailable")
+
             from app.models import AgentTask
 
             task = await session.scalar(
@@ -87,9 +107,6 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
             )
             if task is None:
                 raise ValueError("Retained task run unavailable")
-            report = _report(job)
-            result = dict(job.result)
-            reference = result.get("task_digest_delivery")
             if reference is None:
                 # NULL schedule identity is intentional: job.result is the atomic
                 # owner of this one report, independent of a mutable task schedule.
@@ -97,8 +114,8 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
                     session,
                     content=report["text"],
                     period="day",
-                    period_start=date.fromisoformat(report["report_start"]),
-                    period_end=date.fromisoformat(report["report_end"]),
+                    period_start=start,
+                    period_end=end,
                 )
                 reference = {"run_id": ref.run_id, "generation": ref.generation}
                 result["task_digest_delivery"] = reference
@@ -111,8 +128,7 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
 @require_permission("digestrun", ActionType.CREATE)
 async def send_task_digest(task_id: int, job_id: int) -> dict:
     """Execute only after the surface's explicit actor/payload-bound confirmation."""
-    if any(type(value) is not int or value <= 0 for value in (task_id, job_id)):
-        raise ValueError("Persisted task and run IDs required")
+    _require_report_ids(task_id, job_id)
     actor, grants = await _fresh_delivery_actor()
     with permission_scope(actor, member_grants=grants):
         reference = await _bind_report(task_id, job_id)

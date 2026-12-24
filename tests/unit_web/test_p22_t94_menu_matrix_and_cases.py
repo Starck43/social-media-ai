@@ -221,7 +221,7 @@ def test_menu_contract_preserved_without_nav_rewrite():
     assert nav.SOURCES_SECTION.href == "/web/sources"
     assert keys.index("sources") == keys.index("chat") + 1
     assert keys.index("sources") < keys.index("analytics")
-    assert nav.MOBILE_NAV_KEYS == ("dashboard", "chat", "communications", "tasks")
+    assert nav.MOBILE_NAV_KEYS == ("dashboard", "tasks", "chat", "communications")
 
     cases_item = next(item for item in nav.NAV_ITEMS if item.key == "cases")
     assert cases_item.href == "/web/cases"

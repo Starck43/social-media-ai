@@ -188,4 +188,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
     - [P22-T141-F1 — Fix new-task dock context conflict, scheduled-run plan state and Today UI polish](../tasks/p22-t141-f1.md). **TODO**.
 142. [P22-T142 — Task list run state: upward action menu, failure reason, restart, status borders](../audit/p22/p22-t142.md). **DONE** (2026-12-24; accepted `68b1ca5ba`, integrated `origin/dev`).
 143. [P22-T143 — Contextual source onboarding and lean source catalog](../audit/p22/p22-t143.md). **DONE** (2026-12-24; accepted `17aede64`, merged `74bf8304`, [#753](https://github.com/Starck43/social-media-ai/pull/753)).
-144. [P22-T144 — Mobile shell navigation and drawer](../tasks/p22-t144.md).
+144. [P22-T144 — Mobile shell navigation and drawer](../audit/p22/p22-t144.md). **DONE** (2026-12-24; accepted `2b550eb4`, merged `b824af72`, [#754](https://github.com/Starck43/social-media-ai/pull/754)).
+145. [P22-T145 — Explain deduplicated 0-of-N analysis in run progress modal](../audit/p22/p22-t145.md). **DONE** (2026-12-24; accepted `255cb708f`, integrated `d8c5cc241`). [Archived card](../archive/tasks/p22-t145.md).

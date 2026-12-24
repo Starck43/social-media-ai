@@ -214,11 +214,26 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
             await task_service.create(CreateTask(title=f"Fixture closed item {i}", visibility="workspace"))
             for i in range(6)
         ]
+        paused_only = [
+            await task_service.create(
+                CreateTask(
+                    title=f"Fixture pause-only high {i}",
+                    priority="critical",
+                    due_at=now + timedelta(days=2),
+                    visibility="workspace",
+                )
+            )
+            for i in range(11)
+        ]
+    paused_only_ids = [task.id for task in paused_only]
     async with async_session_maker() as db, db.begin():
         await db.execute(
             update(Task)
             .where(Task.tenant_id == t1.id, Task.id.in_([t.id for t in old_done]))
             .values(status="done", completed_at=now - timedelta(minutes=10))
+        )
+        await db.execute(
+            update(Task).where(Task.tenant_id == t1.id, Task.id.in_(paused_only_ids)).values(paused_at=now)
         )
     with workspace.scope(1):
         foreign = await task_service.create(
@@ -422,6 +437,13 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                 )
                 await expect(snoozed_row).to_be_visible()
                 await expect(snoozed_row.get_by_role("button", name=f"Вернуть: {paused.title}")).to_be_visible()
+                await expect(pg.locator("[data-today-restore-form]")).to_have_count(1)
+                assert (
+                    await pg.locator(
+                        '[data-today-restore-form] button[aria-label^="Вернуть: Fixture pause-only"]'
+                    ).count()
+                    == 0
+                )
                 # Reload and new login (new cookie) must preserve this user's snooze/unread independently.
                 await pg.reload()
                 await expect(pg.locator(f'[data-fresh-run="{r1}"]')).to_be_visible()
@@ -538,6 +560,24 @@ async def test_signed_browser_two_workspaces_dialog_persistence_revocation(works
                         await db.scalar(select(Task.status).where(Task.tenant_id == t1.id, Task.id == paused.id))
                         == "todo"
                     )
+                    disposition_users = set(
+                        await db.scalars(
+                            select(today_task_dispositions.c.user_id).where(
+                                today_task_dispositions.c.tenant_id == t1.id,
+                                today_task_dispositions.c.task_id == paused.id,
+                            )
+                        )
+                    )
+                    assert disposition_users == {user.id}
+                    paused_rows = (
+                        await db.execute(
+                            select(Task.id, Task.paused_at, Task.status).where(
+                                Task.tenant_id == t1.id, Task.id.in_(paused_only_ids)
+                            )
+                        )
+                    ).all()
+                    assert len(paused_rows) == len(paused_only_ids)
+                    assert all(row.paused_at is not None and row.status == "todo" for row in paused_rows)
                     reads_after_restore = set(
                         await db.scalars(
                             select(today_result_reads.c.run_id).where(
@@ -1834,21 +1874,32 @@ async def test_signed_selected_collection_paging_keeps_run_and_blocks_second_pag
 async def test_signed_historical_analysis_after_collect_only_plan_visible_before_ack_modal_and_standalone(
     workspace, vk_sources, monkeypatch
 ):
+    from types import SimpleNamespace
+
     from playwright.async_api import async_playwright, expect
 
     from app.models import AIAnalytics
+    from app.models.planner import TaskPlanRevision
+    from app.services.execution_plan_contracts import Binding, map_social_plan
     from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
-    from tests.web.test_p22_t132_feed_db import _record, _task
+    from tests.web.test_p22_t132_feed_db import _record
 
     require_isolated_schema()
     user = workspace.user
     tenant = workspace.tenants[0]
     source = vk_sources[0]
     now = datetime.now(timezone.utc)
-    task = await _task(workspace, 0, "Historical analysis after collect-only plan")
-    plan = json.loads(_vk_collect(source))
     analysis_ids = []
     async with async_session_maker() as db, db.begin():
+        scenario = AgentScenario(
+            tenant_id=tenant.id,
+            name=f"Historical analysis scenario {uuid4().hex[:8]}",
+            base_prompt="Synthetic historical analysis",
+            task_type="general",
+        )
+        db.add(scenario)
+        await db.flush()
+        scenario_id = scenario.id
         for index in (1, 2):
             row = AIAnalytics(
                 tenant_id=tenant.id,
@@ -1866,12 +1917,33 @@ async def test_signed_historical_analysis_after_collect_only_plan_visible_before
             db.add(row)
             await db.flush()
             analysis_ids.append(row.id)
+    with workspace.scope(0):
+        created_task = await task_service.create(
+            CreateTask(title="Historical analysis after collect-only plan", visibility="workspace")
+        )
+        analysis_plan = map_social_plan(
+            {
+                "task_plan": {
+                    "source_scope": "selected",
+                    "source_ids": [source],
+                    "scenario_id": scenario_id,
+                    "vk_access": {"mode": "api"},
+                    "trigger": {"type": "schedule", "cron": "0 9 * * *"},
+                }
+            },
+            job_type="analyze",
+            bindings=(Binding(name="vk", capability="vk.posts.read", resource_id=source, vk_access={"mode": "api"}),),
+        ).model_dump_json()
+        analysis_revision = await execution_plan_service.publish(created_task.id, created_task.version, analysis_plan)
+    task = SimpleNamespace(tenant_id=tenant.id, id=created_task.id, title=created_task.title)
+    assert analysis_revision.revision == 1
+    analysis_snapshot = json.loads(analysis_plan)
     run1 = await _record(
         task,
         user,
         admitted=now - timedelta(hours=2),
         completions=[("done", "done", now - timedelta(minutes=1))],
-        plan=plan,
+        plan=analysis_snapshot,
         refs=[{"kind": "analysis", "id": analysis_ids[0], "source_ids": [source]}],
     )
     run2 = await _record(
@@ -1879,9 +1951,27 @@ async def test_signed_historical_analysis_after_collect_only_plan_visible_before
         user,
         admitted=now - timedelta(hours=1),
         completions=[("done", "done", now - timedelta(minutes=2))],
-        plan=plan,
+        plan=analysis_snapshot,
         refs=[{"kind": "analysis", "id": analysis_ids[1], "source_ids": [source]}],
     )
+    with workspace.scope(0):
+        collect_revision = await execution_plan_service.publish(
+            created_task.id, analysis_revision.task_version, _vk_collect(source)
+        )
+    assert collect_revision.revision == 2
+    async with async_session_maker() as db:
+        revisions = list(
+            await db.scalars(
+                select(TaskPlanRevision.revision)
+                .where(TaskPlanRevision.tenant_id == tenant.id, TaskPlanRevision.task_id == task.id)
+                .order_by(TaskPlanRevision.revision)
+            )
+        )
+        run_revisions = list(
+            await db.scalars(select(TaskRun.revision).where(TaskRun.id.in_([run1, run2])).order_by(TaskRun.id))
+        )
+    assert revisions == [1, 2]
+    assert run_revisions == [1, 1]
     summaries = {
         run1: "Исторический ответ 1 должен быть видим до отметки",
         run2: "Исторический ответ 2 должен быть видим до отметки",
@@ -1931,6 +2021,16 @@ async def test_signed_historical_analysis_after_collect_only_plan_visible_before
             await expect(modal_view.get_by_text(summaries[run1], exact=False)).to_be_visible()
             await expect(row1).to_have_count(0)
             assert seen_checks == [(run1, True)]
+            async with async_session_maker() as db:
+                first_only = set(
+                    await db.scalars(
+                        select(today_result_reads.c.run_id).where(
+                            today_result_reads.c.tenant_id == tenant.id,
+                            today_result_reads.c.user_id == user.id,
+                        )
+                    )
+                )
+            assert first_only == {run1}
             await pg.keyboard.press("Escape")
             standalone = await pg.goto(base + f"/web/tasks/{task.id}/results?run_id={run2}")
             assert standalone is not None and standalone.status == 200

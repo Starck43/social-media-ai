@@ -535,8 +535,9 @@ class TodayRepository:
             marked = select(state.c.task_id).where(
                 state.c.tenant_id == workspace_id, state.c.user_id == identity[1], state.c.task_id == Task.id
             )
-            snooze = or_(Task.paused_at.is_not(None), exists(marked.where(state.c.snoozed_until > now)))
+            personal_snooze = exists(marked.where(state.c.snoozed_until > now))
             hidden = exists(marked.where(state.c.dismissed.is_(True)))
+            active = and_(~hidden, Task.paused_at.is_(None), ~personal_snooze)
             query = select(Task).where(
                 Task.tenant_id == workspace_id,
                 task_service.visibility(identity[1], identity[2]),
@@ -559,10 +560,10 @@ class TodayRepository:
             )
             rows = {}
             for category in (
-                and_(~hidden, ~snooze, overdue),
-                and_(~hidden, ~snooze, ~overdue, today_due),
-                and_(~hidden, ~snooze, ~overdue, ~today_due),
-                and_(~hidden, snooze),
+                and_(active, overdue),
+                and_(active, ~overdue, today_due),
+                and_(active, ~overdue, ~today_due),
+                and_(~hidden, personal_snooze),
                 hidden,
             ):
                 rows.update((r.id, r) for r in await session.scalars(query.where(category).limit(min(limit * 2, 100))))

@@ -138,7 +138,14 @@ def pack_agenda(items, states, limit=5, include_hidden=False):
             if include_hidden:
                 groups.setdefault("dismissed", []).append({**item, "actor_state": state})
             continue
-        bucket = "snoozed" if state == "snoozed" else item.get("agenda_bucket", "today")
+        if state == "snoozed":
+            bucket = "snoozed"
+        elif item.get("agenda_bucket") == "snoozed" or item.get("is_paused"):
+            # Task-level pause is not a personal recovery disposition; it must not
+            # claim the personal snooze group or its bounded slots.
+            continue
+        else:
+            bucket = item.get("agenda_bucket", "today")
         if bucket not in groups:
             continue
         groups[bucket].append({**item, "actor_state": state})

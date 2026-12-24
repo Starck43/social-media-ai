@@ -23,6 +23,7 @@ def _render_state(
     include_completed=False,
     include_in_progress=False,
     include_paused=False,
+    include_snoozed=False,
     include_vk_warning=False,
     unavailable_sections=(),
     extra_attention=(),
@@ -63,7 +64,10 @@ def _render_state(
         rows.append(done)
     if include_paused:
         rows.append(row(5, "Подождать правки от клиента", due_date=date(2026, 12, 22), paused_at=NOW))
-    ag = pack_agenda(rows, {})
+    if include_snoozed:
+        rows.append(row(6, "Отложенная задача", due_date=date(2026, 12, 20), priority="medium"))
+    states = {"plan:task:7:6": {"state": "snoozed"}} if include_snoozed else {}
+    ag = pack_agenda(rows, states)
 
     plan_status = "unavailable" if "today_plan" in unavailable_sections else "ok"
     reply_status = "unavailable" if "awaiting_reply" in unavailable_sections else "ok"
@@ -207,6 +211,7 @@ def test_single_primary_cta_and_theme_safe_markup():
         include_completed=True,
         include_in_progress=True,
         include_paused=True,
+        include_snoozed=True,
         include_vk_warning=True,
     )
     dom = BeautifulSoup(html, "html.parser")
@@ -282,11 +287,14 @@ def test_single_primary_cta_and_theme_safe_markup():
         "snoozed",
     ]
     hidden_snoozed = plan.select_one('[data-today-hidden-tasks="snoozed"] [data-agenda-group="snoozed"]')
-    assert hidden_snoozed is not None and "Подождать правки от клиента" in hidden_snoozed.get_text()
+    assert hidden_snoozed is not None and "Отложенная задача" in hidden_snoozed.get_text()
     assert hidden_snoozed.select_one('button[name="operation"][value="restore"]') is not None
     assert not hidden_snoozed.select(
         'button[name="operation"][value="snooze"], button[name="operation"][value="dismiss"]'
     )
+    # A task-level pause alone is not a personal disposition and gets no restore action.
+    assert plan.select_one('[data-today-item="plan:task:7:5"]') is None
+    assert "Вернуть: Подождать правки от клиента" not in plan.get_text()
 
     # Unified borderless X close button on right sidebars across templates.
     sidebar_close = dom.select_one("[data-today-sidebar-close]")

@@ -11,7 +11,7 @@
     }));
     const initial = new URLSearchParams(location.search);
     let filter = [...filters].find(item => item.dataset.sourceFilter === initial.get('source_filter'))?.dataset.sourceFilter || 'all';
-    search.value = initial.get('source_query') || '';
+    if (search) search.value = initial.get('source_query') || '';
     function rememberParent() {
         const parent = location.pathname + location.search + location.hash;
         for (const field of catalog.querySelectorAll('input[name="return_to"]')) field.value = parent;
@@ -28,6 +28,7 @@
         rememberParent();
     }
     function apply() {
+        if (!search) return;
         const query = search.value.trim().toLowerCase();
         for (const item of filters) item.setAttribute('aria-pressed', String(item.dataset.sourceFilter === filter));
         let count = 0;
@@ -39,7 +40,7 @@
         catalog.querySelector('[data-source-count]').textContent = 'Показано ' + count + ' из ' + rows.length;
         catalog.querySelector('[data-source-empty]').hidden = count > 0 || !rows.length;
     }
-    search.addEventListener('input', () => { apply(); rememberFilters(); });
+    search?.addEventListener('input', () => { apply(); rememberFilters(); });
     searchForm?.addEventListener('submit', event => {
         event.preventDefault();
         apply();

@@ -35,6 +35,7 @@
 {% block content %}
 <div class="sources-page-layout" data-sources-layout>
     <div class="source-catalog" data-source-catalog>
+        {% if sources or resources|default([]) %}
         <div class="source-tools" role="group" aria-label="Фильтр источников">
             {% for key, label in [('all', 'Все'), ('collection', 'Сбор данных'), ('connected', 'Из подключений'), ('attention', 'Требуют внимания'), ('disabled', 'Отключены')] %}
             <button type="button" class="ui-pill-btn" data-source-filter="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
@@ -48,6 +49,7 @@
             </form>
             <button type="button" class="ui-button ui-button-soft source-connect-trigger" data-dialog-open="context-panel">{{ icon('settings') }} {{ panel_title }}</button>
         </div>
+        {% endif %}
         {% if stale_sources and stale_sources.count %}
         <p class="text-sm ui-muted">Ожидают проверки: {{ stale_sources.count }} из {{ stale_sources.active_total }}.
             {% if stale_sources.never %}Ещё не проверяли: {{ stale_sources.never }}.{% endif %}

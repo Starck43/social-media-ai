@@ -224,3 +224,59 @@ async def test_manual_retryable_contention_is_typed_on_admin_web_api_and_agent(m
         "code": "vk_refresh_pending",
     }
     assert pending.await_count == 5
+
+
+@pytest.mark.parametrize(
+    ("meta", "has_refresh", "expected_allowed", "expected_reason"),
+    [
+        ({"refresh_available": True}, True, True, "local_policy_allowed"),
+        ({"refresh_available": True, "refresh_attempt": {"state": "pending"}}, True, False, "connection_expired"),
+        (
+            {"refresh_available": True, "refresh_failed_at": datetime.now(timezone.utc).isoformat()},
+            True,
+            False,
+            "connection_expired",
+        ),
+        ({"refresh_available": True}, False, False, "connection_expired"),
+        ({}, True, False, "connection_expired"),
+    ],
+)
+async def test_preview_renewable_vk_access_for_manage_tab_probe(
+    monkeypatch, meta, has_refresh, expected_allowed, expected_reason
+):
+    from datetime import timedelta
+
+    from app.services.social import vk_connections as vc
+    from app.services.social.vk_access import VKAccessSnapshot, VKSelection
+
+    snap = VKAccessSnapshot(
+        tenant_id=1,
+        mode="user",
+        credential_id=27,
+        owner_user_id=2,
+        active=True,
+        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        granted_scopes=frozenset({"vkid.personal_info"}),
+        allowed_methods=frozenset({"wall.get", "newsfeed.search"}),
+    )
+    row = SimpleNamespace(meta=meta, has_refresh_secret=has_refresh)
+
+    async def _fake_snapshot(*_args, **_kwargs):
+        return snap, row, {2}
+
+    monkeypatch.setattr(vc, "_authorized_snapshot", _fake_snapshot)
+    selection = VKSelection(mode="user", credential_id=27)
+
+    # Without preview context, expired token remains denied.
+    strict = await vc.check_canonical_read_access(
+        selection, tenant_id=1, actor_id=2, required_methods=frozenset({"wall.get", "newsfeed.search"})
+    )
+    assert strict.allowed is False and strict.reason == "connection_expired"
+
+    # Inside read-only preview context, only truly auto-renewable metadata passes.
+    with vc.preview_renewable_vk_access():
+        decision = await vc.check_canonical_read_access(
+            selection, tenant_id=1, actor_id=2, required_methods=frozenset({"wall.get", "newsfeed.search"})
+        )
+    assert decision.allowed is expected_allowed
+    assert decision.reason == expected_reason

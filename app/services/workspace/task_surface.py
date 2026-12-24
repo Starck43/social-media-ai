@@ -442,9 +442,12 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
                     await authorize_task_run(session, task.id)
                     reference = await execution_plan_service.get_reference(task.id, session=session)
                     if reference is not None:
-                        admitted = await execution_plan_service.load_for_admission(
-                            task.id, reference.revision, session=session
-                        )
+                        from app.services.social.vk_connections import preview_renewable_vk_access
+
+                        with preview_renewable_vk_access():
+                            admitted = await execution_plan_service.load_for_admission(
+                                task.id, reference.revision, session=session
+                            )
                         validate_admissible_plan(admitted.plan)
                         if active_run is None:
                             actions.append({"reference": "run", "label": "Запустить", "revision": reference.revision})

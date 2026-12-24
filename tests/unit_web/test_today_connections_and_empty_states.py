@@ -177,13 +177,93 @@ async def test_today_connections_surfaces_only_broken_configured_services_with_1
     assert "source-connect.js" in html
 
 
+@pytest.mark.asyncio
+async def test_today_attention_hides_auto_renewable_vk_without_needs_action():
+    """P22-T140-F1: quiet UI skips renewal_unverified/renewable when needs_action=False."""
+    from test_p20_t07_today_home import ALL_RIGHTS, FakePerms
+
+    from app.services.workspace.today import TodayProjection
+
+    class AutoRenewRepo:
+        async def brief(self, *_a):
+            return {"tenant_id": 7, "summary": "ok"}
+
+        async def pending_actions(self, *_a, **_k):
+            return []
+
+        async def pending_commands(self, *_a, **_k):
+            return []
+
+        async def command_decisions(self, *_a, **_k):
+            return []
+
+        async def pending_outbox(self, *_a, **_k):
+            return []
+
+        async def unread_threads(self, *_a, **_k):
+            return []
+
+        async def planner_tasks(self, *_a, **_k):
+            return []
+
+        async def followups(self, *_a, **_k):
+            return []
+
+        async def upcoming_agent_tasks(self, *_a, **_k):
+            return []
+
+        async def personal_connections(self, *_a):
+            return []
+
+        async def personal_connections_overview(self, *_a):
+            return [
+                NS(platform="vk", state="renewal_unverified", needs_action=False, can_connect=True, detail=""),
+                NS(platform="telegram", state="renewable", needs_action=False, can_connect=True, detail=""),
+            ]
+
+        async def workspace_connections(self, *_a, **_k):
+            return []
+
+        async def digest_runs(self, *_a, **_k):
+            return []
+
+        async def budget_status(self, *_a):
+            return None
+
+    perms = FakePerms(ALL_RIGHTS, is_owner=True, workspace_role="OWNER")
+    snap = await TodayProjection(
+        workspace_id=7,
+        user_id=10,
+        perms=perms,
+        repository=AutoRenewRepo(),
+        now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
+    ).snapshot(merged_results=[])
+    assert snap["by_key"]["attention"]["items"] == []
+
+    class ReauthRepo(AutoRenewRepo):
+        async def personal_connections_overview(self, *_a):
+            return [NS(platform="vk", state="reauth", needs_action=True, can_connect=True, detail="")]
+
+    reauth_snap = await TodayProjection(
+        workspace_id=7,
+        user_id=10,
+        perms=perms,
+        repository=ReauthRepo(),
+        now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
+    ).snapshot(merged_results=[])
+    items = reauth_snap["by_key"]["attention"]["items"]
+    assert len(items) == 1 and items[0]["platform"] == "vk" and items[0]["connect_state"] == "renew"
+
+
 def test_unified_illustrated_empty_state_macro_and_key_pages():
     from jinja2 import DictLoader
 
     env = Environment(
         loader=ChoiceLoader(
             [
-                DictLoader({"web/base.html": "{% from 'web/_icons.html' import icon %}{% block content %}{% endblock %}"}),
+                DictLoader(
+                    {"web/base.html": "{% from 'web/_icons.html' import icon %}{% block content %}{% endblock %}"}
+                ),
                 FileSystemLoader(ROOT / "app/web/templates"),
             ]
         ),

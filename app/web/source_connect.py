@@ -27,7 +27,9 @@ def google_calendar_oauth_configured() -> bool:
 def vk_state(status):
     if status.state == "connected":
         return "saved" if status.manual_token else "connected"
-    if status.state in {"reauth", "renewal_unverified", "renewable"}:
+    if status.state in {"renewal_unverified", "renewable"}:
+        return "connected" if not status.needs_action else ("renew" if status.can_connect else "unavailable")
+    if status.state == "reauth":
         return "renew" if status.can_connect else "unavailable"
     return "add" if status.can_connect and status.state != "unconfigured" else "unavailable"
 

@@ -608,7 +608,10 @@ def test_templates_render_results_modal_conclusions_raw_drawer_and_collect_only(
         correspondence_groups=[],
     )
     assert "Ключевой вывод агента" in analysis_html
-    assert "Публикации для ручного анализа" in analysis_html
+    assert "Результаты анализа" in analysis_html
+    assert "Выводы агента" not in analysis_html
+    assert "Смотреть собранный контент" in analysis_html
+    assert "Публикации для ручного анализа" not in analysis_html
     assert "data-raw-posts-drawer" in analysis_html
     assert 'data-lightbox-src="https://sun9-1.userapi.com/p1.jpg"' in analysis_html
     assert 'href="https://vk.com/video-1_1"' in analysis_html
@@ -648,6 +651,7 @@ def test_templates_render_results_modal_conclusions_raw_drawer_and_collect_only(
     assert "Заголовок поста" in collect_html
     assert "data-media-gallery" in collect_html
     assert "Выводы агента" not in collect_html
+    assert "Результаты анализа" not in collect_html
 
     # 3. Task hub includes fullscreen results modal + lightbox
     modal_html = env.get_template("web/_task_results_modal.html").render()

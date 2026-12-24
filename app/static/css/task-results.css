@@ -147,6 +147,16 @@ dialog.task-results-modal::backdrop {
 .task-results-summary-main {
     display: grid;
     gap: 8px;
+    width: 100%;
+    min-width: 0;
+}
+
+.task-results-summary-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    width: 100%;
     min-width: 0;
 }
 
@@ -160,9 +170,11 @@ dialog.task-results-modal::backdrop {
 
 .task-results-badges {
     display: flex;
+    flex: 1 1 auto;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+    min-width: 0;
 }
 
 .task-results-meta {
@@ -188,12 +200,30 @@ dialog.task-results-modal::backdrop {
 }
 
 .task-results-quick-delete {
+    flex: 0 0 auto;
     margin: 0;
-    font-size: 0.875rem;
+    margin-inline-start: auto;
 }
 
-.task-results-quick-delete .task-digest-toggle-link {
-    color: var(--color-danger, #ef4444);
+.ui-shell .task-results-clear-btn,
+.task-results-clear-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: var(--ui-radius-control);
+    font-size: 0.78rem;
+    font-weight: 550;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.task-results-clear-btn .ui-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
 }
 
 .task-results-notice {
@@ -235,7 +265,7 @@ dialog.task-results-modal::backdrop {
 
 .task-results-conclusions {
     display: grid;
-    gap: 14px;
+    gap: 18px;
 }
 
 .task-result-conclusion {
@@ -243,24 +273,72 @@ dialog.task-results-modal::backdrop {
     gap: 12px;
     background: transparent;
     border: 0;
+    border-radius: 0;
     box-shadow: none;
-    padding-inline: 0;
+    padding: 4px 0;
+}
+
+.task-result-conclusion + .task-result-conclusion {
+    border-top: 1px solid var(--color-border);
+    padding-top: 18px;
 }
 
 .task-result-conclusion-head {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 8px 14px;
+    gap: 8px 12px;
+}
+
+.task-result-conclusion-details {
+    display: grid;
+    gap: 6px;
+    font-size: 0.82rem;
+    color: var(--color-text-secondary);
 }
 
 .task-result-conclusion-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 12px;
+    gap: 6px 10px;
     font-size: 0.82rem;
+    color: var(--color-text-secondary);
+}
+
+.task-result-conclusion-sources {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.task-result-source-chip {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 2px 8px;
+    border-radius: var(--ui-radius-badge);
+    background: var(--color-surface-secondary);
+    font-size: 0.78rem;
+    line-height: 1.35;
+}
+
+.task-result-source-platform {
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+.task-result-source-name {
+    color: var(--color-text);
+    overflow-wrap: anywhere;
+}
+
+.task-result-conclusion-period {
+    font-size: 0.8rem;
     color: var(--color-text-secondary);
 }
 
@@ -280,9 +358,10 @@ dialog.task-results-modal::backdrop {
 
 .task-result-conclusion-actions {
     display: flex;
-    flex-wrap: wrap;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
 }
 
 .task-result-item-delete-form {
@@ -291,18 +370,23 @@ dialog.task-results-modal::backdrop {
     margin: 0;
 }
 
+.ui-shell button.task-result-delete-btn,
+.ui-shell .task-result-conclusion-actions button.task-result-delete-btn[aria-label],
 .task-result-delete-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     align-self: center;
-    width: 34px;
-    height: 34px;
-    min-height: 34px;
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
     padding: 0;
     font-size: 0.8rem;
-    border-color: rgba(239, 68, 68, 0.45);
-    color: #ef4444;
+    border: 1px solid transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--color-danger, #ef4444);
     cursor: pointer;
 }
 
@@ -311,9 +395,26 @@ dialog.task-results-modal::backdrop {
     height: 16px;
 }
 
+.task-result-delete-btn .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
 .task-result-delete-btn:hover {
     background: rgba(239, 68, 68, 0.12);
-    border-color: #ef4444;
+    border-color: rgba(239, 68, 68, 0.35);
+}
+
+.task-result-delete-btn:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 1px;
 }
 
 .task-result-delete-btn--compact {
@@ -346,10 +447,13 @@ dialog.task-results-modal::backdrop {
 }
 
 .task-result-conclusion-title {
+    flex: 1 1 auto;
+    min-width: 0;
     margin: 0;
     font-size: 1.05rem;
     font-weight: 650;
     line-height: 1.35;
+    overflow-wrap: anywhere;
 }
 
 .task-result-coverage-warn {
@@ -1116,12 +1220,50 @@ dialog.results-media-lightbox::backdrop {
 .task-answer-markdown pre { white-space: pre-wrap; }
 .task-answer-markdown :is(th, td) { padding: .35rem .65rem; border: 1px solid currentColor; }
 .task-result-conclusion-actions, .task-result-conclusion-head > .task-answer-tools { margin-inline-start: auto; }
-.task-answer-tools { display: flex; align-items: center; gap: .5rem; position: relative; }
-.task-answer-icon.ui-control { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; min-height: 34px; padding: 0; }
+.task-answer-tools { display: flex; align-items: center; gap: 4px; position: relative; }
+.ui-shell button.task-answer-icon.ui-control,
+.ui-shell button.task-answer-icon.ui-control[aria-label],
+.task-answer-icon.ui-control {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+    border: 1px solid transparent;
+    background: transparent;
+    box-shadow: none;
+}
+.task-answer-icon.ui-control:hover {
+    background: var(--color-surface-secondary);
+    border-color: var(--color-border);
+}
+.task-answer-icon.ui-control:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 1px;
+}
 .task-answer-icon .ui-icon { width: 16px; height: 16px; }
 .task-answer-formats.shell-popover-panel { right: 0; left: auto; width: max-content; min-width: 10rem; max-width: calc(100vw - 32px); }
 .task-answer-feedback:not(:empty) { position: absolute; z-index: 1; top: 100%; right: 0; width: max-content; max-width: min(14rem, 65vw); padding: .25rem .5rem; background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border); border-radius: .5rem; }
 .task-answer-feedback:empty { position: absolute; }
 @media (pointer: coarse), (max-width: 640px) {
-    .task-answer-icon.ui-control, .task-result-conclusion-actions .task-result-delete-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+    .ui-shell button.task-answer-icon.ui-control,
+    .ui-shell button.task-answer-icon.ui-control[aria-label],
+    .task-answer-icon.ui-control,
+    .ui-shell .task-result-conclusion-actions button.task-result-delete-btn[aria-label],
+    .task-result-conclusion-actions .task-result-delete-btn {
+        width: 32px;
+        min-width: 32px;
+        height: 32px;
+        min-height: 32px;
+    }
+    .ui-shell .task-results-clear-btn,
+    .task-results-clear-btn {
+        height: 28px;
+        min-height: 28px;
+        padding: 0 8px;
+        font-size: 0.74rem;
+    }
 }

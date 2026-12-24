@@ -3,6 +3,7 @@
 {% from "web/_macros.html" import empty_state_card %}
 {% from "web/_pickers.html" import work_picker %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
+{% from "web/_task_hub_toolbar.html" import scope_switch %}
 
 {% block title %}Задачи — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
@@ -71,6 +72,7 @@
                 <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
                 {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
             </div>
+            {{ scope_switch('list', _scope, page.can_team | default(false), task_filters) }}
         </div>
     </form>
 

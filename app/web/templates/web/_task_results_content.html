@@ -17,8 +17,20 @@
      {% if task.can_edit %}data-results-edit-href="{{ task.edit_href }}"{% endif %}>
     <section class="ui-card task-results-summary" aria-label="Сводка по задаче">
         <div class="task-results-summary-main">
-            <div class="task-results-badges">
+            {% set _del_kind = 'all' if mode == 'analysis' else 'collected' %}
+            {% set _del_label = 'Очистить результаты' if mode == 'analysis' else 'Удалить собранные данные' %}
+            {% set _del_title = 'Очистить результаты?' if mode == 'analysis' else 'Удалить данные задачи?' %}
+            {% set _del_confirm_label = 'Очистить' if mode == 'analysis' else 'Удалить' %}
+            {% set _del_confirm = 'Сценарий и настройки задачи сохранятся. Будут удалены все результаты анализа и связанные собранные публикации этой задачи; удалённые публикации больше не попадут в повторный сбор и анализ этой задачи. Материалы, нужные другим задачам, сохранятся для них. Восстановить удалённые данные нельзя.' if mode == 'analysis' else 'Будут удалены все собранные публикации этой задачи. Они больше не попадут в повторный сбор и анализ этой задачи. Материалы, нужные другим задачам, сохранятся для них. Восстановить удалённые данные нельзя.' %}
+            <div class="task-results-summary-top">
                 <span class="task-hub-pill task-hub-status task-hub-status--{{ task.status }}">{{ task.status_label }}</span>
+                {% if can_delete_results | default(false) and ((mode == 'analysis' and (conclusions or collected_items or unanalyzed_items)) or (mode == 'collection' and collected_items)) %}
+                {% call monitoring_result_delete_form(task.id, _del_kind, csrf | default(''), _del_confirm, _del_title, confirm_label=_del_confirm_label) %}
+                    <button type="submit" class="ui-button ui-button-danger-quiet task-results-clear-btn">{{ icon('trash') }}<span>{{ _del_label }}</span></button>
+                {% endcall %}
+                {% endif %}
+            </div>
+            <div class="task-results-badges">
                 <span class="task-hub-pill task-hub-pill--scenario">{{ icon('sparkles') }}<span>{{ mode_label }}</span></span>
                 {% if task.scenario_name and task.scenario_name != mode_label %}
                 <span class="task-hub-pill">{{ task.scenario_name }}</span>
@@ -28,17 +40,6 @@
                 {% endif %}
             </div>
             {% include "web/_task_digest_link.html" %}
-            {% set _del_kind = 'all' if mode == 'analysis' else 'collected' %}
-            {% set _del_label = 'Удалить сценарий и связанные данные' if mode == 'analysis' else 'Удалить собранные данные' %}
-            {% set _del_confirm = 'Будут удалены выводы сценария и связанные собранные публикации этой задачи. Удалённые публикации больше не попадут в повторный сбор и анализ этой задачи. Материалы, нужные другим задачам, сохранятся для них. Восстановить удалённые данные нельзя.' if mode == 'analysis' else 'Будут удалены все собранные публикации этой задачи. Они больше не попадут в повторный сбор и анализ этой задачи. Материалы, нужные другим задачам, сохранятся для них. Восстановить удалённые данные нельзя.' %}
-            {% if can_delete_results | default(false) and ((mode == 'analysis' and (conclusions or collected_items or unanalyzed_items)) or (mode == 'collection' and collected_items)) %}
-            {% call monitoring_result_delete_form(task.id, _del_kind, csrf | default(''), _del_confirm, 'Удалить данные задачи?') %}
-                <button type="submit" class="task-digest-toggle-link">{{ _del_label }}</button>
-            {% endcall %}
-            <p class="task-results-hint" data-results-quick-delete-hint>
-                {% if mode == 'analysis' %}Удалит все выводы и связанные публикации; удалённые публикации больше не попадут в повторный сбор и анализ этой задачи.{% else %}Удалит собранные публикации; они больше не попадут в повторный сбор этой задачи.{% endif %}
-            </p>
-            {% endif %}
             <div class="task-results-meta">
                 {% if task.source_names %}
                 <span>Источники: {{ task.source_names|join(', ') }}</span>
@@ -96,31 +97,18 @@
 
     {% if mode == 'analysis' %}
         {% if conclusions %}
-        <section class="task-results-section" aria-label="Выводы агента">
+        <section class="task-results-section" aria-label="Результаты анализа">
             <div class="task-results-section-head">
-                <h2>{{ icon('sparkles') }}<span>Выводы агента</span><span class="ui-count">{{ conclusions|length }}</span></h2>
-                <p class="task-results-hint">Нажмите на любой вывод, чтобы раскрыть сырые публикации для ручного анализа.</p>
-                {% if _can_del_analysis %}
-                <p class="task-results-hint" data-analysis-delete-hint>Удаление отдельного вывода не удаляет собранные публикации: посты без квитанции анализа попадут в следующий запуск, а уже покрытые повторно не анализируются.</p>
-                {% endif %}
+                <h2>{{ icon('sparkles') }}<span>Результаты анализа</span><span class="ui-count">{{ conclusions|length }}</span></h2>
             </div>
             <div class="task-results-conclusions">
                 {% for c in conclusions %}
                 {% set answer = result_answer_view('analysis', c) if c.analysis_summary and result_answer_view is defined else none %}
                 {% set stats = c.content_statistics %}
+                {% set _conclusion_sources = c.sources if c.sources is defined and c.sources else ([{'platform_label': c.platform_label, 'source_name': c.source_name}] if (c.platform_label or c.source_name) else []) %}
                 <article class="ui-card task-result-conclusion" data-result-conclusion="{{ c.id }}">
                     <header class="task-result-conclusion-head">
-                        <div class="task-result-conclusion-meta">
-                            <span class="task-result-index">#{{ loop.index }}</span>
-                            <span>{{ (c.analyzed_at or c.run_effective_at or c.analysis_date)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
-                            <span>{{ c.platform_label }}</span>
-                            <span>{{ c.source_name }}</span>
-                            {% if c.window_start %}
-                            <span>Публикации: {{ c.window_start|human_dt(tz=_tz|default('Europe/Moscow')) }}{% if c.window_end and c.window_end != c.window_start %} — {{ c.window_end|human_dt(tz=_tz|default('Europe/Moscow')) }}{% endif %}</span>
-                            {% endif %}
-                            {% if c.sentiment.score is not none %}{{ sentiment_badge(c.sentiment.score) }}{% endif %}
-                            {{ incomplete_analysis_badge(c.coverage.incomplete) }}
-                        </div>
+                        <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
                         <div class="task-result-conclusion-actions">
                             {{ answer_tools(task.id, 'analysis', c, answer) }}
                             {% if _can_del_analysis %}
@@ -129,7 +117,29 @@
                         </div>
                     </header>
 
-                    <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
+                    <div class="task-result-conclusion-details">
+                        <div class="task-result-conclusion-meta">
+                            <span class="task-result-index">#{{ loop.index }}</span>
+                            <span>{{ (c.analyzed_at or c.run_effective_at or c.analysis_date)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
+                            {% if c.sentiment.score is not none %}{{ sentiment_badge(c.sentiment.score) }}{% endif %}
+                            {{ incomplete_analysis_badge(c.coverage.incomplete) }}
+                        </div>
+                        {% if _conclusion_sources %}
+                        <div class="task-result-conclusion-sources" aria-label="Источники">
+                            {% for src in _conclusion_sources %}
+                            <span class="task-result-source-chip">
+                                {% if src.platform_label %}<span class="task-result-source-platform">{{ src.platform_label }}</span>{% endif %}
+                                {% if src.source_name %}<span class="task-result-source-name">{{ src.source_name }}</span>{% endif %}
+                            </span>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                        {% if c.window_start %}
+                        <div class="task-result-conclusion-period">
+                            Публикации: {{ c.window_start|human_dt(tz=_tz|default('Europe/Moscow')) }}{% if c.window_end and c.window_end != c.window_start %} — {{ c.window_end|human_dt(tz=_tz|default('Europe/Moscow')) }}{% endif %}
+                        </div>
+                        {% endif %}
+                    </div>
 
                     {% if c.coverage.incomplete %}
                     <div data-coverage="incomplete" role="note" class="task-result-coverage-warn">
@@ -181,7 +191,7 @@
 
                     <details class="task-result-raw-drawer" data-raw-posts-drawer>
                         <summary class="task-result-raw-summary">
-                            <span>Публикации для ручного анализа</span>
+                            <span>Смотреть собранный контент</span>
                             <span class="ui-count">{{ c.raw_posts_count }}</span>
                             <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
                         </summary>
@@ -292,18 +302,13 @@
                     <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
                 </summary>
                 <div class="task-result-raw-body">
-                    {% if _can_del_analysis %}
-                    <p class="task-results-hint mb-2" data-analysis-delete-hint>Удаление отдельного вывода не удаляет собранные публикации: посты без квитанции анализа попадут в следующий запуск, а уже покрытые повторно не анализируются.</p>
-                    {% endif %}
                     <div class="task-results-conclusions">
                         {% for c in conclusions %}
                         {% set answer = result_answer_view('analysis', c) if c.analysis_summary and result_answer_view is defined else none %}
+                        {% set _conclusion_sources = c.sources if c.sources is defined and c.sources else ([{'platform_label': c.platform_label, 'source_name': c.source_name}] if (c.platform_label or c.source_name) else []) %}
                         <article class="ui-card task-result-conclusion" data-result-conclusion="{{ c.id }}">
                             <header class="task-result-conclusion-head">
-                                <div class="task-result-conclusion-meta">
-                                    <span>{{ (c.analyzed_at or c.run_effective_at or c.analysis_date)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
-                                    <span>{{ c.source_name }}</span>
-                                </div>
+                                <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
                                 <div class="task-result-conclusion-actions">
                             {{ answer_tools(task.id, 'analysis', c, answer) }}
                             {% if _can_del_analysis %}
@@ -311,7 +316,21 @@
                             {% endif %}
                         </div>
                             </header>
-                            <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
+                            <div class="task-result-conclusion-details">
+                                <div class="task-result-conclusion-meta">
+                                    <span>{{ (c.analyzed_at or c.run_effective_at or c.analysis_date)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
+                                </div>
+                                {% if _conclusion_sources %}
+                                <div class="task-result-conclusion-sources" aria-label="Источники">
+                                    {% for src in _conclusion_sources %}
+                                    <span class="task-result-source-chip">
+                                        {% if src.platform_label %}<span class="task-result-source-platform">{{ src.platform_label }}</span>{% endif %}
+                                        {% if src.source_name %}<span class="task-result-source-name">{{ src.source_name }}</span>{% endif %}
+                                    </span>
+                                    {% endfor %}
+                                </div>
+                                {% endif %}
+                            </div>
                             {% if c.analysis_summary %}{{ answer_body(c, answer, c.analysis_summary) }}{% endif %}
                         </article>
                         {% endfor %}

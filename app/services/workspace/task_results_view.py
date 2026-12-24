@@ -804,7 +804,7 @@ async def build_task_results_payload(
             sections.append(
                 {
                     "kind": "social_conclusions",
-                    "title": "Выводы агента",
+                    "title": "Результаты анализа",
                     "items": conclusions,
                 }
             )

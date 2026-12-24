@@ -267,7 +267,7 @@ def test_list_and_calendar_share_chrome_and_calendar_reuses_list_item_card_in_mo
         assert "Список" in html and "Календарь" in html
         assert "Мои" in html and "Команда" in html
         assert 'name="status"' in html and 'name="priority"' in html
-        assert "Ждут моего решения · нет" in html
+        assert "Ждут моего решения · нет" not in html
         assert "Поручить агенту" in html
         assert "Действия" in html
         assert 'action="/web/tasks/4/quick-action"' in html

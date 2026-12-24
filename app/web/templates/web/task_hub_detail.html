@@ -173,6 +173,9 @@
 
     <div class="task-workspace-grid" data-task-workspace-grid>
     <section class="task-editor--panel task-drawer-shell" aria-label="Карточка задачи">
+        {% if embedded_editor %}
+        {% include "web/_task_header_pills.html" %}
+        {% endif %}
         <div class="task-workspace-toolbar">
         <div class="task-drawer-tabs" role="tablist" aria-label="Режимы карточки задачи">
             {% if not is_new_assist %}

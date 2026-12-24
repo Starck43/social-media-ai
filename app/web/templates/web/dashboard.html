@@ -1,7 +1,7 @@
 {% extends "web/base.html" %}
 {% set has_source_launcher = not start_here_only|default(false) %}
 {% from "web/_icons.html" import brand_icon %}
-{% from "web/_macros.html" import empty_state_card, icon with context %}
+{% from "web/_macros.html" import choice_check, empty_state_card, icon with context %}
 {% from "web/_ui_components.html" import status_chip %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сегодня — AI Assistant{% endblock %}
@@ -11,7 +11,10 @@
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/today-agenda.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-results.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-run-progress.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-run-modal.css') }}">
 <script defer src="{{ static_v('js/task-results-modal.js') }}"></script>
+<script defer src="{{ static_v('js/task-run-modal.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 {% if has_source_launcher %}
@@ -376,6 +379,10 @@
                             <ul class="today-list today-task-cards">
                                 {% for item in snoozed_rows %}
                                 <li data-today-item="{{ item.item_key }}" class="today-row today-agenda-row today-task-card" data-today-hidden-state="{{ item.actor_state or 'snoozed' }}">
+                                    <label class="today-check-wrap today-check-wrap--done today-check-wrap--status-snoozed" title="Отложено">
+                                        <input type="checkbox" disabled aria-label="Отложено: {{ item.title }}">
+                                        {{ choice_check() }}
+                                    </label>
                                     <div class="today-row-body">
                                         <div class="today-task-head">
                                             <div class="today-task-title-group">
@@ -794,6 +801,7 @@
     </div>
     {% endif %}
     {% include "web/_task_editor_dialog.html" %}
+    {% include "web/_task_run_modal.html" %}
     {% set task_chat_list = true %}{% include "web/_task_chat.html" %}
 </div>
 {% endblock %}

@@ -69,7 +69,8 @@
         'user': 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0',
         'flag': 'M5 21V4m0 0h11l-1.5 4L16 12H5',
         'download': 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
-        'copy': 'M9 9h10v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'
+        'copy': 'M9 9h10v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+        'cloud': 'M6.5 18h11a4 4 0 0 0 .8-7.92A5.5 5.5 0 0 0 7.7 8.4 3.5 3.5 0 0 0 6.5 18Z'
     } %}
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="ui-icon {{ extra|e }}" aria-hidden="true" focusable="false"><path d="{{ paths.get(name, paths['circle']) }}" /></svg>
 {%- endmacro %}
@@ -86,6 +87,28 @@
     <svg class="ui-brand" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"
          {% if decorative %}aria-hidden="true">{% else %}role="img" aria-label="{{ label }}"><title>{{ label }}</title>{% endif %}
         <path d="{{ marks[key] }}"/></svg>
+    {% else %}
+    <span class="ui-brand-name">{{ label }}</span>
+    {% endif %}
+{%- endmacro %}
+
+{# Uniform platform/connector icon with accessible label and text fallback for unknown keys. #}
+{% macro platform_icon(key, label, decorative=false) -%}
+    {% set brand_keys = ('vk', 'telegram', 'max', 'slack') %}
+    {% set outline_map = {
+        'email': 'source',
+        'onec': 'database',
+        'bitrix24': 'briefcase',
+        'yandex_disk': 'cloud',
+        'mailru_cloud': 'cloud',
+        'local_gateway': 'monitor',
+        'google_calendar': 'calendar',
+        'yandex_calendar': 'calendar-check'
+    } %}
+    {% if key in brand_keys %}
+    <span class="ui-platform-icon ui-platform-icon--{{ key }}" title="{{ label }}"{% if decorative %} aria-hidden="true"{% endif %}>{{ brand_icon(key, label, decorative=decorative) }}</span>
+    {% elif key in outline_map %}
+    <span class="ui-platform-icon ui-platform-icon--{{ key }}" title="{{ label }}"{% if decorative %} aria-hidden="true"{% else %} role="img" aria-label="{{ label }}"{% endif %}>{{ icon(outline_map[key]) }}</span>
     {% else %}
     <span class="ui-brand-name">{{ label }}</span>
     {% endif %}

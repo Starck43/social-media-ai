@@ -330,6 +330,14 @@ def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, heig
             if drawer:
                 page.goto(f"https://task.test/web/tasks?id={i}")
                 page.get_by_role("link", name="Открыть карточку").click()
+                # The tab is a valid standalone link until the deferred drawer
+                # listeners are installed in this freshly navigated document.
+                page.wait_for_function(
+                    """() => {
+                        const doc = document.querySelector("[data-unified-editor-dialog] > iframe")?.contentDocument;
+                        return doc?.readyState === "complete" && doc.body.dataset.embedded === "1";
+                    }"""
+                )
                 task = page.frame_locator("[data-unified-editor-dialog] > iframe")
             else:
                 page.goto(f"https://task.test/web/tasks/{i}")

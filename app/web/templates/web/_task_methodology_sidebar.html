@@ -20,28 +20,15 @@
         <button type="button"
                 class="ui-sidebar-close"
                 data-methodology-close
-                aria-label="Вернуться к задаче"
-                title="Вернуться к задаче">
+                aria-label="Скрыть"
+                title="Скрыть">
             {{ icon('close') }}
         </button>
     </div>
 
     <div class="task-instructions-summary">
         <strong>Версия v{{ mp.current_revision }} · используется в задаче</strong>
-        <p>Общий сценарий:
-            {% if mp.scenario_exists %}
-            <a href="/web/scenarios/{{ mp.scenario_id }}" class="underline" data-scenario-open aria-haspopup="dialog">{{ mp.scenario_name or ('Сценарий #' ~ mp.scenario_id) }}</a>
-            {% else %}
-            <span>{{ mp.scenario_name or ('Сценарий #' ~ mp.scenario_id) }} (удалён)</span>
-            {% endif %}
-        </p>
-        <p class="task-editor-meta">
-            {% if mp.is_task_override %}
-            У задачи свои инструкции. Изменения в общем сценарии не заменяют их автоматически.
-            {% else %}
-            Агент использует сохранённую в задаче версию инструкций из этого сценария.
-            {% endif %}
-        </p>
+        <p class="task-editor-meta">Агент использует версию инструкций, сохранённую в задаче.</p>
     </div>
 
     <details class="task-rev-switcher" data-revision-switcher data-history-scope="{{ mp.history_scope | default('') }}">
@@ -136,7 +123,9 @@
     <form method="post"
           action="/web/tasks/{{ task.id }}/methodology{{ _emb_q }}"
           class="task-methodology-form"
-          data-methodology-form>
+          data-methodology-form
+          data-methodology-revision="{{ mp.current_revision }}"
+          data-methodology-scenario-stamp="{{ mp.scenario_edit_stamp | default('') }}">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="expected_version" value="{{ task.version }}">
         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
@@ -153,7 +142,7 @@
         {% endif %}
 
         <div class="task-methodology-field">
-            <label for="tm-base-prompt" class="task-methodology-label">Текст инструкции</label>
+            <label for="tm-base-prompt" class="task-methodology-label">Инструкция для агента</label>
             <textarea id="tm-base-prompt"
                       name="base_prompt"
                       rows="10"
@@ -163,11 +152,18 @@
 
         {% if _draft.task_type == 'social' %}
         <div class="task-methodology-field">
-            <span class="task-methodology-label">Направления анализа</span>
-            <div class="task-methodology-pills" role="group" aria-label="Направления анализа">
+            <div class="task-methodology-choice-heading">
+                <span class="task-methodology-label">Направления анализа</span>
+                <button type="button" class="ui-button ui-button-icon ui-button-quiet task-methodology-choice-toggle"
+                        aria-controls="tm-analysis-choices" aria-expanded="true"
+                        aria-label="Показать все: направления анализа" data-methodology-choice-toggle hidden>
+                    <span class="ui-disclosure-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                </button>
+            </div>
+            <div id="tm-analysis-choices" class="task-methodology-pills" role="group" aria-label="Направления анализа">
                 {% for grp in mp.social_catalog.get('groups', []) %}
                 {% for at in grp.get('items', []) %}
-                <label class="ui-pill-btn task-methodology-pill-check" data-analysis-pill="{{ at.value }}">
+                <label class="ui-pill-btn task-methodology-pill-check" data-methodology-choice data-analysis-pill="{{ at.value }}">
                     <input type="checkbox"
                            name="analysis_types"
                            value="{{ at.value }}"
@@ -259,10 +255,17 @@
         {% set _focus_items = mp.focus_catalog.get(_draft.task_type, []) %}
         {% if _focus_items %}
         <div class="task-methodology-field">
-            <span class="task-methodology-label">Фокус анализа</span>
-            <div class="task-methodology-pills" role="group" aria-label="Фокус анализа">
+            <div class="task-methodology-choice-heading">
+                <span class="task-methodology-label">Фокус анализа</span>
+                <button type="button" class="ui-button ui-button-icon ui-button-quiet task-methodology-choice-toggle"
+                        aria-controls="tm-focus-choices" aria-expanded="true"
+                        aria-label="Показать все: фокус анализа" data-methodology-choice-toggle hidden>
+                    <span class="ui-disclosure-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                </button>
+            </div>
+            <div id="tm-focus-choices" class="task-methodology-pills" role="group" aria-label="Фокус анализа">
                 {% for item in _focus_items %}
-                <label class="ui-pill-btn task-methodology-pill-check">
+                <label class="ui-pill-btn task-methodology-pill-check" data-methodology-choice>
                     <input type="checkbox" name="focus_options" value="{{ item.value }}"
                            {% if item.value in (_draft.focus_options or []) %}checked{% endif %}>{{ choice_check() }}
                     <span>{{ item.label }}</span>
@@ -307,7 +310,7 @@
             </div>
         </div>
 
-        <div class="task-methodology-field" data-save-mode-group>
+        <div class="task-methodology-field" data-save-mode-group data-methodology-dirty-only>
             <span class="task-methodology-label">Куда сохранить изменения</span>
             <div class="task-methodology-ownership" role="radiogroup" aria-label="Куда сохранить инструкции">
                 <label class="sc-radio-card sc-radio-card--compact is-selected" data-save-mode-card="task_override">
@@ -345,7 +348,7 @@
             {% endif %}
         </div>
 
-        <div class="task-methodology-footer">
+        <div class="task-methodology-footer" data-methodology-dirty-only>
             <button type="submit" class="ui-button ui-button-soft w-full" data-methodology-save-btn>
                 {{ icon('check') }}<span>Сохранить инструкцию</span>
             </button>
@@ -354,7 +357,7 @@
     {% else %}
     <div class="task-methodology-readonly" data-methodology-readonly>
         <div class="task-methodology-field">
-            <span class="task-methodology-label">Текст инструкции</span>
+            <span class="task-methodology-label">Инструкция для агента</span>
             <p class="task-methodology-ro-text">{{ _draft.base_prompt or 'Не задан' }}</p>
         </div>
         <div class="task-methodology-field">
@@ -377,11 +380,5 @@
     <div data-diff-content></div>
 </dialog>
 {% if mp.scenario_exists %}
-<dialog class="task-workspace-dialog task-scenario-dialog" data-scenario-dialog aria-labelledby="task-scenario-title">
-    <form method="dialog" class="shell-dialog-heading">
-        <h3 id="task-scenario-title">{{ mp.scenario_name or 'Общий сценарий' }}</h3>
-        <button class="shell-icon-button" aria-label="Закрыть сценарий" autofocus>{{ icon('close') }}</button>
-    </form>
-    <iframe title="Управление общим сценарием"></iframe>
-</dialog>
+
 {% endif %}

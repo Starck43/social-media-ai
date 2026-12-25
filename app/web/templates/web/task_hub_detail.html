@@ -13,6 +13,11 @@
 </button>
 {% endif %}
 {% endmacro %}
+{% macro task_context_launcher() %}
+<button type="button" class="shell-icon-button" data-task-context-toggle hidden
+        aria-controls="task-tab-context" aria-expanded="false"
+        aria-label="Открыть боковую панель задачи" title="Боковая панель задачи">{{ icon('panel-right') }}</button>
+{% endmacro %}
 {% set embedded_editor = embedded_editor | default(false) %}
 
 {% set refs = actions.actions | map(attribute='reference') | list %}
@@ -55,7 +60,6 @@
 {% set req_manage = (request is defined and request.query_params.get('tab') == 'manage') or (edit_step | default('') == 'manage') %}
 {% set req_results = (request is defined and request.query_params.get('tab') == 'results') or (edit_step | default('') == 'results') %}
 {% set default_tab = 'results' if (req_results and not is_new_assist) else ('edit' if (req_edit and not req_manage) else ('edit' if (is_new_assist and editable) else ('agent' if (is_new_assist and can_show_agent) else 'manage'))) %}
-{% set has_tab_context = not is_new_assist or editable or can_open_dialog %}
 {% set task_questions = [] %}
 {% if can_open_dialog %}
     {% if needs_setup and editable %}
@@ -78,6 +82,11 @@
         {% set _ = task_questions.append({'label': 'Краткое резюме', 'prompt': 'Подготовь краткое резюме по выполненной задаче и её результатам.'}) %}
     {% endif %}
 {% endif %}
+{% set task_next_due = task.trigger.get('next_due_at') if task.get('trigger') and task.trigger.get('enabled') and not task.get('paused_at') and task.status in ('todo', 'in_progress') else none %}
+{% set task_completed = task.get('completed_at') if task.status == 'done' else none %}
+{% set context_runs = (receipts | default([]) | selectattr('status', 'equalto', 'done') | selectattr('run_id') | list) if not is_new_assist else [] %}
+{% set has_details_context = (not is_new_assist and (task_next_due or task_completed or context_runs)) or task_questions %}
+{% set has_tab_context = has_details_context or methodology_panel | default(none) or has_type_settings %}
 {% set _emb_q = '?embedded=1' if embedded_editor else '' %}
 {% set _manage_return = '/web/tasks/' ~ task.id ~ ('?embedded=1&tab=manage' if embedded_editor else '?tab=manage') %}
 {% set _automation = automation | default({'platforms': {}, 'sources': [], 'scenarios': []}) %}
@@ -114,11 +123,7 @@
 {% endblock %}
 
 {% block heading_tools_before_notifications %}
-{% if has_tab_context %}
-<button type="button" class="shell-icon-button" data-task-context-toggle hidden
-        aria-controls="task-tab-context" aria-expanded="false"
-        aria-label="Открыть боковую панель задачи" title="Боковая панель задачи">{{ icon('panel-right') }}</button>
-{% endif %}
+{% if has_tab_context and not embedded_editor %}{{ task_context_launcher() }}{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -180,7 +185,7 @@
     </div>
     {% endif %}
 
-    <div class="task-workspace-grid" data-task-workspace-grid>
+    <div class="task-workspace-grid ui-divider-t" data-task-workspace-grid>
     <section class="task-editor--panel task-drawer-shell" aria-label="Карточка задачи">
         {% if embedded_editor %}
         {% include "web/_task_header_pills.html" %}
@@ -222,6 +227,7 @@
             </a>
             {% endif %}
         </div>
+        {% if has_tab_context and embedded_editor %}{{ task_context_launcher() }}{% endif %}
         </div>
 
     {% if methodology_panel | default(none) and methodology_panel.drift and methodology_panel.drift.show_banner %}
@@ -377,27 +383,6 @@
             </div>
             {% endif %}
 
-            <div class="task-drawer-section" aria-labelledby="task-decisions-card">
-                <h3 id="task-decisions-card" class="task-drawer-section-label">Ждут моего решения</h3>
-                {% if actions.pending_decisions %}
-                <ul class="space-y-2">
-                    {% for decision in actions.pending_decisions %}
-                    <li class="task-editor-item">
-                        <p class="text-sm">{{ decision.label }}</p>
-                        {% if decision.reason %}<p class="ui-muted text-xs">{{ decision.reason }}</p>{% endif %}
-                        <div class="task-editor-actions">
-                            {% if 'accepted' in decision.choices %}<form method="post" action="/web/tasks/{{ task.id }}/decisions/preview{{ _emb_q }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="accepted"><button class="ui-control" type="submit">Принять…</button></form>{% endif %}
-                            {% if 'rejected' in decision.choices %}<form method="post" action="/web/tasks/{{ task.id }}/decisions/preview{{ _emb_q }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="rejected"><button class="ui-control" type="submit">Отклонить…</button></form>{% endif %}
-                            {% if decision.href %}<a class="ui-control" href="{{ decision.href }}">Открыть</a>{% endif %}
-                        </div>
-                    </li>
-                    {% endfor %}
-                </ul>
-                {% else %}
-                <p class="ui-muted text-sm">Решений не требуется.</p>
-                {% endif %}
-            </div>
-
             {% if editable or ('reopen' in refs) %}
             <div class="task-drawer-section" aria-labelledby="task-actions-heading">
                 <h3 id="task-actions-heading" class="task-drawer-section-label">Действия с задачей</h3>
@@ -505,11 +490,31 @@
             </div>
             {% endif %}
 
-            <!-- UI Card Placeholder for Task-Based Messaging & Pause Comment -->
-            <div class="task-drawer-section task-drawer-messaging-card" aria-labelledby="task-messaging-card" data-task-messaging-placeholder>
+            <div class="task-drawer-decisions" aria-labelledby="task-decisions-card">
+                <h3 id="task-decisions-card" class="task-drawer-section-label">Ждут моего решения</h3>
+                {% if actions.pending_decisions %}
+                <ul class="space-y-2">
+                    {% for decision in actions.pending_decisions %}
+                    <li class="task-editor-item">
+                        <p class="text-sm">{{ decision.label }}</p>
+                        {% if decision.reason %}<p class="ui-muted text-xs">{{ decision.reason }}</p>{% endif %}
+                        <div class="task-editor-actions">
+                            {% if 'accepted' in decision.choices %}<form method="post" action="/web/tasks/{{ task.id }}/decisions/preview{{ _emb_q }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="accepted"><button class="ui-control" type="submit">Принять…</button></form>{% endif %}
+                            {% if 'rejected' in decision.choices %}<form method="post" action="/web/tasks/{{ task.id }}/decisions/preview{{ _emb_q }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="rejected"><button class="ui-control" type="submit">Отклонить…</button></form>{% endif %}
+                            {% if decision.href %}<a class="ui-control" href="{{ decision.href }}">Открыть</a>{% endif %}
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="ui-muted text-sm">Решений не требуется.</p>
+                {% endif %}
+            </div>
+
+            <!-- Pause comments stay in this task block until the separate notes feature. -->
+            <div class="task-drawer-messaging-card" aria-labelledby="task-messaging-card" data-task-messaging-placeholder>
                 <div class="task-drawer-messaging-head">
                     <h3 id="task-messaging-card" class="task-drawer-section-label">Комментарии и переписка по задаче</h3>
-                    <span class="task-hub-pill">Скоро</span>
                 </div>
                 {% if task.get('paused_at') or task.get('pause_comment') %}
                 <div class="task-drawer-pause-entry" data-pause-entry>
@@ -525,10 +530,6 @@
                 {% else %}
                 <p class="task-editor-meta">Комментариев по задаче пока нет.</p>
                 {% endif %}
-                <div class="task-drawer-messaging-placeholder" aria-disabled="true">
-                    <input type="text" class="ui-control task-editor-input" disabled
-                           placeholder="Лента комментариев и переписка по задаче появятся в следующем обновлении…">
-                </div>
             </div>
 
             <div class="task-drawer-section" id="task-management-runs" aria-labelledby="task-results-card" data-task-run-history="/web/tasks/{{ task.id }}/run-history">
@@ -811,6 +812,7 @@
 
         {% if not is_new_assist %}
         <div class="task-drawer-pane" data-hub-tab-pane="results" {% if default_tab != 'results' %}hidden{% endif %}>
+            {% if context_runs %}<p class="task-results-notice" data-task-results-filter-status role="status" hidden></p>{% endif %}
             <div class="task-results-embedded" data-task-results-panel="/web/tasks/{{ task.id }}/results">
                 <p class="task-results-loading" role="status">
                     <span class="task-results-spinner" aria-hidden="true"></span>
@@ -849,7 +851,7 @@
         </div>
         {% endif %}
     </section>
-    {% if has_tab_context %}
+    {% if has_details_context %}
     {% include "web/_task_tab_context.html" %}
     {% endif %}
     {% if has_type_settings %}

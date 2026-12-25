@@ -134,3 +134,55 @@ async def test_activity_through_parking_drop_and_handback(drill, workspace, vk_s
             task, _ = await _issued(db, "Restored", links=[source])
             assert (await JobManager._source_activity_context(db, tenant))[1] == {task: {source}}
             await db.rollback()
+
+
+async def test_staged_readers_share_one_guard_and_hold_detached_jobs(drill, workspace, vk_sources):
+    from app.core.tenant_context import tenant_scope
+    from app.services.collection.staged_consumers import historical_consumers
+
+    tenant = workspace.tenants[0].id
+    source = vk_sources[0]
+
+    async def held(db):
+        pending = set()
+        await historical_consumers(db, source, tenant, {"sample": NOW.date()}, "current", pending, {})
+        return pending
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            with observed_schedule_imports() as imports:
+                assert not await held(db)
+            assert imports == ["app.models.scheduling.agent_task"]
+            with tenant_scope(tenant, bypass=True), observed_sql() as sql:
+                assert await held(db) == {"sample"}
+            assert not sql
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            with observed_schedule_imports() as imports:
+                assert not await held(db)
+                db.add(Job(tenant_id=tenant, job_type="collect", status="pending", run_at=NOW, payload={}))
+                await db.flush()
+                assert await held(db) == {"sample"}
+            assert not imports
+            await point.rollback()
+            assert not await held(db)
+
+
+async def test_pinned_occupancy_respects_the_storage_fence(drill, workspace, vk_sources, monkeypatch):
+    from app.models.managers import job_manager
+    from app.tasks.schedule_storage import ScheduleRetired
+
+    async def sealed(session):
+        raise ScheduleRetired("retired_schedule_reference")
+
+    with workspace.scope(), monkeypatch.context() as patch:
+        async with async_session_maker() as db:
+            await _issued(db, "Guarded", job={"task_plan": {"source_scope": "selected"}, "source_ids": [vk_sources[0]]})
+            patch.setattr(job_manager, "require_schedule_storage", sealed)
+            with (
+                observed_schedule_imports() as imports,
+                pytest.raises(ScheduleRetired, match="retired_schedule_reference"),
+            ):
+                await JobManager._source_activity_context(db, workspace.tenants[0].id)
+            assert not imports
+            await db.rollback()

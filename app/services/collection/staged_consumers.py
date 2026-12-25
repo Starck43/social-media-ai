@@ -3,7 +3,7 @@
 import json
 from types import SimpleNamespace
 
-from sqlalchemy import and_, literal, select
+from sqlalchemy import and_, literal, or_, select
 
 from app.core.pii import decrypt_pii
 from app.integrations.catalog.task_capabilities import ResourceKind
@@ -182,16 +182,31 @@ def _window_hashes(dates, task_payload, payload):
 
 
 async def historical_consumers(session, source_id, tenant_id, dates, current_fingerprint, pending, context_hashes):
-    """Resolve each historical consumer under the caller's source-storage guard."""
-    from app.core.tenant_context import current_tenant_id
+    """Check storage once under the caller's source lock before reading issued schedules."""
+    from app.core.tenant_context import current_tenant_id, is_bypass
     from app.jobs.source_activity import ACTIVE_JOB_STATUSES, SOURCE_JOB_TYPES, job_source_ids
     from app.models import AgentScenario, Job, Source
     from app.services.ai.scenario import linked_source_scenario
+    from app.services.collection.source_deletion import _source_schedule, valid_source_row_id
 
     selected = current_tenant_id()
-    if type(selected) is not int or selected != tenant_id:
+    if is_bypass() or not valid_source_row_id(selected) or not valid_source_row_id(tenant_id) or selected != tenant_id:
         # A platform bypass cannot stand in for a worker's selected workspace.
         pending.update(dates)
+        return
+    schedule = await _source_schedule(session, staged=True)
+    if schedule is None:
+        # Detached queued work may have relied on an old source default.
+        if await session.scalar(
+            select(Job.id)
+            .where(
+                Job.tenant_id == tenant_id,
+                Job.status.in_(ACTIVE_JOB_STATUSES),
+                Job.job_type.in_(SOURCE_JOB_TYPES),
+            )
+            .limit(1)
+        ):
+            pending.update(dates)
         return
     jobs = (
         await Job.objects.filter(
@@ -209,7 +224,21 @@ async def historical_consumers(session, source_id, tenant_id, dates, current_fin
         return
 
     queued_ids = {job.agent_task_id for job in jobs if job.agent_task_id is not None}
-    schedules = await Job.objects.staged_schedules(session, source_id, queued_ids)
+    query = select(
+        schedule.id,
+        schedule.job_type,
+        schedule.is_active,
+        schedule.payload,
+        schedule.trigger_config,
+        schedule.agent_scenario_id,
+        schedule.sources.any().label("has_links"),
+        schedule.sources.any((Source.id == source_id) & (Source.tenant_id == tenant_id)).label("links_source"),
+    ).where(
+        schedule.tenant_id == tenant_id,
+        schedule.job_type.in_(("analyze", "collect")),
+        or_(schedule.is_active.is_(True), schedule.id.in_(queued_ids)),
+    )
+    schedules = (await session.execute(query)).all()
     by_id = {task.id: task for task in schedules}
     if queued_ids - by_id.keys():
         pending.update(dates)

@@ -88,8 +88,23 @@ async def admit_legacy_source_job(
         stamped = await jobs._apply_tenant(db, {"tenant_id": tenant_id})
         tenant_id = stamped["tenant_id"]
         await jobs.lock_source_admission(db, tenant_id)
-        context = await jobs._source_activity_context(db, tenant_id, agent_task_id)
-        existing = source_conflict(payload, agent_task_id, *context)
+        active_jobs, readers, active_sources = await jobs._source_activity_context(db, tenant_id)
+        if active_jobs and agent_task_id not in readers:
+            # Only historical admission needs the proposed schedule's membership.
+            from sqlalchemy import select
+            from sqlalchemy.orm import selectinload
+
+            schedule = await jobs._schedule_model(db)
+            query = (
+                select(schedule)
+                .where(schedule.tenant_id == tenant_id, schedule.id == agent_task_id)
+                .options(selectinload(schedule.sources))
+                .execution_options(populate_existing=True)
+            )
+            row = (await db.execute(query)).scalar_one_or_none()
+            if row is not None:
+                readers[row.id] = {source.id for source in row.sources if source.tenant_id == tenant_id}
+        existing = source_conflict(payload, agent_task_id, active_jobs, readers, active_sources)
         if existing is not None:
             if session is None:
                 db.expunge(existing)

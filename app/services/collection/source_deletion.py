@@ -190,11 +190,6 @@ async def verified_source_contraction(session: AsyncSession):
         session.info.pop(verified_source_contraction, None)
 
 
-async def legacy_source_storage(session: AsyncSession, *, staged: bool = False) -> bool:
-    """A staged cleanup must also rule out unlinked, workspace-wide readers."""
-    return await _source_schedule(session, staged=staged) is not None
-
-
 async def _source_schedule(session: AsyncSession, *, staged: bool = False):
     """Resolve the model only for an intact store. Retirement requires both source seals."""
     from sqlalchemy import text

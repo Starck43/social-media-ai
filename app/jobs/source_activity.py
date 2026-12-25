@@ -23,15 +23,21 @@ def source_in_task_platform_scope(source: Any, platforms: set[str]) -> bool:
     return isinstance(key, str) and key.lower() in platforms
 
 
+def admitted_source_scope(payload: Any) -> str | None:
+    """A recognized plan owns membership even when its admitted list is empty."""
+    plan = payload.get("task_plan") if isinstance(payload, dict) else None
+    scope = plan.get("source_scope") if isinstance(plan, dict) else None
+    return scope if scope in {"selected", "discovery", "all"} else None
+
+
 def job_source_ids(payload: Any, task_id: int | None, task_sources: dict[int, set[int]], active: set[int]) -> set[int]:
     """Match handler precedence: linked task sources, all active, then payload.
 
     A missing/deleted task falls back to the payload, just like the worker.
     Malformed legacy payloads conservatively occupy all active sources.
     """
-    plan = payload.get("task_plan") if isinstance(payload, dict) else None
-    scope = plan.get("source_scope") if isinstance(plan, dict) else None
-    if scope in {"selected", "discovery", "all"}:
+    scope = admitted_source_scope(payload)
+    if scope is not None:
         # New-plan admission stores the authorized source snapshot on the job.
         # Use it instead of every source historically linked to the task. A
         # discovery plan may add reusable sources only after admission, so its
@@ -42,7 +48,7 @@ def job_source_ids(payload: Any, task_id: int | None, task_sources: dict[int, se
         if isinstance(raw, list) and all(type(value) is int and value > 0 for value in raw) and raw:
             return set(raw)
         if scope == "selected":
-            selected = plan.get("source_ids")
+            selected = payload["task_plan"].get("source_ids")
             if isinstance(selected, list) and selected and all(type(value) is int and value > 0 for value in selected):
                 return set(selected)
         return active

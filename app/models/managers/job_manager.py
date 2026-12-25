@@ -568,33 +568,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                 raise ValueError(f"Task {task_id} belongs to workspace outside the job's scope")
             return None
 
-    async def staged_schedules(self, session: AsyncSession, source_id: int, queued_ids: set[int]):
-        """Read active and still queued settings without loading historical relationships."""
-        from sqlalchemy import or_, select
-
-        from app.core.tenant_context import TenantContextError, current_tenant_id
-        from app.models.collection.source import Source
-
-        tenant_id = current_tenant_id()
-        if not valid_job_key(tenant_id):
-            raise TenantContextError("Staged schedule lookup requires a selected workspace")
-        schedule = await self._schedule_model(session)
-        query = select(
-            schedule.id,
-            schedule.job_type,
-            schedule.is_active,
-            schedule.payload,
-            schedule.trigger_config,
-            schedule.agent_scenario_id,
-            schedule.sources.any().label("has_links"),
-            schedule.sources.any((Source.id == source_id) & (Source.tenant_id == tenant_id)).label("links_source"),
-        ).where(
-            schedule.tenant_id == tenant_id,
-            schedule.job_type.in_(("analyze", "collect")),
-            or_(schedule.is_active.is_(True), schedule.id.in_(queued_ids)),
-        )
-        return (await session.execute(query)).all()
-
     async def pipeline_schedule_state(self, task_id: int):
         """Recheck live activation without reloading the admitted configuration."""
         from sqlalchemy import select
@@ -608,11 +581,11 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             return (await db.execute(query)).one_or_none()
 
     @staticmethod
-    async def _source_activity_context(session: "AsyncSession", tenant_id: int, task_id: int | None = None):
-        """Batch-load job/task memberships using the worker's source precedence."""
+    async def _source_activity_context(session: AsyncSession, tenant_id: int, *, progress: bool = False):
+        """Read occupancy from issued jobs. Only unpinned jobs depend on live source links."""
         from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
 
+        from app.jobs.source_activity import ACTIVE_JOB_STATUSES, SOURCE_JOB_TYPES, admitted_source_scope
         from app.models.collection.source import Source
         from app.models.scheduling.job import Job
 
@@ -622,8 +595,8 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                     select(Job)
                     .where(
                         Job.tenant_id == tenant_id,
-                        Job.status.in_(["pending", "running"]),
-                        Job.job_type.in_(["collect", "analyze"]),
+                        Job.status.in_(ACTIVE_JOB_STATUSES),
+                        Job.job_type.in_(SOURCE_JOB_TYPES),
                     )
                     .order_by(Job.id)
                     .execution_options(populate_existing=True)
@@ -632,33 +605,43 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             .scalars()
             .all()
         )
-        task_ids = {job.agent_task_id for job in jobs if job.agent_task_id is not None}
-        if task_id is not None:
-            task_ids.add(task_id)
-        tasks = []
-        if task_ids:
+        issued = [job for job in jobs if job.agent_task_id is not None]
+        unpinned = {job.agent_task_id for job in issued if admitted_source_scope(job.payload) is None}
+        hints = {job.agent_task_id for job in issued if progress and job.job_type == "collect"}
+        task_sources: dict[int, set[int]] = {}
+        inline = {}
+        if unpinned or hints:
             schedule = await JobManager._schedule_model(session)
-            tasks = (
-                (
-                    await session.execute(
-                        select(schedule)
-                        .where(schedule.tenant_id == tenant_id, schedule.id.in_(task_ids))
-                        .options(selectinload(schedule.sources))
-                        .execution_options(populate_existing=True)
-                    )
+            if unpinned:
+                # Retain a key for an empty local schedule. Only a missing schedule
+                # may fall back to payload IDs. Filter foreign links in the JOIN.
+                query = (
+                    select(schedule.id.label("schedule_id"), Source.id.label("source_id"))
+                    .select_from(schedule)
+                    .outerjoin(schedule.sources.and_(Source.tenant_id == tenant_id))
+                    .where(schedule.tenant_id == tenant_id, schedule.id.in_(unpinned))
+                    .execution_options(populate_existing=True)
                 )
-                .scalars()
-                .all()
-            )
-        task_sources = {
-            task.id: {source.id for source in task.sources if source.tenant_id == tenant_id} for task in tasks
-        }
-        task_payloads = {task.id: task.payload if isinstance(task.payload, dict) else {} for task in tasks}
-        for job in jobs:
-            if job.job_type == "collect":
-                payload = job.payload if isinstance(job.payload, dict) else {}
-                task_payload = task_payloads.get(job.agent_task_id, {})
-                job._analysis_inline = bool(task_payload.get("analyze_inline", payload.get("analyze_inline", False)))
+                for task_id, source_id in (await session.execute(query)).all():
+                    ids = task_sources.setdefault(task_id, set())
+                    if source_id is not None:
+                        ids.add(source_id)
+            if hints:
+                # A JSON null explicitly disables inline analysis. Only an absent
+                # key inherits the job hint, as in the worker's dict.get default.
+                flag = schedule.payload["analyze_inline"]
+                query = select(schedule.id, flag).where(
+                    schedule.tenant_id == tenant_id, schedule.id.in_(hints), flag.is_not(None)
+                )
+                inline = dict((await session.execute(query)).all())
+        elif issued:
+            # An admitted selection cannot authorize a stale post-switch reference.
+            await require_schedule_storage(session)
+        if progress:
+            for job in jobs:
+                if job.job_type == "collect":
+                    payload = job.payload if isinstance(job.payload, dict) else {}
+                    job._analysis_inline = bool(inline.get(job.agent_task_id, payload.get("analyze_inline", False)))
         active = set(
             (
                 await session.execute(
@@ -855,7 +838,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         if type(tenant_id) is not int or tenant_id <= 0 or is_bypass():
             raise TenantContextError("Source progress requires a concrete workspace")
         async with async_session_maker() as session:
-            jobs, task_sources, active = await self._source_activity_context(session, tenant_id)
+            jobs, task_sources, active = await self._source_activity_context(session, tenant_id, progress=True)
             recorded_source = cast(Job.result, JSONB)
             history = list(
                 (

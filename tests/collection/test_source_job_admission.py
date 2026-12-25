@@ -229,6 +229,16 @@ class Session:
             return Result([tid])
         rows = {Job: self.f.jobs, Task: list(self.f.tasks.values()), Source: list(self.f.sources.values())}[model]
         rows = [row for row in rows if matches(row, query)]
+        if model is Task and description["name"] == "schedule_id":
+            return Result(
+                [
+                    (row.id, source_id)
+                    for row in rows
+                    for source_id in (
+                        [source.id for source in row.sources if source.tenant_id == row.tenant_id] or [None]
+                    )
+                ]
+            )
         if description["name"] == "id":
             return Result([row.id for row in rows])
         return Result(rows)

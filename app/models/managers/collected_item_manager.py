@@ -729,8 +729,7 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
         self, session: Any, source_id: int, tenant_id: int, hashes: Sequence[str], current_fingerprint: str
     ) -> set[str]:
         """Keep staged rows needed by another active or queued context in its date window."""
-        from app.models import AnalyzedContentReceipt, CollectedItem, Job
-        from app.services.collection.source_deletion import legacy_source_storage
+        from app.models import AnalyzedContentReceipt, CollectedItem
         from app.services.collection.staged_consumers import canonical_consumers, historical_consumers
 
         rows = (
@@ -751,21 +750,9 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
         # Never delete a later arrival missing from the locked candidate set.
         dates = {row.content_hash: row.published_at.date() if row.published_at is not None else None for row in rows}
         pending.update(set(hashes) - dates.keys())
-        if await legacy_source_storage(session, staged=True):
-            await historical_consumers(
-                session, source_id, tenant_id, dates, current_fingerprint, pending, context_hashes
-            )
-        elif await session.scalar(
-            select(Job.id)
-            .where(
-                Job.tenant_id == tenant_id,
-                Job.status.in_(("pending", "running")),
-                Job.job_type.in_(("analyze", "collect")),
-            )
-            .limit(1)
-        ):
-            # Detached queued work may have relied on the old source default.
-            return set(hashes)
+        await historical_consumers(session, source_id, tenant_id, dates, current_fingerprint, pending, context_hashes)
+        if pending.issuperset(dates):
+            return pending
         if context_hashes:
             fingerprints = list({fingerprint for fingerprint, _ in context_hashes})
             all_hashes = set().union(*context_hashes.values())

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager, redirect_stdout
+from inspect import CORO_CLOSED, getcoroutinestate
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -206,6 +207,8 @@ def test_result_cli_reads_with_fresh_operator_and_explicit_workspace(monkeypatch
 def test_result_cli_rejects_a_stale_operator_before_any_workspace_read(monkeypatch, operator_storage, fresh_is_present):
     operator_storage.fresh.is_platform_admin = False
     operator_storage.user.return_value = operator_storage.fresh if fresh_is_present else None
+    runner = Mock(wraps=tasks._run_task_platform)
+    monkeypatch.setattr(tasks, "_run_task_platform", runner)
     lookup = AsyncMock(side_effect=AssertionError("Read reached with stale authority"))
     monkeypatch.setattr(task_results, "_history_subject", lookup)
 
@@ -215,6 +218,8 @@ def test_result_cli_rejects_a_stale_operator_before_any_workspace_read(monkeypat
     operator_storage.user.assert_awaited_once_with(id=operator_storage.stale.id, is_active=True)
     operator_storage.workspace.assert_not_awaited()
     lookup.assert_not_awaited()
+    runner.assert_called_once()
+    assert getcoroutinestate(runner.call_args.args[0]) == CORO_CLOSED
 
 
 def test_result_cli_hides_an_unexpected_storage_diagnostic(monkeypatch, operator_storage, result_session):

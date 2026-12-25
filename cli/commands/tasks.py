@@ -7,6 +7,7 @@ operator transport.
 
 from __future__ import annotations
 
+from contextlib import closing
 from enum import Enum
 from functools import wraps
 
@@ -126,7 +127,8 @@ def _run_task_platform(coro):
             return await coro
 
     try:
-        with tenant_scope(bypass=True), operator_permission_scope():
+        # A failed operator check leaves the command coroutine unstarted.
+        with closing(coro), tenant_scope(bypass=True), operator_permission_scope():
             return asyncio.run(_authenticated())
     except LegacyExecutionTransferred as error:
         from .task_output import task_print

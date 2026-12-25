@@ -193,6 +193,13 @@ async def _load_task(task_id: int | None):
     return task
 
 
+async def _refresh_task_sources(task) -> None:
+    """Pick up new lanes without replacing the job's admitted plan or action settings."""
+    current = await _load_task(task.id)
+    if current is not None:
+        task.sources = current.sources
+
+
 async def _replay_lane_owner(payload, snapshot):
     """Only a live replay of the original persisted job can still use its private lanes."""
     from sqlalchemy import select
@@ -247,9 +254,8 @@ async def _resolve_sources(
     from app.models import Source
 
     if task is not None:
-        # `sources` is a plain m2m, so the prefetch is not tenant-filtered: keep
-        # only the task's own workspace (link writes validate this, this is the
-        # runtime backstop for rows created before that check existed).
+        # Older snapshots may predate workspace validation. A foreign-only
+        # selection must not fall through to the all-active default.
         task_sources = [s for s in (task.sources or []) if s.tenant_id == task.tenant_id]
         foreign = [s.id for s in (task.sources or []) if s.tenant_id != task.tenant_id]
         if foreign:
@@ -1141,9 +1147,7 @@ async def _handle_collect_with_access(
             owner_error_code=connection_owner_error,
         )
         if population and (population.get("created") or population.get("reused")):
-            # The lanes exist now — read the task's sources again so this run
-            # picks them up.
-            task = await _load_task(payload.get("agent_task_id")) or task
+            await _refresh_task_sources(task)
 
     # Mention lanes: the task's own «Что искать» phrases become task-owned
     # SEARCH lanes before the sources are resolved, so they join this same
@@ -1153,9 +1157,7 @@ async def _handle_collect_with_access(
     if task is not None and _log_id(getattr(task, "id", None)) is not None and not connection_owner_error:
         mention = await _run_mention_lanes_step(task, task_payload=task_payload, dry_run=dry_run)
         if mention and (mention.get("created") or mention.get("linked")):
-            # The lanes exist now — read the task's sources again so this run
-            # picks them up.
-            task = await _load_task(payload.get("agent_task_id")) or task
+            await _refresh_task_sources(task)
 
     discovered_source_ids = list(
         dict.fromkeys((*(population or {}).get("source_ids", []), *(mention or {}).get("source_ids", [])))

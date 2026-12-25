@@ -545,28 +545,76 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         )
 
     async def schedule_for_job(self, task_id: int, *, session: AsyncSession | None = None):
-        """Load worker inputs only in the job workspace, even under platform bypass."""
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
+        """Resolve a worker's execution values without attaching an editable schedule."""
+        from types import SimpleNamespace
 
+        from sqlalchemy import func, select
+        from sqlalchemy.orm import joinedload
+
+        from app.models.analysis.agent_scenario import AgentScenario
         from app.models.collection.source import Source
+        from app.services.collection.source_deletion import schedule_link_table
 
         tenant_id = self._job_workspace(task_id)
         async with self._get_owned_session(session) as db:
             schedule = await self._schedule_model(db)
-            task = await db.scalar(
-                select(schedule)
-                .where(schedule.tenant_id == tenant_id, schedule.id == task_id)
-                .options(
-                    selectinload(schedule.sources).selectinload(Source.platform), selectinload(schedule.agent_scenario)
-                )
+            links = schedule_link_table(schedule).c
+            # Read explicit membership with the inputs. A disappearing link must
+            # never turn a scoped job into a request for every workspace source.
+            source_ids = (
+                select(func.array_agg(links.source_id))
+                .where(links.agent_task_id == schedule.id)
+                .correlate(schedule)
+                .scalar_subquery()
             )
-            if task is not None:
-                return task
-            # Only a genuinely missing live row may use the job's payload fallback.
-            if await db.scalar(select(schedule.id).where(schedule.id == task_id)) is not None:
-                raise ValueError(f"Task {task_id} belongs to workspace outside the job's scope")
-            return None
+            query = select(
+                schedule.id,
+                schedule.tenant_id,
+                schedule.name,
+                schedule.job_type,
+                schedule.is_active,
+                schedule.cron_expr,
+                schedule.launch_job_id,
+                schedule.payload,
+                schedule.dry_run,
+                schedule.trigger_type,
+                schedule.trigger_config,
+                schedule.action_type,
+                schedule.rate_limit_per_hour,
+                schedule.cooldown_seconds,
+                schedule.agent_scenario_id,
+                source_ids.label("source_ids"),
+            ).where(schedule.tenant_id == tenant_id, schedule.id == task_id)
+            row = (await db.execute(query)).mappings().one_or_none()
+            if row is None:
+                # Only a genuinely missing live row may use the job's payload fallback.
+                if await db.scalar(select(schedule.id).where(schedule.id == task_id)) is not None:
+                    raise ValueError(f"Task {task_id} belongs to workspace outside the job's scope")
+                return None
+
+            values = dict(row)
+            ids = values.pop("source_ids")
+            sources = []
+            if ids:
+                selected = (
+                    select(Source)
+                    .where(Source.tenant_id == tenant_id, Source.id.in_(ids))
+                    .options(joinedload(Source.platform))
+                    .order_by(Source.id)
+                )
+                sources = list(await db.scalars(selected))
+                if len(sources) != len(ids):
+                    raise ValueError("A linked source is unavailable to this task")
+            scenario = None
+            if row["agent_scenario_id"] is not None:
+                scenario = await db.scalar(
+                    select(AgentScenario).where(
+                        AgentScenario.tenant_id == tenant_id, AgentScenario.id == row["agent_scenario_id"]
+                    )
+                )
+                if scenario is None:
+                    raise ValueError("Scenario is unavailable in this workspace")
+            return SimpleNamespace(**values, sources=sources, agent_scenario=scenario)
 
     async def pipeline_schedule_state(self, task_id: int):
         """Recheck live activation without reloading the admitted configuration."""

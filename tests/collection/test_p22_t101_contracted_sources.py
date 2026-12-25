@@ -526,3 +526,46 @@ async def test_negative_schedule_cannot_impersonate_a_canonical_reader(drill, wo
             with pytest.raises(SourceDeleteScopeError):
                 await reviewed_source_delete(db, source_id=source, tenant_id=tenant)
             assert await db.get(Source, source) is not None
+
+
+@pytest.mark.parametrize("change", ["released", "deleted", "malformed"])
+async def test_source_detail_does_not_revive_a_stale_schedule_mapping(drill, workspace, vk_sources, change):
+    from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
+    from app.services.planner.legacy_migration import compatibility_writer
+    from app.types import ActionType
+    from app.web.sources import _source_canonical_tasks, _source_hints
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db:
+            task = await create_legacy_schedule(
+                session=db, name="Private reader", job_type="collect", cron_expr="@once"
+            )
+            lane = await _lane(db, workspace, vk_sources[0], owner_task_id=task.id)
+            await seed_source_links(db, task.id, [lane])
+            card = await compatibility_writer.agent(db, task, owner_user_id=workspace.user.id)
+            identity = await task_service.action_actor(db, ActionType.VIEW)
+
+            async def visible():
+                return [row["id"] for row in await _source_canonical_tasks(db, lane, identity)]
+
+            assert await visible() == [card.id]
+            point = await db.begin_nested()
+            if change == "released":
+                await db.execute(update(Source).filter_by(id=lane).values(owner_task_id=None))
+            else:
+                changed = await db.execute(
+                    update(LegacyTaskId)
+                    .filter_by(tenant_id=tenant, legacy_namespace=AGENT_NAMESPACE, legacy_id=task.id)
+                    .values(details={"deleted": True if change == "deleted" else "false"})
+                )
+                assert changed.rowcount == 1
+            assert await visible() == []
+            # A hidden reader is still evidence against destructive cleanup.
+            row = await db.get(Source, lane, populate_existing=True)
+            hints = await _source_hints(db, [row], can_view_legacy=True, identity=identity, count_usage=True)
+            assert lane in hints.blockers and hints.usage == {lane: 1}
+            assert task.name not in hints.blockers[lane]
+            await point.rollback()
+            assert await visible() == [card.id]

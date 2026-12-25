@@ -349,7 +349,6 @@ def _task_module(path):
             "app.core.database": NS(new_session=lambda: session),
             "app.core.config": NS(settings=NS(SCHEDULER_TIMEZONE="UTC")),
             "app.models": NS(
-                AgentTask=NS(id=1, objects=manager),
                 Tenant=NS(objects=NS(get=AsyncMock(return_value=NS()))),
                 Source=NS(objects=NS(filter=AsyncMock(return_value=[]))),
             ),

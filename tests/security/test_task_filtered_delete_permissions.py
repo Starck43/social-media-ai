@@ -7,7 +7,7 @@ import pytest
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import PermissionDeniedError
-from app.core.tenant_context import tenant_scope
+from app.core.tenant_context import TenantContextError, tenant_scope
 from app.models import AgentTask, Job
 from app.models.managers.base_manager import BaseManager
 from app.tasks.schedule_commands import ScheduleCommands
@@ -150,7 +150,8 @@ async def test_retired_single_edit_keeps_schedule_and_queue(workspace, changes):
             assert not (await ScheduleCommands().stop(task.id, is_active=False)).is_active
     with workspace.scope(), pytest.raises(ScheduleRetired, match="retired_schedule_update"):
         await ScheduleCommands().stop(task.id, **changes)
-    with tenant_scope(bypass=True), pytest.raises(ScheduleRetired, match="retired_schedule_update"):
+    # A platform grant cannot choose an owning workspace for a single-row change.
+    with tenant_scope(bypass=True), pytest.raises(TenantContextError, match="require the owning workspace"):
         await ScheduleCommands().stop(task.id, **changes)
     with workspace.scope():
         stored = await schedule_rows.get(id=task.id)
@@ -211,7 +212,9 @@ async def test_retired_delete_preserves_schedule_alias_lane_and_queue(workspace,
     task, job = await _schedule(workspace)
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
-            mirror = await compatibility_writer.agent(db, task, owner_user_id=workspace.user.id)
+            current = await schedule_rows.get(id=task.id, session=db)
+            assert current is not None and current.tenant_id == task.tenant_id
+            mirror = await compatibility_writer.agent(db, current, owner_user_id=workspace.user.id)
             shared = await db.get(Source, vk_sources[0])
             lane = Source(
                 tenant_id=task.tenant_id,
@@ -272,7 +275,9 @@ async def test_historical_delete_keeps_caller_rollback_and_grants(workspace, fil
             assert not await ScheduleCommands().reject_delete(task.id)
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
-            mirror = await compatibility_writer.agent(db, task, owner_user_id=workspace.user.id)
+            current = await schedule_rows.get(id=task.id, session=db)
+            assert current is not None and current.tenant_id == task.tenant_id
+            mirror = await compatibility_writer.agent(db, current, owner_user_id=workspace.user.id)
         lookup = select(LegacyTaskId).filter_by(tenant_id=task.tenant_id, legacy_namespace="agent", legacy_id=task.id)
         async with async_session_maker() as db:
             if filtered:

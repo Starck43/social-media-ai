@@ -402,7 +402,6 @@ def task_pause(
     """Pause or resume one task in the required workspace."""
 
     from app.core.tenant_context import tenant_scope
-    from app.models import AgentTask
     from cli.commands.task_output import task_print as rprint
     from tests.shared.legacy_schedules import schedule_rows
     from tests.shared.legacy_task_edits import update_legacy_schedule
@@ -412,7 +411,7 @@ def task_pause(
         from cli._tenant import tenant_label
 
         with tenant_scope(tenant_id):
-            matches: list[AgentTask] = await schedule_rows.filter(name=name, tenant_id=tenant_id)
+            matches = await schedule_rows.filter(name=name, tenant_id=tenant_id)
             if not matches:
                 rprint("[yellow]Not found[/yellow]")
                 raise typer.Exit(EXIT_TARGET_UNRESOLVED)
@@ -468,7 +467,7 @@ def task_update(
     import json as _json
 
     from app.core.tenant_context import tenant_scope
-    from app.models import AgentTask, Tenant
+    from app.models import Tenant
     from app.services.collection.intent import (
         CollectionIntentError,
         apply_collection,
@@ -508,7 +507,7 @@ def task_update(
     async def _run():
         tenant_id = await _require_explicit_tenant(tenant)
         with tenant_scope(tenant_id):
-            matches: list[AgentTask] = await schedule_rows.filter(name=name, tenant_id=tenant_id)
+            matches = await schedule_rows.filter(name=name, tenant_id=tenant_id)
             if not matches:
                 rprint("[yellow]Not found[/yellow]")
                 raise typer.Exit(EXIT_TARGET_UNRESOLVED)

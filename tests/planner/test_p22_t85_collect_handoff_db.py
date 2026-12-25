@@ -233,6 +233,9 @@ async def test_operator_fixture_cleanup_respects_transfer_and_scope(workspace, v
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await delete_legacy_schedule(schedule_id)
         assert is_bypass() and current_tenant_id() is None
+        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+            await delete_legacy_schedules(id=schedule_id)
+        assert is_bypass() and current_tenant_id() is None
         assert not await delete_legacy_schedule(2**31 - 1)
     with workspace.scope(1):
         assert not await delete_legacy_schedule(schedule_id)

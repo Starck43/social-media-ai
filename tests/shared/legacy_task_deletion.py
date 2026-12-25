@@ -92,6 +92,13 @@ async def delete_legacy_schedule(instance_id: int, *, session: AsyncSession | No
             return True
 
 
+def _locked_workspace(task: AgentTask):
+    """After a trusted cross-workspace scan, validate each locked row in its own workspace."""
+    if is_bypass() and current_tenant_id() is None:
+        return tenant_scope(task.tenant_id)
+    return nullcontext()
+
+
 @require_permission("agenttask", ActionType.DELETE)
 async def delete_legacy_schedules(session: AsyncSession | None = None, **filters: Any) -> int:
     from app.models.scheduling.agent_task import AgentTask
@@ -116,9 +123,11 @@ async def delete_legacy_schedules(session: AsyncSession | None = None, **filters
             )
         )
         for task in locked:
-            manager._require_job_retention_permission(task.job_type)
-            await compatibility_writer.require_agent_writer(db, task)
+            with _locked_workspace(task):
+                manager._require_job_retention_permission(task.job_type)
+                await compatibility_writer.require_agent_writer(db, task)
         for task in locked:
-            await _delete_locked(db, task)
+            with _locked_workspace(task):
+                await _delete_locked(db, task)
         await db.flush()
         return len(locked)

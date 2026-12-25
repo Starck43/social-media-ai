@@ -793,6 +793,25 @@ async def test_public_action_link_cannot_bypass_import_or_rewrite_history(drill,
         assert not await BotAction.objects.exists()
 
 
+@pytest.mark.parametrize("field", ["tenant_id", "agent_task_id", "source_id", "agent_scenario_id", "analytics_id"])
+async def test_invalid_action_import_stops_before_storage_or_locks(drill, workspace, field):
+    from app.models import BotAction
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task = await _schedule(db, tenant, "Historical")
+            values = {"agent_task_id": task, field: float(tenant) if field == "tenant_id" else True}
+            with observed_schedule_imports() as imports, observed_sql() as queries:
+                with pytest.raises(PermissionError, match="Action (origin workspace|reference outside)"):
+                    await BotAction.objects.create(session=db, **values)
+                assert queries == [] and imports == []
+            assert not await BotAction.objects.exists(session=db)
+            assert (await BotAction.objects.create(session=db, agent_task_id=task)).agent_task_id == task
+            await db.rollback()
+
+
 async def test_action_history_import_requires_an_explicit_workspace_in_bypass(drill, workspace):
     from app.core.tenant_context import tenant_scope
     from app.models import BotAction

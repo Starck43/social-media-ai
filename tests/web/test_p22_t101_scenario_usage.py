@@ -388,3 +388,73 @@ async def test_renamed_parked_fk_cannot_authorize_scenario_detachment(drill):
             with pytest.raises(RuntimeError, match="scenario guard missing"):
                 await _legacy_scenario_storage(db)
             await point.rollback()
+
+
+@pytest.mark.parametrize("replacement", ["missing", "decoy", "wrong_column"])
+async def test_parked_scenario_seal_requires_the_original_schedule_table(drill, workspace, vk_sources, replacement):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            async with async_session_maker() as db:
+                point = await db.begin_nested()
+                if replacement == "wrong_column":
+                    await db.execute(text("""
+                        ALTER TABLE t101_hold.agent_tasks
+                        ADD CONSTRAINT t101_no_scenario CHECK (launch_job_id IS NULL)
+                    """))
+                else:
+                    await db.execute(text("ALTER TABLE t101_hold.agent_tasks RENAME TO hidden_schedules"))
+                    if replacement == "decoy":
+                        await db.execute(text("""
+                            CREATE TABLE t101_hold.agent_tasks (
+                                agent_scenario_id integer REFERENCES t12_drill.agent_scenarios(id) ON DELETE SET NULL,
+                                CONSTRAINT t101_no_scenario CHECK (agent_scenario_id IS NULL)
+                            )
+                        """))
+                with pytest.raises(RuntimeError, match="scenario guard missing"):
+                    await linked_source_scenario(vk_sources[0], tenant, session=db)
+                assert db.get_nested_transaction() is point and await db.scalar(select(1)) == 1
+                await point.rollback()
+
+
+async def test_action_and_scenario_history_after_committed_removal_and_restore(drill, workspace, linked, vk_sources):
+    import os
+
+    from app.models import BotAction
+    from app.tasks.schedule_storage import ScheduleRetired
+    from tests.shared.legacy_source_links import seed_source_links
+    from tests.shared.maintenance_storage import committed_contraction
+
+    if not os.getenv("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone")
+    sid, tid = linked
+    tenant = workspace.tenants[0].id
+    source = vk_sources[0]
+    with workspace.scope():
+        async with committed_contraction():
+            with observed_schedule_imports(managers=True) as imports, observed_sql() as queries:
+                async with async_session_maker() as db, db.begin():
+                    with pytest.raises(ScheduleRetired):
+                        await BotAction.objects.action_limits(71, session=db)
+                    with pytest.raises(ScheduleRetired):
+                        await BotAction.objects.create(session=db, agent_task_id=71)
+                    assert await linked_source_scenario(source, tenant, session=db) is None
+                    assert (await BotAction.objects.create(session=db, source_id=source)).agent_task_id is None
+                assert await active_scenario_schedules(tenant, sid) == []
+                result = await scenario_service.delete_scenario_safely(sid, tenant_id=tenant)
+                assert result["deleted"] and result["paused_tasks"] == 1 and result["detached_legacy_tasks"] == 0
+                assert imports == []
+                assert not any("FROM t12_drill.agent_tasks" in q for q in queries)
+        restored = await AgentScenario.objects.create(name="Restored", base_prompt="Synthetic")
+        task = await create_legacy_schedule(
+            name="Restored", job_type="analyze", cron_expr="@once", agent_scenario_id=restored.id, is_active=False
+        )
+        async with async_session_maker() as db, db.begin():
+            assert (await db.get(Task, tid)).paused_at is not None
+            assert await db.get(AgentScenario, sid) is None
+            await seed_source_links(db, task.id, [source])
+            assert (await linked_source_scenario(source, tenant, session=db)).id == restored.id
+            assert (await BotAction.objects.action_limits(task.id, session=db)).id == task.id
+            imported = await BotAction.objects.create(session=db, agent_task_id=task.id, source_id=source)
+            assert imported.agent_task_id == task.id and imported.tenant_id == tenant
+            await db.rollback()

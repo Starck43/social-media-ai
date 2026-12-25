@@ -14,6 +14,8 @@ if (typeof window !== 'undefined' && window.parent !== window) {
 function chatApp() {
         return {
             panelOpen: true,
+            compactContext: false,
+            commandsOpen: false,
             workspaceTab: 'context',
             panelLoading: false,
             panelError: '',
@@ -79,16 +81,23 @@ function chatApp() {
             csrf: document.querySelector('input[name="_csrf"]')?.value || '',
 
             init() {
+                this._contextMedia = window.matchMedia?.('(max-width: 1199px)');
+                const setLayout = () => {
+                    this.compactContext = Boolean(this._contextMedia?.matches);
+                    let desktopOpen = true;
+                    try { desktopOpen = sessionStorage.getItem('chat.workspace.panel') !== 'closed'; } catch (_) {}
+                    // A desktop preference must never automatically obscure the phone transcript.
+                    this.panelOpen = !this.isEmbedded && !this.compactContext && desktopOpen;
+                    this.commandsOpen = false;
+                    this.$nextTick(() => this.syncWorkspacePanel());
+                };
+                setLayout();
+                this._contextMedia?.addEventListener('change', setLayout);
+                this._contextLayoutChanged = setLayout;
                 try {
-                    const savedPanel = sessionStorage.getItem('chat.workspace.panel');
-                    const isCompact = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1199px)').matches;
-                    this.panelOpen = isCompact ? savedPanel === 'open' : savedPanel !== 'closed';
                     const savedTab = sessionStorage.getItem('chat.workspace.tab');
                     if (['context', 'decisions', 'runs', 'materials'].includes(savedTab)) this.workspaceTab = savedTab;
-                } catch (_) { /* Storage may be unavailable in private sessions. */ }
-                // A direct ?embedded=1 URL has no panel toggle either. Keep the
-                // standalone preference intact and the transcript unobstructed.
-                if (this.isEmbedded) this.panelOpen = false;
+                } catch (_) { /* Tab selection remains usable without storage. */ }
                 if (window.parent !== window) {
                     const acceptPrompt = (promptText) => {
                         if (typeof promptText !== 'string' || !promptText.trim()) return;
@@ -176,22 +185,31 @@ function chatApp() {
             },
 
             destroy() {
+                this._contextMedia?.removeEventListener('change', this._contextLayoutChanged);
                 this._chatResizeObserver?.disconnect();
                 const target = this._scroller === document.scrollingElement || this._scroller === document.documentElement ? window : this._scroller;
                 target?.removeEventListener('scroll', this._onScrollBound);
                 window.removeEventListener('resize', this._onScrollBound);
                 this.stopThinking();
             },
-            toggleWorkspacePanel() {
+            syncWorkspacePanel() {
+                const panel = this.$refs.workspacePanel;
+                if (!panel) return;
+                if (panel.open && (!this.panelOpen || panel.matches(':modal') !== this.compactContext)) panel.close();
+                if (!this.panelOpen || panel.open) return;
+                if (this.compactContext) panel.showModal();
+                else panel.open = true; // Inline sidebar; do not take focus on initial load.
+            },
+            toggleWorkspacePanel(opener) {
+                if (!this.panelOpen) this._contextOpener = opener || this.$refs.panelToggle;
                 this.panelOpen = !this.panelOpen;
-                try { sessionStorage.setItem('chat.workspace.panel', this.panelOpen ? 'open' : 'closed'); } catch (_) { /* Keep the panel usable without storage. */ }
-                this.$nextTick(() => requestAnimationFrame(() => {
-                    // Alpine's x-show schedules visibility in a frame. Focus only
-                    // after the panel has entered or the stable toggle is available.
-                    const target = this.panelOpen ? this.$refs.workspacePanel : this.$refs.panelToggle;
-                    target?.focus();
-                    this.onScroll();
-                }));
+                if (!this.compactContext) {
+                    try { sessionStorage.setItem('chat.workspace.panel', this.panelOpen ? 'open' : 'closed'); } catch (_) {}
+                }
+                this.syncWorkspacePanel();
+                const target = this.panelOpen ? this.$refs.workspacePanel : (this._contextOpener || this.$refs.panelToggle);
+                target?.focus({preventScroll: true});
+                this.onScroll();
             },
             openWorkspacePage(path, title, launcher = document.activeElement) {
                 let url;

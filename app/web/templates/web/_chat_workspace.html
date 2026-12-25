@@ -1,12 +1,10 @@
 {% from "web/_macros.html" import icon %}
-<div class="chat-workspace-backdrop" x-show="panelOpen" x-cloak @click="toggleWorkspacePanel()"
-     x-transition.opacity.duration.180ms aria-hidden="true"></div>
-<aside id="chat-workspace-panel" class="chat-workspace-panel" tabindex="-1" x-ref="workspacePanel" x-show="panelOpen" x-cloak
-       x-transition:enter="chat-panel-transition" x-transition:enter-start="chat-panel-enter-start" x-transition:enter-end="chat-panel-enter-end"
-       x-transition:leave="chat-panel-transition" x-transition:leave-start="chat-panel-leave-start" x-transition:leave-end="chat-panel-leave-end"
-       :aria-hidden="!panelOpen" aria-labelledby="chat-workspace-title"
-       data-chat-workspace-panel
-       @keydown.escape.stop="if (panelOpen) toggleWorkspacePanel()">
+<dialog id="chat-workspace-panel" class="chat-workspace-panel" tabindex="-1" x-ref="workspacePanel"
+        aria-labelledby="chat-workspace-title" :role="compactContext ? 'dialog' : 'complementary'"
+        data-chat-workspace-panel
+        @cancel.prevent="if (panelOpen) toggleWorkspacePanel()"
+        @keydown.escape.stop.prevent="if (panelOpen) toggleWorkspacePanel()"
+        @click="if (compactContext && $event.target === $el && ($event.clientX < $el.getBoundingClientRect().left || $event.clientX > $el.getBoundingClientRect().right)) toggleWorkspacePanel()">
     <div class="chat-panel-heading">
         <div>
             <h2 id="chat-workspace-title">Рабочий контекст</h2>
@@ -204,5 +202,4 @@
             </p>
         </section>
     </div>
-</aside>
-
+</dialog>

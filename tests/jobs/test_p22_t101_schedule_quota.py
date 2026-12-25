@@ -292,6 +292,7 @@ async def test_agent_status_has_no_global_schedule_fallback(drill, workspace, vk
 
 async def test_today_uses_one_visible_trigger_across_restoration(drill, workspace, vk_sources):
     from app.services.workspace.today import TodayProjection, TodayRepository
+    from app.services.workspace.today_task_state import read_task_states, update_task_state
 
     with workspace.scope():
         trigger = await task_trigger_service.configure(**await _scheduled(vk_sources[0]))
@@ -309,6 +310,7 @@ async def test_today_uses_one_visible_trigger_across_restoration(drill, workspac
                 now=trigger.next_due_at,
                 tz="UTC",
                 repository=repo,
+                actor_states=await read_task_states(workspace.user.id, workspace.tenants[index].id),
             )
             section = await today.build_today_plan_section()
             assert not section.reason
@@ -327,9 +329,27 @@ async def test_today_uses_one_visible_trigger_across_restoration(drill, workspac
     assert (await plan()).items == before.items
     with workspace.scope():
         await task_service.pause(trigger.task_id, trigger.task_version, "Today check")
+    # T141 separates a schedule pause from the user's personal snooze.
+    tenant = workspace.tenants[0].id
+    paused = await plan()
+    assert not paused.items and not any(paused.meta["agenda"].values())
+    with workspace.scope():
+        assert await enabled_schedule_count(tenant) == 0
+        await update_task_state(workspace.user.id, tenant, trigger.task_id, "snooze", minutes=2 * 24 * 60)
     paused = await plan()
     assert not paused.items
     assert [row["id"] for row in paused.meta["agenda"]["snoozed"]] == [trigger.task_id]
+    assert paused.meta["agenda"]["snoozed"][0]["actor_state"] == "snoozed"
+    assert not any((await plan(1)).meta["agenda"].values())
+    async with without_schedules(seal=True):
+        assert (await plan()).meta["agenda"] == paused.meta["agenda"]
+    with workspace.scope():
+        await update_task_state(workspace.user.id, tenant, trigger.task_id, "restore")
+        assert await enabled_schedule_count(tenant) == 0
+        async with async_session_maker() as db:
+            assert not await db.scalar(select(TaskTrigger.enabled).where(TaskTrigger.task_id == trigger.task_id))
+    restored = await plan()
+    assert not restored.items and not any(restored.meta["agenda"].values())
 
 
 @pytest.mark.parametrize("operation", ["count", "admission"])

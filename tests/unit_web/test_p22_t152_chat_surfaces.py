@@ -65,6 +65,9 @@ def test_today_page_drawer_and_task_chat(width, height, touch):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=environ.get("T150_CHROMIUM_BIN"))
         page = browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, reduced_motion="reduce")
+        safe = {"top": 31, "right": 46, "bottom": 34, "left": 21} if touch else {}
+        if safe:
+            page.context.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": safe})
         page.route("**/*", serve)
         page.goto("http://fixture.test/web/")
         task = page.get_by_role("link", name="Поручить агенту: Проверить смету")
@@ -79,6 +82,15 @@ def test_today_page_drawer_and_task_chat(width, height, touch):
         drawer = page.locator("#chat-dock-drawer")
         field = drawer.locator("textarea")
         send = drawer.get_by_role("button", name="Отправить в чат")
+        if safe:
+            assert drawer.evaluate(
+                "e => ['Top','Right','Bottom','Left'].map(k => parseFloat(getComputedStyle(e)['padding'+k]))"
+            ) == list(safe.values())
+            for control in (drawer.locator("[data-chat-dock-close]"), send, field):
+                control.scroll_into_view_if_needed()
+                rect = control.bounding_box()
+                assert rect["x"] >= safe["left"] and rect["x"] + rect["width"] <= width - safe["right"] + 1
+                assert rect["y"] >= safe["top"] and rect["y"] + rect["height"] <= height - safe["bottom"] + 1
         expect(drawer.locator("[data-dock-chip-title]")).to_have_text("Сегодня")
         expect(drawer.locator("[data-dock-input-conversation]")).to_have_value("")
         expect(drawer.locator("[data-dock-open-full]")).to_have_attribute("href", "/web/chat")

@@ -583,7 +583,9 @@ dialog.shell-right-panel {
 
 dialog.chat-dock-drawer {
 	box-sizing: border-box;
-	padding: 16px;
+	/* A top-layer drawer is outside the shell's safe-area gutters. */
+	padding: max(1rem, env(safe-area-inset-top)) max(1rem, var(--shell-safe-right))
+		max(1rem, env(safe-area-inset-bottom)) max(1rem, var(--shell-safe-left));
 	border-radius: var(--ui-radius-card) 0 0 var(--ui-radius-card);
 	box-shadow: -12px 0 40px rgb(2 6 23 / .45);
 	overflow: hidden;

@@ -308,9 +308,7 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
 }
 
 .task-hub-title {
-    display: inline-flex;
-    align-items: center;
-    gap: .45rem;
+    display: block;
     width: fit-content;
     max-width: 100%;
     color: var(--color-text);
@@ -339,6 +337,9 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
 }
 
 .task-hub-title-arrow {
+    display: inline-block;
+    vertical-align: -0.14em;
+    margin-left: .1rem;
     width: .95rem;
     height: .95rem;
     flex-shrink: 0;
@@ -932,6 +933,7 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
         width: 100%;
         flex-wrap: wrap;
         align-items: center;
+        justify-content: flex-end;
         gap: .45rem;
     }
 
@@ -941,7 +943,6 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
 
     .task-hub-row-actions > .task-hub-actions-picker {
         flex: 0 0 auto;
-        margin-left: auto;
     }
 
     .task-hub-row-actions .task-hub-run-btn,

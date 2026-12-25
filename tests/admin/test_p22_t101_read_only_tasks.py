@@ -5,11 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import event
 from starlette.exceptions import HTTPException
 
 from app.admin.setup import setup_admin
 from app.admin.views import AgentTaskAdmin
-from app.core.database import async_session_maker
+from app.core.database import async_engine, async_session_maker
 from app.models import AgentTask
 from app.types import ActionType
 
@@ -157,4 +158,30 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
             await db.flush()
             own = rows[0].id
         request.path_params["pk"] = str(own)
-        await check([own])
+        guarded = set()
+        reads = []
+
+        def observe(connection, _cursor, statement, *_args):
+            transaction = connection.get_transaction()
+            if "maintenance_legacy_fence" in statement:
+                guarded.add(transaction)
+            if "t12_drill.agent_tasks" in statement or "t12_drill.agent_task_sources" in statement:
+                reads.append((statement, transaction is not None and transaction in guarded))
+
+        engine = async_engine.sync_engine
+        event.listen(engine, "before_cursor_execute", observe)
+        try:
+            await check([own])
+        finally:
+            event.remove(engine, "before_cursor_execute", observe)
+        assert guarded and reads
+        assert all(protected for _, protected in reads), path
+        if path in {"list", "export", "bookmark"}:
+            # The page and CSV need neither the linked sources nor the full schedule.
+            # SQLAdmin counts via a subquery of the original list statement.
+            queries = [sql for sql, _ in reads if "count(" not in sql]
+            assert queries
+            assert not any("agent_task_sources" in sql or "agent_tasks.payload" in sql for sql in queries)
+            assert not any("agent_tasks.last_error" in sql or "agent_tasks.launch_key" in sql for sql in queries)
+            if path == "bookmark":
+                assert not any("agent_tasks.name" in sql for sql in queries)

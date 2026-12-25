@@ -58,11 +58,12 @@ async def test_list_and_details_show_only_selected_workspace_history(view, works
         await session.commit()
 
     with workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW)})):
-        async with async_session_maker() as session:
-            visible = (await session.scalars(view.list_query(SimpleNamespace()))).unique().all()
+        async with view._reader() as reader, async_session_maker() as session:
+            assert reader.model is AgentTask and view.model is None
+            visible = (await session.scalars(reader.list_query(SimpleNamespace()))).unique().all()
             assert [row.id for row in visible] == [own]
             for pk, expected in ((own, [own]), (foreign, [])):
-                query = view.details_query(SimpleNamespace(path_params={"pk": str(pk)}))
+                query = reader.details_query(SimpleNamespace(path_params={"pk": str(pk)}))
                 assert [row.id for row in (await session.scalars(query)).unique()] == expected
 
 
@@ -113,7 +114,7 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
     from app.core.permissions import permission_scope
     from app.core.tenant_context import tenant_scope
     from app.models import Tenant
-    from tests.shared.maintenance_storage import without_schedules
+    from tests.shared.maintenance_storage import observed_schedule_imports, without_schedules
 
     tenant = workspace.tenants[0]
     parent = next(item for item in view._admin_ref._views if getattr(item, "model", None) is Tenant)
@@ -160,10 +161,16 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
     with tenant_scope(tenant.id), permission_scope(actor):
         await check([])
         async with without_schedules(seal=True):
-            await check([])
-        async with without_schedules():
-            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+            with observed_schedule_imports(managers=True) as imports:
                 await check([])
+            assert imports == [] and view.model is None
+        async with without_schedules():
+            with (
+                observed_schedule_imports(managers=True) as imports,
+                pytest.raises(RuntimeError, match="maintenance guard missing"),
+            ):
+                await check([])
+            assert imports == [] and view.model is None
         async with async_session_maker() as db, db.begin():
             rows = [
                 AgentTask(tenant_id=t.id, name=f"history-{t.id}", job_type="digest", cron_expr="@once", is_active=False)
@@ -189,6 +196,7 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
             await check([own])
         finally:
             event.remove(engine, "before_cursor_execute", observe)
+        assert view.model is None
         assert guarded and reads
         assert all(protected for _, protected in reads), path
         if path in {"list", "export", "bookmark"}:
@@ -200,3 +208,61 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
             assert not any("agent_tasks.last_error" in sql or "agent_tasks.launch_key" in sql for sql in queries)
             if path == "bookmark":
                 assert not any("agent_tasks.name" in sql for sql in queries)
+
+
+@pytest.mark.parametrize("pk", ["0", "-2", "2147483648", "4" * 5000, "not-an-id", "１２"])
+async def test_malformed_history_links_cannot_reach_storage(view, pk):
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    with observed_schedule_imports() as imports, observed_sql() as queries:
+        assert await view.get_object_for_details(SimpleNamespace(path_params={"pk": pk})) is None
+    assert not queries and not imports
+
+
+async def test_concurrent_history_reads_are_scoped_and_leave_no_mapper(view, workspace):
+    import asyncio
+
+    from app.core.permissions import permission_scope
+    from app.core.tenant_context import tenant_scope
+
+    async with async_session_maker() as db, db.begin():
+        rows = [
+            AgentTask(
+                tenant_id=tenant.id, name=f"Scoped-{tenant.id}", job_type="digest", cron_expr="@once", is_active=False
+            )
+            for tenant in workspace.tenants
+        ]
+        db.add_all(rows)
+        await db.flush()
+
+    async def read(own, foreign):
+        actor = SimpleNamespace(id=workspace.user.id, is_superuser=True, is_active=True, has_admin_access=lambda: True)
+        request = SimpleNamespace(
+            state=SimpleNamespace(admin_user=actor),
+            query_params={"search": "Scoped-", "sortBy": "name", "sort": "desc"},
+            path_params={"pk": str(own.id)},
+        )
+        with tenant_scope(own.tenant_id), permission_scope(actor):
+            page = await view.list(request)
+            assert page.count == await view.count(request) == 1
+            assert [item.name for item in page.rows] == [own.name]
+            assert [item.id for item in await view.get_model_objects(request)] == [own.id]
+            assert (await view.get_object_for_details(request)).id == own.id
+            request.path_params["pk"] = str(foreign.id)
+            assert await view.get_object_for_details(request) is None
+            assert view.model is None
+
+    await asyncio.gather(read(*rows), read(*reversed(rows)))
+
+
+@pytest.mark.parametrize("tenant", [None, True, 0, 2**31])
+async def test_history_requires_selected_workspace_before_storage(view, tenant):
+    from app.core.tenant_context import TenantContextError, tenant_scope
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    request = SimpleNamespace(query_params={}, path_params={"pk": "1"}, state=SimpleNamespace())
+    with tenant_scope(tenant), observed_sql() as queries, observed_schedule_imports() as imports:
+        for read in (view.list, view.count, view.get_model_objects, view.get_object_for_details):
+            with pytest.raises(TenantContextError, match="Schedule history requires a selected workspace"):
+                await read(request)
+    assert queries == [] and imports == []

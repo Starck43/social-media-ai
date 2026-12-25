@@ -15,7 +15,7 @@ import pytest
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
 from source_import_isolation import load_isolated_source
 from sqladmin import ModelView
-from sqlalchemy import JSON, Boolean, Column, ForeignKey, ForeignKeyConstraint, Integer, String, and_, select
+from sqlalchemy import JSON, Boolean, Column, ForeignKey, ForeignKeyConstraint, Integer, String, select
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.orm import DeclarativeBase, relationship, selectinload
 from sqlalchemy.schema import CreateTable
@@ -685,6 +685,19 @@ def test_canonical_registered_views_compile_without_database_connections(monkeyp
     )
     request.state.admin_user = actor()
     views = [view for view in admin._views if getattr(view, "model", None)]
+    # The archive is bound only for an intact read. Include its real mapper
+    # in the offline FK inventory without binding the registered view.
+    from app.core.access_catalog import resource_for
+    from app.models import Base as AppBase
+
+    archive = admin._find_model_view("agent-task")
+    assert archive.model is None
+    (historical,) = (
+        m.class_
+        for m in AppBase.registry.mappers
+        if m.local_table.name == resource_for(archive.permission_model).table_name
+    )
+    views.append(archive.display_view(historical()))
     tables = {view.model.__table__ for view in views}
     assert len(tables) == len(views) == 18
     # Compare each registered relationship to SQLAlchemy metadata, including

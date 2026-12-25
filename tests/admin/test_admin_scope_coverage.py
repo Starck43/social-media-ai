@@ -51,7 +51,17 @@ def _registered_models() -> list[str]:
     from app.admin import setup as setup_module
 
     app = setup_module.__dict__
-    return [app[name].model.__name__ for name in views]
+    from app.core.access_catalog import resource_for
+
+    models = []
+    for name in views:
+        view = app[name]
+        if view.model is None:
+            assert view.identity == "agent-task" and resource_for(view.permission_model).workspace
+            assert not view.can_create and not view.can_edit and not view.can_delete
+        else:
+            models.append(view.model.__name__)
+    return models
 
 
 def test_every_console_model_is_narrowed_by_the_scope():

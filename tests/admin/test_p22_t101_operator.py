@@ -359,7 +359,7 @@ async def test_registered_schedule_list_and_csv_through_contraction(detail_recor
 
     from bs4 import BeautifulSoup
 
-    from tests.shared.maintenance_storage import committed_contraction, observed_sql
+    from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports, observed_sql
 
     if not os.environ.get("T101_COMMIT_REHEARSAL"):
         pytest.skip("requires a named disposable clone for committed removal")
@@ -386,9 +386,18 @@ async def test_registered_schedule_list_and_csv_through_contraction(detail_recor
 
     await read([])
     async with committed_contraction():
-        with observed_sql() as statements:
+        from fastapi import FastAPI
+
+        from app.admin.setup import setup_admin
+
+        with observed_schedule_imports(managers=True) as imports, observed_sql() as statements:
+            registered = setup_admin(FastAPI())._find_model_view("agent-task")
+            assert registered.model is None
             await read([])
             assert (await client.get(base + "/details/71")).status_code == 404
+            assert (await client.get(base + "/list?sortBy=payload")).status_code == 400
+            assert (await client.get(base + "/list?pageSize=-1")).status_code == 400
+        assert not imports
         assert not any("FROM t12_drill.agent_tasks" in sql for sql in statements)
     expected = [("Rehearsal A", False), ("Rehearsal B", True)]
     async with async_session_maker() as db, db.begin():
@@ -405,6 +414,11 @@ async def test_registered_schedule_list_and_csv_through_contraction(detail_recor
                 )
             )
     await read(expected)
+    response = await client.get(base + "/list?sortBy=name&sort=desc&search=Rehearsal")
+    assert response.status_code == 200 and response.text.index("Rehearsal B") < response.text.index("Rehearsal A")
+    filtered = await client.get(base + "/list?search=Rehearsal%20B")
+    assert "Rehearsal B" in filtered.text and "Rehearsal A" not in filtered.text
+    assert (await client.get(base + "/details/2147483648")).status_code == 404
 
 
 @pytest.mark.parametrize("change", ["user", "workspace", "membership", "role", "platform"])

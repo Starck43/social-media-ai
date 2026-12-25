@@ -100,7 +100,7 @@ class AdminAuthorizationBackend(GrantsAuthorizationBackend):
         self._admin: Any | None = None
         # identity -> model name in `model_types`, and identity -> {slug: right}
         # for the view's custom actions. Rebuilt when the view list changes.
-        self._signature: tuple[str, ...] = ()
+        self._signature: tuple[tuple[str, str], ...] = ()
         self._model_by_identity: dict[str, str] = {}
         self._custom_rights: dict[str, dict[str, ActionType]] = {}
 
@@ -208,12 +208,20 @@ class AdminAuthorizationBackend(GrantsAuthorizationBackend):
         to keep in sync — and a view whose model is unknown simply gets no rights.
         """
         admin = self._admin or getattr(request.app.state, "admin", None)
-        views = [view for view in (getattr(admin, "_views", None) or []) if getattr(view, "model", None)]
-        signature = tuple(view.identity for view in views)
+        views = {}
+        names = {}
+        for view in getattr(admin, "_views", None) or ():
+            model = getattr(view, "model", None)
+            # A read-only archive can outlive its mapper. Keep the original grants.
+            name = model.__name__.lower() if model is not None else getattr(view, "permission_model", None)
+            if name:
+                views[view.identity] = view
+                names[view.identity] = name
+        signature = tuple(names.items())
         if signature != self._signature:
             self._signature = signature
-            self._model_by_identity = {view.identity: view.model.__name__.lower() for view in views}
-            self._custom_rights = {view.identity: _custom_action_types(view) for view in views}
+            self._model_by_identity = names
+            self._custom_rights = {identity: _custom_action_types(view) for identity, view in views.items()}
         return self._model_by_identity, self._custom_rights
 
 

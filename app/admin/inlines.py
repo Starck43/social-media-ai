@@ -258,10 +258,15 @@ async def related_inlines(view: Any, obj: Any, request: Any) -> list[dict]:
         return []
     sections = []
     for target in view._admin_ref._views:
-        if not getattr(target, "model", None) or not readable(target, request):
+        reader = getattr(target, "inline_reader", None)
+        if not getattr(target, "model", None) and reader is None:
             continue
-        if getattr(target, "inline_exclude", False):
+        if getattr(target, "inline_exclude", False) or not readable(target, request):
             continue
+        if reader is not None:
+            target = await reader(obj)
+            if target is None:
+                continue
         if resource_for(target.model.__table__.name) is None:
             continue
         columns = projection_columns(target)

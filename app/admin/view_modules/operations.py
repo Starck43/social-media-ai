@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
+from sqladmin.helpers import get_primary_keys
+from sqladmin.pagination import Pagination
 from starlette.responses import JSONResponse
 
 from app.admin import job_controls
-from app.models import AgentTask
-from app.tasks.schedule_storage import legacy_schedules_available
+from app.models.managers.job_manager import JobManager, valid_job_key
+from app.tasks.schedule_storage import ScheduleRetired, legacy_schedules_available
 
 from ._shared import (
     ActionType,
@@ -23,7 +27,6 @@ from ._shared import (
     action,
     cron_to_human,
     expose,
-    logger,
     logging,
     validators,
 )
@@ -111,7 +114,97 @@ class BotActionAdmin(BaseAdmin, model=BotAction):
     }
 
 
-class AgentTaskAdmin(BaseAdmin, model=AgentTask):
+class AgentTaskAdmin(BaseAdmin):
+    """The route and its permissions outlive the optional historical mapper."""
+
+    identity = "agent-task"
+    permission_model = "agenttask"
+    model = None
+    list_template = details_template = "sqladmin/schedule_history.html"
+
+    def __init__(self, model=None):
+        if model is not None:
+            # Only a local reader gets SQLAdmin's ORM loaders. Never mutate the registered view.
+            self.model = model
+            self.pk_columns = get_primary_keys(model)
+            super().__init__()
+            return
+
+        # Registration, empty results and CSV headers need no model inspection.
+        self._custom_actions_in_list = {}
+        self._custom_actions_in_detail = {}
+        self._custom_actions_confirmation = {}
+        self._column_labels = self.column_labels
+        self._list_prop_names = self._export_prop_names = self.column_list
+        self._sort_fields = self.column_sortable_list
+        self._search_fields = self.column_searchable_list
+        self._list_formatters = self.column_formatters
+        self._list_formatter_accepts_request = self._build_formatter_request_support(self._list_formatters)
+        self._column_type_formatters = self.column_type_formatters
+
+    def display_view(self, row):
+        """Render only the already loaded result, using SQLAdmin's standard relation links."""
+        return type(self)(type(row))
+
+    @classmethod
+    async def _history_model(cls, session):
+        cls._workspace()
+        try:
+            return await JobManager._schedule_model(session)
+        except ScheduleRetired:
+            return None
+
+    @asynccontextmanager
+    async def _reader(self):
+        async with self.session_maker(expire_on_commit=False) as session:
+            model = await self._history_model(session)
+            if model is None:
+                yield None
+                return
+            view = type(self)(model)
+            view._session = session
+            yield view
+
+    async def inline_reader(self, parent):
+        from app.models import AgentScenario, Tenant
+
+        # Only these parent tables have an inbound FK from a schedule.
+        if not isinstance(parent, (Tenant, AgentScenario)):
+            return None
+        async with self.session_maker(expire_on_commit=False) as session:
+            model = await self._history_model(session)
+        # read_rows guards each projection again on the session that executes it.
+        return type(self)(model) if model is not None else None
+
+    async def list(self, request):
+        async with self._reader() as reader:
+            if reader is not None:
+                return await super(AgentTaskAdmin, reader).list(request)
+        # Keep the same page validation and bounds even on a contracted store.
+        self.validate_page_number(request.query_params.get("page"), 1)
+        size = self.validate_page_number(request.query_params.get("pageSize"), self.page_size)
+        sort = request.query_params.get("sortBy")
+        if size < 1 or (sort and sort not in self._sort_fields):
+            raise HTTPException(status_code=400, detail="Invalid schedule list parameters")
+        return Pagination(rows=[], count=0, page=1, page_size=min(size, max(self.page_size_options)))
+
+    async def get_model_objects(self, request, limit=0):
+        async with self._reader() as reader:
+            return [] if reader is None else await super(AgentTaskAdmin, reader).get_model_objects(request, limit)
+
+    async def get_object_for_details(self, request):
+        if not self._schedule_key(request.path_params["pk"]):
+            return None
+        async with self._reader() as reader:
+            return None if reader is None else await super(AgentTaskAdmin, reader).get_object_for_details(request)
+
+    @staticmethod
+    def _schedule_key(value):
+        if not isinstance(value, str) or len(value) > 10 or not value.isascii() or not value.isdigit():
+            return None
+        key = int(value)
+        return key if valid_job_key(key) else None
+
     @expose("/vk-connections", methods=["GET"])
     async def vk_connections(self, request: Request):
         """Metadata for the signed-in operator's own workspace connection only."""
@@ -238,25 +331,31 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
     history_available = staticmethod(legacy_schedules_available)
 
     async def _run_query(self, stmt):
-        # Keep the guard and all loaders on SQLAdmin's scoped session.
-        async with self.session_maker(expire_on_commit=False) as session:
-            if not await self.history_available(session):
-                return []
-            return (await session.scalars(stmt)).unique().all()
+        # _reader resolved storage on this very transaction, including count and loaders.
+        return (await self._session.scalars(stmt)).unique().all()
 
-    def _scoped_history(self, stmt: Select) -> Select:
+    @staticmethod
+    def _workspace() -> int | None:
         from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
 
         if is_bypass():
-            return stmt
+            return None
         tenant_id = current_tenant_id()
-        if type(tenant_id) is not int or tenant_id <= 0:
+        if not valid_job_key(tenant_id):
             raise TenantContextError("Schedule history requires a selected workspace")
-        return stmt.where(self.model.tenant_id == tenant_id)
+        return tenant_id
+
+    @classmethod
+    def _scoped_history(cls, stmt: Select, model) -> Select:
+        tenant_id = cls._workspace()
+        return stmt if tenant_id is None else stmt.where(model.tenant_id == tenant_id)
 
     async def count(self, request: Request, stmt: Select | None = None) -> int:
         from sqlalchemy import func, select
 
+        if self.model is None:
+            async with self._reader() as reader:
+                return 0 if reader is None else await reader.count(request)
         if stmt is None:
             # A standalone count needs the same workspace filter as the list.
             stmt = select(func.count()).select_from(self.list_query(request).subquery())
@@ -270,10 +369,10 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         # source and scenario lookups for the authorized detail page.
         names = dict.fromkeys([*self._list_prop_names, *self._export_prop_names, "tenant_id"])
         fields = [getattr(self.model, name) for name in names if name in self._mapper.column_attrs]
-        return self._scoped_history(super().list_query(request)).options(load_only(*fields, raiseload=True))
+        return self._scoped_history(super().list_query(request), self.model).options(load_only(*fields, raiseload=True))
 
     def details_query(self, request: Request) -> Select:
-        return self._scoped_history(super().details_query(request))
+        return self._scoped_history(super().details_query(request), self.model)
 
     @action(name="run-now", add_in_list=False, add_in_detail=False, include_in_schema=False)
     async def run_now_action(self, request: Request):
@@ -287,9 +386,10 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
 
         form = await verified_action_form(request)
         pks = str(form.get("pks", ""))
-        if not pks:
+        task_id = self._schedule_key(pks.split(",")[0])
+        if task_id is None:
             return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
-        return await self._run_task_now(request, int(pks.split(",")[0]))
+        return await self._run_task_now(request, task_id)
 
     async def _run_task_now(self, request: Request, task_id: int):
         """Limit any guidance to a schedule the authenticated actor can see."""
@@ -302,13 +402,17 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         if admin_user is None or not getattr(admin_user, "is_active", False):
             raise HTTPException(status_code=403, detail="Доступ запрещён: оператор не аутентифицирован")
 
+        if not valid_job_key(task_id):
+            return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=303)
+
         # The old POST needs only proof that the ID is in scope. Never
         # issue a launch or read the schedule payload from a stale form.
         with tenant_scope(current_tenant_id(), bypass=bool(getattr(admin_user, "is_superuser", False))):
             async with async_session_maker() as session:
                 visible = None
-                if await self.history_available(session):
-                    stmt = self._scoped_history(select(self.model.id).where(self.model.id == task_id))
+                model = await self._history_model(session)
+                if model is not None:
+                    stmt = self._scoped_history(select(model.id).where(model.id == task_id), model)
                     visible = await session.scalar(stmt)
         if visible is not None:
             request.session["admin_message"] = {

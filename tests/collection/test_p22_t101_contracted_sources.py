@@ -398,3 +398,119 @@ async def test_schedule_selection_discovery_and_rollback(drill, workspace, vk_so
                 assert await ready() is expected
                 await point.rollback()
                 assert not await ready()
+
+
+@pytest.mark.parametrize("reader", ["identity", "delete", "readiness"])
+@pytest.mark.parametrize("invalid", ["other", "float", "bypass", "bad_source"])
+async def test_source_readers_reject_invalid_scope_before_storage(drill, workspace, vk_sources, reader, invalid):
+    from app.core.tenant_context import tenant_scope
+    from app.services.collection.source_deletion import source_delete_readers, source_schedule_readers
+
+    tenant = workspace.tenants[0].id
+    selected = {"other": workspace.tenants[1].id, "float": float(tenant)}.get(invalid, tenant)
+    source = True if invalid == "bad_source" else vk_sources[0]
+    with (
+        tenant_scope(selected, bypass=invalid == "bypass"),
+        observed_sql() as queries,
+        observed_schedule_imports() as imports,
+    ):
+        async with async_session_maker() as db:
+            with pytest.raises(SourceDeleteScopeError):
+                if reader == "readiness":
+                    await source_schedule_readers(db, tenant, source, source_is_active=True)
+                elif reader == "delete":
+                    await source_delete_readers(db, tenant, [source])
+                else:
+                    await current_source_reader_keys(db, tenant, [source])
+            assert not db.in_transaction() and not queries and not imports
+
+
+@pytest.mark.parametrize("custody", ["released", "canonical"])
+async def test_unavailable_sibling_cannot_authorize_last_link_removal(drill, workspace, vk_sources, custody):
+    from app.types import ActionType
+    from app.web.sources import _source_hints
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+
+    tenant, own = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        card = await task_service.create(CreateTask(title="New private owner"))
+        async with async_session_maker() as db:
+            task = await create_legacy_schedule(
+                session=db, name="Paused selection", job_type="collect", cron_expr="@once", is_active=False
+            )
+            lane = await _lane(db, workspace, own, owner_task_id=task.id)
+            await seed_source_links(db, task.id, [own, lane])
+            source = await db.get(Source, own)
+            identity = await task_service.action_actor(db, ActionType.VIEW)
+
+            async def preview():
+                return await reviewed_source_delete(db, source_id=own, tenant_id=tenant)
+
+            before = await preview()
+            point = await db.begin_nested()
+            owner = card.id if custody == "canonical" else None
+            await db.execute(update(Source).filter_by(id=lane).values(owner_task_id=None, owner_card_id=owner))
+            held = await db.get(Source, lane, populate_existing=True)
+            assert held.lane_private and not held.is_active and held.owner_card_id == owner
+            hints = await _source_hints(db, [source], can_view_legacy=True, identity=identity, count_usage=True)
+            assert set(hints.blockers) == {own} and hints.usage == {own: 1}
+            for token in (None, before.sign()):
+                refusal = await reviewed_source_delete(db, source_id=own, tenant_id=tenant, confirmation=token)
+                assert refusal.reason == "source_is_last_task_source"
+                assert [t.task_id for t in refusal.last_source_tasks] == [task.id]
+                assert await db.get(Source, own) is source
+            await point.rollback()
+            assert (await preview()).matches(before.sign())
+
+
+async def test_readiness_and_history_exclude_another_schedules_private_lane(drill, workspace, vk_sources):
+    from app.services.collection.source_deletion import source_schedule_readers
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+
+    tenant, own = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db:
+            owner, other = [
+                await create_legacy_schedule(session=db, name=name, job_type="collect", cron_expr="@once")
+                for name in ("Actual owner", "Wrong reader")
+            ]
+            lane = await _lane(db, workspace, own, owner_task_id=owner.id)
+            await seed_source_links(db, owner.id, [lane])
+            await db.execute(update(Source).filter_by(id=own).values(is_active=False))
+            # Reproduce a pre-guard link on the private drill, inside this rollback-only transaction.
+            await db.execute(text("ALTER TABLE t12_drill.agent_task_sources DISABLE TRIGGER guard_task_source_binding"))
+            await seed_source_links(db, other.id, [own, lane])
+            await db.execute(text("ALTER TABLE t12_drill.agent_task_sources ENABLE TRIGGER guard_task_source_binding"))
+            (row,) = await source_schedule_readers(db, tenant, own, source_is_active=False, with_readiness=True)
+            assert row.id == other.id and not row.effective_active
+            visible = await source_schedule_readers(db, tenant, lane, source_is_active=True)
+            assert [entry.id for entry in visible] == [owner.id]
+            await db.rollback()
+
+
+async def test_negative_schedule_cannot_impersonate_a_canonical_reader(drill, workspace, vk_sources):
+    from app.models import AgentTask
+    from app.types import ActionType
+    from app.web.sources import _source_hints
+
+    tenant, source = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        card = await task_service.create(CreateTask(title="Unlinked card"))
+        async with async_session_maker() as db:
+            invalid = AgentTask(
+                id=-card.id, tenant_id=tenant, name="Invalid reader", job_type="collect", cron_expr="@once"
+            )
+            db.add(invalid)
+            await db.flush()
+            await seed_source_links(db, invalid.id, [source])
+            keys = await current_source_reader_keys(db, tenant, [source])
+            assert (await db.execute(select(keys))).all() == []
+            identity = await task_service.action_actor(db, ActionType.VIEW)
+            hints = await _source_hints(
+                db, [await db.get(Source, source)], can_view_legacy=True, identity=identity, count_usage=True
+            )
+            assert hints.usage == {} and "Не удалось проверить" in hints.blockers[source]
+            assert invalid.name not in hints.blockers[source]
+            with pytest.raises(SourceDeleteScopeError):
+                await reviewed_source_delete(db, source_id=source, tenant_id=tenant)
+            assert await db.get(Source, source) is not None

@@ -461,6 +461,11 @@ async def test_review_versions_are_read_with_the_locked_rows(workspace, custody,
             )
             for table in ("agent_tasks", "digest_subscriptions"):
                 reads = [query for query in queries if f"FROM t12_drill.{table} " in query]
+                # Payer resolution independently checks the schedule ID in a separate session.
+                if table == "agent_tasks":
+                    payer_reads = [q for q in reads if q.startswith("SELECT t12_drill.agent_tasks.id ")]
+                    assert len(payer_reads) == 1
+                    reads.remove(payer_reads[0])
                 assert len(reads) == 1
                 assert f"{table}.xmin::text" in reads[0] and "FOR UPDATE NOWAIT" in reads[0]
     delivery.send.assert_not_awaited()
@@ -507,3 +512,61 @@ async def test_changed_handoff_never_falls_back_to_ordinary_binding(workspace, v
             with pytest.raises(PermissionError, match=restored.HOLD):
                 await subscriptions._binding(reader, job, lock=True)
     delivery.send.assert_not_awaited()
+
+
+async def test_missing_scoped_alias_cannot_authorize_legacy_fallback(workspace, vk_sources, delivery):
+    from app.services.digest import restored_subscriptions as restored
+    from tests.shared.legacy_task_creation import create_legacy_schedule
+
+    case = await prepare(workspace, vk_sources)
+    with workspace.scope(1):
+        foreign = await create_legacy_schedule(name="Other", job_type="digest", cron_expr="@once", is_active=False)
+    with workspace.scope():
+        async with async_session_maker() as db:
+            sub = await db.get(DigestSubscription, case.sid)
+            sub.schedule_id = foreign.id
+            await db.flush()
+            job = Job(tenant_id=sub.tenant_id, agent_task_id=foreign.id, payload={})
+            with pytest.raises(PermissionError, match=restored.HOLD):
+                await subscriptions._binding(db, job, lock=True)
+    delivery.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("lock", [False, True])
+async def test_subscription_claim_rejects_changed_initiator(workspace, native, delivery, lock):
+    from app.jobs import progress
+    from app.jobs.claim_outcomes import JobClaim
+    from app.models.managers.job_manager import JobManager
+
+    with workspace.scope():
+        job_id = await native_subscriptions.admit_due_subscription(native.sid, DUE, now=LATE)
+        claim = JobClaim.capture(await JobManager.claim_job(job_id, now=LATE))
+        token = progress.bind(progress.ProgressSession(claim))
+        try:
+            async with async_session_maker() as reader:
+                job = await subscriptions._claim(reader)
+                async with async_session_maker() as writer, writer.begin():
+                    (await writer.get(Job, job_id)).initiated_by_user_id = workspace.other_user.id
+                assert job.initiated_by_user_id is None
+                with pytest.raises(PermissionError, match="subscription_claim_lost"):
+                    await subscriptions._claim(reader, lock=lock)
+        finally:
+            progress.unbind(token)
+    delivery.send.assert_not_awaited()
+
+
+async def test_damaged_guard_stops_before_restoration_lookup(workspace):
+    from app.services.digest import restored_subscriptions as restored
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            await _check_target(db)
+            point = await db.begin_nested()
+            await db.execute(text("ALTER TABLE t12_drill.jobs DISABLE TRIGGER maintenance_admission_fence"))
+            job = Job(tenant_id=workspace.tenants[0].id, agent_task_id=17, payload={})
+            with observed_schedule_imports() as imports, pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await restored.candidate(db, job)
+            assert imports == []
+            await point.rollback()
+            assert await check_guards(db)

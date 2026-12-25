@@ -503,3 +503,14 @@ async def test_ordinary_settlement_keeps_exact_actor_and_run_identity(workspace,
         assert live.status == "running" and live.result is None and live.llm_cost == job.llm_cost
         assert live.error is None and live.finished_at is None
     provider.assert_not_called()
+
+
+async def test_telegram_rejects_out_of_range_claim_before_job_lookup(drill, workspace):
+    from dataclasses import replace
+
+    with workspace.scope():
+        selection, claim = await _claimed_collection(workspace)
+        async with async_session_maker() as db:
+            with observed_sql() as statements, pytest.raises(AuthorizationUnavailable):
+                await _capture_execution(db, selection, replace(claim, agent_task_id=2**31))
+            assert not statements

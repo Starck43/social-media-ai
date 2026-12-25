@@ -281,3 +281,56 @@ async def test_successful_paid_response_has_one_job_bound_attempt(world, monkeyp
             completion_tokens=1,
             dispatch_id=receipt.dispatch_id,
         )
+
+
+@pytest.mark.parametrize("lower_limit", [True, False])
+async def test_locked_schedule_reservation_uses_current_payer_limit(world, lower_limit):
+    from app.services.ai.budget_admission import BudgetAdmissionDenied
+    from app.services.billing.payer import configure_current_personal_account, consent_current_user_as_task_payer
+    from tests.shared.legacy_task_creation import create_legacy_schedule
+    from tests.shared.maintenance_storage import observed_sql
+
+    with world.scope():
+        schedule = await create_legacy_schedule(name="Scheduled", cron_expr="@once", job_type="collect")
+        await consent_current_user_as_task_payer(schedule.id)
+        async with async_session_maker() as db:
+            model = (
+                await db.scalars(
+                    select(LLMModel).filter_by(owner_user_id=world.user).options(selectinload(LLMModel.provider))
+                )
+            ).one()
+            cached = await db.get(PersonalBillingAccount, world.account)
+            assert cached.daily_limit_usd == 1
+            if lower_limit:
+                await configure_current_personal_account("0.000000001")
+                assert cached.daily_limit_usd == 1
+            reservation = PersonalLLMBudgetDay.objects.reserve_dispatch(
+                model,
+                purpose="analysis",
+                stage="text_analysis",
+                execution={"agent_task_id": schedule.id, "initiated_by_user_id": world.user},
+                request_shape=dict(
+                    adapter="openai_chat_completions",
+                    provider_name=model.provider.name,
+                    model_id=model.model_id,
+                    has_media=False,
+                    uses_tools=False,
+                    requested_output_tokens=16,
+                ),
+                session=db,
+            )
+            if lower_limit:
+                with pytest.raises(BudgetAdmissionDenied, match="daily limit"):
+                    await reservation
+                assert await db.scalar(select(PersonalLLMReservation.id).filter_by(account_id=world.account)) is None
+                assert await db.scalar(select(LLMDispatchReceipt.id).filter_by(tenant_id=world.tenant)) is None
+            else:
+                with observed_sql() as statements:
+                    await reservation
+                reads = [q for q in statements if f"FROM {DRILL}.agent_tasks " in q]
+                assert len(reads) == 1 and reads[0].startswith(f"SELECT {DRILL}.agent_tasks.id ")
+                assert "FOR UPDATE" in reads[0]
+                consent = next(q for q in statements if "task_billing_payers" in q and "FOR UPDATE" in q)
+                assert statements.index(reads[0]) < statements.index(consent)
+                assert await db.scalar(select(PersonalLLMReservation.id).filter_by(account_id=world.account))
+    assert not world.calls

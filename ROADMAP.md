@@ -25,7 +25,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
-- [P22-T150](docs/tasks/p22-t150.md) Compact mobile agent chat and accessible working context — **IN_PROGRESS** · Astra · `Sentinel_22930ebb6144819193a4852c378b3a8b` · `P1` · `C3`
 - [P22-T141-F1](docs/tasks/p22-t141-f1.md) Fix new-task dock context conflict, scheduled-run plan state and Today UI polish — **TODO** · unassigned · — · `P1` · `C2`
 
 

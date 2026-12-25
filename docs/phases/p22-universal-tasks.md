@@ -196,4 +196,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 148. [P22-T148 — Historical schedule admin display coverage](../audit/p22/p22-t148.md). **DONE** (2026-12-24; accepted `ce4e7488`, integrated `c7545886`). [Archived card](../archive/tasks/p22-t148.md).
 
 149. [P22-T149 — Task completion toasts and shared drawer polish](../audit/p22/p22-t149.md). **DONE** (2026-12-25; accepted `67261a63`, merged `6850442e`, [#758](https://github.com/Starck43/social-media-ai/pull/758)). [Archived card](../archive/tasks/p22-t149.md).
-150. [P22-T150 — Compact mobile chat and working context](../tasks/p22-t150.md).
+150. [P22-T150 — Compact mobile chat and working context](../audit/p22/p22-t150.md). **DONE** (2026-12-25; accepted `6b652f65`, merged `d495ab91`, [#759](https://github.com/Starck43/social-media-ai/pull/759)). [Archived card](../archive/tasks/p22-t150.md).

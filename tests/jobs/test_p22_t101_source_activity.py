@@ -85,6 +85,25 @@ async def test_unpinned_readers_project_local_ids_and_refresh_links_without_hydr
             await db.rollback()
 
 
+@pytest.mark.parametrize("malformed", [[], {}])
+async def test_invalid_plan_scope_does_not_mask_a_busy_source(drill, workspace, vk_sources, malformed):
+    source, foreign = vk_sources
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            # Admission can stop on the first conflicting job. Parsing the
+            # whole queue up front must tolerate non-string JSON in later jobs.
+            await _issued(db, "First", links=[source])
+            await _issued(
+                db,
+                "Unrecognized",
+                kind="analyze",
+                links=[source],
+                job={"task_plan": {"source_scope": malformed}, "source_ids": [foreign]},
+            )
+        assert await Job.objects.source_activity(source) == {"collect": True, "analyze": True}
+        assert not any((await Job.objects.source_activity(foreign)).values())
+
+
 @pytest.mark.parametrize(
     "stored,queued,expected",
     [

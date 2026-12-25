@@ -143,6 +143,8 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
     from app.api.v2 import tasks as tasks_v2
 
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    # Keep the original VK pin without relying on the developer's installation.
+    monkeypatch.setattr(settings, "VK_SERVICE_KEY", None)
     owner = member = None
     owner_tid = None
     created_scenario_ids: list[int] = []
@@ -466,6 +468,24 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                 assert preserved["summary_prompt"] == "Сохраняемый сводный промпт."
                 assert preserved["media_overrides"] == {"image": "Сохраняемый промпт изображения."}
 
+            # Restoring a saved pin rechecks access. Neither a missing installation
+            # nor a key limited to wall.get may advance the revision or task version.
+            from app.services.execution_plan_contracts import ExecutionPlanError
+
+            methods = ["wall.get", "groups.getById", "users.get"]
+            with tenant_scope(owner_tid), permission_scope(owner, member_grants=workspace_grants("owner")):
+                with pytest.raises(ExecutionPlanError, match="^installation_required$"):
+                    await execution_plan_service.rollback_revision(t1.id, 1)
+                assert await execution_plan_service.get_reference(t1.id) == rev_override
+
+                monkeypatch.setattr(settings, "VK_SERVICE_KEY", "synthetic-service-key")
+                monkeypatch.setattr(settings, "VK_SERVICE_METHOD_SCOPES", {method: [] for method in methods})
+                monkeypatch.setattr(settings, "VK_SERVICE_METHOD_GRANTS", ["wall.get"])
+                with pytest.raises(ExecutionPlanError, match="^resource_unavailable$"):
+                    await execution_plan_service.rollback_revision(t1.id, 1)
+                assert await execution_plan_service.get_reference(t1.id) == rev_override
+
+            monkeypatch.setattr(settings, "VK_SERVICE_METHOD_GRANTS", methods)
             # 4. AC4: Non-destructive rollback to v1 -> creates v5 == v1 while v1..v4 & TaskRun remain intact
             t_csrf3 = CSRF_RE.search(override_resp.text).group(1)
             rb_resp = await client.post(

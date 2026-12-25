@@ -10,19 +10,18 @@ from sqlalchemy import func, select, text
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.jobs.recovery_policy import outcome_unconfirmed
-from app.models import AgentAction, AgentTask, CollectedItem, DigestRun, DigestSubscription, Job, Source, Tenant
+from app.models import AgentAction, CollectedItem, DigestRun, DigestSubscription, Job, Source, Tenant
 from app.models.billing.billing import TaskBillingPayer
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
-from app.models.scheduling.agent_task import agent_task_sources
 from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, eligible_payer
+from app.services.collection.source_deletion import schedule_link_table
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.tasks.bootstrap import RETIRED_SOURCE_DEFAULTS
 from app.tasks.maintenance import (
     SYSTEM_NAMES,
     awaiting_first_run,
-    check_guards,
     definition_hash,
     matches_system_definition,
     previous_job,
@@ -42,14 +41,14 @@ async def _legacy_consent(db, tenant, task):
     )
 
 
-async def _snapshot(db, tenant, task):
+async def _snapshot(db, tenant, task, schedule):
     if any(type(value) is not int or value <= 0 for value in (tenant, task)):
         raise ValueError("invalid scope")
     if is_bypass() or current_tenant_id() != tenant:
         raise ValueError("invalid scope")
     row = await db.scalar(
-        select(AgentTask)
-        .where(AgentTask.tenant_id == tenant, AgentTask.id == task)
+        select(schedule)
+        .where(schedule.tenant_id == tenant, schedule.id == task)
         .execution_options(populate_existing=True)
     )
     if row is None:
@@ -62,9 +61,10 @@ async def _snapshot(db, tenant, task):
     if cursor is not None and (cursor.tenant_id != tenant or cursor.name != row.name):
         raise ValueError("maintenance identity conflict")
     workspace = await db.get(Tenant, tenant, populate_existing=True)
+    links = schedule_link_table(schedule)
     linked = await db.scalar(
         select(
-            select(agent_task_sources).where(agent_task_sources.c.agent_task_id == task).exists()
+            select(links).where(links.c.agent_task_id == task).exists()
             | select(Source.id).where(Source.owner_task_id == task).exists()
             | select(AgentAction.id).where(AgentAction.agent_task_id == task).exists()
             | select(DigestRun.id).where(DigestRun.agent_task_id == task).exists()
@@ -144,8 +144,8 @@ async def _snapshot(db, tenant, task):
 
 
 async def inspect_schedule(db, tenant, task):
-    await require_schedule_storage(db)
-    return (await _snapshot(db, tenant, task))[0]
+    schedule = await JobManager._schedule_model(db)
+    return (await _snapshot(db, tenant, task, schedule))[0]
 
 
 async def _locked_snapshot(db, tenant, task, expected, *, parking=False):
@@ -175,8 +175,8 @@ async def _locked_snapshot(db, tenant, task, expected, *, parking=False):
     await db.execute(
         text("LOCK TABLE " + ", ".join(f"{s}.{name}" for name in tables) + " IN SHARE ROW EXCLUSIVE MODE NOWAIT")
     )
-    await check_guards(db)
-    state, row, cursor, job = await _snapshot(db, tenant, task)
+    schedule = await JobManager._schedule_model(db)
+    state, row, cursor, job = await _snapshot(db, tenant, task, schedule)
     if state["watermark"] != expected:
         raise ValueError("schedule changed")
     if state["busy"]:

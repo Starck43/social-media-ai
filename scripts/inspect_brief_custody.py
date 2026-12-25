@@ -11,7 +11,6 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.models import (
     ActionAuditEvent,
-    AgentTask,
     Job,
     MorningBriefOccurrence,
     MorningBriefSettings,
@@ -23,13 +22,14 @@ from app.models import (
     User,
     WorkspaceRole,
 )
+from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_schedule as legacy
 from app.services.social import native_morning_brief as native
 from app.services.social.brief_history import _decode_published_window, _message_token
 from app.services.social.morning_brief import local_window, require_actor
 from app.services.social.native_brief_intent import NATIVE_EVENT, NativeIntent, next_local_due, verify_intent
-from app.tasks.schedule_storage import legacy_schedules_available
+from app.tasks.schedule_storage import ScheduleRetired
 from app.types import NotificationType
 from scripts.rehearse_task_fence import _check_target
 
@@ -184,10 +184,9 @@ async def _inspect(db, tenant, user, actor, as_of, observed_due):
     with await _authorized_recipient(db, tenant, user, actor):
         # Missing alias storage cannot prove that the native writer is exclusive.
         try:
-            live = await legacy_schedules_available(db)
-        except RuntimeError as error:
+            model = await JobManager._schedule_model(db)
+        except (ScheduleRetired, RuntimeError) as error:
             raise _Hold("writer_identity_unbound") from error
-        _require(live, "writer_identity_unbound")
         # The one-recipient comparison cannot prove exclusivity for an
         # enrolled or held writer, even when its alias or settings are gone.
         enrolled = select(MorningBriefWriter.user_id).where(MorningBriefWriter.tenant_id == tenant).exists()
@@ -195,9 +194,7 @@ async def _inspect(db, tenant, user, actor, as_of, observed_due):
         slots = list(
             await db.scalars(select(MorningBriefOccurrence).filter_by(tenant_id=tenant, user_id=user).limit(2))
         )
-        aliases = list(
-            await db.scalars(select(AgentTask).filter_by(tenant_id=tenant, job_type="social.brief").limit(2))
-        )
+        aliases = list(await db.scalars(select(model).filter_by(tenant_id=tenant, job_type="social.brief").limit(2)))
         row = await db.scalar(select(MorningBriefSettings).filter_by(tenant_id=tenant, user_id=user))
         _require(len(aliases) <= 1 and not (aliases and row), "writer_identity_unbound")
         _require(len(slots) <= 1 and not (aliases and slots), "occurrence_unbound")

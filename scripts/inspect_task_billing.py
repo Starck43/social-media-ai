@@ -9,16 +9,16 @@ from sqlalchemy import func, select, text
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import AgentTask, Job, PersonalLLMDispatch, TaskBillingPayer
+from app.models import Job, PersonalLLMDispatch, TaskBillingPayer
 from app.models.llm.llm_attempt import LLMAttempt
 from app.models.llm.llm_dispatch_receipt import LLMDispatchReceipt
-from app.tasks.schedule_storage import legacy_schedules_available
+from app.models.managers.job_manager import JobManager
 
 
 async def _counts(db, tenant_id):
     if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
         raise ValueError("invalid scope")
-    live = await legacy_schedules_available(db)
+    schedule = await JobManager._history_schedule(db, tenant_id)
     report = {}
     for model in (TaskBillingPayer, LLMAttempt, LLMDispatchReceipt, PersonalLLMDispatch):
         # Start from retained rows, including references whose original schedule is gone.
@@ -26,14 +26,14 @@ async def _counts(db, tenant_id):
         direct = func.count().filter(ref.is_not(None))
         # A sealed store cannot resolve any historical reference. Keep the
         # original counts even when no schedule can be consulted.
-        unresolved = direct.filter(AgentTask.id.is_(None)) if live else direct
+        unresolved = direct.filter(schedule.id.is_(None)) if schedule is not None else direct
         statement = (
             select(direct.label("direct"), unresolved.label("unresolved_direct"))
             .select_from(model)
             .where(model.tenant_id == tenant_id)
         )
-        if live:
-            statement = statement.outerjoin(AgentTask, (AgentTask.id == ref) & (AgentTask.tenant_id == tenant_id))
+        if schedule is not None:
+            statement = statement.outerjoin(schedule, (schedule.id == ref) & (schedule.tenant_id == tenant_id))
         if model is not TaskBillingPayer:
             # Job linkage is independent evidence. Never fill in a missing payer or rewrite a receipt.
             linked = Job.agent_task_id.is_not(None)

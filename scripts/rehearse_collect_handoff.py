@@ -9,7 +9,7 @@ from sqlalchemy.exc import DBAPIError
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.claim_outcomes import JobClaim, JobOutcomeReceipt, OutcomeAck
-from app.models import AgentTask, CollectedItem, Job, Source
+from app.models import CollectedItem, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import LegacyTaskId, TaskLink, TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
@@ -47,7 +47,8 @@ async def _locked(db, schedule_id):
         raise PermissionError("handoff_denied")
     _require(type(schedule_id) is int and schedule_id > 0, "invalid_schedule")
     await JobManager.lock_source_admission(db, tenant)
-    row = await db.scalar(select(AgentTask).filter_by(tenant_id=tenant, id=schedule_id).with_for_update())
+    schedule = await JobManager._schedule_model(db)
+    row = await db.scalar(select(schedule).filter_by(tenant_id=tenant, id=schedule_id).with_for_update())
     alias = await db.scalar(
         select(LegacyTaskId)
         .filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=schedule_id, resolution="mapped")

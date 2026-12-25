@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 
-from sqlalchemy import String, case, func, null, select, text, true
+from sqlalchemy import MetaData, String, Table, case, column, func, null, select, table, text, true
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import async_session_maker
@@ -12,7 +12,6 @@ from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import (
     AgentAction,
-    AgentTask,
     DigestRun,
     DigestSubscription,
     Job,
@@ -24,13 +23,14 @@ from app.models import (
     User,
 )
 from app.models.audit.action_audit_event import ActionAuditEvent
+from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, Task
-from app.models.scheduling.agent_task import agent_task_sources
 from app.models.scheduling.maintenance import MaintenanceSchedule
+from app.services.collection.source_deletion import schedule_link_table
 from app.services.planner.legacy_migration import AGENT_NAMESPACE, _agent_access_fingerprint, _agent_fingerprint
 from app.services.task_plans import read_saved_task_plan
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
-from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
+from app.tasks.schedule_storage import ScheduleRetired
 
 # Reviewed inbound references on the numbered schema. PostgreSQL confdeltype
 # distinguishes SET NULL (n), NO ACTION (a) and CASCADE (c).
@@ -152,10 +152,10 @@ async def storage_review():
         return await storage_dependencies(db)
 
 
-def _references(column):
+def _references(schedules, column):
     # The six inbound FKs target a globally unique ID. Count all dependencies,
     # including malformed cross-workspace references, without exposing their data.
-    return select(func.count()).where(column == AgentTask.id).correlate(AgentTask).scalar_subquery()
+    return select(func.count()).where(column == schedules.c.id).correlate(schedules).scalar_subquery()
 
 
 def _plan_links(payload, links):
@@ -186,7 +186,7 @@ def _access_check(row, alias, target, links):
     return "match"
 
 
-async def _compare_standalone(db, tenant_id, report):
+async def _compare_standalone(db, tenant_id, report, schedule, bindings):
     """Compare stored evidence only. Never authorize a switch or project raw rows into the report."""
     if not any(not item["is_active"] and item["attached"] is False for item in report.values()):
         return
@@ -201,11 +201,11 @@ async def _compare_standalone(db, tenant_id, report):
         return
     # Count eligible sources separately. Filtering the links themselves could hide a foreign or private ID.
     links = (
-        select(func.array_agg(agent_task_sources.c.source_id).label("ids"), func.count(Source.id).label("available"))
-        .select_from(agent_task_sources)
-        .outerjoin(Source, (Source.id == agent_task_sources.c.source_id) & Source.available_for_task_binding(tenant_id))
-        .where(agent_task_sources.c.agent_task_id == AgentTask.id)
-        .correlate(AgentTask)
+        select(func.array_agg(bindings.c.source_id).label("ids"), func.count(Source.id).label("available"))
+        .select_from(bindings)
+        .outerjoin(Source, (Source.id == bindings.c.source_id) & Source.available_for_task_binding(tenant_id))
+        .where(bindings.c.agent_task_id == schedule.id)
+        .correlate(schedule)
         .lateral()
     )
     active_owner = (
@@ -223,7 +223,7 @@ async def _compare_standalone(db, tenant_id, report):
     )
     query = (
         select(
-            AgentTask,
+            schedule,
             LegacyTaskId,
             Task.owner_user_id,
             Task.assignee_id,
@@ -232,18 +232,18 @@ async def _compare_standalone(db, tenant_id, report):
             links.c.ids,
             links.c.available,
         )
-        .select_from(AgentTask)
+        .select_from(schedule)
         .join(
             LegacyTaskId,
             (LegacyTaskId.tenant_id == tenant_id)
             & (LegacyTaskId.legacy_namespace == AGENT_NAMESPACE)
-            & (LegacyTaskId.legacy_id == AgentTask.id),
+            & (LegacyTaskId.legacy_id == schedule.id),
         )
         .join(Task, (Task.tenant_id == tenant_id) & (Task.id == LegacyTaskId.task_id))
         .join(links, true())
         .where(
-            AgentTask.tenant_id == tenant_id,
-            AgentTask.is_active.is_(False),
+            schedule.tenant_id == tenant_id,
+            schedule.is_active.is_(False),
             LegacyTaskId.readable_mapping(),
             Task.deleted_at.is_(None),
             Task.recurrence_source == "legacy_agent",
@@ -270,11 +270,8 @@ async def _compare_standalone(db, tenant_id, report):
         }
 
 
-async def inventory(tenant_id):
-    from app.tasks.maintenance import has_maintenance_schedules
-
-    if type(tenant_id) is not int or tenant_id <= 0:
-        raise ValueError("invalid workspace")
+def _inventory_query(tenant_id, schedules, bindings):
+    fields = schedules.c
     # Brief links use a polymorphic ID with no FK. Include inbox-only events
     # and keep unsettled external attempts separate from terminal history.
     briefs = (
@@ -293,17 +290,17 @@ async def inventory(tenant_id):
         .group_by(Notification.related_entity_id)
         .subquery()
     )
-    query = (
+    return (
         select(
-            AgentTask.id,
-            AgentTask.is_active,
-            AgentTask.name.in_(tuple(DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS)).label("bootstrap_name"),
-            AgentTask.last_run_at.is_not(None).label("has_run"),
-            AgentTask.agent_scenario_id.is_not(None).label("has_scenario"),
+            fields.id,
+            fields.is_active,
+            fields.name.in_(tuple(DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS)).label("bootstrap_name"),
+            fields.last_run_at.is_not(None).label("has_run"),
+            fields.agent_scenario_id.is_not(None).label("has_scenario"),
             # A malformed or null plan still needs review. Do not return its contents.
-            (AgentTask.payload.cast(JSONB) != {}).label("has_payload"),
-            AgentTask.payload["task_plan"].is_not(None).label("has_plan_key"),
-            AgentTask.last_error.is_not(None).label("has_last_error"),
+            (fields.payload.cast(JSONB) != {}).label("has_payload"),
+            fields.payload["task_plan"].is_not(None).label("has_plan_key"),
+            fields.last_error.is_not(None).label("has_last_error"),
             case(
                 (
                     (LegacyTaskId.resolution == "mapped")
@@ -311,51 +308,86 @@ async def inventory(tenant_id):
                     LegacyTaskId.details["attached"].as_boolean(),
                 )
             ).label("attached"),
-            AgentTask.trigger_type.is_not(None).label("has_trigger"),
-            func.coalesce(AgentTask.trigger_config.cast(JSONB).not_in([JSONB.NULL, {}]), False).label(
+            fields.trigger_type.is_not(None).label("has_trigger"),
+            func.coalesce(fields.trigger_config.cast(JSONB).not_in([JSONB.NULL, {}]), False).label(
                 "has_trigger_config"
             ),
-            AgentTask.action_type.is_not(None).label("has_action"),
-            AgentTask.rate_limit_per_hour.is_not(None).label("has_rate_limit"),
-            AgentTask.cooldown_seconds.is_not(None).label("has_cooldown"),
-            AgentTask.dry_run,
+            fields.action_type.is_not(None).label("has_action"),
+            fields.rate_limit_per_hour.is_not(None).label("has_rate_limit"),
+            fields.cooldown_seconds.is_not(None).label("has_cooldown"),
+            fields.dry_run,
             (
-                AgentTask.launch_key.is_not(None)
-                | AgentTask.launch_fingerprint.is_not(None)
-                | AgentTask.launch_job_id.is_not(None)
+                fields.launch_key.is_not(None)
+                | fields.launch_fingerprint.is_not(None)
+                | fields.launch_job_id.is_not(None)
             ).label("has_launch_identity"),
             LegacyTaskId.resolution,
-            _references(agent_task_sources.c.agent_task_id).label("source_links"),
-            _references(Source.owner_task_id).label("owned_sources"),
-            _references(Job.agent_task_id).label("jobs"),
-            _references(AgentAction.agent_task_id).label("actions"),
-            _references(DigestRun.agent_task_id).label("digest_runs"),
-            _references(DigestSubscription.schedule_id).label("subscriptions"),
+            _references(schedules, bindings.c.agent_task_id).label("source_links"),
+            _references(schedules, Source.owner_task_id).label("owned_sources"),
+            _references(schedules, Job.agent_task_id).label("jobs"),
+            _references(schedules, AgentAction.agent_task_id).label("actions"),
+            _references(schedules, DigestRun.agent_task_id).label("digest_runs"),
+            _references(schedules, DigestSubscription.schedule_id).label("subscriptions"),
             func.coalesce(briefs.c.events, 0).label("brief_events"),
             func.coalesce(briefs.c.unresolved, 0).label("brief_unresolved_deliveries"),
         )
-        .outerjoin(briefs, briefs.c.schedule_id == AgentTask.id)
+        .select_from(schedules)
+        .outerjoin(briefs, briefs.c.schedule_id == fields.id)
         .outerjoin(
             LegacyTaskId,
-            (LegacyTaskId.tenant_id == AgentTask.tenant_id)
+            (LegacyTaskId.tenant_id == fields.tenant_id)
             & (LegacyTaskId.legacy_namespace == AGENT_NAMESPACE)
-            & (LegacyTaskId.legacy_id == AgentTask.id),
+            & (LegacyTaskId.legacy_id == fields.id),
         )
-        .where(AgentTask.tenant_id == tenant_id)
-        .order_by(AgentTask.id)
+        .where(fields.tenant_id == tenant_id)
+        .order_by(fields.id)
     )
+
+
+async def _older_inventory_tables(db):
+    """Only pre-maintenance reports can use the original relations without the newer guards."""
+    schema = Source.__table__.schema
+    versions = table("alembic_version", column("version_num"), schema=schema)
+    revision = (await db.scalars(select(versions.c.version_num))).one()
+    if len(revision) != 4 or not revision.isdecimal() or revision >= "0175":
+        return None
+
+    if (await storage_dependencies(db))["stores"] != 2:
+        raise RuntimeError("historical schedule storage missing")
+
+    def reflect(session):
+        metadata = MetaData(schema=schema)
+        connection = session.connection()
+        return tuple(
+            Table(name, metadata, autoload_with=connection, resolve_fks=False)
+            for name in ("agent_tasks", "agent_task_sources")
+        )
+
+    return await db.run_sync(reflect)
+
+
+async def inventory(tenant_id):
+    from app.tasks.maintenance import has_maintenance_schedules
+
+    if type(tenant_id) is not int or tenant_id <= 0:
+        raise ValueError("invalid workspace")
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
-        # The maintenance alias is a logical dependency without an FK.
-        # Older schemas must remain inspectable without asserting a zero count.
-        cursors = null()
-        if await has_maintenance_schedules(db):
+        has_cursors = await has_maintenance_schedules(db)
+        older = None if has_cursors else await _older_inventory_tables(db)
+        if older is None:
             # A retired store is not evidence that there were zero dependencies.
-            await require_schedule_storage(db)
-            cursors = _references(MaintenanceSchedule.legacy_id)
+            schedule = await JobManager._schedule_model(db)
+            schedules, bindings = schedule.__table__, schedule_link_table(schedule)
+        else:
+            schedules, bindings = older
+        # This logical dependency has no FK. An older schema cannot prove a zero count.
+        cursors = _references(schedules, MaintenanceSchedule.legacy_id) if has_cursors else null()
+        query = _inventory_query(tenant_id, schedules, bindings)
         rows = (await db.execute(query.add_columns(cursors.label("maintenance_cursors")))).mappings()
         report = {row["id"]: dict(row, comparison=None) for row in rows}
-        await _compare_standalone(db, tenant_id, report)
+        if older is None:
+            await _compare_standalone(db, tenant_id, report, schedule, bindings)
         return list(report.values())
 
 
@@ -429,12 +461,10 @@ async def brief_writer_audit(tenant_id):
 
 async def admission_audit(tenant_id):
     """Overlapping historical counts only. Job and cursor IDs do not prove settlement."""
-    from app.tasks.maintenance import check_guards
-
     _require_audit_scope(tenant_id)
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
-        live = await check_guards(db)
+        model = await JobManager._history_schedule(db, tenant_id)
         event = ActionAuditEvent
         cursor = MaintenanceSchedule
         # IDs are text in audit history. Never cast historical input to int
@@ -443,7 +473,7 @@ async def admission_audit(tenant_id):
         direct = Job.agent_task_id.is_not(None)
         matches_job = schedule & (Job.agent_task_id.cast(String) == event.resource_id)
         total = func.count()
-        unresolved = total.filter(AgentTask.id.is_(None)) if live else total
+        unresolved = total.filter(model.id.is_(None)) if model is not None else total
         query = (
             select(
                 total.label("events"),
@@ -469,10 +499,10 @@ async def admission_audit(tenant_id):
                 & (cursor.last_job_id == event.job_id),
             )
         )
-        if live:
+        if model is not None:
             query = query.outerjoin(
-                AgentTask,
-                schedule & (AgentTask.tenant_id == tenant_id) & (AgentTask.id.cast(String) == event.resource_id),
+                model,
+                schedule & (model.tenant_id == tenant_id) & (model.id.cast(String) == event.resource_id),
             )
         return dict((await db.execute(query)).mappings().one())
 
@@ -480,37 +510,40 @@ async def admission_audit(tenant_id):
 async def schedule_review(tenant_id):
     """Report only allowlisted defaults. This snapshot cannot authorize a handoff."""
     from app.core.config import settings
-    from app.tasks.maintenance import SYSTEM_NAMES, check_guards, definition_hash, previous_job, settled
+    from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, previous_job, settled
     from scripts.transfer_system_schedule import _snapshot
 
     if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
         raise ValueError("invalid scope")
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
-        live = await check_guards(db)
+        model = await JobManager._history_schedule(db, tenant_id)
         workspace = await db.get(Tenant, tenant_id)
         if workspace is None or not workspace.is_active:
             raise ValueError("workspace missing or inactive")
         defaults = SYSTEM_NAMES.union(RETIRED_SOURCE_DEFAULTS)
         tasks = {}
-        if live:
+        if model is not None:
             tasks = dict(
                 (
                     await db.execute(
-                        select(AgentTask.name, AgentTask.id)
-                        .where(AgentTask.tenant_id == tenant_id, AgentTask.name.in_(defaults))
-                        .order_by(AgentTask.name)
+                        select(model.name, model.id)
+                        .where(model.tenant_id == tenant_id, model.name.in_(defaults))
+                        .order_by(model.name)
                     )
                 ).all()
             )
         cursors = (
             await db.scalars(select(MaintenanceSchedule).where(MaintenanceSchedule.tenant_id == tenant_id))
         ).all()
-        if any(row.name not in SYSTEM_NAMES or (live and tasks.get(row.name) != row.legacy_id) for row in cursors):
+        if any(
+            row.name not in SYSTEM_NAMES or (model is not None and tasks.get(row.name) != row.legacy_id)
+            for row in cursors
+        ):
             raise ValueError("unmatched maintenance cursor")
         schedules = []
         for name, task in tasks.items():
-            state, _, cursor, job = await _snapshot(db, tenant_id, task)
+            state, _, cursor, job = await _snapshot(db, tenant_id, task, model)
             receipt = _receipt(workspace, cursor, job) if cursor is not None else None
             schedules.append(
                 {

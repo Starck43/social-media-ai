@@ -8,11 +8,12 @@ from sqlalchemy import select, text
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, Platform, Source
+from app.models import Platform, Source
 from app.models.billing.billing import PersonalBillingAccount, TaskBillingPayer
+from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, TaskPlanBinding, TaskPlanRevision
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.planner import query_source_spec
+from app.services.collection.source_deletion import schedule_link_table
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.legacy_migration import LegacyMappingConflict, fingerprint
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
@@ -151,7 +152,8 @@ async def inspect_lane(schedule_id, *, source_id, expected_task_id, expected_ver
         alias = await db.scalar(
             select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=schedule_id)
         )
-        row = await db.scalar(select(AgentTask).filter_by(tenant_id=tenant, id=schedule_id))
+        schedule = await JobManager._schedule_model(db)
+        row = await db.scalar(select(schedule).filter_by(tenant_id=tenant, id=schedule_id))
         task = await task_service._task(db, alias.task_id, identity)
         _require(
             task.id == expected_task_id
@@ -204,10 +206,9 @@ async def inspect_lane(schedule_id, *, source_id, expected_task_id, expected_ver
         # A generated slug is a consistency check only after the FK and mapping checks.
         spec = query_source_spec(task_id=schedule_id, platform="vk", query=source.params["query"])
         _require(source.params == spec.params and source.external_id == spec.external_id, "spec_drift")
+        links = schedule_link_table(schedule).c
         for dependency in (
-            select(agent_task_sources.c.agent_task_id).where(
-                agent_task_sources.c.source_id == source_id, agent_task_sources.c.agent_task_id != schedule_id
-            ),
+            select(links.agent_task_id).where(links.source_id == source_id, links.agent_task_id != schedule_id),
             select(TaskPlanRevision.revision).filter_by(tenant_id=tenant, task_id=task.id),
             select(TaskPlanBinding.task_id).filter_by(tenant_id=tenant, source_id=source_id),
         ):

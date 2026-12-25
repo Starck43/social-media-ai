@@ -83,6 +83,18 @@ Reuse these templates before creating any new markup:
 | `web/_model_picker.html` | Model + reasoning picker | Shared LLM picker across chat, scenarios, tasks, and settings. |
 | `web/_confirm.html` | Shared confirmation dialog | Included once in `base.html`; driven via `data-confirm` or `await uiConfirm(...)`. |
 
+### Bell, outcome toast and async task drawer
+
+The shared bell uses the standard card, filter pills and icon controls. Keep
+its modal centered. New task outcome toasts reuse scoped inbox polling and
+popup preferences; use the status text plus semantic success, warning or
+danger tokens. Cancelled runs stay in the bell without a toast, as does the
+complete notification when a toast expires.
+`TASK_OUTCOME_TOAST_SECONDS` controls display time; avoid timers inside page
+templates. The task editor uses one loading skeleton, centered in the frame
+pane until the embedded document loads. Keep intentionally centered variants
+centered; only the right drawer slides and its motion respects reduced motion.
+
 ## 1. Button Hierarchy
 
 Keep visual weight restrained — **at most one solid primary button per screen**.

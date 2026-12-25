@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, inspect, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +18,6 @@ from app.models.planner import (
     TaskLink,
 )
 from app.models.planner.legacy import AGENT_NAMESPACE, PLANNER_NAMESPACE
-from app.models.scheduling import AgentTask
 from app.services.planner import legacy_fingerprint, legacy_identity
 from app.services.planner.legacy_identity import (
     LegacyIdentityError,
@@ -27,6 +26,9 @@ from app.services.planner.legacy_identity import (
     resolve_legacy_task,
 )
 from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
+
+if TYPE_CHECKING:
+    from app.models.scheduling import AgentTask
 
 # Preserve historical imports for migration scripts and compatibility callers.
 _json_default = legacy_fingerprint._json_default
@@ -124,6 +126,8 @@ def _timestamp(value: datetime | None) -> str | None:
 
 
 async def _agent_source_ids(session: AsyncSession, row: AgentTask) -> list[int]:
+    # Rehearsal and receipt readers can call this outside the writer's lock.
+    await require_schedule_storage(session)
     from app.models.scheduling.agent_task import agent_task_sources
 
     return list(
@@ -668,29 +672,29 @@ class LegacyBackfillService:
             raise LegacyIdentityError("invalid_backfill_limit")
         if run.status not in {"running", "paused"}:
             raise LegacyIdentityError("backfill_not_resumable")
-        # One batch covers both namespaces, including the replay cursors.
-        await require_schedule_storage(session)
+        from app.models.managers.job_manager import JobManager
+
+        # Verify the store before touching either cursor, including planner-only batches.
+        schedule = await JobManager._schedule_model(session)
         run.status = "running"
         processed = 0
         processed += await self._process_planner(session, run, limit)
         if processed < limit:
-            processed += await self._process_agents(session, run, limit - processed)
+            processed += await self._process_agents(session, run, schedule, limit - processed)
         planner_left = await session.scalar(
             select(func.count(PlannerTask.id)).where(
                 PlannerTask.tenant_id == run.tenant_id, PlannerTask.id > run.planner_cursor
             )
         )
         agent_left = await session.scalar(
-            select(func.count(AgentTask.id)).where(
-                AgentTask.tenant_id == run.tenant_id, AgentTask.id > run.agent_cursor
-            )
+            select(func.count(schedule.id)).where(schedule.tenant_id == run.tenant_id, schedule.id > run.agent_cursor)
         )
         if not planner_left and not agent_left and run.replay_until is None:
             run.replay_until = datetime.now(timezone.utc)
         if processed < limit and not planner_left and not agent_left:
             processed += await self._process_planner(session, run, limit - processed, replay=True)
             if processed < limit:
-                processed += await self._process_agents(session, run, limit - processed, replay=True)
+                processed += await self._process_agents(session, run, schedule, limit - processed, replay=True)
         replay_planner_left = await session.scalar(
             select(func.count(PlannerTask.id)).where(
                 PlannerTask.tenant_id == run.tenant_id,
@@ -700,11 +704,11 @@ class LegacyBackfillService:
             )
         )
         replay_agent_left = await session.scalar(
-            select(func.count(AgentTask.id)).where(
-                AgentTask.tenant_id == run.tenant_id,
-                AgentTask.id > run.replay_agent_cursor,
-                AgentTask.updated_at > run.watermark,
-                AgentTask.updated_at <= run.replay_until if run.replay_until is not None else True,
+            select(func.count(schedule.id)).where(
+                schedule.tenant_id == run.tenant_id,
+                schedule.id > run.replay_agent_cursor,
+                schedule.updated_at > run.watermark,
+                schedule.updated_at <= run.replay_until if run.replay_until is not None else True,
             )
         )
         if not planner_left and not agent_left and not replay_planner_left and not replay_agent_left:
@@ -856,20 +860,25 @@ class LegacyBackfillService:
                 self._count(run, "replayed" if row.updated_at > run.watermark else "mapped")
         return len(rows)
 
-    async def _process_agents(self, session, run, limit: int, *, replay: bool = False) -> int:
+    async def _process_agents(self, session, run, schedule, limit: int, *, replay: bool = False) -> int:
         cursor_name = "replay_agent_cursor" if replay else "agent_cursor"
         cursor = getattr(run, cursor_name)
-        filters = [AgentTask.tenant_id == run.tenant_id, AgentTask.id > cursor]
+        filters = [schedule.tenant_id == run.tenant_id, schedule.id > cursor]
         if replay:
             filters.extend(
                 [
-                    AgentTask.updated_at > run.watermark,
-                    AgentTask.updated_at <= run.replay_until,
+                    schedule.updated_at > run.watermark,
+                    schedule.updated_at <= run.replay_until,
                 ]
             )
         rows = list(
             await session.scalars(
-                select(AgentTask).where(*filters).order_by(AgentTask.id).limit(limit).with_for_update()
+                select(schedule)
+                .where(*filters)
+                .order_by(schedule.id)
+                .limit(limit)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         for row in rows:
@@ -902,9 +911,9 @@ class LegacyBackfillService:
                         reason = "planner_reference_unavailable"
                     else:
                         related_count = await session.scalar(
-                            select(func.count(AgentTask.id)).where(
-                                AgentTask.tenant_id == row.tenant_id,
-                                AgentTask.payload["planner_reference"]["task_id"].as_integer() == planner_id,
+                            select(func.count(schedule.id)).where(
+                                schedule.tenant_id == row.tenant_id,
+                                schedule.payload["planner_reference"]["task_id"].as_integer() == planner_id,
                             )
                         )
                         if owner is None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from sqlalchemy import (
@@ -44,6 +45,19 @@ agent_task_sources = Table(
     Column("source_id", Integer, ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="CASCADE"), primary_key=True),
     schema=settings.DB_SCHEMA,
 )
+
+
+class _HistoryObjects:
+    """Register FK metadata at startup without loading the old schedule manager."""
+
+    @cached_property
+    def manager(self) -> AgentTaskManager:
+        from ..managers.agent_task_manager import AgentTaskManager
+
+        return AgentTaskManager()
+
+    def __get__(self, instance, owner):
+        return self.manager.__get__(instance, owner)
 
 
 @app_label("scheduling")
@@ -135,7 +149,7 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
 
         objects: ClassVar[AgentTaskManager | BaseManager]
     else:
-        objects: ClassVar = None
+        objects: ClassVar = _HistoryObjects()
 
     def __str__(self) -> str:
         return f"{self.name} ({self.cron_expr})"

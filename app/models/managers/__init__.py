@@ -5,7 +5,6 @@ This package provides query managers that handle database operations for models.
 """
 
 from .agent_scenario_manager import AgentScenarioManager
-from .agent_task_manager import AgentTaskManager
 
 # Analytics managers
 from .ai_analytics_manager import AIAnalyticsManager
@@ -39,7 +38,6 @@ __all__ = [
     "SourceManager",
     "BotActionManager",
     "AgentScenarioManager",
-    "AgentTaskManager",
     # Analytics managers
     "AIAnalyticsManager",
 ]

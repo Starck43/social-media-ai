@@ -112,7 +112,6 @@ def bind_managers(models):
     models.BusinessCommand.objects = BaseManager(models.BusinessCommand)
     models.BusinessCommandTarget.objects = BaseManager(models.BusinessCommandTarget)
     models.Source.objects = import_module("app.models.managers.source_manager").SourceManager()
-    models.AgentTask.objects = import_module("app.models.managers.agent_task_manager").AgentTaskManager()
     models.AgentScenario.objects = import_module("app.models.managers.agent_scenario_manager").AgentScenarioManager()
     models.ScenarioTemplate.objects = BaseManager(models.ScenarioTemplate)
     models.LLMBudgetDay.objects = BaseManager(models.LLMBudgetDay)

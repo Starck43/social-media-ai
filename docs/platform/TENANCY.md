@@ -1,7 +1,5 @@
 # Multi-Tenancy
 
-> **Canonical task storage (P22-T101):** Legacy `AgentTask` / `agent_tasks` / `agent_task_sources` references below are retiring under [TASK_AUTOMATION](../product/TASK_AUTOMATION.md#target-storage). Build new features only on canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, and `digest_subscriptions`.
-
 The platform uses a **shared bot** model: one Telegram/MAX bot serves every
 client workspace. A chat is bound to exactly one tenant, and every data row
 (analytics, schedules, jobs, agent history, digests) belongs to a tenant.
@@ -111,7 +109,7 @@ notice kind); these later revisions do not change the entitlement contract.
 | `tenant_invites` | global | Invite codes (hashed); `redeem()` checks expiry/uses. |
 | `tenant_channels` | global | Chat→tenant binding; unique per `(channel, chat_id)`. |
 | `user_credentials` | personal user (not tenant-marked) | Personal secrets (L2 user tokens / sessions), keyed by `users.id`, encrypted at rest with Fernet. |
-| `sources`, `agent_tasks`, `jobs`, `digest_runs`, `ai_analytics`, `agent_scenarios`, `bot_actions`, `notifications`, `agent_sessions`, `agent_messages`, `agent_feedback`, `agent_memory` | tenant | Every `TenantScopedMixin` model. |
+| `social_sources`, `tasks`, `task_bindings`, `task_runs`, `jobs`, `digest_runs`, `ai_analytics`, `agent_scenarios`, `bot_actions`, `notifications`, `agent_sessions`, `agent_messages`, `agent_feedback`, `agent_memory` | tenant | Every `TenantScopedMixin` model. |
 
 For social source collection, nullable `Source.owner_user_id` identifies the
 member who added the source. An explicit `params.token_owner`, when present, is

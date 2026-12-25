@@ -13,7 +13,7 @@ for the operation, not all parents/related/history links.
 | Workspace entry points, navigation, chat layout, surface parity | [WORKSPACE_UX](product/WORKSPACE_UX.md) |
 | Web UI styles, shared CSS layers/tokens & reusable Jinja components | [UI_STYLE_GUIDE](product/UI_STYLE_GUIDE.md#quick-router) (read only needed anchor) |
 | Universal tasks, connector ownership, decisions and migration | [UNIVERSAL_TASKS](product/UNIVERSAL_TASKS.md) → [P22 cards](phases/p22-universal-tasks.md) |
-| Canonical task storage & `AgentTask` retirement contract (P22-T101) | [TASK_AUTOMATION](product/TASK_AUTOMATION.md#target-storage) · [post-T101 doc checklist](product/TASK_AUTOMATION.md#post-t101-documentation-retirement) |
+| Canonical task storage & `AgentTask` retirement contract (P22-T101) | [TASK_AUTOMATION](product/TASK_AUTOMATION.md#target-storage) · [post-T101 doc checklist](archive/p22-t101-storage.md#post-t101-documentation-retirement) |
 | Future deployment modes, model routing, access clients | [PLATFORM_TOPOLOGY](product/PLATFORM_TOPOLOGY.md) |
 | Role / short task prompts | [PROMPT_EXAMPLES](process/PROMPT_EXAMPLES.md) → selected shared skill |
 | Claim, READY, audit, synchronization, cleanup | [COLLABORATION](process/COLLABORATION.md#quick-router) (read only needed anchor) |

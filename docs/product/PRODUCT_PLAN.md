@@ -107,8 +107,8 @@ The extension contracts below apply to all of them.
 
 These are design constraints for new work, not existing SQL model declarations.
 Keep the modular application/PostgreSQL queue; do not replace foundations without
-a measured requirement. `AgentScenario` is methodology; `AgentTask` selects
-execution/sources/targets. A multi-step workflow is a separate versioned concept.
+a measured requirement. `AgentScenario` defines methodology. A `Task` selects a
+`TaskPlanRevision` with execution steps, resources and targets. A multi-step workflow is a separate versioned concept.
 
 - Interaction proposes plans; deterministic server policy owns authorization,
   scheduling, validation, budget and approved execution. Typed steps/checkpoints

@@ -1,7 +1,5 @@
 # Data Model Reference
 
-> **Canonical task storage (P22-T101):** Legacy `AgentTask` / `agent_tasks` / `agent_task_sources` references below are retiring under [TASK_AUTOMATION](../product/TASK_AUTOMATION.md#target-storage). Build new features only on canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, and `digest_subscriptions`.
-
 This repository model reference describes the current checked-in ORM and
 migration definitions. The source migration chain now extends from
 `baseline_0118` through `0119`–`0123`; the milestone table below records the
@@ -61,11 +59,11 @@ At the pinned review revision, the source defined **53 mapped tables and 3 assoc
 | --- | --- | --- |
 | Identity | `users`, `roles`, `permissions`, `model_types`, `user_credentials`, `login_attempts` | `role_permission` |
 | Tenancy | `tenants`, `tenant_users`, `tenant_invites`, `tenant_channels`, `workspace_roles`, `entitlement_usage` | `workspace_role_permission` |
-| Collection | `platforms`, `sources`, `collected_items`, `collection_seen`, `collection_candidates`, `collection_lane_runs` | — |
+| Collection | `platforms`, `social_sources`, `collected_items`, `collection_seen`, `collection_candidates`, `collection_lane_runs` | — |
 | Analysis | `agent_scenarios`, `ai_analytics`, `analyzed_content_receipts` | — |
 | LLM | `llm_providers`, `llm_models`, `llm_attempts`, `llm_dispatch_receipts`, `llm_outcome_events`, `llm_budget_days`, `llm_budget_reservations` | — |
 | Billing | `personal_billing_accounts`, `task_billing_payers`, `personal_llm_dispatches`, `personal_billing_cutovers`, `personal_legacy_attribution_consents`, `personal_legacy_attributions`, `personal_llm_billing_incidents`, `personal_llm_bound_policies`, `personal_llm_budget_days`, `personal_llm_ledger_entries`, `personal_llm_reservation_states`, `personal_llm_reservations` | — |
-| Scheduling | `agent_tasks`, `jobs` | `agent_task_sources` |
+| Scheduling | `tasks`, `task_plan_revisions`, `task_triggers`, `task_runs`, `jobs`, `maintenance_schedules` | `task_bindings` |
 | Actions | `bot_actions` (public AgentAction / legacy BotAction, one mapper) | — |
 | Audit | `action_audit_events`, `workspace_offboarding_events` | — |
 | Notifications | `notifications`, `digest_runs`, `notification_preferences`, `notification_receipts` | — |
@@ -106,7 +104,7 @@ tenant-owned. Fields: `id` PK; `name` String(50), unique/non-null (display name)
 `platform_type` native enum, globally unique (`uq_platforms_type`); `base_url`
 String(255), non-null (public site URL, not API configuration); `params` mutable
 JSON object, non-null; `is_active` nullable Boolean, default true. No rate-limit
-columns, `created_at` or `updated_at` are declared. Reverse relationship: `sources`.
+columns, `created_at` or `updated_at` are declared. Reverse relationship: `social_sources`.
 
 `params` owns API endpoints/version, VK OAuth URLs and arbitrary non-secret provider parameters.
 Creation materializes defaults once; existing reads never overlay environment
@@ -238,9 +236,9 @@ Declared CHECK allows **starter/pro/business**; `personal` is historical, migrat
 Collection and analysis tables below inherit tenant_id and timestamps. LLM
 evidence/budget tables have the separate timestamp and deletion rules below.
 
-### `sources`
+### `social_sources`
 
-[Source](../../app/models/collection/source.py). Fields: `id`; non-null `platform_id` FK CASCADE; `name` String(255); native `source_type` enum; `external_id` String(100); `params` JSON; `is_active`; nullable `last_checked` timezone-aware DateTime, `last_item_id` String(100), `owner_task_id` Integer FK → `agent_tasks` CASCADE, and `owner_user_id` Integer FK → `users` with `ON DELETE SET NULL` (0123).
+[Source](../../app/models/collection/source.py). Fields: `id`; non-null `platform_id` FK CASCADE; `name` String(255); native `source_type` enum; `external_id` String(100); `params` JSON; `is_active`; nullable `last_checked` timezone-aware DateTime, `last_item_id` String(100), sealed `owner_task_id` and nullable `owner_card_id`, and `owner_user_id` Integer FK → `users` with `ON DELETE SET NULL` (0123).
 
 Unique **(`tenant_id`, `platform_id`, `external_id`)**. There is no column named `user_id` and no scenario FK. `owner_user_id` records the member who added the source. An explicit `params.token_owner`, when present, is authoritative and is revalidated against active workspace membership; an invalid or stale override does not fall through to `owner_user_id`. If no override is present, the recorded owner is revalidated. There is no workspace-owner fallback; without a valid personal owner, collection uses the deployment credential only. The public Source API does not expose `owner_user_id`. Relationships: platform, tenant, analytics; tasks through association table. Task selects scenario, with workspace default for taskless runs.
 
@@ -309,7 +307,7 @@ operator answer to "what did the run actually do?"; rejected text is not stored.
 
 [Source](../../app/models/analysis/agent_scenario.py). Fields: `id`, `name` String(255); nullable `description`, `base_prompt`, `summary_prompt` Text; nullable `content_types`, `analysis_types`, `scope`, `media_overrides`, `output_schema` JSON; nullable `max_tokens` Integer; `is_active` Boolean; non-null `is_default` Boolean default false; nullable `text_llm_model_id`, `image_llm_model_id`, `video_llm_model_id` FKs SET NULL; nullable native `llm_strategy` enum. `ai_prompt` is a compatibility property, not a column.
 
-Methodology belongs here; schedule, source selection, triggers and approval guards belong to tasks. `analyze_type` was removed in 0083; do not draw a direct Source→Scenario FK. Query grouping is not a stored scenario field. `content_types` is the scenario's **supported media** list (text/video/image), not a collection scope: collection types, phrases and limits live in `agent_tasks.payload.collection`. Legacy `ContentType` values are read for compatibility (posts/comments/mentions/reactions → text, videos/reels → video, stories → image).
+Methodology belongs here; schedule, source selection, triggers and approval guards belong to tasks. `analyze_type` was removed in 0083; do not draw a direct Source→Scenario FK. Query grouping is not a stored scenario field. `content_types` is the scenario's **supported media** list (text/video/image), not a collection scope: collection types, phrases and limits live in the pinned collection step. Legacy `ContentType` values are read for compatibility (posts/comments/mentions/reactions → text, videos/reels → video, stories → image).
 
 ### `ai_analytics`
 
@@ -480,21 +478,17 @@ this merged slice. Baseline/bound production and activation remain open. See
 
 ## Tenant-scoped scheduling and delivery
 
-Every table below inherits tenant_id and timestamps, except agent_task_sources.
+### Task automation
 
-### `agent_tasks`
-
-[Source](../../app/models/scheduling/agent_task.py). Fields: `id`, `name` String(100), `cron_expr` String(100), `job_type` String(20), `payload` JSON; `is_active`; nullable `next_run_at`/`last_run_at` timezone-aware DateTime, `last_status` String(20), `last_error` Text; nullable native `trigger_type`/`action_type` enums and `trigger_config` JSON; nullable `rate_limit_per_hour`/`cooldown_seconds` Integer; nullable `blacklist`/`whitelist` JSON; nullable `agent_scenario_id` FK SET NULL. Migration 0088 removed the unused `requires_approval` column; approval and dry-run behavior belongs to action/runtime contracts, including `BotAction` state.
-
-Unique (`tenant_id`, `name`); relationships: tenant, scenario, sources through association. job_type/payload and textual last_status are application contracts, not DB enums. See [task reference](AGENT_TASKS_QUEUE.md) for supported operations.
-
-### `agent_task_sources`
-
-[Source](../../app/models/scheduling/agent_task.py). Composite PK (`agent_task_id`, `source_id`), both FK CASCADE. No tenant_id/timestamps. Caller must validate both endpoints belong to the allowed workspace. Empty source assignment means all active sources according to task behavior, not a database constraint.
+`tasks` owns card identity. `task_plan_revisions` owns versioned execution
+inputs, `task_bindings` owns per-revision resources and `task_triggers` owns
+timing. `task_runs` keeps execution receipts. `maintenance_schedules`
+drives system work. Delivery evidence lives in `digest_subscriptions`,
+`digest_subscription_batches` and `morning_brief_settings`.
 
 ### `jobs`
 
-[Source](../../app/models/scheduling/job.py). Fields: `id`; nullable `agent_task_id` FK SET NULL; non-null `job_type` String(20), `payload` JSON, **`status` String(20)** (not enum); non-null `run_at` timezone-aware DateTime; nullable `locked_at`, **`started_at`, `finished_at`** timezone-aware DateTime; non-null `attempts` Integer(default 0), `max_attempts` Integer(settings default, server default 3); nullable `result` JSON, `error` Text, `llm_cost` Float **USD**. Indexes: tenant, (status, run_at), agent_task_id. NULL cost is none/unknown, not guaranteed zero. Queue claims do not establish distributed connector leases.
+[Source](../../app/models/scheduling/job.py). Fields: `id`; nullable `task_run_id` scoped to the workspace; non-null `job_type` String(20), `payload` JSON, **`status` String(20)** (not enum); non-null `run_at` timezone-aware DateTime; nullable `locked_at`, **`started_at`, `finished_at`** timezone-aware DateTime; non-null `attempts` Integer(default 0), `max_attempts` Integer(settings default, server default 3); nullable `result` JSON, `error` Text, `llm_cost` Float **USD**. Indexes: tenant, (status, run_at), agent_task_id. NULL cost is none/unknown, not guaranteed zero. Queue claims do not establish distributed connector leases.
 
 ### `digest_runs`
 
@@ -502,7 +496,7 @@ Unique (`tenant_id`, `name`); relationships: tenant, scenario, sources through a
 
 | Column | Declaration |
 | --- | --- |
-| `id`, `agent_task_id` | Integer PK; nullable task FK SET NULL |
+| `id`, `agent_task_id` | Integer PK and sealed historical attribution |
 | `period` | Non-null String(10); not a DB enum. Supported periods are caller contracts |
 | `period_start`, `period_end` | Non-null **Date**, not DateTime |
 | `channel`, `chat_id` | Non-null String(20); nullable String(100) |
@@ -512,7 +506,7 @@ Unique (`tenant_id`, `name`); relationships: tenant, scenario, sources through a
 | `delivery_state` | Nullable JSON, **JSONB on PostgreSQL**, migration 0087 |
 | `llm_cost` | Nullable Float, **USD**, none/unknown allowed |
 
-Unique (`agent_task_id`, `period_start`, `period_end`); nullable task FK means manual runs are not uniquely constrained as scheduled runs are. There is **no `results` JSON column**. Nullable checkpoint history must not be interpreted as definitely unsent.
+Subscription windows are unique by subscription and period bounds.
 Scheduled creation uses an atomic factory and delivery/re-entry fences; merged
 per-part helpers do not mean automatic recipient-level resume is active. Partial
 or ambiguous delivery stops for review; see [DIGEST](../business/DIGEST.md).
@@ -706,14 +700,8 @@ erDiagram
     llm_models o|--o{ agent_scenarios : text_model_id
     llm_models o|--o{ agent_scenarios : image_model_id
     llm_models o|--o{ agent_scenarios : video_model_id
-    agent_scenarios o|--o{ agent_tasks : agent_scenario_id
-    agent_tasks ||--o{ agent_task_sources : agent_task_id
-    sources ||--o{ agent_task_sources : source_id
-    agent_tasks o|--o{ jobs : agent_task_id
-    agent_tasks o|--o{ digest_runs : agent_task_id
     agent_scenarios o|--o{ bot_actions : agent_scenario_id
     sources o|--o{ bot_actions : source_id
-    agent_tasks o|--o{ bot_actions : agent_task_id
     ai_analytics o|--o{ bot_actions : analytics_id
     tenant_users o|--o{ bot_actions : confirmed_by
 ```
@@ -790,7 +778,7 @@ Selected milestones, not a complete replay audit:
 | 0083 / 0084 / 0085 | Remove scenario analyze_type / fleet usage / normalized labels |
 | 0086 | Nullable custom_endpoint_path String(200) |
 | 0087 | Nullable digest delivery_state JSONB |
-| 0088 | Remove unused agent_tasks.requires_approval |
+| 0088 | Remove unused schedule approval flag |
 | 0089 | Nullable collected_items.attachments JSON snapshot |
 | 0090 | Scope agent session uniqueness to tenant/channel/chat |
 | 0091 | Remove llm_providers.is_default; model-only default selection |

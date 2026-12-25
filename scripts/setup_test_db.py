@@ -771,6 +771,11 @@ async def ensure_test_database(test_url: str, *, shares_working_database: bool =
 
     say(f"database {database_name(test_url)}: {state}")
 
+    # This bootstrap applies the historical guard set for pre-switch fixtures.
+    # Register both protected tables before preflight so it cannot reset a
+    # contracted schema or reinstall functions referring to retired storage.
+    from scripts.migrations import schedule_schema  # noqa: F401
+
     # Check before create_all, reset or reference writes. Read-only preflight is
     # not a writer-exclusion lock: shared-schema coordination is still required.
     async with async_engine.connect() as conn:
@@ -778,8 +783,6 @@ async def ensure_test_database(test_url: str, *, shares_working_database: bool =
         await check_existing_schema(conn, Base.metadata, settings.DB_SCHEMA)
 
     if state == "created" or await _table_count() == 0:
-        from scripts.migrations import schedule_schema  # noqa: F401
-
         await _create_schema()
         await _create_tables()
         if shares_working_database:

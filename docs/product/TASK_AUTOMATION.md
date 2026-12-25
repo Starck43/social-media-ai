@@ -1,15 +1,15 @@
 # Creating and automating a task
 
-Both the task hub and social collection editor create the existing canonical [Task](../../app/models/planner/canonical_task.py) in `tasks`. Saving requires a title. Scheduling and running are separate commands. Migrate callers of [AgentTask](../../app/models/scheduling/agent_task.py) to task, plan and trigger commands, then verify remaining retirement gates under [P22-T85](../tasks/p22-t85.md). A direct table rename would collide with `tasks`. Add no parallel writers or new legacy payload fields.
+Both the task hub and social collection editor create the existing canonical [Task](../../app/models/planner/canonical_task.py) in `tasks`. Saving requires a title. Scheduling and running are separate commands.
 
 ## Target storage
 
-Owner decision of 2026-12-14 supersedes the earlier freeze-only endpoint. Retire AgentTask in phases. The following is the target, not a description of deployed tables. [T85](../tasks/p22-t85.md#coordinated-transition-and-rollback) owns sequencing, verification and reversal.
+The following storage contract applies after the exclusive switch. [T85](../tasks/p22-t85.md#coordinated-transition-and-rollback) owns sequencing, verification and reversal.
 
 | Responsibility | Durable authority | Boundary |
 | --- | --- | --- |
 | Card and access | tasks, task_participants | One workspace-scoped identity across Web, API, CLI and agent. Saving never starts paid work. |
-| Automation | task_plan_revisions, task_bindings, task_triggers | Pin revision, authorized resources, schedule, filters, actions, dry-run and limits. Recheck access on execution. No new AgentTask writes or fallback on refusal. |
+| Automation | task_plan_revisions, task_bindings, task_triggers | Pin revision, authorized resources, schedule, filters, actions, dry-run and limits. Recheck access on execution. Refuse stale revisions and unauthorized selections. |
 | Execution | task_runs, jobs | Runs own user history. Jobs are bounded work items. Preserve active claims, replay keys, unsettled outcomes and latest required receipts across pruning. |
 | Sources | social_sources, task_bindings | [T96 synthetic evidence](../audit/p22/p22-t96.md) separates use, private ownership and credential consent. Deleting a card preserves shared sources and deactivates orphan private lanes without publishing them. |
 | Operations | maintenance_schedules | [T97](../audit/p22/p22-t97.md) replaces schedule aliases with scoped IDs and verified payer authority. Bound idle work and expose last check and next due in admin. |
@@ -42,13 +42,11 @@ and what is still open.
 
 ## The decision in one paragraph
 
-A task is one canonical `Task` row. What used to be "an agent task" is now **optional automation
-attached to that same task**: a set of typed parameters, one or more resource bindings and an
-optional trigger, all carried by an immutable plan revision. `AgentTask` keeps running existing
-scheduled collection during the rollout and receives no new writer. Personal, team and automated
-work are three journeys through one editor whose fields come from the chosen sources and steps,
-not from a job-type dropdown. No new universal table is introduced for sources: a source is a
-catalog capability plus a kind plus an authorized selection, and each kind keeps its own sink.
+One `Task` can carry an optional plan and trigger. The editor derives fields from
+the selected resources and steps. A provider supplies operations, a connection
+grants access, and a binding pins a particular selection to a plan revision.
+A social wall or channel has a `SocialSource` row. Other kinds of resources
+keep their own identities and storage.
 
 ## Words used in this note
 
@@ -64,31 +62,6 @@ Plain definitions, because the same words mean different things elsewhere in the
 | **typed parameter** | A setting with a name, a type and a range, checked before saving — as opposed to today's free-form JSON where any key is accepted silently. |
 | **publisher** | The command that saves a revision (preview → publish). It exists as a service today but no screen calls it. |
 
-## What actually exists today
-
-Measured on `84fe887c` (`origin/dev`), not from the plan.
-
-| Fact | Evidence |
-| --- | --- |
-| The create form takes 67 `Form(...)` parameters in one signature. | `app/web/task_create_routes.py:45` onward |
-| `AgentTask` is still the live scheduling row: 491 references under `app/`. | `grep -rn AgentTask app --include=*.py` |
-| A service still writes an `AgentTask` directly on schedule setup. | `app/services/social/brief_schedule.py:315` |
-| The web layer renames `collect` to `analyze` to hide the mismatch. | `_normalize_web_job_type`, `app/web/task_forms.py:63` |
-| The type list is a job list, not a product list. | `JobType`: collect, digest, prune, analyze, learn, reflect — `app/types/enums/job_types.py` |
-| `AgentTask.payload` is untyped `JSON`, so nothing can validate a task. | `app/models/scheduling/agent_task.py` |
-| The canonical side is built: `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `legacy_task_ids`. | `app/models/planner/{canonical_task,execution_plan,task_run,legacy}.py` |
-| Plan publication exists as a service and **has no caller in `app/`** — every reference is a test. | `ExecutionPlanService.publish`, `app/services/task_execution_plans.py:271` |
-| Plan validation refuses every kind except social and mail. | `Binding.selection()`, `app/services/execution_plan_contracts.py:45` (`:52` for the path) |
-| Plan validation defines steps for seven operations, all social or mail. | `OPERATIONS`, `app/services/execution_plan_contracts.py:94` |
-| The resource resolver is **already more general than the plan contract**: it resolves social, paired root, and every connection-backed kind (mail, disk, portal). | `resolve_task_resource`, `app/integrations/task_resources.py:135` |
-| The catalog declares 11 capabilities over 5 resource kinds, but not every provider has one. | `CAPABILITIES`, `app/integrations/catalog/task_capabilities.py` |
-| A typed collection-intent module already exists and parses a payload block deterministically. | `app/services/collection/intent.py` (`CollectionIntent`, `parse_collection_intent`) |
-| Target inputs are already declared per analysis type, not per form. | `PAYLOAD_PARAMS`, `app/services/ai/param_registry.py:33` |
-
-So the gap is narrow and specific. The identity, revisions, admission, run receipts and the
-resolver are done. Missing are: a typed parameter model, an operation for any kind other than
-social/mail, a publisher callable from a surface (T24), and one writer identity for automation.
-
 ## Which entity owns what
 
 | Entity | Owns | Must not become |
@@ -99,7 +72,6 @@ social/mail, a publisher callable from a surface (T24), and one writer identity 
 | Canonical `Task` (`app/models/planner/canonical_task.py`) | Identity, ownership, participation, deadline, recurrence, visibility, priority, status, `version`. | A copy of the plan. |
 | `TaskPlanRevision` + `TaskPlanBinding` (`app/models/planner/execution_plan.py`) | The versioned, validated automation: ordered steps, typed parameters, typed bindings, trigger policy, dry-run. Immutable after publication. | A second task row. |
 | `TaskTrigger` / `TaskRun` (`app/models/planner/task_run.py`) | The armed schedule and the durable receipt: pinned revision, principal, payer, admitted inputs, outcome. | A place to re-derive the plan. |
-| `AgentTask` (`app/models/scheduling/agent_task.py`) | Today: cron, `job_type`, untyped `payload`, trigger/action guards, source set. | The automation surface for new tasks. It is the legacy scheduler during rollout. |
 | `ResourceKind` + `Capability` (`app/integrations/catalog/task_capabilities.py`) | The source plugin seam: which operations exist, for which kind, over which provider, needing which credential pin, with a handler. | A dynamic plugin loader. Registration stays explicit and server-owned. |
 
 Rule adopted here and already matching the accepted
@@ -112,8 +84,8 @@ connection plus an object filter.** One `Binding` contract, different selections
 
 | Journey | What the person gives | What is written | What is *not* written |
 | --- | --- | --- | --- |
-| Note / obligation (personal or team) | Title, optional description, deadline, priority, assignee, visibility | One `Task` row; participants; a reminder through the planner reminder service when a deadline exists | No plan revision, no `AgentTask`, no trigger, no run, no job |
-| Collection (no LLM) | Title, source selection, window, optional schedule | `Task` + one plan revision with one read step + bindings (+ trigger when scheduled) | No scenario, no analysis, no LLM charge, no `AgentTask` |
+| Note / obligation (personal or team) | Title, optional description, deadline, priority, assignee, visibility | One `Task` row; participants; a reminder through the planner reminder service when a deadline exists | No plan revision, no trigger, no run, no job |
+| Collection (no LLM) | Title, source selection, window, optional schedule | `Task` + one plan revision with one read step + bindings (+ trigger when scheduled) | No scenario, no analysis, no LLM charge |
 | Collection + analysis (+ digest) | The above, plus a scenario, optional targets, optional destination | The same `Task` and revision, with the analysis step pinning the scenario revision; run receipts carry payer and coverage | A separate entity, a parallel scheduler row, a second task identity |
 
 The canonical `Task` never changes identity when automation is attached: publication bumps
@@ -230,7 +202,7 @@ for it (`read_saved_task_plan` returns `None` deliberately).
 ### Draft state: what is stored before publication
 
 Publication is immutable, so a half-filled automation branch must never be written as a revision, and
-it must not fall back into the untyped `AgentTask.payload` either. Proposal:
+it must not fall back into an untyped worker payload either. Proposal:
 
 - the **task** is saved title-first and exists immediately (that is the whole point of the shape);
 - the **automation branch** stays a draft in the editor's request state, revalidated server-side by
@@ -349,56 +321,33 @@ requires no scenario. A scenario cannot grant file access, open an original,
 or turn a metadata observation into a versioned copy. This describes the
 execution plan, without assuming a dedicated task editor for disk folders.
 
-## `AgentTask` columns: what the canonical path already owns
+## Offline switch
 
-Classification of the live columns against `Task`, `TaskPlanRevision`, `TaskBinding`, `TaskTrigger`,
-`TaskRun` (all present on `origin/dev`):
+Stop producers and back up the selected database. Restore to an isolated,
+socket-only PostgreSQL instance before running `scripts.retire_schedules`.
+The operator checks every table under lock and validates startup inside
+the same transaction. A preview rolls back. An apply requires the exact
+restored snapshot. Keep the previous build and the backup together until
+the new owner, plan and history checks pass. After new writes, preserve
+the new receipts and follow [T85](../tasks/p22-t85.md#coordinated-transition-and-rollback).
+A downgrade of the social table rename alone cannot restore retired records.
 
-| `AgentTask` column(s) | Canonical owner today | Class |
-| --- | --- | --- |
-| `tenant_id` | `tasks.tenant_id` | duplicate |
-| `name` | `tasks.title_encrypted` (via `legacy_task_ids` alias) | duplicate |
-| `cron_expr` | `task_triggers.cron_expression` + `timezone_name` | duplicate |
-| `is_active`, `next_run_at` | `task_triggers.enabled` / `next_due_at` | duplicate |
-| `last_run_at`, `last_status`, `last_error` | latest `task_runs` row (`status`, `result`, receipt) | derivable |
-| `job_type`, `payload` | `task_plan_revisions.definition_encrypted` (typed, immutable) | superseded |
-| `sources` (`agent_task_sources` M2M) | `task_bindings` (typed, per revision) | superseded |
-| `agent_scenario_id` | `Step.scenario_id` pinned in the revision | superseded |
-| `dry_run` | `ExecutionPlan.dry_run` | duplicate |
-| `trigger_type`, `trigger_config`, `action_type`, `rate_limit_per_hour`, `cooldown_seconds` | `LegacyEffects` can preserve configuration in a revision. The canonical worker rejects these plans with `unsupported_execution_effects`. Keep the legacy executor and action guards until parity is proven. | partially superseded |
-| `launch_key`, `launch_fingerprint`, `launch_job_id` | `TaskRun` manual-intent key (`uq_task_run_manual_intent`, `uq_task_run_initial_job`) | superseded |
-
-The approved transition proceeds in stages:
-
-1. **Expand (already done).** Canonical tables exist beside `agent_tasks`; `legacy_task_ids`
-   carries the alias namespace. No JSON column changes and no data copy.
-2. **Single writer per surface.** New canonical surfaces publish revisions and triggers.
-   On 0175, runtime startup provisions missing system defaults as maintenance cursors with inactive
-   identity aliases in a single workspace transaction. Existing schedules retain their owner.
-   Other writers include digest subscriptions, social briefs, analysis creation,
-   compatibility projection, schedule admission and lifecycle updates. Transferred system schedules use
-   maintenance cursors with inactive aliases. The scheduler receipt identifies the original schedule
-   for memory payer checks. Preserve the latest queue receipt across ordinary history cleanup.
-   A first run requires both the last job ID and last run time to be null. Polling and payer checks require
-   one matching scheduler admission at job creation and the expected payload. Before reversal,
-   check the whole admission history for that job and stop on missing or ambiguous evidence.
-   The admin queue opens on active and problem jobs. Full history is selectable. By default, successful
-   empty reminder, outbox, approval, calendar and email polls expire after five minutes on the next
-   cleanup pass. Explicit history policies take precedence. Audit retention follows the workspace plan.
-   Each maintenance pass may expire up to 500 past-window scheduler admissions per workspace
-   for retired jobs. It excludes current cursor receipts and jobs still on file.
-3. **Freeze.** After full parity under [P22-T85](../tasks/p22-t85.md) — every automation reachable through the canonical publisher,
-   schedules reconciled, single-dispatch verified — the legacy crons stop. Only then may a
-   migration drop or freeze columns, and that needs explicit owner approval plus a tested rollback
-   (re-enable the legacy writers from the alias map, restore `cron_expr` from `task_triggers`).
-4. **Rollback.** Apply the [coordinated procedure](../tasks/p22-t85.md#coordinated-transition-and-rollback). Restore the first unconsumed occurrence only after reconciling receipts. A saved revision alone cannot authorize replay.
+For this local transition the restored database must be named `t101cloneN`
+(N is a number). Set the database URL and schema for that target and run
+`python -B -m scripts.retire_schedules --database t101clone1` for clone 1.
+Supply its snapshot privately via `--apply` on the isolated restore, verify
+startup and compare retained records. Then select the stopped local
+`social_manager.public` and use the same snapshot with `--database social_manager`.
+A new installation also needs this step after `alembic upgrade head` at 0189,
+before seeding or starting producers. The operator refuses other network
+destinations. A revision number alone does not prove physical retirement.
 
 ## What stays untouched
 
-`Source` and `Platform` semantics; `CollectedItem`'s write-ahead contract; `UnifiedMessage` upserts;
-`compatibility_writer` aliases; the VK and Telegram adapters; `docs/connectors/CONNECTOR_JOB_EXTENSION_SPEC.md`
-(`SOCIAL_SOURCE`/`MAIL_FOLDER` remain the only kinds that bind until an operation exists for
-another one); the planner reminder and recurrence services; existing `AgentTask` writers until final parity under P22-T85.
+The planner reminder and recurrence services, VK and Telegram adapters, the
+`CollectedItem` write-ahead contract and `UnifiedMessage` upserts remain in
+place. The [historical field map](../archive/p22-t101-storage.md) describes
+the former scheduling model and the migration sequence.
 
 ## Decision history
 
@@ -428,7 +377,7 @@ proposed way, so silence never blocks the card.
    **Recommended: (a)**, because collection without a portal workflow is the smallest honest step
    and it proves the source plugin rule with real data. *Default: nothing is scheduled; the card
    stays out of scope.*
-5. **Retire agent_tasks.** Freeze is an intermediate checkpoint. Remove the table after caller migration, isolated restoration and a separately authorized public operation.
+5. **Retire the former scheduler.** Freeze is an intermediate checkpoint. Remove the table after caller migration, isolated restoration and a separately authorized public operation.
 
 ## Scope split
 
@@ -439,27 +388,3 @@ generic credential pin and the fail-closed provider dispatch. T24 owns preview/p
 social runtime. T10 owns correspondence readers and `messages.store_groups`. T25/T26 add steps and
 priority rules as plan-level data, not new task fields. T27 fills `PLAN_CATALOG` so a plan actually
 gates a connector. [P22-T12](../audit/p22/p22-t12.md) covered the local cutover. P22-T85 tracks remaining legacy retirement.
-
-## Post-T101 documentation retirement
-
-When [P22-T101](../tasks/p22-t101.md) and [P22-T85](../tasks/p22-t85.md) finish
-dropping `agent_tasks`, `agent_task_sources`, and legacy compatibility writers,
-update these active contracts in the same closeout PR so no active document
-describes removed tables as current:
-
-| Document | Required post-T101 update |
-| --- | --- |
-| `docs/product/TASK_AUTOMATION.md` | Convert `#target-storage` from transition target to current storage contract; move the `AgentTask` column-mapping and migration-stage history to `docs/audit/p22/p22-t101.md` or `docs/archive/`. |
-| `docs/agent/MODELS.md` | Replace `agent_tasks` / `agent_task_sources` and `agent_task_id` entries with canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, `digest_subscriptions`, `digest_subscription_batches`, `morning_brief_settings`. |
-| `docs/agent/AGENT_TASKS_QUEUE.md` | Rewrite table/runner descriptions around `task_triggers`, `task_runs`, `maintenance_schedules`, and `jobs`; remove `AgentTask.last_status` and `agent_task_sources`. |
-| `docs/agent/MODEL_DELETION.md` | Remove `agent_tasks` and `agent_task_sources` rows from the FK/CASCADE matrix and verify canonical `tasks` / `task_bindings` cascades. |
-| `docs/agent/AI_PIPELINE_AND_PROMPTS.md` | Replace `AgentTask.payload` references with `TaskPlanRevision` / `ExecutionPlan` parameters and `TaskBinding` sources. |
-| `docs/business/DIGEST.md` | Replace `agent_task_id` builder/idempotency rules with `digest_subscriptions` and `digest_subscription_batches`. |
-| `docs/connectors/COLLECTION.md` | Replace `agent_task_sources` and `AgentTask.payload[...]` scope rows with `task_bindings` and `ExecutionPlan` filters. |
-| `docs/platform/ADMIN.md` | Remove `AgentTaskAdmin` (`/admin/agent-task/list`) and `agent_task_sources` entries; document canonical admin views. |
-| `docs/platform/CLI.md` | Replace `agent_tasks` / `agent_task_sources` command descriptions with canonical task/binding commands. |
-| `docs/platform/TENANCY.md` & `docs/product/PRODUCT_PLAN.md` | Remove `agent_tasks` from the tenant-table list and replace the `AgentTask` role note with canonical `Task` + `TaskPlanRevision`. |
-
-After updating those files, remove the temporary retirement banner from each
-document and add an offline CI assertion rejecting `agent_tasks` and
-`agent_task_sources` in active `docs/{product,agent,platform,connectors,business}/`.

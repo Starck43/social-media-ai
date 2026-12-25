@@ -1,7 +1,5 @@
 # AI pipeline, scenarios and prompts
 
-> **Canonical task storage (P22-T101):** Legacy `AgentTask` / `agent_tasks` / `agent_task_sources` references below are retiring under [TASK_AUTOMATION](../product/TASK_AUTOMATION.md#target-storage). Build new features only on canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, and `digest_subscriptions`.
-
 This document owns the current analysis-methodology, prompt and typed-output
 contract. API shapes are documented in [API](../platform/API.md); stored fields and relations
 are documented in [MODELS](MODELS.md).
@@ -10,13 +8,13 @@ are documented in [MODELS](MODELS.md).
 
 - `AgentScenario` defines an analysis methodology: content types, analysis types,
   scope, prompts, optional output schema and model preferences.
-- `AgentTask` defines when that methodology runs and the sources, runtime payload,
-  reaction and delivery targets for that run.
+- `TaskPlanRevision` freezes the execution steps. `TaskBinding` selects
+  resources and `TaskTrigger` controls automatic launches.
 - A future multi-step business workflow is a separate concept. Do not encode its
   permissions, schedule or action state inside a scenario prompt.
 
 Methodology belongs in `AgentScenario.scope`. Concrete run targets such as brands,
-competitors or named people belong in `AgentTask.payload`. The parameter registry
+competitors or named people belong in the typed `ExecutionPlan` parameters. The parameter registry
 in `app/services/ai/param_registry.py` enforces that separation.
 
 ## Analysis flow
@@ -49,7 +47,7 @@ model result must not certify the parent content hash as fully analyzed.
 - the scenario's selected prompt (`text_prompt`, `image_prompt`, `video_prompt`,
   `audio_prompt` or `unified_summary_prompt`);
 - scenario methodology variables from `scope`;
-- concrete run variables from `AgentTask.payload`;
+- concrete run variables from the typed `ExecutionPlan` parameters;
 - structured-output instructions derived from the scenario contract.
 
 Variable precedence is system-owned values, then task payload, then scenario scope.

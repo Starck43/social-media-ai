@@ -1,7 +1,5 @@
 # Admin Panel Reference
 
-> **Canonical task storage (P22-T101):** Legacy `AgentTask` / `agent_tasks` / `agent_task_sources` references below are retiring under [TASK_AUTOMATION](../product/TASK_AUTOMATION.md#target-storage). Build new features only on canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, and `digest_subscriptions`.
-
 The SQLAdmin console is a **global platform/operator interface**, not the
 workspace web application and not an editor for every ORM table.
 
@@ -398,7 +396,6 @@ business-workflow execution.
 | `AIAnalyticsAdmin` | `ИИ и аналитика` | `AIAnalytics` | `/admin/ai-analytics/list` | Create disabled; stored analysis view |
 | `LLMProviderAdmin` | `ИИ и аналитика` | `LLMProvider` | `/admin/llm-provider/list` | Personal catalog: API key sealed before write and blanked on edit; two-step connection test |
 | `LLMModelAdmin` | `ИИ и аналитика` | `LLMModel` | `/admin/llm-model/list` | Personal models: create/edit for roles holding `llm.model` CREATE/UPDATE, short/mock/real checks |
-| `AgentTaskAdmin` | `Задачи и операции` | `AgentTask` | `/admin/agent-task/list` | Read-only schedule history |
 | `BotActionAdmin` | `Задачи и операции` | `BotAction` | `/admin/bot-action/list` | Read-only general proposal ledger; no arbitrary status edits or deletion |
 | `JobAdmin` | `Задачи и операции` | `Job` | `/admin/job/list` | Queue inspection and guarded per-job operations; no generic create/update/delete/export |
 | `NotificationAdmin` | `Задачи и операции` | `Notification` | `/admin/notification/list` | Read-only event archive; hidden two-step messenger delivery action |
@@ -428,7 +425,6 @@ on the same path verifies the session-bound CSRF token and reads `pks` (plus
 | `SourceAdmin` / `check-source` | UPDATE | List + detail | Calls the social client synchronously for the first selected source and renders paginated posts/stats; does not enqueue a collection job |
 | `AgentScenarioAdmin` / `view-prompts` | VIEW | Detail only | Shared ScenarioBuilder/PromptBuilder preview for media and unified prompts, including scope; no LLM call |
 | `AgentScenarioAdmin` / `toggle-active` | UPDATE | List + detail | Two-step: GET renders `sqladmin/action_confirm.html`; CSRF-verified POST toggles selected scenarios' `is_active` |
-| `AgentTaskAdmin` / `run-now` | UPDATE | Hidden | GET redirects to history. A valid stale POST can show guidance for a visible schedule. Neither launches work. |
 | `AIAnalyticsAdmin` / `view-analysis` | VIEW | List + detail | Redirects to the stored analysis detail route |
 | `NotificationAdmin` / `send-to-messenger` | UPDATE | Hidden in list + detail | Two-step: GET renders confirmation with `recipient_id` field; CSRF-verified POST reads `pks` and `recipient_id` from form body only (query-string `recipient_id` is ignored) |
 | `LLMProviderAdmin` / `test-connection` | CONFIGURE | List + detail | Two-step: GET renders confirmation; CSRF-verified POST runs a real `client.analyze()` probe (`max_tokens=10`) on the first active model |
@@ -447,10 +443,8 @@ acknowledged in the user's inbox, not by the old shared admin mark-read action.
 
 ### Run task now
 
-[Historical schedules](../../app/admin/view_modules/operations.py) are read-only.
-Old bookmarks redirect to the list. A stale POST still requires CSRF validation
-and an authenticated active operator before showing guidance about a selected
-schedule. Staff can only resolve schedules in the selected workspace.
+The old operator bookmark has no runnable rows. Use the task card to
+inspect the selected plan and the queue to inspect an individual attempt.
 Use the task operations editor to review the current plan version before launch.
 See [AGENT_TASKS_QUEUE](../agent/AGENT_TASKS_QUEUE.md) for queue outcomes.
 

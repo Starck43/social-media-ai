@@ -1,7 +1,5 @@
 # CLI Reference
 
-> **Canonical task storage (P22-T101):** Legacy `AgentTask` / `agent_tasks` / `agent_task_sources` references below are retiring under [TASK_AUTOMATION](../product/TASK_AUTOMATION.md#target-storage). Build new features only on canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, and `digest_subscriptions`.
-
 AI Assistant's privileged operator/developer CLI, built with Typer.
 
 ```bash
@@ -246,89 +244,10 @@ its confirmation token. Never replay an old launch automatically.
 
 ## Collection lanes
 
-Preview changes to search lanes on a historical schedule. Both collection
-commands are read-only. Old invocations with `--apply` exit with code 3
-before opening an import file, looking up a workspace or contacting VK.
-Resolve the historical ID as a workspace member with
-`cli worktasks --tenant <workspace> --user <member> resolve agent <schedule_id>`.
-Stop if unresolved. Review the current plan and source access in the task
-editor. Never use the schedule ID as a task ID.
-
-```bash
-python -m cli.main collection lanes <task_id> [options]
-```
-
-**Options:**
-
-| Option | Default | Description |
-|---|---|---|
-| `--query` | — | Search phrase of one lane (repeatable); at least one is required |
-| `--content-types` | `posts` | Comma separated content types (`posts`, `comments`) |
-| `--limit` | `1000` | Collection limit of the task |
-| `--city` | — | City of the collection (`--city-mode` says how strict it is) |
-| `--city-mode` | `prefer` | City mode: `prefer`, `require`, `review` |
-| `--date-from` / `--date-to` | — | Collection window (`YYYY-MM-DD`) |
-| `--retire-source` | — | Preview retirement of a linked workspace search source (repeatable) |
-| `--platform` | inferred | Platform of the lanes; inferred from the task's sources when they agree |
-| `--tenant` | — | Workspace slug or id; must match the task's workspace |
-
-The command prints the lanes it would
-create (`external_id`, name, phrase), the resulting `collection` block, the
-sources it would retire and the sources that stay linked.
-
-A lane owned by another task cannot be selected for retirement.
-
-```bash
-# Preview search lanes and a proposed retirement
-python -m cli.main collection lanes 2027 --tenant owner \
-  --query "Древиз" --query "Вревиз" --query "Кабанов" --query "Италия поездка" \
-  --content-types posts,comments --limit 1000 --city "Киров" --city-mode prefer \
-  --date-from 2026-10-01 --retire-source 3174
-```
-
-### Import Communities and People
-
-Preview the VK communities and people in a pasted list. The preview
-uses VK identity lookups (`groups.getById`, `users.get`). It does not
-collect content, create sources or change links.
-
-```bash
-python -m cli.main collection import <task_id> [options]
-```
-
-**Options:**
-
-| Option | Default | Description |
-|---|---|---|
-| `--community` | — | One community: a vk.com URL, `club113`/`public113`/`event123` id, negative id (`-113`) or screen name (repeatable) |
-| `--person` | — | One person: a vk.com URL, `id12345` or positive id (repeatable) |
-| `--file` | — | Path with entries, one per line; `#` comments and blank lines are ignored |
-| `--tenant` | — | Workspace slug or id; must match the task's workspace |
-
-Accepted entry forms: `https://vk.com/club113075242`, `vk.com/dreviz2000`
-(with or without scheme, with query/fragment), `club113075242`,
-`public113075242`, `event123`, `id12345`, a negative id (`-113075242` is a
-community) and a bare screen name. A `club`/`public`/`event` prefix implies a
-community, `id` implies a person; a plain screen name resolves as a community
-first, then as a person. A negative id is always a community — forcing
-`--person` on one is refused.
-
-The preview shows the resolved identity and the proposed action for
-each entry. It distinguishes a reusable source from one owned by a
-different task. Unresolved entries are marked as skipped. Authorization
-and provider failures stop the preview.
-
-```bash
-# See what would happen, without touching anything
-python -m cli.main collection import 2027 --tenant owner \
-  --community "https://vk.com/dreviz2000" --community public113075242 \
-  --person id19149862
-
-# Preview entries from a file
-python -m cli.main collection import 2027 --tenant owner --file lanes.txt
-```
-
----
+Use [worktasks](#canonical-work-tasks-worktasks) to select a social resource,
+preview the plan and publish a revision. The historical lane tools cannot
+authorize a source transfer. Private searches require a separate custody
+decision. Never reuse an issued schedule number as a task ID.
 
 ## Digest
 

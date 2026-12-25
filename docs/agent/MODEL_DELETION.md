@@ -1,7 +1,5 @@
 # Model deletion behavior
 
-> **Canonical task storage (P22-T101):** Legacy `AgentTask` / `agent_tasks` / `agent_task_sources` references below are retiring under [TASK_AUTOMATION](../product/TASK_AUTOMATION.md#target-storage). Build new features only on canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, and `digest_subscriptions`.
-
 This is a source-level inventory of declared ORM and FK behavior, not an
 inspection of a deployed PostgreSQL schema. It reports no live deletes and
 changes no model, migration or cascade. Compare the target catalog before relying
@@ -37,11 +35,10 @@ on these declarations.
 
 ## Important consequences and findings
 
-1. Deleting a platform cascades to `sources`, then to `ai_analytics`,
-   `analyzed_content_receipts`, `agent_task_sources` and `collection_seen`.
-   Direct SQL deletion of a legacy task still cascades through `sources.owner_task_id`.
-   Use `AgentTaskManager.delete_by_id` or its filtered `delete` instead. Both detach
-   and disable owned sources in the same transaction before deleting the task.
+1. Deleting a platform cascades to `social_sources`, then to `ai_analytics`,
+   `analyzed_content_receipts` and `collection_seen`.
+   Delete cards through the task service. It keeps private lanes isolated and
+   prevents orphaned searches from entering a dynamic selection.
    Shared sources retain their state. The source FKs on `bot_actions` and
    `collection_candidates` use SET NULL. `collection_lane_runs`
    has no FK to its task/job, so its counts survive. The Settings Platforms tab
@@ -58,7 +55,6 @@ on these declarations.
 4. Deleting an LLM provider has ORM delete-orphan behavior and a database CASCADE
    to its models; bound-policy references to the provider or model can still
    refuse it. Model references in scenarios use SET NULL, not scenario deletion.
-   Removing a legacy task clears references on retained jobs, actions and digest runs.
    Removing a scenario clears its reference on actions.
 5. **Known mismatch, unchanged:** `ModelType.permissions` is delete-orphan with
    `passive_deletes=True`, but `Permission.model_type_id` has NO ACTION. Loaded
@@ -81,8 +77,8 @@ on these declarations.
 The historical raw SQLAdmin deletion path for `SourceAdmin` and `PlatformAdmin`
 bypassed `app/services/collection/source_deletion.py`. A platform's database
 cascade cannot invoke that service's per-workspace admission lock or task-scope
-refusal. Removing the final explicit source could leave a task with no links,
-which the runtime interprets as all active workspace sources.
+refusal. Removing the final explicit source used to widen the selection.
+Current plans distinguish missing explicit bindings from dynamic selection.
 
 P6-T05 closes this administrator entry point by disallowing both raw operations:
 the views set `can_delete = False`, and their `delete_model()` overrides also
@@ -120,17 +116,17 @@ For example, the canonical `task_bindings.source_id` FK uses SET NULL. The
 | `agent_messages` | `tenant_id` → `tenants(id)` — CASCADE<br />`session_id` → `agent_sessions(id)` — CASCADE |
 | `agent_scenarios` | `image_llm_model_id` → `llm_models(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE<br />`text_llm_model_id` → `llm_models(id)` — SET NULL<br />`video_llm_model_id` → `llm_models(id)` — SET NULL |
 | `agent_sessions` | `tenant_id` → `tenants(id)` — CASCADE |
-| `agent_task_sources` | `source_id` → `sources(id)` — CASCADE<br />`agent_task_id` → `agent_tasks(id)` — CASCADE |
-| `agent_tasks` | `tenant_id` → `tenants(id)` — CASCADE<br />`agent_scenario_id` → `agent_scenarios(id)` — SET NULL |
-| `ai_analytics` | `parent_analysis_id` → `ai_analytics(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE<br />`source_id` → `sources(id)` — CASCADE |
-| `analyzed_content_receipts` | `scenario_id` → `agent_scenarios(id)` — SET NULL<br />`source_id` → `sources(id)` — CASCADE<br />`analytics_id` → `ai_analytics(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE |
-| `bot_actions` | `source_id` → `sources(id)` — SET NULL<br />`agent_scenario_id` → `agent_scenarios(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE<br />`analytics_id` → `ai_analytics(id)` — SET NULL<br />`agent_task_id` → `agent_tasks(id)` — SET NULL<br />`confirmed_by` → `tenant_users(id)` — SET NULL |
+| `ai_analytics` | `parent_analysis_id` → `ai_analytics(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE<br />`source_id` → `social_sources(id)` — CASCADE |
+| `analyzed_content_receipts` | `scenario_id` → `agent_scenarios(id)` — SET NULL<br />`source_id` → `social_sources(id)` — CASCADE<br />`analytics_id` → `ai_analytics(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE |
+| `bot_actions` | `source_id` → `social_sources(id)` — SET NULL<br />`agent_scenario_id` → `agent_scenarios(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE<br />`analytics_id` → `ai_analytics(id)` — SET NULL<br />`confirmed_by` → `tenant_users(id)` — SET NULL |
 | `collected_items` | `tenant_id` → `tenants(id)` — CASCADE |
-| `collection_candidates` | `tenant_id` → `tenants(id)` — CASCADE<br />`source_id` → `sources(id)` — SET NULL |
+| `collection_candidates` | `tenant_id` → `tenants(id)` — CASCADE<br />`source_id` → `social_sources(id)` — SET NULL |
 | `collection_lane_runs` | `tenant_id` → `tenants(id)` — CASCADE |
-| `collection_seen` | `tenant_id` → `tenants(id)` — CASCADE<br />`source_id` → `sources(id)` — CASCADE |
-| `digest_runs` | `tenant_id` → `tenants(id)` — CASCADE<br />`agent_task_id` → `agent_tasks(id)` — SET NULL |
-| `jobs` | `tenant_id` → `tenants(id)` — CASCADE<br />`initiated_by_user_id` → `users(id)` — RESTRICT<br />`agent_task_id` → `agent_tasks(id)` — SET NULL |
+| `collection_seen` | `tenant_id` → `tenants(id)` — CASCADE<br />`source_id` → `social_sources(id)` — CASCADE |
+| `digest_runs` | `tenant_id` → `tenants(id)` — CASCADE |
+| `task_plan_revisions` | Scoped task → `tasks` — CASCADE |
+| `task_bindings` | Scoped revision → `task_plan_revisions` — CASCADE. Source → `social_sources` — SET NULL with a deferred workspace check |
+| `jobs` | `tenant_id` → `tenants(id)` — CASCADE<br />`initiated_by_user_id` → `users(id)` — RESTRICT |
 | `llm_attempts` | `tenant_id` → `tenants(id)` — CASCADE |
 | `llm_budget_days` | `tenant_id` → `tenants(id)` — RESTRICT |
 | `llm_budget_reservations` | `dispatch_id` → `llm_dispatch_receipts(dispatch_id)` — RESTRICT<br />`tenant_id, utc_day` → `llm_budget_days(tenant_id, utc_day)` — RESTRICT<br />`tenant_id` → `tenants(id)` — RESTRICT |
@@ -156,7 +152,7 @@ For example, the canonical `task_bindings.source_id` FK uses SET NULL. The
 | `platforms` | None |
 | `role_permission` | `permission_id` → `permissions(id)` — NO ACTION<br />`role_id` → `roles(id)` — NO ACTION |
 | `roles` | None |
-| `sources` | `owner_user_id` → `users(id)` — SET NULL<br />`owner_task_id` → `agent_tasks(id)` — CASCADE<br />`platform_id` → `platforms(id)` — CASCADE<br />`tenant_id` → `tenants(id)` — CASCADE |
+| `social_sources` | `owner_user_id` → `users(id)` — SET NULL<br />`platform_id` → `platforms(id)` — CASCADE<br />`tenant_id` → `tenants(id)` — CASCADE |
 | `task_billing_payers` | `payer_user_id` → `users(id)` — RESTRICT<br />`consented_by_user_id` → `users(id)` — RESTRICT<br />`tenant_id` → `tenants(id)` — RESTRICT |
 | `tenant_channels` | `tenant_id` → `tenants(id)` — CASCADE |
 | `tenant_invites` | `role_id` → `workspace_roles(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE |

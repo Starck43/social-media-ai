@@ -71,22 +71,9 @@ def test_lazy_discovery_routers_and_anchors_resolve() -> None:
                 assert unquote(url.fragment) in _gfm_heading_slugs(dest), (doc.relative_to(ROOT), target)
 
 
-def test_legacy_agent_task_docs_point_to_canonical_storage_and_post_t101_checklist() -> None:
-    task_auto = (ROOT / "docs/product/TASK_AUTOMATION.md").read_text(encoding="utf-8")
-    assert "## Post-T101 documentation retirement" in task_auto
-
-    legacy_docs = (
-        "docs/agent/MODELS.md",
-        "docs/agent/AGENT_TASKS_QUEUE.md",
-        "docs/agent/MODEL_DELETION.md",
-        "docs/agent/AI_PIPELINE_AND_PROMPTS.md",
-        "docs/business/DIGEST.md",
-        "docs/connectors/COLLECTION.md",
-        "docs/platform/ADMIN.md",
-        "docs/platform/CLI.md",
-        "docs/platform/TENANCY.md",
-    )
-    for rel in legacy_docs:
-        assert rel in task_auto, f"{rel} missing from Post-T101 retirement checklist"
-        head = "\n".join((ROOT / rel).read_text(encoding="utf-8").splitlines()[:8])
-        assert "TASK_AUTOMATION.md#target-storage" in head, f"{rel} missing top canonical storage banner"
+def test_active_docs_describe_only_current_task_storage() -> None:
+    retired = re.compile(r"\b(?:agent_tasks|agent_task_sources)\b", re.IGNORECASE)
+    for section in ("agent", "business", "connectors", "platform", "product"):
+        for doc in (ROOT / "docs" / section).rglob("*.md"):
+            match = retired.search(doc.read_text(encoding="utf-8"))
+            assert not match, (doc.relative_to(ROOT), match.group())

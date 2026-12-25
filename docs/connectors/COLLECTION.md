@@ -1,7 +1,5 @@
 # Collection and platform credentials
 
-> **Canonical task storage (P22-T101):** Legacy `AgentTask` / `agent_tasks` / `agent_task_sources` references below are retiring under [TASK_AUTOMATION](../product/TASK_AUTOMATION.md#target-storage). Build new features only on canonical `tasks`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `maintenance_schedules`, and `digest_subscriptions`.
-
 How content gets out of VK/Telegram/MAX and into `ai_analytics`. Two questions
 are answered separately: **who authorizes us** (the credential vault) and **how
 we read** (one of three collection layers).
@@ -820,9 +818,9 @@ legacy read path.
 
 | Layer | Where | Meaning |
 | --- | --- | --- |
-| **Sources** | `agent_task_sources` | Walls/channels the task may read. Empty set = every active workspace source except task-owned query lanes (`owner_task_id`); only an explicit link activates a lane. |
-| **Tracked users** | `AgentTask.payload["tracked_users"]` | Authors whose items are eligible for analysis. An item is eligible when its author is in the list. |
-| **Text scope** | `AgentTask.payload["keywords_list"]`, `payload["topics_list"]` | Phrases an eligible item must contain (see matching rules). |
+| **Sources** | `task_bindings` | An explicit selection belongs to one plan revision. Dynamic selection must be requested explicitly and excludes private lanes. |
+| **Tracked users** | `ExecutionPlan parameters ["tracked_users"]` | Authors whose items are eligible for analysis. An item is eligible when its author is in the list. |
+| **Text scope** | `ExecutionPlan parameters ["keywords_list"]`, `topics_list` | Phrases an eligible item must contain (see matching rules). |
 
 The layers are applied in order: an item must come from a task source, carry an
 eligible author, and pass the text scope. The same order is reported in run

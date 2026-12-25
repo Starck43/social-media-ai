@@ -1,6 +1,7 @@
 """The historical mapper may provide FK targets, never an implicit schedule writer."""
 
 import importlib.util
+import subprocess
 import sys
 
 import pytest
@@ -14,6 +15,33 @@ def test_historical_manager_module_has_no_runtime_entry_point():
     assert not hasattr(managers, "AgentTaskManager")
     assert importlib.util.find_spec("app.models.managers.agent_task_manager") is None
     assert "app.models.managers.agent_task_manager" not in sys.modules
+
+
+def test_canonical_startup_resolves_all_fks_without_loading_a_schedule_mapper():
+    # Other tests deliberately load historical fixtures during collection.
+    probe = """
+import sys
+from sqlalchemy.orm import configure_mappers
+from app import models
+from app.models import scheduling
+from app.services import task_run_admission, task_run_triggers, task_run_worker
+from app.services.planner import canonical_tasks
+from app.tasks import schedule_commands
+
+configure_mappers()
+assert 'app.models.scheduling.agent_task' not in sys.modules
+assert all(m.class_.__name__ != 'AgentTask' for m in models.Base.registry.mappers)
+for module in (models, scheduling):
+    for key in ('AgentTask', 'agent_task_sources'):
+        assert key not in module.__all__ and not hasattr(module, key)
+for table in models.Base.metadata.tables.values():
+    for fk in table.foreign_keys:
+        assert fk.column.table.metadata is models.Base.metadata
+assert next(iter(models.Job.agent_task_id.foreign_keys)).column.table.name == 'agent_tasks'
+assert scheduling.Job is models.Job and canonical_tasks.task_service is not None
+"""
+    result = subprocess.run([sys.executable, "-B", "-c", probe], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
 
 
 def test_mapper_keeps_issued_identity_without_an_implicit_manager():

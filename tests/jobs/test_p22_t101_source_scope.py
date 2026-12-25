@@ -1630,13 +1630,15 @@ async def test_link_identity_is_validated_before_sql(drill, workspace, identity)
 @pytest.mark.parametrize("operation", ["create", "update", "read", "link"])
 @pytest.mark.parametrize("scope", ["bypass", "numeric_alias", "missing", "overflow"])
 async def test_source_owner_requires_real_workspace_before_storage(drill, workspace, vk_sources, operation, scope):
+    from app.core.permissions import operator_permission_scope
     from app.core.tenant_context import TenantContextError, tenant_scope
     from tests.shared.maintenance_storage import observed_schedule_imports
 
     tenant, shared = workspace.tenants[0].id, vk_sources[0]
     selected = {"bypass": tenant, "numeric_alias": float(tenant), "missing": None, "overflow": 2**31}[scope]
     manager = AgentTaskManager()
-    with workspace.scope(), tenant_scope(selected, bypass=scope == "bypass"):
+    # Keep the trusted caller fixed while varying only the data selection.
+    with operator_permission_scope(), tenant_scope(selected, bypass=scope == "bypass"):
         async with async_session_maker() as db:
             with observed_schedule_imports(managers=True) as imports, observed_sql() as sql:
                 with pytest.raises(TenantContextError):

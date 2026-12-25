@@ -20,6 +20,14 @@ pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
+@pytest.fixture(autouse=True)
+def no_live_targets(monkeypatch):
+    resolve = AsyncMock(side_effect=AssertionError("Unexpected provider lookup"))
+    monkeypatch.setattr("app.services.collection.lane_import.resolve_lane_targets", resolve)
+    yield
+    resolve.assert_not_awaited()
+
+
 async def _invoke(*args):
     return await asyncio.to_thread(CliRunner().invoke, app, list(args), terminal_width=160)
 

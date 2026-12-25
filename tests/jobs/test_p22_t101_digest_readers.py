@@ -615,6 +615,7 @@ async def test_digest_stop_and_delete_preserve_other_history(workspace, vk_sourc
     from tests.jobs.test_p22_t56_digest_center_db import _existing_subscription
     from tests.shared.legacy_source_links import seed_source_links
 
+    other = await prepare(workspace, vk_sources, analyses=False) if kind == "canonical" else None
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Preserve existing schedule history"))
         async with async_session_maker() as db:
@@ -682,7 +683,7 @@ async def test_digest_stop_and_delete_preserve_other_history(workspace, vk_sourc
             elif kind == "manual":
                 jobs[0].initiated_by_user_id = workspace.user.id
             elif kind == "canonical":
-                jobs[0].task_run_id = 1
+                jobs[0].task_run_id = other.run_id
             elif kind == "foreign_job":
                 jobs[0].tenant_id = workspace.tenants[1].id
             db.add_all(jobs)
@@ -704,6 +705,8 @@ async def test_digest_stop_and_delete_preserve_other_history(workspace, vk_sourc
             assert retained is not None and retained.is_active is not stopped
             assert retained.next_run_at == (None if stopped else DUE)
             assert list(await db.scalars(select(Job.id).filter_by(agent_task_id=aid).order_by(Job.id))) == ids
+            if kind == "canonical":
+                assert (await db.get(Job, ids[0])).task_run_id == other.run_id
             if kind == "link":
                 assert await AgentTask.objects.get_sources(aid, session=db) == [vk_sources[0]]
 

@@ -340,7 +340,7 @@ async def test_stale_writes_leave_caller_transaction_usable_and_resume_after_rol
 
 async def test_ordinary_schema_requires_the_complete_contraction(drill, workspace, monkeypatch):
     from app.jobs.operator_policy import _launches_excluded
-    from app.services.ai.scenario import _legacy_scenario_storage
+    from app.services.ai.scenario import _scenario_schedule_model
     from app.services.collection.source_deletion import legacy_source_storage
     from app.tasks.schedule_storage import ScheduleRetired, legacy_schedules_available, require_schedule_storage
     from tests.shared.maintenance_storage import contract_schedules
@@ -356,7 +356,7 @@ async def test_ordinary_schema_requires_the_complete_contraction(drill, workspac
                 patch.setattr(settings, "DB_SCHEMA", "isolated_release")
                 assert await legacy_schedules_available(db) is False
                 assert await legacy_source_storage(db, staged=True) is False
-                assert await _legacy_scenario_storage(db) is False
+                assert await _scenario_schedule_model(db) is None
                 assert await _launches_excluded(db) is True
                 with pytest.raises(ScheduleRetired):
                     await require_schedule_storage(db)

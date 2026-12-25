@@ -24,6 +24,7 @@ from app.core.tenant_context import current_tenant_id
 from app.types import ActionType, BotActionStatus
 
 from .base_manager import BaseManager
+from .job_manager import JobManager, valid_job_key
 
 if TYPE_CHECKING:
     from ..actions.agent_action import BotAction
@@ -84,22 +85,13 @@ class BotActionManager(BaseManager["BotAction"]):
         )
         return (await session.execute(query)).scalars().all()
 
-    @staticmethod
-    async def _schedule_model(session: AsyncSession):
-        from app.tasks.schedule_storage import require_schedule_storage
-
-        await require_schedule_storage(session)
-        from app.models import AgentTask
-
-        return AgentTask
-
     @with_db_session
     async def action_limits(self, task_id: int, *, session: AsyncSession):
         """Read only the live limits for a stored action in the selected workspace."""
         tenant_id = current_tenant_id()
-        if any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in (tenant_id, task_id)):
+        if not valid_job_key(tenant_id) or not valid_job_key(task_id):
             return None
-        schedule = await self._schedule_model(session)
+        schedule = await JobManager._schedule_model(session)
         query = select(schedule.id, schedule.rate_limit_per_hour, schedule.cooldown_seconds).where(
             schedule.tenant_id == tenant_id, schedule.id == task_id
         )
@@ -225,7 +217,10 @@ class BotActionManager(BaseManager["BotAction"]):
             return await super().create(session=session, **kwargs)
         if {"scenario", "source", "analytics"}.intersection(kwargs):
             raise PermissionError("Action reference outside origin workspace")
-        if kwargs.get("tenant_id") is None and current_tenant_id() is None:
+        # Normal scoping compares values by equality. Reject a float or bool
+        # before it can compare equal to the selected integer workspace.
+        explicit = kwargs.get("tenant_id")
+        if not valid_job_key(explicit if explicit is not None else current_tenant_id()):
             raise PermissionError("Action origin workspace required")
         values = await self._apply_tenant(session, kwargs)
         await self._validate_references(session, values)
@@ -238,27 +233,26 @@ class BotActionManager(BaseManager["BotAction"]):
         tenant_id = values["tenant_id"]
         references = {"source_id": Source, "agent_scenario_id": AgentScenario, "analytics_id": AIAnalytics}
         linked = values.get("agent_task_id") is not None
+        if linked and not valid_job_key(tenant_id):
+            raise PermissionError("Action origin workspace required")
+        # Validate the entire origin before taking any locks in the caller's transaction.
+        origin = (values.get(name) for name in ("agent_task_id", *references))
+        if any(value is not None and not valid_job_key(value) for value in origin):
+            raise PermissionError("Action reference outside origin workspace")
         if linked:
             from app.models import Tenant
 
-            schedule = await BotActionManager._schedule_model(session)
+            schedule = await JobManager._schedule_model(session)
             # Acquire the FK locks before insertion, in workspace, schedule and evidence order.
             # A concurrent removal must fail validation without aborting the caller's transaction.
-            if (
-                type(tenant_id) is not int
-                or not 0 < tenant_id <= 2_147_483_647
-                or not await session.scalar(
-                    select(Tenant.id).where(Tenant.id == tenant_id).with_for_update(read=True, key_share=True)
-                )
-            ):
+            workspace = select(Tenant.id).where(Tenant.id == tenant_id).with_for_update(read=True, key_share=True)
+            if not await session.scalar(workspace):
                 raise PermissionError("Action origin workspace required")
             references = {"agent_task_id": schedule, **references}
         for name, cls in references.items():
             identity = values.get(name)
             if identity is None:
                 continue
-            if type(identity) is not int or not 0 < identity <= 2_147_483_647:
-                raise PermissionError("Action reference outside origin workspace")
             query = select(cls.id).where(cls.id == identity, cls.tenant_id == tenant_id)
             if linked:
                 query = query.with_for_update(read=True, key_share=True)

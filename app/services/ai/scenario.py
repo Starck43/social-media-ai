@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.core.tenant_context import current_tenant_id
 from app.models import AgentScenario
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.types import AgentActionType
 
 logger = logging.getLogger(__name__)
@@ -249,25 +250,47 @@ class ScenarioPromptBuilder:
         return "; ".join(instructions) if instructions else "General analysis"
 
 
-async def _legacy_scenario_storage(session) -> bool:
-    """Parked scenarios need their own seal until the store is physically removed."""
+async def _scenario_schedule_model(session):
+    """A parked schedule still owns its pin until the scenario FK is gone."""
     from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
 
     from app.core.config import settings
-    from app.tasks.schedule_storage import legacy_schedules_available
+    from app.tasks.schedule_storage import ScheduleRetired
 
-    if await legacy_schedules_available(session):
-        return True
-    if settings.DB_SCHEMA != "t12_drill":
-        return False
-    # A parked FK still applies ON DELETE SET NULL. Hold its validated seal
-    # through commit so a scenario deletion cannot silently detach a schedule.
+    try:
+        return await JobManager._schedule_model(session)
+    except ScheduleRetired:
+        if settings.DB_SCHEMA != "t12_drill":
+            return None
+
     if await session.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")):
-        await session.execute(text("LOCK TABLE t101_hold.agent_tasks IN ACCESS SHARE MODE"))
+        # A successful savepoint leaves the lock in the caller's transaction.
+        # A concurrent rename must not abort that transaction on LOCK TABLE.
+        try:
+            async with session.begin_nested():
+                await session.execute(text("LOCK TABLE t101_hold.agent_tasks IN ACCESS SHARE MODE"))
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) not in ("42P01", "3F000"):
+                raise
+            raise RuntimeError("scenario guard missing") from exc
+        # A lookalike table can carry the same CHECK. Follow the jobs FK to
+        # the original store and verify that its scenario FK uses the sealed column.
         if not await session.scalar(text("""
-            SELECT EXISTS (SELECT FROM pg_constraint
-              WHERE conrelid = 't101_hold.agent_tasks'::regclass AND conname = 't101_no_scenario'
-                AND contype = 'c' AND convalidated AND pg_get_expr(conbin, conrelid) = '(agent_scenario_id IS NULL)')
+            SELECT EXISTS (
+                SELECT FROM pg_constraint seal
+                JOIN pg_constraint job ON job.confrelid = seal.conrelid
+                JOIN pg_constraint pin ON pin.conrelid = seal.conrelid AND pin.conkey = seal.conkey
+                WHERE seal.conrelid = 't101_hold.agent_tasks'::regclass
+                  AND seal.conname = 't101_no_scenario' AND seal.contype = 'c' AND seal.convalidated
+                  AND pg_get_expr(seal.conbin, seal.conrelid) = '(agent_scenario_id IS NULL)'
+                  AND job.conrelid = 't12_drill.jobs'::regclass AND job.conname = 'fk_jobs_agent_task'
+                  AND job.contype = 'f' AND job.convalidated
+                  AND job.conkey = ARRAY(SELECT attnum FROM pg_attribute
+                      WHERE attrelid = job.conrelid AND attname = 'agent_task_id' AND NOT attisdropped)
+                  AND pin.confrelid = 't12_drill.agent_scenarios'::regclass AND pin.contype = 'f'
+                  AND pin.convalidated AND pin.confdeltype = 'n'
+            )
         """)):
             raise RuntimeError("scenario guard missing")
     else:
@@ -280,24 +303,12 @@ async def _legacy_scenario_storage(session) -> bool:
                 raise RuntimeError("unexpected schedule storage")
         except RuntimeError as exc:
             raise RuntimeError("scenario guard missing") from exc
-    return False
-
-
-def _valid_row_id(value: object) -> bool:
-    return type(value) is int and 0 < value <= 2_147_483_647
+    return None
 
 
 def _selected_workspace(tenant_id: int) -> bool:
     selected = current_tenant_id()
-    return _valid_row_id(selected) and type(tenant_id) is int and tenant_id == selected
-
-
-async def _scenario_schedule_model(session):
-    if not await _legacy_scenario_storage(session):
-        return None
-    from app.models.scheduling.agent_task import AgentTask
-
-    return AgentTask
+    return valid_job_key(selected) and type(tenant_id) is int and tenant_id == selected
 
 
 async def linked_source_scenario(source_id: int, tenant_id: int, *, session=None) -> AgentScenario | None:
@@ -306,7 +317,7 @@ async def linked_source_scenario(source_id: int, tenant_id: int, *, session=None
     Include paused schedules as before. Native task plans are private to their
     runs and never supply a shared source default.
     """
-    if not _selected_workspace(tenant_id) or not _valid_row_id(source_id):
+    if not _selected_workspace(tenant_id) or not valid_job_key(source_id):
         return None
 
     from app.core.database import async_session_maker
@@ -333,7 +344,7 @@ async def linked_source_scenario(source_id: int, tenant_id: int, *, session=None
 
 async def active_scenario_schedules(tenant_id: int, scenario_id: int | None):
     """Historical usage for callers with the separate schedule view grant."""
-    if not _selected_workspace(tenant_id) or (scenario_id is not None and not _valid_row_id(scenario_id)):
+    if not _selected_workspace(tenant_id) or (scenario_id is not None and not valid_job_key(scenario_id)):
         return []
 
     from app.core.database import async_session_maker
@@ -502,8 +513,8 @@ class ScenarioService:
             tenant_id = current_tenant_id()
         if (
             not _selected_workspace(tenant_id)
-            or not _valid_row_id(scenario_id)
-            or (actor_user_id is not None and not _valid_row_id(actor_user_id))
+            or not valid_job_key(scenario_id)
+            or (actor_user_id is not None and not valid_job_key(actor_user_id))
         ):
             return missing
 

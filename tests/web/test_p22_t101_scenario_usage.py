@@ -13,7 +13,7 @@ from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, AgentTask, TaskPlanRevision, TenantUser
 from app.models.planner import Task, TaskTrigger
 from app.services.ai.scenario import (
-    _legacy_scenario_storage,
+    _scenario_schedule_model,
     active_scenario_schedules,
     linked_source_scenario,
     scenario_service,
@@ -184,12 +184,12 @@ async def test_physical_contraction_allows_orm_delete_and_rollback(drill, worksp
         async with async_session_maker() as db:
             point = await db.begin_nested()
             await contract_schedules(db)
-            assert not await _legacy_scenario_storage(db)
+            assert await _scenario_schedule_model(db) is None
             await db.delete(await db.get(AgentScenario, scenario.id))
             await db.flush()
             assert await db.get(AgentScenario, scenario.id) is None
             await point.rollback()
-            assert await _legacy_scenario_storage(db)
+            assert await _scenario_schedule_model(db) is AgentTask
             assert await db.get(AgentScenario, scenario.id) is not None
 
 
@@ -199,7 +199,7 @@ async def test_unrecognized_parking_schema_still_owns_scenario_fk(drill):
             point = await db.begin_nested()
             await db.execute(text("ALTER SCHEMA t101_hold RENAME TO t101_unrecognized"))
             with pytest.raises(RuntimeError, match="scenario guard missing"):
-                await _legacy_scenario_storage(db)
+                await _scenario_schedule_model(db)
             await point.rollback()
 
 
@@ -386,7 +386,7 @@ async def test_renamed_parked_fk_cannot_authorize_scenario_detachment(drill):
             )
             await db.execute(text("ALTER SCHEMA t101_hold RENAME TO t101_unrecognized"))
             with pytest.raises(RuntimeError, match="scenario guard missing"):
-                await _legacy_scenario_storage(db)
+                await _scenario_schedule_model(db)
             await point.rollback()
 
 

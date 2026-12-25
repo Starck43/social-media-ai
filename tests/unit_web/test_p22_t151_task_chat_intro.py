@@ -1,6 +1,7 @@
 """First-use hint through the shared chat GET and the task card's actual iframe."""
 
 import asyncio
+import json
 from os import environ
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -17,14 +18,14 @@ from tests.unit_web.test_p22_t135_task_context import render as render_task
 __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 BANNER = "[data-task-chat-intro]"
-EMPTY, SECOND, EXISTING, HIDDEN, DENIED, FAILED = range(135, 141)
+EMPTY, SECOND, EXISTING, HIDDEN, DENIED, FAILED, BOUND, TURN = range(135, 143)
 
 
 class DeniedConversation(Exception):
     reason = "conversation_unavailable"
 
 
-def chat_page(task_id, *, embedded=True, user_id=1, tenant_id=1):
+def chat_page(task_id, *, embedded=True, user_id=1, tenant_id=1, ajax=False):
     """Use the real GET handler and templates; replace only DB-backed readers."""
     template = _build_jinja_env()
     context = _chat_page_context(
@@ -44,7 +45,7 @@ def chat_page(task_id, *, embedded=True, user_id=1, tenant_id=1):
             task_id=selected,
             title="Задача" if selected is not None else "Основной чат",
             kind="task" if selected is not None else "main",
-            session_id=selected,
+            session_id=None if selected in (EMPTY, SECOND, TURN) else selected,
             scenario_name="",
             step="",
             delegation=True,
@@ -103,7 +104,7 @@ def chat_page(task_id, *, embedded=True, user_id=1, tenant_id=1):
     module._tabs = empty_tabs
     request = NS(
         session={},
-        headers={},
+        headers={"accept": "application/json"} if ajax else {},
         state=NS(web_user=context["user"], tenant_id=tenant_id, memberships=[], web_perms=context["perms"]),
     )
     return asyncio.run(module.chat_page(request, conversation=f"task:{task_id}" if task_id else None))
@@ -111,13 +112,17 @@ def chat_page(task_id, *, embedded=True, user_id=1, tenant_id=1):
 
 def test_only_verified_empty_raw_task_transcript_offers_hint():
     assert "data-task-chat-intro x-ref=" in chat_page(EMPTY)
-    for case in (EXISTING, HIDDEN, DENIED, None):
+    for case in (EXISTING, HIDDEN, BOUND, DENIED, None):
         assert "data-task-chat-intro" not in chat_page(case)
     assert "data-task-chat-intro" not in chat_page(EMPTY, embedded=False)
     with pytest.raises(RuntimeError, match="history read failed"):
         chat_page(FAILED)
     assert "task-drawer-agent-banner" not in render_task(draft=True)
     assert "data-assist-handoff-prompt" in render_task(draft=True)
+    hidden = json.loads(chat_page(HIDDEN, ajax=True).body)
+    assert hidden["messages"] == [] and hidden["task_chat_has_history"] is True
+    bound = json.loads(chat_page(BOUND, ajax=True).body)
+    assert bound["messages"] == [] and bound["task_chat_has_history"] is False
 
 
 @pytest.mark.parametrize(("width", "theme"), [(375, "dark"), (1440, "light")])
@@ -125,18 +130,29 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
     alpine = Path(environ.get("T151_ALPINE_JS", "/nonexistent/alpine.js"))
     if not alpine.is_file():
         pytest.skip("Set T151_ALPINE_JS to Alpine 3.14.1 as pinned in base.html")
-    chats = {i: chat_page(i) for i in (EMPTY, SECOND, EXISTING, DENIED, None)}
+    chats = {i: chat_page(i) for i in (EMPTY, SECOND, EXISTING, BOUND, DENIED, TURN, None)}
     other_user = chat_page(EMPTY, user_id=2)
     other_tenant = chat_page(EMPTY, tenant_id=2)
     wrappers = {
         i: render_task(draft=True).replace(f"task:{EMPTY}", f"task:{i}")
-        for i in (EMPTY, SECOND, EXISTING, FAILED, DENIED)
+        for i in (EMPTY, SECOND, EXISTING, FAILED, BOUND, DENIED, TURN)
     }
+    turn_requests = []
     non_get = []
     errors = []
 
     def serve(route):
         url = urlsplit(route.request.url)
+        if route.request.method == "POST" and url.netloc == "task.test" and url.path == "/web/chat":
+            form = parse_qs(route.request.post_data or "")
+            if form.get("conversation") == [f"task:{TURN}"]:
+                turn_requests.append(form["text"])
+                if len(turn_requests) == 1:
+                    route.fulfill(status=503, json={"error": "Синтетический отказ"})
+                else:
+                    # Authoritative raw history exists, but all rows are presentation-hidden.
+                    route.fulfill(json={"messages": [], "task_chat_has_history": True})
+                return
         if route.request.method != "GET":
             non_get.append((route.request.method, url.path))
             route.abort()
@@ -161,6 +177,8 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
             else:
                 variant = query.get("fixture", [""])[0]
                 html = {"user": other_user, "tenant": other_tenant}.get(variant, chats[task_id])
+                if task_id == TURN and len(turn_requests) == 2:
+                    html = chats[BOUND]
                 route.fulfill(content_type="text/html; charset=utf-8", body=html)
         else:
             route.fulfill(json={"preferences": {"popup": False}, "decisions": [], "runs": [], "materials": []})
@@ -196,6 +214,9 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
         populated = open_task(EXISTING)
         expect(populated.locator(".chat-row-user .chat-bubble-user .whitespace-pre-wrap")).to_have_count(39)
         expect(populated.locator(BANNER)).to_have_count(0)
+        already_bound = open_task(BOUND)
+        expect(already_bound.get_by_role("log")).to_be_visible()
+        expect(already_bound.locator(BANNER)).to_have_count(0)
         denied = open_task(DENIED)
         expect(denied.locator("[data-chat-conversation-unavailable]")).to_be_visible()
         expect(denied.locator(BANNER)).to_have_count(0)
@@ -205,6 +226,22 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
         for variant in ("user", "tenant"):
             page.goto(f"https://task.test/web/chat?conversation=task:{EMPTY}&embedded=1&fixture={variant}")
             expect(page.locator(BANNER)).to_be_visible()
+        assert not turn_requests
+        turn = open_task(TURN)
+        expect(turn.locator(BANNER)).to_be_visible()
+        turn_input = turn.locator("#chat-message-input")
+        turn_input.fill("Синтетическая реплика")
+        expect(turn.locator(BANNER)).to_be_visible()
+        turn.get_by_role("button", name="Отправить сообщение").click()
+        expect(turn.get_by_text("Синтетический отказ", exact=True)).to_be_visible()
+        expect(turn.locator(BANNER)).to_be_visible()
+        expect(turn_input).to_have_value("Синтетическая реплика")
+        turn.get_by_role("button", name="Отправить сообщение").click()
+        expect(turn.locator(BANNER)).to_be_hidden()
+        expect(turn.locator(".chat-row-user")).to_have_count(0)
+        assert turn_requests == [["Синтетическая реплика"]] * 2
+        expect(open_task(TURN).get_by_role("log")).to_be_visible()
+        expect(turn.locator(BANNER)).to_have_count(0)
         page.goto("https://task.test/web/chat")
         expect(page.locator(BANNER)).to_have_count(0)
         assert not non_get and not errors, (non_get, errors)

@@ -106,7 +106,7 @@
         {% if is_embedded and task_chat_intro_empty | default(false) and user and tenant %}
         <aside class="chat-task-intro ui-surface-subtle" data-task-chat-intro x-ref="taskIntro"
                data-dismiss-key="chat:task-intro:{{ user.id }}:{{ tenant.id }}:{{ conversation.task_id }}"
-               x-show="taskIntroVisible && !conversationLoading && !pending && messages.length === 0" x-cloak>
+               x-show="taskIntroVisible && !conversationLoading && !pending" x-cloak>
             <div>
                 <strong>Помощник по задаче</strong>
                 <p>Агент поможет уточнить задачу, завершить настройку или разобраться с результатами.</p>

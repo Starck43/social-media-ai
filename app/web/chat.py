@@ -574,6 +574,7 @@ async def chat_page(
             {
                 "older": _older(request, scope.session_id, messages),
                 "messages": enriched,
+                "task_chat_has_history": scope.is_task and bool(messages),
                 "awaiting_confirmation": await _confirmation_pending(scope.session_id),
                 "is_owner": _is_owner(request),
                 "attachment_policy": policy_dict,
@@ -603,7 +604,7 @@ async def chat_page(
         section="chat",
         older=_older(request, scope.session_id, messages),
         messages=enriched,
-        task_chat_intro_empty=scope.is_task and not messages,
+        task_chat_intro_empty=scope.is_task and scope.session_id is None and not messages,
         is_owner=_is_owner(request),
         awaiting_confirmation=await _confirmation_pending(scope.session_id),
         attachment_policy=policy_dict,
@@ -1113,6 +1114,7 @@ async def chat_send(
                 {
                     "older": _older(request, transcript_session_id, raw_messages),
                     "messages": enriched,
+                    "task_chat_has_history": scope.is_task and bool(raw_messages),
                     "conversation": _scope_public(scope),
                     "conversation_value": _conversation_value(scope),
                     **await _tabs(request),

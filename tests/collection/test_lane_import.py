@@ -843,3 +843,50 @@ async def test_lane_workspace_checked_before_storage(workspace, task, platform, 
     with workspace.scope():
         assert not await _linked_ids(task.id)
         assert not list(await Source.objects.filter(owner_task_id=task.id))
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query"])
+@pytest.mark.parametrize("state", ["live", "stopped", "reclaimed", "actor", "detached"])
+async def test_lane_write_rechecks_bound_worker(workspace, task, platform, kind, state):
+    from datetime import datetime, timezone
+
+    from app.core.database import async_session_maker
+    from app.jobs import progress
+    from app.jobs.claim_outcomes import JobClaim
+    from app.models import Job
+    from app.models.managers.job_manager import JobManager
+
+    with tenant_scope(task.tenant_id), operator_permission_scope():
+        task_row = await _load(task.id)
+        async with async_session_maker() as db, db.begin():
+            job = Job(
+                tenant_id=task.tenant_id,
+                job_type="collect",
+                run_at=datetime.now(timezone.utc),
+                agent_task_id=None if state == "detached" else task.id,
+                initiated_by_user_id=workspace.user.id,
+            )
+            db.add(job)
+        claim = JobClaim.capture(await JobManager.claim_job(job.id))
+        async with async_session_maker() as db, db.begin():
+            current = await db.get(Job, job.id)
+            if state == "stopped":
+                current.status = "failed"
+            elif state == "reclaimed":
+                current.attempts += 1
+            elif state == "actor":
+                current.initiated_by_user_id = workspace.other_user.id
+        token = progress.bind(progress.ProgressSession(claim))
+        try:
+            if state == "live":
+                result = await _apply_worker_lane(task_row, kind)
+                assert len(result.created_source_ids) == 1
+                assert await _linked_ids(task.id) == list(result.created_source_ids)
+            else:
+                with pytest.raises(progress.ProgressStopped):
+                    await _apply_worker_lane(task_row, kind)
+                assert not await _linked_ids(task.id)
+                assert not list(await Source.objects.filter(owner_task_id=task.id))
+        finally:
+            progress.unbind(token)

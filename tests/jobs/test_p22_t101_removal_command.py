@@ -155,3 +155,15 @@ async def test_late_ddl_failure_rolls_back_seals_and_never_reports_success(drill
     finally:
         async with async_session_maker() as db, db.begin():
             await db.execute(text("DROP FUNCTION t12_drill.t101_refuse_legacy() RESTRICT"))
+
+
+@pytest.mark.parametrize("status", ["pending", "running"])
+async def test_undrained_detached_job_stops_removal_before_ddl(drill, workspace, status):
+    from app.models import Job
+    from scripts.rehearse_schedule_removal import rehearse_removal
+
+    async with async_session_maker() as db, db.begin():
+        db.add(Job(tenant_id=workspace.tenants[1].id, job_type="collect", status=status, run_at=NOW))
+    with workspace.scope(), observed_sql() as sql, pytest.raises(RuntimeError, match="undrained"):
+        await rehearse_removal()
+    assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)

@@ -11,6 +11,7 @@ from app.services.collection.entitlement_policy import required_capabilities
 from app.services.collection.source_deletion import current_source_reader_keys
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_plans import apply_task_plan
+from app.tasks.schedule_storage import ScheduleRetired
 from scripts.migrations.agent_task import agent_task_sources
 from scripts.migrations.schedule_commands import ScheduleCommands
 from scripts.migrations.schedule_links import add_schedule_sources, get_schedule_sources
@@ -144,9 +145,9 @@ async def test_source_owner_admission_and_handback(drill, workspace, vk_sources)
             fields = await _source_fields(db, shared, "validated")
             point = await db.begin_nested()
             await contract_schedules(db)
-            with pytest.raises(PermissionError, match="retired_schedule_reference"):
+            with pytest.raises(PermissionError, match="source_lane_ownership_reserved"):
                 await Source.objects.create(session=db, owner_task_id=71, **fields)
-            with pytest.raises(PermissionError, match="retired_schedule_reference"):
+            with pytest.raises(PermissionError, match="source_lane_ownership_reserved"):
                 await Source.objects.update_by_id(shared, session=db, owner_task_id=71)
             ordinary = await Source.objects.create(session=db, **fields)
             assert await Source.objects.delete_by_id(ordinary.id, session=db)
@@ -154,24 +155,12 @@ async def test_source_owner_admission_and_handback(drill, workspace, vk_sources)
             await point.rollback()
 
             owner = await _schedule(db, tenant.id, "Restored owner")
-            other = await _schedule(db, tenant.id, "Unrelated owner")
             hidden = await _schedule(db, foreign.id, "Foreign owner")
-            for invalid in (True, -1, 2**31, hidden):
-                with pytest.raises(ValueError):
-                    await Source.objects.create(session=db, owner_task_id=invalid, **fields)
-                with pytest.raises(ValueError):
-                    await Source.objects.update_by_id(shared, session=db, owner_task_id=invalid)
-            lane = await Source.objects.create(session=db, owner_task_id=owner, **fields)
-            assert lane.lane_private and lane.owner_task_id == owner
-            with pytest.raises(ValueError, match="cannot be reassigned"):
-                await Source.objects.update_by_id(lane.id, session=db, owner_task_id=other)
-            for reserved in ({"owner_card_id": None}, {"lane_private": False}):
+            for invalid in (True, -1, 2**31, hidden, owner):
                 with pytest.raises(PermissionError, match="source_lane_ownership_reserved"):
-                    await Source.objects.update_by_id(lane.id, session=db, **reserved)
-            detached = await Source.objects.update_by_id(lane.id, session=db, owner_task_id=None)
-            assert detached.owner_task_id is None and detached.lane_private and not detached.is_active
-            assigned = await Source.objects.update_by_id(shared, session=db, owner_task_id=owner)
-            assert assigned.lane_private and assigned.owner_task_id == owner
+                    await Source.objects.create(session=db, owner_task_id=invalid, **fields)
+                with pytest.raises(PermissionError, match="source_lane_ownership_reserved"):
+                    await Source.objects.update_by_id(shared, session=db, owner_task_id=invalid)
             ordinary = await BaseManager(Source).create(session=db, **dict(fields, external_id="unlinked"))
             assert await Source.objects.update_by_id(ordinary.id, session=db, name="Edited")
             assert await Source.objects.delete_by_id(ordinary.id, session=db)
@@ -201,7 +190,10 @@ async def test_direct_delete_rechecks_concurrent_lane_assignment(drill, workspac
     with workspace.scope():
         async with async_session_maker() as assigning, async_session_maker() as deleting:
             owner = await _schedule(assigning, workspace.tenants[0].id, "New owner")
-            lane = await Source.objects.update_by_id(shared, session=assigning, owner_task_id=owner)
+            lane = await assigning.get(Source, shared)
+            lane.lane_private = True
+            lane.owner_task_id = owner
+            await assigning.flush()
             assert lane.lane_private and lane.owner_task_id == owner
             pid = await deleting.scalar(text("SELECT pg_backend_pid()"))
             transaction = deleting.get_transaction()
@@ -510,10 +502,12 @@ async def test_canonical_custody_is_a_dependency_without_generic_access(drill, w
             assert [r.id for r in await _resolve_sources(None)] == [shared]
             assert not await _resolve_sources(None, {"source_ids": [shared, lane]})
 
-        await compare()
+        with pytest.raises(RuntimeError, match="Schedule retirement required"):
+            await compare()
         async with without_schedules(seal=True, sources=True):
             await compare()
-        await compare()
+        with pytest.raises(RuntimeError, match="Schedule retirement required"):
+            await compare()
 
 
 async def test_all_plan_preserves_only_its_own_private_source(drill, workspace, vk_sources):
@@ -592,26 +586,23 @@ async def test_source_replacement_cannot_bypass_an_owned_job(drill, workspace, v
         async with async_session_maker() as db, db.begin():
             task = await _schedule(db, workspace.tenants[0].id, "Owned occurrence", kind)
         payload = {"source_ids": [vk_sources[0]]}
-        first = await admit_legacy_source_job(kind, payload, agent_task_id=task, run_at=NOW)
+        first = await manager.admit_source_job(kind, payload, run_at=NOW)
         claim = JobClaim.capture(await manager.claim_job(first.id, now=NOW))
         with pytest.raises(TypeError, match="supersede_unfinished"):
             await manager.admit_source_job(kind, payload, agent_task_id=task, supersede_unfinished=True)
         with pytest.raises(PermissionError, match="retired_schedule_reference"):
             await manager.admit_source_job(kind, payload, agent_task_id=task)
-        # Both the historical same-task comparison and a current manual
-        # request must respect the running job and preserve its evidence.
-        for submit, kwargs in ((admit_legacy_source_job, {"agent_task_id": task}), (manager.admit_source_job, {})):
-            with pytest.raises(SourceJobBusy) as conflict:
-                await submit(kind, payload, **kwargs)
-            assert conflict.value.job.id == first.id and conflict.value.job.status == "running"
-            async with async_session_maker() as db, db.begin():
-                with pytest.raises(SourceJobBusy) as owned:
-                    await submit(kind, payload, **kwargs, session=db)
-                assert owned.value.job in db and owned.value.job is await db.get(Job, first.id)
+        with pytest.raises(SourceJobBusy) as conflict:
+            await manager.admit_source_job(kind, payload)
+        assert conflict.value.job.id == first.id and conflict.value.job.status == "running"
+        async with async_session_maker() as db, db.begin():
+            with pytest.raises(SourceJobBusy) as owned:
+                await manager.admit_source_job(kind, payload, session=db)
+            assert owned.value.job in db and owned.value.job is await db.get(Job, first.id)
         finished = await manager.mark_done(first.id, {"kept": True}, claim=claim)
         assert finished.acknowledgement == OutcomeAck.DONE
         async with async_session_maker() as db:
-            assert list(await db.scalars(select(Job.id).where(Job.agent_task_id == task))) == [first.id]
+            assert list(await db.scalars(select(Job.id).where(Job.tenant_id == workspace.tenants[0].id))) == [first.id]
 
 
 @pytest.mark.parametrize(
@@ -714,7 +705,7 @@ async def test_stale_schedule_cannot_create_work(drill, workspace, vk_sources, m
             point = await db.begin_nested()
             await contract_schedules(db)
             with pytest.raises(PermissionError, match="retired_schedule_reference"):
-                await manager.schedule_for_job(71, session=db)
+                await manager.schedule_reference_query(db, tenant, 71)
             await verify(db)
             await point.rollback()
             schedule = await _schedule(db, tenant, "Restored")
@@ -745,11 +736,16 @@ async def test_scoped_action_history_import_rejects_invalid_origins(drill, works
                 values["agent_task_id"] = True
             else:
                 values["agent_task_id"] = 2**31 - 1
-            with pytest.raises(PermissionError, match="Action reference outside origin workspace"):
+            reason = (
+                "Action reference outside origin workspace"
+                if case in {"relationship", "bool"}
+                else "retired_schedule_reference"
+            )
+            with pytest.raises(PermissionError, match=reason):
                 await BotAction.objects.create(session=db, **values)
             assert not await BotAction.objects.exists(session=db)
-            imported = await BotAction.objects.create(session=db, agent_task_id=task, source_id=vk_sources[0])
-            assert (imported.tenant_id, imported.agent_task_id, imported.source_id) == (own, task, vk_sources[0])
+            with pytest.raises(ScheduleRetired):
+                await BotAction.objects.create(session=db, agent_task_id=task, source_id=vk_sources[0])
             await db.rollback()
         assert not await BotAction.objects.exists()
 
@@ -768,12 +764,14 @@ async def test_public_action_link_cannot_bypass_import_or_rewrite_history(drill,
     with workspace.scope():
         async with async_session_maker() as db:
             task = await _schedule(db, tenant, "Evidence")
-            linked = await BotAction.objects.create(session=db, agent_task_id=task)
+            linked = BotAction(tenant_id=tenant, agent_task_id=task)
+            db.add(linked)
+            await db.flush()
             manual = await manager.create(session=db, agent_task_id=None)
             assert await manager.bulk_create([{}, {"agent_task_id": None}], session=db) == 2
             if operation == "insert" and not generic:
-                # A registered import is the sole documented exception to the generic link guard.
-                assert linked.agent_task_id == task
+                with pytest.raises(ScheduleRetired):
+                    await manager.create(session=db, agent_task_id=task)
             else:
                 with pytest.raises(PermissionError, match="BotAction.agent_task_id"):
                     if operation == "insert":
@@ -811,7 +809,8 @@ async def test_invalid_action_import_stops_before_storage_or_locks(drill, worksp
                     await BotAction.objects.create(session=db, **values)
                 assert queries == [] and imports == []
             assert not await BotAction.objects.exists(session=db)
-            assert (await BotAction.objects.create(session=db, agent_task_id=task)).agent_task_id == task
+            with pytest.raises(ScheduleRetired):
+                await BotAction.objects.create(session=db, agent_task_id=task)
             await db.rollback()
 
 
@@ -827,47 +826,9 @@ async def test_action_history_import_requires_an_explicit_workspace_in_bypass(dr
                 with pytest.raises(PermissionError, match="Action origin workspace required"):
                     await BotAction.objects.create(session=db, tenant_id=invalid, agent_task_id=task)
             assert not await BotAction.objects.exists(session=db)
-            imported = await BotAction.objects.create(session=db, tenant_id=tenant, agent_task_id=task)
-            assert (imported.tenant_id, imported.agent_task_id) == (tenant, task)
+            with pytest.raises(ScheduleRetired):
+                await BotAction.objects.create(session=db, tenant_id=tenant, agent_task_id=task)
             await db.rollback()
-
-
-async def test_action_import_refuses_concurrent_schedule_removal_without_losing_the_transaction(drill, workspace):
-    import asyncio
-
-    from sqlalchemy import text
-
-    from app.models import BotAction
-
-    tenant = workspace.tenants[0].id
-    with workspace.scope():
-        async with async_session_maker() as db, db.begin():
-            task = await _schedule(db, tenant, "Retiring")
-
-        async with async_session_maker() as removing, async_session_maker() as writer:
-            await removing.delete(await removing.get(AgentTask, task))
-            await removing.flush()
-            pid = await writer.scalar(text("SELECT pg_backend_pid()"))
-            transaction = writer.get_transaction()
-
-            async def import_history():
-                with pytest.raises(PermissionError, match="Action reference outside origin workspace"):
-                    await BotAction.objects.create(session=writer, agent_task_id=task)
-
-            async with asyncio.TaskGroup() as group:
-                group.create_task(import_history())
-                # Commit only after this exact writer is blocked by this removal.
-                blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
-                async with asyncio.timeout(5):
-                    while not await removing.scalar(blocked, {"pid": pid}):
-                        await asyncio.sleep(0.01)
-                await removing.commit()
-            assert transaction is not None and writer.get_transaction() is transaction
-            assert not await BotAction.objects.exists(session=writer)
-            manual = await BotAction.objects.create(session=writer)
-            assert manual.agent_task_id is None
-            await writer.rollback()
-        assert not await BotAction.objects.exists()
 
 
 async def test_action_history_import_across_retirement_and_reversal(drill, workspace):
@@ -892,10 +853,10 @@ async def test_action_history_import_across_retirement_and_reversal(drill, works
             await refused(db)
             await point.rollback()
             task = await _schedule(db, workspace.tenants[0].id, "Restored")
-            with observed_schedule_imports() as imports:
-                imported = await BotAction.objects.create(session=db, agent_task_id=task)
+            with observed_schedule_imports() as imports, pytest.raises(ScheduleRetired):
+                await BotAction.objects.create(session=db, agent_task_id=task)
             assert not imports
-            assert imported.agent_task_id == task
+            assert not await BotAction.objects.exists(session=db)
             await db.rollback()
         assert not await BotAction.objects.exists()
 
@@ -928,7 +889,7 @@ async def test_unlinked_proposal_survives_handback(drill, workspace, vk_sources)
             await BotAction.objects.propose(**{**proposal, "source_id": vk_sources[1]})
 
 
-async def test_live_task_proposal_checks_workspace_and_replays_once(drill, workspace):
+async def test_issued_task_proposal_never_authorizes_an_action(drill, workspace):
     from app.models import BotAction
 
     async with async_session_maker() as db, db.begin():
@@ -942,13 +903,11 @@ async def test_live_task_proposal_checks_workspace_and_replays_once(drill, works
         target_ref="opaque",
         payload={"simulation": True},
     )
-    with workspace.scope(1), pytest.raises(PermissionError, match="outside origin workspace"):
-        await BotAction.objects.propose(**proposal)
-    with workspace.scope():
-        action, created = await BotAction.objects.propose(**proposal)
-        assert created and action.dry_run and action.agent_task_id == schedule
-        replay, created = await BotAction.objects.propose(**proposal)
-        assert not created and replay.id == action.id and replay.origin_snapshot["agent_task_id"] == schedule
+    for index in (1, 0):
+        with workspace.scope(index):
+            with pytest.raises(ScheduleRetired):
+                await BotAction.objects.propose(**proposal)
+            assert not await BotAction.objects.exists()
 
 
 @pytest.mark.parametrize("identity", [False, True, 0, -1, 2**31, 1.0, "1"])
@@ -986,7 +945,7 @@ async def test_action_guard_rejects_invisible_schedule_and_unscoped_reads(drill,
         schedule = await _schedule(db, own, "Scoped")
     action = SimpleNamespace(tenant_id=own, agent_task_id=schedule)
     with workspace.scope():
-        assert await guards_checker.check_for_action(action) == (True, None)
+        assert await guards_checker.check_for_action(action) == (False, "retired_schedule_reference")
         missing = SimpleNamespace(tenant_id=own, agent_task_id=2**31 - 1)
         assert not (await guards_checker.check_for_action(missing))[0]
     with workspace.scope(1):
@@ -995,65 +954,6 @@ async def test_action_guard_rejects_invisible_schedule_and_unscoped_reads(drill,
         assert not (await guards_checker.check_for_action(foreign_link))[0]
     with tenant_scope(bypass=True):
         assert not (await guards_checker.check_for_action(foreign_link))[0]
-
-
-async def test_action_guard_reads_only_live_limits(drill, workspace):
-    from types import SimpleNamespace
-
-    from app.services.social.guards import guards_checker
-    from tests.shared.maintenance_storage import observed_schedule_imports
-
-    with workspace.scope():
-        async with async_session_maker() as db, db.begin():
-            task = await _schedule(db, workspace.tenants[0].id, "Existing")
-        with observed_schedule_imports() as imports, observed_sql() as statements:
-            assert await guards_checker.check_for_action(SimpleNamespace(agent_task_id=task)) == (True, None)
-        assert not imports
-        (query,) = [s for s in statements if "FROM t12_drill.agent_tasks" in s]
-        assert "rate_limit_per_hour" in query and "cooldown_seconds" in query and "tenant_id" in query
-        assert "payload" not in query and "agent_task_sources" not in query and "cron_expr" not in query
-
-
-@pytest.mark.parametrize("origin", ["neither", "source", "scenario", "both"])
-@pytest.mark.parametrize("budget", ["hourly", "cooldown"])
-async def test_action_preview_honors_schedule_even_with_optional_origins(drill, workspace, vk_sources, origin, budget):
-    from app.agent.toolset.actions import action_send
-    from app.models import BotAction
-    from app.types import BotActionStatus
-
-    tenant = workspace.tenants[0].id
-    with workspace.scope():
-        async with async_session_maker() as db, db.begin():
-            schedule = await _schedule(db, tenant, "Limited")
-            other = await _schedule(db, tenant, "Separate")
-            scenario = AgentScenario(tenant_id=tenant, name="Scenario", is_active=True)
-            db.add(scenario)
-            limit = {"rate_limit_per_hour": 1} if budget == "hourly" else {"cooldown_seconds": 3600}
-            await db.execute(update(AgentTask).where(AgentTask.id.in_([schedule, other])).values(**limit))
-        values = dict(
-            origin="task",
-            capability="synthetic.queue",
-            target_ref="opaque",
-            payload={"text": "PRIVATE-EVIDENCE"},
-            source_id=vk_sources[0] if origin in {"source", "both"} else None,
-            agent_scenario_id=scenario.id if origin in {"scenario", "both"} else None,
-        )
-        action, created = await BotAction.objects.propose(**values, idempotency_key="limited", agent_task_id=schedule)
-        assert created
-        second, _ = await BotAction.objects.propose(**values, idempotency_key="separate", agent_task_id=other)
-        await BotAction.objects.create(agent_task_id=schedule, status=BotActionStatus.EXECUTED)
-        with observed_sql() as statements:
-            blocked = await action_send(action.id)
-            allowed = await action_send(second.id)
-        assert blocked["code"] == "guards_blocked" and not blocked["success"] and "PRIVATE" not in str(blocked)
-        assert allowed["success"] and allowed["preview_only"] and allowed["dry_run"]
-        assert allowed["payload"] == values["payload"]
-        assert ("result" in allowed) is (origin == "both")
-        assert not any(sql.lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE")) for sql in statements)
-        replay, created = await BotAction.objects.propose(**values, idempotency_key="limited", agent_task_id=schedule)
-        assert not created and replay.id == action.id and replay.status == BotActionStatus.PENDING
-        assert replay.origin_snapshot == action.origin_snapshot and replay.payload_hash == action.payload_hash
-        assert replay.attempts == 0 and replay.confirmed_at is None and replay.result is None
 
 
 @pytest.mark.parametrize("reference", ["source", "scenario", "schedule"])
@@ -1103,15 +1003,14 @@ async def test_action_preview_preserves_issued_origin_after_fk_removal(drill, wo
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
             task = await _schedule(db, workspace.tenants[0].id, "Removed")
-        action, _ = await BotAction.objects.propose(
-            origin="task",
-            idempotency_key="issued",
-            agent_task_id=task,
-            capability="synthetic.queue",
-            target_ref="opaque",
-            payload={"text": "PRIVATE-EVIDENCE"},
-        )
-        assert (await action_send(action.id))["success"]
+            action = BotAction(
+                tenant_id=workspace.tenants[0].id,
+                agent_task_id=task,
+                origin_snapshot={"agent_task_id": task},
+                payload={"text": "PRIVATE-EVIDENCE"},
+            )
+            db.add(action)
+        assert not (await action_send(action.id))["success"]
         async with async_session_maker() as db, db.begin():
             await db.delete(await db.get(AgentTask, task))
         retained = await BotAction.objects.get(id=action.id)
@@ -1134,7 +1033,7 @@ async def test_invalid_schedule_stops_before_job_inputs(drill, workspace, monkey
     monkeypatch.setattr(handlers, "_resolve_sources", resolve)
     handler = handlers.handle_collect if consumer == "collect" else handlers.handle_analyze
     with workspace.scope(), observed_sql() as statements:
-        with pytest.raises(ValueError, match="invalid_job_schedule_id"):
+        with pytest.raises(ScheduleRetired):
             await handler({"agent_task_id": identity, "dry_run": True})
         resolve.assert_not_awaited()
         assert statements == []
@@ -1149,27 +1048,22 @@ async def test_job_schedule_miss_never_reads_foreign_payload(drill, workspace, v
     async with async_session_maker() as db, db.begin():
         other = await _schedule(db, foreign, "Hidden")
     with tenant_scope(tenant, bypass=bypass), observed_sql() as statements:
-        with pytest.raises(ValueError, match="belongs to workspace"):
+        with pytest.raises(ScheduleRetired):
             await _load_task(other)
-        reads = [s for s in statements if "FROM t12_drill.agent_tasks" in s]
-        assert reads and all("tenant_id" in sql.partition("WHERE")[2] or "payload" not in sql for sql in reads)
-        assert sum("FROM pg_trigger" in sql for sql in statements) == 1
-        assert not any("FROM t12_drill.social_sources" in sql for sql in statements)
-    with workspace.scope():
-        missing = await _load_task(2**31 - 1)
-        assert missing is None
-        assert [s.id for s in await _resolve_sources(missing, {"source_ids": [vk_sources[0]]})] == [vk_sources[0]]
+        assert not statements
+    with workspace.scope(), pytest.raises(ScheduleRetired):
+        await _load_task(2**31 - 1)
 
 
-async def test_job_schedule_needs_a_selected_workspace(drill, workspace):
-    from app.core.tenant_context import TenantContextError, tenant_scope
+async def test_job_schedule_cannot_be_revived_by_bypass(drill, workspace):
+    from app.core.tenant_context import tenant_scope
     from app.jobs.handlers import _load_task
 
     async with async_session_maker() as db, db.begin():
         own = await _schedule(db, workspace.tenants[0].id, "Selected only")
     with tenant_scope(bypass=True), observed_sql() as statements:
         assert await _load_task(None) is None
-        with pytest.raises(TenantContextError):
+        with pytest.raises(ScheduleRetired):
             await _load_task(own)
         assert statements == []
 
@@ -1276,13 +1170,9 @@ async def test_stage_only_reads_scoped_launch_state(drill, workspace, change):
         "_effective_snapshot": {"once": change != "not_once"},
     }
     with workspace.scope(), observed_sql() as statements:
-        with pytest.raises(PermissionError, match="pipeline_task_inactive"):
+        with pytest.raises(ScheduleRetired):
             await _authorized_task(task, payload, stage="analyze")
-        (query,) = [s for s in statements if "FROM t12_drill.agent_tasks" in s]
-        assert "tenant_id" in query.partition("WHERE")[2]
-        assert "is_active" in query and "cron_expr" in query and "launch_job_id" in query
-        assert "payload" not in query and "trigger_config" not in query and "agent_task_sources" not in query
-        assert any("FROM t12_drill.jobs" in s for s in statements) == (change == "stale_attempt")
+        assert not statements
 
 
 @pytest.mark.parametrize("consumer", ["collect", "analyze", "stage", "preview"])
@@ -1311,32 +1201,8 @@ async def test_retired_reference_stops_before_source_resolution(drill, workspace
                         await handler({"agent_task_id": stale.id, "dry_run": True})
             assert await handlers._load_task(None) is None
         resolve.assert_not_awaited()
-        assert await handlers._load_task(stale.id) is None
-
-
-async def test_schedule_handback_prefetch_scope_and_limits(drill, workspace, vk_sources):
-    from types import SimpleNamespace
-
-    from app.jobs.handlers import _load_task
-    from app.services.social.guards import guards_checker
-
-    tenant, foreign = (row.id for row in workspace.tenants)
-    with workspace.scope():
-        async with without_schedules():
-            with pytest.raises(RuntimeError, match="maintenance guard missing"):
-                await _load_task(71)
-        async with async_session_maker() as db, db.begin():
-            own = await _schedule(db, tenant, "Own")
-            other = await _schedule(db, foreign, "Other")
-            await db.execute(update(AgentTask).where(AgentTask.id == own).values(rate_limit_per_hour=0))
-            await db.execute(agent_task_sources.insert().values(agent_task_id=own, source_id=vk_sources[0]))
-        restored = await _load_task(own)
-        assert restored.agent_scenario is None
-        assert [source.id for source in restored.sources if source.platform] == [vk_sources[0]]
-        with pytest.raises(ValueError, match="belongs to workspace"):
-            await _load_task(other)
-        allowed, reason = await guards_checker.check_for_action(SimpleNamespace(agent_task_id=own))
-        assert not allowed and "Rate limit exceeded" in reason
+        with pytest.raises(ScheduleRetired):
+            await handlers._load_task(stale.id)
 
 
 async def test_link_projection_preserves_order_and_visibility_across_restore(drill, workspace, vk_sources):
@@ -1524,10 +1390,11 @@ async def test_worker_refuses_invalid_or_newly_private_source(drill, workspace, 
                         await add_schedule_sources(task, [linked, shared], session=writer)
 
                 async with async_session_maker() as assigning:
-                    lane = await Source.objects.update_by_id(shared, session=assigning, owner_task_id=owner)
-                    if change == "detached":
-                        lane = await Source.objects.update_by_id(shared, session=assigning, owner_task_id=None)
-                        assert lane.owner_task_id is None and not lane.is_active
+                    lane = await assigning.get(Source, shared)
+                    lane.lane_private = True
+                    lane.owner_task_id = owner if change == "assigned" else None
+                    lane.is_active = change == "assigned"
+                    await assigning.flush()
                     assert lane.lane_private
                     async with asyncio.TaskGroup() as group:
                         group.create_task(attempt())
@@ -1554,7 +1421,9 @@ async def test_retired_source_operations_stop_before_historical_imports(drill, w
         async with without_schedules(seal=True, sources=True), async_session_maker() as db:
             fields = await _source_fields(db, shared, "sealed")
             transaction = db.get_transaction()
-            with observed_schedule_imports(managers=True) as imports, pytest.raises(ScheduleRetired):
+            error = PermissionError if operation in {"create", "update"} else ScheduleRetired
+            reason = "source_lane_ownership_reserved" if error == PermissionError else "retired_schedule_reference"
+            with observed_schedule_imports(managers=True) as imports, pytest.raises(error, match=reason):
                 if operation == "create":
                     await Source.objects.create(session=db, owner_task_id=71, **fields)
                 elif operation == "update":
@@ -1584,7 +1453,7 @@ async def test_source_links_after_committed_contraction_and_restore(drill, works
                     await get_schedule_sources(71, session=db)
                 with pytest.raises(ScheduleRetired):
                     await add_schedule_sources(71, [shared], session=db)
-                with pytest.raises(ScheduleRetired):
+                with pytest.raises(PermissionError, match="source_lane_ownership_reserved"):
                     await Source.objects.update_by_id(shared, session=db, owner_task_id=71)
                 assert await Source.objects.update_by_id(shared, session=db, name="Ordinary edit")
             assert imports == []
@@ -1643,7 +1512,7 @@ async def test_source_owner_requires_real_workspace_before_storage(drill, worksp
     with operator_permission_scope(), tenant_scope(selected, bypass=scope == "bypass"):
         async with async_session_maker() as db:
             with observed_schedule_imports(managers=True) as imports, observed_sql() as sql:
-                with pytest.raises(TenantContextError):
+                with pytest.raises(PermissionError if operation in {"create", "update"} else TenantContextError):
                     if operation == "create":
                         await Source.objects.create(session=db, owner_task_id=71)
                     elif operation == "update":
@@ -1656,31 +1525,18 @@ async def test_source_owner_requires_real_workspace_before_storage(drill, worksp
 
 
 @pytest.mark.parametrize("operation", ["create", "update"])
-async def test_source_owner_locks_without_schedule_manager(drill, workspace, vk_sources, operation):
-    from tests.shared.maintenance_storage import observed_schedule_imports
-
-    tenant, shared = workspace.tenants[0].id, vk_sources[0]
+async def test_owner_assignment_rejected_before_locks(drill, workspace, vk_sources, operation):
+    shared = vk_sources[0]
     with workspace.scope():
         async with async_session_maker() as db:
-            task = await _schedule(db, tenant, "Bound")
+            task = await _schedule(db, workspace.tenants[0].id, "Bound")
             fields = await _source_fields(db, shared, "admitted")
-            with observed_schedule_imports(managers=True) as imports, observed_sql() as sql:
+            with observed_sql() as sql, pytest.raises(PermissionError, match="source_lane_ownership_reserved"):
                 if operation == "create":
-                    lane = await Source.objects.create(session=db, owner_task_id=task, **fields)
+                    await Source.objects.create(session=db, owner_task_id=task, **fields)
                 else:
-                    lane = await Source.objects.update_by_id(shared, session=db, owner_task_id=task)
-            assert lane.lane_private and lane.owner_task_id == task
-            admission = next(
-                i for i, q in enumerate(sql) if "FROM t12_drill.tenants " in q and "FOR NO KEY UPDATE" in q
-            )
-            owner = next(i for i, q in enumerate(sql) if "FROM t12_drill.agent_tasks " in q and "FOR UPDATE" in q)
-            write = next(
-                i
-                for i, q in enumerate(sql)
-                if q.startswith(("INSERT INTO t12_drill.social_sources ", "UPDATE t12_drill.social_sources "))
-            )
-            assert admission < owner < write
-            assert not [name for name in imports if name.endswith("agent_task_manager")]
+                    await Source.objects.update_by_id(shared, session=db, owner_task_id=task)
+            assert not sql
+            assert not (await db.get(Source, shared)).lane_private
             await db.rollback()
-        assert not (await Source.objects.get(id=shared)).lane_private
         assert not await Source.objects.exists(external_id="admitted")

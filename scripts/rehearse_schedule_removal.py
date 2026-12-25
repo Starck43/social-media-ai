@@ -2,16 +2,20 @@
 
 Run without arguments for empty stores. For one transferred synthetic
 planner schedule, pass --tenant-id, --task-id and the --watermark from
-scripts.transfer_system_schedule inspect. No result authorizes a switch.
+scripts.transfer_system_schedule inspect. Inspect the synthetic owner-mode
+pair with --cohort A B --inspect, then repeat with --watermark instead of
+--inspect to rehearse its removal. No result authorizes a switch.
 """
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import re
+from datetime import timedelta
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import async_session_maker
@@ -22,6 +26,10 @@ from app.tasks.schedule_storage import require_schedule_storage
 from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, storage_dependencies
 from scripts.rehearse_task_fence import _check_target
 from scripts.transfer_system_schedule import inspect_schedule
+
+# Reviewed synthetic inventory. A changed default set requires a new review.
+_TRANSFERS = 16
+_DISPOSABLE = 4
 
 # Drop only these reviewed constraints. Unexpected dependencies must abort RESTRICT.
 _SEALS = {
@@ -41,8 +49,7 @@ _RETIRED_TRIGGERS = (
 )
 
 
-async def _lock_store(db, reviewed, *, for_dump=False):
-    """Block writers during pg_dump and recheck before taking the exclusive DDL lock."""
+async def _start_removal(db):
     if not db.in_nested_transaction():
         raise RuntimeError("Expected private savepoint")
     await _check_target(db)
@@ -50,6 +57,11 @@ async def _lock_store(db, reviewed, *, for_dump=False):
     if await db.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")):
         raise RuntimeError("unexpected parked schedule store")
     await require_schedule_storage(db)
+
+
+async def _lock_store(db, reviewed, *, for_dump=False):
+    """Block writers during pg_dump and recheck before taking the exclusive DDL lock."""
+    await _start_removal(db)
     cursor_id = None
     if reviewed is not None:
         from app.models import Tenant
@@ -69,6 +81,12 @@ async def _lock_store(db, reviewed, *, for_dump=False):
         ):
             raise RuntimeError("Expected a settled planner alias with matching occurrence")
         cursor_id = cursor.id
+    expected = int(cursor_id is not None)
+    await _lock_catalog(db, expected, expected, for_dump=for_dump)
+    return cursor_id
+
+
+async def _lock_catalog(db, aliases, cursors, *, for_dump=False):
     mode = "SHARE ROW EXCLUSIVE" if for_dump else "ACCESS EXCLUSIVE"
     await db.execute(
         text(
@@ -78,22 +96,25 @@ async def _lock_store(db, reviewed, *, for_dump=False):
     )
     if not await check_guards(db):
         raise RuntimeError("Schedule storage dependencies changed")
-    expected_rows = int(cursor_id is not None)
-    for table in ("agent_tasks", "agent_task_sources", "maintenance_schedules"):
-        expected = 0 if table == "agent_task_sources" else expected_rows
+    for table, expected in (("agent_tasks", aliases), ("agent_task_sources", 0), ("maintenance_schedules", cursors)):
         if await db.scalar(text(f"SELECT count(*) FROM t12_drill.{table}")) != expected:
-            if reviewed is None:
+            if not aliases:
                 if for_dump:
                     raise RuntimeError("expected empty schedule store")
                 raise RuntimeError("Expected empty synthetic schedules and links")
             raise RuntimeError("Unexpected schedules or links alongside reviewed alias")
     if not (await storage_dependencies(db))["catalog_matches"]:
         raise RuntimeError("Schedule storage dependencies changed")
-    return cursor_id
 
 
-async def _contract(db, *, reviewed=None):
-    cursor_id = await _lock_store(db, reviewed)
+async def _contract(db, *, reviewed=None, cohort=None):
+    if cohort is None:
+        cursor_id = await _lock_store(db, reviewed)
+    else:
+        tenants, expected = cohort
+        if reviewed is not None or (await _lock_cohort(db, tenants))[0] != expected:
+            raise ValueError("cohort changed")
+        cursor_id = None
     for table, seal in _SEALS.items():
         column, fk, _ = SCHEDULE_FOREIGN_KEYS[table]
         await db.execute(
@@ -178,6 +199,159 @@ async def _receipt_identity(db, cursor_id, reviewed):
     return cursor.id, job.id, cursor.next_run_at
 
 
+def _fingerprint(values):
+    return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+
+
+async def _cohort_receipts(db, tenants):
+    """Verify independent receipts and owners even while the alias tables are absent."""
+    from app.models import Job, Tenant
+    from app.models.audit.action_audit_event import ActionAuditEvent
+    from app.services.billing.payer import resolve_scheduled_workspace_owner
+    from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, settled
+    from scripts.inspect_legacy_tasks import _receipt
+
+    jobs = set()
+    owners = []
+    for index, tenant in enumerate(tenants):
+        with tenant_scope(tenant):
+            workspace = await db.get(Tenant, tenant, populate_existing=True)
+            if not workspace or not workspace.is_active or not re.fullmatch(r"plan-[a-f0-9]{32}-[01]", workspace.slug):
+                raise RuntimeError("synthetic workspace required")
+            if index == 0:
+                prefix = workspace.slug[:-1]
+            if workspace.slug != prefix + str(index):
+                raise RuntimeError("unmatched synthetic workspace pair")
+            owner = await resolve_scheduled_workspace_owner(tenant_id=tenant)
+            if owner is None or owner.payer_user_id != workspace.plan_holder_user_id:
+                raise RuntimeError("unverified workspace payer")
+            owners.append((tenant, workspace.slug, workspace.timezone, owner.payer_user_id))
+            cursors = (
+                await db.scalars(
+                    select(MaintenanceSchedule).filter_by(tenant_id=tenant).execution_options(populate_existing=True)
+                )
+            ).all()
+            if {cursor.name for cursor in cursors} != SYSTEM_NAMES:
+                raise RuntimeError("incomplete maintenance inventory")
+            for cursor in cursors:
+                if (
+                    not cursor.enabled
+                    or cursor.definition_hash != definition_hash(cursor.name)
+                    or cursor.legacy_consent_id is not None
+                    or cursor.last_consent_id is not None
+                ):
+                    raise RuntimeError("unverified maintenance transfer")
+                job = await previous_job(db, cursor, full_history=True)
+                receipt = _receipt(workspace, cursor, job)
+                if receipt == "awaiting_first_run":
+                    if cursor.last_checked_at is not None or cursor.last_skip_reason is not None:
+                        raise RuntimeError("unexpected poll history")
+                elif receipt in {"done", "failed"} and settled(job):
+                    if (
+                        job.id in jobs
+                        or cursor.last_skip_reason is not None
+                        or cursor.last_checked_at not in (None, cursor.last_run_at)
+                    ):
+                        raise RuntimeError("unexpected maintenance history")
+                    jobs.add(job.id)
+                else:
+                    raise RuntimeError("unsettled maintenance receipt")
+
+    # Only the reviewed jobs and their unique scheduler events belong in this fixture.
+    evidence = [owners]
+    for model, expected in ((MaintenanceSchedule, _TRANSFERS), (Job, len(jobs)), (ActionAuditEvent, len(jobs))):
+        rows = (await db.execute(select(model.__table__).order_by(model.id).limit(expected + 1))).all()
+        if len(rows) != expected:
+            raise RuntimeError("unexpected maintenance history")
+        evidence.append([tuple(row) for row in rows])
+    return _fingerprint(evidence)
+
+
+async def _lock_cohort(db, tenants):
+    """Hold both admission gates, transfer tables and the operator's full disposition."""
+    from app.models import Tenant
+    from app.models.managers.job_manager import JobManager
+    from app.tasks.bootstrap import RETIRED_SOURCE_DEFAULTS
+    from app.tasks.cron import next_run_at, resolve_tz
+    from app.tasks.maintenance import SYSTEM_NAMES
+    from scripts.transfer_system_schedule import _lock_schedule_tables, _snapshot
+
+    if (
+        is_bypass()
+        or current_tenant_id() is not None
+        or not isinstance(tenants, tuple)
+        or len(tenants) != 2
+        or any(type(t) is not int or not 0 < t <= 2147483647 for t in tenants)
+        or tenants[0] == tenants[1]
+    ):
+        raise ValueError("invalid scope")
+    await _start_removal(db)
+    for tenant in sorted(tenants):
+        with tenant_scope(tenant):
+            await JobManager.lock_source_admission(db, tenant)
+    model = await _lock_schedule_tables(db, parking=True)
+    await db.execute(text("""
+        LOCK TABLE t12_drill.users, t12_drill.tenant_users, t12_drill.workspace_roles IN SHARE MODE NOWAIT
+    """))
+    await _lock_catalog(db, _TRANSFERS + _DISPOSABLE, _TRANSFERS)
+    await _require_disposition(db)
+    if await db.scalar(text("SELECT EXISTS (SELECT FROM t12_drill.maintenance_consents)")):
+        raise RuntimeError("unreviewed maintenance consent")
+    receipts = await _cohort_receipts(db, tenants)
+    inventory = []
+    for tenant in tenants:
+        with tenant_scope(tenant):
+            zone = resolve_tz(await db.get(Tenant, tenant))
+            tasks = dict((await db.execute(select(model.name, model.id).filter_by(tenant_id=tenant))).all())
+            if set(tasks) != SYSTEM_NAMES.union(RETIRED_SOURCE_DEFAULTS):
+                raise RuntimeError("incomplete schedule inventory")
+            for name, task in sorted(tasks.items()):
+                state, row, cursor, _ = await _snapshot(db, tenant, task, model)
+                if (
+                    not state["matches_definition"]
+                    or state["busy"]
+                    or state["staged"]
+                    or row.is_active
+                    or row.last_error is not None
+                    or row.last_status is not None
+                    or row.last_run_at is not None
+                ):
+                    raise RuntimeError("unverified schedule")
+                if (name in SYSTEM_NAMES) != (cursor is not None):
+                    raise RuntimeError("unverified schedule owner")
+                due = (cursor or row).next_run_at
+                if due is None or next_run_at(row.cron_expr, zone, after=due - timedelta(minutes=1)) != due:
+                    raise RuntimeError("invalid next occurrence")
+                inventory.append(state["watermark"])
+    return _fingerprint((inventory, receipts)), receipts
+
+
+async def rehearse_cohort(tenants: tuple[int, int], *, watermark: str | None = None):
+    """Inspect the whole private pair, or verify an earlier pin and roll the removal back."""
+    if watermark is not None and (not isinstance(watermark, str) or not re.fullmatch("[0-9a-f]{64}", watermark)):
+        raise ValueError("invalid watermark")
+    async with async_session_maker() as db:
+        outer = await db.begin_nested()
+        try:
+            pin, receipts = await _lock_cohort(db, tenants)
+            if watermark is None:
+                return pin
+            if watermark != pin:
+                raise ValueError("cohort changed")
+            removal = await db.begin_nested()
+            try:
+                await _contract(db, cohort=(tenants, pin))
+                if await _cohort_receipts(db, tenants) != receipts:
+                    raise RuntimeError("maintenance history changed")
+            finally:
+                await removal.rollback()
+            if await _lock_cohort(db, tenants) != (pin, receipts):
+                raise RuntimeError("cohort not restored")
+            return pin
+        finally:
+            await outer.rollback()
+
+
 async def rehearse_removal(*, reviewed: tuple[int, int, str] | None = None):
     """Own the session. Check the same receipt before removal, without the tables and after restoration."""
     if is_bypass():
@@ -223,17 +397,32 @@ def main():
     parser.add_argument("--tenant-id", type=int)
     parser.add_argument("--task-id", type=int)
     parser.add_argument("--watermark")
+    parser.add_argument("--cohort", type=int, nargs=2, metavar=("FIRST", "SECOND"))
+    parser.add_argument("--inspect", action="store_true")
     args = parser.parse_args()
-    pins = (args.tenant_id, args.task_id, args.watermark)
-    reviewed = None if all(value is None for value in pins) else pins
-    if reviewed is not None and None in pins:
-        parser.error("provide --tenant-id, --task-id and --watermark together")
     try:
-        with tenant_scope(args.tenant_id):
-            asyncio.run(rehearse_removal(reviewed=reviewed))
+        if args.cohort is not None:
+            if args.tenant_id is not None or args.task_id is not None or args.inspect == (args.watermark is not None):
+                parser.error("provide --cohort with exactly one of --inspect or --watermark and no individual pins")
+            pin = asyncio.run(rehearse_cohort(tuple(args.cohort), watermark=args.watermark))
+            report = {
+                "outcome": "inspected" if args.inspect else "rolled_back",
+                "transferred": _TRANSFERS,
+                "disposable": _DISPOSABLE,
+            }
+            if args.inspect:
+                report["watermark"] = pin
+        else:
+            pins = (args.tenant_id, args.task_id, args.watermark)
+            reviewed = None if all(value is None for value in pins) else pins
+            if args.inspect or (reviewed is not None and None in pins):
+                parser.error("provide --tenant-id, --task-id and --watermark together, or use --cohort")
+            with tenant_scope(args.tenant_id):
+                asyncio.run(rehearse_removal(reviewed=reviewed))
+            report = {"outcome": "rolled_back", "reviewed_alias": reviewed is not None}
     except (OSError, RuntimeError, ValueError, SQLAlchemyError):
         raise SystemExit("Schedule removal rehearsal refused. Check the private target and dependencies.") from None
-    print(json.dumps({"outcome": "rolled_back", "reviewed_alias": reviewed is not None}, sort_keys=True))
+    print(json.dumps(report, sort_keys=True))
 
 
 if __name__ == "__main__":

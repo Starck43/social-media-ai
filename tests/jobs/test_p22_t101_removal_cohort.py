@@ -121,7 +121,7 @@ async def test_cohort_drops_both_stores_under_locks_then_restores_every_receipt(
     drops = [q for q in sql if q.startswith("DROP TABLE")]
     assert drops == ["DROP TABLE t12_drill.agent_task_sources RESTRICT", "DROP TABLE t12_drill.agent_tasks RESTRICT"]
     ddl = next(i for i, q in enumerate(sql) if q.startswith("ALTER TABLE"))
-    locks = " ".join(q for q in sql[:ddl] if q.strip().startswith("LOCK TABLE"))
+    locks = " ".join(q for q in sql[:ddl] if q.strip().startswith("LOCK TABLE")).replace('"', "")
     for name in (
         "maintenance_schedules",
         "jobs",

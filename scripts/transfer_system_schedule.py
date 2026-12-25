@@ -153,9 +153,20 @@ async def _locked_snapshot(db, tenant, task, expected, *, parking=False):
     # The lock set itself references both legacy tables. Keep the
     # post-lock guard check as well before accepting the watermark.
     await require_schedule_storage(db)
-    s = _schema()
     await db.execute(text("SET LOCAL lock_timeout='2s'"))
     await JobManager.lock_source_admission(db, tenant)
+    schedule = await _lock_schedule_tables(db, parking=parking)
+    state, row, cursor, job = await _snapshot(db, tenant, task, schedule)
+    if state["watermark"] != expected:
+        raise ValueError("schedule changed")
+    if state["busy"]:
+        raise ValueError("schedule busy")
+    return state, row, cursor, job
+
+
+async def _lock_schedule_tables(db, *, parking):
+    """The caller holds the workspace admission lock for every workspace being reviewed."""
+    s = _schema()
     tables = (
         "agent_tasks",
         "maintenance_schedules",
@@ -175,13 +186,7 @@ async def _locked_snapshot(db, tenant, task, expected, *, parking=False):
     await db.execute(
         text("LOCK TABLE " + ", ".join(f"{s}.{name}" for name in tables) + " IN SHARE ROW EXCLUSIVE MODE NOWAIT")
     )
-    schedule = await JobManager._schedule_model(db)
-    state, row, cursor, job = await _snapshot(db, tenant, task, schedule)
-    if state["watermark"] != expected:
-        raise ValueError("schedule changed")
-    if state["busy"]:
-        raise ValueError("schedule busy")
-    return state, row, cursor, job
+    return await JobManager._schedule_model(db)
 
 
 async def park(db, tenant, task, expected):

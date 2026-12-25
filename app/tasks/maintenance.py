@@ -15,7 +15,7 @@ from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
 from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, maintenance_owner
-from app.tasks.bootstrap import DEFAULT_TASKS
+from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 from app.tasks.cron import next_run_at
 from app.tasks.maintenance_due import has_due_work
 
@@ -42,6 +42,41 @@ def definition_hash(name):
     return hashlib.sha256(json.dumps([name, *DEFAULT_TASKS[name]], sort_keys=True).encode()).hexdigest()
 
 
+def matches_system_definition(row) -> bool:
+    """Use the same strict JSON and input checks at handoff and on subsequent reads."""
+    retired = row.name in RETIRED_SOURCE_DEFAULTS
+    definition = (RETIRED_SOURCE_DEFAULTS if retired else DEFAULT_TASKS).get(row.name)
+    return (
+        (retired or row.name in SYSTEM_NAMES)
+        and json.dumps(definition, sort_keys=True)
+        == json.dumps([row.cron_expr, row.job_type, row.payload], sort_keys=True)
+        and not row.dry_run
+        and row.trigger_config in (None, {})
+        and all(
+            value is None
+            for value in (
+                row.launch_key,
+                row.launch_fingerprint,
+                row.launch_job_id,
+                row.trigger_type,
+                row.action_type,
+                row.rate_limit_per_hour,
+                row.cooldown_seconds,
+                row.agent_scenario_id,
+            )
+        )
+    )
+
+
+def matches_maintenance_alias(cursor: MaintenanceSchedule, aliases: dict[str, int | None] | None) -> bool:
+    """An absent store differs from a missing row in an intact store."""
+    if aliases is None:
+        return True
+    if cursor.legacy_id is None:
+        return cursor.name not in aliases
+    return aliases.get(cursor.name) == cursor.legacy_id
+
+
 async def has_maintenance_schedules(db):
     return await db.scalar(
         text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
@@ -63,13 +98,18 @@ async def check_guards(db, *, allow_parked: bool = True) -> bool:
         JOIN pg_proc p ON p.oid=t.tgfoid AND p.pronamespace=n.oid
         WHERE n.nspname=:schema
         AND t.tgenabled IN ('O','A') AND current_setting('session_replication_role')='origin'
-        AND (t.tgname,c.relname,p.proname,t.tgtype) IN (
-          ('maintenance_admission_fence','jobs','fence_maintenance_schedule',23),
-          ('maintenance_legacy_fence','agent_tasks','fence_maintenance_schedule',27),
-          ('maintenance_shadow_fence','agent_tasks','block_maintenance_shadow',23),
-          ('maintenance_consents_validate','maintenance_consents','check_maintenance_consent',7),
-          ('maintenance_consents_immutable','maintenance_consents','reject_maintenance_consents_mutation',27),
-          ('maintenance_consents_no_truncate','maintenance_consents','reject_maintenance_consents_mutation',34))
+        AND t.tgqual IS NULL AND t.tgnargs = 0
+        AND (t.tgname,c.relname,p.proname,t.tgtype,
+             array_to_string(ARRAY(
+               SELECT a.attname FROM unnest(t.tgattr) WITH ORDINALITY AS u(num, pos)
+               JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=u.num ORDER BY u.pos
+             ), ',')) IN (
+          ('maintenance_admission_fence','jobs','fence_maintenance_schedule',23,'agent_task_id,status'),
+          ('maintenance_legacy_fence','agent_tasks','fence_maintenance_schedule',27,''),
+          ('maintenance_shadow_fence','agent_tasks','block_maintenance_shadow',23,'tenant_id,name'),
+          ('maintenance_consents_validate','maintenance_consents','check_maintenance_consent',7,''),
+          ('maintenance_consents_immutable','maintenance_consents','reject_maintenance_consents_mutation',27,''),
+          ('maintenance_consents_no_truncate','maintenance_consents','reject_maintenance_consents_mutation',34,''))
     """),
         {"schema": settings.DB_SCHEMA},
     )
@@ -236,22 +276,12 @@ async def _admit(tenant_id, schedule_id, expected, now, zone):
         if definition_hash(schedule.name) != schedule.definition_hash:
             raise ValueError("maintenance definition changed")
         cron, kind, payload = DEFAULT_TASKS[schedule.name]
-        legacy_storage = await check_guards(db)
-        if legacy_storage and schedule.legacy_id is not None:
-            from app.models import AgentTask
-
-            alias = await db.scalar(
-                select(AgentTask.id)
-                .where(
-                    AgentTask.tenant_id == tenant_id,
-                    AgentTask.id == schedule.legacy_id,
-                    AgentTask.name == schedule.name,
-                    AgentTask.is_active.is_(False),
-                    AgentTask.next_run_at.is_(None),
-                )
-                .with_for_update()
-            )
-            if alias is None:
+        if schedule.legacy_id is None:
+            # Native dispatch needs the fences but never the historical mapper.
+            await check_guards(db)
+        else:
+            aliases = await JobManager.maintenance_aliases(db, tenant_id, lock_name=schedule.name)
+            if not matches_maintenance_alias(schedule, aliases):
                 raise ValueError("maintenance alias changed")
         if not awaiting_first_run(schedule):
             previous = await previous_job(db, schedule)

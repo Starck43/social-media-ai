@@ -18,8 +18,16 @@ from app.models.scheduling.agent_task import agent_task_sources
 from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, eligible_payer
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
-from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
-from app.tasks.maintenance import SYSTEM_NAMES, awaiting_first_run, check_guards, definition_hash, previous_job, settled
+from app.tasks.bootstrap import RETIRED_SOURCE_DEFAULTS
+from app.tasks.maintenance import (
+    SYSTEM_NAMES,
+    awaiting_first_run,
+    check_guards,
+    definition_hash,
+    matches_system_definition,
+    previous_job,
+    settled,
+)
 from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
 from scripts.rehearse_task_fence import _check_target
 from scripts.task_cutover import _schema
@@ -73,29 +81,7 @@ async def _snapshot(db, tenant, task):
     unconfirmed = sum(outcome_unconfirmed(error) for error in errors)
     busy = in_flight or bool(unconfirmed)
     retired = row.name in RETIRED_SOURCE_DEFAULTS
-    definition = (RETIRED_SOURCE_DEFAULTS if retired else DEFAULT_TASKS).get(row.name)
-    eligible = (
-        workspace.is_active
-        and not linked
-        and (retired or row.name in SYSTEM_NAMES)
-        and json.dumps(definition, sort_keys=True)
-        == json.dumps([row.cron_expr, row.job_type, row.payload], sort_keys=True)
-        and not row.dry_run
-        and row.trigger_config in (None, {})
-        and all(
-            value is None
-            for value in (
-                row.launch_key,
-                row.launch_fingerprint,
-                row.launch_job_id,
-                row.trigger_type,
-                row.action_type,
-                row.rate_limit_per_hour,
-                row.cooldown_seconds,
-                row.agent_scenario_id,
-            )
-        )
-    )
+    eligible = workspace.is_active and not linked and matches_system_definition(row)
     job = None
     if cursor is not None:
         eligible = (

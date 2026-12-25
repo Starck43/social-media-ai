@@ -33,7 +33,8 @@ async def ensure_default_tasks(tenant_id: int) -> int:
 
     Must be called inside `tenant_scope(tenant_id)`.
     """
-    from app.tasks.maintenance import check_guards, definition_hash, has_maintenance_schedules
+    from app.models.managers.job_manager import JobManager
+    from app.tasks.maintenance import definition_hash, has_maintenance_schedules, matches_maintenance_alias
 
     if type(tenant_id) is not int or tenant_id <= 0 or current_tenant_id() != tenant_id or is_bypass():
         raise PermissionError("Default schedules require the owning workspace")
@@ -43,20 +44,7 @@ async def ensure_default_tasks(tenant_id: int) -> int:
             return 0
         if not await has_maintenance_schedules(db):
             raise RuntimeError("Install the maintenance schema before startup")
-        legacy_storage = await check_guards(db)
-        aliases = {}
-        if legacy_storage:
-            from app.models import AgentTask
-
-            aliases = dict(
-                (
-                    await db.execute(
-                        select(AgentTask.name, AgentTask.id).where(
-                            AgentTask.tenant_id == tenant_id, AgentTask.name.in_(tuple(DEFAULT_TASKS))
-                        )
-                    )
-                ).all()
-            )
+        aliases = await JobManager.maintenance_aliases(db, tenant_id)
         cursors = (
             await db.scalars(
                 select(MaintenanceSchedule).where(
@@ -64,9 +52,12 @@ async def ensure_default_tasks(tenant_id: int) -> int:
                 )
             )
         ).all()
-        if legacy_storage and any(aliases.get(row.name) != row.legacy_id for row in cursors):
+        if any(
+            row.definition_hash != definition_hash(row.name) or not matches_maintenance_alias(row, aliases)
+            for row in cursors
+        ):
             raise RuntimeError("Maintenance identity conflict")
-        missing = DEFAULT_TASKS.keys() - aliases.keys() - {row.name for row in cursors}
+        missing = DEFAULT_TASKS.keys() - (aliases or {}).keys() - {row.name for row in cursors}
         tz = resolve_tz(workspace)
         for name in sorted(missing):
             db.add(

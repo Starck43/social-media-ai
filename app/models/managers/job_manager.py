@@ -450,6 +450,49 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             return None
 
     @classmethod
+    async def maintenance_aliases(cls, session: AsyncSession, tenant_id: int, *, lock_name: str | None = None):
+        """Check only reserved names. Occupied names stay reserved even when ineligible for transfer."""
+        from sqlalchemy import select
+
+        from app.tasks.bootstrap import DEFAULT_TASKS
+        from app.tasks.maintenance import matches_system_definition
+
+        if lock_name is not None and lock_name not in DEFAULT_TASKS:
+            raise ValueError("not a system schedule")
+        schedule = await cls._history_schedule(session, tenant_id)
+        if schedule is None:
+            return None
+        names = (lock_name,) if lock_name is not None else tuple(DEFAULT_TASKS)
+        query = select(
+            schedule.id,
+            schedule.name,
+            schedule.is_active,
+            schedule.next_run_at,
+            schedule.cron_expr,
+            schedule.job_type,
+            schedule.payload,
+            schedule.dry_run,
+            schedule.trigger_config,
+            schedule.trigger_type,
+            schedule.action_type,
+            schedule.rate_limit_per_hour,
+            schedule.cooldown_seconds,
+            schedule.agent_scenario_id,
+            schedule.launch_key,
+            schedule.launch_fingerprint,
+            schedule.launch_job_id,
+        ).where(schedule.tenant_id == tenant_id, schedule.name.in_(names))
+        if lock_name is not None:
+            query = query.with_for_update()
+        # Return no payloads, credentials or worker inputs to the scheduler.
+        return {
+            row.name: (
+                row.id if not row.is_active and row.next_run_at is None and matches_system_definition(row) else None
+            )
+            for row in await session.execute(query)
+        }
+
+    @classmethod
     async def retention_overrides(cls, session: AsyncSession, tenant_id: int):
         """Newest first, so malformed overrides cannot shadow the most recent valid one."""
         from sqlalchemy import select

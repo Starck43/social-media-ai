@@ -435,7 +435,7 @@ async def test_agent_task_result_serializes_post_and_media_links_with_cross_tena
                     "analysis_summary": "Высок интерес к крупноформатному керамограниту.",
                     "source_metadata": {"source_id": 37, "tenant_id": 2, "platform": "VK", "source_name": "Шоурум"},
                     "content_statistics": {
-                        "original_links": ["https://vk.com/wall-77_115"],
+                        "original_links": ["https://vk.com/wall-77_115", "https://vk.com/wall-77_116"],
                         "post_evidence": [
                             {
                                 "external_id": "-77_115",
@@ -447,7 +447,14 @@ async def test_agent_task_result_serializes_post_and_media_links_with_cross_tena
                                     {"type": "image", "url": SAFE_IMAGE_URL},
                                     {"type": "video", "url": None},
                                 ],
-                            }
+                            },
+                            {
+                                "external_id": "-77_116",
+                                "content_type": "post",
+                                "permalink": "https://vk.com/wall-77_116",
+                                "source_id": 37,
+                                "tenant_id": 9,
+                            },
                         ],
                     },
                 },
@@ -495,35 +502,24 @@ async def test_agent_task_result_serializes_post_and_media_links_with_cross_tena
         attempts=1,
         result={"items": 1, "analyzed": 1, "per_source": [{"source_id": 37, "analytics_ids": [10]}]},
     )
-    field = SimpleNamespace(desc=lambda: "id desc")
-    monkeypatch.setattr(
-        app.models,
-        "AgentTask",
-        SimpleNamespace(
-            objects=SimpleNamespace(
-                get=AsyncMock(side_effect=lambda id: task_obj if current_tenant_id() == 2 else None)
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        app.models,
-        "Job",
-        SimpleNamespace(
-            id=field,
-            objects=SimpleNamespace(filter=lambda **_kw: ScopedQuery([job_obj] if current_tenant_id() == 2 else [])),
-        ),
-    )
-    monkeypatch.setattr(
-        app.models.AIAnalytics.objects,
-        "filter",
-        lambda *_criteria: ScopedQuery(tenant_rows.get(current_tenant_id(), [])),
-    )
+    db = object()
+
+    def analyses(*criteria, session):
+        assert criteria and session is db
+        return ScopedQuery(tenant_rows.get(current_tenant_id(), []))
+
+    def jobs(*, agent_task_id, task_run_id, session):
+        assert session is db and agent_task_id == task_obj.id and task_run_id is None
+        return ScopedQuery([job_obj])
+
+    monkeypatch.setattr(app.models.Job.objects, "filter", jobs)
+    monkeypatch.setattr(app.models.AIAnalytics.objects, "filter", analyses)
 
     user = SimpleNamespace(id=7, is_active=True)
     full_grants = frozenset((name, ActionType.VIEW) for name in ("agenttask", "source", "aianalytics"))
 
     with tenant_scope(2), permission_scope(user, member_grants=full_grants):
-        res_t2 = await _result_for_schedule(await app.models.AgentTask.objects.get(id=4), limit=5)
+        res_t2 = await _result_for_schedule(db, task_obj, limit=5)
 
     assert res_t2 is not None
     assert len(res_t2["analyses"]) == 1
@@ -545,10 +541,7 @@ async def test_agent_task_result_serializes_post_and_media_links_with_cross_tena
         }
     ]
 
-    # Foreign tenant 9 cannot read tenant 2's task or evidence links
-    with tenant_scope(9), permission_scope(user, member_grants=full_grants):
-        res_t9 = await _result_for_schedule(await app.models.AgentTask.objects.get(id=4), limit=5)
-    assert res_t9 is None
+    assert "wall-77_116" not in str(res_t2)
 
 
 def test_web_analytics_detail_renders_clickable_permalinks_media_previews_and_safe_fallbacks():

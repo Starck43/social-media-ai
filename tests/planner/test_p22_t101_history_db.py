@@ -508,7 +508,9 @@ async def test_frozen_selected_plan_without_old_tables(history, workspace, vk_so
     before = await read()
     report = await inventory(old.tenant_id)
     async with _park_history(old, mirror, seal=True):
-        assert await read() == before
+        with observed_schedule_imports(managers=True) as imports:
+            assert await read() == before
+        assert not imports
         with workspace.scope(1):
             await denied()
         with workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW), ("plannertask", ActionType.VIEW)})):
@@ -1517,3 +1519,65 @@ async def test_selected_plan_holds_one_transaction_through_projection(
     assert "app.models.managers.agent_task_manager" not in imports
     (selection,) = [q for q in sql if "JOIN t12_drill.agent_task_sources" in q]
     assert "t12_drill.sources" in selection and "payload" not in selection and "sources.params" not in selection
+
+
+async def test_selected_plan_requires_scenario_before_reading_links(chat_plan, workspace):
+    grants = frozenset({("agenttask", ActionType.VIEW), ("source", ActionType.VIEW)})
+    with workspace.scope(grants=grants), observed_sql() as statements:
+        result = await task_configuration(chat_plan)
+    assert result["plan"] is None and result["plan_status"] == "scenario_access_required"
+    assert not any("JOIN t12_drill.agent_task_sources" in sql for sql in statements)
+
+
+async def test_selected_plan_sees_pending_links_and_rollback(chat_plan, history, workspace, vk_sources):
+    from app.services.task_results import _history_subject, _result_for_schedule, _task_definition, task_result
+    from app.types import SourceType
+
+    old, _, (_, latest, _) = history
+    local, _ = vk_sources
+    with workspace.scope(1):
+        assert await task_configuration(chat_plan) is None
+        assert await task_result(chat_plan, job_id=latest.id) is None
+
+    async with async_session_maker() as db:
+        subject = await _history_subject(db, chat_plan)
+
+        async def check(status):
+            definition = await _task_definition(db, subject)
+            result = await _result_for_schedule(db, subject, job_id=latest.id)
+            assert result["task"] == definition and "SENTINEL" not in str(result)
+            assert definition["plan_status"] == status
+            if status == "available":
+                assert definition["plan"]["source_ids"] == [local]
+            else:
+                assert definition["plan"] is None
+
+        await check("available")
+        point = await db.begin_nested()
+        await db.execute(update(Source).where(Source.id == local).values(is_active=False))
+        await check("source_unavailable")
+        await point.rollback()
+        await check("available")
+
+        point = await db.begin_nested()
+        await db.execute(delete(agent_task_sources).where(agent_task_sources.c.agent_task_id == chat_plan))
+        await check("scope_changed")
+        await point.rollback()
+        await check("available")
+
+        point = await db.begin_nested()
+        other = Source(
+            tenant_id=old.tenant_id,
+            platform_id=(await db.get(Source, local)).platform_id,
+            name="Additional selection",
+            external_id="103",
+            source_type=SourceType.GROUP,
+            is_active=True,
+        )
+        db.add(other)
+        await db.flush()
+        assert other.id > local
+        await db.execute(agent_task_sources.insert().values(agent_task_id=chat_plan, source_id=other.id))
+        await check("scope_changed")
+        await point.rollback()
+        await check("available")

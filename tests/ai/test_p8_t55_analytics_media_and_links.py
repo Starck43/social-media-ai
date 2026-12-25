@@ -349,55 +349,41 @@ async def test_task_result_forwards_vk_cdn_media_and_post_metadata(monkeypatch):
 
             return _go().__await__()
 
-    field = SimpleNamespace(desc=lambda: "desc")
-    monkeypatch.setattr(
-        app.models,
-        "AgentTask",
-        SimpleNamespace(
-            objects=SimpleNamespace(
-                get=AsyncMock(
-                    return_value=SimpleNamespace(
-                        id=2112,
-                        launch_job_id=2868,
-                        last_status="ok",
-                        name="daily-analyze",
-                        job_type="analyze",
-                        is_active=True,
-                        cron_expr="0 9 * * *",
-                        payload={},
-                    )
-                )
-            )
-        ),
+    db = object()
+    task = SimpleNamespace(
+        id=2112,
+        launch_job_id=2868,
+        last_status="ok",
+        name="daily-analyze",
+        job_type="analyze",
+        is_active=True,
+        cron_expr="0 9 * * *",
+        payload={},
     )
-    monkeypatch.setattr(
-        app.models,
-        "Job",
-        SimpleNamespace(
-            id=field,
-            objects=SimpleNamespace(
-                filter=lambda **_kw: _Query(
-                    [
-                        SimpleNamespace(
-                            id=2868,
-                            status="done",
-                            attempts=1,
-                            result={
-                                "items": 1,
-                                "analyzed": 1,
-                                "per_source": [{"source_id": 3190, "analytics_ids": [1248]}],
-                            },
-                        )
-                    ]
+
+    def analyses(*criteria, session):
+        assert criteria and session is db
+        return _Query([row])
+
+    def jobs(*, agent_task_id, task_run_id, session):
+        assert session is db and agent_task_id == task.id and task_run_id is None
+        return _Query(
+            [
+                SimpleNamespace(
+                    id=2868,
+                    status="done",
+                    attempts=1,
+                    result={"items": 1, "analyzed": 1, "per_source": [{"source_id": 3190, "analytics_ids": [1248]}]},
                 )
-            ),
-        ),
-    )
-    monkeypatch.setattr(app.models.AIAnalytics.objects, "filter", lambda *_criteria: _Query([row]))
+            ]
+        )
+
+    monkeypatch.setattr(app.models.Job.objects, "filter", jobs)
+    monkeypatch.setattr(app.models.AIAnalytics.objects, "filter", analyses)
     user = SimpleNamespace(id=2, is_active=True)
     grants = frozenset((name, ActionType.VIEW) for name in ("agenttask", "source", "aianalytics"))
     with tenant_scope(1), permission_scope(user, member_grants=grants):
-        res = await _result_for_schedule(await app.models.AgentTask.objects.get(id=2112), limit=5)
+        res = await _result_for_schedule(db, task, limit=5)
 
     ev = res["analyses"][0]["post_evidence"][0]
     assert ev["media_urls"] == [VK_SIGNED_PHOTO]

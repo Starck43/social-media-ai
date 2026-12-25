@@ -7,6 +7,7 @@ parts are never resent. No generation or model call happens during delivery.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from datetime import date
 from typing import Any
 
@@ -201,7 +202,7 @@ async def send_task_digest(task_id: int, job_id: int) -> dict:
             return receipt
 
 
-async def read_task_digest_delivery(reference: dict) -> dict:
+async def read_task_digest_delivery(reference: dict, *, session=None) -> dict:
     """Permission-filtered ledger projection; never exposes target identities."""
     from app.core.permissions import has_permission
     from app.models import DigestRun
@@ -214,8 +215,8 @@ async def read_task_digest_delivery(reference: dict) -> dict:
         raise PermissionError("Report access required")
     if not isinstance(reference, dict) or type(reference.get("run_id")) is not int:
         return {"status": "unavailable"}
-    async with async_session_maker() as session:
-        row = await session.scalar(
+    async with nullcontext(session) if session is not None else async_session_maker() as db:
+        row = await db.scalar(
             select(DigestRun).where(
                 DigestRun.id == reference["run_id"],
                 DigestRun.tenant_id == current_tenant_id(),

@@ -109,7 +109,10 @@ async def test_pipeline_reader_resolves_only_scoped_delivery_ledger_for_preview_
     calls = []
     module = ModuleType("app.services.task_digest_delivery")
 
-    async def read_delivery(reference):
+    db = object()
+
+    async def read_delivery(reference, *, session):
+        assert session is db
         calls.append(reference)
         return {
             "status": "partial",
@@ -132,10 +135,10 @@ async def test_pipeline_reader_resolves_only_scoped_delivery_ledger_for_preview_
         "task_digest_delivery": {"run_id": 23, "generation": "generation-1", "target": "untrusted"},
     }
 
-    hidden = await task_results.task_pipeline_outcome(raw, can_view_preview=False)
+    hidden = await task_results.task_pipeline_outcome(raw, can_view_preview=False, session=db)
     assert calls == []
     assert "preview_text" not in hidden["stages"]["digest"]
-    visible = await task_results.task_pipeline_outcome(raw, can_view_preview=True)
+    visible = await task_results.task_pipeline_outcome(raw, can_view_preview=True, session=db)
     assert calls == [{"run_id": 23, "generation": "generation-1"}]
     assert visible["stages"]["digest"]["preview_text"] == "report body"
     assert visible["stages"]["digest"]["delivery"] == {

@@ -7,9 +7,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from app.core.database import new_session
 from app.core.permissions import get_current_user, has_permission, require_permission
 from app.core.pii import PIIError, decrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
+from app.services.collection.source_deletion import schedule_selection_status, schedule_source_scope
 from app.services.planner.legacy_fingerprint import fingerprint
 from app.services.task_contracts import agent_task_url
 from app.types import ActionType
@@ -122,7 +124,7 @@ def _pipeline_outcome(raw: Any, *, can_view_preview: bool) -> dict[str, Any] | N
     return projected if projected["stages"] else None
 
 
-async def task_pipeline_outcome(raw: Any, *, can_view_preview: bool = False) -> dict[str, Any] | None:
+async def task_pipeline_outcome(raw: Any, *, can_view_preview: bool = False, session=None) -> dict[str, Any] | None:
     """Project a pipeline and resolve its current delivery receipt for authorized readers."""
     result = _pipeline_outcome(raw, can_view_preview=can_view_preview)
     if result is None or not can_view_preview or not isinstance(raw, dict):
@@ -143,7 +145,7 @@ async def task_pipeline_outcome(raw: Any, *, can_view_preview: bool = False) -> 
         return result
     from app.services.task_digest_delivery import read_task_digest_delivery
 
-    delivery = await read_task_digest_delivery({"run_id": run_id, "generation": generation})
+    delivery = await read_task_digest_delivery({"run_id": run_id, "generation": generation}, session=session)
     if not isinstance(delivery, dict):
         return result
     state = delivery.get("status")
@@ -397,7 +399,6 @@ async def schedule_history(*, limit=None, offset=0):
     from sqlalchemy import and_, select
     from sqlalchemy.orm import load_only
 
-    from app.core.database import new_session
     from app.models.planner import LegacyTaskId, Task
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
@@ -474,17 +475,17 @@ async def schedule_history(*, limit=None, offset=0):
 
 
 async def schedule_detail(task_id: int):
-    schedule = await _history_subject(task_id)
+    async with new_session() as db:
+        schedule = await _history_subject(db, task_id)
     if isinstance(schedule, _RetainedSchedule) and schedule.created_at is None:
         return None
     return schedule
 
 
-async def _history_subject(task_id: int):
+async def _history_subject(db, task_id: int):
     """Resolve a schedule ID in its original namespace, including pre-mapping receipts."""
     from sqlalchemy import select
 
-    from app.core.database import new_session
     from app.models.planner import LegacyTaskId, Task
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
@@ -492,64 +493,50 @@ async def _history_subject(task_id: int):
 
     if type(task_id) is not int or not 0 < task_id <= 2_147_483_647:
         return None
-    async with new_session() as db:
-        context = await _history_actor(db)
-        if not context:
-            return None
-        tenant, actor, role = context
-        identity = (
-            LegacyTaskId.tenant_id == tenant,
-            LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
-            LegacyTaskId.legacy_id == task_id,
-        )
-        # An unreadable mapping must still suppress the pre-mapping fallback.
-        row = (
-            await db.execute(
-                select(LegacyTaskId, LegacyTaskId.readable_mapping()).where(*identity).with_for_update(read=True)
-            )
-        ).one_or_none()
-        if row is not None:
-            alias, readable = row
-            if not readable or not task_service.action_allowed(context, ActionType.VIEW):
-                return None
-            target = await db.scalar(
-                select(Task).where(
-                    Task.tenant_id == tenant, Task.id == alias.task_id, task_service.visibility(actor, role)
-                )
-            )
-            if target is None:
-                return None
-            if not {"retained_result", "retained_plan"}.isdisjoint(alias.details or {}):
-                sealed = alias.details.get("attached") is True and not await legacy_schedules_available(db)
-                schedule = _retained_schedule(alias, target, context, storage_sealed=sealed)
-                if schedule is None or not await _visible_schedules(db, tenant, [schedule]):
-                    return None
-                return schedule
-
-        # Unarchived plans, attached schedules and pre-mapping launches still depend
-        # on the old reader. A missing alias is not proof of a visible one.
-        if not await legacy_schedules_available(db):
-            return None
-        from app.models import AgentTask
-
-        query = select(AgentTask).where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
-        if row is None:
-            query = query.where(~select(LegacyTaskId.id).where(*identity).exists())
-        return await db.scalar(query)
-
-
-def _schedule_source_scope(task_id: int):
-    """Inactive shared sources keep their history. A private lane needs its exact schedule owner."""
-    from sqlalchemy import or_
-
-    from app.models import Source
-
-    return (Source.tenant_id == current_tenant_id()) & or_(
-        Source.lane_private.is_(False) & Source.owner_task_id.is_(None), Source.owner_task_id == task_id
+    context = await _history_actor(db)
+    if not context:
+        return None
+    tenant, actor, role = context
+    identity = (
+        LegacyTaskId.tenant_id == tenant,
+        LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+        LegacyTaskId.legacy_id == task_id,
     )
+    # An unreadable mapping must still suppress the pre-mapping fallback.
+    row = (
+        await db.execute(
+            select(LegacyTaskId, LegacyTaskId.readable_mapping()).where(*identity).with_for_update(read=True)
+        )
+    ).one_or_none()
+    if row is not None:
+        alias, readable = row
+        if not readable or not task_service.action_allowed(context, ActionType.VIEW):
+            return None
+        target = await db.scalar(
+            select(Task).where(Task.tenant_id == tenant, Task.id == alias.task_id, task_service.visibility(actor, role))
+        )
+        if target is None:
+            return None
+        if not {"retained_result", "retained_plan"}.isdisjoint(alias.details or {}):
+            sealed = alias.details.get("attached") is True and not await legacy_schedules_available(db)
+            schedule = _retained_schedule(alias, target, context, storage_sealed=sealed)
+            if schedule is None or not await _visible_schedules(db, tenant, [schedule]):
+                return None
+            return schedule
+
+    # Unarchived plans, attached schedules and pre-mapping launches still depend
+    # on the old reader. A missing alias is not proof of a visible one.
+    if not await legacy_schedules_available(db):
+        return None
+    from app.models import AgentTask
+
+    query = select(AgentTask).where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
+    if row is None:
+        query = query.where(~select(LegacyTaskId.id).where(*identity).exists())
+    return await db.scalar(query)
 
 
-async def _task_definition(task: Any) -> dict[str, Any]:
+async def _task_definition(db, task: Any) -> dict[str, Any]:
     """Return an allowlisted task view and its canonical saved plan only."""
     from app.services.task_plans import TaskPlanError, read_saved_task_plan, task_plan_block
 
@@ -585,19 +572,9 @@ async def _task_definition(task: Any) -> dict[str, Any]:
     # Sealed selections were already checked against active shared sources.
     # Live definitions must still agree with the execution relationship table.
     if parsed.source_scope == "selected" and not isinstance(task, _RetainedSchedule):
-        from app.models.managers.agent_task_manager import AgentTaskManager
-
-        linked_ids = await AgentTaskManager().get_sources(task.id)
-        if sorted(parsed.source_ids) != linked_ids:
-            result["plan_status"] = "scope_changed"
-            return result
-        from app.models import Source
-
-        visible_sources = await Source.objects.filter(
-            _schedule_source_scope(task.id), id__in=linked_ids, is_active=True
-        )
-        if {source.id for source in visible_sources} != set(linked_ids):
-            result["plan_status"] = "source_unavailable"
+        status = await schedule_selection_status(db, task.id, parsed.source_ids)
+        if status != "available":
+            result["plan_status"] = status
             return result
     result["plan"] = plan
     result["plan_status"] = "available"
@@ -611,8 +588,9 @@ async def task_configuration(task_id: int) -> dict | None:
         raise ValueError("A persisted task ID is required")
     if type(current_tenant_id()) is not int or is_bypass():
         raise PermissionError("A concrete workspace is required")
-    task = await _history_subject(task_id)
-    return await _task_definition(task) if task is not None else None
+    async with new_session() as db:
+        task = await _history_subject(db, task_id)
+        return await _task_definition(db, task) if task is not None else None
 
 
 @require_permission("agenttask", ActionType.VIEW)
@@ -628,11 +606,12 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
         raise PermissionError("A concrete workspace is required")
     if job_id is not None and job_id > 2_147_483_647:
         return None
-    task = await _history_subject(task_id)
-    return await _result_for_schedule(task, job_id=job_id, limit=limit)
+    async with new_session() as db:
+        task = await _history_subject(db, task_id)
+        return await _result_for_schedule(db, task, job_id=job_id, limit=limit)
 
 
-async def _scope_schedule_progress(progress: dict, task_id: int) -> None:
+async def _scope_schedule_progress(db, progress: dict, task_id: int) -> None:
     """Filter the decoded snapshot, including record segments outside the current item window."""
     from app.models import Source
 
@@ -641,7 +620,11 @@ async def _scope_schedule_progress(progress: dict, task_id: int) -> None:
     ids.update(segment["source_id"] for group in metrics for segment in group["segments"] if segment["source_id"])
     allowed = set()
     if ids:
-        visible = await Source.objects.filter(_schedule_source_scope(task_id), id__in=ids).values(Source.id).rows()
+        visible = (
+            await Source.objects.filter(schedule_source_scope(current_tenant_id(), task_id), id__in=ids, session=db)
+            .values(Source.id)
+            .rows()
+        )
         allowed = {source_id for (source_id,) in visible}
     progress["items"] = [item for item in progress["items"] if item.get("source_id") in allowed]
     if not any(item["state"] == "running" and item["name"] == progress["current"] for item in progress["items"]):
@@ -651,20 +634,20 @@ async def _scope_schedule_progress(progress: dict, task_id: int) -> None:
         group["segments"] = [s for s in group["segments"] if s["source_id"] == 0 or s["source_id"] in allowed]
 
 
-async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 5):
+async def _result_for_schedule(db, task, *, job_id: int | None = None, limit: int = 5):
     """Project only the exact legacy job or an issued pruned receipt."""
     from app.models import AIAnalytics, Job
 
     if task is None:
         return None
-    jobs = Job.objects.filter(agent_task_id=task.id, task_run_id=None)
+    jobs = Job.objects.filter(agent_task_id=task.id, task_run_id=None, session=db)
     job = await jobs.filter(id=job_id).first() if job_id is not None else await jobs.order_by(Job.id.desc()).first()
     if job is None:
         # A pruned launch is evidence of a missing job only. Never use
         # its number to identify a live job owned by a different run.
         if job_id is not None and task.launch_job_id != job_id:
             return None
-        if task.launch_job_id is not None and await Job.objects.filter(id=task.launch_job_id).exists():
+        if task.launch_job_id is not None and await Job.objects.filter(id=task.launch_job_id, session=db).exists():
             return None
     result: dict[str, Any] = {
         "task_id": task.id,
@@ -675,7 +658,7 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
         "counts": {},
         "analyses": [],
         "coverage": "not_available" if job is None else "partial_or_bounded",
-        "task": await _task_definition(task),
+        "task": await _task_definition(db, task),
     }
     if job is None:
         return result
@@ -687,6 +670,7 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
     if can_view_research:
         result["pipeline"] = await task_pipeline_outcome(
             raw,
+            session=db,
             can_view_preview=has_permission(actor, "digestrun", ActionType.VIEW),
         )
     from app.jobs.progress import read_snapshot
@@ -694,7 +678,7 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
     progress = read_snapshot(raw, getattr(job, "attempts", None))
     if progress is not None:
         if can_view_sources:
-            await _scope_schedule_progress(progress, task.id)
+            await _scope_schedule_progress(db, progress, task.id)
             result["progress"] = progress
         else:
             # Keep useful aggregate status while hiding source identities.
@@ -724,8 +708,9 @@ async def _result_for_schedule(task, *, job_id: int | None = None, limit: int = 
     rows = await (
         AIAnalytics.objects.filter(
             tuple_(AIAnalytics.id, AIAnalytics.source_id).in_(pairs),
-            AIAnalytics.source.has(_schedule_source_scope(task.id)),
+            AIAnalytics.source.has(schedule_source_scope(current_tenant_id(), task.id)),
             or_(AIAnalytics.producer_job_id.is_(None), AIAnalytics.producer_job_id == job.id),
+            session=db,
         )
         .order_by(AIAnalytics.id.desc())
         .limit(limit)

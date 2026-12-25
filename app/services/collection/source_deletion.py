@@ -304,6 +304,50 @@ async def source_delete_readers(session: AsyncSession, tenant_id: int, source_id
     ).all()
 
 
+def schedule_source_scope(tenant_id: int, task_id: int):
+    """Keep inactive shared history. A private lane needs its exact schedule owner."""
+    from app.models import Source
+
+    return (Source.tenant_id == tenant_id) & or_(
+        Source.lane_private.is_(False) & Source.owner_task_id.is_(None), Source.owner_task_id == task_id
+    )
+
+
+async def schedule_selection_status(session: AsyncSession, task_id: int, expected: tuple[int, ...]) -> str:
+    """Check a live selection and all its readable endpoints in the same statement."""
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.tasks.schedule_storage import require_schedule_storage
+
+    tenant = current_tenant_id()
+    if is_bypass() or not valid_source_row_id(tenant) or not valid_source_row_id(task_id):
+        raise SourceDeleteScopeError()
+    await require_schedule_storage(session)
+    from app.models import Source
+    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+
+    links = agent_task_sources.c
+    # A missing, inactive or foreign source must not disappear from the comparison.
+    rows = (
+        await session.execute(
+            select(links.source_id, Source.id.label("available_id"))
+            .select_from(AgentTask)
+            .join(agent_task_sources, AgentTask.id == links.agent_task_id)
+            .outerjoin(
+                Source,
+                (Source.id == links.source_id) & Source.is_active.is_(True) & schedule_source_scope(tenant, task_id),
+            )
+            .where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
+            .order_by(links.source_id)
+            .limit(len(expected) + 1)
+        )
+    ).all()
+    if [row.source_id for row in rows] != sorted(expected):
+        return "scope_changed"
+    if any(row.available_id is None for row in rows):
+        return "source_unavailable"
+    return "available"
+
+
 @dataclass(frozen=True)
 class SourceSchedule:
     """The detail card and readiness check need no historical ORM relationships."""

@@ -142,11 +142,23 @@ def test_retired_named_commands_offer_only_the_requested_workspace_hint(
     storage_available.assert_awaited_once_with(db)
 
 
-def test_result_cli_reads_with_fresh_operator_and_explicit_workspace(monkeypatch, operator_storage):
+@pytest.fixture
+def result_session(monkeypatch):
+    db = object()
+
+    @asynccontextmanager
+    async def open_read_session():
+        yield db
+
+    monkeypatch.setattr(database, "async_session_maker", open_read_session)
+    return db
+
+
+def test_result_cli_reads_with_fresh_operator_and_explicit_workspace(monkeypatch, operator_storage, result_session):
     schedule = object()
 
-    def visible_schedule(task_id):
-        assert task_id == 71
+    def visible_schedule(db, task_id):
+        assert db is result_session and task_id == 71
         assert get_current_user() is operator_storage.fresh
         assert current_tenant_id() == WORKSPACES["selected"] and not is_bypass()
         return schedule
@@ -186,8 +198,8 @@ def test_result_cli_reads_with_fresh_operator_and_explicit_workspace(monkeypatch
     assert _json_result(output, code=0, command="task result")["data"] == render.return_value
     operator_storage.user.assert_awaited_once_with(id=operator_storage.stale.id, is_active=True)
     operator_storage.workspace.assert_awaited_once_with("selected")
-    lookup.assert_awaited_once_with(71)
-    render.assert_awaited_once_with(schedule, job_id=85, limit=2)
+    lookup.assert_awaited_once_with(result_session, 71)
+    render.assert_awaited_once_with(result_session, schedule, job_id=85, limit=2)
 
 
 @pytest.mark.parametrize("fresh_is_present", [True, False], ids=["demoted", "no-active-row"])
@@ -205,7 +217,7 @@ def test_result_cli_rejects_a_stale_operator_before_any_workspace_read(monkeypat
     lookup.assert_not_awaited()
 
 
-def test_result_cli_hides_an_unexpected_storage_diagnostic(monkeypatch, operator_storage):
+def test_result_cli_hides_an_unexpected_storage_diagnostic(monkeypatch, operator_storage, result_session):
     lookup = AsyncMock(side_effect=RuntimeError("synthetic unexpected diagnostic"))
     monkeypatch.setattr(task_results, "_history_subject", lookup)
 
@@ -216,7 +228,7 @@ def test_result_cli_hides_an_unexpected_storage_diagnostic(monkeypatch, operator
         "message": "Command failed; diagnostic details are omitted.",
     }
     assert "synthetic unexpected diagnostic" not in output.output
-    lookup.assert_awaited_once_with(71)
+    lookup.assert_awaited_once_with(result_session, 71)
 
 
 def test_invalid_output_format_uses_usage_exit_code():

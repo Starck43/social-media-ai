@@ -110,11 +110,13 @@ async def test_revoked_binding_stops_before_step_execution(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_stale_worker_claim_does_not_lock_or_modify_run(monkeypatch):
-    from app.jobs.claim_outcomes import JobClaimLostError
+    from app.jobs.claim_outcomes import JobClaim, JobClaimLostError
     from app.services import task_run_worker
 
-    claim = SimpleNamespace(
+    claim = JobClaim(
         job_type="task.execute",
+        initiated_by_user_id=11,
+        task_run_id=2,
         tenant_id=7,
         job_id=1,
         agent_task_id=None,
@@ -128,6 +130,7 @@ async def test_stale_worker_claim_does_not_lock_or_modify_run(monkeypatch):
     monkeypatch.setattr(task_run_worker, "lock_run", lock_run)
     with pytest.raises(JobClaimLostError):
         await task_run_worker._locked_run(session, claim)
+    session.scalar.assert_awaited_once()
     lock_run.assert_not_awaited()
 
 

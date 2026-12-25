@@ -50,7 +50,11 @@ async def _schedule(source_id, *, dynamic=False):
         draft["trigger"] = social["trigger"]
     preview = await work_tasks.work_task_preview(task_id, draft)
     assert preview["runnable"] and not preview["payer_required"]
-    saved = await work_tasks.work_task_publish(task_id, preview["task_version"], preview["execution_plan"])
+    # A full graph is already publishable. Preview returns a replacement
+    # graph only when it expanded the selected-source draft.
+    saved = await work_tasks.work_task_publish(
+        task_id, preview["task_version"], draft if dynamic else preview["execution_plan"]
+    )
     armed = await work_tasks.work_task_schedule(task_id, True, saved["revision"], saved["task_version"])
     assert armed["enabled"]
     async with async_session_maker() as db:

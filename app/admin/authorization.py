@@ -216,7 +216,8 @@ class AdminAuthorizationBackend(GrantsAuthorizationBackend):
             name = model.__name__.lower() if model is not None else getattr(view, "permission_model", None)
             if name:
                 views[view.identity] = view
-                names[view.identity] = name
+                resource = resource_for(name)
+                names[view.identity] = resource.model_name if resource is not None else name
         signature = tuple(names.items())
         if signature != self._signature:
             self._signature = signature

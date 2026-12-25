@@ -158,15 +158,15 @@ async def test_existing_policy_still_blocks_active_readers_and_paused_last_sourc
     from app.models.managers.job_manager import JobManager
     from app.services.collection.source_deletion import SourceDeleteBlocked, delete_source
 
-    source = SimpleNamespace(id=21, tenant_id=7, name="synthetic source", owner_task_id=None)
+    source = SimpleNamespace(id=21, tenant_id=7, name="synthetic source", owner_task_id=None, lane_private=False)
     task = SimpleNamespace(id=41, tenant_id=7, name="synthetic task", is_active=active)
     session = SimpleNamespace(
+        scalar=AsyncMock(return_value=6),  # Intact storage guards
+        scalars=AsyncMock(side_effect=[[task.id], [task.id] if linked_count > 1 else []]),
         execute=AsyncMock(
             side_effect=[
                 SimpleNamespace(scalar_one_or_none=lambda: source),
-                SimpleNamespace(all=lambda: [(task.id,)]),
-                SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [task])),
-                SimpleNamespace(all=lambda: [(task.id, linked_count)]),
+                SimpleNamespace(all=lambda: [task]),
             ]
         ),
         delete=AsyncMock(side_effect=AssertionError("Protected source must not be deleted")),

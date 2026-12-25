@@ -35,7 +35,7 @@ MODELS = {
 # cache tariff fields and the pricing token unit (afe30b6), then personal
 # ownership with per-owner constraints and the get_api_key owner guard (e14c395).
 CLASS_FINGERPRINTS = {
-    "AIAnalytics": "73a8eb8e22b58d031b561e2cbae65fb3a839b4b979f73871d37f2c4752ee4622",
+    "AIAnalytics": "8ef163924312096a469981b785ad551a348b204108cebd9d6508f895e58ca8eb",
     "AgentScenario": "b3510e7960b9329f3f3ee8b040d8d83dd085efa978946e0c4acb65bccb02877b",
     "LLMModel": "c4ba75818e22dcb147bbac9ac531be0f938dd1c9d96f5533cb6e9bfa37d1a3a1",
     "LLMProvider": "8c3c27ae91d7f42eb9a20bdd1c5d42985b8d9e6a42a4ac06675f48ecc8c2a0b4",

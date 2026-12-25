@@ -5,6 +5,7 @@ from sqlalchemy import select, text, update
 
 from app.core.database import async_session_maker
 from app.models import Source
+from app.services.collection.schedule_sources import get_schedule_sources
 from app.services.collection.source_delete_review import reviewed_source_delete
 from app.services.collection.source_deletion import (
     SourceDeleteScopeError,
@@ -224,9 +225,9 @@ async def test_paused_link_confirmation_covers_exact_siblings_and_minimal_locked
             assert (
                 await reviewed_source_delete(db, source_id=source, tenant_id=tenant, confirmation=fresh.sign())
             ).source_id == source
-            assert await links.get_sources(task.id, session=db) == [siblings[1].id]
+            assert await get_schedule_sources(task.id, session=db) == [siblings[1].id]
             await db.rollback()
-        assert await links.get_sources(task.id) == [source, siblings[1].id]
+        assert await get_schedule_sources(task.id) == [source, siblings[1].id]
         locked = [q for q in queries if "FOR UPDATE" in q]
         source_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.social_sources " in q)
         task_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.agent_tasks " in q)

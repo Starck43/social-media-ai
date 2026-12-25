@@ -8,13 +8,26 @@ import sqlalchemy as sa
 
 from app.core.config import settings
 from app.core.database import engine
+from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import Platform, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.models.managers.user_credential_manager import user_credentials
 from app.types import SourceType
 from scripts.ops.inventory_source_credentials import InventoryError, inventory, main
-from tests.collection.test_source_owner import make_user, workspace  # noqa: F401
+from tests.collection.test_source_owner import make_user  # noqa: F401
+
+
+@pytest.fixture
+async def workspace(make_user):
+    holder = await make_user()
+    tenant = await tenants.create(
+        name="Inventory", slug=f"inventory{secrets.token_hex(4)}", plan_holder_user_id=holder.id
+    )
+    try:
+        yield tenant
+    finally:
+        await tenants.delete_by_id(tenant.id)
 
 
 def page(tenant_id, **kwargs):
@@ -32,7 +45,9 @@ async def test_scoped_inventory_redacted_paged_and_read_only(workspace, make_use
     await user_credentials.store(user_id=member.id, platform="vk", kind="user_token", secret="fake-vault-secret")
     await user_credentials.store(user_id=outsider.id, platform="vk", kind="user_token", secret="foreign-fake-secret")
     await user_credentials.store(user_id=member.id, platform="telegram", kind="api_id", secret="fake-partial")
-    other = await tenants.create(name="Other synthetic", slug=f"inventory{secrets.token_hex(4)}")
+    other = await tenants.create(
+        name="Other synthetic", slug=f"inventory{secrets.token_hex(4)}", plan_holder_user_id=outsider.id
+    )
     sources = []
     try:
         vk = await Platform.objects.filter(platform_type="vk").first()
@@ -40,7 +55,7 @@ async def test_scoped_inventory_redacted_paged_and_read_only(workspace, make_use
         assert vk and tg
 
         async def add(tenant_id, platform, params, owner=None):
-            with tenant_scope(bypass=True):
+            with tenant_scope(tenant_id), service_permission_scope("source", "create"):
                 return await Source.objects.create(
                     tenant_id=tenant_id,
                     platform_id=platform.id,

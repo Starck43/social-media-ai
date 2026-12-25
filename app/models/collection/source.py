@@ -14,6 +14,8 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    event,
+    inspect,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
@@ -158,6 +160,13 @@ class SocialSource(Base, TenantScopedMixin, TimestampMixin):
     @property
     def platform_url(self) -> str:
         return f"{self.platform.base_url}/{self.external_id}"
+
+
+@event.listens_for(Base.metadata, "before_create")
+def _protect_source_rename(metadata, connection, *, tables, **kwargs):
+    table = SocialSource.__table__
+    if table in tables and inspect(connection).has_table("sources", schema=connection.schema_for_object(table)):
+        raise RuntimeError("Migrate sources to social_sources before creating tables")
 
 
 # Existing imports and serialized class references use the same mapper.

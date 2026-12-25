@@ -123,10 +123,12 @@ async def _check_startup_schema(conn) -> None:
     from app.models import Base
     from app.tasks.maintenance import check_guards
 
-    if await check_guards(conn, allow_parked=False):
-        return
-
+    intact = await check_guards(conn, allow_parked=False)
     present = await conn.run_sync(lambda sync: inspect(sync).get_table_names(schema=settings.DB_SCHEMA))
+    if "social_sources" not in present or "sources" in present:
+        raise RuntimeError("Expected social_sources only. Check the social source migration.")
+    if intact:
+        return
     required = {
         table.name
         for table in Base.metadata.tables.values()

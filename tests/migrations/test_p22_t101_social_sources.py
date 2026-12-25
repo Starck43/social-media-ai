@@ -9,8 +9,9 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import text
 
 from app.core.config import settings
-from app.core.database import engine
+from app.core.database import async_session_maker, engine
 
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = pytest.mark.tenancy
 
 
@@ -70,4 +71,37 @@ async def test_populated_round_trip_preserves_rows_guards_and_foreign_keys(drill
         assert _snapshot(conn, "social_sources") == before
 
 
-pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
+@pytest.mark.parametrize("state", ["old", "mixed"])
+@pytest.mark.asyncio
+async def test_mixed_build_never_creates_an_empty_shadow_catalog(drill, state):
+    from app.core.database import _check_startup_schema
+    from app.models import Base
+
+    async with async_session_maker() as db:
+        async with db.begin_nested():
+            if state == "old":
+                await db.execute(text("ALTER TABLE t12_drill.social_sources RENAME TO sources"))
+            else:
+                await db.execute(text("CREATE TABLE t12_drill.sources(id integer)"))
+            conn = await db.connection()
+            with pytest.raises(RuntimeError, match="Expected social_sources"):
+                await _check_startup_schema(conn)
+            if state == "old":
+                with pytest.raises(RuntimeError, match="Migrate sources"):
+                    await conn.run_sync(Base.metadata.create_all)
+                assert await db.scalar(text("SELECT to_regclass('t12_drill.social_sources') IS NULL"))
+
+
+@pytest.mark.asyncio
+async def test_downgrade_refuses_ambiguous_registration_without_touching_sources(drill, vk_sources):
+    cfg = Config("alembic.ini", cmd_opts=Namespace(x=[]))
+    with engine.connect() as conn:
+        cfg.attributes["connection"] = conn
+        before = _snapshot(conn, "social_sources")
+        conn.execute(
+            text("UPDATE t12_drill.model_types SET table_name='unexpected' WHERE resource_key='collection.source'")
+        )
+        with pytest.raises(RuntimeError, match="Unexpected social source registration"):
+            command.downgrade(cfg, "0188")
+        conn.rollback()
+        assert _snapshot(conn, "social_sources") == before

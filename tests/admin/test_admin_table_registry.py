@@ -167,7 +167,8 @@ async def test_registry_pages_past_the_default_size(registry_module):
     if len(tables) <= PAGE_SIZES[1]:
         pytest.skip("metadata fits on one page")
     last = tables[-1]["table"]
-    response = await get(ctx, "/admin/registry?page=2")
+    last_page = (len(tables) - 1) // PAGE_SIZES[1] + 1
+    response = await get(ctx, f"/admin/registry?page={last_page}")
     assert response.status_code == 200, response.text
     assert f'data-table-name="{last}"' in response.text
 

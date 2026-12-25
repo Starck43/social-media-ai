@@ -218,3 +218,20 @@ async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sour
         assert (await task_trigger_service.tick(tenant, cursor))["enqueued"] == 0
         assert (await tick_tenant(tenant, now=cursor, tz="UTC"))["enqueued"] == 1
     collect.assert_awaited_once()
+
+
+async def test_operator_fixture_cleanup_respects_transfer_and_scope(drill, workspace, vk_sources):
+    from app.core.tenant_context import current_tenant_id, is_bypass
+
+    with workspace.scope():
+        schedule_id, armed = await _switch(workspace, vk_sources[0])
+    with tenant_scope(bypass=True):
+        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+            await delete_legacy_schedule(schedule_id)
+        assert is_bypass() and current_tenant_id() is None
+        assert not await delete_legacy_schedule(2**31 - 1)
+    with workspace.scope(1):
+        assert not await delete_legacy_schedule(schedule_id)
+    with workspace.scope():
+        assert await reverse(schedule_id, expected_task_id=armed.task_id) == armed.next_due_at
+        assert (await AgentTask.objects.get(id=schedule_id)).is_active

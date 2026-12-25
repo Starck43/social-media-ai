@@ -204,6 +204,7 @@ class BootstrapOrderTests(unittest.IsolatedAsyncioTestCase):
             ),
             "_truncate_all": AsyncMock(side_effect=lambda: conn.events.append("truncate")),
             "_stamp_head": Mock(side_effect=lambda url: conn.events.append("stamp")),
+            "_apply_guards": AsyncMock(side_effect=lambda: conn.events.append("guards") or 1),
             "_seed_reference_rows": AsyncMock(side_effect=lambda: conn.events.append("seed")),
         }
         modules = {
@@ -223,7 +224,7 @@ class BootstrapOrderTests(unittest.IsolatedAsyncioTestCase):
         return mocks, engine, None
 
     def assert_no_target_writes(self, mocks, engine):
-        for name in ("_create_schema", "_create_tables", "_truncate_all", "_seed_reference_rows"):
+        for name in ("_create_schema", "_create_tables", "_truncate_all", "_apply_guards", "_seed_reference_rows"):
             mocks[name].assert_not_awaited()
         mocks["_stamp_head"].assert_not_called()
         self.assertNotIn("seed", engine.events)
@@ -338,13 +339,15 @@ class BootstrapOrderTests(unittest.IsolatedAsyncioTestCase):
         mocks, engine, error = await self.invoke(Catalog())
         self.assertIsNone(error)
         mocks["_create_tables"].assert_awaited_once()
+        mocks["_apply_guards"].assert_awaited_once()
+        self.assertLess(engine.events.index("guards"), engine.events.index("seed"))
         mocks["_seed_reference_rows"].assert_awaited_once()
         mocks["_truncate_all"].assert_not_awaited()
         mocks["_stamp_head"].assert_not_called()
         self.assertEqual(engine.events.count("connect"), 2)
         self.assertLess(engine.events.index("close"), engine.events.index("create_schema"))
         self.assertLess(
-            max(i for i, event in enumerate(engine.events) if event == "close"), engine.events.index("seed")
+            max(i for i, event in enumerate(engine.events) if event == "close"), engine.events.index("guards")
         )
 
     async def test_empty_shared_target_keeps_fresh_table_path_without_stamp(self):

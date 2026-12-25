@@ -105,6 +105,38 @@ async def test_lookup_only_consumers_do_not_load_the_historical_mapper(drill, wo
         assert not imports
 
 
+@pytest.mark.parametrize("reader", ["worker", "reference", "launch"])
+async def test_projection_preserves_caller_autoflush_and_rollback(drill, workspace, reader):
+    from sqlalchemy import select
+
+    tenant = workspace.tenants[0].id
+    jobs = JobManager()
+    with workspace.scope():
+        async with async_session_maker() as db:
+            row = await create_legacy_schedule(
+                session=db, name="Pending", cron_expr="0 9 * * *", job_type="learn", is_active=True
+            )
+            await db.flush()
+            task_id = row.id
+
+            async def visible():
+                if reader == "worker":
+                    return (await jobs.schedule_for_job(task_id, session=db)).is_active
+                if reader == "reference":
+                    return await jobs.schedule_reference_exists(db, tenant, task_id, active_only=True)
+                return not await db.scalar(select(await jobs.launch_reference(db, tenant, 87)))
+
+            point = await db.begin_nested()
+            row.is_active = False
+            row.launch_job_id = 87
+            with db.no_autoflush:
+                assert await visible()
+            assert not await visible()
+            await point.rollback()
+            assert await visible()
+            await db.rollback()
+
+
 async def test_worker_result_does_not_write_through_the_callers_session(drill, workspace, vk_sources):
     tenant = workspace.tenants[0].id
     with workspace.scope():

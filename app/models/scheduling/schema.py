@@ -16,7 +16,9 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    event,
     func,
+    inspect,
     text,
 )
 
@@ -70,3 +72,20 @@ issued_schedules = Table(
     Index("idx_agent_tasks_next_run_at", "next_run_at"),
     schema=settings.DB_SCHEMA,
 )
+
+# Fresh metadata installs still need these FK targets. A missing store in
+# an existing installation is a migration boundary, even if just the link
+# table is missing. Recreating empty links can widen an issued collection.
+for _table in (issued_schedules, agent_task_sources):
+    _table.info["initial_install_only"] = True
+
+
+@event.listens_for(Base.metadata, "before_create")
+def _protect_retired_storage(metadata, connection, *, tables, **kwargs):
+    """Reject create_all repairs before the first table is created."""
+    if issued_schedules not in tables and agent_task_sources not in tables:
+        return
+    schema = connection.schema_for_object(issued_schedules)
+    existing = set(inspect(connection).get_table_names(schema=schema))
+    if any(table.schema == issued_schedules.schema and table.name in existing for table in metadata.tables.values()):
+        raise RuntimeError("Cannot recreate retired storage in an existing installation")

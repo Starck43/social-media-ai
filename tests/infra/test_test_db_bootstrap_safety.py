@@ -128,6 +128,17 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             Catalog(uniques=[("items", "items_tenant_name_key", "name,tenant_id")]), metadata(), SCHEMA
         )
 
+    async def test_historical_table_is_allowed_on_a_fresh_install(self):
+        value = metadata()
+        Table(
+            "issued", value, Column("id", Integer, primary_key=True), schema=SCHEMA, info={"initial_install_only": True}
+        )
+        await bootstrap.check_existing_schema(
+            Catalog(tables={"alembic_version"}, columns=[], uniques=[]), value, SCHEMA
+        )
+        with self.assertRaisesRegex(RuntimeError, "retired storage"):
+            await bootstrap.check_existing_schema(Catalog(), value, SCHEMA)
+
     async def test_missing_model_table_can_use_fresh_table_path(self):
         await bootstrap.check_existing_schema(Catalog(tables=[], columns=[], uniques=[]), metadata(), SCHEMA)
 
@@ -226,6 +237,16 @@ class BootstrapOrderTests(unittest.IsolatedAsyncioTestCase):
     async def test_reset_cannot_bypass_unknown_table_guard(self):
         mocks, engine, error = await self.invoke(Catalog(tables={"items", "llm_outcome_events"}), reset=True)
         self.assertIsInstance(error, RuntimeError)
+        self.assert_no_target_writes(mocks, engine)
+
+    async def test_reset_cannot_recreate_a_missing_historical_table(self):
+        value = metadata()
+        Table(
+            "issued", value, Column("id", Integer, primary_key=True), schema=SCHEMA, info={"initial_install_only": True}
+        )
+        mocks, engine, error = await self.invoke(Catalog(), reset=True, metadata_=value)
+        self.assertIsInstance(error, RuntimeError)
+        self.assertIn("retired storage", str(error))
         self.assert_no_target_writes(mocks, engine)
 
     async def test_known_unique_drift_stops_before_create_or_seed(self):

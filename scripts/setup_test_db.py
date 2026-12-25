@@ -350,6 +350,17 @@ async def check_existing_schema(conn, metadata, schema: str, *, require_all_tabl
             "Do not reset, drop or repair the schema to make this branch pass."
         )
 
+    # A reset truncates rows before create_all. Refuse lost historical
+    # stores here while preflight is still read-only.
+    if existing_tables & model_tables:
+        protected = {
+            table.name
+            for table in metadata.tables.values()
+            if table.schema in (None, schema) and table.info.get("initial_install_only")
+        }
+        if protected - existing_tables:
+            raise RuntimeError("Test bootstrap refused: cannot recreate retired storage in an existing installation")
+
     if require_all_tables and model_tables - existing_tables:
         raise RuntimeError(
             "Test bootstrap refused: model tables still absent after table creation: "

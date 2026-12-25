@@ -194,3 +194,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 146. [P22-T146 — Incremental collection windows and empty-range short-circuit](../audit/p22/p22-t146.md). **DONE** (2026-12-24; accepted `9c734eabb`, integrated `ca396ebb2`). [Archived card](../archive/tasks/p22-t146.md).
 147. [P22-T147 — Sources icons/mobile fit, compact Tasks filters & Today/Drawer UI polish](../audit/p22/p22-t147.md). **DONE** (2026-12-24; accepted `1b4149c5d`, integrated `30358bfa6`). [Archived card](../archive/tasks/p22-t147.md).
 148. [P22-T148 — Historical schedule admin display coverage](../audit/p22/p22-t148.md). **DONE** (2026-12-24; accepted `ce4e7488`, integrated `c7545886`). [Archived card](../archive/tasks/p22-t148.md).
+
+- [P22-T149 — Task completion toasts and shared drawer polish](../tasks/p22-t149.md).

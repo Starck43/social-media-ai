@@ -22,6 +22,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
+- [P22-T149](docs/tasks/p22-t149.md) Task completion toasts and shared notification/drawer polish — **IN_PROGRESS** · Astra · `Sentinel_385ddc453b7c81918e30ac05525ddeaf` · `P1` · `C3`
+
 
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
 - [P22-T141-F1](docs/tasks/p22-t141-f1.md) Fix new-task dock context conflict, scheduled-run plan state and Today UI polish — **TODO** · unassigned · — · `P1` · `C2`

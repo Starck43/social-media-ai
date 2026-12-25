@@ -212,7 +212,10 @@ wide layouts, both themes, disabled/read-only state, and form submission.
   header and extends to the bottom. Only overlays need a separate background.
   Respect reduced motion, keep one heading, and restore focus on close.
 - Task-specific chat must stay on the authorized task conversation and reuse the
-  embedded chat workspace, never a second global navigation shell.
+  embedded chat workspace, never a second global navigation shell. Let the active
+  tab fill the panel below the task tabs; size by remaining space, not a
+  viewport-height estimate. The iframe is transparent, history owns scrolling,
+  and the composer remains outside the scrollport.
 
 Component map (load only what the change uses):
 

@@ -15,7 +15,7 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def render(*, draft=False, editor=True, chat=True, query=None):
+def render(*, draft=False, editor=True, chat=True, query=None, embedded=False):
     env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
     env.globals.update(
         static_v=lambda path: f"/static/{path}",
@@ -60,6 +60,7 @@ def render(*, draft=False, editor=True, chat=True, query=None):
     )
     return env.get_template("web/task_hub_detail.html").render(
         task=task,
+        embedded_editor=embedded,
         can_manage=editor,
         methodology_panel=panel,
         actions={"actions": [{"reference": ref} for ref in refs], "latest_run": {"status": "done", "run_id": 44}},

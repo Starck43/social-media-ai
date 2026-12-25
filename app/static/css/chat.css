@@ -220,12 +220,39 @@ body[data-shell-section="chat"] .shell-page-context:has(#chat-main-status) { mar
     overflow: visible;
 }
 .chat-messages--embedded {
+    padding: 8px;
+    scrollbar-gutter: auto;
+}
+.chat-messages--embedded.chat-messages--populated {
     border: 1px solid var(--color-border);
     border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     padding: 14px 16px;
-    overflow: visible;
-    scrollbar-gutter: auto;
+}
+.chat-messages--embedded:not(.chat-messages--populated) {
+    display: flex;
+    flex-direction: column;
+}
+.chat-messages--embedded .chat-empty-state {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    flex: 1;
+    height: auto;
+    min-height: min-content;
+    text-align: center;
+}
+/* The embedded viewport is the panel remainder, not the device height. */
+@media (max-height: 24rem) {
+    .chat-window:has(.chat-messages--embedded) .chat-composer {
+        gap: 4px;
+        margin-top: 4px;
+        padding: 6px 8px;
+    }
+    .chat-window:has(.chat-messages--embedded) .chat-hint { margin-block: 2px; }
+    .chat-window:has(.chat-messages--embedded) .chat-input {
+        max-height: max(48px, 25dvh);
+    }
 }
 .chat-row { display:flex; align-items:flex-start; gap:10px; }
 .chat-row-user { flex-direction:row-reverse; }

@@ -27,7 +27,7 @@ def admitted_source_scope(payload: Any) -> str | None:
     """A recognized plan owns membership even when its admitted list is empty."""
     plan = payload.get("task_plan") if isinstance(payload, dict) else None
     scope = plan.get("source_scope") if isinstance(plan, dict) else None
-    return scope if scope in {"selected", "discovery", "all"} else None
+    return scope if isinstance(scope, str) and scope in {"selected", "discovery", "all"} else None
 
 
 def job_source_ids(payload: Any, task_id: int | None, task_sources: dict[int, set[int]], active: set[int]) -> set[int]:

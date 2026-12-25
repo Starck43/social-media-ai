@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
@@ -310,6 +310,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         source_id: int,
         tenant_id: int,
         *,
+        session: AsyncSession | None = None,
         source_is_active: bool = True,
         include_all_active: bool = True,
     ) -> list["AgentTask"]:
@@ -340,65 +341,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         else:
             criteria.append(linked)
         return await (
-            self.filter(*criteria)
+            self.filter(*criteria, session=session)
             .prefetch_related("agent_scenario", "sources")
             .order_by(AgentTask.created_at.desc(), AgentTask.id.desc())
         )
-
-    async def delete_blockers_for_sources(
-        self, source_ids: Sequence[int], tenant_id: int
-    ) -> dict[int, list["AgentTask"]]:
-        """Return active readers and paused last-link tasks in one scoped query.
-
-        The source list asks whether each row may be deleted. Active tasks
-        block while they explicitly read it; a paused task blocks only when
-        this is its sole explicit source, since an empty link set means all
-        active sources when the task resumes.
-        """
-        from sqlalchemy import func, or_, select
-
-        from ..scheduling.agent_task import AgentTask, agent_task_sources
-
-        ids = sorted({int(sid) for sid in source_ids if sid is not None})
-        if not ids:
-            return {}
-        tenant_criteria = [*self._tenant_criterion(), AgentTask.tenant_id == tenant_id]
-        link_counts = (
-            select(
-                agent_task_sources.c.agent_task_id,
-                func.count().label("link_count"),
-            )
-            .select_from(AgentTask)
-            .join(agent_task_sources, agent_task_sources.c.agent_task_id == AgentTask.id)
-            .where(*tenant_criteria)
-            .group_by(agent_task_sources.c.agent_task_id)
-            .subquery("task_source_link_counts")
-        )
-        query = self.get_queryset()
-        stmt = (
-            select(
-                agent_task_sources.c.source_id,
-                AgentTask.id,
-                AgentTask.name,
-                AgentTask.is_active,
-            )
-            .select_from(AgentTask)
-            .join(agent_task_sources, agent_task_sources.c.agent_task_id == AgentTask.id)
-            .join(link_counts, link_counts.c.agent_task_id == AgentTask.id)
-            .where(
-                *tenant_criteria,
-                agent_task_sources.c.source_id.in_(ids),
-                or_(AgentTask.is_active.is_(True), link_counts.c.link_count == 1),
-            )
-        )
-        async with query._get_session() as session:
-            rows = (await session.execute(stmt)).all()
-        linked: dict[int, list[AgentTask]] = {}
-        for source_id, task_id, name, is_active in rows:
-            linked.setdefault(int(source_id), []).append(
-                AgentTask(id=int(task_id), name=str(name), is_active=bool(is_active))
-            )
-        return linked
 
     @staticmethod
     def _task_effectively_active(task, workspace_active_source_ids) -> bool:
@@ -443,7 +389,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         # No linked sources -> operates over "all active sources".
         return bool(workspace_active_source_ids)
 
-    async def get_workspace_active_source_ids(self) -> set[int]:
+    async def get_workspace_active_source_ids(self, *, session: AsyncSession | None = None) -> set[int]:
         """Active non-lane source ids in the current (tenant-scoped) workspace.
 
         A task-scoped query lane (`owner_task_id` set) is owned by the task that
@@ -456,7 +402,9 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         from ..collection.source import Source
 
         rows = (
-            await Source.objects.filter(Source.available_for_task_binding(current_tenant_id())).values(Source.id).rows()
+            await Source.objects.filter(Source.available_for_task_binding(current_tenant_id()), session=session)
+            .values(Source.id)
+            .rows()
         )
         return {r.id for r in rows}
 

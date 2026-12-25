@@ -243,24 +243,74 @@ async def current_source_reader_keys(session: AsyncSession, tenant_id: int, sour
     return select(plans.c.source_id, plans.c.task_id.label("reader_id")).subquery()
 
 
+def _historical_source_links(tenant_id: int, source_ids: list[int]):
+    """Explicit links and lane ownership have different effects on a paused task."""
+    from sqlalchemy import literal
+
+    from app.models import Source
+    from app.models.scheduling.agent_task import agent_task_sources
+
+    links = agent_task_sources.c
+    explicit = (
+        select(links.source_id, links.agent_task_id, literal(False).label("owned"))
+        .join(Source, Source.id == links.source_id)
+        .where(Source.tenant_id == tenant_id, links.source_id.in_(source_ids))
+    )
+    owners = select(Source.id, Source.owner_task_id, literal(True)).where(
+        Source.tenant_id == tenant_id, Source.id.in_(source_ids), Source.owner_task_id.is_not(None)
+    )
+    return explicit.union_all(owners).subquery()
+
+
+def _other_local_sources(links, tenant_id, source_id):
+    """Only another explicit source in the same workspace preserves the task's scope."""
+    from app.models import Source
+
+    return (
+        select(links.agent_task_id)
+        .join(Source, Source.id == links.source_id)
+        .where(links.source_id != source_id, Source.tenant_id == tenant_id)
+    )
+
+
+async def source_delete_readers(session: AsyncSession, tenant_id: int, source_ids: list[int]):
+    """Return owner labels and blocking links, or None on verified retirement.
+
+    Keep missing and foreign readers as anonymous holds. Do not fetch payloads
+    or construct partially populated schedule models for the catalog.
+    """
+    if not await legacy_source_storage(session):
+        return None
+    from sqlalchemy import and_
+
+    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+
+    refs = _historical_source_links(tenant_id, source_ids)
+    links = agent_task_sources.c
+    sibling = (
+        _other_local_sources(links, tenant_id, refs.c.source_id)
+        .where(links.agent_task_id == refs.c.agent_task_id)
+        .exists()
+    )
+    return (
+        await session.execute(
+            select(refs.c.source_id, refs.c.owned, AgentTask.id, AgentTask.name, AgentTask.is_active)
+            .select_from(refs)
+            .outerjoin(AgentTask, and_(AgentTask.id == refs.c.agent_task_id, AgentTask.tenant_id == tenant_id))
+            .where(or_(refs.c.owned, AgentTask.id.is_(None), AgentTask.is_active, ~sibling))
+            .order_by(refs.c.source_id, AgentTask.id)
+        )
+    ).all()
+
+
 def source_reader_keys(tenant_id: int, source_ids: list[int]):
     """Internal reader keys, before task visibility checks. Deduplicate across plans, legacy task aliases and owned lanes."""
     from sqlalchemy import and_, union
 
-    from app.models import Source
     from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
-    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+    from app.models.scheduling.agent_task import AgentTask
 
-    links = agent_task_sources.c
-    explicit = (
-        select(links.source_id, links.agent_task_id)
-        .join(Source, Source.id == links.source_id)
-        .where(Source.tenant_id == tenant_id, links.source_id.in_(source_ids))
-    )
-    owners = select(Source.id, Source.owner_task_id).where(
-        Source.tenant_id == tenant_id, Source.id.in_(source_ids), Source.owner_task_id.is_not(None)
-    )
-    legacy = explicit.union(owners).subquery()
+    legacy = _historical_source_links(tenant_id, source_ids)
     # Unmapped positive legacy IDs live in a separate (negative) key space.
     readers = (
         select(legacy.c.source_id, func.coalesce(LegacyTaskId.task_id, -legacy.c.agent_task_id).label("reader_id"))
@@ -335,7 +385,6 @@ async def _locked_source_links(
             raise SourceDeleteScopeError()
         return ()
 
-    from app.models import Source
     from app.models.scheduling.agent_task import AgentTask, agent_task_sources
 
     links = agent_task_sources.c
@@ -365,14 +414,9 @@ async def _locked_source_links(
     if linked_ids:
         has_other = set(
             await session.scalars(
-                select(links.agent_task_id)
+                _other_local_sources(links, source.tenant_id, source.id)
+                .where(links.agent_task_id.in_(linked_ids))
                 .distinct()
-                .join(Source, Source.id == links.source_id)
-                .where(
-                    links.agent_task_id.in_(linked_ids),
-                    links.source_id != source.id,
-                    Source.tenant_id == source.tenant_id,
-                )
             )
         )
     active = tuple(TaskRef(row.id, row.name) for row in readers if row.is_active)

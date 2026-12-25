@@ -18,6 +18,7 @@ import re
 import secrets
 
 import pytest
+from bs4 import BeautifulSoup
 from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
@@ -167,6 +168,22 @@ async def test_the_sources_page_does_not_push_the_vk_login():
         await _drop(user, tenant_id)
 
 
+def _lane_delete_control(page, source_id, *, reason=None):
+    """The action must belong to this source's menu, regardless of attribute order."""
+    row = BeautifulSoup(page.text, "html.parser").select_one(f'tr[data-source-id="{source_id}"]')
+    assert row is not None and row.select_one(f'a[href="/web/sources/{source_id}"]')
+    (button,) = row.select('button.sources-delete[role="menuitem"]')
+    form = row.select_one(f'form[action="/web/sources/{source_id}/delete"]')
+    if reason is not None:
+        assert button["type"] == "button" and button.has_attr("disabled")
+        assert button["title"] == button["aria-label"] == reason
+        assert form is None
+    else:
+        assert button["type"] == "submit" and not button.has_attr("disabled")
+        assert form is not None and button.find_parent("form") is form
+        assert form["data-source-review"] == f"/web/sources/{source_id}/delete-review"
+
+
 async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
     """A task's search lane is on the list, marked as its task's own search.
 
@@ -222,10 +239,7 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
             f"Используется активной задачей №{task.id} «{task.name}» — "
             "остановите поиск или удалите источник в задаче"
         )
-        lane_row = page.text.split(f'<a href="/web/sources/{lane.id}"', 1)[1].split("</tr>", 1)[0]
-        assert '<button type="button" disabled' in lane_row
-        assert f'title="{reason}"' in lane_row
-        assert f'action="/web/sources/{lane.id}/delete"' not in lane_row
+        _lane_delete_control(page, lane.id, reason=reason)
         assert f'action="/web/sources/{visible.id}/delete"' in page.text
         detail = await client.get(f"/sources/{lane.id}")
         assert detail.status_code == 200
@@ -592,9 +606,7 @@ async def test_delete_refuses_a_task_owned_query_lane():
         )
         assert f'title="{reason}"' in detail.text
         listing = await client.get("/sources")
-        row = listing.text.split(f'<a href="/web/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
-        assert '<button type="button" disabled' in row
-        assert f'title="{reason}"' in row
+        _lane_delete_control(listing, source.id, reason=reason)
 
         token = await _csrf(client, f"/sources/{source.id}")
         resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -638,9 +650,7 @@ async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
         )
 
         listing = await client.get("/sources")
-        row = listing.text.split(f'<a href="/web/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
-        assert f'action="/web/sources/{source.id}/delete"' in row
-        assert '<button type="button" disabled' not in row
+        _lane_delete_control(listing, source.id)
         detail = await client.get(f"/sources/{source.id}")
         assert f'action="/web/sources/{source.id}/delete"' in detail.text
 

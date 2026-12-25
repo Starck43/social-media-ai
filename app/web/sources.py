@@ -10,6 +10,7 @@ preserves both. Task authorization is evaluated separately for the acting user.
 from __future__ import annotations
 
 from contextlib import nullcontext
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Form, Request
@@ -210,55 +211,124 @@ async def _resolve_platform(form_value: str):
 _PLAN_BLOCKER = "Источник используется в плане задачи. Сначала измените настройки задачи."
 
 
-async def _delete_blockers(
-    sources: list[Any], lane_tasks: dict[int, Any], *, usage: dict[int, int] | None = None
-) -> dict[int, str]:
-    """Why each row's delete control is disabled, keyed by source id.
+_PRIVATE_BLOCKER = "Удаление недоступно: источник связан с задачей или изолирован."
 
-    Active explicit readers block deletion, as does a paused task that would
-    lose its only explicit source. A task-owned lane blocks only while its
-    owner is active; a paused owner alone leaves a deletable orphan.
-    """
-    from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
-    ids_by_tenant: dict[int, list[int]] = {}
+async def _source_task_identity(session, request):
+    from app.services.planner.canonical_tasks import task_service
+    from app.types import ActionType
+
+    if not perms_can(request, "plannertask", "view"):
+        return None
+    try:
+        return await task_service.action_actor(session, ActionType.VIEW)
+    except PermissionError:
+        return None
+
+
+async def _hidden_schedule_ids(session, tenant_id, task_ids, identity):
+    """An old link must not reveal a private, restricted or deleted counterpart."""
+    from sqlalchemy import select
+
+    from app.models.planner import Task
+    from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
+    from app.services.planner.canonical_tasks import task_service
+
+    if not task_ids:
+        return set()
+    aliases = select(LegacyTaskId.legacy_id).where(
+        LegacyTaskId.tenant_id == tenant_id,
+        LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+        LegacyTaskId.legacy_id.in_(task_ids),
+    )
+    if identity is not None:
+        tenant, actor, role = identity
+        if tenant != tenant_id:
+            raise PermissionError("source_task_scope_invalid")
+        readable = (
+            select(Task.id)
+            .where(
+                Task.tenant_id == tenant_id,
+                Task.id == LegacyTaskId.task_id,
+                LegacyTaskId.readable_mapping(),
+                task_service.visibility(actor, role),
+            )
+            .exists()
+        )
+        aliases = aliases.where(~readable)
+    return set(await session.scalars(aliases))
+
+
+@dataclass
+class _SourceHints:
+    legacy: bool
+    owners: dict[int, Any]
+    blockers: dict[int, str]
+    usage: dict[int, int]
+
+
+async def _source_hints(session, sources, *, can_view_legacy, identity, count_usage=False):
+    """Resolve owner labels, deletion hints and counts in one guarded workspace transaction."""
+    from app.core.tenant_context import current_tenant_id
+    from app.services.collection.source_deletion import (
+        SourceDeleteScopeError,
+        plan_source_counts,
+        source_delete_readers,
+        source_usage_statement,
+        valid_source_row_id,
+    )
+
+    if not sources:
+        return _SourceHints(False, {}, {}, {})
+    tenant_id = current_tenant_id()
+    if not valid_source_row_id(tenant_id) or any(
+        row.tenant_id != tenant_id or not valid_source_row_id(row.id) for row in sources
+    ):
+        raise SourceDeleteScopeError()
+    ids = [source.id for source in sources]
+    rows = await source_delete_readers(session, tenant_id, ids)
+    legacy = rows is not None
+    in_plan = await plan_source_counts(session, tenant_id, ids)
+    usage = {}
+    if count_usage and can_view_legacy and identity is not None:
+        usage = dict((await session.execute(source_usage_statement(tenant_id, ids))).all()) if legacy else in_plan
+
+    rows = rows or ()
+    task_ids = {row.id for row in rows if row.id is not None}
+    hidden = await _hidden_schedule_ids(session, tenant_id, task_ids, identity) if can_view_legacy else task_ids
+    owners = {}
+    dependencies: dict[int, list[Any]] = {}
+    unavailable = set()
+    for row in rows:
+        if row.id is None:
+            unavailable.add(row.source_id)
+        elif row.owned:
+            owners[row.source_id] = row
+        else:
+            dependencies.setdefault(row.source_id, []).append(row)
+
+    blockers = {}
+    visible_owners = {}
     for source in sources:
-        ids_by_tenant.setdefault(int(source.tenant_id), []).append(int(source.id))
-
-    from app.core.database import async_session_maker
-    from app.services.collection.source_deletion import legacy_source_storage, plan_source_counts
-
-    in_plan: dict[int, int] = {}
-    dependencies_by_source: dict[int, list[Any]] = {}
-    for tenant_id, ids in ids_by_tenant.items():
-        with tenant_scope(tenant_id):
-            async with async_session_maker() as session:
-                legacy = await legacy_source_storage(session)
-                if legacy:
-                    dependencies_by_source.update(await AgentTaskManager().delete_blockers_for_sources(ids, tenant_id))
-                in_plan.update(await plan_source_counts(session, tenant_id, ids))
-                if usage is not None and not legacy:
-                    usage.update({key: in_plan[key] for key in ids if key in in_plan})
-                elif usage is not None:
-                    from app.services.collection.source_deletion import source_usage_statement
-
-                    usage.update((await session.execute(source_usage_statement(tenant_id, ids))).all())
-
-    blockers: dict[int, str] = {}
-    for source in sources:
-        tasks = dependencies_by_source.get(int(source.id), [])
-        owner = lane_tasks.get(source.owner_task_id) if source.owner_task_id else None
-        active_tasks = [task for task in tasks if task.is_active]
-        paused_last_source_tasks = [task for task in tasks if not task.is_active]
-        if source.owner_task_id is not None and owner is None:
+        owner = owners.get(source.id)
+        if source.id in unavailable or source.owner_task_id != getattr(owner, "id", None):
             blockers[source.id] = (
                 "Не удалось проверить владельца и связи задачи; восстановите или удалите задачу "
                 "перед удалением источника"
+                if can_view_legacy
+                else _PRIVATE_BLOCKER
             )
             continue
+        if owner is not None and owner.id not in hidden:
+            visible_owners[owner.id] = owner
+        tasks = dependencies.get(source.id, [])
+        active_tasks = [task for task in tasks if task.is_active]
+        paused_last_source_tasks = [task for task in tasks if not task.is_active]
         if owner is not None and owner.is_active:
             active_tasks = [owner, *[task for task in active_tasks if task.id != owner.id]]
+        if any(task.id in hidden for task in (*active_tasks, *paused_last_source_tasks)):
+            blockers[source.id] = _PRIVATE_BLOCKER
+            continue
 
         reasons = [f"{_PLAN_BLOCKER} Зависимых задач: {in_plan[source.id]}."] if source.id in in_plan else []
         if getattr(source, "lane_private", False) and source.owner_task_id is None and source.id not in in_plan:
@@ -276,7 +346,9 @@ async def _delete_blockers(
             )
         if reasons:
             blockers[source.id] = ". ".join(reasons)
-    return blockers
+    if not can_view_legacy:
+        blockers = dict.fromkeys(blockers, _PRIVATE_BLOCKER)
+    return _SourceHints(legacy, visible_owners, blockers, usage)
 
 
 def _dialog_delete_target(url: str, source_id: int) -> str:
@@ -338,37 +410,24 @@ async def _sources_overview(
     service_only_source_ids = {source.id for source in sources if is_service_only(source_connections.get(source.id))}
     stale_sources = await _stale_sources_summary(request, sources)
 
-    # A lane row (`owner_task_id`) names its owning task: the marker on the row
-    # explains why a source nobody added is on the page.
-    lane_tasks: dict[int, Any] = {}
-    lane_task_ids = sorted({source.owner_task_id for source in sources if source.owner_task_id})
-    if lane_task_ids and perms_can(request, "agenttask", "view"):
-        from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.core.database import async_session_maker
 
-        if is_superuser:
-            with tenant_scope(bypass=True):
-                owners = await AgentTaskManager().filter(id__in=lane_task_ids)
-        else:
-            owners = await AgentTaskManager().filter(id__in=lane_task_ids, tenant_id=request.state.tenant_id)
-        lane_tasks = {task.id: task for task in owners}
-
-    usage: dict[int, int] = {}
-    can_count = (
-        group_by_platform and perms_can(request, "agenttask", "view") and perms_can(request, "plannertask", "view")
-    )
-    delete_blockers = await _delete_blockers(sources, lane_tasks, usage=usage if can_count else None)
-    if not perms_can(request, "agenttask", "view"):
-        delete_blockers = {
-            sid: "Удаление недоступно: источник связан с задачей или изолирован." for sid in delete_blockers
-        }
+    async with async_session_maker() as session:
+        hints = await _source_hints(
+            session,
+            sources,
+            can_view_legacy=perms_can(request, "agenttask", "view"),
+            identity=await _source_task_identity(session, request),
+            count_usage=group_by_platform,
+        )
 
     return {
         "sources": sources,
         "source_connections": source_connections,
         "service_only_source_ids": service_only_source_ids,
-        "lane_tasks": lane_tasks,
-        "delete_blockers": delete_blockers,
-        "source_task_counts": usage,
+        "lane_tasks": hints.owners,
+        "delete_blockers": hints.blockers,
+        "source_task_counts": hints.usage,
         "stale_sources": stale_sources,
         "is_superuser": is_superuser,
         "tenants": tenants,
@@ -720,62 +779,45 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
             AIAnalytics.objects.filter(source_id=source.id).values(func.count(AIAnalytics.id)).scalar(0)
         )
 
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.core.database import async_session_maker
 
     can_view_legacy_tasks = perms_can(request, "agenttask", "view")
     can_view_canonical_tasks = perms_can(request, "plannertask", "view")
     can_view_tasks = can_view_legacy_tasks or can_view_canonical_tasks
     schedules = []
     canonical_tasks = []
-    task_models = []
-    readiness_tasks = []
+    readiness_tasks = None
     effective_schedules = {}
-    if can_view_legacy_tasks:
-        from app.core.database import async_session_maker
-        from app.services.collection.source_deletion import legacy_source_storage
+    async with async_session_maker() as session:
+        identity = await _source_task_identity(session, request)
+        hints = await _source_hints(session, [source], can_view_legacy=can_view_legacy_tasks, identity=identity)
+        if hints.legacy and can_view_legacy_tasks:
+            from app.models.managers.agent_task_manager import AgentTaskManager
 
-        async with async_session_maker() as session:
-            can_view_legacy_tasks = await legacy_source_storage(session)
-    if can_view_legacy_tasks:
-        task_manager = AgentTaskManager()
-        with tenant_scope(source.tenant_id):
-            # «Связанные с источником задачи» names explicitly linked tasks.
-            # The all-active fallback belongs to execution, not to this card.
-            task_models = await task_manager.for_source(
-                source.id,
-                source.tenant_id,
-                source_is_active=source.is_active,
-                include_all_active=False,
-            )
-            # Readiness answers "will collection run?", so it must also see the
-            # tasks that collect every active source without an explicit link.
+            task_manager = AgentTaskManager()
+            # Readiness includes all-active schedules. Only explicit links appear in the list.
             readiness_tasks = await task_manager.for_source(
                 source.id,
                 source.tenant_id,
+                session=session,
                 source_is_active=source.is_active,
-                include_all_active=True,
             )
-            workspace_active_source_ids = await task_manager.get_workspace_active_source_ids()
-            effective_schedules = await task_manager.effective_active_map(readiness_tasks, workspace_active_source_ids)
-        schedules = [_schedule_view(task, effective_schedules.get(task.id, False)) for task in task_models]
-    if can_view_canonical_tasks:
-        with tenant_scope(source.tenant_id):
-            canonical_tasks, unmapped = await _source_canonical_tasks(source.id)
-            schedules = [item for item in schedules if item["id"] in unmapped]
-    # Keep detail and list deletion hints on the same batched dependency query.
-    lane_tasks = {}
-    if source.owner_task_id is not None:
-        with tenant_scope(source.tenant_id):
-            owner_task = await AgentTaskManager().get(id=source.owner_task_id, tenant_id=source.tenant_id)
-        if owner_task is not None:
-            lane_tasks[owner_task.id] = owner_task
-    delete_blocker = (await _delete_blockers([source], lane_tasks)).get(source.id)
-    if delete_blocker and not can_view_tasks:
-        delete_blocker = "Удаление недоступно: источник связан с задачей или изолирован."
+            active_ids = await task_manager.get_workspace_active_source_ids(session=session)
+            effective_schedules = await task_manager.effective_active_map(readiness_tasks, active_ids)
+            explicit = [task for task in readiness_tasks if any(row.id == source.id for row in task.sources)]
+            # Only unmapped schedules can be shown under a historical name. Even when
+            # a mapping is readable its canonical card is rendered separately below.
+            mapped = await _hidden_schedule_ids(session, source.tenant_id, {task.id for task in explicit}, None)
+            schedules = [
+                _schedule_view(task, effective_schedules[task.id]) for task in explicit if task.id not in mapped
+            ]
+        if identity is not None:
+            canonical_tasks = await _source_canonical_tasks(session, source.id, identity)
+    delete_blocker = hints.blockers.get(source.id)
     is_ready, readiness_hint = await _readiness(
         source,
-        readiness_tasks if can_view_legacy_tasks else None,
-        effective_schedules if can_view_legacy_tasks else None,
+        readiness_tasks,
+        effective_schedules,
         canonical_tasks=canonical_tasks,
     )
 
@@ -998,36 +1040,27 @@ def _visible_source_tasks(keys, identity):
     )
 
 
-async def _source_canonical_tasks(source_id: int):
+async def _source_canonical_tasks(session, source_id: int, identity):
     from sqlalchemy import select
 
-    from app.core.database import async_session_maker
     from app.models.planner import TaskTrigger
     from app.services.collection.source_deletion import current_source_reader_keys
-    from app.services.planner.canonical_tasks import task_service
-    from app.types import ActionType
 
-    async with async_session_maker() as session:
-        try:
-            identity = await task_service.action_actor(session, ActionType.VIEW)
-        except PermissionError:
-            return [], set()
-        tenant_id = identity[0]
-        keys = await current_source_reader_keys(session, tenant_id, [source_id])
-        unmapped = set(await session.scalars(select(-keys.c.reader_id).where(keys.c.reader_id < 0)))
-        rows = list(await session.scalars(_visible_source_tasks(keys, identity)))
-        if not rows:
-            return [], unmapped
-        triggers = {
-            trigger.task_id: trigger
-            for trigger in await session.scalars(
-                select(TaskTrigger).where(
-                    TaskTrigger.tenant_id == tenant_id,
-                    TaskTrigger.task_id.in_([row.id for row in rows]),
-                )
+    tenant_id = identity[0]
+    keys = await current_source_reader_keys(session, tenant_id, [source_id])
+    rows = list(await session.scalars(_visible_source_tasks(keys, identity)))
+    if not rows:
+        return []
+    triggers = {
+        trigger.task_id: trigger
+        for trigger in await session.scalars(
+            select(TaskTrigger).where(
+                TaskTrigger.tenant_id == tenant_id,
+                TaskTrigger.task_id.in_([row.id for row in rows]),
             )
-        }
-        return [_canonical_schedule_view(row, triggers.get(row.id)) for row in rows], unmapped
+        )
+    }
+    return [_canonical_schedule_view(row, triggers.get(row.id)) for row in rows]
 
 
 def _last_checked_label(last_checked) -> str:
@@ -1253,6 +1286,15 @@ async def source_delete(
                 removal = await reviewed_source_delete(
                     session, source_id=source_id, tenant_id=tenant_id, confirmation=confirmation
                 )
+                if isinstance(removal, SourceDeleteBlocked) and removal.blocking_tasks:
+                    if not perms_can(request, "agenttask", "view") or await _hidden_schedule_ids(
+                        session,
+                        tenant_id,
+                        {task.task_id for task in removal.blocking_tasks},
+                        await _source_task_identity(session, request),
+                    ):
+                        add_flash(request, "error", blocked_message(removal))
+                        return RedirectResponse(detail_back, status_code=302)
     except PermissionError:
         add_flash(request, "error", "Проверьте доступ к источнику.")
         return RedirectResponse(list_back, status_code=302)
@@ -1267,9 +1309,6 @@ async def source_delete(
         await session.close()
 
     if isinstance(removal, SourceDeleteBlocked):
-        if removal.blocking_tasks and not perms_can(request, "agenttask", "view"):
-            add_flash(request, "error", blocked_message(removal))
-            return RedirectResponse(detail_back, status_code=302)
         if removal.hold:
             add_flash(request, "error", blocked_message(removal))
         if removal.in_task_plan:

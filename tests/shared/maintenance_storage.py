@@ -30,16 +30,16 @@ def observed_sql():
 
 
 @contextmanager
-def observed_schedule_imports():
+def observed_schedule_imports(*, managers=False):
     """Record requests for the old model without changing any import result."""
+    watched = {"AgentTask", "agent_task_sources"}
+    if managers:
+        watched.add("AgentTaskManager")
     imports = []
     original_import = builtins.__import__
 
     def observe(name, globals=None, locals=None, fromlist=(), level=0):
-        if (name.startswith("app.models") or name == "scheduling.agent_task") and {
-            "AgentTask",
-            "agent_task_sources",
-        }.intersection(fromlist or ()):
+        if (name.startswith("app.models") or name == "scheduling.agent_task") and watched.intersection(fromlist or ()):
             imports.append(name)
         return original_import(name, globals, locals, fromlist, level)
 

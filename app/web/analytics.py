@@ -1181,7 +1181,9 @@ async def _analysis_readers(tenant_id: int, source_id: int, *, source_is_active:
         if await legacy_source_storage(session):
             from app.models.managers.agent_task_manager import AgentTaskManager
 
-            schedules = await AgentTaskManager().for_source(source_id, tenant_id, source_is_active=source_is_active)
+            schedules = await AgentTaskManager().for_source(
+                source_id, tenant_id, session=session, source_is_active=source_is_active
+            )
         if not can_open:
             return schedules, {}, {}
         try:

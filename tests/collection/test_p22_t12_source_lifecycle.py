@@ -66,10 +66,13 @@ async def test_current_canonical_binding_blocks_source_deletion(workspace, vk_so
             result = await delete_source(session, source_id=vk_sources[0], tenant_id=workspace.tenants[0].id)
             assert isinstance(result, SourceDeleteBlocked) and result.reason == "source_in_task_plan"
             assert not result.blocking_tasks
-        from app.web.sources import _delete_blockers
+        from app.web.sources import _source_hints
 
-        row = await Source.objects.get(id=vk_sources[0])
-        assert row and row.id in await _delete_blockers([row], {})
+        async with async_session_maker() as session:
+            row = await session.get(Source, vk_sources[0])
+            assert row
+            hints = await _source_hints(session, [row], can_view_legacy=False, identity=None)
+            assert row.id in hints.blockers
         result = await asyncio.to_thread(
             CliRunner().invoke,
             sources.app,

@@ -235,3 +235,83 @@ async def test_paused_link_confirmation_covers_exact_siblings_and_minimal_locked
         query = locked[task_lock]
         assert "ORDER BY t12_drill.agent_tasks.id" in query
         assert "agent_tasks.payload" not in query and "agent_tasks.trigger_config" not in query
+
+
+async def test_source_hints_use_only_the_callers_verified_drop_and_restore(drill, workspace, vk_sources):
+    from app.types import ActionType
+    from app.web.sources import _source_hints
+
+    own, foreign = vk_sources
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Synthetic reader"))
+        await execution_plan_service.publish(task.id, task.version, _vk_collect(own))
+        async with async_session_maker() as db:
+            identity = await task_service.action_actor(db, ActionType.VIEW)
+            source = await db.get(Source, own)
+            other = await db.get(Source, foreign)
+
+            async def read():
+                return await _source_hints(db, [source], can_view_legacy=True, identity=identity, count_usage=True)
+
+            with pytest.raises(SourceDeleteScopeError):
+                await _source_hints(db, [source, other], can_view_legacy=True, identity=identity)
+            point = await db.begin_nested()
+            await db.execute(text(_SEAL))
+            async with verified_source_contraction(db):
+                await contract_schedules(db)
+                with observed_schedule_imports(managers=True) as imports:
+                    hints = await read()
+                assert not imports and not hints.legacy and hints.owners == {}
+                assert hints.usage == {own: 1} and set(hints.blockers) == {own}
+            with pytest.raises(SourceDeleteScopeError):
+                await read()
+            await point.rollback()
+            with observed_schedule_imports(managers=True) as restored:
+                intact = await read()
+            assert restored and intact.legacy
+            assert (intact.usage, intact.blockers) == (hints.usage, hints.blockers)
+
+
+async def test_owner_and_sibling_hints_follow_uncommitted_changes_and_rollback(drill, workspace, vk_sources):
+    from app.types import ActionType, SourceType
+    from app.web.sources import _source_hints
+
+    own = vk_sources[0]
+    with workspace.scope():
+        task = await create_legacy_schedule(
+            name="Scoped reader", job_type="collect", cron_expr="@once", is_active=False
+        )
+        async with async_session_maker() as db:
+            identity = await task_service.action_actor(db, ActionType.VIEW)
+            source = await db.get(Source, own)
+
+            async def read(*rows):
+                return await _source_hints(db, rows, can_view_legacy=True, identity=identity, count_usage=True)
+
+            assert (await read(source)).usage == {}
+            point = await db.begin_nested()
+            lane = Source(
+                tenant_id=source.tenant_id,
+                platform_id=source.platform_id,
+                source_type=SourceType.SEARCH,
+                owner_task_id=task.id,
+                name="Private query",
+                external_id="scope-lane",
+                is_active=True,
+            )
+            db.add(lane)
+            await db.flush()
+            await seed_source_links(db, task.id, [own])
+            first = await read(source, lane)
+            assert first.owners[task.id].name == task.name
+            assert set(first.blockers) == {own} and first.usage == {own: 1, lane.id: 1}
+            await seed_source_links(db, task.id, [lane.id])
+            second = await read(source, lane)
+            assert not second.blockers and second.usage == first.usage
+            await point.rollback()
+            assert (await read(source)).usage == {}
+            # A stale owner pointer from a detached list must never authorize a different row.
+            db.expunge(source)
+            source.owner_task_id = task.id
+            stale = await read(source)
+            assert stale.owners == {} and "Не удалось проверить" in stale.blockers[own]

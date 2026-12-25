@@ -242,14 +242,19 @@ def test_sources_page_empty_state_points_to_source_creation(env: Environment) ->
     assert "Создать задачу" not in page
 
 
-def test_settings_has_no_sources_tab_and_old_bookmark_redirects() -> None:
+def test_settings_has_no_sources_tab_and_old_bookmark_redirects(env: Environment) -> None:
     settings = (TEMPLATES / "web/settings.html").read_text()
     assert "'sources': 'Источники'" not in settings
     assert "tab == 'sources'" not in settings
     assert 'include "web/_sources_table.html"' not in settings
     assert 'include "web/_sources_dialog.html"' not in settings
     assert "sources-dialog.js" not in settings
-    assert "sources-dialog.css" not in settings
+    # Connections reuses the dialog styles, without mounting a second source catalog.
+    head = settings.split("{% block extra_head %}", 1)[1].split("{% endblock %}", 1)[0]
+    render_head = env.from_string('{% extends "web/base.html" %}{% block content %}' + head + "{% endblock %}")
+    for tab in ("account", "notifications", "connections", "workspace", "team", "channels", "models"):
+        assets = render_head.render(tab=tab, static_v=lambda path: "/static/" + path)
+        assert assets.count("/static/css/sources-dialog.css") == int(tab == "connections")
     tabs = (ROOT / "app/web/settings.py").read_text()
     assert '"sources",' not in tabs
     assert 'elif tab == "sources"' not in tabs
@@ -350,15 +355,7 @@ def test_detail_lists_only_explicitly_linked_tasks(env: Environment) -> None:
     assert "source_id=" not in page
 
 
-def test_detail_backend_does_not_use_the_all_active_fallback() -> None:
-    sources = (ROOT / "app/web/sources.py").read_text()
-    assert "include_all_active=False" in sources
-    # The source-detail read path must be the one that opts out, not a copy.
-    detail = sources.split("async def _source_detail_data", 1)[1].split("@router.get", 1)[0]
-    assert "include_all_active=False" in detail
-
-
-def _automation_context(platform: str) -> dict:
+def _automation_context(platform: str, can_connect: bool) -> dict:
     return dict(
         values={"platform": platform},
         task_type="social",
@@ -377,13 +374,19 @@ def _automation_context(platform: str) -> dict:
         plan_preview=None,
         return_href="/web/tasks/new",
         embedded_editor=False,
-        human_fields=False,
+        human_fields=True,
+        can_connect=can_connect,
+        configured_sources_preview=[],
     )
 
 
-def test_wizard_dialog_url_carries_the_platform_that_opened_it(env: Environment) -> None:
+@pytest.mark.parametrize("can_connect", [False, True])
+def test_wizard_dialog_url_carries_the_platform_that_opened_it(env: Environment, can_connect: bool) -> None:
     """A Telegram wizard must not fall back to the first platform in the dict."""
-    telegram = env.get_template("web/_task_editor_automation.html").render(**_automation_context("telegram"))
+    telegram = env.get_template("web/_task_editor_automation.html").render(
+        **_automation_context("telegram", can_connect)
+    )
+    assert ('data-source-connect="telegram"' in telegram) is can_connect
     trigger = telegram.split("data-sources-dialog-open", 1)[1].split("</button>", 1)[0]
     assert "platform=telegram" in trigger
     assert "platform=vk" not in trigger

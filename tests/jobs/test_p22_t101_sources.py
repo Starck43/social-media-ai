@@ -8,7 +8,7 @@ from app.models import Source
 from app.services.collection.source_deletion import SourceDeleteScopeError, current_source_reader_keys, delete_source
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
-from app.web.sources import _delete_blockers
+from app.web.sources import _source_hints
 from tests.collection import test_p22_t96_source_delete_db as contracts
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.shared.maintenance_storage import without_schedules
@@ -43,9 +43,12 @@ async def test_usage_across_reversal(drill, workspace, vk_sources):
                 keys = await current_source_reader_keys(db, tenant, [own, foreign])
                 assert (await db.execute(select(keys))).all() == [(own, task.id)]
                 source = await db.get(Source, own)
-            usage = {}
-            assert set(await _delete_blockers([source], {}, usage=usage)) == {own}
-            assert usage == {own: 1}
+                from app.types import ActionType
+
+                identity = await task_service.action_actor(db, ActionType.VIEW)
+                hints = await _source_hints(db, [source], can_view_legacy=True, identity=identity, count_usage=True)
+                assert set(hints.blockers) == {own}
+                assert hints.usage == {own: 1}
 
         await verify()
         async with without_schedules(seal=True, sources=True):

@@ -26,7 +26,8 @@ def test_bell_toast_and_persisted_inbox(width, height, theme):
         static_v=lambda path: "/static/" + path,
     )
     styles = "\n".join(
-        (ROOT / "app/static/css" / file).read_text() for file in ("theme.css", "ui.css", "shell.css", "work-redesign.css")
+        (ROOT / "app/static/css" / file).read_text()
+        for file in ("theme.css", "ui.css", "shell.css", "work-redesign.css")
     )
     layout = (
         f'<!doctype html><html data-theme="{theme}" class="{theme}"><head>'
@@ -44,17 +45,33 @@ def test_bell_toast_and_persisted_inbox(width, height, theme):
         start="22:00",
         end="08:00",
         categories=dict(
-            results="popup", errors="popup", connections="off", reminders="off",
-            approvals="off", digests="off", delivery="off", limits="off",
+            results="popup",
+            errors="popup",
+            connections="off",
+            reminders="off",
+            approvals="off",
+            digests="off",
+            delivery="off",
+            limits="off",
         ),
     )
 
     def item(identity, title, status):
         return dict(
-            key=f"notification:user:101:{identity}", kind="notification", scope="personal", user_id=101,
-            workspace_id=7, id=identity, read_id=identity, title=title, message="",
-            created_at="2026-12-25T00:00:00Z", toast_status=status, action="read",
-            destination=f"/notifications/open/{identity}", category="errors" if status == "error" else "results",
+            key=f"notification:user:101:{identity}",
+            kind="notification",
+            scope="personal",
+            user_id=101,
+            workspace_id=7,
+            id=identity,
+            read_id=identity,
+            title=title,
+            message="",
+            created_at="2026-12-25T00:00:00Z",
+            toast_status=status,
+            action="read",
+            destination=f"/notifications/open/{identity}",
+            category="errors" if status == "error" else "results",
         )
 
     items = [item(1, "Старый итог", "success")]
@@ -68,17 +85,26 @@ def test_bell_toast_and_persisted_inbox(width, height, theme):
         if path.endswith("/web/notifications/preferences"):
             return route.fulfill(json={"user_id": 101, "preferences": preferences})
         if path.endswith("/web/notifications"):
-            return route.fulfill(json=dict(
-                context=context, notifications=items, count=len(items), complete=True,
-                has_more=False, task_events_authorized=True,
-            ))
+            return route.fulfill(
+                json=dict(
+                    context=context,
+                    notifications=items,
+                    count=len(items),
+                    complete=True,
+                    has_more=False,
+                    task_events_authorized=True,
+                )
+            )
         return route.fulfill(content_type="text/html", body=layout)
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, channel="chromium")
         page = browser.new_page(
-            viewport=dict(width=width, height=height), has_touch=width < 1024,
-            is_mobile=width < 1024, device_scale_factor=1, color_scheme=theme,
+            viewport=dict(width=width, height=height),
+            has_touch=width < 1024,
+            is_mobile=width < 1024,
+            device_scale_factor=1,
+            color_scheme=theme,
         )
         page.route("http://bell.test/**", serve)
         page.goto("http://bell.test/")

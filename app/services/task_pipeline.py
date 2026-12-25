@@ -212,79 +212,14 @@ async def _stage(checkpoint: dict, name: str, operation, *, attempt: int) -> tup
 
 
 async def _authorized_task(task, payload: dict, *, stage: str) -> int:
-    """Resolve a current workspace member and recheck stage grants and task payer."""
-    from app.core.permissions import has_permission, permission_scope
+    """Refuse historical pipeline claims without reading mutable schedule state."""
     from app.core.tenant_context import current_tenant_id
-    from app.models import User
-    from app.models.managers.job_manager import JobManager
-    from app.models.managers.tenant_manager import tenant_users
-    from app.types import ActionType
+    from app.tasks.schedule_storage import ScheduleRetired
 
     tenant_id = current_tenant_id()
     if type(task.tenant_id) is not int or tenant_id != task.tenant_id:
         raise PermissionError("pipeline_workspace_mismatch")
-    live_task = await JobManager().pipeline_schedule_state(task.id)
-    if live_task is None:
-        raise PermissionError("pipeline_task_inactive")
-    if not live_task.is_active:
-        # Admission intentionally deactivates @once tasks in the same
-        # transaction that enqueues them. Permit only that exact live claim.
-        snapshot = payload.get("_effective_snapshot")
-        if (
-            live_task.cron_expr != "@once"
-            or not isinstance(snapshot, dict)
-            or snapshot.get("once") is not True
-            or (live_task.launch_job_id is not None and payload.get("job_id") != live_task.launch_job_id)
-        ):
-            raise PermissionError("pipeline_task_inactive")
-        from app.models import Job
-
-        running = await Job.objects.filter(
-            id=payload.get("job_id"),
-            tenant_id=tenant_id,
-            agent_task_id=live_task.id,
-            job_type="analyze",
-            status="running",
-            attempts=payload.get("attempts"),
-        ).first()
-        if running is None:
-            raise PermissionError("pipeline_task_inactive")
-    from app.core.personal_catalog_context import current_catalog_owner_id
-    from app.services.billing.payer import resolve_scheduled_task_payer
-
-    try:
-        payer = await resolve_scheduled_task_payer(task_id=task.id, tenant_id=task.tenant_id)
-        catalog_owner_id = current_catalog_owner_id()
-    except Exception:
-        raise PermissionError("pipeline_payer_unavailable") from None
-    if catalog_owner_id != payer.user_id:
-        raise PermissionError("pipeline_payer_changed")
-    actor_id = payload.get("_trusted_initiated_by_user_id")
-    if actor_id is None:
-        actor_id = payer.user_id
-    if type(actor_id) is not int or not 0 < actor_id <= 2_147_483_647:
-        raise PermissionError("pipeline_actor_unavailable")
-    actor = await User.objects.get(id=actor_id, is_active=True)
-    memberships = await tenant_users.web_memberships(actor_id) if actor is not None else []
-    member = next((row for row in memberships if row.tenant_id == task.tenant_id and row.is_active), None)
-    if actor is None or member is None:
-        raise PermissionError("pipeline_membership_revoked")
-    grants = await tenant_users.member_grants(member)
-    needed = {("agenttask", ActionType.VIEW), ("agentscenario", ActionType.VIEW)}
-    if stage == "digest":
-        needed.update(
-            {
-                ("digestrun", ActionType.CREATE),
-                ("source", ActionType.VIEW),
-                ("aianalytics", ActionType.VIEW),
-            }
-        )
-    else:
-        needed.update({("agenttask", ActionType.UPDATE), ("source", ActionType.ANALYZE)})
-    with permission_scope(actor, member_grants=grants):
-        if any(not has_permission(actor, entity, action) for entity, action in needed):
-            raise PermissionError("pipeline_permission_revoked")
-    return actor_id
+    raise ScheduleRetired("retired_schedule_reference")
 
 
 async def _require_active_scenario(tenant_id: int, task_payload: dict) -> None:

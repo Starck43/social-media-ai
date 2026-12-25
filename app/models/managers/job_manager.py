@@ -474,9 +474,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         await require_retired_storage(session, allow_parked=True)
         return None
 
-    async def pipeline_schedule_state(self, task_id: int):
-        raise ScheduleRetired("retired_schedule_reference")
-
     @staticmethod
     async def _source_activity_context(
         session: AsyncSession, tenant_id: int, *, progress: bool = False, include_runs: bool = False

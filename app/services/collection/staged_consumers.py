@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import and_, literal, or_, select
 
-from app.core.pii import decrypt_pii
+from app.core.pii import PIIError, decrypt_pii
 from app.integrations.catalog.task_capabilities import ResourceKind
 from app.jobs.progress import current_claim
 from app.models import CollectedItem
@@ -60,6 +60,67 @@ def _reads_source(plan, reader, snapshot, source_id):
         item["selection"]["kind"] == ResourceKind.SOCIAL_SOURCE and item["selection"]["resource_id"] == source_id
         for item in snapshot["resources"]
     )
+
+
+def source_work(plan, snapshot):
+    """Map each admitted social source to the operations that actually consume it."""
+    if plan.dry_run:
+        return {}
+    ids = set()
+    for item in snapshot["resources"]:
+        selection = item["selection"]
+        if selection["kind"] == ResourceKind.SOCIAL_SOURCE:
+            source_id = selection["resource_id"]
+            if type(source_id) is not int or source_id <= 0:
+                raise ValueError("invalid_source_selection")
+            ids.add(source_id)
+    analyzed = {name for step in plan.steps if step.operation == "social.analyze" for name in step.inputs["posts"]}
+    work = {}
+    for reader in plan.steps:
+        if reader.operation not in ("social.cached", "social.collect"):
+            continue
+        for source_id in ids:
+            if not _reads_source(plan, reader, snapshot, source_id):
+                continue
+            if reader.operation == "social.collect":
+                work.setdefault(source_id, set()).add("collect")
+            if reader.name in analyzed:
+                work.setdefault(source_id, set()).add("analyze")
+    return work
+
+
+async def active_source_jobs(session, tenant_id, jobs, requested):
+    """Resolve only the admitted source set. A newer revision cannot change an active Job."""
+    from app.jobs.source_activity import ACTIVE_JOB_STATUSES, SOURCE_JOB_TYPES
+
+    by_id = {job.id: job for job in jobs}
+    query = select(TaskRun.id, TaskRun.job_id, TaskRun.principal_id, TaskRun.admitted_inputs_encrypted).where(
+        TaskRun.tenant_id == tenant_id,
+        TaskRun.status.in_(ACTIVE_JOB_STATUSES),
+        TaskRun.job_id.in_(by_id),
+    )
+    busy = {}
+    for run_id, job_id, principal, encrypted in await session.execute(query):
+        job = by_id.pop(job_id)
+        try:
+            if not encrypted or run_id != job.task_run_id or not principal or principal != job.initiated_by_user_id:
+                raise ValueError("missing_admission")
+            snapshot = json.loads(decrypt_pii(encrypted))
+            plan = parse_execution_plan(json.dumps(snapshot["plan"]))
+            work = source_work(plan, snapshot)
+            for source_id in requested & work.keys():
+                for kind in work[source_id]:
+                    busy.setdefault(kind, job)
+        except (PIIError, ValueError, TypeError, KeyError, AttributeError):
+            # A disputed live pair cannot prove any requested source free.
+            return dict.fromkeys(SOURCE_JOB_TYPES, job)
+        if busy.keys() == SOURCE_JOB_TYPES:
+            return busy
+    if by_id:
+        # The Job finished between statements or lost its receipt. Recheck
+        # on the next request instead of granting an overlapping admission.
+        return dict.fromkeys(SOURCE_JOB_TYPES, next(iter(by_id.values())))
+    return busy
 
 
 def _in_window(row, reader, bounds):

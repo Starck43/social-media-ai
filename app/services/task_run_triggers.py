@@ -325,7 +325,10 @@ class TaskTriggerService:
                 receipt = await task_run_service.admit_scheduled(
                     trigger, occurrence_at=observed.occurrence_at, now=now, session=session
                 )
-        except (TaskRunAdmissionError, ExecutionPlanError, PermissionError, PlannerUnavailable):
+        except (TaskRunAdmissionError, ExecutionPlanError, PermissionError, PlannerUnavailable) as error:
+            if isinstance(error, TaskRunAdmissionError) and error.code == "source_busy":
+                # A competing source job is temporary. Keep exactly this occurrence due.
+                return None
             # A denied occurrence is not replayed on every poll. A restored
             # grant can be used at the next configured occurrence.
             trigger.next_due_at = following

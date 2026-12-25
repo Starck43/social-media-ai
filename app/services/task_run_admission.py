@@ -206,6 +206,19 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
             TaskRun.status.in_(ACTIVE_RUN_STATUSES),
         )
     )
+    if (
+        active_run_id is None
+        and not plan.dry_run
+        and any(step.operation in ("social.collect", "social.analyze") for step in plan.steps)
+    ):
+        # Both scheduler and manual admission hold the workspace write lock.
+        # Check detached work before consuming a request key, due time or VK refresh.
+        from app.models.managers.job_manager import JobManager
+        from app.services.collection.staged_consumers import source_work
+
+        requested = source_work(plan, snapshot)
+        if requested and await JobManager.ordinary_sources_busy(session, task.tenant_id, requested.keys()):
+            raise TaskRunAdmissionError("source_busy")
     if run_vk_recheck_needed():
         from app.services.social.vk_access import parse_vk_selection
 

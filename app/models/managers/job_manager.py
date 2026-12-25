@@ -174,15 +174,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                     now=now,
                 ):
                     return False
-                from app.jobs.source_activity import job_source_ids
-
-                active_jobs, task_sources, active_sources = await self._source_activity_context(session, tenant_id)
-                if any(
-                    current.id != job_id
-                    and source_id
-                    in job_source_ids(current.payload, current.agent_task_id, task_sources, active_sources)
-                    for current in active_jobs
-                ):
+                if await self._source_conflict(session, tenant_id, {"source_ids": [source_id]}, exclude=job_id):
                     return False
                 payload = dict(job.payload)
                 payload["retry_analytics_id"] = analysis_id
@@ -258,7 +250,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
 
         The source gate also protects an existing occurrence of the same task.
         """
-        from app.jobs.source_activity import SOURCE_JOB_TYPES, SourceJobBusy, source_conflict
+        from app.jobs.source_activity import SOURCE_JOB_TYPES, SourceJobBusy
 
         if job_type not in SOURCE_JOB_TYPES:
             raise ValueError("Source admission only accepts collect/analyze")
@@ -291,8 +283,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         stamped = await self._apply_tenant(session, {"tenant_id": tenant_id})
         tenant_id = stamped["tenant_id"]
         await self.lock_source_admission(session, tenant_id)
-        jobs, task_sources, active = await self._source_activity_context(session, tenant_id)
-        existing = source_conflict(payload, None, jobs, task_sources, active)
+        existing = await self._source_conflict(session, tenant_id, payload)
         if existing is not None:
             raise SourceJobBusy(existing)
         return await self.enqueue(
@@ -304,6 +295,37 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             max_attempts=max_attempts,
             session=session,
         )
+
+    async def _source_conflict(self, session, tenant_id, payload, *, exclude=None):
+        """The caller holds the workspace lock across both queue checks and insertion."""
+        from app.jobs.source_activity import job_source_ids, source_conflict
+
+        jobs, links, active = await self._source_activity_context(session, tenant_id, include_runs=True)
+        if exclude is not None:
+            jobs = [job for job in jobs if job.id != exclude]
+        ordinary = source_conflict(payload, None, jobs, links, active)
+        if ordinary is not None:
+            return ordinary
+        requested = job_source_ids(payload, None, links, active)
+        busy = await self._run_activity(session, tenant_id, jobs, requested)
+        return next(iter(busy.values()), None)
+
+    @staticmethod
+    async def _run_activity(session, tenant_id, jobs, requested):
+        runs = [job for job in jobs if job.job_type == "task.execute"]
+        if not runs or not requested:
+            return {}
+        from app.services.collection.staged_consumers import active_source_jobs
+
+        return await active_source_jobs(session, tenant_id, runs, requested)
+
+    @classmethod
+    async def ordinary_sources_busy(cls, session, tenant_id, requested):
+        """Check ordinary jobs before admitting a canonical run under the same workspace lock."""
+        from app.jobs.source_activity import job_source_ids
+
+        jobs, links, active = await cls._source_activity_context(session, tenant_id)
+        return any(requested & job_source_ids(job.payload, job.agent_task_id, links, active) for job in jobs)
 
     @staticmethod
     async def lock_source_admission(
@@ -629,7 +651,9 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             return (await db.execute(query)).one_or_none()
 
     @staticmethod
-    async def _source_activity_context(session: AsyncSession, tenant_id: int, *, progress: bool = False):
+    async def _source_activity_context(
+        session: AsyncSession, tenant_id: int, *, progress: bool = False, include_runs: bool = False
+    ):
         """Read occupancy from issued jobs. Only unpinned jobs depend on live source links."""
         from sqlalchemy import select
 
@@ -644,7 +668,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                     .where(
                         Job.tenant_id == tenant_id,
                         Job.status.in_(ACTIVE_JOB_STATUSES),
-                        Job.job_type.in_(SOURCE_JOB_TYPES),
+                        Job.job_type.in_(SOURCE_JOB_TYPES | {"task.execute"} if include_runs else SOURCE_JOB_TYPES),
                     )
                     .order_by(Job.id)
                     .execution_options(populate_existing=True)
@@ -653,7 +677,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             .scalars()
             .all()
         )
-        issued = [job for job in jobs if job.agent_task_id is not None]
+        issued = [job for job in jobs if job.job_type in SOURCE_JOB_TYPES and job.agent_task_id is not None]
         unpinned = {job.agent_task_id for job in issued if admitted_source_scope(job.payload) is None}
         hints = {job.agent_task_id for job in issued if progress and job.job_type == "collect"}
         task_sources: dict[int, set[int]] = {}
@@ -746,7 +770,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         from app.core.permissions import get_current_user
         from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
         from app.jobs.replay_policy import replay_block_reason, require_replay_sources
-        from app.jobs.source_activity import SOURCE_JOB_TYPES, source_conflict
+        from app.jobs.source_activity import SOURCE_JOB_TYPES
         from app.models.collection.source import Source
         from app.models.scheduling.job import Job as JobModel
 
@@ -809,8 +833,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                     ).all()
                     require_replay_sources(snapshot, rows, original_task_id=parent.agent_task_id)
                     payload["source_ids"] = list(source_ids)
-                    jobs, task_sources, active = await self._source_activity_context(session, tenant_id)
-                    if source_conflict(payload, None, jobs, task_sources, active) is not None:
+                    if await self._source_conflict(session, tenant_id, payload) is not None:
                         raise ValueError("Для источника уже есть ожидающая или выполняющаяся задача.")
 
                 payload.pop("agent_task_id", None)
@@ -846,10 +869,13 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         if type(tenant_id) is not int or tenant_id <= 0 or is_bypass():
             raise TenantContextError("Source activity requires a concrete workspace")
         async with async_session_maker() as session:
-            jobs, task_sources, active = await self._source_activity_context(session, tenant_id)
-        result = {"collect": False, "analyze": False}
+            jobs, task_sources, active = await self._source_activity_context(session, tenant_id, include_runs=True)
+            busy = await self._run_activity(session, tenant_id, jobs, {source_id})
+        result = {"collect": "collect" in busy, "analyze": "analyze" in busy}
         for job in jobs:
-            if source_id in job_source_ids(job.payload, job.agent_task_id, task_sources, active):
+            if job.job_type in result and source_id in job_source_ids(
+                job.payload, job.agent_task_id, task_sources, active
+            ):
                 result[job.job_type] = True
         return result
 

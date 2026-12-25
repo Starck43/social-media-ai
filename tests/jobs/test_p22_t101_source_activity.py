@@ -92,8 +92,9 @@ async def test_unpinned_readers_project_local_ids_and_refresh_links_without_hydr
             pinned, _ = await _issued(db, "Frozen", links=[local], job=snapshot)
             await db.flush()
             db.expunge_all()
-            with observed_sql() as statements:
+            with observed_schedule_imports() as imports, observed_sql() as statements:
                 jobs, readers, active = await JobManager._source_activity_context(db, tenant)
+            assert not imports
             assert readers == {linked: {local}, empty: set()}
             assert all(j.tenant_id == tenant and j.agent_task_id != other for j in jobs)
             assert pinned not in readers and local in active and foreign not in active

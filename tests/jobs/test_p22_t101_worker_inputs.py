@@ -58,8 +58,9 @@ async def test_worker_uses_only_execution_columns_and_detached_relations(drill, 
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
             task_id, scenario_id = await _seed(db, source, tenant)
-        with observed_sql() as sql:
+        with observed_schedule_imports() as imports, observed_sql() as sql:
             task = await handlers._load_task(task_id)
+        assert not imports
         assert inspect(task, raiseerr=False) is None
         reads = [q for q in sql if "FROM t12_drill.agent_tasks" in q]
         assert len(reads) == 1
@@ -78,6 +79,30 @@ async def test_worker_uses_only_execution_columns_and_detached_relations(drill, 
         assert plan_lane_import(task, [], platform="vk").task_name == "Worker"
         assert [(s.id, s.tenant_id) for s in task.sources if s.platform] == [(source, tenant)]
         assert [s.id for s in await handlers._resolve_sources(task, {"source_ids": [vk_sources[1]]})] == [source]
+
+
+async def test_lookup_only_consumers_do_not_load_the_historical_mapper(drill, workspace, vk_sources):
+    from sqlalchemy import select
+
+    tenant = workspace.tenants[0].id
+    jobs = JobManager()
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            task_id, _ = await _seed(db, vk_sources[0], tenant)
+        with observed_schedule_imports() as imports:
+            state = await jobs.pipeline_schedule_state(task_id)
+            assert (state.id, state.is_active, state.launch_job_id) == (task_id, True, 87)
+            async with async_session_maker() as db:
+                assert await jobs.schedule_reference_exists(db, tenant, task_id, job_type="analyze", lock=True)
+                assert not await jobs.schedule_reference_exists(db, tenant, task_id, job_type="collect")
+                assert not await jobs.maintenance_aliases(db, tenant)
+                assert not list(await jobs.retention_overrides(db, tenant))
+                assert await db.scalar(select(await jobs.launch_reference(db, tenant, 87)))
+                assert not await db.scalar(select(await jobs.launch_reference(db, tenant, 86)))
+                assert list(await jobs.unmapped_schedule_ids(db, tenant, {task_id})) == [task_id]
+                with workspace.scope(1), pytest.raises(PermissionError):
+                    await jobs.launch_reference(db, tenant, 87)
+        assert not imports
 
 
 async def test_worker_result_does_not_write_through_the_callers_session(drill, workspace, vk_sources):

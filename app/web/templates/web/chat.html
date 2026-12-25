@@ -103,6 +103,18 @@
     </div>
     <div class="chat-workspace-grid">
     <section class="chat-window" aria-label="Диалог с агентом">
+        {% if is_embedded and task_chat_intro_empty | default(false) and user and tenant %}
+        <aside class="chat-task-intro ui-surface-subtle" data-task-chat-intro x-ref="taskIntro"
+               data-dismiss-key="chat:task-intro:{{ user.id }}:{{ tenant.id }}:{{ conversation.task_id }}"
+               x-show="taskIntroVisible && !conversationLoading && !pending" x-cloak>
+            <div>
+                <strong>Помощник по задаче</strong>
+                <p>Агент поможет уточнить задачу, завершить настройку или разобраться с результатами.</p>
+            </div>
+            <button type="button" class="ui-sidebar-close" @click="dismissTaskIntro()"
+                    aria-label="Скрыть подсказку «Помощник по задаче»" title="Скрыть подсказку">{{ icon('close') }}</button>
+        </aside>
+        {% endif %}
         <div class="chat-conversation-line min-w-0" data-chat-conversation-line
              x-show="conversation?.available === false{% if not is_embedded %} || !isGeneralChat(){% endif %}" x-cloak>
             {% if not is_embedded %}

@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from app.jobs.source_activity import SOURCE_JOB_TYPES
+
 
 class TaskInputsMixin:
     """Validate saved schedules and read task inputs for execution."""
@@ -39,3 +41,7 @@ class TaskInputsMixin:
         for key in ("collection", "cli_dates"):
             if payload.get(key) != canonical.get(key):
                 raise ValueError(f"Task plan and {key} must be stored together in canonical form")
+
+    @staticmethod
+    def requires_sources(job_type: str) -> bool:
+        return job_type in SOURCE_JOB_TYPES

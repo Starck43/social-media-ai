@@ -202,3 +202,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 153. [P22-T153 — Task detail tab context and instruction editing](../audit/p22/p22-t153.md). **DONE** (2026-12-25; accepted `63d9bca8`, merged `ceae6580`, [#762](https://github.com/Starck43/social-media-ai/pull/762)). [Archived card](../archive/tasks/p22-t153.md).
 154. [P22-T154 — Task notes chronology](../tasks/p22-t154.md). Gate: T101 acceptance.
+156. [P22-T156 — Task detail disclosures, instructions and chat layout](../tasks/p22-t156.md).

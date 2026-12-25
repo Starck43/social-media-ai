@@ -53,6 +53,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P22-T154](docs/tasks/p22-t154.md) Task notes chronology after T101 — **TODO** · unassigned · `Sentinel_dad0e16cf14481919e6c0ee916bbdfa5` · `P2` · `C3`
 - [P22-T155](docs/tasks/p22-t155.md) Platform-neutral search source labels and structured source list after T101 — **TODO** · unassigned · `b97f8f59-a745-435a-872a-2598d5dc84e6` · `P2` · `C2`
 
+- [P22-T156](docs/tasks/p22-t156.md) Restore task detail disclosures, instruction entry and chat layout — **IN_PROGRESS** · Astra · `Sentinel_43afe0d4fd808191bc8c328ff1d660a0` · `P2` · `C3`
+
 ## Deferred by explicit owner decision
 
 - [P22-T84](docs/tasks/p22-t84.md) Personal VK history after method access and consent — **DEFERRED** · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`

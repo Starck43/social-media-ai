@@ -147,7 +147,7 @@ def on_version_apply(
         # A table rename must not reconcile unrelated grants.
         "0189",
         # Task notes inherit card access and never add generic grants.
-        "p22t154_task_notes",
+        "0190",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

@@ -479,6 +479,62 @@ def _schedule_columns(schedule, view: Literal["summary", "v1", "configuration", 
     raise ValueError("Unknown schedule view")
 
 
+def _require_schedule_operator() -> None:
+    from app.core.permissions import require_operator_scope
+
+    require_operator_scope()
+    actor = get_current_user()
+    if (
+        type(getattr(actor, "id", None)) is not int
+        or actor.id <= 0
+        or not actor.is_active
+        or not actor.is_platform_admin
+    ):
+        raise PermissionError("Active platform admin required")
+
+
+async def operator_schedule_list():
+    """The authenticated operator lists original schedules across workspaces."""
+    from sqlalchemy import select
+
+    from app.tasks.schedule_storage import legacy_schedules_available
+
+    _require_schedule_operator()
+    if not is_bypass() or current_tenant_id() is not None:
+        raise PermissionError("Platform scope required")
+    async with new_session() as db:
+        if not await legacy_schedules_available(db):
+            return []
+        from app.models import AgentTask, Tenant
+
+        return (
+            await db.execute(
+                select(*_schedule_columns(AgentTask, "summary"), Tenant.slug)
+                .select_from(AgentTask)
+                .outerjoin(Tenant, Tenant.id == AgentTask.tenant_id)
+                .order_by(AgentTask.id)
+            )
+        ).all()
+
+
+async def operator_schedule_hint(name: str) -> int | None:
+    """Resolve only an issued name within the operator's explicitly selected workspace."""
+    from sqlalchemy import select
+
+    from app.tasks.schedule_storage import legacy_schedules_available
+
+    _require_schedule_operator()
+    tenant = current_tenant_id()
+    if is_bypass() or type(tenant) is not int or tenant <= 0:
+        raise PermissionError("A concrete workspace is required")
+    async with new_session() as db:
+        if not await legacy_schedules_available(db):
+            return None
+        from app.models import AgentTask
+
+        return await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == tenant, AgentTask.name == name))
+
+
 async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
     """Stream in issued ID order. Rejected receipts never consume a page slot."""
     from sqlalchemy import and_, select

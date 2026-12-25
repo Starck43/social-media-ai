@@ -6,14 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm.attributes import set_committed_value
 from typer.testing import CliRunner
 
 from app.core.database import async_session_maker
 from app.models import AgentTask, Source
-from app.models.managers.base_manager import QuerySet
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.lane_import import KIND_COMMUNITY, ResolvedTarget
 from app.services.collection.lane_migration import LaneMigrationError, plan_lane_migration
@@ -167,7 +165,7 @@ def test_plan_refuses_an_unresolvable_platform() -> None:
 async def test_installed_collection_preview_never_changes_links(workspace, drill, vk_sources, monkeypatch, command):
     own, foreign = workspace.tenants
     source, other = vk_sources
-    resolver = AsyncMock(return_value=[ResolvedTarget("club113", KIND_COMMUNITY, "-113", 113, None, "Example")])
+    resolver = AsyncMock(return_value=[ResolvedTarget("club113", KIND_COMMUNITY, "-113", -113, None, "Example")])
     monkeypatch.setattr("app.services.collection.lane_import.resolve_lane_targets", resolver)
     options = (
         ["--community", "club113"] if command == "import" else ["--query", "sample", "--retire-source", str(source)]
@@ -219,18 +217,13 @@ async def test_installed_collection_preview_never_changes_links(workspace, drill
             with pytest.raises(IntegrityError, match="Invalid workspace task source binding"):
                 async with db.begin_nested():
                     await db.execute(agent_task_sources.insert().values(agent_task_id=task.id, source_id=other))
-            foreign_row = await db.get(Source, other)
 
-        # Simulate a stale prefetch from before the constraint without writing a bad link.
-        original = QuerySet.first
-
-        async def stale_prefetch(query):
-            row = await original(query)
-            if isinstance(row, AgentTask) and row.id == task.id:
-                set_committed_value(row, "sources", [foreign_row])
-            return row
-
-        monkeypatch.setattr(QuerySet, "first", stale_prefetch)
+        # Only the checked private clone may reproduce a damaged pre-constraint link.
+        # The valid sibling must not hide it from either installed preview.
+        async with async_session_maker() as db, db.begin():
+            await db.execute(text("ALTER TABLE t12_drill.agent_task_sources DISABLE TRIGGER guard_task_source_binding"))
+            await db.execute(agent_task_sources.insert().values(agent_task_id=task.id, source_id=other))
+            await db.execute(text("ALTER TABLE t12_drill.agent_task_sources ENABLE TRIGGER guard_task_source_binding"))
         malformed = await invoke(task.id, own)
         assert malformed.exit_code == 1 and "not found" in malformed.output
         assert resolver.await_count == int(command == "import")

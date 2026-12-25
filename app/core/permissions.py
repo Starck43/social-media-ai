@@ -32,6 +32,7 @@ __all__ = [
     "permission_scope",
     "service_permission_scope",
     "operator_permission_scope",
+    "require_operator_scope",
     "WORKSPACE_OWNER_MODELS",
     "workspace_models",
     "member_decision",
@@ -305,6 +306,12 @@ def service_permission_scope(model_name: str, action: Union[ActionType, str]) ->
         yield
     finally:
         _service_grant.reset(token)
+
+
+def require_operator_scope() -> None:
+    """Tenant bypass alone does not authorize an operator-only read."""
+    if not _operator_grant.get() or _platform_request.get():
+        raise PermissionDeniedError("Operator scope required")
 
 
 @contextmanager

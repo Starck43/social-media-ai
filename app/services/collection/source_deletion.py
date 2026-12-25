@@ -349,6 +349,100 @@ async def schedule_selection_status(session: AsyncSession, task_id: int, expecte
 
 
 @dataclass(frozen=True)
+class ScheduleLanePreview:
+    """Detached planner inputs. No provider access occurs inside the read transaction."""
+
+    id: int
+    tenant_id: int
+    name: str
+    job_type: str
+    payload: dict
+    sources: tuple
+    workspace_sources: tuple
+
+
+async def operator_lane_preview(
+    task_id: int, tenant_id: int | None, *, import_platform: str | None = None
+) -> ScheduleLanePreview:
+    """Resolve the workspace first, then project only inputs for the selected preview."""
+    from app.core.database import new_session
+    from app.core.permissions import require_operator_scope
+    from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
+    from app.tasks.schedule_storage import require_schedule_storage
+
+    require_operator_scope()
+    if not is_bypass() or current_tenant_id() is not None:
+        raise PermissionError("Platform scope required")
+    missing = ValueError(f"Task {task_id} not found")
+    if not valid_source_row_id(task_id):
+        raise missing
+    async with new_session() as db:
+        await require_schedule_storage(db)
+        from app.models import Platform, Source
+        from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+
+        workspace = await db.scalar(select(AgentTask.tenant_id).where(AgentTask.id == task_id))
+        if workspace is None:
+            raise missing
+        if tenant_id is not None and (not valid_source_row_id(tenant_id) or tenant_id != workspace):
+            raise ValueError(f"Task {task_id} lives in another workspace")
+
+        with tenant_scope(workspace):
+            query = select(AgentTask.name, AgentTask.job_type).where(
+                AgentTask.id == task_id, AgentTask.tenant_id == workspace
+            )
+            if import_platform is None:
+                query = query.add_columns(AgentTask.payload["collection"].label("collection"))
+            row = (await db.execute(query)).one_or_none()
+            if row is None:
+                raise missing
+            fields = (
+                Source.id,
+                Source.external_id,
+                Source.source_type,
+                Source.owner_task_id,
+                Source.owner_card_id,
+                Source.lane_private,
+                Platform.platform_type.label("platform"),
+            )
+            links = agent_task_sources.c
+            # Keep broken links in the result so a bad sibling cannot turn into an empty selection.
+            linked = await db.execute(
+                select(*fields, Source.name)
+                .select_from(AgentTask)
+                .join(agent_task_sources, AgentTask.id == links.agent_task_id)
+                .outerjoin(Source, (Source.id == links.source_id) & schedule_source_scope(workspace, task_id))
+                .outerjoin(Platform, Platform.id == Source.platform_id)
+                .where(AgentTask.id == task_id, AgentTask.tenant_id == workspace)
+                .order_by(links.source_id)
+            )
+            sources = tuple(linked)
+            if any(source.id is None or source.platform is None for source in sources):
+                raise missing
+
+            # A held or foreign-owned identity must still block a duplicate import.
+            candidates = ()
+            if import_platform is not None:
+                candidates = tuple(
+                    await db.execute(
+                        select(*fields)
+                        .select_from(Source)
+                        .join(Platform, Source.platform_id == Platform.id)
+                        .where(Source.tenant_id == workspace, Platform.platform_type == import_platform)
+                    )
+                )
+            return ScheduleLanePreview(
+                id=task_id,
+                tenant_id=workspace,
+                name=row.name,
+                job_type=row.job_type,
+                payload={"collection": row.collection} if import_platform is None else {},
+                sources=sources,
+                workspace_sources=candidates,
+            )
+
+
+@dataclass(frozen=True)
 class SourceSchedule:
     """The detail card and readiness check need no historical ORM relationships."""
 

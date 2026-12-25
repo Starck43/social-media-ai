@@ -16,10 +16,9 @@ from typer.testing import CliRunner
 from app.core import database
 from app.core.permissions import get_current_user, permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import AgentTask, User
+from app.models import User
 from app.models.managers.tenant_manager import tenants
 from app.services import task_results
-from app.tasks import schedule_storage
 from cli.commands import tasks
 from cli.commands.task_output import emit_task_json, task_output_format, task_print
 
@@ -113,25 +112,13 @@ def test_each_retired_name_refuses_without_running_a_legacy_write(command, opera
 def test_retired_named_commands_offer_only_the_requested_workspace_hint(
     monkeypatch, operator_storage, command, workspace, own_id, foreign_id
 ):
-    db = object()
-
-    @asynccontextmanager
-    async def open_read_session():
-        yield db
-
-    monkeypatch.setattr(database, "async_session_maker", open_read_session)
-    storage_available = AsyncMock(return_value=True)
-    monkeypatch.setattr(schedule_storage, "legacy_schedules_available", storage_available)
-
-    def find_same_name(*, session, name, tenant_id=None):
-        assert session is db
+    def find_same_name(name):
         assert current_tenant_id() == WORKSPACES[workspace] and not is_bypass()
         assert get_current_user() is operator_storage.fresh
-        schedule_id = {(53, "offer"): 71, (54, "offer"): 72}.get((tenant_id, name), foreign_id)
-        return SimpleNamespace(values=Mock(return_value=SimpleNamespace(scalar=AsyncMock(return_value=schedule_id))))
+        return {(53, "offer"): 71, (54, "offer"): 72}[(current_tenant_id(), name)]
 
-    find = Mock(side_effect=find_same_name)
-    monkeypatch.setattr(AgentTask, "objects", SimpleNamespace(filter=find))
+    find = AsyncMock(side_effect=find_same_name)
+    monkeypatch.setattr(task_results, "operator_schedule_hint", find)
     output = _invoke(command, "offer", "--tenant", workspace, actor=operator_storage.stale)
 
     assert output.exit_code == 3, (output.output, output.exception)
@@ -139,8 +126,9 @@ def test_retired_named_commands_offer_only_the_requested_workspace_hint(
     assert f"resolve agent {foreign_id}" not in output.stdout
     assert "Legacy writes are retired." in output.stdout
     assert output.stderr == ""
-    find.assert_called_once_with(session=db, name="offer", tenant_id=WORKSPACES[workspace])
-    storage_available.assert_awaited_once_with(db)
+    find.assert_awaited_once_with("offer")
+    operator_storage.user.assert_awaited_once_with(id=operator_storage.stale.id, is_active=True)
+    operator_storage.workspace.assert_awaited_once_with(workspace)
 
 
 @pytest.fixture
@@ -204,7 +192,12 @@ def test_result_cli_reads_with_fresh_operator_and_explicit_workspace(monkeypatch
 
 
 @pytest.mark.parametrize("fresh_is_present", [True, False], ids=["demoted", "no-active-row"])
-def test_result_cli_rejects_a_stale_operator_before_any_workspace_read(monkeypatch, operator_storage, fresh_is_present):
+@pytest.mark.parametrize(
+    "args", [("list",), ("pause", "offer", "--tenant", "selected"), ("result", "71", "--tenant", "selected")]
+)
+def test_task_cli_rejects_a_stale_operator_before_any_workspace_read(
+    monkeypatch, operator_storage, fresh_is_present, args
+):
     operator_storage.fresh.is_platform_admin = False
     operator_storage.user.return_value = operator_storage.fresh if fresh_is_present else None
     runner = Mock(wraps=tasks._run_task_platform)
@@ -212,9 +205,10 @@ def test_result_cli_rejects_a_stale_operator_before_any_workspace_read(monkeypat
     lookup = AsyncMock(side_effect=AssertionError("Read reached with stale authority"))
     monkeypatch.setattr(task_results, "_history_subject", lookup)
 
-    output = _invoke("--output", "json", "result", "71", "--tenant", "selected", actor=operator_storage.stale)
+    output = _invoke("--output", "json", *args, actor=operator_storage.stale)
 
-    assert _json_result(output, code=4, command="task result")["error"]["code"] == "operator_required"
+    assert _json_result(output, code=4, command=f"task {args[0]}")["error"]["code"] == "operator_required"
+    database.async_session_maker.assert_not_called()
     operator_storage.user.assert_awaited_once_with(id=operator_storage.stale.id, is_active=True)
     operator_storage.workspace.assert_not_awaited()
     lookup.assert_not_awaited()

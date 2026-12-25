@@ -34,36 +34,21 @@ def _refuse_write(task_id: int) -> None:
 
 
 @asynccontextmanager
-async def _preview_task(task_id: int, tenant: str | None):
-    """Use the operator lookup only to select the schedule workspace."""
-    from app.core.database import async_session_maker
+async def _preview_task(task_id: int, tenant: str | None, *, import_platform: str | None = None):
     from app.core.tenant_context import tenant_scope
-    from app.models import AgentTask
-    from app.tasks.schedule_storage import legacy_schedules_available
+    from app.services.collection.source_deletion import operator_lane_preview
+    from app.tasks.schedule_storage import ScheduleRetired
     from cli._tenant import resolve_tenant_id
 
     from .tasks import EXIT_TARGET_UNRESOLVED
 
     tenant_id = await resolve_tenant_id(tenant)
-    async with async_session_maker() as db:
-        if not await legacy_schedules_available(db):
-            typer.echo("Schedule previews are retired. Use worktasks as a workspace member.")
-            raise typer.Exit(EXIT_TARGET_UNRESOLVED)
-        with tenant_scope(bypass=True):
-            workspace = await AgentTask.objects.filter(session=db, id=task_id).values(AgentTask.tenant_id).scalar()
-        if workspace is None:
-            raise ValueError(f"Task {task_id} not found")
-        if tenant_id is not None and tenant_id != workspace:
-            raise ValueError(f"Task {task_id} lives in another workspace")
-        with tenant_scope(workspace):
-            task = (
-                await AgentTask.objects.filter(session=db, id=task_id, tenant_id=workspace)
-                .prefetch_related("sources", "sources.platform")
-                .first()
-            )
-            if task is None or any(source.tenant_id != workspace for source in task.sources):
-                raise ValueError(f"Task {task_id} not found")
-    with tenant_scope(workspace):
+    try:
+        task = await operator_lane_preview(task_id, tenant_id, import_platform=import_platform)
+    except ScheduleRetired:
+        typer.echo("Schedule previews are retired. Use worktasks as a workspace member.")
+        raise typer.Exit(EXIT_TARGET_UNRESOLVED) from None
+    with tenant_scope(task.tenant_id):
         yield task
 
 
@@ -211,7 +196,6 @@ def import_lanes(
     from rich.markup import escape
     from rich.table import Table
 
-    from app.models import Platform, Source
     from app.services.collection.lane_import import (
         KIND_COMMUNITY,
         KIND_PERSON,
@@ -243,16 +227,9 @@ def import_lanes(
             rprint("[red]No entries given: pass --community/--person or --file[/red]")
             raise typer.Exit(1)
 
-        async with _preview_task(task_id, tenant) as task:
+        async with _preview_task(task_id, tenant, import_platform=PLATFORM) as task:
             targets = await resolve_lane_targets(entries, platform=PLATFORM)
-            workspace_sources = []
-            platform = await Platform.objects.filter(platform_type=PLATFORM).first()
-            if platform is not None:
-                workspace_sources = await Source.objects.filter(
-                    tenant_id=task.tenant_id,
-                    platform_id=platform.id,
-                ).select_related("platform")
-            plan = plan_lane_import(task, targets, platform=PLATFORM, workspace_sources=workspace_sources)
+            plan = plan_lane_import(task, targets, platform=PLATFORM, workspace_sources=task.workspace_sources)
 
             sources = {
                 int(source.id): (str(source.name or ""), str(source.external_id or ""))

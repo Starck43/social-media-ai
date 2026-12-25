@@ -372,32 +372,12 @@ def task_list():
 
     from rich.table import Table
 
-    from app.core.database import async_session_maker
-    from app.models import AgentTask, Tenant
-    from app.tasks.schedule_storage import legacy_schedules_available
+    from app.services.task_results import operator_schedule_list
 
     from .task_output import task_print as rprint
 
     async def _run():
-        rows = []
-        async with async_session_maker() as db:
-            if await legacy_schedules_available(db):
-                rows = await (
-                    AgentTask.objects.filter(session=db)
-                    .outerjoin(Tenant, Tenant.id == AgentTask.tenant_id)
-                    .values(
-                        AgentTask.id,
-                        Tenant.slug,
-                        AgentTask.name,
-                        AgentTask.cron_expr,
-                        AgentTask.job_type,
-                        AgentTask.is_active,
-                        AgentTask.next_run_at,
-                        AgentTask.last_status,
-                    )
-                    .order_by(AgentTask.id)
-                    .rows()
-                )
+        rows = await operator_schedule_list()
         table = Table(title="AgentTasks (all workspaces)")
         json_rows = []
         for col in ("id", "workspace", "name", "cron", "job", "active", "next_run_at", "last_status"):
@@ -493,7 +473,6 @@ def _retired_write(
 ):
     """Reject obsolete commands without interpreting their payload as a member intent."""
     from app.core.tenant_context import tenant_scope
-    from app.models import AgentTask
 
     from .task_output import task_print
 
@@ -502,17 +481,10 @@ def _retired_write(
     async def resolve():
         tenant_id = await _require_explicit_tenant(tenant)
         if command in {"pause", "remove", "update"} and name:
-            from app.core.database import async_session_maker
-            from app.tasks.schedule_storage import legacy_schedules_available
+            from app.services.task_results import operator_schedule_hint
 
             with tenant_scope(tenant_id):
-                async with async_session_maker() as db:
-                    if await legacy_schedules_available(db):
-                        return (
-                            await AgentTask.objects.filter(session=db, name=name, tenant_id=tenant_id)
-                            .values(AgentTask.id)
-                            .scalar()
-                        )
+                return await operator_schedule_hint(name)
         return None
 
     schedule_id = _run_task_platform(resolve())

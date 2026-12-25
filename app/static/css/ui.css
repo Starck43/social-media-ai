@@ -464,7 +464,7 @@ details[open] > summary > .ui-circular-chevron {
 [aria-expanded="true"] > .ui-circular-chevron .ui-icon,
 details[open] > summary > .ui-circular-chevron .ui-icon { transform: rotate(180deg); }
 
-.ui-circular-disclosure {
+.ui-shell button.ui-circular-disclosure {
     display: inline-flex;
     align-items: center;
     justify-content: flex-end;
@@ -483,7 +483,7 @@ details[open] > summary > .ui-circular-chevron .ui-icon { transform: rotate(180d
     outline-offset: 2px;
 }
 @media (pointer: coarse), (max-width: 767px) {
-    .ui-circular-disclosure {
+    .ui-shell button.ui-circular-disclosure {
         min-block-size: var(--ui-control-height-touch);
         min-inline-size: var(--ui-control-height-touch);
     }

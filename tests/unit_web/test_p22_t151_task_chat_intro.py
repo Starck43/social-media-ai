@@ -340,11 +340,16 @@ def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, heig
                 )
                 task = page.frame_locator("[data-unified-editor-dialog] > iframe")
             else:
-                page.goto(f"https://task.test/web/tasks/{i}")
+                page.goto(f"https://task.test/web/tasks/{i}?edit=1#task-editor-summary")
                 task = page
             card = task.locator("[data-task-drawer-root]")
             frame = task.frame_locator("[data-hub-agent-frame]")
+            launcher = page.locator("[data-chat-dock-toggle]")
+            if not drawer:
+                expect(launcher).to_be_visible()
             task.get_by_role("tab", name="Чат с агентом").click()
+            if not drawer:
+                expect(launcher).to_be_hidden()
             history = frame.get_by_role("log")
             expect(history).to_be_visible()
             send = frame.get_by_role("button", name="Отправить сообщение")
@@ -375,11 +380,14 @@ def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, heig
                             getComputedStyle(iframe).backgroundColor === 'rgba(0, 0, 0, 0)';
                     }"""
                 )
-            if width > height and height < 480 and not drawer:
-                launcher = page.get_by_role("button", name="Спросить агента", exact=True)
-                expect(launcher).to_be_in_viewport()
-                pane_bounds = page.locator("[data-hub-agent-frame]").bounding_box()
-                assert pane_bounds["x"] + pane_bounds["width"] <= launcher.bounding_box()["x"]
+            assert history.evaluate(
+                """e => {
+                    const style = getComputedStyle(e);
+                    return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px';
+                }"""
+            )
+            if width < height and width < 768 and not drawer:
+                assert card.evaluate("e => getComputedStyle(e.closest('main')).paddingBottom === '74px'")
             assert send.evaluate(
                 """button => {
                     const doc = button.ownerDocument;
@@ -403,7 +411,9 @@ def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, heig
                 assert history.evaluate("e => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)'")
             else:
                 expect(frame.locator(".chat-row-user")).to_have_count(39)
-                assert history.evaluate("e => getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)'")
+                assert frame.locator(".chat-bubble-user").first.evaluate(
+                    "e => getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)'"
+                )
                 before = send.bounding_box()
                 assert history.evaluate(
                     """e => {
@@ -417,6 +427,8 @@ def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, heig
             task.get_by_role("tab", name="Редактировать").click()
             expect(task.locator("[data-hub-tab-pane='edit']")).to_be_visible()
             expect(task.locator("[data-hub-agent-frame]")).to_be_hidden()
+            if not drawer:
+                expect(launcher).to_be_visible()
             assert card.evaluate("e => getComputedStyle(e.closest('main')).overflowY !== 'hidden'")
         assert non_get == []
         browser.close()

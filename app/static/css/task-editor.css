@@ -677,7 +677,9 @@ body[data-shell-section="tasks"]:not([data-embedded="1"]):has(.task-drawer-chat:
 
 .task-editor-dialog[open] {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+    overflow-x: hidden;
 }
 
 .task-editor-dialog::backdrop {
@@ -693,6 +695,7 @@ body[data-shell-section="tasks"][data-embedded="1"] {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    min-width: 0;
     padding: .6rem 1rem;
     border-bottom: 1px solid var(--color-border);
     font-weight: 650;
@@ -2027,9 +2030,7 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-scope-opts {
     display: grid;
     gap: .55rem;
-    padding-left: .65rem;
-    border-left: 2px solid color-mix(in srgb, var(--ui-accent) 30%, transparent);
-    margin-top: .2rem;
+    margin-block-start: .4rem;
 }
 
 .task-methodology-subblock {
@@ -2463,12 +2464,33 @@ html:has(.task-instructions-layer:modal),
     justify-content: space-between;
     gap: .5rem;
 }
-.task-methodology-choices-compact > [data-methodology-choice]:not(:has(:checked)),
 .task-methodology-form [hidden] { display: none !important; }
-.task-methodology-pills > .task-methodology-subblock {
-    box-sizing: border-box;
-    flex: 0 0 calc(100% - 1.5rem);
-    margin-inline-start: 1.5rem;
+.task-methodology-choice-toggle { font-size: .75rem; text-align: end; }
+
+/* Align the branch guide with the centre of the shared compact check circle. */
+#tm-analysis-choices {
+    display: grid;
+    gap: .5rem;
+}
+.task-methodology-choice-row {
+    --choice-pill-inset: .65rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: .5rem;
+    row-gap: .3rem;
+}
+.task-methodology-choice-row > .task-methodology-pill-check {
+    justify-self: start;
+    max-width: 100%;
+    padding-inline: var(--choice-pill-inset);
+    white-space: normal;
+}
+.task-methodology-choice-row > .task-methodology-nested-toggle { grid-column: 2; }
+.task-methodology-choice-row > .task-methodology-subblock {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin-inline-start: calc(var(--choice-pill-inset) + .5rem);
     border-inline-start: 2px solid var(--color-border);
     padding-inline-start: .75rem;
 }

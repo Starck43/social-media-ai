@@ -9,6 +9,7 @@
     const contextToggle = document.querySelector("[data-task-context-toggle]");
     const contexts = [...grid.querySelectorAll("[data-task-context-tab]")];
     const embedded = window.self !== window.top;
+    let contextHosted = false;
     const wide = window.matchMedia("(min-width: 64rem)");
     const panels = new Map();
     let active = null;
@@ -30,6 +31,10 @@
     function restoreFocus() {
         const opener = returnFocus;
         returnFocus = null;
+        if (contextHosted && opener === contextToggle) {
+            window.parent.postMessage({ type: "task-editor-context-focus" }, window.location.origin);
+            return true;
+        }
         return focusVisible(opener) || focusVisible(contextToggle)
             || focusVisible(root.querySelector('[data-hub-tab-btn][aria-selected="true"]'));
     }
@@ -67,13 +72,25 @@
         if (contextToggle) {
             const target = active || desiredPanel();
             const title = panelTitle(target);
-            contextToggle.hidden = !target;
+            const label = title ? (active ? "Скрыть: " : "Открыть: ") + title : "";
+            contextToggle.hidden = contextHosted || !target;
             contextToggle.setAttribute("aria-controls", target?.closest("dialog").id || "task-tab-context");
             contextToggle.setAttribute("aria-expanded", String(Boolean(active)));
-            if (title) {
-                const label = (active ? "Скрыть: " : "Открыть: ") + title;
+            if (label) {
                 contextToggle.setAttribute("aria-label", label);
                 contextToggle.title = label;
+            }
+            if (embedded) {
+                window.parent.postMessage(
+                    {
+                        type: "task-editor-context",
+                        visible: Boolean(target),
+                        expanded: Boolean(active),
+                        label: label || contextToggle.getAttribute("aria-label") || "",
+                        title: label || contextToggle.title || "",
+                    },
+                    window.location.origin
+                );
             }
         }
         if (active) {
@@ -145,13 +162,25 @@
     }
 
     if (context) register(context, contextToggle);
-    contextToggle?.addEventListener("click", () => {
+    const toggleContextPanel = () => {
         if (active) showPanel(null);
         else if (desiredPanel()) {
             returnFocus = contextToggle;
             showPanel(desiredPanel());
         }
-    });
+    };
+    contextToggle?.addEventListener("click", toggleContextPanel);
+    if (embedded) {
+        window.addEventListener("message", event => {
+            if (event.origin !== window.location.origin || event.source !== window.parent) return;
+            if (event.data?.type === "task-editor-context-hosted") {
+                contextHosted = true;
+                if (contextToggle) contextToggle.hidden = true;
+            } else if (event.data?.type === "task-editor-context-toggle") {
+                toggleContextPanel();
+            }
+        });
+    }
 
     function syncTab() {
         const content = tabContent();

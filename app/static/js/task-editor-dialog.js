@@ -3,6 +3,7 @@
     const frame = dialog ? dialog.querySelector("iframe") : null;
     const heading = dialog ? dialog.querySelector("#task-dialog-heading") : null;
     const returnManualBtn = dialog ? dialog.querySelector("[data-dialog-return-manual]") : null;
+    const dialogContextToggle = dialog ? dialog.querySelector("[data-dialog-context-toggle]") : null;
     const dialogCloseBtn = dialog ? dialog.querySelector('header form[method="dialog"] button') : null;
     const loader = dialog ? dialog.querySelector("[data-dialog-loader]") : null;
     let frameResizeObserver = null;
@@ -963,6 +964,25 @@
             });
         }
 
+        function setDialogContextState(data) {
+            if (!dialogContextToggle) return;
+            const visible = Boolean(data?.visible);
+            dialogContextToggle.hidden = !visible;
+            dialogContextToggle.setAttribute("aria-expanded", String(Boolean(data?.expanded)));
+            if (typeof data?.label === "string" && data.label) {
+                dialogContextToggle.setAttribute("aria-label", data.label);
+            }
+            if (typeof data?.title === "string" && data.title) {
+                dialogContextToggle.title = data.title;
+            }
+        }
+
+        if (dialogContextToggle) {
+            dialogContextToggle.addEventListener("click", () => {
+                frame.contentWindow?.postMessage({ type: "task-editor-context-toggle" }, window.location.origin);
+            });
+        }
+
         window.addEventListener("message", (event) => {
             if (event.origin !== window.location.origin || !dialog.open || isClosing ||
                 event.source !== frame.contentWindow || (previousFrameDocument && frame.contentDocument === previousFrameDocument)) {
@@ -970,6 +990,13 @@
             }
             if (event.data?.type === "task-editor-instructions") {
                 setInstructionsOpen(event.data.open === true);
+            } else if (event.data?.type === "task-editor-context") {
+                setDialogContextState(event.data);
+                frame.contentWindow?.postMessage({ type: "task-editor-context-hosted" }, window.location.origin);
+            } else if (event.data?.type === "task-editor-context-focus") {
+                if (dialogContextToggle && !dialogContextToggle.hidden) {
+                    dialogContextToggle.focus({ preventScroll: true });
+                }
             } else if (event.data?.type === "task-editor-dirty") {
                 iframeDirty = Boolean(event.data.dirty);
             } else if (event.data?.type === "task-editor-saved") {
@@ -1001,6 +1028,9 @@
             setDialogLoading(false);
             iframeDirty = false;
             setInstructionsOpen(Boolean(frame.contentDocument?.querySelector(".task-workspace-grid.has-open-sidebar")));
+            if (dialogContextToggle) {
+                frame.contentWindow?.postMessage({ type: "task-editor-context-hosted" }, window.location.origin);
+            }
             try {
                 if (frame.contentDocument?.body) {
                     frame.contentDocument.body.dataset.embedded = "1";
@@ -1023,6 +1053,7 @@
             isClosing = false;
             dialog.classList.remove("is-open", "is-closing");
             setInstructionsOpen(false);
+            setDialogContextState({ visible: false, expanded: false });
             setReturnManual("");
             setDialogLoading(false);
             previousFrameDocument = null;

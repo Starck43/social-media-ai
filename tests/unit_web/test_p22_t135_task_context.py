@@ -171,18 +171,18 @@ def chat_fixture(task_id=135):
 def test_context_uses_only_existing_task_data_and_leaves_actions_in_main():
     soup = BeautifulSoup(render(contexts=True), "html.parser")
     manage = soup.select_one('[data-hub-tab-pane="manage"]')
+    assert not manage.select_one("#task-actions-heading")
     seq = [
         manage.select_one(selector)
         for selector in (
-            "#task-actions-heading",
+            '.task-drawer-section--actions[aria-label="Действия с задачей"]',
             "#task-decisions-card",
             "#task-messaging-card",
             "#task-management-runs",
         )
     ]
-    assert [e.get_text(strip=True) for e in manage.find_all(lambda x: x in seq)] == [
-        e.get_text(strip=True) for e in seq
-    ]
+    assert all(seq)
+    assert [e for e in manage.find_all(lambda x: x in seq)] == seq
     assert not soup.select_one('[aria-labelledby="task-decisions-card"].task-drawer-section')
     assert (
         soup.select_one('[data-task-context-tab="manage"]').get_text(strip=True) == "Следующий запуск26.12.2026 09:00"
@@ -258,11 +258,14 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
             page.goto("https://task.test/web/tasks")
             page.get_by_role("link", name="Открыть карточку").click()
             card = page.frame_locator("[data-unified-editor-dialog] > iframe")
+            toggle = page.locator("[data-dialog-context-toggle]")
         else:
             page.goto("https://task.test/web/tasks/135?edit=1")
             card = page
+            toggle = card.locator("[data-task-context-toggle]")
         assert card.locator("html").evaluate("el => el.classList.contains('dark')") == dark
-        toggle = card.locator("[data-task-context-toggle]")
+        if embedded:
+            expect(card.locator("[data-task-context-toggle]")).to_be_hidden()
         method = card.locator("[data-methodology-sidebar]")
         context = card.locator("[data-task-context-panel]")
         expect(method).to_be_hidden()
@@ -276,15 +279,13 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
             expect(
                 card.locator('.task-instructions-layer[aria-labelledby="task-methodology-title"][open]:not(:modal)')
             ).to_have_count(1)
-            assert method.evaluate(
-                """e => {
+            assert method.evaluate("""e => {
                 const grid = e.closest("[data-task-workspace-grid]");
                 const tabs = grid.querySelector(".task-drawer-tabs").getBoundingClientRect();
                 return getComputedStyle(grid).borderTopWidth === "1px" &&
                     e.getBoundingClientRect().right >= grid.getBoundingClientRect().right - 1 &&
                     tabs.top > grid.getBoundingClientRect().top + 6;
-            }"""
-            )
+            }""")
         page.keyboard.press("Escape")
         expect(method).to_be_hidden()
         expect(instructions).to_be_focused()

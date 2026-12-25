@@ -891,12 +891,14 @@
             <div class="task-methodology-setup-content">
                 {% if methodology_state | default('unavailable') == 'unconfigured' %}
                     <strong>Инструкция ещё не настроена</strong>
-                    {% if has_type_settings %}
-                        <p class="task-editor-meta">Выберите сценарий анализа в мастере настройки задачи. Он откроется в новой вкладке.</p>
+                    {% if has_type_settings and (_automation.get('scenarios') or _automation.get('can_create_scenario')) %}
+                        <p class="task-editor-meta">Выберите или создайте сценарий анализа в мастере настройки задачи. Он откроется в новой вкладке.</p>
                         <a class="ui-button ui-button-soft"
                            href="/web/tasks/{{ task.id }}/automation?step=scenario" target="_blank" rel="noopener">
                             {{ icon('sliders') }}<span>Мастер настройки сценария</span>
                         </a>
+                    {% elif has_type_settings %}
+                        <p class="task-editor-meta">Нет доступных сценариев анализа и права создать новый.</p>
                     {% else %}
                         <p class="task-editor-meta">Тип этой автоматизации нельзя изменить в карточке задачи.</p>
                     {% endif %}

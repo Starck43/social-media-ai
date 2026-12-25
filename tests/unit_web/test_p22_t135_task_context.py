@@ -30,6 +30,7 @@ def render(
     methodology_overrides=None,
     task_overrides=None,
     methodology_state=None,
+    automation=None,
 ):
     env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
     env.globals.update(
@@ -86,6 +87,7 @@ def render(
         can_manage=editor,
         methodology_panel=panel,
         methodology_state=methodology_state,
+        automation=automation if automation is not None else {},
         actions={
             "actions": [{"reference": ref} for ref in refs],
             "latest_run": {"status": "done", "run_id": 44},

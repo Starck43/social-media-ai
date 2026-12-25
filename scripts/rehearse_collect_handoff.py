@@ -21,7 +21,6 @@ from app.services.planner.legacy_migration import (
     _agent_access_fingerprint,
     _agent_fingerprint,
     _agent_source_ids,
-    _canonical_values_from_agent,
     compatibility_writer,
 )
 from app.services.planner.tasks import PlannerUnavailable
@@ -31,6 +30,7 @@ from app.services.task_run_admission import CANONICAL_JOB_TYPE, _digest
 from app.services.task_run_triggers import task_trigger_service
 from app.tasks.cron import next_run_at
 from app.types import ActionType
+from scripts.backfill_legacy_tasks import _canonical_values_from_agent
 from scripts.rehearse_task_fence import _check_target
 
 

@@ -15,8 +15,9 @@ from app.models.planner import LegacyTaskId, Task, TaskBackfillRecord
 from app.models.planner.task_decision import TaskDecision
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
-from app.services.planner.legacy_migration import compatibility_writer, legacy_backfill_service, project_legacy_task
+from app.services.planner.legacy_migration import compatibility_writer, project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+from scripts.backfill_legacy_tasks import legacy_backfill_service
 from tests.shared.legacy_task_creation import persist_task_create, seed_legacy_mirror
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -530,7 +531,7 @@ async def test_obsolete_backfill_and_mirror_writes_stop_before_changes(workspace
                     elif operation == "delete":
                         await compatibility_writer.delete_agent(db, stale)
                     else:
-                        await compatibility_writer.link_execution(
+                        await legacy_backfill_service.link_execution(
                             db,
                             tenant_id=tenant,
                             from_task_id=mirror.id,

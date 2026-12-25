@@ -70,7 +70,7 @@ async def test_refresh_locks_one_existing_target_without_assignment_and_rolls_ba
             assert await db.scalar(select(TaskLink).filter_by(tenant_id=tenant)) is None
 
 
-@pytest.mark.parametrize("fault", ["deleted_task", "tombstone", "ambiguous"])
+@pytest.mark.parametrize("fault", ["deleted_task", "tombstone", "ambiguous", "array", "attachment"])
 async def test_refresh_never_restores_an_unreadable_target(workspace, fault):
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
@@ -79,6 +79,10 @@ async def test_refresh_never_restores_an_unreadable_target(workspace, fault):
             alias = (await db.scalars(select(LegacyTaskId).filter_by(tenant_id=row.tenant_id, task_id=task.id))).one()
             if fault == "deleted_task":
                 task.deleted_at = datetime.now(timezone.utc)
+            elif fault == "array":
+                alias.details = ["ambiguous"]
+            elif fault == "attachment":
+                alias.details = {**alias.details, "attached": 0}
             else:
                 alias.details = {**alias.details, "deleted": True if fault == "tombstone" else "false"}
             row.name = "Must not be published"

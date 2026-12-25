@@ -14,13 +14,14 @@ from app.models.planner import LegacyTaskId, TaskPlanBinding, TaskPlanRevision
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.planner import query_source_spec
 from app.services.planner.canonical_tasks import task_service
-from app.services.planner.legacy_migration import LegacyMappingConflict, _canonical_values_from_agent, fingerprint
+from app.services.planner.legacy_migration import LegacyMappingConflict, fingerprint
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
 from app.services.social.vk_task_access import plan_required_methods
 from app.services.task_execution_plans import _binding_vk_required_methods, _permits
 from app.services.task_plans import parse_task_plan
 from app.tasks.cron import next_run_at
 from app.types import ActionType, PlatformType, SourceType
+from scripts.backfill_legacy_tasks import _canonical_values_from_agent
 from scripts.rehearse_collect_handoff import _locked, _plan, _require
 from scripts.rehearse_task_fence import _check_target
 

@@ -22,12 +22,12 @@ from app.models.planner.task_run import TaskRun
 from app.services import task_run_crm
 from app.services.ai.scenario_templates import expand_template
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.legacy_migration import legacy_backfill_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.types import ActionType
 from app.utils.crypto import encrypt_secret
 from app.web import task_editor
+from scripts.backfill_legacy_tasks import legacy_backfill_service
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.support.schema_guard import require_isolated_schema
 

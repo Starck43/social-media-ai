@@ -116,7 +116,8 @@ async def test_ownership_and_source_changes_stop_transfer(drill, workspace, vk_s
 @pytest.mark.usefixtures("drill")
 async def test_backfill_rechecks_preloaded_alias_after_concurrent_transfer(workspace, vk_sources):
     from app.models.planner import LegacyTaskId, TaskBackfillRun
-    from app.services.planner.legacy_migration import LegacyExecutionTransferred, legacy_backfill_service
+    from app.services.planner.legacy_migration import LegacyExecutionTransferred
+    from scripts.backfill_legacy_tasks import legacy_backfill_service
 
     tenant = workspace.tenants[0].id
     with workspace.scope():

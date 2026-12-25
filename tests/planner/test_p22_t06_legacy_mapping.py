@@ -10,12 +10,11 @@ from app.services.planner.legacy_migration import (
     PLANNER_NAMESPACE,
     LegacyIdentityError,
     LegacyMappingConflict,
-    _canonical_values_from_agent,
-    _proven_agent_owner,
     _validate_reference,
     compatibility_writer,
     fingerprint,
 )
+from scripts.backfill_legacy_tasks import _canonical_values_from_agent, _proven_agent_owner, legacy_backfill_service
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 __source_only__ = True
@@ -91,7 +90,7 @@ async def test_link_execution_rejects_self_reference_before_database_access():
             raise AssertionError("self-links must be rejected before querying")
 
     with pytest.raises(LegacyIdentityError, match="task_link_self_reference"):
-        await compatibility_writer.link_execution(
+        await legacy_backfill_service.link_execution(
             Session(),
             tenant_id=11,
             from_task_id=4,
@@ -127,9 +126,6 @@ async def test_first_attachment_preserves_the_planner_title(monkeypatch):
     async def no_mapping(*_args, **_kwargs):
         return None
 
-    async def no_alias(*_args, **_kwargs):
-        return None
-
     async def source_ids(*_args, **_kwargs):
         return []
 
@@ -138,7 +134,6 @@ async def test_first_attachment_preserves_the_planner_title(monkeypatch):
 
     monkeypatch.setattr(compatibility_writer, "_database_session", lambda _session: True)
     monkeypatch.setattr(compatibility_writer, "_mapping", no_mapping)
-    monkeypatch.setattr(compatibility_writer, "_alias", no_alias)
     monkeypatch.setattr(compatibility_writer, "_source_updated_at", updated_at)
     monkeypatch.setattr("app.services.planner.legacy_migration._agent_source_ids", source_ids)
 
@@ -174,9 +169,6 @@ async def test_standalone_schedule_still_mirrors_its_title(monkeypatch):
     async def mapped(*_args, **_kwargs):
         return mapping
 
-    async def no_alias(*_args, **_kwargs):
-        return None
-
     async def source_ids(*_args, **_kwargs):
         return []
 
@@ -185,7 +177,6 @@ async def test_standalone_schedule_still_mirrors_its_title(monkeypatch):
 
     monkeypatch.setattr(compatibility_writer, "_database_session", lambda _session: True)
     monkeypatch.setattr(compatibility_writer, "_mapping", mapped)
-    monkeypatch.setattr(compatibility_writer, "_alias", no_alias)
     monkeypatch.setattr(compatibility_writer, "_source_updated_at", updated_at)
     monkeypatch.setattr("app.services.planner.legacy_migration._agent_source_ids", source_ids)
 
@@ -195,6 +186,8 @@ async def test_standalone_schedule_still_mirrors_its_title(monkeypatch):
     assert task.title_encrypted == "New schedule"
     assert task.version == 3
     assert task.series_id == task.id
+    assert mapping.task_id == task.id and mapping.details["attached"] is False
+    assert mapping.source_fingerprint and mapping.access_fingerprint
 
 
 @pytest.mark.asyncio
@@ -218,7 +211,7 @@ async def test_backfill_accepts_only_the_signed_brief_recipient(monkeypatch):
         assert (tenant_id, user_id) == (11, 23)
         return 23
 
-    monkeypatch.setattr("app.services.planner.legacy_migration._workspace_owner", workspace_owner)
+    monkeypatch.setattr("scripts.backfill_legacy_tasks._workspace_owner", workspace_owner)
 
     assert await _proven_agent_owner(object(), _agent(job_type="social.brief")) == 23
 

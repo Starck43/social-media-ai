@@ -46,6 +46,7 @@ async def seed_legacy_mirror(
 ) -> Task | None:
     """Reproduce an issued mapping in the fixture transaction, with the real lock and ownership checks."""
     from app.services.planner.legacy_migration import _agent_reference, _agent_source_ids, compatibility_writer
+    from scripts.backfill_legacy_tasks import legacy_backfill_service
 
     if not compatibility_writer._database_session(session):
         return None
@@ -53,7 +54,7 @@ async def seed_legacy_mirror(
     reference = _agent_reference(row)
     mapping = await compatibility_writer._mapping(session, reference)
     if owner_user_id is None:
-        await compatibility_writer._alias_unresolved(
+        await legacy_backfill_service._alias_unresolved(
             session,
             row=row,
             mapping=mapping,
@@ -62,7 +63,7 @@ async def seed_legacy_mirror(
             details={"source_table": "agent_tasks", "job_type": row.job_type},
         )
         return None
-    return await compatibility_writer._write_agent(
+    return await legacy_backfill_service._write_agent(
         session,
         row,
         reference,

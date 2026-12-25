@@ -186,3 +186,184 @@ async def test_snapshot_retirement_preserves_manual_identity(workspace):
             await point.rollback()
             assert await check_guards(db)
             assert await db.scalar(select(DigestRun.id).filter_by(tenant_id=tenant)) is None
+
+
+@pytest.mark.parametrize("identity", [True, "1", 0, -1, 2**31])
+async def test_bad_digest_reference_stops_before_sql(workspace, identity):
+    from app.services.digest.snapshot_factory import SnapshotError, lock_digest_schedule
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            with observed_sql() as queries, observed_schedule_imports() as imports:
+                with pytest.raises(DeliveryFailure, match="schedule_unavailable"):
+                    await assert_legacy_allowed(agent_task_id=identity, period="day")
+                assert not await lock_digest_schedule(db, tenant, identity)
+                with pytest.raises(SnapshotError, match="Invalid digest snapshot"):
+                    await create_snapshot_in_session(
+                        db,
+                        agent_task_id=identity,
+                        content="Frozen",
+                        period="day",
+                        period_start=DUE.date(),
+                        period_end=DUE.date(),
+                    )
+            assert queries == [] and imports == []
+
+
+async def test_digest_lock_requires_the_selected_workspace(workspace):
+    from app.services.digest.snapshot_factory import lock_digest_schedule
+    from tests.shared.legacy_task_creation import create_legacy_schedule
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    tenant, other = workspace.tenants
+    with workspace.scope():
+        schedule = await create_legacy_schedule(name="Archived", job_type="digest", cron_expr="@once", is_active=False)
+        async with async_session_maker() as db:
+            with observed_sql() as queries:
+                assert await lock_digest_schedule(db, tenant.id, schedule.id)
+            assert "FOR SHARE" in queries[-1] and "payload" not in queries[-1]
+            await db.rollback()
+            with workspace.scope(1):
+                assert not await lock_digest_schedule(db, other.id, schedule.id)
+            for scope in (workspace.scope(1), tenant_scope(tenant.id, bypass=True)):
+                with scope, observed_sql() as queries, observed_schedule_imports() as imports:
+                    assert not await lock_digest_schedule(db, tenant.id, schedule.id)
+                assert imports == []
+                assert not any("FROM t12_drill.agent_tasks" in query for query in queries)
+
+
+@pytest.mark.parametrize("lock", [False, True])
+async def test_digest_claim_rechecks_cached_job_before_schedule(workspace, lock):
+    from sqlalchemy import update
+
+    from app.services.digest.job_delivery import _owned_job
+    from tests.shared.legacy_task_creation import create_legacy_schedule
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
+    with workspace.scope():
+        task = await create_legacy_schedule(name="Claim", job_type="digest", cron_expr="@once", is_active=True)
+        async with async_session_maker() as db, db.begin():
+            job = Job(
+                tenant_id=task.tenant_id,
+                agent_task_id=task.id,
+                job_type="digest",
+                status="running",
+                run_at=DUE,
+                started_at=DUE,
+                attempts=1,
+            )
+            db.add(job)
+            await db.flush()
+        async with async_session_maker() as reader:
+            cached = await reader.get(Job, job.id)
+            assert await _owned_job(reader, cached) is cached
+            async with async_session_maker() as writer, writer.begin():
+                await writer.execute(update(Job).where(Job.id == job.id).values(attempts=2))
+            with observed_schedule_imports() as imports, pytest.raises(DeliveryFailure, match="job_claim_lost"):
+                await _owned_job(reader, cached, lock=lock)
+            assert imports == [] and cached.attempts == 1
+            await reader.rollback()
+
+
+@pytest.mark.parametrize("field", ["id", "agent_task_id"])
+async def test_digest_claim_rejects_overflow_before_lookup(workspace, field):
+    from app.services.digest.job_delivery import _owned_job
+    from tests.shared.maintenance_storage import observed_sql
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            job = Job(
+                id=7,
+                tenant_id=workspace.tenants[0].id,
+                job_type="digest",
+                status="running",
+                run_at=DUE,
+                started_at=DUE,
+                attempts=1,
+            )
+            setattr(job, field, 2**31)
+            with observed_sql() as queries, pytest.raises(DeliveryFailure, match="job_claim_lost"):
+                await _owned_job(db, job)
+            assert queries == []
+
+
+async def test_digest_claim_and_snapshot_check_different_schedule_conditions(workspace):
+    from app.services.digest.job_delivery import _owned_job
+    from app.services.digest.snapshot_factory import lock_digest_schedule
+    from tests.shared.legacy_task_creation import create_legacy_schedule
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            for kind in ("digest", "collect"):
+                task = await create_legacy_schedule(
+                    session=db, name=kind, job_type=kind, cron_expr="@once", is_active=False
+                )
+                job = Job(
+                    tenant_id=tenant,
+                    agent_task_id=task.id,
+                    job_type="digest",
+                    status="running",
+                    run_at=DUE,
+                    started_at=DUE,
+                    attempts=1,
+                )
+                db.add(job)
+                await db.flush()
+                assert await lock_digest_schedule(db, tenant, task.id) is (kind == "digest")
+                with pytest.raises(DeliveryFailure, match="schedule_unavailable"):
+                    await _owned_job(db, job)
+                task.is_active = True
+                await db.flush()
+                if kind == "digest":
+                    assert await _owned_job(db, job, lock=True) is job
+                else:
+                    with pytest.raises(DeliveryFailure, match="schedule_unavailable"):
+                        await _owned_job(db, job)
+
+
+async def test_manual_digest_after_committed_contraction_and_restoration(workspace):
+    import os
+    from uuid import uuid4
+
+    from app.services.digest.job_delivery import _owned_job
+    from app.services.digest.snapshot_factory import lock_digest_schedule
+    from tests.shared.legacy_task_creation import create_legacy_schedule
+    from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports, observed_sql
+
+    if not os.getenv("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires the named disposable clone for committed removal")
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with committed_contraction(), async_session_maker() as db:
+            job = Job(tenant_id=tenant, job_type="digest", status="running", run_at=DUE, started_at=DUE, attempts=1)
+            db.add_all(
+                [
+                    job,
+                    TenantChannel(
+                        tenant_id=tenant,
+                        channel="telegram",
+                        chat_id=f"saved-{uuid4().hex}",
+                        is_active=True,
+                        is_digest_target=True,
+                    ),
+                ]
+            )
+            await db.flush()
+            request = dict(content="Frozen", period="day", period_start=DUE.date(), period_end=DUE.date())
+            with observed_schedule_imports(managers=True) as imports, observed_sql() as queries:
+                assert await _owned_job(db, job, lock=True) is job
+                with pytest.raises(TenantContextError, match="Snapshot schedule unavailable"):
+                    await create_snapshot_in_session(db, agent_task_id=17, **request)
+                ref = await create_snapshot_in_session(db, **request)
+                assert (await db.get(DigestRun, ref.run_id)).agent_task_id is None
+            assert imports == []
+            assert not any("FROM t12_drill.agent_tasks" in query for query in queries)
+            await db.rollback()
+        async with async_session_maker() as db:
+            task = await create_legacy_schedule(session=db, name="Restored", job_type="digest", cron_expr="@once")
+            assert await lock_digest_schedule(db, tenant, task.id)
+            assert await db.get(DigestRun, ref.run_id) is None
+            await db.rollback()

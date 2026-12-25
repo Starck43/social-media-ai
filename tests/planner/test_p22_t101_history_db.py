@@ -656,8 +656,40 @@ async def test_exact_terminal_job_reuses_its_report_receipt(history, status):
     with observed_sql() as statements:
         assert await _bind_report(old.id, first.id) == reference
     assert "FOR UPDATE" in statements[0] and "FROM t12_drill.jobs" in statements[0]
-    assert any("FROM t12_drill.agent_tasks" in sql for sql in statements[1:])
+    (lookup,) = [i for i, sql in enumerate(statements) if "FROM t12_drill.agent_tasks" in sql]
+    assert any("pg_trigger" in sql for sql in statements[1:lookup])
+    assert "payload" not in statements[lookup]
     assert not any("INSERT" in sql for sql in statements)
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        {"run_id": True, "generation": "issued"},
+        {"run_id": 2**31, "generation": "issued"},
+        {"run_id": 17, "generation": " "},
+        {"run_id": 17, "generation": "issued", "extra": 1},
+    ],
+)
+async def test_damaged_report_receipt_never_resolves_or_rebuilds(history, receipt):
+    old, _, (first, _, _) = history
+    report = {"text": "Private", "report_start": "2026-10-01", "report_end": "2026-10-07"}
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, first.id)
+        job.result = {
+            "pipeline": {"stages": {"digest": {"state": "completed", "result": report}}},
+            "task_digest_delivery": receipt,
+        }
+    with observed_sql() as queries, observed_schedule_imports() as imports:
+        with pytest.raises(ValueError, match="Task digest receipt requires review"):
+            await _bind_report(old.id, first.id)
+    assert imports == []
+    assert not any(
+        "FROM t12_drill.agent_tasks" in sql or "INSERT" in sql or "UPDATE t12_drill.jobs" in sql for sql in queries
+    )
+    async with async_session_maker() as db:
+        assert (await db.get(Job, first.id)).result["task_digest_delivery"] == receipt
 
 
 async def test_missing_report_after_committed_contraction(workspace):

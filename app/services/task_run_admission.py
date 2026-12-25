@@ -562,15 +562,17 @@ class TaskRunService:
         from app.services.task_run_worker import project_job_status
 
         task = await authorize_task_run(session, task_id, lock=True)
-        observed = (
-            await session.execute(
-                select(TaskRun.job_id).where(
-                    TaskRun.id == run_id, TaskRun.tenant_id == task.tenant_id, TaskRun.task_id == task.id
-                )
-            )
-        ).one_or_none()
+        observed = await session.scalar(
+            select(TaskRun)
+            .where(TaskRun.id == run_id, TaskRun.tenant_id == task.tenant_id, TaskRun.task_id == task.id)
+            .execution_options(populate_existing=True)
+        )
         if observed is None:
             raise TaskRunAdmissionError("run_unavailable")
+        if observed.status == "cancelled":
+            return _receipt(observed)
+        if observed.status not in ACTIVE_RUN_STATUSES:
+            raise TaskRunAdmissionError("run_not_active")
         job = None
         if observed.job_id is not None:
             job = await session.scalar(

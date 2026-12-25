@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,6 +14,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import OutcomeAck
 from app.jobs.dispatcher import execute_job
+from app.models import Job
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskPlanBinding, TaskRun, TaskTrigger
 from app.services.monitoring.collector import ContentCollector
@@ -52,7 +54,7 @@ async def _schedule(source_id):
     return trigger
 
 
-async def _execute(trigger):
+async def _claim(trigger):
     tenant, due = trigger.tenant_id, trigger.next_due_at
     with tenant_scope(tenant):
         ticks = await asyncio.gather(*(task_trigger_service.tick(tenant, due) for _ in range(2)))
@@ -63,10 +65,15 @@ async def _execute(trigger):
         assert run.principal_id == trigger.principal_id and run.payer_user_id is None
     claims = await asyncio.gather(*(JobManager.claim_job(run.job_id, now=due) for _ in range(2)))
     (claim,) = [item for item in claims if item is not None]
+    return run, claim
+
+
+async def _execute(trigger):
+    run, claim = await _claim(trigger)
     outcome = await execute_job(claim, handle_task_run)
     assert outcome.acknowledgement == OutcomeAck.DONE and not outcome.notification_projection_failed
-    with tenant_scope(tenant):
-        assert (await task_trigger_service.tick(tenant, due))["enqueued"] == 0
+    with tenant_scope(run.tenant_id):
+        assert (await task_trigger_service.tick(run.tenant_id, run.occurrence_at))["enqueued"] == 0
     return run
 
 
@@ -98,5 +105,35 @@ async def test_selected_collection_without_schedule_storage(workspace, vk_source
             assert sql and not any(
                 re.search(r'\b(?:FROM|JOIN|UPDATE|INTO)\s+["\w.]*agent_task(?:s|_sources)\b', s, re.I) for s in sql
             )
+    finally:
+        await purge_tenant_audit_events(workspace.tenants[0].id)
+
+
+@pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires disposable contraction clone")
+@pytest.mark.parametrize("stop", ["cancel", "stale"])
+async def test_running_collection_cannot_replay_after_stop(workspace, vk_sources, stop):
+    try:
+        async with committed_contraction():
+            with workspace.scope():
+                trigger = await _schedule(vk_sources[0])
+            run, claim = await _claim(trigger)
+            if stop == "cancel":
+                with workspace.scope():
+                    first = await work_tasks.work_task_cancel_run(run.task_id, run.id)
+                    assert first["status"] == "cancelled"
+                    assert await work_tasks.work_task_cancel_run(run.task_id, run.id) == first
+                expected = "cancelled"
+            else:
+                async with async_session_maker() as db, db.begin():
+                    (await db.get(Job, claim.id)).locked_at = datetime.now(timezone.utc) - timedelta(hours=2)
+                with tenant_scope(run.tenant_id):
+                    assert await JobManager().reap_stale(timeout_minutes=30) == 1
+                expected = "unknown"
+            with tenant_scope(run.tenant_id):
+                assert (await task_trigger_service.tick(run.tenant_id, run.occurrence_at))["enqueued"] == 0
+            assert await JobManager.claim_job(claim.id, now=run.occurrence_at) is None
+            with workspace.scope():
+                (receipt,) = (await work_tasks.work_task_runs(run.task_id))["items"]
+                assert receipt["status"] == expected and receipt["run_id"] == run.id
     finally:
         await purge_tenant_audit_events(workspace.tenants[0].id)

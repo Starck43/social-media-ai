@@ -559,7 +559,10 @@ async def test_run_commands_preserve_disputed_job_and_receipt(workspace, provide
                 await task_run_service.cancel_run(receipt.task_id, receipt.run_id)
             else:
                 await task_run_service.admit_manual(
-                    receipt.task_id, expected_revision=receipt.revision, request_key="new", replace_run_id=receipt.run_id
+                    receipt.task_id,
+                    expected_revision=receipt.revision,
+                    request_key="new",
+                    replace_run_id=receipt.run_id,
                 )
     async with async_session_maker() as db:
         (run,) = (await db.scalars(select(TaskRun).filter_by(task_id=receipt.task_id))).all()

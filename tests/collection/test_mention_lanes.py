@@ -35,8 +35,8 @@ from app.models import CollectionLaneRun, Platform, Source
 from app.services.collection.intent import parse_collection_intent
 from app.services.collection.mention_lanes import mention_lane_queries, mention_note
 from app.services.collection.planner import query_source_spec
-from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.types import SourceType
+from scripts.migrations.schedule_links import add_schedule_sources, get_schedule_sources
 from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule

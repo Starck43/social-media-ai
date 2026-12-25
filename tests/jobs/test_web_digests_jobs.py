@@ -23,7 +23,7 @@ from app.web.digests import valid_period
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from app.models.scheduling.agent_task import AgentTask
+    from scripts.migrations.agent_task import AgentTask
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав"

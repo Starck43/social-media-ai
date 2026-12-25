@@ -11,7 +11,7 @@ from app.core.database import new_session
 from app.core.tenant_context import tenant_scope
 from app.models import LegacyTaskId
 from app.models.planner.canonical_task import Task
-from app.services.collection.schedule_sources import get_schedule_sources
+from scripts.migrations.schedule_links import get_schedule_sources
 from tests.api.test_api_permissions import _auth_headers, _drop, _platform_value, _register_owner
 from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks

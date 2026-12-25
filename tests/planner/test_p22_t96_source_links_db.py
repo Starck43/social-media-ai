@@ -20,12 +20,7 @@ from app.services.collection.source_deletion import SourceDeleteBlocked, delete_
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.monitoring.collector import ContentCollector
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.legacy_migration import (
-    LegacyMappingConflict,
-    _agent_fingerprint,
-    _agent_source_ids,
-    project_legacy_task,
-)
+from app.services.planner.legacy_migration import LegacyMappingConflict, _agent_fingerprint, project_legacy_task
 from app.services.task_creation import prepare_task_plan_create
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
@@ -33,6 +28,7 @@ from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import handle_task_run
 from app.tasks.cron import next_run_at
 from app.types import SourceType
+from scripts.migrations.schedule_transfer import _agent_source_ids
 from scripts.rehearse_collect_handoff import reverse, review, switch
 from tests.planner import test_p22_t85_collect_handoff_db as handoff
 from tests.shared.legacy_schedules import AgentTask, schedule_rows

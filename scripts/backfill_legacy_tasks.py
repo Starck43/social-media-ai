@@ -22,23 +22,20 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import async_session_maker
-from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, PlannerTask, Task, TaskBackfillRecord, TaskBackfillRun, TaskLink
 from app.models.planner.legacy import AGENT_NAMESPACE, PLANNER_NAMESPACE
-from app.services.collection.source_deletion import schedule_source_evidence
 from app.services.planner.legacy_identity import LegacyIdentityError, LegacyReference, resolve_legacy_task
 from app.services.planner.legacy_migration import (
     LegacyMappingConflict,
     _agent_access_fingerprint,
     _agent_fingerprint,
-    _agent_reference,
     _planner_access_fingerprint,
     _planner_fingerprint,
-    _require_agent_workspace,
     _timestamp,
-    compatibility_writer,
 )
 from app.tasks.schedule_storage import require_schedule_storage
+from scripts.migrations.schedule_archive import schedule_model, schedule_source_evidence
+from scripts.migrations.schedule_transfer import _agent_reference, _require_agent_workspace, compatibility_writer
 
 
 def _canonical_values_from_agent(row, owner_user_id: int) -> dict[str, Any]:
@@ -321,7 +318,7 @@ class LegacyBackfillService:
         _require_agent_workspace(run.tenant_id)
 
         # Verify the store before touching either cursor, including planner-only batches.
-        schedule = await JobManager._schedule_model(session)
+        schedule = await schedule_model(session)
         run.status = "running"
         processed = 0
         processed += await self._process_planner(session, run, limit)

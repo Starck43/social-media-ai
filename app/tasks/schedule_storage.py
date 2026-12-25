@@ -32,3 +32,9 @@ async def require_schedule_storage(session: AsyncSession, *, allow_parked: bool 
     """An empty lookup could authorize fallback work against unrelated sources."""
     if not await legacy_schedules_available(session, allow_parked=allow_parked):
         raise ScheduleRetired("retired_schedule_reference")
+
+
+async def require_retired_storage(session: AsyncSession, *, allow_parked: bool = False) -> None:
+    """Refuse a mixed build before omitting an old owner, quota or execution dependency."""
+    if await legacy_schedules_available(session, allow_parked=allow_parked):
+        raise RuntimeError("Schedule retirement required before starting canonical writers")

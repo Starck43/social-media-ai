@@ -15,7 +15,7 @@ from app.models.planner import LegacyTaskId
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.digest.job_delivery import finalize_digest_job
 from app.services.planner.legacy_migration import AGENT_NAMESPACE, _agent_fingerprint
-from app.tasks.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_commands import ScheduleCommands
 from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_digest_job_delivery import claim, execute
 from tests.jobs.test_digest_job_delivery import fake_build as fake_build

@@ -12,9 +12,9 @@ from app.core.database import async_session_maker
 from app.models import Job
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
-from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS, ensure_default_tasks
 from app.tasks.cron import next_run_at
+from scripts.migrations.schedule_links import add_schedule_sources, get_schedule_sources
 from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.legacy_admission import LegacyAdmission

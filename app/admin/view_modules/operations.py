@@ -9,8 +9,8 @@ from sqladmin.pagination import Pagination
 from starlette.responses import JSONResponse
 
 from app.admin import job_controls
-from app.models.managers.job_manager import JobManager, valid_job_key
-from app.tasks.schedule_storage import ScheduleRetired, legacy_schedules_available
+from app.models.managers.job_manager import valid_job_key
+from app.tasks.schedule_storage import legacy_schedules_available
 
 from ._shared import (
     ActionType,
@@ -149,10 +149,7 @@ class AgentTaskAdmin(BaseAdmin):
     @classmethod
     async def _history_model(cls, session):
         cls._workspace()
-        try:
-            return await JobManager._schedule_model(session)
-        except ScheduleRetired:
-            return None
+        return None
 
     @asynccontextmanager
     async def _reader(self):

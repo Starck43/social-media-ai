@@ -27,7 +27,7 @@ DEPENDENCIES = {
     "app/models/managers/relation_loading.py": ("app.models.managers.lookup_compiler",),
     "app/models/managers/job_manager.py": ("app.models.managers.job_lifecycle",),
     "tests/shared/legacy_schedule_inputs.py": ("app.jobs.source_activity",),
-    "tests/shared/legacy_schedules.py": ("app.tasks.schedule_commands", "tests.shared.legacy_schedule_inputs"),
+    "tests/shared/legacy_schedules.py": ("scripts.migrations.schedule_commands", "tests.shared.legacy_schedule_inputs"),
     "app/jobs/handlers.py": ("app.jobs.job_handlers.digest", "app.jobs.job_handlers.prune"),
     "app/services/ai/analyzer.py": ("app.services.ai.analysis_stats",),
     "app/services/ai/reporting.py": ("app.services.ai.report_scope",),

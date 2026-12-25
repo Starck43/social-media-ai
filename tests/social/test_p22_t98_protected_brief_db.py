@@ -33,7 +33,7 @@ from app.services.notifications.messenger import messenger_service
 from app.services.social import protected_brief_handoff as protected
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import JOB_TYPE, admit_due, save_settings
-from app.tasks.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_commands import ScheduleCommands
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.legacy_schedules import AgentTask

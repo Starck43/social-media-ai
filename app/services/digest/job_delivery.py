@@ -191,9 +191,11 @@ async def _job_lock(job: Any):
         attempted, resolved, acquired = False, False, False
         try:
             attempted = True
-            acquired, pid = (await connection.execute(text(
-                "SELECT pg_catalog.pg_try_advisory_lock(:key), pg_catalog.pg_backend_pid()"
-            ), {"key": key})).one()
+            acquired, pid = (
+                await connection.execute(
+                    text("SELECT pg_catalog.pg_try_advisory_lock(:key), pg_catalog.pg_backend_pid()"), {"key": key}
+                )
+            ).one()
             resolved = True
             await connection.commit()
             if not acquired:
@@ -232,16 +234,24 @@ async def _heartbeat(job: Any):
         await asyncio.sleep(20)
         async with async_session_maker() as session:
             async with session.begin():
-                changed = await session.execute(update(Job).where(
-                    Job.id == job.id, Job.tenant_id == _scope(), Job.status == "running",
-                    Job.attempts == job.attempts, Job.started_at == job.started_at,
-                ).values(locked_at=datetime.now(timezone.utc)))
+                changed = await session.execute(
+                    update(Job)
+                    .where(
+                        Job.id == job.id,
+                        Job.tenant_id == _scope(),
+                        Job.status == "running",
+                        Job.attempts == job.attempts,
+                        Job.started_at == job.started_at,
+                    )
+                    .values(locked_at=datetime.now(timezone.utc))
+                )
                 if changed.rowcount != 1:
                     raise DeliveryFailure("job_claim_lost")
 
 
 async def _request(job: Any, payload: dict[str, Any]) -> dict[str, Any]:
     from app.jobs.handlers import _load_task
+
     task = await _load_task(job.agent_task_id)
     if job.agent_task_id is not None and task is None:
         raise DeliveryFailure("schedule_unavailable")
@@ -261,10 +271,12 @@ async def _request(job: Any, payload: dict[str, Any]) -> dict[str, Any]:
         scenario_id = task.agent_scenario_id
     if scenario_id is not None:
         from app.models import AgentScenario
+
         if type(scenario_id) is not int or await AgentScenario.objects.get(id=scenario_id, is_active=True) is None:
             raise DeliveryFailure("scenario_unavailable")
     return {
-        "period": period, "source_ids": source_ids,
+        "period": period,
+        "source_ids": source_ids,
         "group_by": params.get("group_by") or payload.get("group_by") or "themes",
         "time_breakdown": bool(params.get("time_breakdown") or payload.get("time_breakdown")),
         "scenario_id": scenario_id,
@@ -273,6 +285,7 @@ async def _request(job: Any, payload: dict[str, Any]) -> dict[str, Any]:
 
 async def _reserve(job: Any, request: dict[str, Any]) -> dict[str, Any]:
     from app.services.digest.builder import period_bounds
+
     async with async_session_maker() as session:
         async with session.begin():
             row = await _owned_job(session, job, lock=True)
@@ -285,17 +298,28 @@ async def _reserve(job: Any, request: dict[str, Any]) -> dict[str, Any]:
                 raise DeliveryFailure("legacy_retry_has_no_original_reference")
             start, end = period_bounds(request["period"])
             if row.agent_task_id is not None:
-                existing = await session.scalar(select(DigestRun.id).where(
-                    DigestRun.tenant_id == _scope(), DigestRun.agent_task_id == row.agent_task_id,
-                    DigestRun.period_start == start, DigestRun.period_end == end,
-                ))
+                existing = await session.scalar(
+                    select(DigestRun.id).where(
+                        DigestRun.tenant_id == _scope(),
+                        DigestRun.agent_task_id == row.agent_task_id,
+                        DigestRun.period_start == start,
+                        DigestRun.period_end == end,
+                    )
+                )
                 if existing is not None:
                     raise DeliveryFailure("existing_window_requires_original_job")
             ref = {
-                "version": 1, "phase": "reserved", "token": uuid4().hex,
-                "period": request["period"], "start": start.isoformat(), "end": end.isoformat(),
-                "task_id": row.agent_task_id, "request": request,
-                "run_id": None, "generation": None, "build_started": False,
+                "version": 1,
+                "phase": "reserved",
+                "token": uuid4().hex,
+                "period": request["period"],
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "task_id": row.agent_task_id,
+                "request": request,
+                "run_id": None,
+                "generation": None,
+                "build_started": False,
             }
             row.result = {**(row.result or {}), REFERENCE_KEY: ref}
             return deepcopy(ref)
@@ -330,9 +354,13 @@ async def _bind(job: Any, ref: dict[str, Any], content: str, cost: float | None)
             if _reference(row.result) != ref:
                 raise DeliveryFailure("original_reference_changed")
             snapshot = await create_snapshot_in_session(
-                session, content=content, period=ref["period"],
-                period_start=date.fromisoformat(ref["start"]), period_end=date.fromisoformat(ref["end"]),
-                agent_task_id=row.agent_task_id, llm_cost=cost,
+                session,
+                content=content,
+                period=ref["period"],
+                period_start=date.fromisoformat(ref["start"]),
+                period_end=date.fromisoformat(ref["end"]),
+                agent_task_id=row.agent_task_id,
+                llm_cost=cost,
             )
             bound = {**ref, "phase": "bound", "run_id": snapshot.run_id, "generation": snapshot.generation}
             row.result = {**(row.result or {}), REFERENCE_KEY: bound}
@@ -344,12 +372,25 @@ async def _bind(job: Any, ref: dict[str, Any], content: str, cost: float | None)
 async def _validate_bound(job: Any, ref: dict[str, Any]) -> None:
     async with async_session_maker() as session:
         await _owned_job(session, job)
-        run = await session.scalar(select(DigestRun).where(DigestRun.id == ref["run_id"], DigestRun.tenant_id == _scope()))
-        if (run is None or run.agent_task_id != job.agent_task_id or run.period != ref["period"]
-            or run.period_start.isoformat() != ref["start"] or run.period_end.isoformat() != ref["end"]):
+        run = await session.scalar(
+            select(DigestRun).where(DigestRun.id == ref["run_id"], DigestRun.tenant_id == _scope())
+        )
+        if (
+            run is None
+            or run.agent_task_id != job.agent_task_id
+            or run.period != ref["period"]
+            or run.period_start.isoformat() != ref["start"]
+            or run.period_end.isoformat() != ref["end"]
+        ):
             raise DeliveryFailure("original_run_mismatch")
-        load_checkpoint(run.delivery_state, run_id=run.id, tenant_id=_scope(), generation=ref["generation"],
-                        content=run.content, splitter=SPLITTER_VERSION)
+        load_checkpoint(
+            run.delivery_state,
+            run_id=run.id,
+            tenant_id=_scope(),
+            generation=ref["generation"],
+            content=run.content,
+            splitter=SPLITTER_VERSION,
+        )
 
 
 async def _finish(job: Any, ref: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
@@ -359,9 +400,14 @@ async def _finish(job: Any, ref: dict[str, Any], result: dict[str, Any]) -> dict
             row = await _owned_job(session, job, lock=True)
             if _reference(row.result) != ref:
                 raise DeliveryFailure("original_reference_changed")
-            run = await session.scalar(select(DigestRun).where(
-                DigestRun.id == ref["run_id"], DigestRun.tenant_id == _scope(),
-            ).with_for_update())
+            run = await session.scalar(
+                select(DigestRun)
+                .where(
+                    DigestRun.id == ref["run_id"],
+                    DigestRun.tenant_id == _scope(),
+                )
+                .with_for_update()
+            )
             if run is None:
                 raise DeliveryFailure("original_run_missing")
             run.status = "sent" if result["status"] == "sent" else "failed"
@@ -376,6 +422,7 @@ async def _finish(job: Any, ref: dict[str, Any], result: dict[str, Any]) -> dict
 async def publish_checkpoint(run_id: int, generation: str, alive) -> dict[str, Any]:
     """Resume frozen transport parts with a caller-provided fresh authority fence."""
     from app.channels.registry import get_channel
+
     rate_limited = False
     async with locked_checkpoint(run_id, generation=generation) as store:
         state, _ = await store.load()
@@ -414,7 +461,9 @@ async def publish_checkpoint(run_id: int, generation: str, alive) -> dict[str, A
                 if outcome not in ("sent", "rejected", "uncertain", "blocked"):
                     outcome = "uncertain"
                 message_id = response.get("message_id") if isinstance(response, dict) else None
-                if outcome == "sent" and (not isinstance(message_id, str) or not message_id.strip() or message_id != message_id.strip()):
+                if outcome == "sent" and (
+                    not isinstance(message_id, str) or not message_id.strip() or message_id != message_id.strip()
+                ):
                     outcome = "uncertain"
                 await store.record_outcome(ti, pi, outcome, message_id=message_id if outcome == "sent" else None)
                 await asyncio.sleep(0.6)
@@ -453,6 +502,7 @@ async def _execute_digest_job(job: Any, payload: dict[str, Any], legacy_handler)
                     raise DeliveryFailure("summary_build_requires_reconciliation")
                 from app.services.digest.builder import _summarize, aggregate, period_bounds
                 from app.services.digest.render import render_digest
+
                 data, start, end = await aggregate(**request)
                 window = (ref["start"], ref["end"])
                 current_window = tuple(d.isoformat() for d in period_bounds(ref["period"]))
@@ -462,7 +512,9 @@ async def _execute_digest_job(job: Any, payload: dict[str, Any], legacy_handler)
                 ref = await _start_summary(job, ref)
                 summary, info = await _summarize(data)
                 raw_cost = info.get("cost")
-                cost = float(raw_cost) if type(raw_cost) in (int, float) and isfinite(raw_cost) and raw_cost >= 0 else None
+                cost = (
+                    float(raw_cost) if type(raw_cost) in (int, float) and isfinite(raw_cost) and raw_cost >= 0 else None
+                )
                 await _retain_cost(job, ref, cost)
                 data["llm"] = {**(data.get("llm") or {}), "model": info.get("model")}
                 content = render_digest(data, summary=summary)
@@ -534,13 +586,6 @@ async def finalize_digest_job(job: Any, *, result=None, failure=None, allow_retr
                     row.locked_at = None
                 else:
                     row.finished_at = now
-            if not retry and claim.agent_task_id is not None:
-                await JobManager._write_task_outcome(
-                    session,
-                    claim,
-                    status="ok" if failure is None else "failed",
-                    error=row.error,
-                    completed_at=now,
-                    refresh_alias=True,
-                )
+            if claim.agent_task_id is not None:
+                raise DeliveryFailure("retired_schedule_reference")
     return retry

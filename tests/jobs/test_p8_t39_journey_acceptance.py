@@ -34,7 +34,7 @@ from app.core.tenant_context import tenant_scope
 from app.models import Job, Source
 from app.models.managers.job_manager import JobManager
 from app.services.billing.payer import configure_current_personal_account
-from app.services.collection.schedule_sources import get_schedule_sources
+from scripts.migrations.schedule_links import get_schedule_sources
 from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 

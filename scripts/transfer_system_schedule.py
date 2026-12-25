@@ -16,7 +16,6 @@ from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, eligible_payer
-from app.services.collection.source_deletion import schedule_link_table
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.tasks.bootstrap import RETIRED_SOURCE_DEFAULTS
 from app.tasks.maintenance import (
@@ -28,6 +27,7 @@ from app.tasks.maintenance import (
     settled,
 )
 from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
+from scripts.migrations.schedule_archive import schedule_link_table, schedule_model
 from scripts.rehearse_task_fence import _check_target
 from scripts.task_cutover import _schema
 
@@ -144,7 +144,7 @@ async def _snapshot(db, tenant, task, schedule):
 
 
 async def inspect_schedule(db, tenant, task):
-    schedule = await JobManager._schedule_model(db)
+    schedule = await schedule_model(db)
     return (await _snapshot(db, tenant, task, schedule))[0]
 
 
@@ -186,7 +186,7 @@ async def _lock_schedule_tables(db, *, parking):
     await db.execute(
         text("LOCK TABLE " + ", ".join(f"{s}.{name}" for name in tables) + " IN SHARE ROW EXCLUSIVE MODE NOWAIT")
     )
-    return await JobManager._schedule_model(db)
+    return await schedule_model(db)
 
 
 async def park(db, tenant, task, expected):

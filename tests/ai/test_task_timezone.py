@@ -21,9 +21,9 @@ from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import Job, Platform, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.tasks.cron import next_run_at, resolve_tz
 from app.types import SourceType
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.legacy_enqueue import get_due, tick_tenant
 from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule

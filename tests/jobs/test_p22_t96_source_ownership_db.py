@@ -12,9 +12,10 @@ from app.models.planner import LegacyTaskId, TaskPlanRevision, TaskRun, TaskTrig
 from app.services.collection.planner import query_source_spec
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.legacy_migration import LegacyMappingConflict, _agent_source_ids
+from app.services.planner.legacy_migration import LegacyMappingConflict
 from app.services.task_execution_plans import execution_plan_service
 from app.types import SourceType
+from scripts.migrations.schedule_transfer import _agent_source_ids
 from scripts.rehearse_collect_handoff import review
 from scripts.rehearse_source_ownership import inspect_lane
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect

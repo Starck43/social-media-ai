@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from sqlalchemy import JSON, Column, Date, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Column, Date, Float, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped
 
@@ -31,7 +31,6 @@ class DigestRun(Base, TenantScopedMixin, TimestampMixin):
     id: Mapped[int] = Column(Integer, primary_key=True)
     agent_task_id: Mapped[int | None] = Column(
         Integer,
-        ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", ondelete="SET NULL"),
         nullable=True,
     )
     period: Mapped[str] = Column(String(10), nullable=False)

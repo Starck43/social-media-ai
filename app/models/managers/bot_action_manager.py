@@ -21,10 +21,11 @@ from app.core.access_catalog import workspace_grants
 from app.core.database import with_db_session
 from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id
+from app.tasks.schedule_storage import ScheduleRetired
 from app.types import ActionType, BotActionStatus
 
 from .base_manager import BaseManager
-from .job_manager import JobManager, valid_job_key
+from .job_manager import valid_job_key
 
 if TYPE_CHECKING:
     from ..actions.agent_action import BotAction
@@ -91,11 +92,7 @@ class BotActionManager(BaseManager["BotAction"]):
         tenant_id = current_tenant_id()
         if not valid_job_key(tenant_id) or not valid_job_key(task_id):
             return None
-        schedule = (await JobManager._schedule_table(session)).c
-        query = select(schedule.id, schedule.rate_limit_per_hour, schedule.cooldown_seconds).where(
-            schedule.tenant_id == tenant_id, schedule.id == task_id
-        )
-        return (await session.execute(query)).one_or_none()
+        raise ScheduleRetired("retired_schedule_reference")
 
     @with_db_session
     async def count_actions_in_window(
@@ -240,22 +237,12 @@ class BotActionManager(BaseManager["BotAction"]):
         if any(value is not None and not valid_job_key(value) for value in origin):
             raise PermissionError("Action reference outside origin workspace")
         if linked:
-            from app.models import Tenant
-
-            schedule = (await JobManager._schedule_table(session)).c
-            # Acquire the FK locks before insertion, in workspace, schedule and evidence order.
-            # A concurrent removal must fail validation without aborting the caller's transaction.
-            workspace = select(Tenant.id).where(Tenant.id == tenant_id).with_for_update(read=True, key_share=True)
-            if not await session.scalar(workspace):
-                raise PermissionError("Action origin workspace required")
-            references = {"agent_task_id": schedule, **references}
+            raise ScheduleRetired("retired_schedule_reference")
         for name, cls in references.items():
             identity = values.get(name)
             if identity is None:
                 continue
             query = select(cls.id).where(cls.id == identity, cls.tenant_id == tenant_id)
-            if linked:
-                query = query.with_for_update(read=True, key_share=True)
             if not await session.scalar(query):
                 raise PermissionError("Action reference outside origin workspace")
 

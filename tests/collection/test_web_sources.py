@@ -25,8 +25,8 @@ from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.types import PlatformRoleType, WorkspaceRoleType
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
@@ -366,7 +366,7 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
     task are all untouched.
     """
     from app.core.permissions import service_permission_scope
-    from app.services.collection.schedule_sources import get_schedule_sources
+    from scripts.migrations.schedule_links import get_schedule_sources
 
     client = await _client()
     user, tenant_id = await _register(client, "SrcDelScope")
@@ -417,8 +417,8 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
 async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
     """A paused task cannot lose its last explicit source and later widen."""
     from app.core.permissions import service_permission_scope
-    from app.services.collection.schedule_sources import get_schedule_sources
-    from app.tasks.schedule_commands import ScheduleCommands
+    from scripts.migrations.schedule_commands import ScheduleCommands
+    from scripts.migrations.schedule_links import get_schedule_sources
 
     client = await _client()
     user, tenant_id = await _register(client, "SrcDelPaused")
@@ -687,8 +687,8 @@ async def test_delete_refuses_a_source_an_active_task_reads():
     task no longer blocks: its schedule is off, the source may be retired.
     """
     from app.core.permissions import service_permission_scope
-    from app.services.collection.schedule_sources import get_schedule_sources
-    from app.tasks.schedule_commands import ScheduleCommands
+    from scripts.migrations.schedule_commands import ScheduleCommands
+    from scripts.migrations.schedule_links import get_schedule_sources
 
     client = await _client()
     user, tenant_id = await _register(client, "SrcDelActive")

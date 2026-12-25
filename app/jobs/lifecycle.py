@@ -155,14 +155,6 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *,
     )
 
 
-async def _history_policy(tenant_id: int) -> tuple[int, int] | None:
-    from app.models.managers.job_manager import JobManager
-
-    async with async_session_maker() as db:
-        payloads = await JobManager.retention_overrides(db, tenant_id)
-        return next((policy for payload in payloads if (policy := retention_policy(payload))), None)
-
-
 async def _expire_batches(criteria, batch_size: int) -> int:
     # Replay admission locks its parent before inserting the child. Skip busy
     # parents, then recheck on a fresh READ COMMITTED snapshot while still
@@ -226,14 +218,17 @@ async def cleanup_terminal_job_history(
             if tenant is None:
                 continue
             with tenant_scope(tenant.id):
-                policy = await _history_policy(tenant.id)
+                from app.tasks.schedule_storage import require_retired_storage
+
+                async with async_session_maker() as db:
+                    await require_retired_storage(db, allow_parked=True)
                 for status in ("done", "failed"):
                     criteria = _retention_delete_criteria(
                         tenant.id,
                         status,
-                        retention_cutoff(now, status, policy),
+                        retention_cutoff(now, status, None),
                         has_cursors=has_cursors,
-                        default_now=now if status == "done" and policy is None else None,
+                        default_now=now if status == "done" else None,
                     )
                     deleted_total += await _expire_batches(criteria, batch_size)
                 # Bound audit work independently of the shorter queue retention window.

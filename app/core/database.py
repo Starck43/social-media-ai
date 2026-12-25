@@ -142,6 +142,9 @@ async def init_db() -> None:
     """Validate the migrated database before starting web maintenance. Never issue DDL."""
     from sqlalchemy import text
 
+    from app.tasks.schedule_storage import require_retired_storage
+
     async with async_engine.begin() as conn:
         await conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         await _check_startup_schema(conn)
+        await require_retired_storage(conn)

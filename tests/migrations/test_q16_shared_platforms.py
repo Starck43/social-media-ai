@@ -31,7 +31,7 @@ def migration(monkeypatch):
             connection.execute(sa.text("SELECT pg_advisory_xact_lock(160120)"))
             module.op = Operations(MigrationContext.configure(connection))
             # Restore the two historical inputs to 0120 inside the fixture transaction.
-            for version in ("p22t101_social_sources", "0165_p22t27_drop_platform_params"):
+            for version in ("0189_p22t101_social_sources", "0165_p22t27_drop_platform_params"):
                 historical = import_module(f"migrations.versions.{version}")
                 monkeypatch.setattr(historical, "op", module.op)
                 historical.downgrade()

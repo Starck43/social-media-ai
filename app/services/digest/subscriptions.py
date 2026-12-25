@@ -28,12 +28,11 @@ from app.models.managers.job_manager import JobManager, valid_job_key
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.models.planner import TaskRun
 from app.models.planner.legacy import LegacyTaskId
-from app.services.collection.source_deletion import schedule_has_sources
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts
-from app.tasks.schedule_storage import delivery_paused
+from app.tasks.schedule_storage import ScheduleRetired, delivery_paused, require_retired_storage
 from app.types import ActionType
 
 PRESETS = {"day": "0 9 * * *", "week": "0 9 * * 1", "month": "0 9 1 * *"}
@@ -70,39 +69,16 @@ async def configure(session, task_id, period, *, timezone_name):
 
         protected_handoff.pause(subscription)
         subscription.is_active = False
-        await _stop_locked_alias(session, subscription)
+        await require_retired_storage(session)
     return subscription
 
 
-def _alias_identity(sub):
-    return dict(tenant_id=sub.tenant_id, id=sub.schedule_id, job_type=JOB_TYPE, name=f"task-digest:{sub.task_id}")
-
-
-async def _alias_model(session, sub):
-    if not valid_job_key(sub.tenant_id) or sub.tenant_id != _tenant() or not valid_job_key(sub.schedule_id):
-        raise PermissionError("subscription_occurrence_unavailable")
-    return await JobManager._schedule_model(session)
-
-
 async def _restoration_marker(session, sub):
-    # Ordinary legacy handoff can rotate the schedule name. Recognition needs
-    # only its scoped payload. Signed restoration rechecks full identity under lock.
-    model = await _alias_model(session, sub)
-    query = select(model.payload).filter_by(tenant_id=sub.tenant_id, id=sub.schedule_id, job_type=JOB_TYPE)
-    return (await session.execute(query)).one_or_none()
+    raise ScheduleRetired("retired_schedule_reference")
 
 
 async def _versioned_alias(session, sub, *, lock=False):
-    """Read one schedule and its transaction version from the same row image."""
-    model = await _alias_model(session, sub)
-    query = (
-        select(model, literal_column(f"{model.__tablename__}.xmin::text"))
-        .filter_by(**_alias_identity(sub))
-        .execution_options(populate_existing=True)
-    )
-    if lock:
-        query = query.with_for_update(nowait=True)
-    return (await session.execute(query)).one_or_none()
+    raise ScheduleRetired("retired_schedule_reference")
 
 
 def _matches_preset(sub, alias):
@@ -131,73 +107,6 @@ async def _other_writer(session, alias):
     return await session.scalar(select(mapping.exists() | brief.exists()))
 
 
-async def _stop_locked_alias(session, sub, *, nowait=False):
-    """The caller locked the subscription. Recheck the current definition before mutating its schedule."""
-    if not valid_job_key(sub.schedule_id):
-        return None
-    model = await JobManager._history_schedule(session, sub.tenant_id)
-    if model is None:
-        return None
-    schedule = await session.scalar(
-        select(model)
-        .filter_by(**_alias_identity(sub))
-        .with_for_update(nowait=nowait)
-        .execution_options(populate_existing=True)
-    )
-    if schedule is None or not _matches_preset(sub, schedule) or await _other_writer(session, schedule):
-        return None
-    from app.services.digest import protected_handoff
-    from app.services.digest import restored_subscriptions as restored
-
-    if schedule.payload == {}:
-        if protected_handoff.expects_legacy_restore(sub) or await session.scalar(select(restored._rows(sub).exists())):
-            # Lost reversal proof cannot turn a restored alias into an ordinary one.
-            return None
-    else:
-        try:
-            restored._slot(sub, schedule, await restored._history(session, sub))
-        except PermissionError:
-            return None
-    schedule.is_active = False
-    schedule.next_run_at = None
-    return schedule
-
-
-async def _remove_unused_alias(session, alias):
-    from app.models import BotAction
-
-    # A foreign or historical reference must never be detached by ON DELETE SET NULL.
-    history = select(DigestRun.id).where(DigestRun.agent_task_id == alias.id)
-    actions = select(BotAction.id).where(BotAction.agent_task_id == alias.id)
-    foreign = select(Job.id).where(Job.agent_task_id == alias.id, Job.tenant_id != alias.tenant_id)
-    if await session.scalar(select(history.exists() | actions.exists() | foreign.exists())):
-        return
-    # A worker may already hold a job while waiting for the locked subscription.
-    jobs = (
-        await session.execute(
-            select(
-                Job.id, Job.job_type, Job.task_run_id, Job.initiated_by_user_id, Job.status, Job.attempts, Job.payload
-            )
-            .filter_by(tenant_id=alias.tenant_id, agent_task_id=alias.id)
-            .order_by(Job.id)
-            .with_for_update(nowait=True)
-        )
-    ).all()
-    if any(
-        job.job_type != JOB_TYPE
-        or job.task_run_id is not None
-        or job.initiated_by_user_id is not None
-        or job.status != "pending"
-        or job.attempts
-        or job.payload != {}
-        for job in jobs
-    ):
-        return
-    if jobs:
-        await session.execute(delete(Job).where(Job.tenant_id == alias.tenant_id, Job.id.in_([job.id for job in jobs])))
-    await session.delete(alias)
-
-
 @asynccontextmanager
 async def _deleting_task_subscriptions(session, task_ids: list[int]):
     """Remove batches before artifact checks, but keep source links visible until those checks finish."""
@@ -212,12 +121,8 @@ async def _deleting_task_subscriptions(session, task_ids: list[int]):
             .execution_options(populate_existing=True)
         )
     )
-    disposable = []
     if subscriptions:
-        for sub in subscriptions:
-            schedule = await _stop_locked_alias(session, sub, nowait=True)
-            if schedule is not None and schedule.payload == {} and not await schedule_has_sources(session, schedule):
-                disposable.append(schedule)
+        await require_retired_storage(session)
         await session.execute(
             delete(DigestSubscription).where(
                 DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(task_ids)
@@ -225,9 +130,6 @@ async def _deleting_task_subscriptions(session, task_ids: list[int]):
         )
 
     yield
-
-    for schedule in disposable:
-        await _remove_unused_alias(session, schedule)
 
 
 async def for_task(session, task_id):

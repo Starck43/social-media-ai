@@ -11,10 +11,10 @@ from app.services.planner.legacy_migration import (
     LegacyIdentityError,
     LegacyMappingConflict,
     _validate_reference,
-    compatibility_writer,
     fingerprint,
 )
 from scripts.backfill_legacy_tasks import _canonical_values_from_agent, _proven_agent_owner, legacy_backfill_service
+from scripts.migrations.schedule_transfer import compatibility_writer
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 __source_only__ = True

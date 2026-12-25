@@ -164,7 +164,7 @@ async def test_review_stops_at_broken_guard_before_alias_resolution(lane):
 
 @pytest.mark.parametrize("owner_only", [False, True])
 async def test_inactive_source_link_still_holds_protected_review(lane, owner_only):
-    from app.services.collection.schedule_sources import add_schedule_sources
+    from scripts.migrations.schedule_links import add_schedule_sources
 
     alias, _ = await _alias(lane)
     platform = await Platform.objects.get(platform_type=PlatformType.VK)

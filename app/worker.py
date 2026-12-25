@@ -13,10 +13,17 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 
-if __name__ == "__main__":
+
+async def main():
+    from app.core.database import init_db
     from app.jobs.dispatcher import worker_forever
 
+    await init_db()
+    await worker_forever()
+
+
+if __name__ == "__main__":
     try:
-        asyncio.run(worker_forever())
+        asyncio.run(main())
     except KeyboardInterrupt:
         pass

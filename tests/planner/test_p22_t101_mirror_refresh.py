@@ -12,12 +12,9 @@ from app.core.database import async_session_maker
 from app.models import PlannerTask, Source
 from app.models.planner import LegacyTaskId, Task, TaskLink
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.legacy_migration import (
-    LegacyMappingConflict,
-    _agent_fingerprint,
-    compatibility_writer,
-)
+from app.services.planner.legacy_migration import LegacyMappingConflict, _agent_fingerprint
 from scripts.backfill_legacy_tasks import _parser, _run
+from scripts.migrations.schedule_transfer import compatibility_writer
 from tests.shared.legacy_source_links import seed_source_links
 from tests.shared.legacy_task_creation import create_legacy_schedule, seed_legacy_mirror
 from tests.shared.maintenance_storage import observed_sql

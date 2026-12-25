@@ -45,9 +45,7 @@ class BotAction(Base, TenantScopedMixin, TimestampMixin):
     # scenario can be shared by several tasks whose limits must not merge.
     # Nullable because an action may be created outside a task run (a manual
     # agent invocation), in which case there is nothing to count against.
-    agent_task_id: Mapped[int | None] = Column(
-        Integer, ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", ondelete="SET NULL"), nullable=True
-    )
+    agent_task_id: Mapped[int | None] = Column(Integer, nullable=True)
     source_id: Mapped[int | None] = Column(
         Integer, ForeignKey(f"{settings.DB_SCHEMA}.social_sources.id", ondelete="SET NULL"), nullable=True
     )

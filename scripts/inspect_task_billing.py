@@ -12,13 +12,13 @@ from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models import Job, PersonalLLMDispatch, TaskBillingPayer
 from app.models.llm.llm_attempt import LLMAttempt
 from app.models.llm.llm_dispatch_receipt import LLMDispatchReceipt
-from app.models.managers.job_manager import JobManager
+from scripts.migrations.schedule_archive import history_schedule
 
 
 async def _counts(db, tenant_id):
     if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
         raise ValueError("invalid scope")
-    schedule = await JobManager._history_schedule(db, tenant_id)
+    schedule = await history_schedule(db, tenant_id)
     report = {}
     for model in (TaskBillingPayer, LLMAttempt, LLMDispatchReceipt, PersonalLLMDispatch):
         # Start from retained rows, including references whose original schedule is gone.

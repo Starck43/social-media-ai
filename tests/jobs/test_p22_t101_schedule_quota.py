@@ -18,8 +18,8 @@ from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_triggers import task_trigger_service
 from app.services.tenancy.limits import check_task_limit, enabled_schedule_count, plan_overage
 from app.tasks.bootstrap import ensure_default_tasks
-from app.tasks.schedule_commands import ScheduleCommands
 from app.web.settings import _plan_usage
+from scripts.migrations.schedule_commands import ScheduleCommands
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.jobs.test_p22_t12_system_schedules import NOW, _seed
 from tests.shared.legacy_delivery import configure_subscription

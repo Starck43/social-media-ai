@@ -75,13 +75,7 @@ class SourceManager(BaseManager["SocialSource"]):
         if type(kwargs.get("params")) is dict and "telegram_authorization" in kwargs["params"]:
             raise PermissionError("telegram_source_picker_required")
         if kwargs.get("owner_task_id") is not None:
-            from app.services.collection.schedule_sources import lock_source_owner
-
-            async with self._get_owned_session(session) as db:
-                owner = await lock_source_owner(db, kwargs["owner_task_id"], tenant_id=kwargs.get("tenant_id"))
-                if owner is None:
-                    raise ValueError("Source owner is unavailable in this workspace")
-                return await self._create_row(*args, session=db, **kwargs)
+            raise PermissionError("source_lane_ownership_reserved")
         if session is not None:
             return await super().create(*args, session=session, **kwargs)
         return await super().create(*args, **kwargs)
@@ -93,14 +87,8 @@ class SourceManager(BaseManager["SocialSource"]):
     ) -> Optional["SocialSource"]:
         if {"owner_card_id", "lane_private", "tenant"}.intersection(kwargs):
             raise PermissionError("source_lane_ownership_reserved")
-        owner = None
         if kwargs.get("owner_task_id") is not None:
-            from app.services.collection.schedule_sources import lock_source_owner
-
-            # Follow admission lock order: workspace, task, then source.
-            owner = await lock_source_owner(session, kwargs["owner_task_id"], tenant_id=kwargs.get("tenant_id"))
-            if owner is None:
-                raise ValueError("Source owner is unavailable in this workspace")
+            raise PermissionError("source_lane_ownership_reserved")
         # Lock the fresh scoped row, not a form's stale JSON copy. The dedicated
         # picker writes in its own stronger account/grant/source transaction.
         row = (
@@ -113,14 +101,8 @@ class SourceManager(BaseManager["SocialSource"]):
         ).scalar_one_or_none()
         if row is None:
             return None
-        if owner is not None and owner.tenant_id != row.tenant_id:
-            raise ValueError("Source owner is unavailable in this workspace")
-        if row.lane_private:
-            if owner is not None and owner.id != row.owner_task_id:
-                raise ValueError("A private source cannot be reassigned")
-            if kwargs.get("owner_task_id", row.owner_task_id) is None:
-                # Match the database guard in the instance returned to the caller.
-                kwargs["is_active"] = False
+        if row.lane_private and row.owner_task_id is None:
+            kwargs["is_active"] = False
         _protect_telegram_binding(row, kwargs)
         if "owner_task_id" in kwargs:
             return await self._update_row(instance_id, *args, session=session, **kwargs)

@@ -16,7 +16,6 @@ from app.jobs.dispatcher import _claimed_outcome, execute_job
 from app.models import Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.monitoring.collector import ContentCollector
 from app.services.planner.legacy_migration import (
@@ -27,8 +26,9 @@ from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import handle_task_run
-from app.tasks.schedule_commands import ScheduleCommands
 from app.tasks.schedule_storage import ScheduleRetired
+from scripts.migrations.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_links import add_schedule_sources
 from scripts.rehearse_collect_handoff import reverse, switch
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import prepare_collection as _prepare

@@ -182,15 +182,12 @@ def _consume_task_parent_budget(budget: dict[str, Any], parent_count: Any) -> bo
 
 
 async def _load_task(task_id: int | None):
-    """Only a taskless job or a missing live row may fall back to payload sources."""
-    if task_id is None:
-        return None
-    from app.models.managers.job_manager import JobManager
+    """An old identifier cannot authorize an unscoped fallback to payload sources."""
+    from app.tasks.schedule_storage import ScheduleRetired
 
-    task = await JobManager().schedule_for_job(task_id)
-    if task is None:
-        logger.warning("Job points at task %s, which no longer exists. Falling back to payload sources", task_id)
-    return task
+    if task_id is not None:
+        raise ScheduleRetired("retired_schedule_reference")
+    return None
 
 
 async def _refresh_task_sources(task) -> None:

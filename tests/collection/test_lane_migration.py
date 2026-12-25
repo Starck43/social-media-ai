@@ -12,10 +12,10 @@ from typer.testing import CliRunner
 
 from app.core.database import async_session_maker
 from app.models import Source
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.lane_import import KIND_COMMUNITY, ResolvedTarget
 from app.services.collection.lane_migration import LaneMigrationError, plan_lane_migration
 from cli.main import app
+from scripts.migrations.agent_task import agent_task_sources
 from tests.shared.legacy_schedules import AgentTask
 from tests.shared.maintenance_storage import without_schedules
 

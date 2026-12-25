@@ -7,9 +7,11 @@ from app.tasks.maintenance import check_guards
 from app.tasks.schedule_storage import require_schedule_storage
 from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, execution_hold_counts, storage_dependencies
 
-schema = settings.DB_SCHEMA
-if schema not in {"t12_drill", "public", "test_schema"}:
-    raise ValueError("Unexpected schedule retirement schema")
+
+def _schema():
+    if settings.DB_SCHEMA not in {"t12_drill", "public", "test_schema"}:
+        raise ValueError("Unexpected schedule retirement schema")
+    return settings.DB_SCHEMA
 
 
 # Reviewed synthetic inventory. A changed default set requires a new review.
@@ -35,6 +37,7 @@ _RETIRED_TRIGGERS = (
 
 
 async def _lock_catalog(db, aliases, cursors, *, for_dump=False):
+    schema = _schema()
     mode = "SHARE ROW EXCLUSIVE" if for_dump else "ACCESS EXCLUSIVE"
     await db.execute(
         text(
@@ -62,6 +65,7 @@ async def _platform_access(db):
     or restore also invalidates the inspection, so inspect again on that copy.
     An empty synthetic installation can have no assigned platform owner.
     """
+    schema = _schema()
     await db.execute(text(f"""
         LOCK TABLE {schema}.users, {schema}.roles, {schema}.tenant_users,
                    {schema}.workspace_roles, {schema}.tenants, {schema}.user_credentials IN SHARE MODE NOWAIT
@@ -91,6 +95,7 @@ async def _platform_access(db):
 
 async def _retire_schedule_guards(db):
     """Keep the remaining triggers and their identities, including non-task billing checks."""
+    schema = _schema()
     from scripts.schema_guards import GUARD_FUNCTIONS
 
     reject = "RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';"
@@ -135,6 +140,7 @@ async def _retire_schedule_guards(db):
 
 async def _drop_locked_storage(db):
     """Caller holds the inventory locks and has checked the disposition."""
+    schema = _schema()
     if not db.in_nested_transaction():
         raise RuntimeError("Expected removal savepoint")
     await require_schedule_storage(db)
@@ -212,6 +218,7 @@ async def _retained_native_holds(db):
 
 
 async def _require_disposition(db, *, retain_native_history=False):
+    schema = _schema()
     # The operator has a disposition only for empty stores or the one reviewed
     # planner alias. History drills separately exercise retained references.
     await db.execute(text(f"""
@@ -249,6 +256,7 @@ async def _require_disposition(db, *, retain_native_history=False):
 
 
 async def _lock_defaults(db):
+    schema = _schema()
     from app.tasks.bootstrap import RETIRED_SOURCE_DEFAULTS
     from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, matches_system_definition
 

@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from app.models.managers.base_manager import BaseManager
-from app.models.scheduling.agent_task import AgentTask
-from app.tasks.schedule_commands import ScheduleChecks
+from scripts.migrations.agent_task import AgentTask
+from scripts.migrations.schedule_commands import ScheduleChecks
 from tests.shared.legacy_schedule_inputs import TaskInputsMixin
 
 if TYPE_CHECKING:

@@ -219,7 +219,7 @@ def test_replay_requires_complete_safe_source_snapshot():
 
 def test_retention_task_manager_requires_job_update_permission():
     from app.core.permissions import PermissionDeniedError
-    from app.tasks.schedule_commands import ScheduleCommands
+    from scripts.migrations.schedule_commands import ScheduleCommands
 
     with (
         patch("app.core.permissions.get_current_user", return_value=object()),

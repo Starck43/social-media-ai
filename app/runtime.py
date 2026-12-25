@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 async def main() -> None:
     from app.channels.listener import listen_forever
+    from app.core.database import init_db
     from app.jobs.dispatcher import worker_forever
     from app.tasks.bootstrap import ensure_all_default_tasks
     from app.tasks.runner import run_forever
@@ -25,6 +26,7 @@ async def main() -> None:
     # Acquire the opt-in local owner lock BEFORE bootstrap can write or start
     # components. A second configured owner must stop without side effects.
     with runtime_owner(settings.RUNTIME_STATE_DIR, scheduler_enabled=settings.SCHEDULER_ENABLED) as presence:
+        await init_db()
         # Default tasks are tenant-owned: seed every active workspace once.
         await ensure_all_default_tasks()
 

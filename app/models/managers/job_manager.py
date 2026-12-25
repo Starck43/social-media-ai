@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Optional
 from app.tasks.schedule_storage import (
     ScheduleRetired,
     delivery_paused,
-    require_schedule_storage,
+    require_retired_storage,
 )
 
 from .base_manager import BaseManager
@@ -402,32 +402,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         if expected_plan_holder_id is not None and await session.scalar(holder_query) != expected_plan_holder_id:
             raise TenantContextError("Source admission plan holder changed")
 
-    @staticmethod
-    async def _schedule_table(session: AsyncSession, *, allow_parked=True):
-        """Require intact storage before preparing a scalar read or an FK lock."""
-        await require_schedule_storage(session, allow_parked=allow_parked)
-        from app.models.scheduling.schema import issued_schedules
-
-        return issued_schedules
-
-    @staticmethod
-    async def _schedule_model(session: "AsyncSession", *, allow_parked=True):
-        await require_schedule_storage(session, allow_parked=allow_parked)
-        from app.models.scheduling.agent_task import AgentTask
-
-        return AgentTask
-
-    @staticmethod
-    def _job_workspace(task_id: int) -> int:
-        from app.core.tenant_context import TenantContextError, current_tenant_id
-
-        if not valid_job_key(task_id):
-            raise ValueError("invalid_job_schedule_id")
-        tenant_id = current_tenant_id()
-        if not valid_job_key(tenant_id):
-            raise TenantContextError("Job schedule requires a selected workspace")
-        return tenant_id
-
     @classmethod
     async def schedule_reference_query(
         cls,
@@ -444,8 +418,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         A worker with an explicit workspace may run outside a request. It
         cannot override an existing selection or use platform bypass.
         """
-        from sqlalchemy import select
-
         from app.core.tenant_context import current_tenant_id, is_bypass
 
         selected = current_tenant_id()
@@ -457,13 +429,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             or not valid_job_key(task_id)
         ):
             return None
-        schedule = (await cls._schedule_table(session)).c
-        query = select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.id == task_id)
-        if job_type is not None:
-            query = query.where(schedule.job_type == job_type)
-        if active_only:
-            query = query.where(schedule.is_active.is_(True))
-        return query
+        raise ScheduleRetired("retired_schedule_reference")
 
     @classmethod
     async def schedule_reference_exists(
@@ -498,215 +464,27 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             raise PermissionError("Job history requires the selected workspace")
 
     @classmethod
-    async def _history_table(cls, session: AsyncSession, tenant_id: int, *, allow_parked=True):
-        """Read issued evidence without registering the mutable schedule mapper."""
-        cls._require_history_workspace(tenant_id)
-        try:
-            return await cls._schedule_table(session, allow_parked=allow_parked)
-        except ScheduleRetired:
-            return None
-
-    @classmethod
-    async def _history_schedule(cls, session: AsyncSession, tenant_id: int, *, allow_parked=True):
-        """Mapped rows are still required for transfer, custody and stop commands."""
-        cls._require_history_workspace(tenant_id)
-        try:
-            return await cls._schedule_model(session, allow_parked=allow_parked)
-        except ScheduleRetired:
-            return None
-
-    @classmethod
     async def maintenance_aliases(cls, session: AsyncSession, tenant_id: int, *, lock_name: str | None = None):
-        """Check only reserved names. Occupied names stay reserved even when ineligible for transfer."""
-        from sqlalchemy import select
-
+        """Only independent maintenance cursors may poll after the exclusive switch."""
         from app.tasks.bootstrap import DEFAULT_TASKS
-        from app.tasks.maintenance import matches_system_definition
 
+        cls._require_history_workspace(tenant_id)
         if lock_name is not None and lock_name not in DEFAULT_TASKS:
             raise ValueError("not a system schedule")
-        table = await cls._history_table(session, tenant_id)
-        if table is None:
-            return None
-        schedule = table.c
-        names = (lock_name,) if lock_name is not None else tuple(DEFAULT_TASKS)
-        query = select(
-            schedule.id,
-            schedule.name,
-            schedule.is_active,
-            schedule.next_run_at,
-            schedule.cron_expr,
-            schedule.job_type,
-            schedule.payload,
-            schedule.dry_run,
-            schedule.trigger_config,
-            schedule.trigger_type,
-            schedule.action_type,
-            schedule.rate_limit_per_hour,
-            schedule.cooldown_seconds,
-            schedule.agent_scenario_id,
-            schedule.launch_key,
-            schedule.launch_fingerprint,
-            schedule.launch_job_id,
-        ).where(schedule.tenant_id == tenant_id, schedule.name.in_(names))
-        if lock_name is not None:
-            query = query.with_for_update()
-        # Return no payloads, credentials or worker inputs to the scheduler.
-        return {
-            row.name: (
-                row.id if not row.is_active and row.next_run_at is None and matches_system_definition(row) else None
-            )
-            for row in await session.execute(query)
-        }
-
-    @classmethod
-    async def retention_overrides(cls, session: AsyncSession, tenant_id: int):
-        """Newest first, so malformed overrides cannot shadow the most recent valid one."""
-        from sqlalchemy import select
-
-        table = await cls._history_table(session, tenant_id)
-        if table is None:
-            return ()
-        schedule = table.c
-        return await session.scalars(
-            select(schedule.payload)
-            .where(
-                schedule.tenant_id == tenant_id,
-                schedule.job_type == "prune",
-                schedule.is_active.is_(True),
-                schedule.payload["mode"].as_string() == "job_history",
-            )
-            .order_by(schedule.updated_at.desc(), schedule.id.desc())
-        )
-
-    @classmethod
-    async def launch_reference(cls, session: AsyncSession, tenant_id: int, job_id: int):
-        """Keep reverse launch evidence in the same SQL snapshot as the other ownership checks."""
-        from sqlalchemy import select
-
-        if not valid_job_key(job_id):
-            raise ValueError("Invalid launch job")
-        table = await cls._history_table(session, tenant_id)
-        if table is None:
-            return None
-        schedule = table.c
-        return select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.launch_job_id == job_id).exists()
-
-    @classmethod
-    async def unmapped_schedule_ids(cls, session: AsyncSession, tenant_id: int, ids: set[int]):
-        """Recheck alias absence, including restricted and deleted aliases, on the original ID read."""
-        from sqlalchemy import select
-
-        from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
-
-        if not ids or not all(map(valid_job_key, ids)):
-            return ()
-        table = await cls._history_table(session, tenant_id)
-        if table is None:
-            return ()
-        schedule = table.c
-        mapped = select(LegacyTaskId.id).where(
-            LegacyTaskId.tenant_id == tenant_id,
-            LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
-            LegacyTaskId.legacy_id == schedule.id,
-        )
-        return await session.scalars(
-            select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.id.in_(ids), ~mapped.exists())
-        )
-
-    async def schedule_for_job(self, task_id: int, *, session: AsyncSession | None = None):
-        """Resolve a worker's execution values without attaching an editable schedule."""
-        from types import SimpleNamespace
-
-        from sqlalchemy import func, select
-        from sqlalchemy.orm import joinedload
-
-        from app.models.analysis.agent_scenario import AgentScenario
-        from app.models.collection.source import Source
-        from app.services.collection.source_deletion import schedule_link_table
-
-        tenant_id = self._job_workspace(task_id)
-        async with self._get_owned_session(session) as db:
-            table = await self._schedule_table(db)
-            schedule = table.c
-            links = schedule_link_table(table).c
-            # Read explicit membership with the inputs. A disappearing link must
-            # never turn a scoped job into a request for every workspace source.
-            source_ids = (
-                select(func.array_agg(links.source_id))
-                .where(links.agent_task_id == schedule.id)
-                .correlate(table)
-                .scalar_subquery()
-            )
-            query = select(
-                schedule.id,
-                schedule.tenant_id,
-                schedule.name,
-                schedule.job_type,
-                schedule.is_active,
-                schedule.cron_expr,
-                schedule.launch_job_id,
-                schedule.payload,
-                schedule.dry_run,
-                schedule.trigger_type,
-                schedule.trigger_config,
-                schedule.action_type,
-                schedule.rate_limit_per_hour,
-                schedule.cooldown_seconds,
-                schedule.agent_scenario_id,
-                source_ids.label("source_ids"),
-            ).where(schedule.tenant_id == tenant_id, schedule.id == task_id)
-            row = (await db.execute(query)).mappings().one_or_none()
-            if row is None:
-                # Only a genuinely missing live row may use the job's payload fallback.
-                if await db.scalar(select(schedule.id).where(schedule.id == task_id)) is not None:
-                    raise ValueError(f"Task {task_id} belongs to workspace outside the job's scope")
-                return None
-
-            values = dict(row)
-            ids = values.pop("source_ids")
-            sources = []
-            if ids:
-                selected = (
-                    select(Source)
-                    .where(Source.tenant_id == tenant_id, Source.id.in_(ids))
-                    .options(joinedload(Source.platform))
-                    .order_by(Source.id)
-                )
-                sources = list(await db.scalars(selected))
-                if len(sources) != len(ids):
-                    raise ValueError("A linked source is unavailable to this task")
-            scenario = None
-            if row["agent_scenario_id"] is not None:
-                scenario = await db.scalar(
-                    select(AgentScenario).where(
-                        AgentScenario.tenant_id == tenant_id, AgentScenario.id == row["agent_scenario_id"]
-                    )
-                )
-                if scenario is None:
-                    raise ValueError("Scenario is unavailable in this workspace")
-            return SimpleNamespace(**values, sources=sources, agent_scenario=scenario)
+        await require_retired_storage(session, allow_parked=True)
+        return None
 
     async def pipeline_schedule_state(self, task_id: int):
-        """Recheck live activation without reloading the admitted configuration."""
-        from sqlalchemy import select
-
-        tenant_id = self._job_workspace(task_id)
-        async with self._get_owned_session() as db:
-            schedule = (await self._schedule_table(db)).c
-            query = select(schedule.id, schedule.is_active, schedule.cron_expr, schedule.launch_job_id).where(
-                schedule.tenant_id == tenant_id, schedule.id == task_id
-            )
-            return (await db.execute(query)).one_or_none()
+        raise ScheduleRetired("retired_schedule_reference")
 
     @staticmethod
     async def _source_activity_context(
         session: AsyncSession, tenant_id: int, *, progress: bool = False, include_runs: bool = False
     ):
-        """Read occupancy from issued jobs. Only unpinned jobs depend on live source links."""
+        """Read active jobs and their admitted inputs without mutable schedule links."""
         from sqlalchemy import select
 
-        from app.jobs.source_activity import ACTIVE_JOB_STATUSES, SOURCE_JOB_TYPES, admitted_source_scope
+        from app.jobs.source_activity import ACTIVE_JOB_STATUSES, SOURCE_JOB_TYPES
         from app.models.collection.source import Source
         from app.models.scheduling.job import Job
 
@@ -726,47 +504,13 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             .scalars()
             .all()
         )
-        issued = [job for job in jobs if job.job_type in SOURCE_JOB_TYPES and job.agent_task_id is not None]
-        unpinned = {job.agent_task_id for job in issued if admitted_source_scope(job.payload) is None}
-        hints = {job.agent_task_id for job in issued if progress and job.job_type == "collect"}
-        task_sources: dict[int, set[int]] = {}
-        inline = {}
-        if unpinned or hints:
-            table = await JobManager._schedule_table(session)
-            schedule = table.c
-            if unpinned:
-                from app.services.collection.source_deletion import schedule_link_table
-
-                links = schedule_link_table(table)
-                # Retain a key for an empty local schedule. Only a missing schedule
-                # may fall back to payload IDs. Filter foreign links in the JOIN.
-                query = (
-                    select(schedule.id.label("schedule_id"), Source.id.label("source_id"))
-                    .select_from(table)
-                    .outerjoin(links, links.c.agent_task_id == schedule.id)
-                    .outerjoin(Source, (Source.id == links.c.source_id) & (Source.tenant_id == tenant_id))
-                    .where(schedule.tenant_id == tenant_id, schedule.id.in_(unpinned))
-                )
-                for task_id, source_id in (await session.execute(query)).all():
-                    ids = task_sources.setdefault(task_id, set())
-                    if source_id is not None:
-                        ids.add(source_id)
-            if hints:
-                # A JSON null explicitly disables inline analysis. Only an absent
-                # key inherits the job hint, as in the worker's dict.get default.
-                flag = schedule.payload["analyze_inline"]
-                query = select(schedule.id, flag).where(
-                    schedule.tenant_id == tenant_id, schedule.id.in_(hints), flag.is_not(None)
-                )
-                inline = dict((await session.execute(query)).all())
-        elif issued:
-            # An admitted selection cannot authorize a stale post-switch reference.
-            await require_schedule_storage(session)
+        if any(job.agent_task_id is not None for job in jobs):
+            raise ScheduleRetired("retired_schedule_reference")
         if progress:
             for job in jobs:
                 if job.job_type == "collect":
                     payload = job.payload if isinstance(job.payload, dict) else {}
-                    job._analysis_inline = bool(inline.get(job.agent_task_id, payload.get("analyze_inline", False)))
+                    job._analysis_inline = bool(payload.get("analyze_inline", False))
         active = set(
             (
                 await session.execute(
@@ -779,7 +523,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             .scalars()
             .all()
         )
-        return jobs, task_sources, active
+        return jobs, {}, active
 
     async def delete_manual_receipt(self, job_id: int, *, expected_operator_state: str) -> bool:
         """Delete one unlinked manual job, never a queue or a task's evidence."""

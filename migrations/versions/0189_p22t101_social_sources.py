@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t101_social_sources"
+revision = "0189"
 down_revision = "0188"
 branch_labels = None
 depends_on = None

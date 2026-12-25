@@ -104,7 +104,10 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
             await observe_private_restart()
             await init_db()
         await verify_replay()
-    await init_db()
+    # An old reader may inspect a restored receipt. This writer build cannot
+    # restart against the restored schedule schema.
+    with pytest.raises(RuntimeError, match="Schedule retirement required"):
+        await init_db()
     await verify_replay()
     if sealed:
         await _probe_physical_reversal(workspace, before)

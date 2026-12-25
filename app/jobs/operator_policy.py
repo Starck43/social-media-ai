@@ -194,7 +194,10 @@ async def _launches_excluded(session) -> bool:
     from sqlalchemy import text
 
     from app.core.config import settings
+    from app.tasks.maintenance import check_guards
 
+    if await check_guards(session):
+        return False
     if settings.DB_SCHEMA != "t12_drill":
         return True
     witness = session.info.get(verified_launch_contraction)
@@ -226,7 +229,7 @@ async def available_operations(session, job, *, lock=False) -> tuple[str, ...]:
 
     from app.core.tenant_context import current_tenant_id
     from app.models.audit.action_audit_event import ActionAuditEvent
-    from app.models.managers.job_manager import JobManager, valid_job_key
+    from app.models.managers.job_manager import valid_job_key
     from app.models.planner import LegacyTaskId, TaskRun
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.models.scheduling.job import Job
@@ -276,10 +279,7 @@ async def available_operations(session, job, *, lock=False) -> tuple[str, ...]:
             & (ActionAuditEvent.actor_kind.in_(("scheduler", "service"))),
         ),
     ]
-    launch = await JobManager.launch_reference(session, job.tenant_id, job.id)
-    if launch is not None:
-        protected.append(launch)
-    elif not await _launches_excluded(session):
+    if not await _launches_excluded(session):
         return ()
     if await has_maintenance_schedules(session):
         protected.append(related(MaintenanceSchedule, MaintenanceSchedule.last_job_id == job.id))

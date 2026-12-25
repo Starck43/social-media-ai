@@ -19,7 +19,6 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models.planner.execution_plan import TaskPlanRevision
 from app.models.planner.task_run import TaskRun, TaskTrigger
-from app.models.scheduling.agent_task import AgentTask
 from app.models.scheduling.job import Job
 from app.schemas.work_tasks import (
     DecisionConfirmation,
@@ -35,6 +34,7 @@ from app.services.commands.task_decisions import task_decision_service as decisi
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerConflict
 from app.services.task_execution_plans import execution_plan_service
+from scripts.migrations.agent_task import AgentTask
 from tests.jobs.test_p22_t03_execution_plan_db import _connection
 from tests.shared.execution_plan_payloads import mail_plan
 from tests.support.schema_guard import require_isolated_schema

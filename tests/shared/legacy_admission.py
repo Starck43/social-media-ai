@@ -12,7 +12,7 @@ from tests.shared.legacy_schedules import LegacySchedules
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from app.models.scheduling.agent_task import AgentTask
+    from scripts.migrations.agent_task import AgentTask
 
 
 class _AdmissionTransaction:
@@ -122,7 +122,7 @@ class LegacyAdmission(LegacySchedules):
         from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
         from app.models.collection.source import Source
         from app.models.managers.job_manager import JobManager
-        from app.models.scheduling.agent_task import AgentTask
+        from scripts.migrations.agent_task import AgentTask
 
         tenant_id = current_tenant_id()
         if type(tenant_id) is not int or tenant_id <= 0 or is_bypass():
@@ -181,7 +181,7 @@ class LegacyAdmission(LegacySchedules):
                 row = (await session.execute(query.with_for_update(skip_locked=scheduled))).scalar_one_or_none()
                 if row is None or delivery_paused(row.job_type):
                     return None
-                from app.services.planner.legacy_migration import compatibility_writer
+                from scripts.migrations.schedule_transfer import compatibility_writer
 
                 await compatibility_writer.require_agent_writer(session, row)
                 receipt = await self._admit_locked_task(

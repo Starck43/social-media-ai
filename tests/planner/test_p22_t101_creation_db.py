@@ -11,7 +11,7 @@ from app.services import task_creation, task_preparation
 from app.services.planner.legacy_migration import project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.workspace import task_surface
-from app.tasks.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_commands import ScheduleCommands
 from tests.shared import legacy_assignment
 from tests.shared.legacy_schedules import AgentTask, schedule_rows
 

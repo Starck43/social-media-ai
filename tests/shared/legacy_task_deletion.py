@@ -12,20 +12,16 @@ from app.core.permissions import require_permission
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models.managers.job_manager import JobManager, valid_job_key
 from app.models.planner import Task
-from app.services.planner.legacy_migration import (
-    AGENT_NAMESPACE,
-    LegacyMappingConflict,
-    _validate_reference,
-    compatibility_writer,
-)
+from app.services.planner.legacy_migration import AGENT_NAMESPACE, LegacyMappingConflict, _validate_reference
 from app.tasks.schedule_storage import require_schedule_storage
 from app.types import ActionType
+from scripts.migrations.schedule_transfer import compatibility_writer
 from tests.shared.legacy_schedules import LegacySchedules
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from app.models.scheduling.agent_task import AgentTask
+    from scripts.migrations.agent_task import AgentTask
 
 
 async def _tombstone_legacy_alias(session: AsyncSession, row: AgentTask) -> None:
@@ -101,7 +97,7 @@ def _locked_workspace(task: AgentTask):
 
 @require_permission("agenttask", ActionType.DELETE)
 async def delete_legacy_schedules(session: AsyncSession | None = None, **filters: Any) -> int:
-    from app.models.scheduling.agent_task import AgentTask
+    from scripts.migrations.agent_task import AgentTask
 
     manager = LegacySchedules()
     async with manager._get_owned_session(session) as db:

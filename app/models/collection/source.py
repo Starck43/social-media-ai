@@ -87,7 +87,6 @@ class SocialSource(Base, TenantScopedMixin, TimestampMixin):
     # stable source_id. Such a row is hidden from the global source list and is
     # excluded from the empty-set/all-active fallback; known walls keep NULL.
     owner_task_id: Mapped[int | None] = mapped_column(
-        ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", name="fk_sources_owner_task_id", ondelete="SET NULL"),
         nullable=True,
         comment="Task-scoped query lane; hidden from the global source list",
     )

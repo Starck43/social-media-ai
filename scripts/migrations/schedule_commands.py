@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
-from app.services.collection.schedule_sources import lock_schedule_for_mutation
 from app.tasks.schedule_storage import ScheduleRetired, delivery_paused, require_schedule_storage
 from app.types import ActionType
+from scripts.migrations.schedule_links import lock_schedule_for_mutation
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -74,7 +74,7 @@ class ScheduleChecks:
             from app.models.managers.job_manager import JobManager
 
             await JobManager().delete_pending_for_task(session, tenant_id=updated.tenant_id, task_id=updated.id)
-        from app.services.planner.legacy_migration import compatibility_writer
+        from scripts.migrations.schedule_transfer import compatibility_writer
 
         await compatibility_writer.refresh_agent(session, updated)
 

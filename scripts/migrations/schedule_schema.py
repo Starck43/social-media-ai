@@ -1,8 +1,4 @@
-"""Passive FK targets until issued schedules and source links can be dropped.
-
-Importing the model package must resolve the historical FKs for metadata,
-migration comparison and rollback without installing an executable mapper.
-"""
+"""Historical DDL exclusively for pre-contraction tests and transfer tools."""
 
 from sqlalchemy import (
     JSON,
@@ -22,9 +18,9 @@ from sqlalchemy import (
     text,
 )
 
-from ...core.config import settings
-from ...types import AgentActionType, BotTriggerType
-from ..base import Base
+from app.core.config import settings
+from app.models.base import Base
+from app.types import AgentActionType, BotTriggerType
 
 agent_task_sources = Table(
     "agent_task_sources",

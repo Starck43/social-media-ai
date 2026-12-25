@@ -10,7 +10,7 @@ from app.types import ActionType
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from app.models.scheduling.agent_task import AgentTask
+    from scripts.migrations.agent_task import AgentTask
 
 
 # Queued occurrences carry this snapshot from the time of admission.

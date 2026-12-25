@@ -7,7 +7,7 @@ from sqlalchemy.dialects import sqlite
 
 from app.core import tenant_context
 from app.services.workspace.task_surface import calendar_view
-from app.tasks.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_commands import ScheduleCommands
 from tests.shared.legacy_schedules import schedule_rows
 
 __source_only__ = True

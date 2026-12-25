@@ -40,7 +40,7 @@ class DigestSubscription(Base, TenantScopedMixin, TimestampMixin):
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     task_id: Mapped[int]
-    schedule_id: Mapped[int] = mapped_column(ForeignKey(f"{S}.agent_tasks.id", ondelete="NO ACTION"))
+    schedule_id: Mapped[int] = mapped_column()
     creator_id: Mapped[int | None] = mapped_column(ForeignKey(f"{S}.users.id", ondelete="SET NULL"))
     period: Mapped[str] = mapped_column(String(10))
     is_active: Mapped[bool] = mapped_column(default=True)

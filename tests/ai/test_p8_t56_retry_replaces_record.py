@@ -23,8 +23,8 @@ from app.models import (
 from app.services.ai.analysis_context import analysis_fingerprint
 from app.services.ai.dedup import item_hash
 from app.services.ai.scenario_schema import compile_scenario_output
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.types import PeriodType, PlatformType, SourceType
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
 

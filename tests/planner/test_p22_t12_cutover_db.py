@@ -13,12 +13,13 @@ from app.core.permissions import permission_scope
 from app.models import Job
 from app.models.planner import LegacyTaskId, Task, TaskBackfillRecord
 from app.models.planner.task_decision import TaskDecision
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
-from app.services.planner.legacy_migration import compatibility_writer, project_legacy_task
+from app.services.planner.legacy_migration import project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
-from app.tasks.schedule_commands import ScheduleCommands
 from scripts.backfill_legacy_tasks import legacy_backfill_service
+from scripts.migrations.agent_task import agent_task_sources
+from scripts.migrations.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_transfer import compatibility_writer
 from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import persist_task_create, seed_legacy_mirror
 
@@ -393,8 +394,8 @@ async def test_retirement_inventory_never_treats_unmapped_as_unused(workspace, v
 @pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
 @pytest.mark.parametrize("sealed", [False, True], ids=["damaged", "parked"])
 async def test_backfill_source_reader_checks_storage_before_loading_links(workspace, sealed):
-    from app.services.planner.legacy_migration import _agent_source_ids
     from app.tasks.schedule_storage import ScheduleRetired
+    from scripts.migrations.schedule_transfer import _agent_source_ids
     from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql, without_schedules
 
     with workspace.scope():
@@ -677,7 +678,8 @@ async def test_retired_alias_delete_preserves_the_target_and_the_mapping(workspa
 @pytest.mark.parametrize("fault", ["foreign", "float", "overflow", "bypass"])
 async def test_migration_source_keys_stop_before_sql(workspace, consumer, fault):
     from app.core.tenant_context import tenant_scope
-    from app.services.planner.legacy_migration import LegacyIdentityError, _agent_source_ids
+    from app.services.planner.legacy_migration import LegacyIdentityError
+    from scripts.migrations.schedule_transfer import _agent_source_ids
     from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
 
     tenant, other = (t.id for t in workspace.tenants)

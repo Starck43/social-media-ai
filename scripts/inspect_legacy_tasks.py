@@ -23,14 +23,13 @@ from app.models import (
     User,
 )
 from app.models.audit.action_audit_event import ActionAuditEvent
-from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, Task
 from app.models.scheduling.maintenance import MaintenanceSchedule
-from app.services.collection.source_deletion import schedule_link_table
 from app.services.planner.legacy_migration import AGENT_NAMESPACE, _agent_access_fingerprint, _agent_fingerprint
 from app.services.task_plans import read_saved_task_plan
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 from app.tasks.schedule_storage import ScheduleRetired
+from scripts.migrations.schedule_archive import history_schedule, schedule_link_table, schedule_model
 
 # Reviewed inbound references on the numbered schema. PostgreSQL confdeltype
 # distinguishes SET NULL (n), NO ACTION (a) and CASCADE (c).
@@ -377,7 +376,7 @@ async def inventory(tenant_id):
         older = None if has_cursors else await _older_inventory_tables(db)
         if older is None:
             # A retired store is not evidence that there were zero dependencies.
-            schedule = await JobManager._schedule_model(db)
+            schedule = await schedule_model(db)
             schedules, bindings = schedule.__table__, schedule_link_table(schedule)
         else:
             schedules, bindings = older
@@ -501,7 +500,7 @@ async def admission_audit(tenant_id):
     _require_audit_scope(tenant_id)
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
-        model = await JobManager._history_schedule(db, tenant_id)
+        model = await history_schedule(db, tenant_id)
         event = ActionAuditEvent
         cursor = MaintenanceSchedule
         # IDs are text in audit history. Never cast historical input to int
@@ -554,7 +553,7 @@ async def schedule_review(tenant_id):
         raise ValueError("invalid scope")
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
-        model = await JobManager._history_schedule(db, tenant_id)
+        model = await history_schedule(db, tenant_id)
         workspace = await db.get(Tenant, tenant_id)
         if workspace is None or not workspace.is_active:
             raise ValueError("workspace missing or inactive")

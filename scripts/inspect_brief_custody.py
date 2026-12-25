@@ -22,7 +22,6 @@ from app.models import (
     User,
     WorkspaceRole,
 )
-from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_schedule as legacy
 from app.services.social import native_morning_brief as native
@@ -31,6 +30,7 @@ from app.services.social.morning_brief import local_window, require_actor
 from app.services.social.native_brief_intent import NATIVE_EVENT, NativeIntent, next_local_due, verify_intent
 from app.tasks.schedule_storage import ScheduleRetired
 from app.types import NotificationType
+from scripts.migrations.schedule_archive import schedule_model
 from scripts.rehearse_task_fence import _check_target
 
 LEGACY_EVENT = "social_morning_brief"
@@ -184,7 +184,7 @@ async def _inspect(db, tenant, user, actor, as_of, observed_due):
     with await _authorized_recipient(db, tenant, user, actor):
         # Missing alias storage cannot prove that the native writer is exclusive.
         try:
-            model = await JobManager._schedule_model(db)
+            model = await schedule_model(db)
         except (ScheduleRetired, RuntimeError) as error:
             raise _Hold("writer_identity_unbound") from error
         # The one-recipient comparison cannot prove exclusivity for an

@@ -7,10 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import require_permission
 from app.models.managers.job_manager import JobManager
-from app.models.scheduling.agent_task import agent_task_sources
-from app.services.collection.schedule_sources import get_schedule_sources, lock_link_sources, lock_source_owner
-from app.services.planner.legacy_migration import compatibility_writer
 from app.types import ActionType
+from scripts.migrations.agent_task import agent_task_sources
+from scripts.migrations.schedule_links import get_schedule_sources, lock_link_sources, lock_source_owner
+from scripts.migrations.schedule_transfer import compatibility_writer
 from tests.shared.legacy_schedules import LegacySchedules
 
 

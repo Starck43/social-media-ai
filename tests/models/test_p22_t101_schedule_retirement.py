@@ -26,7 +26,7 @@ from app import models
 from app.models import scheduling
 from app.services import task_run_admission, task_run_triggers, task_run_worker
 from app.services.planner import canonical_tasks
-from app.tasks import schedule_commands
+from app.tasks import maintenance
 
 configure_mappers()
 assert 'app.models.scheduling.agent_task' not in sys.modules
@@ -37,7 +37,10 @@ for module in (models, scheduling):
 for table in models.Base.metadata.tables.values():
     for fk in table.foreign_keys:
         assert fk.column.table.metadata is models.Base.metadata
-assert next(iter(models.Job.agent_task_id.foreign_keys)).column.table.name == 'agent_tasks'
+assert not models.Job.agent_task_id.foreign_keys
+assert not {'agent_tasks', 'agent_task_sources'}.intersection(t.name for t in models.Base.metadata.tables.values())
+assert 'scripts.migrations.agent_task' not in sys.modules
+assert 'scripts.migrations.schedule_schema' not in sys.modules
 assert scheduling.Job is models.Job and canonical_tasks.task_service is not None
 """
     result = subprocess.run([sys.executable, "-B", "-c", probe], capture_output=True, text=True, timeout=60)
@@ -46,13 +49,13 @@ assert scheduling.Job is models.Job and canonical_tasks.task_service is not None
 
 def test_mapper_keeps_issued_identity_without_an_implicit_manager():
     from app.models import Base, Job
-    from app.models.scheduling.schema import agent_task_sources, issued_schedules
+    from scripts.migrations.schedule_schema import agent_task_sources, issued_schedules
     from tests.shared.legacy_schedules import AgentTask
 
     configure_mappers()
     assert issued_schedules is AgentTask.__table__
     assert AgentTask.__table__ is Base.metadata.tables[AgentTask.__table__.fullname]
-    assert next(iter(Job.agent_task_id.foreign_keys)).column is AgentTask.__table__.c.id
+    assert not Job.agent_task_id.foreign_keys
     assert AgentTask.sources.property.secondary is agent_task_sources
     assert AgentTask.sources.property.viewonly
     assert AgentTask.__allow_direct_write__ is False
@@ -73,7 +76,7 @@ def test_historical_fixtures_do_not_register_schedule_operations(module):
 
 def test_commands_never_acquire_an_orm_or_historical_write_surface():
     from app.models.managers.base_manager import BaseManager
-    from app.tasks.schedule_commands import ScheduleCommands
+    from scripts.migrations.schedule_commands import ScheduleCommands
 
     assert not issubclass(ScheduleCommands, BaseManager)
     assert not hasattr(ScheduleCommands, "_lock_and_validate_update")
@@ -84,7 +87,8 @@ def test_commands_never_acquire_an_orm_or_historical_write_surface():
 
 
 def test_historical_setup_never_exposes_a_runtime_mirror_creator():
-    from app.services.planner.legacy_migration import LegacyCompatibilityWriter, compatibility_writer
+    from app.services.planner.legacy_migration import LegacyCompatibilityWriter
+    from scripts.migrations.schedule_transfer import compatibility_writer
 
     for module in ("legacy_delivery", "legacy_task_creation", "legacy_task_launch"):
         importlib.import_module("tests.shared." + module)
@@ -95,7 +99,16 @@ def test_historical_setup_never_exposes_a_runtime_mirror_creator():
 def test_runtime_writer_cannot_backfill_or_issue_schedule_links():
     from app.services.planner import legacy_migration
 
-    for name in ("_write_agent", "_alias_unresolved", "link", "link_execution", "delete_agent"):
+    for name in (
+        "refresh_agent",
+        "require_agent_writer",
+        "_sync_agent_mirror",
+        "_write_agent",
+        "_alias_unresolved",
+        "link",
+        "link_execution",
+        "delete_agent",
+    ):
         assert not hasattr(legacy_migration.compatibility_writer, name)
     for name in ("LegacyBackfillService", "legacy_backfill_service", "_canonical_values_from_agent"):
         assert not hasattr(legacy_migration, name)

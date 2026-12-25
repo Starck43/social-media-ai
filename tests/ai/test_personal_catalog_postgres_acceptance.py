@@ -53,7 +53,6 @@ from app.models import (
     WorkspaceRole,
 )
 from app.models.managers.tenant_manager import tenant_users, tenants
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.ai.personal_catalog import (
     catalog_metadata,
     chat_model_options,
@@ -61,6 +60,7 @@ from app.services.ai.personal_catalog import (
     set_default_model,
 )
 from app.types import SourceType
+from scripts.migrations.agent_task import agent_task_sources
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.support.schema_guard import require_isolated_schema

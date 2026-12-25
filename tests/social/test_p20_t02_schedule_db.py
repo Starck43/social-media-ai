@@ -32,8 +32,8 @@ from app.services.social.brief_schedule import (
     verify_occurrence_token,
 )
 from app.services.social.morning_brief import SocialBriefRepository, preview
-from app.tasks.schedule_commands import ScheduleCommands
 from app.types import PeriodType, PlatformType, SourceType
+from scripts.migrations.schedule_commands import ScheduleCommands
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief import historical_brief_notifications

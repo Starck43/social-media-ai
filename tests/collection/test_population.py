@@ -38,8 +38,8 @@ from app.core.tenant_context import tenant_scope
 from app.models import CollectionLaneRun, Platform, PlatformRole, Source, Tenant, User
 from app.services.collection.intent import CollectionIntent, parse_collection_intent
 from app.services.collection.population import PopulationError, resolve_population
-from app.services.collection.schedule_sources import get_schedule_sources
 from app.types import SourceType
+from scripts.migrations.schedule_links import get_schedule_sources
 from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule

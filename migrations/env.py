@@ -145,7 +145,7 @@ def on_version_apply(
         # Private personal dashboard state does not reconcile the access catalog.
         "0188",
         # A table rename must not reconcile unrelated grants.
-        "p22t101_social_sources",
+        "0189",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

@@ -37,9 +37,9 @@ from app.core.permissions import PermissionDeniedError, permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import DigestRun, Job, PlatformRole, TenantChannel, User, WorkspaceRole
 from app.models.managers.tenant_manager import tenant_users
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.task_plans import apply_task_plan
 from app.types import ActionType
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.legacy_enqueue import enqueue_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 

@@ -41,10 +41,10 @@ from app.models import (
 )
 from app.models.managers.base_manager import BaseManager
 from app.models.managers.job_manager import JobManager
-from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
-from app.tasks.schedule_commands import ScheduleChecks, ScheduleCommands
 from app.tasks.schedule_storage import ScheduleRetired
 from app.types import AgentActionType, BotTriggerType, SourceType
+from scripts.migrations.schedule_commands import ScheduleChecks, ScheduleCommands
+from scripts.migrations.schedule_links import add_schedule_sources, get_schedule_sources
 from tests.shared import legacy_enqueue
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_schedules import AgentTask, schedule_rows

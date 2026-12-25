@@ -305,7 +305,7 @@ async def test_raw_cleanup_honors_other_context_date_window(receipt_context):
 
     from app.models import CollectedItem
     from app.services.ai.scenario_schema import compile_scenario_output
-    from app.services.collection.schedule_sources import add_schedule_sources
+    from scripts.migrations.schedule_links import add_schedule_sources
 
     receipt_source, scenario = receipt_context
     inside_hash, outside_hash = "1" * 64, "2" * 64
@@ -375,9 +375,9 @@ async def test_receipt_only_handler_skip_does_not_replay_actions(receipt_context
     from app.services.ai import analyzer as analyzer_module
     from app.services.ai.dedup import item_hash
     from app.services.ai.trigger_evaluator import trigger_evaluator
-    from app.services.collection.schedule_sources import add_schedule_sources
     from app.services.social.guards import guards_checker
     from app.types import AgentActionType
+    from scripts.migrations.schedule_links import add_schedule_sources
 
     receipt_source, scenario = receipt_context
     item = {"platform": "telegram", "external_id": "receipt-handler-item", "text": "covered content"}

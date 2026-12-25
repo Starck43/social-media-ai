@@ -20,16 +20,9 @@ from app.core.pii import encrypt_pii
 from app.core.tenant_context import current_tenant_id
 from app.models import Job, Source, TenantUser
 from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun, TaskTrigger
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.notifications.attention import schedule_destinations
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.legacy_migration import (
-    _agent_access_fingerprint,
-    _agent_fingerprint,
-    _agent_source_ids,
-    compatibility_writer,
-    fingerprint,
-)
+from app.services.planner.legacy_migration import _agent_access_fingerprint, _agent_fingerprint, fingerprint
 from app.services.task_digest_delivery import _bind_report, send_task_digest
 from app.services.task_plans import read_saved_task_plan
 from app.services.task_results import schedule_detail, task_configuration
@@ -38,6 +31,8 @@ from app.services.workspace.task_surface import _mapped_task_ids
 from app.tasks.maintenance import check_guards
 from app.types import ActionType
 from scripts.inspect_legacy_tasks import inventory
+from scripts.migrations.agent_task import agent_task_sources
+from scripts.migrations.schedule_transfer import _agent_source_ids, compatibility_writer
 from scripts.rehearse_task_fence import _check_target
 from tests.planner.test_p22_t85_agent_links_db import _private_app
 from tests.shared.legacy_schedules import AgentTask

@@ -36,9 +36,9 @@ from app.core.config import settings
 from app.core.tenant_context import tenant_scope
 from app.models import Job
 from app.services.billing.payer import configure_current_personal_account
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.task_plans import apply_task_plan
-from app.tasks.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule

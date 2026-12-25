@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.core.tenant_context import current_tenant_id
 from app.models import AgentScenario
-from app.models.managers.job_manager import JobManager, valid_job_key
+from app.models.managers.job_manager import valid_job_key
 from app.types import AgentActionType
 
 logger = logging.getLogger(__name__)
@@ -250,19 +250,17 @@ class ScenarioPromptBuilder:
         return "; ".join(instructions) if instructions else "General analysis"
 
 
-async def _scenario_schedule_model(session):
+async def _check_scenario_storage(session):
     """A parked schedule still owns its pin until the scenario FK is gone."""
     from sqlalchemy import text
     from sqlalchemy.exc import DBAPIError
 
     from app.core.config import settings
-    from app.tasks.schedule_storage import ScheduleRetired
+    from app.tasks.schedule_storage import require_retired_storage
 
-    try:
-        return await JobManager._schedule_model(session)
-    except ScheduleRetired:
-        if settings.DB_SCHEMA != "t12_drill":
-            return None
+    await require_retired_storage(session, allow_parked=True)
+    if settings.DB_SCHEMA != "t12_drill":
+        return
 
     if await session.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")):
         # A successful savepoint leaves the lock in the caller's transaction.
@@ -312,34 +310,15 @@ def _selected_workspace(tenant_id: int) -> bool:
 
 
 async def linked_source_scenario(source_id: int, tenant_id: int, *, session=None) -> AgentScenario | None:
-    """A taskless run inherits a pin only when all active explicit pins agree.
-
-    Include paused schedules as before. Native task plans are private to their
-    runs and never supply a shared source default.
-    """
+    """Never inherit another task’s private scenario pin in a taskless run."""
     if not _selected_workspace(tenant_id) or not valid_job_key(source_id):
         return None
 
     from app.core.database import async_session_maker
-    from app.models import Source
 
     async with nullcontext(session) if session is not None else async_session_maker() as db:
-        schedule = await _scenario_schedule_model(db)
-        if schedule is None:
-            return None
-        pins = (
-            select(schedule.agent_scenario_id)
-            .join(schedule.sources)
-            .where(schedule.tenant_id == tenant_id, Source.tenant_id == tenant_id, Source.id == source_id)
-        )
-        query = (
-            AgentScenario.objects.filter(AgentScenario.id.in_(pins), session=db, tenant_id=tenant_id, is_active=True)
-            .limit(2)
-            .to_select()
-            .execution_options(populate_existing=True)
-        )
-        scenarios = (await db.scalars(query)).all()
-        return scenarios[0] if len(scenarios) == 1 else None
+        await _check_scenario_storage(db)
+    return None
 
 
 async def active_scenario_schedules(tenant_id: int, scenario_id: int | None):
@@ -350,20 +329,8 @@ async def active_scenario_schedules(tenant_id: int, scenario_id: int | None):
     from app.core.database import async_session_maker
 
     async with async_session_maker() as session:
-        schedule = await _scenario_schedule_model(session)
-        if schedule is None:
-            return []
-        pin = schedule.agent_scenario_id
-        query = (
-            select(schedule.id, schedule.name, pin)
-            .where(
-                schedule.tenant_id == tenant_id,
-                schedule.is_active.is_(True),
-                pin == scenario_id if scenario_id is not None else pin.is_not(None),
-            )
-            .order_by(schedule.name, schedule.id)
-        )
-        return (await session.execute(query)).all()
+        await _check_scenario_storage(session)
+    return []
 
 
 class ScenarioService:
@@ -518,8 +485,6 @@ class ScenarioService:
         ):
             return missing
 
-        from sqlalchemy.orm import load_only
-
         from app.core.database import async_session_maker
         from app.core.pii import PIIError, decrypt_pii, encrypt_pii
         from app.models import TaskPlanRevision
@@ -537,15 +502,7 @@ class ScenarioService:
                 return missing
 
             sc_tenant_id = scenario.tenant_id
-            schedule = await _scenario_schedule_model(session)
-            if schedule is not None:
-                # The FK would otherwise silently SET NULL outside the selected workspace.
-                foreign = select(schedule.id).where(
-                    schedule.agent_scenario_id == scenario.id, schedule.tenant_id != sc_tenant_id
-                )
-                if await session.scalar(select(foreign.exists())):
-                    return missing
-
+            await _check_scenario_storage(session)
             sc_name = scenario.name
             pause_comment = f"Сценарий «{sc_name}» удалён — назначьте новый сценарий перед возобновлением"
 
@@ -655,32 +612,11 @@ class ScenarioService:
                             trigger.revision = new_revision
                     paused_canonical += 1
 
-            legacy_tasks = []
-            if schedule is not None:
-                query = (
-                    select(schedule)
-                    .options(load_only(schedule.id, schedule.agent_scenario_id, schedule.is_active))
-                    .where(schedule.tenant_id == sc_tenant_id, schedule.agent_scenario_id == scenario.id)
-                    .with_for_update()
-                )
-                legacy_tasks = (await session.scalars(query)).all()
-            paused_legacy = 0
-            for legacy in legacy_tasks:
-                legacy.agent_scenario_id = None
-                if legacy.is_active:
-                    legacy.is_active = False
-                    paused_legacy += 1
-
             await session.delete(scenario)
             await session.commit()
 
         logger.info(
-            "Safely deleted scenario %s (%s): paused %d canonical tasks, paused %d / detached %d legacy tasks",
-            scenario_id,
-            sc_name,
-            paused_canonical,
-            paused_legacy,
-            len(legacy_tasks),
+            "Safely deleted scenario %s (%s): paused %d canonical tasks", scenario_id, sc_name, paused_canonical
         )
         return {
             "deleted": True,
@@ -688,9 +624,9 @@ class ScenarioService:
             "id": scenario_id,
             "name": sc_name,
             "paused_tasks": paused_canonical,
-            "paused_legacy_tasks": paused_legacy,
-            "detached_legacy_tasks": len(legacy_tasks),
-            "total_paused": paused_canonical + paused_legacy,
+            "paused_legacy_tasks": 0,
+            "detached_legacy_tasks": 0,
+            "total_paused": paused_canonical,
         }
 
     async def delete_scenario(self, scenario_id: int) -> bool:

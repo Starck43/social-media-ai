@@ -49,7 +49,6 @@ class Job(Base, TenantScopedMixin, TimestampMixin):
     id: Mapped[int] = Column(Integer, primary_key=True)
     agent_task_id: Mapped[int | None] = Column(
         Integer,
-        ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", ondelete="SET NULL"),
         nullable=True,
     )
     task_run_id: Mapped[int | None] = Column(Integer, nullable=True)

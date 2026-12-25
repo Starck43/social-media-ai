@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-MODELS = {"AgentTask": "agent_task", "Job": "job"}
+MODELS = {"AgentTask": "scripts.migrations.agent_task", "Job": "app.models.scheduling.job"}
 # Association snapshot from dev1f66f348. Whole-class fingerprints were dropped
 # on 2026-10-26 (P10-T16): they restate only "the file text is unchanged" and
 # went stale on every model-body edit, while identity/layout coverage lives in
@@ -53,14 +53,14 @@ def test_domain_paths_single_mapper_manager_and_tenant_scope_preserved(name):
     module = MODELS[name]
     public = importlib.import_module("app.models")
     domain = importlib.import_module("app.models.scheduling")
-    leaf = importlib.import_module(f"app.models.scheduling.{module}")
+    leaf = importlib.import_module(module)
     cls = getattr(leaf, name)
     for namespace in (public, domain):
         if name == "AgentTask":
             assert name not in namespace.__all__ and not hasattr(namespace, name)
         else:
             assert name in namespace.__all__ and getattr(namespace, name) is cls
-    assert cls.__module__ == f"app.models.scheduling.{module}"
+    assert cls.__module__ == module
     assert cls.__table__ is public.Base.metadata.tables[cls.__table__.fullname]
     # `_app_label` is derived by the registry from the class module, so pinning
     # it would only restate the `__module__` assertion above.
@@ -70,13 +70,13 @@ def test_domain_paths_single_mapper_manager_and_tenant_scope_preserved(name):
     if name == "AgentTask":
         assert "objects" not in vars(cls) and cls.objects is None
     else:
-        manager_module = importlib.import_module(f"app.models.managers.{module}_manager")
+        manager_module = importlib.import_module("app.models.managers.job_manager")
         assert isinstance(cls.objects, getattr(manager_module, f"{name}Manager")) and cls.objects.model is cls
 
 
 @pytest.mark.parametrize("name", MODELS)
 def test_canonical_class_serialization_resolves(name):
-    cls = getattr(importlib.import_module(f"app.models.scheduling.{MODELS[name]}"), name)
+    cls = getattr(importlib.import_module(MODELS[name]), name)
     assert pickle.loads(pickle.dumps(cls)) is cls
 
 
@@ -84,8 +84,8 @@ def test_task_source_association_has_single_identity_and_one_way_navigation():
     from sqlalchemy.orm import configure_mappers
 
     from app.models import AgentScenario, Base, Source, Tenant
-    from app.models.scheduling.agent_task import agent_task_sources as leaf
-    from app.models.scheduling.schema import agent_task_sources as canonical
+    from scripts.migrations.agent_task import agent_task_sources as leaf
+    from scripts.migrations.schedule_schema import agent_task_sources as canonical
     from tests.shared.legacy_schedules import AgentTask
 
     configure_mappers()
@@ -98,7 +98,7 @@ def test_task_source_association_has_single_identity_and_one_way_navigation():
     assert next(iter(leaf.c.source_id.foreign_keys)).ondelete == "CASCADE"
     assert AgentTask.__mapper__.relationships["agent_scenario"].mapper.class_ is AgentScenario
     assert AgentTask.__mapper__.relationships["tenant"].mapper.class_ is Tenant
-    tree = ast.parse((ROOT / "app/models/scheduling/schema.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "scripts/migrations/schedule_schema.py").read_text(encoding="utf-8"))
     association = next(
         value
         for value in tree.body
@@ -110,7 +110,6 @@ def test_task_source_association_has_single_identity_and_one_way_navigation():
 
 def test_action_relationships_and_guard_defaults_preserved():
     from app.models import AgentScenario, AIAnalytics, BotAction, Source
-    from tests.shared.legacy_schedules import AgentTask
 
     for field, target in [
         ("scenario", AgentScenario),
@@ -119,8 +118,7 @@ def test_action_relationships_and_guard_defaults_preserved():
     ]:
         assert BotAction.__mapper__.relationships[field].mapper.class_ is target
     assert "task" not in BotAction.__mapper__.relationships
-    origin = next(iter(BotAction.__table__.c.agent_task_id.foreign_keys))
-    assert origin.column is AgentTask.__table__.c.id and origin.ondelete == "SET NULL"
+    assert not BotAction.__table__.c.agent_task_id.foreign_keys
     assert BotAction.__table__.c.dry_run.default.arg is True
     assert str(BotAction.__table__.c.dry_run.server_default.arg) == "true"
     assert BotAction.__table__.c.confirmed_by.nullable and BotAction.__table__.c.confirmed_at.nullable
@@ -147,7 +145,7 @@ def test_existing_status_and_cost_types_and_checkpoint_unknown_state_preserved()
     assert checkpoint.type.compile(dialect=postgresql.dialect()) == "JSONB"
 
 
-def test_named_uniqueness_and_nullable_task_foreign_keys_preserved():
+def test_named_uniqueness_and_nullable_attribution_without_schedule_foreign_keys():
     from sqlalchemy import UniqueConstraint
 
     from app.models import DigestRun, Job
@@ -164,15 +162,14 @@ def test_named_uniqueness_and_nullable_task_foreign_keys_preserved():
     for model in (Job, DigestRun):
         column = model.__table__.c.agent_task_id
         assert column.nullable
-        fk = next(iter(column.foreign_keys))
-        assert fk.column.table.name == "agent_tasks" and fk.ondelete == "SET NULL"
+        assert not column.foreign_keys
 
 
 @pytest.mark.parametrize(
     "module,symbol",
     [
-        ("app.models.scheduling.agent_task", "AgentActionType"),
-        ("app.models.scheduling.agent_task", "BotTriggerType"),
+        ("scripts.migrations.agent_task", "AgentActionType"),
+        ("scripts.migrations.agent_task", "BotTriggerType"),
         ("app.models.actions.agent_action", "BotActionStatus"),
         ("app.models.actions.agent_action", "AgentActionType"),
         ("app.models.notifications.digest_run", "DigestRun"),
@@ -197,18 +194,18 @@ from app.models import managers
 from app.services.planner import canonical_tasks, legacy_migration
 
 configure_mappers()
-schedule = next(t for t in Base.metadata.tables.values() if t.name == 'agent_tasks')
-assert next(iter(Job.agent_task_id.foreign_keys)).column is schedule.c.id
+assert all(t.name not in ('agent_tasks','agent_task_sources') for t in Base.metadata.tables.values())
+assert not Job.agent_task_id.foreign_keys
 assert canonical_tasks.task_service and legacy_migration.compatibility_writer
 assert 'AgentTask' not in vars(legacy_migration)
 assert 'AgentTaskManager' not in managers.__all__
 assert 'app.models.managers.agent_task_manager' not in sys.modules
 
-assert 'app.models.scheduling.agent_task' not in sys.modules
-from app.models.scheduling.agent_task import AgentTask
+assert 'scripts.migrations.agent_task' not in sys.modules
+from scripts.migrations.agent_task import AgentTask
 configure_mappers()
 assert 'app.models.managers.agent_task_manager' not in sys.modules
-assert AgentTask.__table__ is schedule
+assert AgentTask.__table__ is Base.metadata.tables[AgentTask.__table__.fullname]
 assert 'objects' not in vars(AgentTask)
 assert AgentTask.objects is AgentTask().objects is None
 """
@@ -220,11 +217,11 @@ assert AgentTask.objects is AgentTask().objects is None
     "first",
     [
         "app.models.scheduling",
-        "app.models.scheduling.agent_task",
+        "scripts.migrations.agent_task",
         "app.models.scheduling.job",
         "app.models.notifications.digest_run",
         "app.models.actions.agent_action",
-        "app.tasks.schedule_commands",
+        "scripts.migrations.schedule_commands",
         "app.models.managers.job_manager",
     ],
 )
@@ -236,9 +233,9 @@ import sys
 importlib.import_module(sys.argv[1])
 public = importlib.import_module('app.models')
 domain = importlib.import_module('app.models.scheduling')
-assert ('app.models.scheduling.agent_task' in sys.modules) == (sys.argv[1] == 'app.models.scheduling.agent_task')
+assert ('scripts.migrations.agent_task' in sys.modules) == (sys.argv[1] == 'scripts.migrations.agent_task')
 for name, module in json.loads(sys.argv[2]).items():
-    cls = getattr(importlib.import_module(f'app.models.scheduling.{module}'), name)
+    cls = getattr(importlib.import_module(module), name)
     if name == 'AgentTask':
         assert not hasattr(public, name) and not hasattr(domain, name)
         assert 'objects' not in vars(cls) and cls.objects is None
@@ -247,7 +244,8 @@ for name, module in json.loads(sys.argv[2]).items():
         assert cls.objects.model is cls
     assert sum(mapper.class_.__name__ == name for mapper in public.Base.registry.mappers) == 1
 assert not hasattr(domain, 'agent_task_sources')
-assert domain.schema.agent_task_sources is importlib.import_module('app.models.scheduling.agent_task').agent_task_sources
+assert not hasattr(domain, 'schema')
+assert importlib.import_module('scripts.migrations.schedule_schema').agent_task_sources is importlib.import_module('scripts.migrations.agent_task').agent_task_sources
 """
     result = subprocess.run(
         [sys.executable, "-c", code, first, json.dumps(MODELS)],

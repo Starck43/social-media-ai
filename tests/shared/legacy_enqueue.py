@@ -94,7 +94,9 @@ async def admit_legacy_source_job(
             from sqlalchemy import select
             from sqlalchemy.orm import selectinload
 
-            schedule = await jobs._schedule_model(db)
+            from scripts.migrations.schedule_archive import schedule_model
+
+            schedule = await schedule_model(db)
             query = (
                 select(schedule)
                 .where(schedule.tenant_id == tenant_id, schedule.id == agent_task_id)

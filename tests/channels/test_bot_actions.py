@@ -19,9 +19,9 @@ from app.models import (
     WorkspaceRole,
 )
 from app.models.managers.bot_action_manager import BotActionManager
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.social.guards import GuardsChecker
 from app.types import AgentActionType, BotActionStatus, BotTriggerType, PlatformType, SourceType, WorkspaceRoleType
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.fixtures.personal_workspace import personal_world
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule

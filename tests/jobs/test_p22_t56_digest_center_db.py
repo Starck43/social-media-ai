@@ -28,8 +28,8 @@ from app.services.digest import subscriptions
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
-from app.tasks.schedule_commands import ScheduleCommands
 from app.types import ActionType
+from scripts.migrations.schedule_commands import ScheduleCommands
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_schedules import AgentTask

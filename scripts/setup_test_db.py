@@ -339,6 +339,9 @@ async def check_existing_schema(conn, metadata, schema: str, *, require_all_tabl
         {"schema": schema},
     )
     existing_tables = {row[0] for row in result}
+    # Only pre-switch migration fixtures need the archived schema in their metadata.
+    if existing_tables.intersection({"agent_tasks", "agent_task_sources"}):
+        from scripts.migrations import schedule_schema  # noqa: F401
     model_tables = {table.name for table in metadata.sorted_tables if table.schema in (None, schema)}
     # Alembic owns its version table, not ORM metadata. It is never altered here.
     unknown = existing_tables - model_tables - {"alembic_version"}
@@ -775,6 +778,8 @@ async def ensure_test_database(test_url: str, *, shares_working_database: bool =
         await check_existing_schema(conn, Base.metadata, settings.DB_SCHEMA)
 
     if state == "created" or await _table_count() == 0:
+        from scripts.migrations import schedule_schema  # noqa: F401
+
         await _create_schema()
         await _create_tables()
         if shares_working_database:

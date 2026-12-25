@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.models.planner import Task
-    from app.models.scheduling.agent_task import AgentTask
+    from scripts.migrations.agent_task import AgentTask
 
 
 @require_permission("agenttask", ActionType.CREATE)
@@ -45,8 +45,8 @@ async def seed_legacy_mirror(
     attach_to_task_id: int | None = None,
 ) -> Task | None:
     """Reproduce an issued mapping in the fixture transaction, with the real lock and ownership checks."""
-    from app.services.planner.legacy_migration import _agent_reference, _agent_source_ids, compatibility_writer
     from scripts.backfill_legacy_tasks import legacy_backfill_service
+    from scripts.migrations.schedule_transfer import _agent_reference, _agent_source_ids, compatibility_writer
 
     if not compatibility_writer._database_session(session):
         return None

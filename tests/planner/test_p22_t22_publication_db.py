@@ -16,12 +16,12 @@ from app.models import AgentScenario, WorkspaceConnectionSecret
 from app.models.managers.job_manager import JobManager
 from app.models.planner.execution_plan import TaskPlanBinding, TaskPlanRevision
 from app.models.planner.task_run import TaskRun, TaskTrigger
-from app.models.scheduling.agent_task import AgentTask
 from app.schemas.work_tasks import PlanDraft, PlanPublication, ScheduleRequest, WorkTaskCreate
 from app.services import task_run_operations
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_parameters import parse_collection_parameters
 from app.utils.crypto import encrypt_secret
+from scripts.migrations.agent_task import AgentTask
 from tests.jobs.test_p22_t03_execution_plan_db import _connection
 from tests.shared.execution_plan_payloads import mail_plan
 from tests.support.schema_guard import require_isolated_schema

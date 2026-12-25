@@ -21,9 +21,9 @@ from app.jobs.lifecycle import cleanup_terminal_job_history
 from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
 from app.models import Job, Platform, PlatformRole, Source, Tenant, User
 from app.models.managers.job_manager import JobManager
-from app.services.collection.schedule_sources import add_schedule_sources
-from app.tasks.schedule_commands import ScheduleCommands
 from app.types import PlatformType, SourceType
+from scripts.migrations.schedule_commands import ScheduleCommands
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.legacy_enqueue import create_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule

@@ -170,9 +170,9 @@ async def test_analytics_requires_readable_linked_alias(drill, workspace, vk_sou
 
     from app.core.database import async_engine
     from app.models.planner.legacy import LegacyTaskId
-    from app.models.scheduling.agent_task import agent_task_sources
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.web.analytics import _analysis_readers
+    from scripts.migrations.agent_task import agent_task_sources
     from tests.shared.legacy_schedules import AgentTask
 
     own, _ = vk_sources

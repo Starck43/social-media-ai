@@ -152,8 +152,8 @@ async def test_task_delete_cascades_subscriptions_and_owned_results_preserving_s
     from app.models import AIAnalytics, CollectedItem, Platform, Source
     from app.models.notifications.digest_subscription import DigestSubscription
     from app.models.planner import TaskBackfillRecord, TaskBackfillRun
-    from app.models.scheduling.agent_task import AgentTask
     from app.types import PlatformType, SourceType
+    from scripts.migrations.agent_task import AgentTask
 
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())

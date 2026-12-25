@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from hashlib import sha256
 
-from sqlalchemy import literal_column, or_, select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
@@ -26,6 +26,7 @@ from app.services.social import brief_schedule as legacy
 from app.services.social.brief_history import _message_token
 from app.services.social.morning_brief import local_window, require_actor
 from app.services.social.native_brief_intent import NATIVE_EVENT, NativeIntent, next_local_due, verify_intent
+from app.tasks.schedule_storage import legacy_schedules_available, require_retired_storage
 from app.types import NotificationType
 
 _LEGACY_JOB = "social.brief"
@@ -119,49 +120,18 @@ def _plain_alias(task):
 
 
 async def active_name_conflict(db, tenant_id, user_id):
-    """Even a repurposed active namesake hides the saved Inbox time."""
-    table = await JobManager._history_table(db, tenant_id)
-    if table is None:
-        return False
-    namesake = select(table.c.id).filter_by(
-        tenant_id=tenant_id, name=f"Morning social brief [{user_id}]", is_active=True
-    )
-    return await db.scalar(select(namesake.exists()))
+    JobManager._require_history_workspace(tenant_id)
+    return await legacy_schedules_available(db)
 
 
 async def require_no_legacy_owner(db, tenant_id, user_id):
-    """Check signed ownership even on inactive rows. Parking cannot authorize a new writer."""
-    table = await JobManager._history_table(db, tenant_id, allow_parked=False)
-    if table is None:
-        return
-    # Project current signed inputs without reusing a cached mutable schedule.
-    fields = table.c
-    query = select(fields.id, fields.tenant_id, fields.job_type, fields.payload, fields.cron_expr).filter_by(
-        tenant_id=tenant_id, job_type=_LEGACY_JOB
-    )
-    for alias in await db.execute(query):
-        try:
-            caller = legacy.schedule_for_task(alias)
-        except ValueError:
-            raise PermissionError("native_brief_legacy_history_unresolved") from None
-        _require(caller.user_id != user_id, "native_brief_legacy_owner_present")
+    """Never authorize a second writer during handoff or parking."""
+    JobManager._require_history_workspace(tenant_id)
+    await require_retired_storage(db)
 
 
 async def _locked_alias(db, tenant, *, read, nowait):
-    """Lock the sole writer and read its confirmation version from the same row."""
-    model = await JobManager._history_schedule(db, tenant)
-    _require(model is not None, "brief_writer_alias_unproven")
-    aliases = (
-        await db.execute(
-            select(model, literal_column(f"{model.__tablename__}.xmin::text"))
-            .filter_by(tenant_id=tenant, job_type=_LEGACY_JOB)
-            .limit(2)
-            .with_for_update(read=read, nowait=nowait)
-            .execution_options(populate_existing=True)
-        )
-    ).all()
-    _require(len(aliases) == 1, "brief_writer_alias_unproven")
-    return aliases[0]
+    raise PermissionError("brief_writer_alias_unproven")
 
 
 async def _pair(db, selected, *, writer):
@@ -234,12 +204,7 @@ def _selection_matches(selected, writer, schedule):
 
 
 async def _require_alias_writer(db, task):
-    from app.services.planner.legacy_migration import LegacyMappingConflict, compatibility_writer
-
-    try:
-        await compatibility_writer.require_agent_writer(db, task)
-    except LegacyMappingConflict:
-        raise PermissionError("brief_writer_alias_unproven") from None
+    raise PermissionError("brief_writer_alias_unproven")
 
 
 async def native_admission(db, row, *, now, protected_tick=False):
@@ -616,11 +581,7 @@ async def _enroll(db, task, schedule, previous, expected_due, *, proof=None):
 
 
 async def _commit_switch(db, task, row):
-    await db.flush()
-    from app.services.planner.legacy_migration import compatibility_writer
-
-    await compatibility_writer.refresh_agent(db, task)
-    return row.id
+    raise PermissionError("brief_writer_alias_unproven")
 
 
 def _switch_actor(user_id, expected_due, now):

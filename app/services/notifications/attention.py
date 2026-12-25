@@ -36,12 +36,11 @@ async def schedule_destinations(session, identity, ids):
     from app.core.access_catalog import workspace_grants
     from app.core.permissions import get_current_user, has_permission
     from app.core.tenant_context import current_tenant_id, is_bypass
-    from app.models.managers.job_manager import JobManager, valid_job_key
+    from app.models.managers.job_manager import valid_job_key
     from app.models.managers.tenant_manager import tenant_users
     from app.models.planner import LegacyTaskId, Task
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
-    from app.services.task_contracts import agent_task_url
     from app.types import ActionType
 
     tenant_id, actor_id, role = identity
@@ -83,8 +82,4 @@ async def schedule_destinations(session, identity, ids):
     )
     mapped = dict((await session.execute(aliases)).all())
     links = {key: f"/web/tasks/{target}" for key, target in mapped.items() if target is not None}
-    missing = ids - mapped.keys()
-    if missing:
-        original = await JobManager.unmapped_schedule_ids(session, tenant_id, missing)
-        links.update((key, agent_task_url(key)) for key in original)
     return links

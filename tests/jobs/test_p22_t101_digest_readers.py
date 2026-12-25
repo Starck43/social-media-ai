@@ -6,7 +6,6 @@ from sqlalchemy import select, text
 from app.core.database import async_session_maker
 from app.core.tenant_context import TenantContextError, tenant_scope
 from app.models import DigestRun, DigestSubscription, Job, TenantChannel
-from app.services.collection.schedule_sources import get_schedule_sources
 from app.services.digest import native_custody, native_subscriptions, subscriptions
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.digest.job_delivery import assert_legacy_allowed
@@ -14,6 +13,7 @@ from app.services.digest.snapshot_factory import create_snapshot_in_session
 from app.tasks.maintenance import check_guards
 from app.tasks.schedule_storage import ScheduleRetired
 from app.web.digests import _center_data, _identity
+from scripts.migrations.schedule_links import get_schedule_sources
 from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit

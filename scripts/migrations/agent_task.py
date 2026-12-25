@@ -7,15 +7,16 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.orm import Mapped, relationship
 
-from ...core.decorators import app_label
-from ...types import AgentActionType, BotTriggerType
-from ..base import Base, TenantScopedMixin, TimestampMixin
-from .schema import agent_task_sources, issued_schedules
+from app.core.decorators import app_label
+from app.models.base import Base, TenantScopedMixin, TimestampMixin
+from app.types import AgentActionType, BotTriggerType
+
+from .schedule_schema import agent_task_sources, issued_schedules
 
 if TYPE_CHECKING:
-    from ..analysis.agent_scenario import AgentScenario
-    from ..collection.source import SocialSource
-    from ..tenancy.tenant import Tenant
+    from app.models.analysis.agent_scenario import AgentScenario
+    from app.models.collection.source import SocialSource
+    from app.models.tenancy.tenant import Tenant
 
 
 @app_label("scheduling")

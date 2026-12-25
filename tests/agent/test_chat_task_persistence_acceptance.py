@@ -54,10 +54,10 @@ from app.core.config import settings
 from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, Platform, Source
 from app.models.managers.tenant_manager import tenants
-from app.services.collection.schedule_sources import get_schedule_sources
 from app.tasks import cron as cron_module
 from app.tasks.cron import resolve_tz
 from app.types import SourceType
+from scripts.migrations.schedule_links import get_schedule_sources
 from tests.shared import legacy_agent_writers
 from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks

@@ -90,11 +90,11 @@ from app.models.base import Base  # noqa: E402
 from app.models.identity.role import role_permission  # noqa: E402
 from app.models.managers.tenant_manager import TenantUserManager  # noqa: E402
 from app.models.planner import Task, TaskPlanRevision, TaskRun, TaskTrigger  # noqa: E402
-from app.models.scheduling.agent_task import agent_task_sources  # noqa: E402
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.planner.canonical_tasks import CreateTask, task_service  # noqa: E402
 from app.types import PlatformRoleType, SourceType, WorkspaceRoleType  # noqa: E402
 from app.web import dashboard  # noqa: E402
+from scripts.migrations.agent_task import agent_task_sources  # noqa: E402
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 from tests.shared.legacy_schedules import AgentTask  # noqa: E402
 from tests.shared.legacy_task_creation import create_legacy_schedule  # noqa: E402

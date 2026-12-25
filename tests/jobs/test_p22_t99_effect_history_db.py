@@ -229,7 +229,8 @@ async def test_mapped_legacy_job_and_action_keep_opaque_identity_on_replay(works
 
     from app.models import BotAction
     from app.models.planner import LegacyTaskId
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE, compatibility_writer, resolve_legacy_task
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE, resolve_legacy_task
+    from scripts.migrations.schedule_transfer import compatibility_writer
     from tests.shared.legacy_schedules import AgentTask
 
     tenant = workspace.tenants[0].id

@@ -77,6 +77,7 @@ class JobLifecycleMixin:
                     select(JobModel)
                     .where(
                         JobModel.status == "pending",
+                        JobModel.agent_task_id.is_(None),
                         JobModel.run_at <= now,
                         available_attempt_budget(JobModel),
                         # An ordinary handler must never inherit a canonical run.
@@ -455,54 +456,6 @@ class JobLifecycleMixin:
             # Return success only after the cancellation commit is acknowledged.
         return True
 
-    @classmethod
-    async def _write_task_outcome(
-        cls,
-        session: "AsyncSession",
-        claim: "JobClaim",
-        *,
-        status: str,
-        error: Optional[str],
-        completed_at: datetime,
-        refresh_alias: bool = False,
-    ) -> None:
-        """Settle a terminal receipt in the caller's transaction, after the Job lock."""
-        from sqlalchemy import select, update
-
-        schedule = await cls._schedule_model(session)
-        unavailable = "Job task outcome target unavailable; completion not committed."
-        scope = (schedule.id == claim.agent_task_id, schedule.tenant_id == claim.tenant_id)
-        if refresh_alias:
-            # Only checkpoint settlement owns a compatibility mirror refresh.
-            if claim.job_type != "digest":
-                raise RuntimeError(unavailable)
-            scope += (schedule.job_type == claim.job_type,)
-
-        values = {"last_run_at": completed_at, "last_status": status, "last_error": error}
-        if status == "ok":
-            # Lock the decision through the update. A missing key or JSON null
-            # leaves a recurring schedule alone. A missing row aborts settlement.
-            trial = select(schedule.payload["deactivate_after_success"]).where(*scope).with_for_update()
-            flag = (await session.execute(trial)).one_or_none()
-            if flag is None:
-                raise RuntimeError(unavailable)
-            if flag[0] is True:
-                values.update(is_active=False, next_run_at=None)
-
-        write = update(schedule).where(*scope).values(**values)
-        if refresh_alias:
-            # Fingerprint the actual post-update row, even with a cached instance.
-            write = write.returning(schedule).execution_options(populate_existing=True)
-        else:
-            write = write.returning(schedule.id)
-        target = (await session.execute(write)).scalar_one_or_none()
-        if target is None:
-            raise RuntimeError(unavailable)
-        if refresh_alias:
-            from app.services.planner.legacy_migration import compatibility_writer
-
-            await compatibility_writer.refresh_agent(session, target)
-
     async def _finalize_claim(
         self,
         job_id: int,
@@ -543,8 +496,10 @@ class JobLifecycleMixin:
                         .with_for_update()
                     )
                 ).scalar_one_or_none()
-                if row is None or (
-                    claim.job_type == "task.execute" and await claimed_task_run(session, row, claim) is None
+                if (
+                    row is None
+                    or claim.agent_task_id is not None
+                    or (claim.job_type == "task.execute" and await claimed_task_run(session, row, claim) is None)
                 ):
                     return JobOutcomeReceipt(claim, OutcomeAck.CLAIM_LOST, error="Job claim no longer owned")
                 now = datetime.now(timezone.utc)
@@ -570,14 +525,6 @@ class JobLifecycleMixin:
                         ack = OutcomeAck.FAILED
                 if llm_cost is not None:
                     row.llm_cost = float(llm_cost)
-                if ack != OutcomeAck.RETRY and claim.agent_task_id is not None:
-                    await self._write_task_outcome(
-                        session,
-                        claim,
-                        status="ok" if ack == OutcomeAck.DONE else "failed",
-                        error=row.error,
-                        completed_at=now,
-                    )
                 if row.task_run_id is not None:
                     from app.jobs.recovery_policy import outcome_unconfirmed
 
@@ -649,9 +596,6 @@ class JobLifecycleMixin:
         )
         stopped_evidence = (
             JobModel.tenant_id,
-            JobModel.agent_task_id,
-            func.coalesce(JobModel.started_at, JobModel.created_at),
-            JobModel.error,
             JobModel.task_run_id,
             JobModel.id,
             JobModel.job_type,
@@ -689,18 +633,13 @@ class JobLifecycleMixin:
                         .execution_options(synchronize_session=False)
                     )
                 ).all()
-                for tenant_id, task_id, attempt_started_at, error, run_id, job_id, job_type in (
+                for tenant_id, run_id, job_id, job_type in (
                     *budget_stopped,
                     *quarantined,
                 ):
                     await _project_run(
                         session, tenant_id, run_id, job_id, job_type, "unknown", code="task_outcome_unknown"
                     )
-                    # Never use the legacy link on a canonical or mixed job.
-                    if run_id is None and job_type != "task.execute":
-                        await self._write_stopped_task_outcome(
-                            session, tenant_id, task_id, attempt_started_at=attempt_started_at, error=error, now=now
-                        )
             # The count is returned only after the Job and Task writes commit together.
         return len(quarantined)
 
@@ -718,37 +657,3 @@ class JobLifecycleMixin:
         if type(tenant_id) is not int or tenant_id <= 0:
             raise TenantContextError("Stale recovery requires a tenant scope or an explicit bypass")
         return [model.tenant_id == tenant_id]
-
-    @classmethod
-    async def _write_stopped_task_outcome(
-        cls,
-        session: "AsyncSession",
-        tenant_id: int,
-        task_id: Optional[int],
-        *,
-        attempt_started_at: datetime,
-        error: Optional[str],
-        now: datetime,
-    ) -> None:
-        """Project one stopped attempt onto its owned Task in the caller's transaction.
-
-        A Task whose last trigger or outcome is later than this attempt's start
-        keeps that newer evidence: an old quarantine never hides a newer run.
-        A missing or newer Task is not an error; the Job row stays authoritative.
-        """
-        if task_id is None:
-            return
-        from sqlalchemy import or_, update
-
-        schedule = await cls._schedule_model(session)
-
-        await session.execute(
-            update(schedule)
-            .where(
-                schedule.id == task_id,
-                schedule.tenant_id == tenant_id,
-                or_(schedule.last_run_at.is_(None), schedule.last_run_at <= attempt_started_at),
-            )
-            .values(last_status="failed", last_error=error, last_run_at=now)
-            .execution_options(synchronize_session=False)
-        )

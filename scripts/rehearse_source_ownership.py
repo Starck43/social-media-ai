@@ -10,10 +10,8 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import Platform, Source
 from app.models.billing.billing import PersonalBillingAccount, TaskBillingPayer
-from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, TaskPlanBinding, TaskPlanRevision
 from app.services.collection.planner import query_source_spec
-from app.services.collection.source_deletion import schedule_link_table
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.legacy_migration import LegacyMappingConflict, fingerprint
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
@@ -23,6 +21,7 @@ from app.services.task_plans import parse_task_plan
 from app.tasks.cron import next_run_at
 from app.types import ActionType, PlatformType, SourceType
 from scripts.backfill_legacy_tasks import _canonical_values_from_agent
+from scripts.migrations.schedule_archive import schedule_link_table, schedule_model
 from scripts.rehearse_collect_handoff import _locked, _plan, _require
 from scripts.rehearse_task_fence import _check_target
 
@@ -153,7 +152,7 @@ async def inspect_lane(schedule_id, *, source_id, expected_task_id, expected_ver
         alias = await db.scalar(
             select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=schedule_id)
         )
-        schedule = await JobManager._schedule_model(db)
+        schedule = await schedule_model(db)
         row = await db.scalar(select(schedule).filter_by(tenant_id=tenant, id=schedule_id))
         task = await task_service._task(db, alias.task_id, identity)
         _require(

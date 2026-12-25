@@ -9,8 +9,8 @@ from app.api.v1.endpoints import social
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.oauth import source_return
-from app.services.collection.schedule_sources import add_schedule_sources
 from app.web import connections
+from scripts.migrations.schedule_links import add_schedule_sources
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.web.test_p22_t102_source_catalog import catalog_owner  # noqa: F401

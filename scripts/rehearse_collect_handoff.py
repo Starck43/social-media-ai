@@ -16,13 +16,7 @@ from app.models.planner import LegacyTaskId, TaskLink, TaskParticipant, TaskPlan
 from app.services.billing.payer import resolve_scheduled_task_payer
 from app.services.execution_plan_contracts import Binding, ExecutionPlanError, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.legacy_migration import (
-    LegacyMappingConflict,
-    _agent_access_fingerprint,
-    _agent_fingerprint,
-    _agent_source_ids,
-    compatibility_writer,
-)
+from app.services.planner.legacy_migration import LegacyMappingConflict, _agent_access_fingerprint, _agent_fingerprint
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits, execution_plan_service
 from app.services.task_plans import TaskPlanError, apply_parsed_task_plan, read_saved_task_plan
@@ -31,6 +25,8 @@ from app.services.task_run_triggers import task_trigger_service
 from app.tasks.cron import next_run_at
 from app.types import ActionType
 from scripts.backfill_legacy_tasks import _canonical_values_from_agent
+from scripts.migrations.schedule_archive import schedule_model
+from scripts.migrations.schedule_transfer import _agent_source_ids, compatibility_writer
 from scripts.rehearse_task_fence import _check_target
 
 
@@ -47,7 +43,7 @@ async def _locked(db, schedule_id):
         raise PermissionError("handoff_denied")
     _require(type(schedule_id) is int and schedule_id > 0, "invalid_schedule")
     await JobManager.lock_source_admission(db, tenant)
-    schedule = await JobManager._schedule_model(db)
+    schedule = await schedule_model(db)
     row = await db.scalar(select(schedule).filter_by(tenant_id=tenant, id=schedule_id).with_for_update())
     alias = await db.scalar(
         select(LegacyTaskId)

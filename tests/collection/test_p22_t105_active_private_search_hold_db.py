@@ -28,14 +28,14 @@ from app.models.planner import (
     TaskRun,
     TaskTrigger,
 )
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.planner import query_source_spec
-from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.services.planner.legacy_migration import LegacyMappingConflict
 from app.services.social import vk_connections, vk_oauth
 from app.services.social.vk_client import VKClient
 from app.services.task_creation import prepare_task_plan_create
 from app.types import PlatformType, SourceType
+from scripts.migrations.agent_task import agent_task_sources
+from scripts.migrations.schedule_links import add_schedule_sources, get_schedule_sources
 from scripts.rehearse_collect_handoff import review, switch
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.legacy_schedules import AgentTask

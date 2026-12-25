@@ -28,7 +28,7 @@ pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-async def _schedule(source_id):
+async def _schedule(source_id, *, dynamic=False):
     card = await work_tasks.work_task_create({"title": "Native scheduled collection"})
     task_id = card["id"]
     draft = {
@@ -42,15 +42,24 @@ async def _schedule(source_id):
             "trigger": {"type": "schedule", "cron": "0 9 * * *", "timezone": "Europe/Kirov"},
         }
     }
+    if dynamic:
+        social = draft["social_plan"]
+        del social["source_ids"]
+        social["source_scope"] = "all"
+        draft["steps"] = [{"name": "read_posts", "operation": "social.collect"}]
+        draft["trigger"] = social["trigger"]
     preview = await work_tasks.work_task_preview(task_id, draft)
     assert preview["runnable"] and not preview["payer_required"]
     saved = await work_tasks.work_task_publish(task_id, preview["task_version"], preview["execution_plan"])
     armed = await work_tasks.work_task_schedule(task_id, True, saved["revision"], saved["task_version"])
     assert armed["enabled"]
     async with async_session_maker() as db:
-        binding = (await db.scalars(select(TaskPlanBinding).filter_by(task_id=task_id))).one()
+        binding = (await db.scalars(select(TaskPlanBinding).filter_by(task_id=task_id))).one_or_none()
         trigger = (await db.scalars(select(TaskTrigger).filter_by(task_id=task_id))).one()
-        assert binding.source_id == source_id and binding.revision == saved["revision"]
+        if dynamic:
+            assert binding is None
+        else:
+            assert binding.source_id == source_id and binding.revision == saved["revision"]
         assert not await db.scalar(select(TaskRun.id).filter_by(task_id=task_id))
     return trigger
 
@@ -161,7 +170,8 @@ async def test_running_collection_cannot_replay_after_stop(workspace, vk_sources
 
 
 @pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires disposable contraction clone")
-async def test_admitted_source_blocks_detached_work_until_stopped(workspace, vk_sources):
+@pytest.mark.parametrize("dynamic", [False, True])
+async def test_admitted_source_blocks_detached_work_until_stopped(workspace, vk_sources, dynamic):
     from app.jobs.source_activity import SourceJobBusy
     from app.models import Source
     from app.services.task_run_admission import task_run_service
@@ -171,7 +181,7 @@ async def test_admitted_source_blocks_detached_work_until_stopped(workspace, vk_
     try:
         async with committed_contraction():
             with workspace.scope():
-                trigger = await _schedule(source_id)
+                trigger = await _schedule(source_id, dynamic=dynamic)
                 receipt = await task_run_service.admit_manual(
                     trigger.task_id, expected_revision=trigger.revision, request_key="occupancy"
                 )

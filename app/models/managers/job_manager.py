@@ -319,13 +319,32 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
 
         return await active_source_jobs(session, tenant_id, runs, requested)
 
-    @classmethod
-    async def ordinary_sources_busy(cls, session, tenant_id, requested):
-        """Check ordinary jobs before admitting a canonical run under the same workspace lock."""
-        from app.jobs.source_activity import job_source_ids
+    @staticmethod
+    async def ordinary_sources_busy(session, tenant_id, requested):
+        """Compare authorized sources with the queue under the workspace lock."""
+        from sqlalchemy import select
 
-        jobs, links, active = await cls._source_activity_context(session, tenant_id)
-        return any(requested & job_source_ids(job.payload, job.agent_task_id, links, active) for job in jobs)
+        from app.jobs.source_activity import (
+            ACTIVE_JOB_STATUSES,
+            SOURCE_JOB_TYPES,
+            admitted_source_scope,
+            job_source_ids,
+        )
+        from app.models.scheduling.job import Job
+
+        # Only the intersection matters. All-active and discovery jobs cover
+        # every requested source, so no live source or schedule lookup is needed.
+        query = select(Job.payload, Job.agent_task_id.is_not(None)).where(
+            Job.tenant_id == tenant_id, Job.job_type.in_(SOURCE_JOB_TYPES), Job.status.in_(ACTIVE_JOB_STATUSES)
+        )
+        for payload, issued in await session.execute(query):
+            if issued and admitted_source_scope(payload) is None:
+                # The draining worker may refresh its links. A stale payload
+                # cannot prove that a particular source is free.
+                return True
+            if requested & job_source_ids(payload, None, {}, requested):
+                return True
+        return False
 
     @staticmethod
     async def lock_source_admission(

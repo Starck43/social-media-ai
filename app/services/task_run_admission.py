@@ -217,7 +217,7 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         from app.services.collection.staged_consumers import source_work
 
         requested = source_work(plan, snapshot)
-        if requested and await JobManager.ordinary_sources_busy(session, task.tenant_id, requested.keys()):
+        if requested and await JobManager.ordinary_sources_busy(session, task.tenant_id, set(requested)):
             raise TaskRunAdmissionError("source_busy")
     if run_vk_recheck_needed():
         from app.services.social.vk_access import parse_vk_selection

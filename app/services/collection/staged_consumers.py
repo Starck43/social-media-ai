@@ -50,22 +50,17 @@ def _consumers(tenant_id):
     return schedules.union_all(runs)
 
 
-def _reads_source(plan, reader, snapshot, source_id):
-    if reader.bindings:
-        return any(b.name in reader.bindings and b.resource_id == source_id for b in plan.bindings)
-    # All-authorized schedules resolve membership only at admission.
-    if "resources" not in snapshot:
-        return True
-    return any(
-        item["selection"]["kind"] == ResourceKind.SOCIAL_SOURCE and item["selection"]["resource_id"] == source_id
-        for item in snapshot["resources"]
-    )
+def _reader_sources(plan, reader, admitted_ids):
+    if not reader.bindings:
+        return admitted_ids
+    names = set(reader.bindings)
+    bound = {binding.resource_id for binding in plan.bindings if binding.name in names}
+    if admitted_ids is not None and not bound.issubset(admitted_ids):
+        raise ValueError("missing_source_selection")
+    return bound
 
 
-def source_work(plan, snapshot):
-    """Map each admitted social source to the operations that actually consume it."""
-    if plan.dry_run:
-        return {}
+def _admitted_sources(snapshot):
     ids = set()
     for item in snapshot["resources"]:
         selection = item["selection"]
@@ -74,14 +69,20 @@ def source_work(plan, snapshot):
             if type(source_id) is not int or source_id <= 0:
                 raise ValueError("invalid_source_selection")
             ids.add(source_id)
+    return ids
+
+
+def source_work(plan, snapshot):
+    """Map each admitted social source to the operations that actually consume it."""
+    if plan.dry_run:
+        return {}
+    ids = _admitted_sources(snapshot)
     analyzed = {name for step in plan.steps if step.operation == "social.analyze" for name in step.inputs["posts"]}
     work = {}
     for reader in plan.steps:
         if reader.operation not in ("social.cached", "social.collect"):
             continue
-        for source_id in ids:
-            if not _reads_source(plan, reader, snapshot, source_id):
-                continue
+        for source_id in _reader_sources(plan, reader, ids):
             if reader.operation == "social.collect":
                 work.setdefault(source_id, set()).add("collect")
             if reader.name in analyzed:
@@ -173,6 +174,8 @@ async def canonical_consumers(session, rows, current_fingerprint):
         plan = parse_execution_plan(json.dumps(snapshot["plan"]))
         if plan.dry_run:
             continue
+        # Dynamic schedules have no admitted set until the occurrence starts.
+        ids = _admitted_sources(snapshot) if "resources" in snapshot else None
         readers = {step.name: step for step in plan.steps if step.operation in ("social.cached", "social.collect")}
         for step in plan.steps:
             if step.operation != "social.analyze":
@@ -180,7 +183,8 @@ async def canonical_consumers(session, rows, current_fingerprint):
             eligible = set()
             for name in step.inputs["posts"]:
                 reader = readers[name]
-                if _reads_source(plan, reader, snapshot, source_id):
+                selected = _reader_sources(plan, reader, ids)
+                if selected is None or source_id in selected:
                     _, window, _, scope = social_read_settings(plan, reader, effective_at)
                     if scope is not None and group is None:
                         group = await _thread_rows(session, rows)

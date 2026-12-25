@@ -358,8 +358,8 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             raise TenantContextError("Source admission plan holder changed")
 
     @staticmethod
-    async def _schedule_model(session: "AsyncSession"):
-        await require_schedule_storage(session)
+    async def _schedule_model(session: "AsyncSession", *, allow_parked=True):
+        await require_schedule_storage(session, allow_parked=allow_parked)
         from app.models.scheduling.agent_task import AgentTask
 
         return AgentTask
@@ -437,7 +437,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         return await session.scalar(query) is not None
 
     @classmethod
-    async def _history_schedule(cls, session: AsyncSession, tenant_id: int):
+    async def _history_schedule(cls, session: AsyncSession, tenant_id: int, *, allow_parked=True):
         """Only a verified retirement can suppress a workspace's historical checks."""
         from app.core.tenant_context import current_tenant_id, is_bypass
 
@@ -445,7 +445,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         if is_bypass() or not valid_job_key(selected) or not valid_job_key(tenant_id) or selected != tenant_id:
             raise PermissionError("Job history requires the selected workspace")
         try:
-            return await cls._schedule_model(session)
+            return await cls._schedule_model(session, allow_parked=allow_parked)
         except ScheduleRetired:
             return None
 

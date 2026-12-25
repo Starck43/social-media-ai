@@ -101,6 +101,8 @@ def _occurrence(sub, receipt):
 
 
 async def _authority(session, sub):
+    from app.services.collection.source_deletion import schedule_has_sources
+
     found = await subscriptions._versioned_alias(session, sub)
     _require(found is not None)
     alias, version = found
@@ -113,6 +115,8 @@ async def _authority(session, sub):
         and alias.next_run_at is None
         and subscriptions._matches_preset(sub, alias)
         and alias.payload == {}
+        and not await subscriptions._other_writer(session, alias)
+        and not await schedule_has_sources(session, alias)
     )
     return version
 

@@ -21,14 +21,14 @@ class ScheduleRetired(PermissionError):
     """An obsolete schedule reference cannot authorize execution."""
 
 
-async def legacy_schedules_available(session: AsyncSession) -> bool:
+async def legacy_schedules_available(session: AsyncSession, *, allow_parked: bool = True) -> bool:
     """Only a verified contraction may omit legacy history and transport checks."""
     from app.tasks.maintenance import check_guards
 
-    return await check_guards(session)
+    return await check_guards(session, allow_parked=allow_parked)
 
 
-async def require_schedule_storage(session: AsyncSession) -> None:
+async def require_schedule_storage(session: AsyncSession, *, allow_parked: bool = True) -> None:
     """An empty lookup could authorize fallback work against unrelated sources."""
-    if not await legacy_schedules_available(session):
+    if not await legacy_schedules_available(session, allow_parked=allow_parked):
         raise ScheduleRetired("retired_schedule_reference")

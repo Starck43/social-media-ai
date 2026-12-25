@@ -8,7 +8,6 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.progress import current_claim
 from app.models import (
     ActionAuditEvent,
@@ -20,8 +19,9 @@ from app.models import (
     NotificationReceipt,
     User,
 )
-from app.models.managers.job_manager import valid_job_key
+from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
+from app.services.collection.source_deletion import schedule_has_sources
 from app.services.social import brief_schedule as legacy
 from app.services.social.brief_history import _message_token
 from app.services.social.morning_brief import local_window, require_actor
@@ -118,25 +118,9 @@ def _plain_alias(task):
     )
 
 
-async def _alias_model(db, tenant_id, *, allow_parked):
-    """Check the caller's workspace and storage before touching the old model."""
-    from app.tasks.maintenance import check_guards
-
-    selected = current_tenant_id()
-    _require(
-        not is_bypass() and valid_job_key(selected) and valid_job_key(tenant_id) and selected == tenant_id,
-        "brief_writer_alias_unproven",
-    )
-    if not await check_guards(db, allow_parked=allow_parked):
-        return None
-    from app.models import AgentTask
-
-    return AgentTask
-
-
 async def active_name_conflict(db, tenant_id, user_id):
     """Even a repurposed active namesake hides the saved Inbox time."""
-    model = await _alias_model(db, tenant_id, allow_parked=True)
+    model = await JobManager._history_schedule(db, tenant_id)
     if model is None:
         return False
     namesake = select(model.id).filter_by(tenant_id=tenant_id, name=f"Morning social brief [{user_id}]", is_active=True)
@@ -145,7 +129,7 @@ async def active_name_conflict(db, tenant_id, user_id):
 
 async def require_no_legacy_owner(db, tenant_id, user_id):
     """Check signed ownership even on inactive rows. Parking cannot authorize a new writer."""
-    model = await _alias_model(db, tenant_id, allow_parked=False)
+    model = await JobManager._history_schedule(db, tenant_id, allow_parked=False)
     if model is None:
         return
     # Project current signed inputs without reusing a cached mutable schedule.
@@ -162,7 +146,7 @@ async def require_no_legacy_owner(db, tenant_id, user_id):
 
 async def _locked_alias(db, tenant, *, read, nowait):
     """Lock the sole writer and read its confirmation version from the same row."""
-    model = await _alias_model(db, tenant, allow_parked=True)
+    model = await JobManager._history_schedule(db, tenant)
     _require(model is not None, "brief_writer_alias_unproven")
     aliases = (
         await db.execute(
@@ -225,6 +209,7 @@ async def _pair(db, selected, *, writer):
         await _require_alias_writer(db, task)
     else:
         _require(_hash(task) == selected.definition_hash, "brief_writer_pair_changed")
+        _require(not await schedule_has_sources(db, task), "brief_writer_alias_unproven")
         await _private(db)
         user = await db.scalar(
             select(User)
@@ -570,6 +555,8 @@ async def _enrollment_alias(db, tenant, user_id, expected_due, *, protected=Fals
     )
     if protected:
         await _require_alias_writer(db, task)
+    else:
+        _require(not await schedule_has_sources(db, task), "brief_writer_alias_unproven")
     _require(
         await db.scalar(select(MorningBriefSettings.id).filter_by(tenant_id=tenant, user_id=user_id)) is None,
         "brief_writer_existing_settings",

@@ -90,7 +90,7 @@ def valid_definition(task, selected, proof):
 
 async def authority(db, task, schedule, *, recipient=None):
     """Resolve exact current first-cohort owner, membership, payer and plan under the workspace lock."""
-    from app.services.collection.source_deletion import schedule_selection_status
+    from app.services.collection.source_deletion import schedule_has_sources
     from app.services.social.native_morning_brief import _recipient
 
     enabled()
@@ -136,9 +136,7 @@ async def authority(db, task, schedule, *, recipient=None):
     except (PermissionError, PersonalBillingUnavailable):
         raise ProtectedBriefHeld(HOLD) from None
     require(payer.id == account.id and payer.user_id == schedule.user_id)
-    # The exact alias is locked in this workspace. No source link, including
-    # a dangling or inactive one, may be silently excluded from the check.
-    require(await schedule_selection_status(db, task.id, ()) == "available")
+    require(not await schedule_has_sources(db, task))
     return (
         member.id,
         _utc(member.updated_at),

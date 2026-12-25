@@ -345,6 +345,35 @@ def schedule_source_scope(tenant_id: int, task_id: int):
     )
 
 
+def schedule_source_dependency(task_id):
+    """Anonymous refusal only. Private ownership can predate the first explicit link."""
+    from app.models import Source
+    from app.models.scheduling.agent_task import agent_task_sources
+
+    links = agent_task_sources.c
+    return (
+        select(links.source_id).where(links.agent_task_id == task_id).exists()
+        | select(Source.id).where(Source.owner_task_id == task_id).exists()
+    )
+
+
+async def schedule_has_sources(session: AsyncSession, schedule) -> bool:
+    """Check both relationships after locking the exact schedule, including inactive sources."""
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.tasks.schedule_storage import require_schedule_storage
+
+    tenant = current_tenant_id()
+    if (
+        is_bypass()
+        or not valid_source_row_id(tenant)
+        or tenant != schedule.tenant_id
+        or not valid_source_row_id(schedule.id)
+    ):
+        raise SourceDeleteScopeError()
+    await require_schedule_storage(session)
+    return await session.scalar(select(schedule_source_dependency(schedule.id)))
+
+
 async def schedule_selection_status(session: AsyncSession, task_id: int, expected: tuple[int, ...]) -> str:
     """Check a live selection and all its readable endpoints in the same statement."""
     from app.core.tenant_context import current_tenant_id, is_bypass

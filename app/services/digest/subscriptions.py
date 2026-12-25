@@ -25,11 +25,15 @@ from app.models import (
     User,
 )
 from app.models.managers.job_manager import JobManager, valid_job_key
+from app.models.notifications.morning_brief import MorningBriefWriter
 from app.models.planner import TaskRun
+from app.models.planner.legacy import LegacyTaskId
+from app.services.collection.source_deletion import schedule_has_sources
 from app.services.planner.canonical_tasks import task_service
+from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts
-from app.tasks.schedule_storage import delivery_paused, legacy_schedules_available
+from app.tasks.schedule_storage import delivery_paused
 from app.types import ActionType
 
 PRESETS = {"day": "0 9 * * *", "week": "0 9 * * 1", "month": "0 9 1 * *"}
@@ -38,7 +42,7 @@ JOB_TYPE = "digest.subscription"
 
 def _tenant():
     tenant = current_tenant_id()
-    if is_bypass() or type(tenant) is not int or tenant <= 0:
+    if is_bypass() or not valid_job_key(tenant):
         raise PermissionError("explicit_workspace_required")
     return tenant
 
@@ -47,12 +51,15 @@ async def configure(session, task_id, period, *, timezone_name):
     """Stop an existing subscription without rearming its retired schedule."""
     if period != "no":
         raise PermissionError("scheduled_delivery_paused")
+    tenant = _tenant()
+    if not valid_job_key(task_id):
+        raise PlannerUnavailable("planner_unavailable")
     identity = await task_service.action_actor(session, ActionType.UPDATE)
     task = await task_service._task(session, task_id, identity, lock=True)
     subscription = await session.scalar(
         select(DigestSubscription)
         .where(
-            DigestSubscription.tenant_id == _tenant(),
+            DigestSubscription.tenant_id == tenant,
             DigestSubscription.task_id == task.id,
         )
         .with_for_update()
@@ -63,7 +70,7 @@ async def configure(session, task_id, period, *, timezone_name):
 
         protected_handoff.pause(subscription)
         subscription.is_active = False
-        await stop_digest_alias(session, subscription)
+        await _stop_locked_alias(session, subscription)
     return subscription
 
 
@@ -117,22 +124,78 @@ def _matches_preset(sub, alias):
     )
 
 
-async def stop_digest_alias(session, subscription, *, nowait=False):
-    """A schedule FK alone cannot authorize mutating another writer's row."""
-    if not await legacy_schedules_available(session):
-        return None
-    from app.models import AgentTask
+async def _other_writer(session, alias):
+    """A held or unresolved identity cannot authorize reassignment either."""
+    mapping = select(LegacyTaskId.id).filter_by(tenant_id=alias.tenant_id, legacy_namespace="agent", legacy_id=alias.id)
+    brief = select(MorningBriefWriter.user_id).filter_by(tenant_id=alias.tenant_id, alias_id=alias.id)
+    return await session.scalar(select(mapping.exists() | brief.exists()))
 
+
+async def _stop_locked_alias(session, sub, *, nowait=False):
+    """The caller locked the subscription. Recheck the current definition before mutating its schedule."""
+    if not valid_job_key(sub.schedule_id):
+        return None
+    model = await JobManager._history_schedule(session, sub.tenant_id)
+    if model is None:
+        return None
     schedule = await session.scalar(
-        select(AgentTask)
-        .filter_by(**_alias_identity(subscription))
+        select(model)
+        .filter_by(**_alias_identity(sub))
         .with_for_update(nowait=nowait)
         .execution_options(populate_existing=True)
     )
-    if schedule is not None:
-        schedule.is_active = False
-        schedule.next_run_at = None
+    if schedule is None or not _matches_preset(sub, schedule) or await _other_writer(session, schedule):
+        return None
+    from app.services.digest import protected_handoff
+    from app.services.digest import restored_subscriptions as restored
+
+    if schedule.payload == {}:
+        if protected_handoff.expects_legacy_restore(sub) or await session.scalar(select(restored._rows(sub).exists())):
+            # Lost reversal proof cannot turn a restored alias into an ordinary one.
+            return None
+    else:
+        try:
+            restored._slot(sub, schedule, await restored._history(session, sub))
+        except PermissionError:
+            return None
+    schedule.is_active = False
+    schedule.next_run_at = None
     return schedule
+
+
+async def _remove_unused_alias(session, alias):
+    from app.models import BotAction
+
+    # A foreign or historical reference must never be detached by ON DELETE SET NULL.
+    history = select(DigestRun.id).where(DigestRun.agent_task_id == alias.id)
+    actions = select(BotAction.id).where(BotAction.agent_task_id == alias.id)
+    foreign = select(Job.id).where(Job.agent_task_id == alias.id, Job.tenant_id != alias.tenant_id)
+    if await session.scalar(select(history.exists() | actions.exists() | foreign.exists())):
+        return
+    # A worker may already hold a job while waiting for the locked subscription.
+    jobs = (
+        await session.execute(
+            select(
+                Job.id, Job.job_type, Job.task_run_id, Job.initiated_by_user_id, Job.status, Job.attempts, Job.payload
+            )
+            .filter_by(tenant_id=alias.tenant_id, agent_task_id=alias.id)
+            .order_by(Job.id)
+            .with_for_update(nowait=True)
+        )
+    ).all()
+    if any(
+        job.job_type != JOB_TYPE
+        or job.task_run_id is not None
+        or job.initiated_by_user_id is not None
+        or job.status != "pending"
+        or job.attempts
+        or job.payload != {}
+        for job in jobs
+    ):
+        return
+    if jobs:
+        await session.execute(delete(Job).where(Job.tenant_id == alias.tenant_id, Job.id.in_([job.id for job in jobs])))
+    await session.delete(alias)
 
 
 @asynccontextmanager
@@ -149,19 +212,12 @@ async def _deleting_task_subscriptions(session, task_ids: list[int]):
             .execution_options(populate_existing=True)
         )
     )
-    schedule_ids = set()
+    disposable = []
     if subscriptions:
         for sub in subscriptions:
-            schedule = await stop_digest_alias(session, sub, nowait=True)
-            if schedule is not None:
-                schedule_ids.add(schedule.id)
-        if schedule_ids:
-            from app.models import Source
-
-            # A private source retains its owner and the owner's job history.
-            schedule_ids.difference_update(
-                await session.scalars(select(Source.owner_task_id).where(Source.owner_task_id.in_(schedule_ids)))
-            )
+            schedule = await _stop_locked_alias(session, sub, nowait=True)
+            if schedule is not None and schedule.payload == {} and not await schedule_has_sources(session, schedule):
+                disposable.append(schedule)
         await session.execute(
             delete(DigestSubscription).where(
                 DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(task_ids)
@@ -170,18 +226,8 @@ async def _deleting_task_subscriptions(session, task_ids: list[int]):
 
     yield
 
-    if schedule_ids:
-        from app.models import AgentTask
-
-        # A worker may already hold a delivery job while waiting for the subscription we locked.
-        jobs = (
-            select(Job.id)
-            .where(Job.tenant_id == tenant_id, Job.agent_task_id.in_(schedule_ids))
-            .order_by(Job.id)
-            .with_for_update(nowait=True)
-        )
-        await session.execute(delete(Job).where(Job.tenant_id == tenant_id, Job.id.in_(jobs)))
-        await session.execute(delete(AgentTask).where(AgentTask.tenant_id == tenant_id, AgentTask.id.in_(schedule_ids)))
+    for schedule in disposable:
+        await _remove_unused_alias(session, schedule)
 
 
 async def for_task(session, task_id):

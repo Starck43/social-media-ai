@@ -588,8 +588,26 @@ async def test_digest_review_holds_owner_without_links(workspace, custody, vk_so
     delivery.send.assert_not_awaited()
 
 
-@pytest.mark.parametrize("kind", ["dry_run", "period", "payload", "link", "mixed_jobs", "mapping", "brief"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "dry_run",
+        "period",
+        "payload",
+        "link",
+        "mixed_jobs",
+        "mapping",
+        "brief",
+        "action",
+        "run",
+        "done",
+        "manual",
+        "canonical",
+        "foreign_job",
+    ],
+)
 async def test_digest_stop_and_delete_preserve_other_history(workspace, vk_sources, kind):
+    from app.models import BotAction
     from app.models.notifications.morning_brief import MorningBriefWriter
     from app.models.planner.legacy import LegacyTaskId
     from app.services.commands.task_deletion import task_deletion_service
@@ -631,6 +649,20 @@ async def test_digest_stop_and_delete_preserve_other_history(workspace, vk_sourc
                         generation=1,
                     )
                 )
+            elif kind == "action":
+                db.add(BotAction(tenant_id=sub.tenant_id, agent_task_id=alias.id))
+            elif kind == "run":
+                db.add(
+                    DigestRun(
+                        tenant_id=sub.tenant_id,
+                        agent_task_id=alias.id,
+                        period="day",
+                        period_start=DUE.date(),
+                        period_end=DUE.date(),
+                        channel="inbox",
+                        status="sent",
+                    )
+                )
             types = [subscriptions.JOB_TYPE]
             if kind == "mixed_jobs":
                 types.append("collect")
@@ -645,13 +677,21 @@ async def test_digest_stop_and_delete_preserve_other_history(workspace, vk_sourc
                 )
                 for name in types
             ]
+            if kind == "done":
+                jobs[0].status = "done"
+            elif kind == "manual":
+                jobs[0].initiated_by_user_id = workspace.user.id
+            elif kind == "canonical":
+                jobs[0].task_run_id = 1
+            elif kind == "foreign_job":
+                jobs[0].tenant_id = workspace.tenants[1].id
             db.add_all(jobs)
             await db.flush()
             aid, sid, ids = alias.id, sub.id, [job.id for job in jobs]
             point = await db.begin_nested()
             await subscriptions.configure(db, task.id, "no", timezone_name="UTC")
             assert not sub.is_active
-            stopped = kind in {"link", "mixed_jobs"}
+            stopped = kind not in {"dry_run", "period", "payload", "mapping", "brief"}
             assert alias.is_active is not stopped and alias.next_run_at == (None if stopped else DUE)
             await point.rollback()
             preview = await task_deletion_service.preview(task.id, scope="occurrence", session=db)
@@ -678,6 +718,7 @@ async def test_digest_stop_refreshes_alias_before_mutation(workspace, vk_sources
             assert not cached.dry_run
             sub = await subscriptions.configure(reader, prepared.task.id, "no", timezone_name="UTC")
             assert not sub.is_active
+            await reader.flush()
             await reader.refresh(cached)
             assert cached.dry_run and cached.is_active
     delivery.send.assert_not_awaited()
@@ -697,3 +738,41 @@ async def test_digest_stop_rejects_invalid_scope_and_key_before_sql(workspace):
                     with scope, pytest.raises(PermissionError, match="explicit_workspace_required"):
                         await subscriptions.configure(db, 1, "no", timezone_name="UTC")
             assert queries == []
+
+
+async def test_digest_stop_checks_restored_proof_without_replaying(workspace, custody, delivery):
+    from app.services.digest import restored_subscriptions as restored
+    from tests.jobs.test_p22_t98_digest_custody_db import BEFORE, _run_explicit_native_window, move_digest_custody
+
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+    assert (await _run_explicit_native_window(custody, workspace, LATE))["status"] == "sent"
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True)
+        async with async_session_maker() as db:
+            alias = await db.get(AgentTask, custody.schedule_id)
+            proof = alias.payload[restored.MARKER]
+            for payload in ({}, {restored.MARKER: {**proof, "signature": "broken"}}, {restored.MARKER: proof}):
+                point = await db.begin_nested()
+                alias.payload = payload
+                await db.flush()
+                sub = await subscriptions.configure(db, custody.task.id, "no", timezone_name="UTC")
+                assert not sub.is_active
+                valid = payload == {restored.MARKER: proof}
+                assert alias.is_active is not valid and alias.next_run_at == (None if valid else NEXT)
+                await point.rollback()
+    delivery.send.assert_awaited_once()
+
+
+async def test_native_digest_holds_new_owner_after_transfer(workspace, vk_sources, native, delivery):
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            sub = await db.get(DigestSubscription, native.sid)
+            assert await native_subscriptions._authority(db, sub)
+            await _lane(db, workspace, vk_sources[0], owner_task_id=native.schedule_id)
+            await db.flush()
+            with pytest.raises(PermissionError):
+                await native_subscriptions._authority(db, sub)
+    delivery.send.assert_not_awaited()

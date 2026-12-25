@@ -17,8 +17,8 @@ from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.models.planner import TaskPlanRevision, TaskRun
-from app.models.planner.legacy import LegacyTaskId
 from app.services.billing.payer import resolve_scheduled_task_payer
+from app.services.collection.source_deletion import schedule_has_sources
 from app.services.digest import native_subscriptions as native
 from app.services.digest import subscriptions
 from app.services.digest.checkpoint_store import _destination
@@ -159,15 +159,10 @@ async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=Fa
         ),
         "digest_custody_alias_mismatch",
     )
-    unmapped = await db.scalar(
-        select(LegacyTaskId.id).filter_by(tenant_id=tenant_id, legacy_namespace="agent", legacy_id=alias.id)
+    _require(
+        not await subscriptions._other_writer(db, alias) and not await schedule_has_sources(db, alias),
+        "digest_custody_non_pristine_alias",
     )
-    from app.models.scheduling.agent_task import agent_task_sources
-
-    linked = await db.scalar(
-        select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == alias.id).limit(1)
-    )
-    _require(unmapped is None and linked is None, "digest_custody_non_pristine_alias")
     revision = await db.scalar(
         select(TaskPlanRevision.revision)
         .filter_by(tenant_id=tenant_id, task_id=task.id)

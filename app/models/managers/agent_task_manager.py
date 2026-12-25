@@ -4,7 +4,11 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
-from app.services.collection.source_deletion import schedule_source_scope, valid_source_row_id
+from app.services.collection.source_deletion import (
+    schedule_source_dependency,
+    schedule_source_scope,
+    valid_source_row_id,
+)
 from app.tasks.schedule_storage import (
     ScheduleRetired,
     delivery_paused,
@@ -33,8 +37,7 @@ def recurring_user_schedule_count(tenant_id: int):
 
     from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 
-    from ..collection.source import Source
-    from ..scheduling.agent_task import AgentTask, agent_task_sources
+    from ..scheduling.agent_task import AgentTask
 
     # A user-provided name alone cannot exempt a custom schedule.
     default = or_(
@@ -59,9 +62,7 @@ def recurring_user_schedule_count(tenant_id: int):
         AgentTask.cooldown_seconds.is_(None),
         AgentTask.rate_limit_per_hour.is_(None),
         or_(AgentTask.trigger_config.is_(None), AgentTask.trigger_config.cast(JSONB).in_([{}, JSONB.NULL])),
-        ~select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == AgentTask.id).exists(),
-        # A private lane can exist before the first explicit selection.
-        ~select(Source.id).where(Source.owner_task_id == AgentTask.id).exists(),
+        ~schedule_source_dependency(AgentTask.id),
         ~AgentTask.dry_run,
     )
     return (

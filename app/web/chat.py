@@ -497,7 +497,9 @@ async def chat_page(
     session_store = getattr(request, "session", None)
     saved_evidence = session_store.get("evidence_context") if isinstance(session_store, dict) else None
     if clean_page_context == NEW_TASK_PAGE_CONTEXT and saved_evidence:
-        raise HTTPException(409, "Снимите выбранный контекст, чтобы начать новую задачу.")
+        # Explicit GET navigation selects a new page context, just as GET /chat
+        # clears a prior evidence selection. POST still refuses a stale selection.
+        request.session.pop("evidence_context", None)
     scoped_context = None
     if context_type or context_id or boundary:
         from app.services.knowledge.workspace import resolve_context
@@ -893,7 +895,10 @@ async def chat_send(
         raise HTTPException(403, "Контекст принадлежит другому пространству. Снимите выбор.")
     if clean_page_context == NEW_TASK_PAGE_CONTEXT:
         if saved_context:
-            raise HTTPException(409, "Снимите выбранный контекст, чтобы начать новую задачу.")
+            raise HTTPException(
+                409,
+                "Выбран другой контекст. Нажмите «Открыть весь чат», чтобы начать новую задачу без него.",
+            )
         if (isinstance(context_type, str) and context_type.strip()) or (
             isinstance(context_id, str) and context_id.strip()
         ):

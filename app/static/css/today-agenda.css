@@ -1062,7 +1062,8 @@ html.dark .today-check-wrap--status-done:hover .sc-choice-circle {
     border-top: 0;
 }
 
-.today-done-title {
+.today-done-title,
+.today-done-title:hover {
     text-decoration: line-through;
     color: var(--color-text-secondary);
 }
@@ -1410,4 +1411,8 @@ html.dark .today-check-wrap--status-done:hover .sc-choice-circle {
     .today-subtle-action {
         opacity: 1;
     }
+}
+
+.today-confirm-dialog > .shell-dialog-heading {
+    border-color: var(--color-border);
 }

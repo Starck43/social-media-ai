@@ -47,23 +47,10 @@
         const freshEmpty = verified.querySelector('[data-today-section-empty="attention"]');
         if (!remaining && !freshEmpty) return;
 
-        const summary = [...root.querySelectorAll('.today-brief-warnings [data-today-personal-vk-open]')]
-          .find((node) => node.dataset.todayPersonalVkOpen === detail.itemKey);
         if (row.contains(document.activeElement)) {
           attention.focus({preventScroll: true});
-        } else if (summary?.contains(document.activeElement)) {
-          const heading = summary.closest('[data-today-section="brief"]')?.querySelector('.today-brief-title');
-          if (heading) {
-            heading.tabIndex = -1;
-            heading.focus({preventScroll: true});
-          }
         }
 
-        if (summary) {
-          const group = summary.parentElement;
-          summary.remove();
-          if (!group.children.length) group.remove();
-        }
         row.remove();
         if (!remaining) {
           attention.replaceChildren(freshEmpty.cloneNode(true));
@@ -216,26 +203,6 @@
   });
 
   document.addEventListener('click', (event) => {
-    const connectWarn = event.target.closest('a.today-brief-warn[data-dialog-open]');
-    if (connectWarn) {
-      event.preventDefault();
-      return;
-    }
-
-    const warnLink = event.target.closest('[data-today-brief-warning]');
-    if (warnLink) {
-      const target = document.getElementById('today-attention');
-      if (target) {
-        event.preventDefault();
-        const sidebarEl = target.closest('[data-today-sidebar]');
-        const toggleEl = document.querySelector('[data-today-sidebar-toggle]');
-        if (sidebarEl?.hidden && toggleEl && !toggleEl.hidden) toggleEl.click();
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        target.focus({ preventScroll: true });
-      }
-      return;
-    }
-
     const replyTrigger = event.target.closest('[data-today-reply-open]');
     if (replyTrigger) {
       const drawer = document.getElementById('today-reply-drawer');

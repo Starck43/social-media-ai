@@ -110,7 +110,7 @@
         });
         closeAfterSave?.addEventListener('click', function () {
             drawer.close();
-            if (/^\/(?:web\/)?(?:tasks|$)/.test(window.location.pathname)) {
+            if (/^\/(?:web(?:\/|$))?(?:tasks|$)/.test(window.location.pathname)) {
                 window.location.reload();
             }
         });

@@ -104,6 +104,7 @@ async def social_sources(session, identity, ids=None, *, limit=None):
                         "source_type_label": source.source_type.display_name,
                         "name": source.name,
                         "platform": provider,
+                        "platform_label": platform_type.display_name,
                         "capability": capability,
                         "pin": _binding_pin(pin),
                     }

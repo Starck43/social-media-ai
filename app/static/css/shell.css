@@ -444,7 +444,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account-arrow {
 }
 
 html.dark .shell-workspace-active-mark {
-	color: #020617;
+	color: var(--color-bg);
 }
 
 .shell-workspace-active-mark .ui-icon {
@@ -526,7 +526,7 @@ dialog.shell-dialog, dialog.shell-drawer, dialog.shell-right-panel {
 }
 
 dialog::backdrop {
-	background: #02061799;
+	background: color-mix(in srgb, var(--color-text) 60%, transparent);
 }
 
 dialog.shell-dialog {

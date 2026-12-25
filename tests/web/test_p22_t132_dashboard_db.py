@@ -1123,6 +1123,7 @@ async def test_today_plan_uses_executed_schedules_latest_scheduled_outcome_and_s
     scheduled_failure_then_success = await make_task("Scheduled failure then successive success")
     closed_scheduled = await make_task("Closed today scheduled task")
     closed_plain = await make_task("Closed today ordinary task")
+    final_scheduled = await make_task("Final exhausted scheduled occurrence")
 
     await scheduled(only_pending, "pending", [])
     await scheduled(only_skipped, "skipped", [])
@@ -1140,6 +1141,18 @@ async def test_today_plan_uses_executed_schedules_latest_scheduled_outcome_and_s
     await later_scheduled(scheduled_failure_then_success, failure_run, "done")
     await _record(scheduled_done, user, completions=[("failed", "failed", now)], status="failed")
     await _record(scheduled_failed, user, completions=[("done", "done", now)], status="done")
+    await scheduled(final_scheduled, "done", [("done", "done", now)])
+    async with async_session_maker() as db, db.begin():
+        await db.execute(
+            update(Task)
+            .where(Task.id == final_scheduled.id, Task.tenant_id == tenant.id)
+            .values(recurrence="FREQ=DAILY;COUNT=1", due_at=now - timedelta(hours=1), timezone="UTC")
+        )
+        await db.execute(
+            update(TaskTrigger)
+            .where(TaskTrigger.task_id == final_scheduled.id, TaskTrigger.tenant_id == tenant.id)
+            .values(enabled=False, next_due_at=None)
+        )
     await _record(closed_scheduled, user, completions=[("done", "done", now)], scheduled=True, status="done")
     async with async_session_maker() as db, db.begin():
         await db.execute(
@@ -1177,10 +1190,11 @@ async def test_today_plan_uses_executed_schedules_latest_scheduled_outcome_and_s
     assert only_pending.id not in today_ids and only_skipped.id not in today_ids
     assert only_pending.id not in all_ids or only_pending.id in {row["id"] for row in agenda["current"]}
     by_today_id = {row["id"]: row for row in agenda["today"]}
-    assert scheduled_done.id in today_ids and by_today_id[scheduled_done.id]["schedule_run_done"] is True
+    assert scheduled_done.id in today_ids and by_today_id[scheduled_done.id]["schedule_run_done"] is False
     assert by_today_id[scheduled_done.id]["last_run_label"] == "Ошибка"
     assert scheduled_failed.id in today_ids and by_today_id[scheduled_failed.id]["schedule_run_done"] is False
     assert by_today_id[scheduled_failed.id]["last_run_label"] == "Успех"
+    assert final_scheduled.id in today_ids and by_today_id[final_scheduled.id]["schedule_run_done"] is True
     assert scheduled_done_then_pending.id not in today_ids
     assert scheduled_done_then_skipped.id not in today_ids
     assert scheduled_done_then_cancelled.id not in today_ids
@@ -2311,8 +2325,19 @@ async def test_new_task_conflicts_preserve_saved_state_and_literal_confirmation_
             headers=ajax,
         )
         assert seeded.status_code == 200
-        conflict_get = await client.get("/web/chat", params={"page_context": "new_task"}, follow_redirects=False)
-        assert conflict_get.status_code == 409
+        conflict_post = await client.post(
+            "/web/chat",
+            data={
+                "_csrf": csrf,
+                "text": "New task with stale evidence",
+                "page_context": "new_task",
+                "conversation": "main",
+            },
+            headers=ajax,
+        )
+        assert conflict_post.status_code == 409
+        assert "Открыть весь чат" in conflict_post.json()["detail"]
+        assert captured == []
         preserved = await client.post(
             "/web/chat",
             data={
@@ -2325,8 +2350,32 @@ async def test_new_task_conflicts_preserve_saved_state_and_literal_confirmation_
         assert preserved.status_code == 200
         assert captured and "Saved evidence body must reach the agent" in captured[-1]
 
-        cleared = await client.get("/web/chat")
+        cleared = await client.get("/web/chat", params={"page_context": "new_task"})
         assert cleared.status_code == 200
+        assert BeautifulSoup(cleared.text, "html.parser").select_one("[data-chat-page-context]")["value"] == "new_task"
+        recovered = await client.post(
+            "/web/chat",
+            data={"_csrf": csrf, "text": "Create without evidence", "page_context": "new_task", "conversation": "main"},
+            headers=ajax,
+        )
+        assert recovered.status_code == 200
+        assert "Новая задача" in captured[-1] and "Saved evidence body" not in captured[-1]
+
+        # A successful login must also remove evidence from a previous identity/session.
+        await client.get(
+            "/web/chat",
+            params={"context_type": "knowledge", "context_id": snippet_id, "boundary": "cloud"},
+            headers=ajax,
+        )
+        relogged = await client.post("/web/login", data={"username": user.username, "password": pw, "_csrf": csrf})
+        assert relogged.status_code == 302
+        clean_login = await client.post(
+            "/web/chat",
+            data={"_csrf": csrf, "text": "New task after login", "page_context": "new_task", "conversation": "main"},
+            headers=ajax,
+        )
+        assert clean_login.status_code == 200
+        assert "Saved evidence body" not in captured[-1]
         async with async_session_maker() as db, db.begin():
             main_session = AgentSession(
                 tenant_id=tenant.id,

@@ -266,7 +266,7 @@ def _models(*, providers=None, models=None, model=None):
     )
 
 
-def _task_reader():
+def _task_reader(*, zone="UTC"):
     """The agent list has access only to the scoped seven-column reader."""
     task = NS(
         id=1,
@@ -282,7 +282,7 @@ def _task_reader():
         TASKS,
         imports={
             "app.agent.tools": NS(tool=lambda **kwargs: (lambda fn: fn)),
-            "app.core.config": NS(settings=NS(SCHEDULER_TIMEZONE="UTC")),
+            "app.core.config": NS(settings=NS(SCHEDULER_TIMEZONE=zone)),
             "app.services.task_contracts": _load(ROOT / "app/services/task_contracts.py"),
             "app.services.task_results": NS(schedule_history=history),
         },
@@ -725,6 +725,19 @@ def test_task_list_resolves_schedule_history():
             "last_status": None,
         }
     ]
+
+
+@pytest.mark.parametrize("naive", [False, True])
+def test_task_list_formats_utc_in_scheduler_timezone(naive):
+    from datetime import datetime, timezone
+
+    module, history, task = _task_reader(zone="Europe/Moscow")
+    task.next_run_at = datetime(2026, 10, 22, 6, 30, tzinfo=None if naive else timezone.utc)
+    task.last_status = "ok"
+    with _no_app_imports():
+        (row,) = asyncio.run(module.task_list())
+    history.assert_awaited_once_with(summary_only=True)
+    assert row["next_run_at"] == "22.10.2026 09:30" and row["last_status"] == "ok"
 
 
 def _credential_disable_mounts():

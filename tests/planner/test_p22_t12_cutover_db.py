@@ -669,3 +669,169 @@ async def test_retired_alias_delete_preserves_the_target_and_the_mapping(workspa
             assert after.resolution_reason is None and after.details == before.details
             assert await db.get(AgentTask, old.id)
         assert (await project_legacy_task(tenant, "agent", old.id)).id == target.id
+
+
+@pytest.mark.parametrize("consumer", ["read", "mirror", "refresh"])
+@pytest.mark.parametrize("fault", ["foreign", "float", "overflow", "bypass"])
+async def test_migration_source_keys_stop_before_sql(workspace, consumer, fault):
+    from app.core.tenant_context import tenant_scope
+    from app.services.planner.legacy_migration import LegacyIdentityError, _agent_source_ids
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    tenant, other = (t.id for t in workspace.tenants)
+    selected = {"foreign": other, "float": float(tenant)}.get(fault, tenant)
+    stale = AgentTask(tenant_id=tenant, id=2**31 if fault == "overflow" else 1, name="Unverified")
+    with (
+        tenant_scope(selected, bypass=fault == "bypass"),
+        observed_schedule_imports() as imports,
+        observed_sql() as sql,
+    ):
+        async with async_session_maker() as db:
+            with pytest.raises(LegacyIdentityError):
+                if consumer == "read":
+                    await _agent_source_ids(db, stale)
+                elif consumer == "mirror":
+                    await compatibility_writer.agent(db, stale, owner_user_id=workspace.user.id)
+                else:
+                    await compatibility_writer.refresh_agent(db, stale)
+            assert not sql and not imports and not db.in_transaction()
+
+
+@pytest.mark.parametrize("consumer", ["mirror", "unresolved", "refresh", "backfill"])
+@pytest.mark.parametrize("custody", ["foreign", "detached"])
+@pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="private pre-guard link and rollback")
+async def test_invalid_source_endpoint_holds_mirror_before_writes(workspace, vk_sources, consumer, custody):
+    from sqlalchemy import text
+
+    from app.models import Source
+    from app.services.planner.legacy_migration import LegacyMappingConflict
+    from scripts.rehearse_task_fence import _check_target
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+    from tests.shared.legacy_source_links import seed_source_links
+
+    tenant, own = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db:
+            await _check_target(db)
+            row = AgentTask(tenant_id=tenant, name="Untrusted selection", job_type="collect", cron_expr="@once")
+            db.add(row)
+            await db.flush()
+            await seed_source_links(db, row.id, [own])
+            if consumer == "refresh":
+                mirror = await compatibility_writer.agent(db, row, owner_user_id=workspace.user.id)
+                row.name = "Must not propagate"
+                await db.flush()
+            if custody == "foreign":
+                await db.execute(
+                    text("ALTER TABLE t12_drill.agent_task_sources DISABLE TRIGGER guard_task_source_binding")
+                )
+                await seed_source_links(db, row.id, [vk_sources[1]])
+                await db.execute(
+                    text("ALTER TABLE t12_drill.agent_task_sources ENABLE TRIGGER guard_task_source_binding")
+                )
+            else:
+                lane = await _lane(db, workspace, own, owner_task_id=row.id)
+                await seed_source_links(db, row.id, [lane])
+                await db.execute(update(Source).filter_by(id=lane).values(owner_task_id=None))
+            await db.flush()
+
+            async def evidence():
+                return [
+                    (await db.execute(select(model.__table__).filter_by(tenant_id=tenant))).all()
+                    for model in (Task, LegacyTaskId, TaskBackfillRecord)
+                ]
+
+            before = await evidence()
+            if consumer == "backfill":
+                run = await legacy_backfill_service.start(db, tenant_id=tenant)
+            with pytest.raises(LegacyMappingConflict, match="schedule_source_unavailable"):
+                if consumer == "backfill":
+                    await legacy_backfill_service.process(db, run)
+                elif consumer == "refresh":
+                    await compatibility_writer.refresh_agent(db, row)
+                else:
+                    owner = workspace.user.id if consumer == "mirror" else None
+                    await compatibility_writer.agent(db, row, owner_user_id=owner)
+            assert not db.new and await evidence() == before
+            if consumer == "backfill":
+                assert run.agent_cursor == 0 and not run.counts["agent"]
+            if consumer == "refresh":
+                assert mirror.title_encrypted == "Untrusted selection"
+            await db.rollback()
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+async def test_backfill_uses_one_locked_selection_for_alias_and_record(workspace, vk_sources, mapped):
+    from app.models import Source
+    from app.services.planner.legacy_migration import _agent_access_fingerprint
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+    from tests.shared.legacy_source_links import seed_source_links
+    from tests.shared.maintenance_storage import observed_sql
+
+    tenant, own = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db:
+            row = AgentTask(tenant_id=tenant, name="Ordered", job_type="collect", cron_expr="@once")
+            db.add(row)
+            await db.flush()
+            lane = await _lane(db, workspace, own, owner_task_id=row.id)
+            await seed_source_links(db, row.id, [lane, own])
+            await db.execute(update(Source).filter_by(id=own).values(is_active=False))
+            owner = workspace.user.id if mapped else None
+            if mapped:
+                await compatibility_writer.agent(db, row, owner_user_id=owner)
+            # Cover the ordinary batch and a replay of the same schedule separately.
+            run = await legacy_backfill_service.start(
+                db, tenant_id=tenant, watermark=row.updated_at - timedelta(days=1)
+            )
+            ids = sorted([own, lane])
+            for replay in (False, True):
+                with observed_sql() as sql:
+                    result = await legacy_backfill_service.process(db, run, limit=1)
+                assert result["processed"] == 1
+                assert (run.replay_agent_cursor == row.id) == replay
+                queries = [q for q in sql if "FROM t12_drill.agent_task_sources" in q]
+                assert len(queries) == 1
+                assert "FOR SHARE" in queries[0] and "ORDER BY" in queries[0]
+                alias = (await db.scalars(select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_id=row.id))).one()
+                record = (await db.scalars(select(TaskBackfillRecord).filter_by(run_id=run.id))).one()
+                assert record.details["source_ids"] == ids
+                assert (
+                    record.access_fingerprint == alias.access_fingerprint == _agent_access_fingerprint(row, owner, ids)
+                )
+                assert record.source_fingerprint == alias.source_fingerprint
+                assert alias.resolution == ("mapped" if mapped else "unresolved")
+                if mapped:
+                    assert alias.details["source_ids"] == ids and alias.task_id == record.task_id
+                else:
+                    assert record.task_id is None and alias.task_id is None
+            await db.rollback()
+
+
+@pytest.mark.parametrize("consumer", ["mirror", "refresh"])
+async def test_mirror_rechecks_cached_schedule_after_concurrent_edit(workspace, consumer):
+    from app.services.planner.legacy_migration import _agent_fingerprint
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            row = AgentTask(tenant_id=tenant, name="Initial", job_type="collect", cron_expr="@once")
+            db.add(row)
+            await db.flush()
+            await compatibility_writer.agent(db, row, owner_user_id=workspace.user.id)
+        async with async_session_maker() as reader:
+            stale = await reader.get(AgentTask, row.id)
+            async with async_session_maker() as writer, writer.begin():
+                newer = await writer.get(AgentTask, row.id, with_for_update=True)
+                newer.name = "New title"
+                await writer.flush()
+                await compatibility_writer.refresh_agent(writer, newer)
+            assert stale.name == "Initial"
+            if consumer == "mirror":
+                mirror = await compatibility_writer.agent(reader, stale, owner_user_id=workspace.user.id)
+            else:
+                mirror = await compatibility_writer.refresh_agent(reader, stale)
+            alias = (await reader.scalars(select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_id=row.id))).one()
+            assert mirror.title_encrypted == stale.name == "New title"
+            assert mirror.version == 2 and alias.source_fingerprint == _agent_fingerprint(newer)
+            await reader.rollback()

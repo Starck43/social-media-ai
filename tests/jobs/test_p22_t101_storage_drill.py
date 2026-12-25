@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select, text
 
 from app.core.config import settings
-from app.core.database import async_engine, async_session_maker
+from app.core.database import async_engine, async_session_maker, init_db
 from app.jobs.dispatcher import _execute_claimed
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun
@@ -21,6 +21,7 @@ from tests.shared.maintenance_storage import (
     committed_contraction,
     contract_schedules,
     observe_private_restart,
+    observed_sql,
     without_schedules,
 )
 
@@ -43,6 +44,17 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
     else:
         cutover = without_schedules(seal=sealed, sources=sealed, scenarios=sealed, launches=sealed)
     async with cutover:
+        # Exercise the same bootstrap as the web lifespan on a new connection.
+        # Parking tables for a rollback drill is not proof of their removal.
+        with observed_sql() as statements:
+            if storage == "committed":
+                await init_db()
+            else:
+                with pytest.raises(RuntimeError, match="maintenance guard missing|retired storage"):
+                    await init_db()
+        assert not any(
+            sql.lstrip().upper().startswith(("CREATE ", "ALTER ", "DROP ", "TRUNCATE ")) for sql in statements
+        )
         task, reference, _ = await _publish(workspace)
 
         async def admit():
@@ -90,7 +102,9 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
 
         if storage == "committed":
             await observe_private_restart()
+            await init_db()
         await verify_replay()
+    await init_db()
     await verify_replay()
     if sealed:
         await _probe_physical_reversal(workspace, before)
@@ -146,7 +160,6 @@ async def test_bootstrap_cannot_recreate_retired_storage(workspace, path, missin
     from app.tasks.maintenance import check_guards
     from scripts.rehearse_task_fence import _check_target
     from scripts.setup_test_db import check_existing_schema
-    from tests.shared.maintenance_storage import observed_sql
 
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("requires the disposable socket-only T85 cluster")

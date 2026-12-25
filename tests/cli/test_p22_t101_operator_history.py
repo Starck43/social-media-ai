@@ -200,6 +200,8 @@ async def test_operator_readers_deny_bypass_and_interactive_context_before_sql(w
             with pytest.raises(PermissionError):
                 await operator_schedule_hint("Same name")
             with operator_permission_scope(), pytest.raises(PermissionError):
+                await operator_schedule_hint("Same name")
+            with operator_permission_scope(), pytest.raises(PermissionError):
                 await operator_schedule_list()
             with operator_permission_scope(), pytest.raises(PermissionError):
                 await operator_lane_preview(1, tenant)

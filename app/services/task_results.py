@@ -480,12 +480,18 @@ def _schedule_columns(schedule, view: Literal["summary", "v1", "configuration", 
 
 
 def _require_schedule_operator() -> None:
+    from sqlalchemy import inspect
+
     from app.core.permissions import require_operator_scope
 
     require_operator_scope()
     actor = get_current_user()
+    # The CLI preloads the active user and role. Never lazy-load either for authorization.
+    state = inspect(actor, raiseerr=False)
     if (
-        type(getattr(actor, "id", None)) is not int
+        state is None
+        or {"id", "is_active", "role"} & state.unloaded
+        or type(actor.id) is not int
         or actor.id <= 0
         or not actor.is_active
         or not actor.is_platform_admin

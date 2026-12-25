@@ -34,7 +34,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T152](docs/tasks/p22-t152.md) Compact mobile chat surfaces and dashboard drawer — **IN_PROGRESS** · Astra · `Sentinel_bb9839fe14288191b43b1a03d4e3af8a` · `P2` · `C2`
 
 
 

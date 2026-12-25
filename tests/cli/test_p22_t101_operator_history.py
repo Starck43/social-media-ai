@@ -275,3 +275,25 @@ async def test_operator_readers_across_committed_contraction(operator, workspace
             await _check_parked(operator, tenant, command)
     result = await _invoke(*operator, "--output", "json", "list")
     assert result.exit_code == 0 and json.loads(result.stdout)["data"] == []
+
+
+async def test_operator_hint_refuses_out_of_range_workspace_before_sql(operator, workspace):
+    actor = await User.objects.prefetch_related("role").get(id=workspace.user.id)
+    assert actor.is_platform_admin
+    with tenant_scope(2**31), permission_scope(actor), operator_permission_scope(), observed_sql() as queries:
+        with pytest.raises(PermissionError, match="concrete workspace"):
+            await operator_schedule_hint("Same name")
+        assert queries == []
+
+
+@pytest.mark.parametrize("command", ["list", "pause"])
+async def test_operator_does_not_offer_unresolvable_nonpositive_schedule_ids(operator, workspace, command):
+    tenant = workspace.tenants[0]
+    async with async_session_maker() as db, db.begin():
+        db.add(AgentTask(id=-1, tenant_id=tenant.id, name="Invalid", job_type="collect", cron_expr="@once"))
+    if command == "list":
+        result = await _invoke(*operator, "--output", "json", "list")
+        assert result.exit_code == 0 and json.loads(result.stdout)["data"] == []
+    else:
+        result = await _invoke(*operator, "pause", "Invalid", "--tenant", tenant.slug)
+        assert result.exit_code == 3 and "resolve agent" not in result.output

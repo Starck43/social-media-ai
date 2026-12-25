@@ -1682,3 +1682,56 @@ async def test_live_schedule_projection_matches_reader(history, surface):
     assert not any(
         "t12_drill.tasks.title_encrypted" in q or "t12_drill.tasks.description_encrypted" in q for q in statements
     )
+
+
+@pytest.mark.parametrize("surface", ["history", "detail", "guidance"])
+@pytest.mark.parametrize("workspace_id", [True, 1.0, "1", 0, -1, 2**31])
+async def test_invalid_history_workspace_stops_before_authorization_or_storage(history, surface, workspace_id):
+    from app.core.tenant_context import tenant_scope
+    from app.services.task_results import schedule_history, schedule_write_transferred
+
+    old, _, _ = history
+    with tenant_scope(workspace_id), observed_schedule_imports() as imports, observed_sql() as queries:
+        if surface == "history":
+            assert await schedule_history() == []
+        elif surface == "detail":
+            assert await schedule_detail(old.id) is None
+        else:
+            assert await schedule_write_transferred(old.id) is None
+        assert queries == [] and imports == []
+
+
+@pytest.mark.parametrize("field", ["retained_dates", "retained_name"])
+async def test_incomplete_receipt_never_reopens_live_schedule_or_takes_a_page_slot(history, field):
+    from app.services.task_results import schedule_history, task_result
+
+    old, mirror, (job, _, _) = history
+    async with async_session_maker() as db, db.begin():
+        alias, original = await _archive_simple(db, await db.get(AgentTask, old.id), mirror)
+        alias.details = {**original, field: alias.details[field]}
+        db.add(AgentTask(id=old.id + 1, tenant_id=old.tenant_id, name="Next", job_type="collect", cron_expr="@once"))
+
+    with observed_sql() as queries:
+        assert await schedule_detail(old.id) is None
+        assert await task_configuration(old.id) is None
+        assert await task_result(old.id, job_id=job.id) is None
+        assert not any("FROM t12_drill.agent_tasks" in query for query in queries)
+    assert [row.id for row in await schedule_history(limit=1)] == [old.id + 1]
+    assert await schedule_history(limit=1, offset=1) == []
+    assert [item["id"] for item in await tasks.task_list()] == [old.id + 1]
+
+
+async def test_unsealed_schedule_reader_does_not_fall_back_to_a_mapping(history):
+    from app.services.task_results import schedule_history, schedule_write_transferred
+
+    old, mirror, _ = history
+    async with _park_history(old, mirror):
+        with observed_schedule_imports() as imports:
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await schedule_history()
+            with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                await schedule_write_transferred(old.id)
+            # The independently frozen name remains readable without a lookup in the old store.
+            assert (await schedule_detail(old.id)).name == old.name
+            assert not imports
+    assert (await schedule_detail(old.id)).name == old.name

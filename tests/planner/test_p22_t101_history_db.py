@@ -1640,7 +1640,7 @@ async def test_live_schedule_projection_matches_reader(history, surface):
         expected = api._task_response(row)
 
     fields = {"id", "name", "cron_expr", "job_type", "is_active", "last_status"}
-    with observed_sql() as statements:
+    with observed_schedule_imports() as imports, observed_sql() as statements:
         if surface == "agent_list":
             fields.add("next_run_at")
             assert await tasks.task_list() == [
@@ -1675,6 +1675,7 @@ async def test_live_schedule_projection_matches_reader(history, surface):
             assert definition["name"] == "digest" and definition["plan_status"] == "legacy"
             assert "PRIVATE" not in str(definition)
 
+    assert not imports
     (sql,) = [q for q in statements if "FROM t12_drill.agent_tasks" in q]
     projection = sql.split("FROM t12_drill.agent_tasks", 1)[0]
     selected = set(re.findall(r"t12_drill\.agent_tasks\.(\w+)", projection))

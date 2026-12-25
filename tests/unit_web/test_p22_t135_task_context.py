@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from bs4 import BeautifulSoup
 from jinja2 import Environment, FileSystemLoader
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error, expect, sync_playwright
 
 from tests.shared.template_shell import shell_perms, shell_user
 
@@ -315,11 +315,13 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
             expect(toggle).to_be_focused()
             toggle.click()
         context.get_by_role("button", name="Запуск №45", exact=False).click()
-        expect(card.get_by_text("Результаты этого запуска недоступны. Показаны прежние результаты.")).to_be_visible()
-        expect(card.get_by_text("Проверенный результат: 44")).to_be_visible()
+        expect(card.get_by_text("Результаты этого запуска недоступны. Показаны все доступные запуски.")).to_be_visible()
+        expect(card.get_by_text("Проверенный результат: все")).to_be_visible()
+        expect(card.get_by_text("Проверенный результат: 44")).to_have_count(0)
         if narrow:
             toggle.click()
-        expect(context.get_by_role("button", name="Запуск №44", exact=False)).to_have_attribute("aria-pressed", "true")
+        expect(context.get_by_role("button", name="Запуск №44", exact=False)).to_have_attribute("aria-pressed", "false")
+        expect(context.get_by_role("button", name="Все запуски")).to_have_attribute("aria-pressed", "true")
         expect(context.get_by_role("button", name="Запуск №45", exact=False)).to_have_attribute("aria-pressed", "false")
         context.get_by_role("button", name="Все запуски").click()
         expect(card.get_by_text("Проверенный результат: все")).to_be_visible()
@@ -354,4 +356,101 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
             assert "Помоги составить план" in dock.locator("[data-dock-input]").input_value()
         assert not any(method == "POST" for method, _ in received)
         assert any("conversation=task:135" in url for _, url in received)
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    "case", ["fresh_all", "all_404", "all_403", "all_wrong_task", "run_signin_html", "run_redirect", "race_delayed_all"]
+)
+def test_run_filter_revalidates_scope_and_never_reuses_stale_markup(case):
+    requests = []
+    delayed_all = []
+    markup = render(contexts=True)
+
+    def route_handler(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.netloc != "task.test":
+            return route.abort()
+        if url.path.startswith("/static/"):
+            asset = ROOT / "app" / url.path.lstrip("/")
+            return route.fulfill(path=asset) if asset.is_file() else route.fulfill(status=404)
+        if url.path == "/web/tasks/135":
+            return route.fulfill(body=markup, content_type="text/html; charset=utf-8")
+        if url.path != "/web/tasks/135/results":
+            requests.append(url.path)
+            return route.fulfill(status=404)
+        run_id = parse_qs(url.query).get("run_id", [""])[0]
+        requests.append(("results", run_id))
+        if run_id == "45":
+            if case == "run_signin_html":
+                return route.fulfill(body="<h2>Вход в систему</h2>", content_type="text/html; charset=utf-8")
+            if case == "run_redirect":
+                return route.fulfill(status=303, headers={"Location": "/web/login"})
+            return route.fulfill(status=404)
+        if ("results", "45") in requests and run_id == "44" and case == "race_delayed_all":
+            route.fulfill(status=403)
+            try:
+                delayed_all.pop().fulfill(
+                    body='<div data-task-results-view data-results-task-id="135">Устаревший ответ</div>',
+                    content_type="text/html; charset=utf-8",
+                )
+            except Error:
+                # An aborted intercepted request can no longer be fulfilled.
+                pass
+            return
+        if ("results", "45") in requests and not run_id:
+            if case == "race_delayed_all":
+                delayed_all.append(route)
+                return
+            if case == "all_404":
+                return route.fulfill(status=404)
+            if case == "all_403":
+                return route.fulfill(status=403)
+            text = "Обновлённые результаты"
+            target = "999" if case == "all_wrong_task" else "135"
+        else:
+            text = "Старый результат" if run_id else "Исходный список"
+            target = "135"
+        return route.fulfill(
+            body=f'<div data-task-results-view data-results-task-id="{target}" data-results-selected-run="{run_id}">{text}</div>',
+            content_type="text/html; charset=utf-8",
+        )
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE"))
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+        page.route("**/*", route_handler)
+        page.goto("https://task.test/web/tasks/135")
+        page.get_by_role("tab", name="Результаты").click()
+        expect(page.get_by_text("Исходный список")).to_be_visible()
+        page.locator("[data-task-context-toggle]").click()
+        filter_44 = page.locator('[data-task-results-filter="44"]')
+        filter_44.click()
+        expect(page.get_by_text("Старый результат")).to_be_visible()
+        expect(filter_44).to_have_attribute("aria-pressed", "true")
+        filter_45 = page.locator('[data-task-results-filter="45"]')
+        if case == "race_delayed_all":
+            with page.expect_request(
+                lambda r: urlsplit(r.url).path == "/web/tasks/135/results" and "run_id=" not in r.url
+            ):
+                filter_45.click()
+            filter_44.click()
+        else:
+            filter_45.click()
+
+        status = page.locator("[data-task-results-filter-status]")
+        if case == "fresh_all":
+            expect(status).to_have_text("Результаты этого запуска недоступны. Показаны все доступные запуски.")
+            expect(page.get_by_text("Обновлённые результаты")).to_be_visible()
+            expect(page.locator('[data-task-results-filter=""]')).to_have_attribute("aria-pressed", "true")
+        else:
+            expect(status).to_have_text("Результаты задачи недоступны.")
+            expect(page.locator('[data-task-results-filter][aria-pressed="true"]')).to_have_count(0)
+            expect(page.get_by_text("Обновлённые результаты")).to_have_count(0)
+            expect(page.get_by_text("Вход в систему")).to_have_count(0)
+        expect(page.get_by_text("Старый результат")).to_have_count(0)
+        expect(page.get_by_text("Устаревший ответ")).to_have_count(0)
+        assert requests.count(("results", "")) == (1 if case.startswith("run_") else 2)
+        assert "/web/login" not in requests
         browser.close()

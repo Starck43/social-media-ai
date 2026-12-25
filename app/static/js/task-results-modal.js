@@ -335,12 +335,11 @@
         });
     }
 
-    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded, selectedRunId, keepCurrent = false } = {}) {
+    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded, selectedRunId,
+        verifyTask = "", onHttpError } = {}) {
         if (!container || !resultsUrl) return false;
-        if (!keepCurrent) {
-            disconnectPagers(container);
-            container.replaceChildren(loadingMarkup());
-        }
+        disconnectPagers(container);
+        container.replaceChildren(loadingMarkup());
         const targetUrl = new URL(resultsUrl, window.location.origin);
         targetUrl.searchParams.set("partial", "1");
         if (selectedRunId !== undefined && selectedRunId !== null && String(selectedRunId) !== "") {
@@ -351,26 +350,26 @@
             const response = await fetch(targetUrl.href, {
                 headers: { Accept: "text/html" },
                 signal,
+                redirect: verifyTask ? "error" : "follow",
+                cache: verifyTask ? "no-store" : "default",
+                credentials: "same-origin",
             });
             if (signal?.aborted) return false;
-            if (keepCurrent && (response.status === 401 || response.status === 403)) {
-                disconnectPagers(container);
-                renderResultsError(container, "Результаты задачи недоступны.", resultsFallbackUrl(resultsUrl));
-                return false;
-            }
             if (!response.ok) {
+                onHttpError?.(response.status);
                 throw new Error(`HTTP ${response.status}`);
             }
             const html = await response.text();
             if (signal?.aborted) return false;
-            if (keepCurrent) {
+            if (verifyTask) {
+                if (container.closest("[data-task-card]")?.dataset.taskCard !== verifyTask) return false;
                 const replacement = document.createElement("template");
                 replacement.innerHTML = html;
                 const view = replacement.content.querySelector("[data-task-results-view]");
-                const expectedTask = container.closest("[data-task-card]")?.dataset.taskCard;
-                if (!view || (expectedTask && view.dataset.resultsTaskId !== expectedTask) ||
-                    (view.dataset.resultsSelectedRun || "") !== (selectedRunId || "")) return false;
-                disconnectPagers(container);
+                if (response.redirected || !view || view.dataset.resultsTaskId !== verifyTask ||
+                    (view.dataset.resultsSelectedRun || "") !== (selectedRunId || "")) {
+                    throw new Error("Unexpected task results response");
+                }
                 container.replaceChildren(replacement.content);
             } else {
                 container.innerHTML = html;
@@ -382,11 +381,11 @@
             }
             return true;
         } catch (err) {
-            if (signal?.aborted || err?.name === "AbortError" || keepCurrent) return false;
+            if (signal?.aborted || err?.name === "AbortError") return false;
             renderResultsError(
                 container,
                 "Не удалось загрузить результаты задачи.",
-                resultsFallbackUrl(resultsUrl, selectedRunId)
+                resultsFallbackUrl(resultsUrl, verifyTask ? "" : selectedRunId)
             );
             return false;
         }
@@ -495,7 +494,9 @@
         if (!picked && (state === "loading" || (!force && state === "loaded"))) return;
         if (picked && runId && !/^[1-9]\d*$/.test(runId)) return;
         const currentView = panel.querySelector("[data-task-results-view]");
-        const selectedRunId = runId ?? panel.dataset.resultsFilterRun ??
+        const verifyTask = panel.closest("[data-task-card]")?.dataset.taskCard || "";
+        if (picked && !verifyTask) return;
+        let selectedRunId = runId ?? panel.dataset.resultsFilterRun ??
             currentView?.getAttribute("data-results-selected-run") ?? "";
         const status = panel.parentElement.querySelector("[data-task-results-filter-status]");
         if (picked && status) {
@@ -507,33 +508,44 @@
         embeddedRequests.set(panel, controller);
         panel.dataset.resultsState = "loading";
         panel.setAttribute("aria-busy", "true");
-        const ok = await loadResultsPartial(panel, resultsUrl, {
+        let httpError;
+        let ok = await loadResultsPartial(panel, resultsUrl, {
             signal: controller.signal,
             selectedRunId,
-            keepCurrent: picked,
+            verifyTask,
+            onHttpError: code => { httpError = code; },
         });
         if (embeddedRequests.get(panel) !== controller) return;
+
+        // The run route can return 404 both for no visible result and for a
+        // missing/revoked task. Only a fresh, scoped read may show results again.
+        const fallbackToAll = picked && !ok && Boolean(selectedRunId) && httpError === 404;
+        if (fallbackToAll) {
+            selectedRunId = "";
+            if (status) status.textContent = "Результаты этого запуска недоступны. Проверяем все запуски…";
+            ok = await loadResultsPartial(panel, resultsUrl, {
+                signal: controller.signal,
+                selectedRunId,
+                verifyTask,
+            });
+            if (embeddedRequests.get(panel) !== controller) return;
+        }
+
         embeddedRequests.delete(panel);
         panel.removeAttribute("aria-busy");
-        const keptPrevious = Boolean(currentView?.isConnected);
-        panel.dataset.resultsState = ok || (picked && keptPrevious) ? "loaded" : "error";
+        panel.dataset.resultsState = ok ? "loaded" : "error";
         if (!picked) return;
-        if (ok) {
-            panel.dataset.resultsFilterRun = selectedRunId;
-            if (status) status.hidden = true;
-            panel.dispatchEvent(new CustomEvent("task-results:filter-applied", {
-                bubbles: true,
-                detail: { runId: selectedRunId },
-            }));
-        } else {
-            if (status) {
-                status.textContent = selectedRunId
-                    ? (keptPrevious ? "Результаты этого запуска недоступны. Показаны прежние результаты." :
-                        "Результаты этого запуска недоступны. Загружаем все запуски.")
-                    : "Не удалось показать все запуски." + (keptPrevious ? " Показаны прежние результаты." : "");
-            }
-            if (selectedRunId && !keptPrevious) void loadEmbeddedResultsPanel(panel);
+        if (ok) panel.dataset.resultsFilterRun = selectedRunId;
+        else delete panel.dataset.resultsFilterRun;
+        if (status) {
+            status.hidden = ok && !fallbackToAll;
+            if (!ok) status.textContent = "Результаты задачи недоступны.";
+            else if (fallbackToAll) status.textContent = "Результаты этого запуска недоступны. Показаны все доступные запуски.";
         }
+        panel.dispatchEvent(new CustomEvent("task-results:filter-applied", {
+            bubbles: true,
+            detail: { runId: ok ? selectedRunId : null },
+        }));
     }
 
     document.addEventListener("task-results:load", (event) => {

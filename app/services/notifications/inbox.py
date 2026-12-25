@@ -37,6 +37,7 @@ class InboxEntry:
     receipt: object
     event: object
     destination: str
+    toast_status: str | None = None
 
     @property
     def category(self):
@@ -103,7 +104,7 @@ class PersonalInbox:
             self._grants[tenant_id] = await manager.member_grants(membership)
         return self._grants[tenant_id]
 
-    async def _task_destinations(self, events):
+    async def _task_destinations(self, events, *, toast_statuses=None):
         """Authorize the origin once per page, keeping runs and schedule IDs separate."""
         from sqlalchemy import select
 
@@ -147,7 +148,7 @@ class PersonalInbox:
                     if not requested:
                         continue
                     query = (
-                        select(TaskRun.id, TaskRun.task_id)
+                        select(TaskRun.id, TaskRun.task_id, TaskRun.status)
                         .join(Task, Task.id == TaskRun.task_id)
                         .where(
                             TaskRun.tenant_id == tenant_id,
@@ -158,10 +159,12 @@ class PersonalInbox:
                     )
                     if not can_read_agent:
                         query = query.where(Task.recurrence_source.is_distinct_from("legacy_agent"))
-                    for run_id, task_id in await session.execute(query):
+                    for run_id, task_id, status in await session.execute(query):
                         event = requested[run_id]
                         if task_id == event.related_entity_id:
                             destinations[event.id] = f"/web/tasks/{task_id}"
+                            if toast_statuses is not None:
+                                toast_statuses[event.id] = self._toast_status(event, status)
         return destinations
 
     async def destination(self, event):
@@ -283,14 +286,15 @@ class PersonalInbox:
         self._memberships = None
         self._grants.clear()
         self._connections.clear()
-        tasks = await self._task_destinations(event for _, event in rows)
+        toast_statuses = {}
+        tasks = await self._task_destinations((event for _, event in rows), toast_statuses=toast_statuses)
         entries = []
         for receipt, event in rows:
             destination = (
                 tasks.get(event.id) if event.related_entity_type in _TASK_TYPES else await self.destination(event)
             )
             if destination is not None:
-                entries.append(InboxEntry(receipt, event, destination))
+                entries.append(InboxEntry(receipt, event, destination, toast_statuses.get(event.id)))
         return entries
 
     async def read(self, notification_id):
@@ -311,14 +315,17 @@ class PersonalInbox:
         )
 
     @staticmethod
-    def _toast_status(event):
-        if not _is_run_outcome(event) or outcome_run_id(event.dedup_key) is None:
+    def _toast_status(event, status):
+        # Called only with the current exact TaskRun from the scoped destination query.
+        if not event.title or not event.title.strip():
             return None
         return {
-            (NotificationType.API_ERROR, "action_required"): "error",
-            (NotificationType.REPORT_READY, "warning"): "warning",
-            (NotificationType.REPORT_READY, "info"): "success",
-        }.get((event.notification_type, event.severity))
+            ("failed", NotificationType.API_ERROR, "action_required"): "error",
+            ("unknown", NotificationType.REPORT_READY, "warning"): "warning",
+            ("done", NotificationType.REPORT_READY, "warning"): "warning",
+            ("done", NotificationType.REPORT_READY, "info"): "success",
+            ("cancelled", NotificationType.REPORT_READY, "info"): "cancelled",
+        }.get((status, event.notification_type, event.severity))
 
     async def snapshot(self, workspace_id, limit=30):
         entries = await self.entries(is_read=False, limit=100)
@@ -333,7 +340,7 @@ class PersonalInbox:
                 title=e.event.title,
                 message=e.event.message,
                 severity=e.event.severity,
-                toast_status=self._toast_status(e.event),
+                toast_status=e.toast_status,
                 category=e.category,
                 group_key=e.group_key,
                 state="unread",

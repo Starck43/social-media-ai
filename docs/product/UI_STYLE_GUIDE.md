@@ -88,7 +88,8 @@ Reuse these templates before creating any new markup:
 The shared bell uses the standard card, filter pills and icon controls. Keep
 its modal centered. New task outcome toasts reuse scoped inbox polling and
 popup preferences; use the status text plus semantic success, warning or
-danger tokens, and keep the complete notification accessible in the bell.
+danger tokens. Cancelled runs stay in the bell without a toast, as does the
+complete notification when a toast expires.
 `TASK_OUTCOME_TOAST_SECONDS` controls display time; avoid timers inside page
 templates. The task editor uses one loading skeleton, centered in the frame
 pane until the embedded document loads. Keep intentionally centered variants

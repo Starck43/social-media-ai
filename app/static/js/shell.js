@@ -818,6 +818,10 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
             toastTimers.clear();
             this.taskToasts = [];
         },
+        isTaskToast(item) {
+            return toastEnabled && item.kind === 'notification' && this.validItem(item) &&
+                (item.toast_status === 'cancelled' || !!this.toastLabel(item.toast_status));
+        },
         showTaskToast(item) {
             if (toastTimers.has(item.key)) return;
             if (this.taskToasts.length >= 3) this.dismissTaskToast(this.taskToasts[0].key);
@@ -827,7 +831,8 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
         considerPopup() {
             // Do not re-announce an older item that simply moved into the bounded window after a read.
             const groups = new Set(this.items.map(n => this.group(n)));
-            const fresh = this.visibleItems().filter(n => !this.popupKeys.has(this.group(n)) &&
+            // Run receipts have distinct immutable inbox IDs even when their bell rows aggregate.
+            const fresh = this.visibleItems().filter(n => (this.isTaskToast(n) || !this.popupKeys.has(this.group(n))) &&
                 (!n.id || n.id > (this.lastId || 0)) && AttentionPreferences.mode(n, this.preferences) === 'popup');
             this.lastId = Math.max(this.lastId || 0, ...this.items.map(n => n.id || 0));
             if (!this.complete || AttentionPreferences.quietNow(this.preferences)) this.clearTaskToasts();
@@ -835,8 +840,8 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
                 this.preferences.popup && !AttentionPreferences.quietNow(this.preferences);
             const ordinary = [];
             for (const item of fresh) {
-                if (toastEnabled && item.kind === 'notification' && this.toastLabel(item.toast_status)) {
-                    if (allowed) this.showTaskToast(item);
+                if (this.isTaskToast(item)) {
+                    if (allowed && item.toast_status !== 'cancelled') this.showTaskToast(item);
                 } else ordinary.push(item);
             }
             this.popupVisible = allowed && ordinary.length > 0;

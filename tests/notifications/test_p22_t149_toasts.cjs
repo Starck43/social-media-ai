@@ -56,6 +56,25 @@ const refresh = async (bell, items, extra = {}) => {
     assert.equal(bell.taskToasts.length, 0, 'poll/reconnect must not replay seen notices');
     assert.equal(bell.items.length, 4, 'toast expiry is not an inbox acknowledgement');
 
+    const grouped = setup(4000);
+    const group = {group_key: 'same task', title: 'Одинаковый сбой', message: 'Одинаковая причина'};
+    const first = item(2, 'error', group), second = item(3, 'error', group);
+    await refresh(grouped, [old]);
+    await refresh(grouped, [first, old]);
+    assert.deepEqual(Array.from(grouped.taskToasts, n => n.key), [first.key]);
+    await refresh(grouped, [second, first, old]);
+    assert.deepEqual(Array.from(grouped.taskToasts, n => n.key), [first.key, second.key]);
+    assert.equal(grouped.rows().filter(n => n.group === grouped.group(first)).length, 1);
+    grouped.dismissTaskToast(first.key);
+    grouped.dismissTaskToast(second.key);
+    await refresh(grouped, [second, first, old]);
+    assert.equal(grouped.taskToasts.length, 0);
+
+    await refresh(grouped, [item(4, 'cancelled'), second, first, old]);
+    assert.equal(grouped.taskToasts.length, 0, 'cancelled run only belongs in the bell');
+    assert.equal(grouped.showPopup(), false);
+    assert.equal(grouped.items.length, 4);
+
     const override = setup(6500);
     await refresh(override, [old]);
     await refresh(override, [success, old]);

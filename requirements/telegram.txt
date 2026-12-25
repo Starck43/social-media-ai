@@ -71,7 +71,7 @@ typing-extensions==4.16.0
 typing-inspection==0.4.4
 tzdata==2026.5
 uvicorn==0.54.0
-weasyprint==66.0
+weasyprint==70.0
 webencodings==0.6.1
 websockets==17.4
 wrapt==2.5.1

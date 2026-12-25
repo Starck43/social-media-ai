@@ -205,6 +205,15 @@ class LegacyCompatibilityWriter:
         return isinstance(session, AsyncSession)
 
     @staticmethod
+    def _mirror_query(tenant_id: int, task_id: int):
+        # Reusing a cached version can roll back edits committed before the alias lock.
+        return (
+            select(Task)
+            .where(Task.tenant_id == tenant_id, Task.id == task_id)
+            .execution_options(populate_existing=True)
+        )
+
+    @staticmethod
     async def _source_updated_at(session, row):
         if "updated_at" in inspect(row).expired_attributes:
             await session.refresh(row, attribute_names=["updated_at"])
@@ -277,7 +286,7 @@ class LegacyCompatibilityWriter:
         reference = _validate_reference(row.tenant_id, PLANNER_NAMESPACE, row.id)
         mapping = await self._mapping(session, reference)
         if mapping is not None:
-            task = await session.scalar(select(Task).where(Task.tenant_id == row.tenant_id, Task.id == mapping.task_id))
+            task = await session.scalar(self._mirror_query(row.tenant_id, mapping.task_id))
             if task is None:
                 raise LegacyMappingConflict("canonical_task_missing")
             self._copy_planner(task, row)
@@ -339,9 +348,7 @@ class LegacyCompatibilityWriter:
         mapping = await self._mapping(session, reference)
         task = None
         if attach_to_task_id is not None:
-            task = await session.scalar(
-                select(Task).where(Task.tenant_id == row.tenant_id, Task.id == attach_to_task_id).with_for_update()
-            )
+            task = await session.scalar(self._mirror_query(row.tenant_id, attach_to_task_id).with_for_update())
             if task is None:
                 raise LegacyMappingConflict("linked_canonical_task_missing")
             # The locked planner task serializes assignment creation. An additional
@@ -366,9 +373,7 @@ class LegacyCompatibilityWriter:
             restricted_target = None
         if task is None:
             if mapping is not None and mapping.task_id is not None:
-                task = await session.scalar(
-                    select(Task).where(Task.tenant_id == row.tenant_id, Task.id == mapping.task_id)
-                )
+                task = await session.scalar(self._mirror_query(row.tenant_id, mapping.task_id))
                 if task is None:
                     raise LegacyMappingConflict("canonical_task_missing")
             else:
@@ -435,7 +440,7 @@ class LegacyCompatibilityWriter:
         mapping = await self._mapping(session, reference)
         if mapping is None or mapping.task_id is None:
             return None
-        task = await session.scalar(select(Task).where(Task.tenant_id == row.tenant_id, Task.id == mapping.task_id))
+        task = await session.scalar(self._mirror_query(row.tenant_id, mapping.task_id))
         if task is None:
             raise LegacyMappingConflict("canonical_task_missing")
         return await self.agent(
@@ -652,6 +657,7 @@ class LegacyBackfillService:
             .where(TaskBackfillRun.tenant_id == tenant_id, TaskBackfillRun.status.in_(("running", "paused")))
             .order_by(TaskBackfillRun.id.desc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if existing is not None:
             return existing
@@ -739,20 +745,21 @@ class LegacyBackfillService:
             "counts": dict(run.counts or {}),
         }
 
+    @staticmethod
+    async def _locked_batch(session, run, model, cursor: int, limit: int, *, replay: bool = False):
+        # A row loaded before a concurrent commit must not supply the fingerprint or version.
+        query = select(model).where(model.tenant_id == run.tenant_id, model.id > cursor)
+        if replay:
+            query = query.where(model.updated_at > run.watermark, model.updated_at <= run.replay_until)
+        query = query.order_by(model.id).limit(limit).with_for_update().execution_options(populate_existing=True)
+        return list(await session.scalars(query))
+
     async def _reconcile_planner_relations(self, session, run, limit: int) -> tuple[int, bool]:
         from app.models import CalendarEvent
 
         tenant_id = run.tenant_id
         counts = dict(run.counts)
-        rows = list(
-            await session.scalars(
-                select(PlannerTask)
-                .where(PlannerTask.tenant_id == tenant_id, PlannerTask.id > counts.get("planner_relation_cursor", 0))
-                .order_by(PlannerTask.id)
-                .limit(limit)
-                .with_for_update()
-            )
-        )
+        rows = await self._locked_batch(session, run, PlannerTask, counts.get("planner_relation_cursor", 0), limit)
         for row in rows:
             await compatibility_writer.planner(session, row)
             counts["planner_relation_cursor"] = row.id
@@ -771,6 +778,7 @@ class LegacyBackfillService:
                 .order_by(CalendarEvent.id)
                 .limit(remaining)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         for event in events:
@@ -825,20 +833,7 @@ class LegacyBackfillService:
 
     async def _process_planner(self, session, run, limit: int, *, replay: bool = False) -> int:
         cursor_name = "replay_planner_cursor" if replay else "planner_cursor"
-        cursor = getattr(run, cursor_name)
-        filters = [PlannerTask.tenant_id == run.tenant_id, PlannerTask.id > cursor]
-        if replay:
-            filters.extend(
-                [
-                    PlannerTask.updated_at > run.watermark,
-                    PlannerTask.updated_at <= run.replay_until,
-                ]
-            )
-        rows = list(
-            await session.scalars(
-                select(PlannerTask).where(*filters).order_by(PlannerTask.id).limit(limit).with_for_update()
-            )
-        )
+        rows = await self._locked_batch(session, run, PlannerTask, getattr(run, cursor_name), limit, replay=replay)
         for row in rows:
             task = await compatibility_writer.planner(session, row)
             await self._record(
@@ -862,25 +857,7 @@ class LegacyBackfillService:
 
     async def _process_agents(self, session, run, schedule, limit: int, *, replay: bool = False) -> int:
         cursor_name = "replay_agent_cursor" if replay else "agent_cursor"
-        cursor = getattr(run, cursor_name)
-        filters = [schedule.tenant_id == run.tenant_id, schedule.id > cursor]
-        if replay:
-            filters.extend(
-                [
-                    schedule.updated_at > run.watermark,
-                    schedule.updated_at <= run.replay_until,
-                ]
-            )
-        rows = list(
-            await session.scalars(
-                select(schedule)
-                .where(*filters)
-                .order_by(schedule.id)
-                .limit(limit)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        )
+        rows = await self._locked_batch(session, run, schedule, getattr(run, cursor_name), limit, replay=replay)
         for row in rows:
             planner_id = _planner_reference(row)
             planner_task = None
@@ -899,7 +876,9 @@ class LegacyBackfillService:
                 reason = "canonical_task_unavailable"
             elif planner_id is not None:
                 planner_task = await session.scalar(
-                    select(PlannerTask).where(PlannerTask.tenant_id == row.tenant_id, PlannerTask.id == planner_id)
+                    select(PlannerTask)
+                    .where(PlannerTask.tenant_id == row.tenant_id, PlannerTask.id == planner_id)
+                    .execution_options(populate_existing=True)
                 )
                 if planner_task is None:
                     reason = "planner_reference_unavailable"

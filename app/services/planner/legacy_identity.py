@@ -56,6 +56,8 @@ async def resolve_legacy_task(
             Task.tenant_id == reference.tenant_id,
             Task.deleted_at.is_(None),
         )
+        # Backfill uses this owner for attachment and visibility decisions.
+        .execution_options(populate_existing=True)
     )
     return await session.scalar(query.with_for_update(of=LegacyTaskId) if lock else query)
 

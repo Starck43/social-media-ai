@@ -7,7 +7,16 @@
     const loader = dialog ? dialog.querySelector("[data-dialog-loader]") : null;
     let frameResizeObserver = null;
     let closeTimer = null;
+    let closeTransition = null;
+    let previousFrameDocument = null;
     let isClosing = false;
+
+    function clearCloseTransition() {
+        if (closeTimer !== null) clearTimeout(closeTimer);
+        closeTimer = null;
+        if (closeTransition) dialog.removeEventListener("transitionend", closeTransition);
+        closeTransition = null;
+    }
 
     function prefersReducedMotion() {
         return Boolean(
@@ -18,10 +27,7 @@
 
     function openDialogAnimated() {
         if (!dialog) return;
-        if (closeTimer) {
-            clearTimeout(closeTimer);
-            closeTimer = null;
-        }
+        clearCloseTransition();
         isClosing = false;
         if (isCenteredDialog() || prefersReducedMotion()) {
             dialog.classList.remove("is-closing");
@@ -57,25 +63,30 @@
         dialog.classList.add("is-closing");
         const finishClose = () => {
             if (!isClosing) return;
-            if (closeTimer) {
-                clearTimeout(closeTimer);
-                closeTimer = null;
-            }
-            dialog.removeEventListener("transitionend", onTransitionEnd);
+            clearCloseTransition();
             if (dialog.open) dialog.close();
         };
-        const onTransitionEnd = (event) => {
+        closeTransition = (event) => {
             if (event.target === dialog && event.propertyName === "transform") {
                 finishClose();
             }
         };
-        dialog.addEventListener("transitionend", onTransitionEnd);
+        dialog.addEventListener("transitionend", closeTransition);
         closeTimer = window.setTimeout(finishClose, 320);
     }
 
     function setDialogLoading(loading) {
         if (loader) loader.hidden = !loading;
-        if (frame) frame.setAttribute("aria-busy", String(loading));
+        if (frame) {
+            frame.setAttribute("aria-busy", String(loading));
+            frame.inert = loading;
+        }
+    }
+
+    function navigateFrame(url) {
+        previousFrameDocument = frame.contentDocument;
+        setDialogLoading(true);
+        frame.src = url.href;
     }
 
     function isCenteredDialog() {
@@ -625,9 +636,8 @@
         resetFrameHeight();
         const url = new URL(href, window.location.origin);
         url.searchParams.set("embedded", "1");
+        navigateFrame(url);
         openDialogAnimated();
-        setDialogLoading(true);
-        frame.src = url.href;
     }
 
     function toggleTaskRow(row, forceState) {
@@ -918,12 +928,13 @@
                 const url = new URL(returnManualHref, window.location.origin);
                 url.searchParams.set("embedded", "1");
                 setReturnManual("");
-                frame.src = url.href;
+                navigateFrame(url);
             });
         }
 
         window.addEventListener("message", (event) => {
-            if (event.origin !== window.location.origin || !dialog.open || event.source !== frame.contentWindow) {
+            if (event.origin !== window.location.origin || !dialog.open || isClosing ||
+                event.source !== frame.contentWindow || (previousFrameDocument && frame.contentDocument === previousFrameDocument)) {
                 return;
             }
             if (event.data?.type === "task-editor-instructions") {
@@ -950,7 +961,11 @@
         });
 
         frame.addEventListener("load", () => {
-            if (!dialog.open) return;
+            if (!dialog.open || isClosing || !frame.hasAttribute("src")) return;
+            const doc = frame.contentDocument;
+            // Opening after close can overlap the queued load for the blank or replaced document.
+            if (doc && (doc === previousFrameDocument || doc.URL === "about:blank")) return;
+            previousFrameDocument = null;
             watchCenteredFrame();
             setDialogLoading(false);
             iframeDirty = false;
@@ -972,15 +987,14 @@
         });
 
         dialog.addEventListener("close", () => {
-            if (closeTimer) {
-                clearTimeout(closeTimer);
-                closeTimer = null;
-            }
+            if (dialog.open) return; // Ignore a queued close event from an earlier opening.
+            clearCloseTransition();
             isClosing = false;
             dialog.classList.remove("is-open", "is-closing");
             setInstructionsOpen(false);
             setReturnManual("");
             setDialogLoading(false);
+            previousFrameDocument = null;
             resetFrameHeight();
             iframeDirty = false;
             frame.removeAttribute("src");

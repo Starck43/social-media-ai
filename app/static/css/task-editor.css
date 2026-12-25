@@ -659,33 +659,32 @@ body[data-shell-section="tasks"][data-embedded="1"] {
     grid-row: 2;
     grid-column: 1;
     z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: .65rem;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: .75rem;
     min-height: 0;
     background: var(--color-surface);
     color: var(--color-text-secondary);
     font-size: .9rem;
 }
 
-.task-editor-dialog-spinner {
-    flex: none;
-    width: 18px;
-    height: 18px;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: task-editor-dialog-spin 1s linear infinite;
+.task-editor-dialog > .task-editor-dialog-loader[hidden] { display: none; }
+
+.task-editor-dialog-skeleton {
+    display: grid;
+    width: min(12rem, 52vw);
+    gap: .5rem;
 }
 
-@keyframes task-editor-dialog-spin {
-    to { transform: rotate(360deg); }
+.task-editor-dialog-skeleton i {
+    height: .55rem;
+    border-radius: var(--ui-radius-badge);
+    background: var(--color-border);
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .task-editor-dialog-spinner { animation: none; }
-}
+.task-editor-dialog-skeleton i:first-child { width: 60%; }
+.task-editor-dialog-skeleton i:last-child { width: 80%; }
 
 .task-editor-step-links {
     display: flex;

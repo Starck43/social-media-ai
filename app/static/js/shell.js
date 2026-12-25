@@ -802,7 +802,12 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
         showPopup() { return this.popupVisible && this.preferencesReady && !this.openModal && !this.error &&
             this.preferences.popup && !AttentionPreferences.quietNow(this.preferences) && this.visibleItems().length > 0; },
         badge() { const count = this.visibleItems().length; return this.error ? (count ? count + ' · ?' : '?') : String(count) + (this.hasMore && !this.filtered() ? '+' : ''); },
-        toastLabel(status) { return { success: 'Успех', error: 'Ошибка', warning: 'Предупреждение' }[status]; },
+        toastLabel(status) {
+            if (status === 'success') return 'Успех';
+            if (status === 'error') return 'Ошибка';
+            if (status === 'warning') return 'Предупреждение';
+            return '';
+        },
         dismissTaskToast(key) {
             clearTimeout(toastTimers.get(key));
             toastTimers.delete(key);

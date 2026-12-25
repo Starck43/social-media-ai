@@ -930,19 +930,34 @@ body[data-shell-section="chat"] .chat-window {
 }
 
 .shell-attention-stack {
+	--attention-stack-right: max(1rem, var(--shell-safe-right));
+	--attention-stack-bottom: calc(80px + env(safe-area-inset-bottom));
 	position: fixed;
-	right: max(1rem, var(--shell-safe-right));
-	bottom: calc(80px + env(safe-area-inset-bottom));
+	right: var(--attention-stack-right);
+	bottom: var(--attention-stack-bottom);
 	z-index: 35;
 	display: grid;
 	gap: .5rem;
-	width: min(320px, calc(100vw - max(1rem, var(--shell-safe-right)) - max(1rem, var(--shell-safe-left))));
-	max-height: calc(100dvh - 6rem);
+	width: min(320px, calc(100vw - var(--attention-stack-right) - max(1rem, var(--shell-safe-left))));
+	max-height: calc(100dvh - var(--attention-stack-bottom) - max(1rem, env(safe-area-inset-top)));
 	overflow: auto;
 	pointer-events: none;
 }
 
 .shell-attention-stack > div { pointer-events: auto; }
+
+@media (max-width: 767px) {
+	body:has(> .work-mobile-nav) .shell-attention-stack {
+		--attention-stack-bottom: calc(132px + env(safe-area-inset-bottom));
+	}
+}
+
+@media (orientation: landscape) and (max-width: 1023px) and (max-height: 600px) and (pointer: coarse) {
+	body:has(> .work-mobile-nav) .shell-attention-stack {
+		--attention-stack-right: calc(var(--work-mobile-rail-space, 0px) + 12px);
+		--attention-stack-bottom: calc(80px + env(safe-area-inset-bottom));
+	}
+}
 
 .shell-task-toast {
 	display: grid;
@@ -960,6 +975,8 @@ body[data-shell-section="chat"] .chat-window {
 .shell-task-toast-status { color: var(--toast-tone); font-size: .875rem; font-weight: 650; }
 
 dialog.ui-notification-overlay[open] {
+	position: fixed;
+	inset: 0;
 	display: grid;
 	place-items: center;
 	padding: .75rem;
@@ -967,6 +984,8 @@ dialog.ui-notification-overlay[open] {
 }
 
 .ui-notification-panel {
+	width: min(100%, 32rem);
+	max-height: 100%;
 	overflow-y: auto;
 }
 

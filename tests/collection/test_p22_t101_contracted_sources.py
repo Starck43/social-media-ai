@@ -449,16 +449,28 @@ async def test_unavailable_sibling_cannot_authorize_last_link_removal(drill, wor
             before = await preview()
             point = await db.begin_nested()
             owner = card.id if custody == "canonical" else None
-            await db.execute(update(Source).filter_by(id=lane).values(owner_task_id=None, owner_card_id=owner))
+            if owner is not None:
+                from sqlalchemy.exc import IntegrityError
+
+                with pytest.raises(IntegrityError, match="source lane cannot be reassigned"):
+                    async with db.begin_nested():
+                        await db.execute(
+                            update(Source).filter_by(id=lane).values(owner_task_id=None, owner_card_id=owner)
+                        )
+            await db.execute(update(Source).filter_by(id=lane).values(owner_task_id=None))
+            if owner is not None:
+                # Card ownership starts on a distinct lane. Neither private row belongs to the paused reader.
+                lane = await _lane(db, workspace, own, external_id="canonical-lane", owner_card_id=owner)
+                await seed_source_links(db, task.id, [lane])
             held = await db.get(Source, lane, populate_existing=True)
             assert held.lane_private and not held.is_active and held.owner_card_id == owner
             hints = await _source_hints(db, [source], can_view_legacy=True, identity=identity, count_usage=True)
-            assert set(hints.blockers) == {own} and hints.usage == {own: 1}
             for token in (None, before.sign()):
                 refusal = await reviewed_source_delete(db, source_id=own, tenant_id=tenant, confirmation=token)
                 assert refusal.reason == "source_is_last_task_source"
                 assert [t.task_id for t in refusal.last_source_tasks] == [task.id]
                 assert await db.get(Source, own) is source
+            assert set(hints.blockers) == {own} and hints.usage == {own: 1}
             await point.rollback()
             assert (await preview()).matches(before.sign())
 

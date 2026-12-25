@@ -154,6 +154,50 @@ async def _contract(db, *, reviewed=None, cohort=None):
     return cursor_id
 
 
+async def _retire_schedule_guards(db):
+    """Keep the remaining triggers and their identities, including non-task billing checks."""
+    from scripts.schema_guards import GUARD_FUNCTIONS
+
+    reject = "RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';"
+    dispatch = GUARD_FUNCTIONS["check_personal_llm_dispatch_account"]
+    # This prefix validates receipt identity, account, initiator, membership and admin probes.
+    prefix, separator, _ = dispatch.partition("IF NEW.agent_task_id IS NOT NULL THEN")
+    if not separator:
+        raise RuntimeError("Unexpected personal dispatch guard")
+    bodies = {
+        "check_personal_llm_dispatch_account": f"{prefix}{separator} {reject} END IF; RETURN NEW; END;",
+        "check_task_billing_payer_consent": f"BEGIN {reject} END;",
+        "fence_maintenance_schedule": f"BEGIN IF NEW.agent_task_id IS NOT NULL THEN {reject} END IF; RETURN NEW; END;",
+        "guard_task_binding": """
+            BEGIN
+                IF TG_OP='UPDATE' AND NEW.tenant_id<>OLD.tenant_id THEN
+                    RAISE EXCEPTION 'Workspace ownership is immutable' USING ERRCODE='23514';
+                END IF;
+                RETURN NEW;
+            END;""",
+    }
+    for name, body in bodies.items():
+        current = await db.scalar(
+            text("""
+                SELECT prosrc FROM pg_proc
+                 WHERE pronamespace='t12_drill'::regnamespace AND proname=:name
+                   AND pronargs=0 AND prorettype='trigger'::regtype
+                   AND NOT prosecdef AND prolang = (SELECT oid FROM pg_language WHERE lanname='plpgsql')
+            """),
+            {"name": name},
+        )
+        expected = GUARD_FUNCTIONS[name].replace("{s}", "t12_drill")
+        if not current or current.replace('"t12_drill".', "t12_drill.").split() != expected.split():
+            raise RuntimeError("Schedule storage dependencies changed")
+        body = body.replace("{s}", "t12_drill")
+        await db.execute(
+            text(
+                f"CREATE OR REPLACE FUNCTION t12_drill.{name}() RETURNS trigger "
+                f"LANGUAGE plpgsql AS $guard$ {body} $guard$"
+            )
+        )
+
+
 async def _drop_locked_storage(db):
     """Only after locking and checking the complete inventory in the private drill."""
     await _start_removal(db)
@@ -191,9 +235,10 @@ async def _drop_locked_storage(db):
     await db.execute(text("""
         CREATE TRIGGER b_t101_receipt BEFORE INSERT ON t12_drill.personal_llm_dispatches
         FOR EACH ROW EXECUTE FUNCTION t12_drill.t101_check_receipt()"""))
+    await _retire_schedule_guards(db)
     await db.execute(text("DROP TABLE t12_drill.agent_task_sources RESTRICT"))
     await db.execute(text("DROP TABLE t12_drill.agent_tasks RESTRICT"))
-    if await check_guards(db, allow_parked=False) is not False:
+    if (await storage_dependencies(db))["routine_leads"] or await check_guards(db, allow_parked=False) is not False:
         raise RuntimeError("Schedule storage was not fully removed")
     if await _platform_access(db) != access:
         raise RuntimeError("platform access changed")

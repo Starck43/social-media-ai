@@ -112,6 +112,29 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
     provider.assert_called_once()
 
 
+async def test_removal_retires_routine_dependencies_and_restores_definitions(workspace):
+    from scripts.inspect_legacy_tasks import storage_dependencies
+
+    if settings.DB_SCHEMA != "t12_drill" or not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone for committed removal")
+
+    async def definitions():
+        async with async_session_maker() as db:
+            return (await db.execute(text("""
+                SELECT oid, pg_get_functiondef(oid) FROM pg_proc
+                WHERE pronamespace = 't12_drill'::regnamespace
+                  AND prosrc ~* 'agent_tasks|agent_task_sources' ORDER BY oid
+            """))).all()
+
+    before = await definitions()
+    assert len(before) == 4
+    async with committed_contraction():
+        async with async_session_maker() as db:
+            report = await storage_dependencies(db)
+            assert report["routine_leads"] == 0
+    assert await definitions() == before
+
+
 async def test_committed_contraction_requires_named_clone_and_empty_store(workspace, monkeypatch):
     if settings.DB_SCHEMA != "t12_drill" or not os.environ.get("T101_COMMIT_REHEARSAL"):
         pytest.skip("requires a named disposable clone for committed removal")

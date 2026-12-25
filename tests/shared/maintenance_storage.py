@@ -241,6 +241,13 @@ async def committed_contraction(*, reviewed=None):
             await _lock_store(db, reviewed, for_dump=True)
             # Preserve owned sequences, indexes and triggers. Jobs, audit and
             # maintenance cursors stay live and must never be overwritten.
+            guards = (await db.scalars(text("""
+                SELECT pg_get_functiondef(oid) FROM pg_proc
+                WHERE pronamespace='t12_drill'::regnamespace
+                  AND pronargs=0 AND prorettype='trigger'::regtype
+                  AND prosrc ~* 'agent_tasks|agent_task_sources'
+            """))).all()
+            assert len(guards) == 4
             dump = subprocess.run(
                 ["pg_dump", "-w", "-Fc", "-t", "t12_drill.agent_tasks", "-t", "t12_drill.agent_task_sources"],
                 env=env,
@@ -267,6 +274,8 @@ async def committed_contraction(*, reviewed=None):
         async with async_session_maker() as db, db.begin():
             await _check_target(db)
             await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+            for definition in guards:
+                await db.execute(text(definition))
             for table, *_ in _RETIRED_TRIGGERS:
                 await db.execute(text(f"DROP TRIGGER a_t101_retired ON t12_drill.{table}"))
             await db.execute(text("DROP TRIGGER b_t101_receipt ON t12_drill.personal_llm_dispatches"))

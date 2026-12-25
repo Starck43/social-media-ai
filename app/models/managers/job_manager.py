@@ -21,6 +21,11 @@ if TYPE_CHECKING:
 JOB_CLEANUP_AFTER_HOURS = 24
 
 
+def valid_job_key(value: object) -> bool:
+    """Queue and related workspace, schedule and receipt keys are PostgreSQL integers."""
+    return type(value) is int and 0 < value <= 2_147_483_647
+
+
 def web_attention_criteria(job_model):
     """Safe JSON text predicates for completed jobs that still need attention.
 
@@ -364,12 +369,50 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
     def _job_workspace(task_id: int) -> int:
         from app.core.tenant_context import TenantContextError, current_tenant_id
 
-        if type(task_id) is not int or not 0 < task_id <= 2_147_483_647:
+        if not valid_job_key(task_id):
             raise ValueError("invalid_job_schedule_id")
         tenant_id = current_tenant_id()
-        if type(tenant_id) is not int or not 0 < tenant_id <= 2_147_483_647:
+        if not valid_job_key(tenant_id):
             raise TenantContextError("Job schedule requires a selected workspace")
         return tenant_id
+
+    @classmethod
+    async def schedule_reference_exists(
+        cls,
+        session: AsyncSession,
+        tenant_id: int,
+        task_id: int,
+        *,
+        job_type: str | None = None,
+        active_only: bool = False,
+        lock: bool = False,
+    ) -> bool:
+        """Check an issued reference in the caller's transaction without loading worker inputs."""
+        from sqlalchemy import select
+
+        from app.core.tenant_context import current_tenant_id, is_bypass
+
+        selected = current_tenant_id()
+        if (
+            is_bypass()
+            or not valid_job_key(selected)
+            or not valid_job_key(tenant_id)
+            or selected != tenant_id
+            or not valid_job_key(task_id)
+        ):
+            return False
+        try:
+            schedule = await cls._schedule_model(session)
+        except ScheduleRetired:
+            return False
+        query = select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.id == task_id)
+        if job_type is not None:
+            query = query.where(schedule.job_type == job_type)
+        if active_only:
+            query = query.where(schedule.is_active.is_(True))
+        if lock:
+            query = query.with_for_update(read=True)
+        return await session.scalar(query) is not None
 
     async def schedule_for_job(self, task_id: int, *, session: AsyncSession | None = None):
         """Load worker inputs only in the job workspace, even under platform bypass."""
@@ -403,7 +446,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         from app.models.collection.source import Source
 
         tenant_id = current_tenant_id()
-        if type(tenant_id) is not int or not 0 < tenant_id <= 2_147_483_647:
+        if not valid_job_key(tenant_id):
             raise TenantContextError("Staged schedule lookup requires a selected workspace")
         schedule = await self._schedule_model(session)
         query = select(

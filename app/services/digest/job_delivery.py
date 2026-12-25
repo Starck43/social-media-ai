@@ -24,6 +24,7 @@ from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.claim_outcomes import JobClaim
 from app.models import DigestRun, Job, Source, Tenant
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.services.digest.checkpoint_store import DeliveryAuthorizationError, locked_checkpoint
 from app.services.digest.checkpoints import load_checkpoint
 from app.services.digest.delivery_outcomes import DeliveryFailure, summarize_delivery
@@ -40,7 +41,7 @@ def enabled() -> bool:
 
 def _scope() -> int:
     tenant_id = current_tenant_id()
-    if is_bypass() or type(tenant_id) is not int or tenant_id <= 0:
+    if is_bypass() or not valid_job_key(tenant_id):
         raise DeliveryFailure("explicit_workspace_required")
     return tenant_id
 
@@ -53,7 +54,19 @@ def _reference(result: Any) -> dict[str, Any] | None:
     if REFERENCE_KEY not in result:
         return None
     ref = result[REFERENCE_KEY]
-    keys = {"version", "phase", "token", "period", "start", "end", "task_id", "request", "run_id", "generation", "build_started"}
+    keys = {
+        "version",
+        "phase",
+        "token",
+        "period",
+        "start",
+        "end",
+        "task_id",
+        "request",
+        "run_id",
+        "generation",
+        "build_started",
+    }
     if not isinstance(ref, dict) or set(ref) != keys or type(ref["version"]) is not int or ref["version"] != 1:
         raise DeliveryFailure("invalid_job_reference")
     if ref["phase"] not in ("reserved", "bound") or ref["period"] not in ("day", "week", "month"):
@@ -68,59 +81,63 @@ def _reference(result: Any) -> dict[str, Any] | None:
         raise DeliveryFailure("invalid_job_reference")
     if not isinstance(ref["request"], dict) or ref["request"].get("period") != ref["period"]:
         raise DeliveryFailure("invalid_job_request")
-    if ref["task_id"] is not None and (type(ref["task_id"]) is not int or ref["task_id"] <= 0):
+    if ref["task_id"] is not None and not valid_job_key(ref["task_id"]):
         raise DeliveryFailure("invalid_job_reference")
     if ref["phase"] == "bound":
         if ref["build_started"] is not True:
             raise DeliveryFailure("invalid_job_reference")
-        if type(ref["run_id"]) is not int or ref["run_id"] <= 0 or not isinstance(ref["generation"], str) or not ref["generation"]:
+        if not valid_job_key(ref["run_id"]) or not isinstance(ref["generation"], str) or not ref["generation"].strip():
             raise DeliveryFailure("invalid_job_reference")
     elif ref["run_id"] is not None or ref["generation"] is not None:
         raise DeliveryFailure("invalid_job_reference")
     return deepcopy(ref)
 
 
-def _check_claim(row: Job | None, job: Any) -> JobClaim:
-    # Digest jobs never own a canonical TaskRun. JobClaim captures that
-    # reference only for task.execute, so reject mixed identities explicitly.
-    if (
-        row is None
-        or row.tenant_id != _scope()
-        or row.job_type != "digest"
-        or row.task_run_id is not None
-        or job.task_run_id is not None
-    ):
-        raise DeliveryFailure("job_claim_lost")
+async def _claimed_job(session, job: Any, tenant_id: int, *, lock: bool) -> tuple[Job, JobClaim]:
+    """Compare the acquired attempt in SQL, even if the session has a cached job."""
     try:
         claim = JobClaim.capture(job)
-        current = JobClaim.capture(row)
     except ValueError:
         raise DeliveryFailure("job_claim_lost") from None
-    if current != claim:
+    if (
+        claim.tenant_id != tenant_id
+        or claim.job_type != "digest"
+        or job.task_run_id is not None
+        or not valid_job_key(claim.job_id)
+        or not valid_job_key(claim.attempts)
+        or (claim.agent_task_id is not None and not valid_job_key(claim.agent_task_id))
+        or (claim.initiated_by_user_id is not None and not valid_job_key(claim.initiated_by_user_id))
+    ):
         raise DeliveryFailure("job_claim_lost")
-    return claim
-
-
-async def _owned_job(session, job: Any, *, lock: bool = False) -> Job:
-    stmt = select(Job).where(Job.id == job.id, Job.tenant_id == _scope())
+    # Digest claims cannot own a canonical run. JobClaim only captures its ID
+    # for task.execute, so check both the input above and the persisted row.
+    stmt = (
+        select(Job)
+        .where(
+            *JobManager._claim_predicates(Job, claim),
+            Job.status == "running",
+            Job.task_run_id.is_(None),
+            Job.initiated_by_user_id.is_not_distinct_from(claim.initiated_by_user_id),
+        )
+        .execution_options(populate_existing=True)
+    )
     if lock:
         stmt = stmt.with_for_update()
     row = await session.scalar(stmt)
-    _check_claim(row, job)
+    if row is None:
+        raise DeliveryFailure("job_claim_lost")
+    return row, claim
+
+
+async def _owned_job(session, job: Any, *, lock: bool = False) -> Job:
+    row, _ = await _claimed_job(session, job, _scope(), lock=lock)
     active = await session.scalar(select(Tenant.id).where(Tenant.id == row.tenant_id, Tenant.is_active.is_(True)))
     if active is None:
         raise DeliveryFailure("workspace_inactive")
-    if row.agent_task_id is not None:
-        if not await legacy_schedules_available(session):
-            raise DeliveryFailure("schedule_unavailable")
-        from app.models import AgentTask
-
-        task = await session.scalar(select(AgentTask.id).where(
-            AgentTask.id == row.agent_task_id, AgentTask.tenant_id == row.tenant_id,
-            AgentTask.job_type == "digest", AgentTask.is_active.is_(True),
-        ))
-        if task is None:
-            raise DeliveryFailure("schedule_unavailable")
+    if row.agent_task_id is not None and not await JobManager.schedule_reference_exists(
+        session, row.tenant_id, row.agent_task_id, job_type="digest", active_only=True
+    ):
+        raise DeliveryFailure("schedule_unavailable")
     return row
 
 
@@ -128,7 +145,10 @@ async def assert_legacy_allowed(*, agent_task_id: int | None, period: str) -> No
     """Never let legacy builder reset/send a run already managed by checkpoints."""
     if agent_task_id is None:
         return
+    if not valid_job_key(agent_task_id):
+        raise DeliveryFailure("schedule_unavailable")
     from app.services.digest.builder import period_bounds
+
     tenant_id = _scope()
     start, end = period_bounds(period)
     async with async_session_maker() as session:
@@ -476,14 +496,12 @@ async def finalize_digest_job(job: Any, *, result=None, failure=None, allow_retr
     None means claim loss. Previously committed delivery and cost evidence
     survives even if this transaction cannot commit.
     """
-    from app.models.managers.job_manager import JobManager
-
+    tenant_id = _scope()
     retry = False
     async with async_session_maker() as session:
         async with session.begin():
-            row = await session.scalar(select(Job).where(Job.id == job.id, Job.tenant_id == _scope()).with_for_update())
             try:
-                claim = _check_claim(row, job)
+                row, claim = await _claimed_job(session, job, tenant_id, lock=True)
             except DeliveryFailure:
                 return None
             now = datetime.now(timezone.utc)

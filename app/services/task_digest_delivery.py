@@ -16,6 +16,7 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, permission_scope, require_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.services.digest.checkpoint_store import DeliveryAuthorizationError, locked_checkpoint
 from app.services.digest.delivery_outcomes import summarize_delivery
 from app.services.digest.snapshot_factory import create_snapshot_in_session
@@ -28,7 +29,7 @@ async def _fresh_delivery_actor():
 
     actor_id = getattr(get_current_user(), "id", None)
     tenant_id = current_tenant_id()
-    if is_bypass() or type(tenant_id) is not int or type(actor_id) is not int:
+    if is_bypass() or not valid_job_key(tenant_id) or not valid_job_key(actor_id):
         raise PermissionError("An authenticated workspace member is required")
     user = await User.objects.get(id=actor_id, is_active=True)
     tenant = await Tenant.objects.get(id=tenant_id, is_active=True)
@@ -50,7 +51,7 @@ async def _fresh_delivery_actor():
 
 
 def _require_report_ids(task_id: int, job_id: int) -> None:
-    if any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in (task_id, job_id)):
+    if not valid_job_key(task_id) or not valid_job_key(job_id):
         raise ValueError("Persisted task and run IDs required")
 
 
@@ -68,6 +69,9 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
     from app.models import Job
 
     _require_report_ids(task_id, job_id)
+    tenant_id = current_tenant_id()
+    if is_bypass() or not valid_job_key(tenant_id):
+        raise ValueError("Retained task run unavailable")
     async with async_session_maker() as session:
         async with session.begin():
             job = await session.scalar(
@@ -76,7 +80,7 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
                     Job.id == job_id,
                     Job.agent_task_id == task_id,
                     Job.task_run_id.is_(None),
-                    Job.tenant_id == current_tenant_id(),
+                    Job.tenant_id == tenant_id,
                     Job.status.in_(("done", "failed")),
                 )
                 .with_for_update()
@@ -88,7 +92,17 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
             report = _report(job)
             result = dict(job.result)
             reference = result.get("task_digest_delivery")
-            if reference is None:
+            if "task_digest_delivery" in result:
+                # A damaged issued receipt must never become permission to rebuild.
+                if (
+                    not isinstance(reference, dict)
+                    or set(reference) != {"run_id", "generation"}
+                    or not valid_job_key(reference["run_id"])
+                    or not isinstance(reference["generation"], str)
+                    or not reference["generation"].strip()
+                ):
+                    raise ValueError("Task digest receipt requires review")
+            else:
                 # Only a new snapshot needs the original report window.
                 try:
                     start = date.fromisoformat(report["report_start"])
@@ -98,15 +112,8 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
                 if start > end:
                     raise ValueError("Generated task digest unavailable")
 
-            from app.models import AgentTask
-
-            task = await session.scalar(
-                select(AgentTask.id).where(
-                    AgentTask.id == task_id,
-                    AgentTask.tenant_id == current_tenant_id(),
-                )
-            )
-            if task is None:
+            # Composed reports also belong to stopped, non-digest schedules.
+            if not await JobManager.schedule_reference_exists(session, tenant_id, task_id):
                 raise ValueError("Retained task run unavailable")
             if reference is None:
                 # NULL schedule identity is intentional: job.result is the atomic
@@ -121,8 +128,6 @@ async def _bind_report(task_id: int, job_id: int) -> dict:
                 reference = {"run_id": ref.run_id, "generation": ref.generation}
                 result["task_digest_delivery"] = reference
                 job.result = result
-            if not isinstance(reference, dict) or set(reference) != {"run_id", "generation"}:
-                raise ValueError("Task digest receipt requires review")
             return dict(reference)
 
 
@@ -208,12 +213,12 @@ async def read_task_digest_delivery(reference: dict, *, session=None) -> dict:
     from app.models import DigestRun
     from app.services.digest.checkpoints import load_checkpoint
 
-    if is_bypass() or type(current_tenant_id()) is not int:
+    if is_bypass() or not valid_job_key(current_tenant_id()):
         raise PermissionError("Concrete workspace required")
     actor = get_current_user()
     if not all(has_permission(actor, model, ActionType.VIEW) for model in ("digestrun", "source", "aianalytics")):
         raise PermissionError("Report access required")
-    if not isinstance(reference, dict) or type(reference.get("run_id")) is not int:
+    if not isinstance(reference, dict) or not valid_job_key(reference.get("run_id")):
         return {"status": "unavailable"}
     async with nullcontext(session) if session is not None else async_session_maker() as db:
         row = await db.scalar(

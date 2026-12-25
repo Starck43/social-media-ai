@@ -18,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import async_session_maker
 from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
 from app.models import DigestRun, Tenant, TenantChannel
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.services.digest.checkpoints import new_checkpoint
 from app.services.digest.html_parts import SPLITTER_VERSION, split_digest_html
-from app.tasks.schedule_storage import legacy_schedules_available
 
 
 class SnapshotError(ValueError):
@@ -47,20 +47,7 @@ async def lock_digest_workspace(session: AsyncSession, tenant_id: int) -> bool:
 
 async def lock_digest_schedule(session: AsyncSession, tenant_id: int, agent_task_id: int) -> bool:
     """Keep the digest reference stable under the workspace lock."""
-    if not await legacy_schedules_available(session):
-        return False
-    from app.models import AgentTask
-
-    task = await session.scalar(
-        select(AgentTask.id)
-        .where(
-            AgentTask.id == agent_task_id,
-            AgentTask.tenant_id == tenant_id,
-            AgentTask.job_type == "digest",
-        )
-        .with_for_update(read=True)
-    )
-    return task is not None
+    return await JobManager.schedule_reference_exists(session, tenant_id, agent_task_id, job_type="digest", lock=True)
 
 
 async def create_snapshot_in_session(
@@ -80,7 +67,7 @@ async def create_snapshot_in_session(
     public/client-controlled transaction option.
     """
     tenant_id = current_tenant_id()
-    if is_bypass() or type(tenant_id) is not int or tenant_id <= 0:
+    if is_bypass() or not valid_job_key(tenant_id):
         raise TenantContextError("Snapshot creation requires an explicit non-bypass workspace")
     if not session.in_transaction():
         raise SnapshotError("Snapshot requires an existing transaction")
@@ -89,7 +76,7 @@ async def create_snapshot_in_session(
         or type(period_start) is not date
         or type(period_end) is not date
         or period_start > period_end
-        or (agent_task_id is not None and (type(agent_task_id) is not int or agent_task_id <= 0))
+        or (agent_task_id is not None and not valid_job_key(agent_task_id))
     ):
         raise SnapshotError("Invalid digest snapshot identity/window")
     if llm_cost is not None and (type(llm_cost) not in (int, float) or not isfinite(llm_cost) or llm_cost < 0):

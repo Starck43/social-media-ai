@@ -3,7 +3,6 @@ from typing import AsyncGenerator, Callable, TypeVar
 
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
 from .config import settings
@@ -56,8 +55,6 @@ engine = create_engine(
 
 # Создаем асинхронную фабрику сессий
 async_session_maker = async_sessionmaker(async_engine, expire_on_commit=False, class_=AsyncSession)
-
-Base = declarative_base()
 
 # Создаем синхронную фабрику сессий
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -119,7 +116,30 @@ def with_db_session(func: Callable[..., T]) -> Callable[..., T]:
     return wrapper
 
 
+async def _check_startup_schema(conn) -> None:
+    """Only a verified contraction can leave historical FK targets absent."""
+    from sqlalchemy import inspect
+
+    from app.models import Base
+    from app.tasks.maintenance import check_guards
+
+    if await check_guards(conn, allow_parked=False):
+        return
+
+    present = await conn.run_sync(lambda sync: inspect(sync).get_table_names(schema=settings.DB_SCHEMA))
+    required = {
+        table.name
+        for table in Base.metadata.tables.values()
+        if table.schema == settings.DB_SCHEMA and not table.info.get("initial_install_only")
+    }
+    if required.difference(present):
+        raise RuntimeError("Incomplete schema after schedule retirement")
+
+
 async def init_db() -> None:
-    """Инициализировать таблицы в БД."""
+    """Validate the migrated database before starting web maintenance. Never issue DDL."""
+    from sqlalchemy import text
+
     async with async_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        await _check_startup_schema(conn)

@@ -50,7 +50,7 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
             if storage == "committed":
                 await init_db()
             else:
-                with pytest.raises(RuntimeError, match="maintenance guard missing|retired storage"):
+                with pytest.raises(RuntimeError, match="maintenance guard missing"):
                     await init_db()
         assert not any(
             sql.lstrip().upper().startswith(("CREATE ", "ALTER ", "DROP ", "TRUNCATE ")) for sql in statements
@@ -150,6 +150,31 @@ async def test_committed_contraction_requires_named_clone_and_empty_store(worksp
         assert (
             await db.scalar(text("SELECT nextval(pg_get_serial_sequence('t12_drill.agent_tasks', 'id'))")) > retained_id
         )
+
+
+@pytest.mark.parametrize("missing", ["links", "bindings"])
+async def test_startup_rejects_partial_removal(workspace, missing):
+    from app.core.database import _check_startup_schema
+    from scripts.rehearse_task_fence import _check_target
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("requires the disposable socket-only T85 cluster")
+    async with async_session_maker() as db:
+        await _check_target(db)
+        point = await db.begin_nested()
+        try:
+            if missing == "links":
+                await db.execute(text("DROP TABLE t12_drill.agent_task_sources RESTRICT"))
+                expected = "maintenance guard missing"
+            else:
+                await contract_schedules(db)
+                await db.execute(text("ALTER TABLE t12_drill.task_bindings RENAME TO missing_bindings"))
+                expected = "Incomplete schema"
+            with pytest.raises(RuntimeError, match=expected):
+                await _check_startup_schema(await db.connection())
+        finally:
+            await point.rollback()
+        await _check_startup_schema(await db.connection())
 
 
 @pytest.mark.parametrize("path", ["preflight", "create_all"])

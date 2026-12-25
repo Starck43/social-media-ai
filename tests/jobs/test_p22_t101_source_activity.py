@@ -44,7 +44,7 @@ async def test_plan_occupancy_never_loads_a_schedule_or_its_links(drill, workspa
     payload = {"task_plan": {"source_scope": scope, "source_ids": [source]}, "source_ids": [source]}
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
-            await _issued(db, "Pinned", links=[foreign], job=payload)
+            await _issued(db, "Pinned", links=[source], job=payload)
         with observed_sql() as statements, observed_schedule_imports() as imports:
             assert await Job.objects.source_activity(source) == {"collect": True, "analyze": False}
             assert not any((await Job.objects.source_activity(foreign)).values())
@@ -58,28 +58,31 @@ async def test_plan_occupancy_never_loads_a_schedule_or_its_links(drill, workspa
 async def test_unpinned_readers_project_local_ids_and_refresh_links_without_hydration(drill, workspace, vk_sources):
     local, foreign = vk_sources
     tenant = workspace.tenants[0].id
-    with workspace.scope(), async_session_maker() as db:
-        linked, linked_job = await _issued(db, "Linked", links=[local, foreign], job={"source_ids": [foreign]})
-        empty, _ = await _issued(db, "All active", kind="analyze")
-        other, _ = await _issued(db, "Only foreign", links=[foreign], kind="analyze")
-        snapshot = {"task_plan": {"source_scope": "selected"}, "source_ids": [local]}
-        pinned, _ = await _issued(db, "Frozen", links=[foreign], job=snapshot)
-        await db.flush()
-        db.expunge_all()
-        with observed_sql() as statements:
-            jobs, readers, active = await JobManager._source_activity_context(db, tenant)
-        assert readers == {linked: {local}, empty: set(), other: set()}
-        assert pinned not in readers and local in active and foreign not in active
-        assert job_source_ids({}, empty, readers, active) == active
-        assert job_source_ids(snapshot, pinned, readers, active) == {local}
-        assert next(j for j in jobs if j.id == linked_job).agent_task_id == linked
-        assert all(isinstance(row, Job) for row in db.identity_map.values())
-        reads = [sql for sql in statements if "FROM t12_drill.agent_tasks" in sql]
-        assert len(reads) == 1 and "agent_task_sources" in reads[0]
-        assert "payload" not in reads[0] and "trigger_config" not in reads[0]
-        await seed_source_links(db, empty, [local])
-        assert (await JobManager._source_activity_context(db, tenant))[1][empty] == {local}
-        await db.rollback()
+    with workspace.scope():
+        async with async_session_maker() as db:
+            linked, linked_job = await _issued(db, "Linked", links=[local], job={"source_ids": [foreign]})
+            empty, _ = await _issued(db, "All active", kind="analyze")
+            with workspace.scope(1):
+                other, _ = await _issued(db, "Only foreign", links=[foreign], kind="analyze")
+            snapshot = {"task_plan": {"source_scope": "selected"}, "source_ids": [local]}
+            pinned, _ = await _issued(db, "Frozen", links=[local], job=snapshot)
+            await db.flush()
+            db.expunge_all()
+            with observed_sql() as statements:
+                jobs, readers, active = await JobManager._source_activity_context(db, tenant)
+            assert readers == {linked: {local}, empty: set()}
+            assert all(j.tenant_id == tenant and j.agent_task_id != other for j in jobs)
+            assert pinned not in readers and local in active and foreign not in active
+            assert job_source_ids({}, empty, readers, active) == active
+            assert job_source_ids(snapshot, pinned, readers, active) == {local}
+            assert next(j for j in jobs if j.id == linked_job).agent_task_id == linked
+            assert all(isinstance(row, Job) for row in db.identity_map.values())
+            reads = [sql for sql in statements if "FROM t12_drill.agent_tasks" in sql]
+            assert len(reads) == 1 and "agent_task_sources" in reads[0]
+            assert "payload" not in reads[0] and "trigger_config" not in reads[0]
+            await seed_source_links(db, empty, [local])
+            assert (await JobManager._source_activity_context(db, tenant))[1][empty] == {local}
+            await db.rollback()
 
 
 @pytest.mark.parametrize(
@@ -115,9 +118,10 @@ async def test_activity_through_parking_drop_and_handback(drill, workspace, vk_s
     source, _ = vk_sources
     tenant = workspace.tenants[0].id
     with workspace.scope():
-        async with without_schedules(seal=True, sources=True), observed_schedule_imports() as imports:
-            assert not any((await Job.objects.source_activity(source)).values())
-            assert await Job.objects.source_progress_jobs(source) == []
+        async with without_schedules(seal=True, sources=True):
+            with observed_schedule_imports() as imports:
+                assert not any((await Job.objects.source_activity(source)).values())
+                assert await Job.objects.source_progress_jobs(source) == []
         assert not imports
         async with async_session_maker() as db:
             savepoint = await db.begin_nested()

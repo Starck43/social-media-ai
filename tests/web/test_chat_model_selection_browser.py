@@ -14,8 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from httpx import ASGITransport, AsyncClient
-from PIL import Image
 from itsdangerous import TimestampSigner
+from PIL import Image
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.admin.csrf import CSRFTokenManager

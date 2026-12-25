@@ -103,7 +103,8 @@
     border: 1px solid var(--color-border);
     border-radius: var(--ui-radius-control);
     text-align: left;
-    transition: border-color 140ms ease, background-color 140ms ease;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
 
 .task-calendar-day.is-outside {
@@ -111,16 +112,19 @@
     background: transparent;
 }
 
-.task-calendar-day.has-entries {
-    cursor: pointer;
-}
-
-.task-calendar-day.has-entries:hover {
+.task-calendar-day:hover {
     border-color: color-mix(in srgb, var(--ui-accent) 55%, var(--color-border));
     background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
 }
 
-.task-calendar-day.has-entries:focus-visible {
+.task-calendar-day.is-selected {
+    opacity: 1;
+    border-color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent-soft) 72%, var(--color-surface));
+    box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.task-calendar-day:focus-visible {
     outline: 2px solid var(--ui-accent);
     outline-offset: -1px;
 }
@@ -267,27 +271,18 @@
     background: var(--color-surface);
 }
 
-/* Compact, elegant day task list dialog */
-dialog.task-calendar-day-dialog {
-    width: min(calc(100vw - 1.5rem), 28rem);
-    max-width: none;
-    max-height: min(80dvh, 36rem);
+/* Inline selected-day task list panel below the calendar */
+.task-calendar-day-panel {
     padding: 0;
     border: 1px solid var(--color-border);
     border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     color: var(--color-text);
-    box-shadow: 0 20px 50px rgb(2 6 23 / .42);
     overflow: hidden;
 }
 
-dialog.task-calendar-day-dialog[open] {
-    display: flex;
-    flex-direction: column;
-}
-
-dialog.task-calendar-day-dialog::backdrop {
-    background: rgb(2 6 23 / .58);
+.task-calendar-day-panel[hidden] {
+    display: none;
 }
 
 .task-calendar-day-head {
@@ -316,11 +311,25 @@ dialog.task-calendar-day-dialog::backdrop {
 
 .task-calendar-day-list {
     margin: 0;
-    padding: 8px 12px 12px;
+    padding: 10px 12px 12px;
     list-style: none;
-    overflow-y: auto;
     display: grid;
     gap: 6px;
+}
+
+.task-calendar-day-list[hidden] {
+    display: none;
+}
+
+.task-calendar-day-empty {
+    margin: 0;
+    padding: 16px 14px;
+    font-size: .875rem;
+    color: var(--color-text-secondary);
+}
+
+.task-calendar-day-empty[hidden] {
+    display: none;
 }
 
 .task-calendar-day-item {

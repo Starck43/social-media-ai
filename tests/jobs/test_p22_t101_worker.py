@@ -535,3 +535,35 @@ async def test_direct_replay_cannot_detach_a_canonical_run(workspace, provider):
         assert list(await db.scalars(select(Job.id).filter_by(tenant_id=tenant))) == [receipt.job_id]
         assert (await db.get(TaskRun, receipt.run_id)).job_id == receipt.job_id
     provider.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["cancel", "replace"])
+@pytest.mark.parametrize("drift", ["mixed", "principal", "terminal"])
+async def test_run_commands_preserve_disputed_job_and_receipt(workspace, provider, operation, drift):
+    from app.services.task_run_admission import TaskRunAdmissionError
+
+    receipt = await _manual(workspace)
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            job = await db.get(Job, receipt.job_id)
+            if drift == "mixed":
+                alias = await create_legacy_schedule(session=db, name="Unrelated", job_type="learn", cron_expr="@once")
+                job.agent_task_id = alias.id
+            elif drift == "principal":
+                job.initiated_by_user_id = workspace.other_user.id
+            else:
+                job.status = "done"
+            expected = job.status
+        with pytest.raises(TaskRunAdmissionError):
+            if operation == "cancel":
+                await task_run_service.cancel_run(receipt.task_id, receipt.run_id)
+            else:
+                await task_run_service.admit_manual(
+                    receipt.task_id, expected_revision=receipt.revision, request_key="new", replace_run_id=receipt.run_id
+                )
+    async with async_session_maker() as db:
+        (run,) = (await db.scalars(select(TaskRun).filter_by(task_id=receipt.task_id))).all()
+        assert (run.id, run.status, run.result) == (receipt.run_id, "pending", None)
+        current = await db.get(Job, receipt.job_id)
+        assert current.status == expected and current.error is None
+    provider.assert_not_called()

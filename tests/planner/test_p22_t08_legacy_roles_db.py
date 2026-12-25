@@ -22,6 +22,7 @@ from app.web.perms import WebPerms
 from app.web.planner import router as planner_router
 from app.web.task_surface import router as hub_router
 from app.web.tasks import router as agent_router
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -58,7 +59,7 @@ async def test_colliding_legacy_routes_respect_role_envelopes(workspace, prefix)
             )
             session.add(agent)
             await session.flush()
-            agent_target = await compatibility_writer.agent(session, agent, owner_user_id=workspace.user.id)
+            agent_target = await seed_legacy_mirror(session, agent, owner_user_id=workspace.user.id)
     assert planner_target.id != agent_target.id
 
     actor = await User.objects.prefetch_related("role.permissions").get(id=workspace.user.id)

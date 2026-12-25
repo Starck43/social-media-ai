@@ -20,6 +20,7 @@ from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import admit_legacy_source_job, get_due
 from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.shared.maintenance_storage import observed_sql, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
@@ -1476,7 +1477,7 @@ async def test_worker_refuses_invalid_or_newly_private_source(drill, workspace, 
     from sqlalchemy import text
 
     from app.models.planner.legacy import LegacyTaskId
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE, compatibility_writer
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from tests.shared.legacy_source_links import seed_source_links
 
     tenant = workspace.tenants[0].id
@@ -1487,7 +1488,7 @@ async def test_worker_refuses_invalid_or_newly_private_source(drill, workspace, 
             owner = await _schedule(db, tenant, "Other owner")
             linked = await _lane(db, workspace, shared, owner_task_id=task)
             await seed_source_links(db, task, [linked])
-            await compatibility_writer.agent(db, await db.get(AgentTask, task), owner_user_id=workspace.user.id)
+            await seed_legacy_mirror(db, await db.get(AgentTask, task), owner_user_id=workspace.user.id)
             pending = Job(
                 tenant_id=tenant, agent_task_id=task, job_type="collect", payload={}, status="pending", run_at=NOW
             )

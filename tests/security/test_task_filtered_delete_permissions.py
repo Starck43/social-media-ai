@@ -13,7 +13,7 @@ from app.models.managers.base_manager import BaseManager
 from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared.legacy_enqueue import create_legacy_job
 from tests.shared.legacy_schedules import schedule_rows
-from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_creation import create_legacy_schedule, seed_legacy_mirror
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -205,7 +205,6 @@ async def test_historical_edits_preserve_update_grants_and_transaction(workspace
 async def test_retired_delete_preserves_schedule_alias_lane_and_queue(workspace, vk_sources, route):
     from app.models import Source
     from app.models.planner import Task
-    from app.services.planner.legacy_migration import compatibility_writer
     from app.tasks.schedule_storage import ScheduleRetired
     from app.types import SourceType
 
@@ -214,7 +213,7 @@ async def test_retired_delete_preserves_schedule_alias_lane_and_queue(workspace,
         async with async_session_maker() as db, db.begin():
             current = await schedule_rows.get(id=task.id, session=db)
             assert current is not None and current.tenant_id == task.tenant_id
-            mirror = await compatibility_writer.agent(db, current, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, current, owner_user_id=workspace.user.id)
             shared = await db.get(Source, vk_sources[0])
             lane = Source(
                 tenant_id=task.tenant_id,
@@ -257,7 +256,7 @@ async def test_historical_delete_keeps_caller_rollback_and_grants(workspace, fil
     from sqlalchemy import select
 
     from app.models.planner import LegacyTaskId, Task
-    from app.services.planner.legacy_migration import compatibility_writer, project_legacy_task
+    from app.services.planner.legacy_migration import project_legacy_task
     from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
     task, job = await _schedule(workspace)
@@ -277,7 +276,7 @@ async def test_historical_delete_keeps_caller_rollback_and_grants(workspace, fil
         async with async_session_maker() as db, db.begin():
             current = await schedule_rows.get(id=task.id, session=db)
             assert current is not None and current.tenant_id == task.tenant_id
-            mirror = await compatibility_writer.agent(db, current, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, current, owner_user_id=workspace.user.id)
         lookup = select(LegacyTaskId).filter_by(tenant_id=task.tenant_id, legacy_namespace="agent", legacy_id=task.id)
         async with async_session_maker() as db:
             if filtered:

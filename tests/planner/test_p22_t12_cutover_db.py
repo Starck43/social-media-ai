@@ -17,6 +17,7 @@ from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.legacy_migration import compatibility_writer, legacy_backfill_service, project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+from tests.shared.legacy_task_creation import persist_task_create, seed_legacy_mirror
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -55,7 +56,7 @@ async def test_cutover(workspace):
             )
             db.add(agent)
             await db.flush()
-            mirror = await compatibility_writer.agent(db, agent, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, agent, owner_user_id=workspace.user.id)
             for status, offset in (("pending", 0), ("running", 1), ("done", 2)):
                 db.add(
                     Job(
@@ -170,7 +171,7 @@ async def test_workspace_fence(workspace, vk_sources):
         ]
         db.add_all(rows)
         await db.flush()
-        mirror = await compatibility_writer.agent(db, rows[0], owner_user_id=workspace.user.id)
+        mirror = await seed_legacy_mirror(db, rows[0], owner_user_id=workspace.user.id)
     with workspace.scope():
         projection = await task_service.get(mirror.id)
         pending = await task_service.create(CreateTask(title="Review", visibility="workspace"))
@@ -268,7 +269,7 @@ async def test_durable_pilot(workspace):
             job = Job(tenant_id=tenant, status="pending", job_type="collect", run_at=datetime.now(timezone.utc))
             db.add_all([job, legacy])
             await db.flush()
-            mirror = await compatibility_writer.agent(db, legacy, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, legacy, owner_user_id=workspace.user.id)
 
         async with rehearsal_guard(tenant):
             await step("freeze")
@@ -366,7 +367,7 @@ async def test_retirement_inventory_never_treats_unmapped_as_unused(workspace, v
         foreign = AgentTask(tenant_id=other, name="Foreign", cron_expr="0 8 * * *", job_type="collect")
         db.add_all([disabled, mapped, foreign])
         await db.flush()
-        await compatibility_writer.agent(db, mapped, owner_user_id=workspace.user.id)
+        await seed_legacy_mirror(db, mapped, owner_user_id=workspace.user.id)
         await db.execute(insert(agent_task_sources).values(agent_task_id=disabled.id, source_id=vk_sources[0]))
         db.add(
             Job(
@@ -417,7 +418,7 @@ async def test_backfill_refreshes_preloaded_schedule_after_another_writer_commit
             old = AgentTask(tenant_id=tenant, name="Original", job_type="collect", cron_expr="@once", is_active=False)
             db.add(old)
             await db.flush()
-            mirror = await compatibility_writer.agent(db, old, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, old, owner_user_id=workspace.user.id)
         async with async_session_maker() as reader, reader.begin():
             cached = await reader.get(AgentTask, old.id)
             async with async_session_maker() as writer, writer.begin():
@@ -463,7 +464,7 @@ async def test_backfill_keeps_newer_mirror_versions_across_cached_reads(workspac
             await db.flush()
             run = await legacy_backfill_service.start(db, tenant_id=tenant)
             if namespace == "agent":
-                mirror = await compatibility_writer.agent(db, old, owner_user_id=workspace.user.id)
+                mirror = await seed_legacy_mirror(db, old, owner_user_id=workspace.user.id)
             else:
                 mirror = await compatibility_writer.planner(db, old)
         async with async_session_maker() as reader, reader.begin():
@@ -511,7 +512,7 @@ async def test_obsolete_backfill_and_mirror_writes_stop_before_changes(workspace
             )
             db.add(stale)
             await db.flush()
-            mirror = await compatibility_writer.agent(db, stale, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, stale, owner_user_id=workspace.user.id)
             await db.delete(stale)
             if operation == "resume":
                 paused = await legacy_backfill_service.start(db, tenant_id=tenant)
@@ -575,7 +576,7 @@ async def test_completed_report_survives_committed_removal(workspace, capsys):
             )
             db.add(old)
             await db.flush()
-            mirror = await compatibility_writer.agent(db, old, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, old, owner_user_id=workspace.user.id)
             run = await legacy_backfill_service.start(db, tenant_id=tenant)
             assert (await legacy_backfill_service.process(db, run))["status"] == "completed"
             await db.delete(old)
@@ -610,9 +611,7 @@ async def test_delete_attached_agent_retires_only_the_agent_alias(workspace):
             old = AgentTask(tenant_id=tenant, name="Attached", job_type="collect", cron_expr="@once", is_active=False)
             db.add(old)
             await db.flush()
-            target = await compatibility_writer.agent(
-                db, old, owner_user_id=workspace.user.id, attach_to_task_id=card.id
-            )
+            target = await seed_legacy_mirror(db, old, owner_user_id=workspace.user.id, attach_to_task_id=card.id)
             assert target.id == card.id
         async with async_session_maker() as db, db.begin():
             assert await delete_legacy_schedule(old.id, session=db)
@@ -643,7 +642,7 @@ async def test_retired_alias_delete_preserves_the_target_and_the_mapping(workspa
             old = AgentTask(tenant_id=tenant, name="Standalone", job_type="collect", cron_expr="@once", is_active=False)
             db.add(old)
             await db.flush()
-            target = await compatibility_writer.agent(
+            target = await seed_legacy_mirror(
                 db, old, owner_user_id=workspace.user.id, attach_to_task_id=card.id if card else None
             )
             lookup = select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=old.id)
@@ -691,7 +690,7 @@ async def test_migration_source_keys_stop_before_sql(workspace, consumer, fault)
                 if consumer == "read":
                     await _agent_source_ids(db, stale)
                 elif consumer == "mirror":
-                    await compatibility_writer.agent(db, stale, owner_user_id=workspace.user.id)
+                    await seed_legacy_mirror(db, stale, owner_user_id=workspace.user.id)
                 else:
                     await compatibility_writer.refresh_agent(db, stale)
             assert not sql and not imports and not db.in_transaction()
@@ -718,7 +717,7 @@ async def test_invalid_source_endpoint_holds_mirror_before_writes(workspace, vk_
             await db.flush()
             await seed_source_links(db, row.id, [own])
             if consumer == "refresh":
-                mirror = await compatibility_writer.agent(db, row, owner_user_id=workspace.user.id)
+                mirror = await seed_legacy_mirror(db, row, owner_user_id=workspace.user.id)
                 row.name = "Must not propagate"
                 await db.flush()
             if custody == "foreign":
@@ -751,7 +750,7 @@ async def test_invalid_source_endpoint_holds_mirror_before_writes(workspace, vk_
                     await compatibility_writer.refresh_agent(db, row)
                 else:
                     owner = workspace.user.id if consumer == "mirror" else None
-                    await compatibility_writer.agent(db, row, owner_user_id=owner)
+                    await seed_legacy_mirror(db, row, owner_user_id=owner)
             assert not db.new and await evidence() == before
             if consumer == "backfill":
                 assert run.agent_cursor == 0 and not run.counts["agent"]
@@ -779,7 +778,7 @@ async def test_backfill_uses_one_locked_selection_for_alias_and_record(workspace
             await db.execute(update(Source).filter_by(id=own).values(is_active=False))
             owner = workspace.user.id if mapped else None
             if mapped:
-                await compatibility_writer.agent(db, row, owner_user_id=owner)
+                await seed_legacy_mirror(db, row, owner_user_id=owner)
             # Cover the ordinary batch and a replay of the same schedule separately.
             run = await legacy_backfill_service.start(
                 db, tenant_id=tenant, watermark=row.updated_at - timedelta(days=1)
@@ -818,7 +817,7 @@ async def test_mirror_rechecks_cached_schedule_after_concurrent_edit(workspace, 
             row = AgentTask(tenant_id=tenant, name="Initial", job_type="collect", cron_expr="@once")
             db.add(row)
             await db.flush()
-            await compatibility_writer.agent(db, row, owner_user_id=workspace.user.id)
+            await seed_legacy_mirror(db, row, owner_user_id=workspace.user.id)
         async with async_session_maker() as reader:
             stale = await reader.get(AgentTask, row.id)
             async with async_session_maker() as writer, writer.begin():
@@ -828,7 +827,7 @@ async def test_mirror_rechecks_cached_schedule_after_concurrent_edit(workspace, 
                 await compatibility_writer.refresh_agent(writer, newer)
             assert stale.name == "Initial"
             if consumer == "mirror":
-                mirror = await compatibility_writer.agent(reader, stale, owner_user_id=workspace.user.id)
+                mirror = await seed_legacy_mirror(reader, stale, owner_user_id=workspace.user.id)
             else:
                 mirror = await compatibility_writer.refresh_agent(reader, stale)
             alias = (await reader.scalars(select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_id=row.id))).one()
@@ -839,7 +838,6 @@ async def test_mirror_rechecks_cached_schedule_after_concurrent_edit(workspace, 
 
 async def test_second_attachment_keeps_execution_link_in_caller_transaction(workspace):
     from app.models.planner import TaskLink
-    from tests.shared.legacy_task_creation import persist_task_create
 
     tenant = workspace.tenants[0].id
     with workspace.scope():

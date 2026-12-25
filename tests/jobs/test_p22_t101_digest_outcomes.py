@@ -14,13 +14,14 @@ from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.digest.job_delivery import finalize_digest_job
-from app.services.planner.legacy_migration import AGENT_NAMESPACE, _agent_fingerprint, compatibility_writer
+from app.services.planner.legacy_migration import AGENT_NAMESPACE, _agent_fingerprint
 from app.tasks.schedule_commands import ScheduleCommands
 from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_digest_job_delivery import claim, execute
 from tests.jobs.test_digest_job_delivery import fake_build as fake_build
 from tests.jobs.test_digest_job_delivery import requeue, target, transport
 from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -38,7 +39,7 @@ async def _trial(workspace):
         )
         db.add(row)
         await db.flush()
-        await compatibility_writer.agent(db, row, owner_user_id=workspace.user.id)
+        await seed_legacy_mirror(db, row, owner_user_id=workspace.user.id)
         return row.id
 
 

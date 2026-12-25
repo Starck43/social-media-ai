@@ -11,6 +11,7 @@ from app.services.task_execution_plans import execution_plan_service
 from app.web.sources import _source_hints
 from tests.collection import test_p22_t96_source_delete_db as contracts
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.shared.maintenance_storage import without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t97_identity_db",)
@@ -171,7 +172,7 @@ async def test_analytics_requires_readable_linked_alias(drill, workspace, vk_sou
     from app.models import AgentTask
     from app.models.planner.legacy import LegacyTaskId
     from app.models.scheduling.agent_task import agent_task_sources
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE, compatibility_writer
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
     from app.web.analytics import _analysis_readers
 
     own, _ = vk_sources
@@ -186,9 +187,9 @@ async def test_analytics_requires_readable_linked_alias(drill, workspace, vk_sou
             await db.flush()
             await db.execute(agent_task_sources.insert().values(agent_task_id=linked.id, source_id=own))
             await db.execute(agent_task_sources.insert().values(agent_task_id=second.id, source_id=own))
-            other = await compatibility_writer.agent(db, second, owner_user_id=workspace.user.id)
-            mirror = await compatibility_writer.agent(db, linked, owner_user_id=workspace.user.id)
-            await compatibility_writer.agent(db, default, owner_user_id=workspace.user.id)
+            other = await seed_legacy_mirror(db, second, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, linked, owner_user_id=workspace.user.id)
+            await seed_legacy_mirror(db, default, owner_user_id=workspace.user.id)
 
         async def lookup(active=True, can_open=True):
             tasks, mapping, plans = await _analysis_readers(tenant, own, source_is_active=active, can_open=can_open)

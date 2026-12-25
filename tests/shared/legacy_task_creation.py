@@ -10,6 +10,7 @@ from app.types import ActionType
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from app.models.planner import Task
     from app.models.scheduling.agent_task import AgentTask
 
 
@@ -34,6 +35,42 @@ def _current_owner_id() -> int | None:
 
     actor_id = getattr(get_current_user(), "id", None)
     return actor_id if type(actor_id) is int and actor_id > 0 else None
+
+
+async def seed_legacy_mirror(
+    session: AsyncSession,
+    row: AgentTask,
+    *,
+    owner_user_id: int | None,
+    attach_to_task_id: int | None = None,
+) -> Task | None:
+    """Reproduce an issued mapping in the fixture transaction, with the real lock and ownership checks."""
+    from app.services.planner.legacy_migration import _agent_reference, _agent_source_ids, compatibility_writer
+
+    if not compatibility_writer._database_session(session):
+        return None
+    source_ids = await _agent_source_ids(session, row, for_write=True)
+    reference = _agent_reference(row)
+    mapping = await compatibility_writer._mapping(session, reference)
+    if owner_user_id is None:
+        await compatibility_writer._alias_unresolved(
+            session,
+            row=row,
+            mapping=mapping,
+            source_ids=source_ids,
+            reason="owner_unproven",
+            details={"source_table": "agent_tasks", "job_type": row.job_type},
+        )
+        return None
+    return await compatibility_writer._write_agent(
+        session,
+        row,
+        reference,
+        mapping,
+        source_ids,
+        owner_user_id=owner_user_id,
+        attach_to_task_id=attach_to_task_id,
+    )
 
 
 async def persist_task_create(
@@ -76,9 +113,7 @@ async def persist_task_create(
         await LegacySourceLinks().set_sources(task.id, list(source_ids), session=session)
     owner_user_id = canonical_owner_id if canonical_owner_id is not None else _current_owner_id()
     if owner_user_id is not None:
-        from app.services.planner.legacy_migration import compatibility_writer
-
-        await compatibility_writer.agent(
+        await seed_legacy_mirror(
             session,
             task,
             owner_user_id=owner_user_id,

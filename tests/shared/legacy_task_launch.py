@@ -27,7 +27,7 @@ from tests.shared.legacy_task_contracts import (
     TaskLaunchResult,
     present_task_launch_result,
 )
-from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_creation import create_legacy_schedule, seed_legacy_mirror
 
 _REQUEST_KEY = re.compile(TASK_REQUEST_ID_PATTERN.removeprefix("^").removesuffix("$"))
 
@@ -283,9 +283,7 @@ async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
                     task.launch_fingerprint = fingerprint
                     await LegacySourceLinks().set_sources(task.id, list(plan.source_ids), session=session)
                     await session.flush()
-                    from app.services.planner.legacy_migration import compatibility_writer
-
-                    await compatibility_writer.agent(session, task, owner_user_id=actor.id)
+                    await seed_legacy_mirror(session, task, owner_user_id=actor.id)
                     task_id = task.id
                     already_launched = False
 

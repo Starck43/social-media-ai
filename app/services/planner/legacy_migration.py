@@ -354,41 +354,6 @@ class LegacyCompatibilityWriter:
         )
         return mapping.task_id if mapping is not None else None
 
-    async def agent(
-        self,
-        session: AsyncSession,
-        row: AgentTask,
-        *,
-        owner_user_id: int | None,
-        attach_to_task_id: int | None = None,
-        execution_for_task_id: int | None = None,
-    ) -> Task | None:
-        if not self._database_session(session):
-            return None
-        source_ids = await _agent_source_ids(session, row, for_write=True)
-        reference = _agent_reference(row)
-        mapping = await self._mapping(session, reference)
-        if owner_user_id is None:
-            await self._alias_unresolved(
-                session,
-                row=row,
-                mapping=mapping,
-                source_ids=source_ids,
-                reason="owner_unproven",
-                details={"source_table": "agent_tasks", "job_type": row.job_type},
-            )
-            return None
-        return await self._write_agent(
-            session,
-            row,
-            reference,
-            mapping,
-            source_ids,
-            owner_user_id=owner_user_id,
-            attach_to_task_id=attach_to_task_id,
-            execution_for_task_id=execution_for_task_id,
-        )
-
     async def _write_agent(
         self,
         session: AsyncSession,

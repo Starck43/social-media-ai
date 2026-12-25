@@ -54,8 +54,8 @@ def test_commands_never_acquire_an_orm_or_historical_write_surface():
 
 def test_historical_setup_never_exposes_a_runtime_mirror_creator():
     from app.services.planner.legacy_migration import LegacyCompatibilityWriter, compatibility_writer
-    from tests.shared import legacy_delivery, legacy_task_creation, legacy_task_launch
 
-    assert legacy_delivery and legacy_task_creation and legacy_task_launch
+    for module in ("legacy_delivery", "legacy_task_creation", "legacy_task_launch"):
+        importlib.import_module("tests.shared." + module)
     assert not hasattr(LegacyCompatibilityWriter, "agent")
     assert not hasattr(compatibility_writer, "agent")

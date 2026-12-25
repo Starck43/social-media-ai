@@ -3,9 +3,12 @@
 import json
 import os
 from hashlib import sha256
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi import HTTPException
 from sqlalchemy import select, text
 
@@ -24,6 +27,7 @@ from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_effect_claim import DRILL_SCHEMA, synthetic_effect_sink
 from app.services.workspace.task_hub import run_history
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -41,7 +45,11 @@ async def private_history_target():
         assert await session.scalar(
             text("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''")
         )
-        assert await session.scalar(text('SELECT version_num FROM "t99_effect_drill".alembic_version')) == "0187"
+        # The isolated rehearsal must have exactly the current migration head.
+        config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+        (head,) = ScriptDirectory.from_config(config).get_heads()
+        versions = await session.scalars(text("SELECT version_num FROM t99_effect_drill.alembic_version"))
+        assert versions.all() == [head]
 
 
 @pytest.fixture
@@ -270,7 +278,7 @@ async def test_mapped_legacy_job_and_action_keep_opaque_identity_on_replay(works
         lookup = select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace=AGENT_NAMESPACE, legacy_id=old.id)
         assert await compatibility_writer.refresh_agent(session, schedule) is None
         assert await session.scalar(lookup) is None
-        assert await compatibility_writer.agent(session, schedule, owner_user_id=None) is None
+        assert await seed_legacy_mirror(session, schedule, owner_user_id=None) is None
         unresolved = (await session.scalars(lookup)).one()
         assert unresolved.resolution_reason == "owner_unproven" and unresolved.task_id is None
         assert await compatibility_writer.refresh_agent(session, schedule) is None
@@ -278,9 +286,7 @@ async def test_mapped_legacy_job_and_action_keep_opaque_identity_on_replay(works
         assert unresolved.resolution == "unresolved" and unresolved.task_id is None
         assert await resolve_legacy_task(session, **ref) is None
         # This fixture separately establishes the owner and an explicit target.
-        mapped = await compatibility_writer.agent(
-            session, schedule, owner_user_id=workspace.user.id, attach_to_task_id=task.id
-        )
+        mapped = await seed_legacy_mirror(session, schedule, owner_user_id=workspace.user.id, attach_to_task_id=task.id)
         assert mapped.id == task.id
     with workspace.scope():
         replay, created = await BotAction.objects.propose(**proposal)

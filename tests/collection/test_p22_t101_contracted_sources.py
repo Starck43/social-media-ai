@@ -16,7 +16,7 @@ from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.shared.legacy_source_links import LegacySourceLinks, seed_source_links
-from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_creation import create_legacy_schedule, seed_legacy_mirror
 from tests.shared.maintenance_storage import (
     contract_schedules,
     observed_schedule_imports,
@@ -531,7 +531,6 @@ async def test_negative_schedule_cannot_impersonate_a_canonical_reader(drill, wo
 @pytest.mark.parametrize("change", ["released", "deleted", "malformed"])
 async def test_source_detail_does_not_revive_a_stale_schedule_mapping(drill, workspace, vk_sources, change):
     from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
-    from app.services.planner.legacy_migration import compatibility_writer
     from app.types import ActionType
     from app.web.sources import _source_canonical_tasks, _source_hints
     from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
@@ -544,7 +543,7 @@ async def test_source_detail_does_not_revive_a_stale_schedule_mapping(drill, wor
             )
             lane = await _lane(db, workspace, vk_sources[0], owner_task_id=task.id)
             await seed_source_links(db, task.id, [lane])
-            card = await compatibility_writer.agent(db, task, owner_user_id=workspace.user.id)
+            card = await seed_legacy_mirror(db, task, owner_user_id=workspace.user.id)
             identity = await task_service.action_actor(db, ActionType.VIEW)
 
             async def visible():

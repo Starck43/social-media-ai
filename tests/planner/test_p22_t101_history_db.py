@@ -40,6 +40,7 @@ from app.types import ActionType
 from scripts.inspect_legacy_tasks import inventory
 from scripts.rehearse_task_fence import _check_target
 from tests.planner.test_p22_t85_agent_links_db import _private_app
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports, observed_sql
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -66,7 +67,7 @@ async def history(workspace):
             )
             db.add(old)
             await db.flush()
-            mirror = await compatibility_writer.agent(db, old, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, old, owner_user_id=workspace.user.id)
             jobs = [
                 Job(
                     tenant_id=old.tenant_id,
@@ -570,7 +571,7 @@ async def test_frozen_selected_plan_filters_before_offset_across_batches(history
             db.add(row)
             await db.flush()
             await db.execute(agent_task_sources.insert().values(agent_task_id=row.id, source_id=local))
-            extra[row.id] = await compatibility_writer.agent(db, row, owner_user_id=workspace.user.id)
+            extra[row.id] = await seed_legacy_mirror(db, row, owner_user_id=workspace.user.id)
     before = await api.list_tasks(51, 0)
     assert len(before) == 51 and before[-1].id == old.id + 50
     async with _park_history(old, mirror, seal=True, extra=extra):
@@ -1069,7 +1070,7 @@ async def test_frozen_attachment_preserves_both_issued_names(history, workspace)
     async with async_session_maker() as db, db.begin():
         await db.execute(delete(Job).where(Job.id.in_([job.id for job in jobs])))
         await db.execute(delete(LegacyTaskId).where(LegacyTaskId.task_id == mirror.id))
-        parent = await compatibility_writer.agent(
+        parent = await seed_legacy_mirror(
             db, await db.get(AgentTask, old.id), owner_user_id=workspace.user.id, attach_to_task_id=old.id
         )
     target = (parent.id, parent.title_encrypted)
@@ -1151,9 +1152,7 @@ async def test_unarchived_history_requires_original_storage(history, workspace, 
         else:
             await db.execute(delete(LegacyTaskId).where(LegacyTaskId.task_id == mirror.id))
             if cohort == "attached":
-                parent = await compatibility_writer.agent(
-                    db, row, owner_user_id=workspace.user.id, attach_to_task_id=old.id
-                )
+                parent = await seed_legacy_mirror(db, row, owner_user_id=workspace.user.id, attach_to_task_id=old.id)
                 assert parent.id == old.id and parent.title_encrypted != old.name
 
     async def read():

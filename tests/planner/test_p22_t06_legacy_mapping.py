@@ -16,6 +16,7 @@ from app.services.planner.legacy_migration import (
     compatibility_writer,
     fingerprint,
 )
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 __source_only__ = True
 
@@ -141,9 +142,7 @@ async def test_first_attachment_preserves_the_planner_title(monkeypatch):
     monkeypatch.setattr(compatibility_writer, "_source_updated_at", updated_at)
     monkeypatch.setattr("app.services.planner.legacy_migration._agent_source_ids", source_ids)
 
-    result = await compatibility_writer.agent(
-        Session(), _agent(name="Schedule name"), owner_user_id=23, attach_to_task_id=91
-    )
+    result = await seed_legacy_mirror(Session(), _agent(name="Schedule name"), owner_user_id=23, attach_to_task_id=91)
 
     assert result is task
     assert task.title_encrypted == "Human work"
@@ -190,7 +189,7 @@ async def test_standalone_schedule_still_mirrors_its_title(monkeypatch):
     monkeypatch.setattr(compatibility_writer, "_source_updated_at", updated_at)
     monkeypatch.setattr("app.services.planner.legacy_migration._agent_source_ids", source_ids)
 
-    result = await compatibility_writer.agent(Session(), _agent(name="New schedule"), owner_user_id=23)
+    result = await seed_legacy_mirror(Session(), _agent(name="New schedule"), owner_user_id=23)
 
     assert result is task
     assert task.title_encrypted == "New schedule"

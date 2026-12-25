@@ -16,12 +16,12 @@ from app.core.permissions import get_current_user, permission_scope
 from app.core.tenant_context import current_tenant_id
 from app.models import AgentTask, Job
 from app.services.planner.canonical_tasks import CreateTask, task_service
-from app.services.planner.legacy_migration import compatibility_writer
 from app.services.user.auth import get_authenticated_user
 from app.web import task_routes, task_surface
 from scripts.rehearse_task_fence import _check_target
 from tests.shared import legacy_agent_writers
 from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.shared.legacy_task_edits import update_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -70,7 +70,7 @@ async def test_colliding_agent_links_require_visible_alias(workspace):
             ]
             db.add_all([mapped, orphan])
             await db.flush()
-            mirror = await compatibility_writer.agent(db, mapped, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, mapped, owner_user_id=workspace.user.id)
 
         assert mirror.id not in (native.id, unmapped.id)
         legacy = await tasks.task_list()
@@ -128,7 +128,7 @@ async def test_mutations_and_results_stay_in_the_reviewed_namespace(workspace):
             )
             db.add(schedule)
             await db.flush()
-            mirror = await compatibility_writer.agent(db, schedule, owner_user_id=workspace.user.id)
+            mirror = await seed_legacy_mirror(db, schedule, owner_user_id=workspace.user.id)
             job = Job(
                 tenant_id=schedule.tenant_id,
                 agent_task_id=schedule.id,

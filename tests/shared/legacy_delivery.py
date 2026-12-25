@@ -19,6 +19,7 @@ from app.tasks.cron import next_run_at
 from app.tasks.schedule_storage import delivery_paused
 from app.types import ActionType
 from tests.shared.legacy_brief_signing import signed_payload
+from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 UTC = timezone.utc
 
@@ -233,9 +234,7 @@ async def configure_schedule(
                     task.is_active = True
                     task.next_run_at = next_at
             await session.flush()
-            from app.services.planner.legacy_migration import compatibility_writer
-
-            await compatibility_writer.agent(session, task, owner_user_id=user_id)
+            await seed_legacy_mirror(session, task, owner_user_id=user_id)
             await session.commit()
             return task
         except IntegrityError:

@@ -119,10 +119,11 @@ def test_only_verified_empty_raw_task_transcript_offers_hint():
         chat_page(FAILED)
     assert "task-drawer-agent-banner" not in render_task(draft=True)
     assert "data-assist-handoff-prompt" in render_task(draft=True)
+    assert json.loads(chat_page(EMPTY, ajax=True).body)["task_chat_started"] is False
     hidden = json.loads(chat_page(HIDDEN, ajax=True).body)
-    assert hidden["messages"] == [] and hidden["task_chat_has_history"] is True
+    assert hidden["messages"] == [] and hidden["task_chat_started"] is True
     bound = json.loads(chat_page(BOUND, ajax=True).body)
-    assert bound["messages"] == [] and bound["task_chat_has_history"] is False
+    assert bound["messages"] == [] and bound["task_chat_started"] is True
 
 
 @pytest.mark.parametrize(("width", "theme"), [(375, "dark"), (1440, "light")])
@@ -150,8 +151,8 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
                 if len(turn_requests) == 1:
                     route.fulfill(status=503, json={"error": "Синтетический отказ"})
                 else:
-                    # Authoritative raw history exists, but all rows are presentation-hidden.
-                    route.fulfill(json={"messages": [], "task_chat_has_history": True})
+                    # /stop creates the binding and can return an empty successful transcript.
+                    route.fulfill(json={"messages": [], "task_chat_started": True})
                 return
         if route.request.method != "GET":
             non_get.append((route.request.method, url.path))
@@ -236,10 +237,11 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
         expect(turn.get_by_text("Синтетический отказ", exact=True)).to_be_visible()
         expect(turn.locator(BANNER)).to_be_visible()
         expect(turn_input).to_have_value("Синтетическая реплика")
+        turn_input.fill("/stop")
         turn.get_by_role("button", name="Отправить сообщение").click()
         expect(turn.locator(BANNER)).to_be_hidden()
         expect(turn.locator(".chat-row-user")).to_have_count(0)
-        assert turn_requests == [["Синтетическая реплика"]] * 2
+        assert turn_requests == [["Синтетическая реплика"], ["/stop"]]
         expect(open_task(TURN).get_by_role("log")).to_be_visible()
         expect(turn.locator(BANNER)).to_have_count(0)
         page.goto("https://task.test/web/chat")

@@ -1095,7 +1095,7 @@ function chatApp() {
                 const data = await response.json()
                 if (generation !== this.conversationRequest) return;
                 if (!response.ok) throw new Error(data.error || 'Не удалось обновить диалог')
-                if (data.task_chat_has_history === true) this.taskIntroVisible = false;
+                if (data.task_chat_started === true) this.taskIntroVisible = false;
                 this.older = data.older || null;
                     this.messages = this.visibleMessages(data.messages || [])
                 this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
@@ -1221,7 +1221,7 @@ ${text}`
                     }
                     this.attachments = []
 
-                    if (data.task_chat_has_history === true) this.taskIntroVisible = false;
+                    if (data.task_chat_started === true) this.taskIntroVisible = false;
                     // Replace with full transcript from server (includes user msg + assistant replies)
                     this.older = data.older || null;
                     this.messages = this.visibleMessages(data.messages || [])

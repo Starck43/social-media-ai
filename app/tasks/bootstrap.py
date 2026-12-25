@@ -7,6 +7,7 @@ from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models import Tenant
 from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.tasks.cron import next_run_at, resolve_tz
+from app.tasks.schedule_storage import require_retired_storage
 
 # Inspection only. Source work requires an explicit user task.
 RETIRED_SOURCE_DEFAULTS = {
@@ -33,8 +34,8 @@ async def ensure_default_tasks(tenant_id: int) -> int:
 
     Must be called inside `tenant_scope(tenant_id)`.
     """
-    from app.models.managers.job_manager import JobManager
-    from app.tasks.maintenance import definition_hash, has_maintenance_schedules, matches_maintenance_alias
+    from app.models.managers.job_manager import valid_job_key
+    from app.tasks.maintenance import definition_hash, has_maintenance_schedules
 
     if type(tenant_id) is not int or tenant_id <= 0 or current_tenant_id() != tenant_id or is_bypass():
         raise PermissionError("Default schedules require the owning workspace")
@@ -44,7 +45,9 @@ async def ensure_default_tasks(tenant_id: int) -> int:
             return 0
         if not await has_maintenance_schedules(db):
             raise RuntimeError("Install the maintenance schema before startup")
-        aliases = await JobManager.maintenance_aliases(db, tenant_id)
+        if not valid_job_key(tenant_id) or not valid_job_key(current_tenant_id()):
+            raise PermissionError("Job history requires the selected workspace")
+        await require_retired_storage(db, allow_parked=True)
         cursors = (
             await db.scalars(
                 select(MaintenanceSchedule).where(
@@ -52,12 +55,9 @@ async def ensure_default_tasks(tenant_id: int) -> int:
                 )
             )
         ).all()
-        if any(
-            row.definition_hash != definition_hash(row.name) or not matches_maintenance_alias(row, aliases)
-            for row in cursors
-        ):
+        if any(row.definition_hash != definition_hash(row.name) for row in cursors):
             raise RuntimeError("Maintenance identity conflict")
-        missing = DEFAULT_TASKS.keys() - (aliases or {}).keys() - {row.name for row in cursors}
+        missing = DEFAULT_TASKS.keys() - {row.name for row in cursors}
         tz = resolve_tz(workspace)
         for name in sorted(missing):
             db.add(

@@ -49,3 +49,25 @@ def test_registration_does_not_bind_or_inspect_the_old_mapper(monkeypatch):
     assert permissions[view.identity] == "agenttask"
     assert actions[view.identity] == view.action_permissions
     assert not view.can_create and not view.can_edit and not view.can_delete
+
+
+@pytest.mark.asyncio
+async def test_registered_retired_view_has_no_history_loader_or_projection(monkeypatch):
+    from app.admin.setup import setup_admin
+    from app.core.tenant_context import tenant_scope
+
+    view = setup_admin(FastAPI())._find_model_view("agent-task")
+
+    def no_session(**_kwargs):
+        pytest.fail("The contracted bookmark view must never acquire a database session")
+
+    monkeypatch.setattr(view, "session_maker", no_session)
+    request = SimpleNamespace(query_params={"page": "10", "pageSize": "25"}, path_params={"pk": "71"})
+    with tenant_scope(1):
+        pagination = await view.list(request)
+        assert (pagination.rows, pagination.count, pagination.page, pagination.page_size) == ([], 0, 1, 25)
+        assert await view.get_model_objects(request) == []
+        assert await view.get_object_for_details(request) is None
+        assert await view.count(request) == 0
+    assert not view.is_visible(request)
+    assert "dry_run" in view._export_prop_names and "payload" not in view._export_prop_names

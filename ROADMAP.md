@@ -49,7 +49,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
-- [P22-T154](docs/tasks/p22-t154.md) Task notes chronology after T101 — **TODO** · unassigned · `Sentinel_dad0e16cf14481919e6c0ee916bbdfa5` · `P2` · `C3`
+- [P22-T154](docs/tasks/p22-t154.md) Task notes chronology after T101 — **IN_PROGRESS** · Codex · `01a2af90-5a61-7083-b082-7960e3540e7a` · `P2` · `C3`
 - [P22-T155](docs/tasks/p22-t155.md) Platform-neutral search source labels and structured source list after T101 — **TODO** · unassigned · `b97f8f59-a745-435a-872a-2598d5dc84e6` · `P2` · `C2`
 
 

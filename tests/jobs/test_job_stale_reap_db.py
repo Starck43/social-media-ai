@@ -304,8 +304,8 @@ async def test_reap_does_not_overwrite_concurrent_completion_or_heartbeat(worksp
     assert row.locked_at == replacement.get("locked_at", STALE)
 
 
-async def test_quarantine_projects_unconfirmed_outcome_onto_queued_task(workspaces):
-    """A worker that died mid-run must not leave its Task reported as queued."""
+async def test_quarantine_does_not_touch_historical_schedule(workspaces):
+    """A historical link is not a writable task run."""
     own = workspaces[0]
     task = await make_task(own)
     job = await make_job(own, task=task)
@@ -314,12 +314,11 @@ async def test_quarantine_projects_unconfirmed_outcome_onto_queued_task(workspac
     row = await stored(own, job)
     assert row.status == "failed" and row.error == OUTCOME_UNCONFIRMED_PREFIX + "retained_error"
     summary = await stored_task(own, task)
-    assert summary.last_status == "failed"
-    assert summary.last_error == row.error and outcome_unconfirmed(summary.last_error)
-    assert summary.last_run_at == NOW
+    assert outcome_unconfirmed(row.error)
+    assert (summary.last_status, summary.last_error, summary.last_run_at) == ("queued", None, TRIGGERED)
 
 
-async def test_budget_stop_projects_operational_stop_onto_task(workspaces):
+async def test_budget_stop_does_not_touch_historical_schedule(workspaces):
     own = workspaces[0]
     task = await make_task(own)
     job = await make_job(own, status="pending", locked_at=None, task=task, attempts=3)
@@ -328,8 +327,8 @@ async def test_budget_stop_projects_operational_stop_onto_task(workspaces):
     row = await stored(own, job)
     assert row.status == "failed" and row.error == ATTEMPT_BUDGET_STOP_PREFIX + "retained_error"
     summary = await stored_task(own, task)
-    assert (summary.last_status, summary.last_error) == ("failed", row.error)
-    assert outcome_unconfirmed(summary.last_error) and summary.last_run_at == NOW
+    assert outcome_unconfirmed(row.error)
+    assert (summary.last_status, summary.last_error, summary.last_run_at) == ("queued", None, TRIGGERED)
 
 
 @pytest.mark.parametrize(
@@ -355,24 +354,6 @@ async def test_newer_trigger_or_outcome_on_task_is_not_overwritten(workspaces, n
         newer["last_error"],
         later,
     )
-
-
-async def test_task_projection_failure_rolls_back_the_quarantine(workspaces, monkeypatch):
-    own = workspaces[0]
-    task = await make_task(own)
-    job = await make_job(own, task=task)
-
-    async def broken(*args, **kwargs):
-        raise RuntimeError("task_projection_failed")
-
-    monkeypatch.setattr(JobManager, "_write_stopped_task_outcome", staticmethod(broken))
-    with tenant_scope(own.id):
-        with pytest.raises(RuntimeError, match="task_projection_failed"):
-            await JobManager().reap_stale()
-    row = await stored(own, job)
-    assert row.status == "running" and row.error == "retained_error" and row.finished_at is None
-    summary = await stored_task(own, task)
-    assert (summary.last_status, summary.last_run_at) == ("queued", TRIGGERED)
 
 
 async def test_tenant_scope_never_projects_another_workspace_task(workspaces):

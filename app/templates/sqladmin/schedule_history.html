@@ -1,7 +1,0 @@
-{# Only existing history rows have ORM relations. Keep the registered view unbound. #}
-{% if model is defined %}
-  {% set model_view = model_view.display_view(model) %}
-{% elif pagination is defined and pagination.rows %}
-  {% set model_view = model_view.display_view(pagination.rows[0]) %}
-{% endif %}
-{% extends "sqladmin/details.html" if model is defined else "sqladmin/list.html" %}

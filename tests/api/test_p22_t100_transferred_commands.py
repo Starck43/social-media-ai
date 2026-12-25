@@ -271,7 +271,7 @@ async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, tr
         )
         response = await AgentTaskAdmin()._run_task_now(request, schedule_id)
         assert response.status_code == 303
-        assert request.session["admin_message"]["type"] == "error"
+        assert not request.session
         assert not (await schedule_rows.get(id=schedule_id)).is_active
 
     async with async_session_maker() as db:

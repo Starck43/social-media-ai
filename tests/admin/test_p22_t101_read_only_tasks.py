@@ -1,16 +1,15 @@
-"""The registered schedule view must only read history, even for direct form callers."""
+"""The bookmarked schedule surface is retired and cannot dispatch or read history."""
 
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import event
 from starlette.exceptions import HTTPException
 
 from app.admin.setup import setup_admin
 from app.admin.views import AgentTaskAdmin
-from app.core.database import async_engine, async_session_maker
+from app.core.database import async_session_maker
 from app.types import ActionType
 from tests.shared.legacy_schedules import AgentTask
 
@@ -46,7 +45,9 @@ async def test_no_legacy_fields_can_be_scaffolded(view):
     assert (caught.value.status_code, caught.value.detail) == (403, "admin_legacy_task_write_disabled")
 
 
-async def test_list_and_details_show_only_selected_workspace_history(view, workspace):
+async def test_list_and_details_do_not_read_own_or_foreign_schedule(view, workspace):
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
     async with async_session_maker() as session:
         rows = [
             AgentTask(tenant_id=t.id, name=f"history-{t.id}", job_type="digest", cron_expr="@once", is_active=False)
@@ -57,14 +58,17 @@ async def test_list_and_details_show_only_selected_workspace_history(view, works
         own, foreign = (row.id for row in rows)
         await session.commit()
 
-    with workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW)})):
-        async with view._reader() as reader, async_session_maker() as session:
-            assert reader.model is AgentTask and view.model is None
-            visible = (await session.scalars(reader.list_query(SimpleNamespace()))).unique().all()
-            assert [row.id for row in visible] == [own]
-            for pk, expected in ((own, [own]), (foreign, [])):
-                query = reader.details_query(SimpleNamespace(path_params={"pk": str(pk)}))
-                assert [row.id for row in (await session.scalars(query)).unique()] == expected
+    request = SimpleNamespace(query_params={}, path_params={"pk": str(own)})
+    with (
+        workspace.scope(grants=frozenset({("agenttask", ActionType.VIEW)})),
+        observed_schedule_imports(managers=True) as imports,
+        observed_sql() as reads,
+    ):
+        assert (await view.list(request)).count == 0
+        for pk in (own, foreign):
+            request.path_params["pk"] = str(pk)
+            assert await view.get_object_for_details(request) is None
+    assert view.model is None and not imports and not reads
 
 
 @pytest.mark.parametrize("key", [True, 0, -1, 2**31, "1"])
@@ -114,7 +118,7 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
     from app.core.permissions import permission_scope
     from app.core.tenant_context import tenant_scope
     from app.models import Tenant
-    from tests.shared.maintenance_storage import observed_schedule_imports, without_schedules
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql, without_schedules
 
     tenant = workspace.tenants[0]
     parent = next(item for item in view._admin_ref._views if getattr(item, "model", None) is Tenant)
@@ -158,19 +162,21 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
             ]
             assert [int(row[0]) for row in rows] == expected
 
+    async def check_no_schedule_read():
+        with observed_schedule_imports(managers=True) as imports, observed_sql() as reads:
+            await check([])
+        assert not imports and view.model is None
+        if path != "inlines":
+            assert not reads
+        assert not any("agent_tasks" in sql or "agent_task_sources" in sql for sql in reads)
+
     with tenant_scope(tenant.id), permission_scope(actor):
-        await check([])
-        async with without_schedules(seal=True):
-            with observed_schedule_imports(managers=True) as imports:
-                await check([])
-            assert imports == [] and view.model is None
-        async with without_schedules():
-            with (
-                observed_schedule_imports(managers=True) as imports,
-                pytest.raises(RuntimeError, match="maintenance guard missing"),
-            ):
-                await check([])
-            assert imports == [] and view.model is None
+        await check_no_schedule_read()
+        for seal in (True, False):
+            async with without_schedules(seal=seal):
+                # This empty bookmark is intentionally independent of catalog
+                # availability; other tests still verify the runtime fences.
+                await check_no_schedule_read()
         async with async_session_maker() as db, db.begin():
             rows = [
                 AgentTask(tenant_id=t.id, name=f"history-{t.id}", job_type="digest", cron_expr="@once", is_active=False)
@@ -180,34 +186,7 @@ async def test_registered_archive_survives_retirement_and_restoration(view, work
             await db.flush()
             own = rows[0].id
         request.path_params["pk"] = str(own)
-        guarded = set()
-        reads = []
-
-        def observe(connection, _cursor, statement, *_args):
-            transaction = connection.get_transaction()
-            if "maintenance_legacy_fence" in statement:
-                guarded.add(transaction)
-            if "t12_drill.agent_tasks" in statement or "t12_drill.agent_task_sources" in statement:
-                reads.append((statement, transaction is not None and transaction in guarded))
-
-        engine = async_engine.sync_engine
-        event.listen(engine, "before_cursor_execute", observe)
-        try:
-            await check([own])
-        finally:
-            event.remove(engine, "before_cursor_execute", observe)
-        assert view.model is None
-        assert guarded and reads
-        assert all(protected for _, protected in reads), path
-        if path in {"list", "export", "bookmark"}:
-            # The page and CSV need neither the linked sources nor the full schedule.
-            # SQLAdmin counts via a subquery of the original list statement.
-            queries = [sql for sql, _ in reads if "count(" not in sql]
-            assert queries
-            assert not any("agent_task_sources" in sql or "agent_tasks.payload" in sql for sql in queries)
-            assert not any("agent_tasks.last_error" in sql or "agent_tasks.launch_key" in sql for sql in queries)
-            if path == "bookmark":
-                assert not any("agent_tasks.name" in sql for sql in queries)
+        await check_no_schedule_read()
 
 
 @pytest.mark.parametrize("pk", ["0", "-2", "2147483648", "4" * 5000, "not-an-id", "１２"])
@@ -219,7 +198,7 @@ async def test_malformed_history_links_cannot_reach_storage(view, pk):
     assert not queries and not imports
 
 
-async def test_concurrent_history_reads_are_scoped_and_leave_no_mapper(view, workspace):
+async def test_concurrent_bookmark_reads_are_empty_and_leave_no_mapper(view, workspace):
     import asyncio
 
     from app.core.permissions import permission_scope
@@ -244,10 +223,9 @@ async def test_concurrent_history_reads_are_scoped_and_leave_no_mapper(view, wor
         )
         with tenant_scope(own.tenant_id), permission_scope(actor):
             page = await view.list(request)
-            assert page.count == await view.count(request) == 1
-            assert [item.name for item in page.rows] == [own.name]
-            assert [item.id for item in await view.get_model_objects(request)] == [own.id]
-            assert (await view.get_object_for_details(request)).id == own.id
+            assert page.count == await view.count(request) == 0 and page.rows == []
+            assert await view.get_model_objects(request) == []
+            assert await view.get_object_for_details(request) is None
             request.path_params["pk"] = str(foreign.id)
             assert await view.get_object_for_details(request) is None
             assert view.model is None

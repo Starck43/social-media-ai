@@ -76,7 +76,7 @@
             {% endif %}
             <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')"
                     aria-label="Очистить чат" title="Очистить чат">{{ icon('broom') }}</button>
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel()"
+            <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel($event.currentTarget)"
                     aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
                     :aria-label="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'"
                     :title="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'">
@@ -452,7 +452,15 @@
                 <p x-show="connectorReferences.length && connectorSearchPartial" x-cloak class="mt-1 text-xs text-slate-600 dark:text-slate-400">Показана часть доступных результатов.</p>
             </section>
             {% if not is_embedded %}
-            <div class="chat-suggestions" data-chat-quick-actions x-show="isGeneralChat()" x-cloak role="group" aria-label="Быстрые команды">
+            <div class="chat-composer-shortcuts" data-chat-mobile-shortcuts>
+                <button type="button" class="ui-button ui-button-quiet" x-ref="composerContext"
+                        aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
+                        @click="toggleWorkspacePanel($event.currentTarget)">{{ icon('panel-right') }} Контекст</button>
+                <button type="button" class="ui-button ui-button-quiet" x-show="isGeneralChat()" x-cloak
+                        aria-controls="chat-quick-commands" :aria-expanded="commandsOpen"
+                        @click="commandsOpen = !commandsOpen">{{ icon('list') }} Команды</button>
+            </div>
+            <div id="chat-quick-commands" class="chat-suggestions" data-chat-quick-actions x-show="isGeneralChat() && (!compactContext || commandsOpen)" x-cloak role="group" aria-label="Быстрые команды">
                 <button type="button" class="ui-button" data-quick-action="prepare-task" @click="draftAction(starters[2].text)" :disabled="pending || awaitingConfirmation">
                     {{ icon('document') }}<span>Подготовить задачу</span>
                 </button>

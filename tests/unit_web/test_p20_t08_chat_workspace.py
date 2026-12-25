@@ -316,7 +316,7 @@ def test_chat_template_renders_boundary_badge_chips_quick_actions_and_four_tabs(
 
     assert (
         'href="/web/settings?tab=connections"'
-        in rendered.split('id="chat-workspace-panel"', 1)[1].split("</aside>", 1)[0]
+        in rendered.split('id="chat-workspace-panel"', 1)[1].split("</dialog>", 1)[0]
     )
     assert "data-chat-model" in rendered
     assert "Модель: ZRO/deepseek-v4.1-flash (автовыбор)" in rendered
@@ -633,9 +633,10 @@ def test_360px_layout_and_keyboard_escape_contracts_in_assets():
     assert "@media(max-width:380px)" in css
     assert ".chat-panel-tabs" in css
     assert ".chat-inline-card" in css
-    assert '@keydown.escape.stop="if (panelOpen) toggleWorkspacePanel()"' in panel_html
-    assert "const target = this.panelOpen ? this.$refs.workspacePanel : this.$refs.panelToggle;" in js
-    assert "target?.focus();" in js
+    # Mobile focus return, Escape, and preservation of the composer's scroll
+    # position are exercised via the actual UI in test_p22_t150_mobile_chat.
+    assert 'aria-labelledby="chat-workspace-title"' in panel_html
+    assert "showModal()" in js
 
 
 def test_bot_transports_keep_receiving_plain_text_equivalents():

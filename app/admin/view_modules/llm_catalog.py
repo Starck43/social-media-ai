@@ -445,6 +445,7 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
             "name": "Название",
             "model_id": "API модель",
             "description": "Описание",
+            "catalog_id": "Каталог моделей",
             "provider_id": "Провайдер",
             "provider": "Провайдер",
             "model_type": "Тип модели",

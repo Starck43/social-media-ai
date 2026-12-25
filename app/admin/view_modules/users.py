@@ -314,6 +314,7 @@ class TenantAdmin(BaseAdmin, model=Tenant):
             "name": "Название",
             "slug": "Слаг",
             "plan": "Тариф",
+            "plan_holder_user_id": "Владелец тарифа",
             "plan_expires_at": "План действует до",
             "entitlement_policy": "Product capabilities (static policy)",
             "timezone": "Часовой пояс",

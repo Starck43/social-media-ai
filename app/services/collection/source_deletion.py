@@ -297,7 +297,7 @@ async def plan_source_ids(session: AsyncSession, tenant_id: int, source_ids: lis
 @dataclass(frozen=True)
 class _Candidate:
     source: Source
-    links: tuple
+    links: tuple[tuple[int, int | None], ...]
     owner: int | None
 
 
@@ -312,22 +312,101 @@ async def delete_source(
     return await _remove(session, result)
 
 
+def valid_source_row_id(value: object) -> bool:
+    """Source and workspace keys are positive PostgreSQL integers."""
+    return type(value) is int and 0 < value <= 2_147_483_647
+
+
 async def _admit(session: AsyncSession, source_id: int, tenant_id: int):
     from app.models.managers.job_manager import JobManager
 
-    if type(source_id) is not int or source_id <= 0 or type(tenant_id) is not int or tenant_id <= 0:
+    if not valid_source_row_id(source_id) or not valid_source_row_id(tenant_id):
         raise ValueError("source_scope_invalid")
     # Keep the plan holder and workspace ahead of any membership, source or task locks.
     await JobManager.lock_source_admission(session, tenant_id)
+
+
+async def _locked_source_links(
+    session: AsyncSession, source: Source
+) -> tuple[tuple[int, int | None], ...] | SourceDeleteBlocked:
+    """Check historical readers only while their store exists, under the source lock."""
+    if not await legacy_source_storage(session):
+        if source.owner_task_id is not None:
+            raise SourceDeleteScopeError()
+        return ()
+
+    from app.models import Source
+    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+
+    links = agent_task_sources.c
+    linked_ids = set(await session.scalars(select(links.agent_task_id).where(links.source_id == source.id)))
+    # An owner may already read a private lane before its first explicit link.
+    task_ids = linked_ids.copy()
+    if source.owner_task_id is not None:
+        task_ids.add(source.owner_task_id)
+    if not task_ids:
+        return ()
+
+    readers = (
+        await session.execute(
+            select(AgentTask.id, AgentTask.name, AgentTask.is_active)
+            .where(AgentTask.tenant_id == source.tenant_id, AgentTask.id.in_(task_ids))
+            .order_by(AgentTask.id)
+            .with_for_update()
+        )
+    ).all()
+    if {row.id for row in readers} != task_ids:
+        # A missing or foreign dependency cannot authorize deletion.
+        raise SourceDeleteScopeError()
+
+    # Only a surviving link in this workspace can preserve explicit scope.
+    # Check for siblings without loading all their IDs on a refusal.
+    has_other = set()
+    if linked_ids:
+        has_other = set(
+            await session.scalars(
+                select(links.agent_task_id)
+                .distinct()
+                .join(Source, Source.id == links.source_id)
+                .where(
+                    links.agent_task_id.in_(linked_ids),
+                    links.source_id != source.id,
+                    Source.tenant_id == source.tenant_id,
+                )
+            )
+        )
+    active = tuple(TaskRef(row.id, row.name) for row in readers if row.is_active)
+    last = tuple(
+        TaskRef(row.id, row.name)
+        for row in readers
+        if not row.is_active and row.id in linked_ids and row.id not in has_other
+    )
+    if active or last:
+        return SourceDeleteBlocked(source.id, source.name, active_tasks=active, last_source_tasks=last)
+
+    # Confirmation binds the identity of each link, including surviving siblings.
+    affected = []
+    if linked_ids:
+        affected = [
+            tuple(row)
+            for row in await session.execute(
+                select(links.agent_task_id, links.source_id)
+                .where(links.agent_task_id.in_(linked_ids))
+                .order_by(links.agent_task_id, links.source_id)
+                .with_for_update()
+            )
+        ]
+    if source.owner_task_id is not None and source.owner_task_id not in linked_ids:
+        affected.append((source.owner_task_id, None))
+    return tuple(affected)
 
 
 async def _inspect_source(
     session: AsyncSession, *, source_id: int, tenant_id: int
 ) -> _Candidate | SourceDeleteBlocked | None:
     """Under the admission gate, lock the source and its linked readers in that order. Never write here."""
-    from app.models import AgentTask, Source
+    from app.models import Source
     from app.models.managers.job_manager import JobManager
-    from app.models.scheduling.agent_task import agent_task_sources
 
     source = (
         await session.execute(
@@ -340,89 +419,9 @@ async def _inspect_source(
     if source is None:
         return None
 
-    linked_ids = set()
-    if await legacy_source_storage(session):
-        linked_ids = {
-            int(task_id)
-            for (task_id,) in (
-                await session.execute(
-                    select(agent_task_sources.c.agent_task_id)
-                    .where(agent_task_sources.c.source_id == source_id)
-                    .order_by(agent_task_sources.c.agent_task_id)
-                )
-            ).all()
-        }
-
-    # A task-owned query lane can be actively read before the next sync creates
-    # its explicit m2m link. Include that owner in the same ordered lock set.
-    task_ids = set(linked_ids)
-    if source.owner_task_id is not None:
-        task_ids.add(int(source.owner_task_id))
-
-    # Lock the affected tasks before deciding: their activity and links are
-    # what the refusal depends on, and a concurrent editor must not slip a
-    # change in between. Tenant filtering also makes malformed cross-tenant
-    # owner/link references fail closed without exposing another workspace.
-    tasks = []
-    if task_ids:
-        tasks = list(
-            (
-                await session.execute(
-                    select(AgentTask)
-                    .where(AgentTask.id.in_(task_ids), AgentTask.tenant_id == tenant_id)
-                    .order_by(AgentTask.id)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        found_task_ids = {int(task.id) for task in tasks}
-        if found_task_ids != task_ids:
-            # The source's tenant-local dependency set must resolve entirely
-            # inside this workspace. Do not treat a foreign or missing task as
-            # absent and silently delete the source underneath it.
-            raise SourceDeleteScopeError()
-    if linked_ids:
-        counts = {
-            int(task_id): int(total)
-            for task_id, total in (
-                await session.execute(
-                    select(agent_task_sources.c.agent_task_id, func.count())
-                    .join(AgentTask, AgentTask.id == agent_task_sources.c.agent_task_id)
-                    .join(Source, Source.id == agent_task_sources.c.source_id)
-                    .where(agent_task_sources.c.agent_task_id.in_(linked_ids))
-                    .where(AgentTask.tenant_id == tenant_id, Source.tenant_id == tenant_id)
-                    .group_by(agent_task_sources.c.agent_task_id)
-                )
-            ).all()
-        }
-    else:
-        counts = {}
-
-    active: list[TaskRef] = []
-    last_source: list[TaskRef] = []
-    linked_task_ids = linked_ids
-    for task in tasks:
-        ref = TaskRef(task_id=int(task.id), name=str(task.name))
-        if task.is_active:
-            active.append(ref)
-        elif int(task.id) in linked_task_ids and counts.get(int(task.id), 0) == 1:
-            # The link set would become empty, which the resolver reads as
-            # "every active source": resuming this task would silently widen it.
-            last_source.append(ref)
-
-    if active or last_source:
-        # A running task reads this source on purpose, and a paused one would
-        # lose its whole explicit scope. Nothing is written.
-        return SourceDeleteBlocked(
-            source_id=source_id,
-            name=str(source.name),
-            active_tasks=tuple(active),
-            last_source_tasks=tuple(last_source),
-        )
-
+    links = await _locked_source_links(session, source)
+    if isinstance(links, SourceDeleteBlocked):
+        return links
     plan_count = (await plan_source_counts(session, tenant_id, [source_id])).get(source_id, 0)
     if plan_count:
         return SourceDeleteBlocked(source_id, source.name, in_task_plan=True, plan_count=plan_count)
@@ -435,26 +434,7 @@ async def _inspect_source(
         return SourceDeleteBlocked(source_id, source.name, hold="source_in_job")
     if await _retained(session, tenant_id, source_id):
         return SourceDeleteBlocked(source_id, source.name, hold="source_retained_evidence")
-    # Preserve the identity of every link, not only the number of readers.
-    # This compatibility detail stays behind the existing legacy reader.
-    links = agent_task_sources.c
-    affected = (
-        list(
-            (
-                await session.execute(
-                    select(links.agent_task_id, links.source_id)
-                    .where(links.agent_task_id.in_(linked_ids))
-                    .order_by(links.agent_task_id, links.source_id)
-                    .with_for_update()
-                )
-            ).tuples()
-        )
-        if linked_ids
-        else []
-    )
-    if source.owner_task_id is not None and source.owner_task_id not in linked_ids:
-        affected.append((source.owner_task_id, None))
-    return _Candidate(source, tuple(map(tuple, affected)), source.owner_task_id)
+    return _Candidate(source, links, source.owner_task_id)
 
 
 async def _remove(session: AsyncSession, candidate: _Candidate) -> SourceDeletion:

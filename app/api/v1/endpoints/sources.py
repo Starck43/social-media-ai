@@ -161,30 +161,21 @@ async def delete_source(
 ):
     """Delete a source; refused while a linked task still depends on it."""
     from app.core.database import new_session
-    from app.core.tenant_context import tenant_scope
-    from app.services.collection.source_deletion import (
-        SourceDeleteBlocked,
-        SourceDeleteScopeError,
-    )
+    from app.core.tenant_context import current_tenant_id
+    from app.services.collection.source_deletion import SourceDeleteBlocked, SourceDeleteScopeError
     from app.services.collection.source_deletion import delete_source as delete_workspace_source
+    from app.services.collection.source_deletion import valid_source_row_id
 
-    source = await Source.objects.get(id=source_id)
-    if source is None:
+    # ApiScopeMiddleware already selected the caller's membership. Resolve
+    # the source once under the admission gate in that exact workspace.
+    tenant_id = current_tenant_id()
+    if not valid_source_row_id(tenant_id) or not valid_source_row_id(source_id):
         raise HTTPException(status_code=404, detail="Source not found")
-
-    session = new_session()
     try:
-        # The row is read through the tenant-guarded queryset, so its workspace
-        # *is* the caller's. Re-entering that workspace keeps the deletion
-        # admission lock and the linked-task decision on the owning tenant
-        # instead of relying on an ambient scope the caller may not have.
-        with tenant_scope(source.tenant_id):
-            async with session.begin():
-                removal = await delete_workspace_source(session, source_id=source_id, tenant_id=source.tenant_id)
+        async with new_session() as session, session.begin():
+            removal = await delete_workspace_source(session, source_id=source_id, tenant_id=tenant_id)
     except SourceDeleteScopeError:
         raise HTTPException(status_code=409, detail={"error": SourceDeleteScopeError.code}) from None
-    finally:
-        await session.close()
     if isinstance(removal, SourceDeleteBlocked):
         # The source is still a task's scope: the same rule the web enforces, so
         # a client cannot delete what the operator's page refuses. An active

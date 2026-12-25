@@ -127,3 +127,58 @@ async def test_physical_reclaim_requires_proof_and_rolls_back(workspace, owned_r
                 await reclaim_task_artifacts(db, tenant_id, {task_id}, [run], [run])
             assert (await db.get(CollectedItem, raw_id)).text == "Stored publication"
             await retry.rollback()
+
+
+@pytest.mark.parametrize("owner", ["schedule", "other_card", "quarantined", "missing", "foreign"])
+async def test_producer_alone_cannot_claim_unbound_source_history(workspace, vk_sources, owned_result, owner):
+    from sqlalchemy import update
+
+    from app.models import Source
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+    from tests.shared.legacy_task_creation import create_legacy_schedule
+
+    task_id, run_id, raw_id = owned_result
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            job_id = (await db.get(TaskRun, run_id)).job_id
+            if owner == "missing":
+                source = 2**31 - 1
+                assert await db.get(Source, source) is None
+            elif owner == "foreign":
+                source = vk_sources[1]
+            elif owner == "other_card":
+                other = await _task(workspace, vk_sources[0])
+                source = await _lane(db, workspace, vk_sources[0], owner_card_id=other)
+            else:
+                schedule = await create_legacy_schedule(
+                    name="Owner", job_type="collect", cron_expr="@once", is_active=False, session=db
+                )
+                source = await _lane(db, workspace, vk_sources[0], owner_task_id=schedule.id)
+                if owner == "quarantined":
+                    await db.execute(
+                        update(Source).where(Source.id == source).values(owner_task_id=None, is_active=False)
+                    )
+        orphan = await _raw(tenant, source, "separate", run_id=job_id)
+        async with async_session_maker() as db:
+            run = await db.get(TaskRun, run_id, with_for_update=True)
+            await reclaim_task_artifacts(db, tenant, {task_id}, [run], [run])
+            assert (await db.get(CollectedItem, orphan)).text == "Stored publication"
+            assert (await db.get(CollectedItem, raw_id) is not None) == (owner == "other_card")
+
+
+async def test_reclaim_rechecks_cached_producer_under_lock(workspace, owned_result):
+    from sqlalchemy import update
+
+    task_id, run_id, raw_id = owned_result
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db:
+            cached = await db.get(CollectedItem, raw_id)
+            run = await db.get(TaskRun, run_id, with_for_update=True)
+            assert cached.run_id == run.job_id
+            async with async_session_maker() as writer, writer.begin():
+                await writer.execute(update(CollectedItem).where(CollectedItem.id == raw_id).values(run_id=None))
+            await reclaim_task_artifacts(db, tenant, {task_id}, [run], [run])
+            stored = await db.get(CollectedItem, raw_id, populate_existing=True)
+            assert stored is not None and stored.run_id is None and stored.text == "Stored publication"

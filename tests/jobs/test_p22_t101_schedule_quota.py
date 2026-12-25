@@ -330,3 +330,38 @@ async def test_today_uses_one_visible_trigger_across_restoration(drill, workspac
     paused = await plan()
     assert not paused.items
     assert [row["id"] for row in paused.meta["agenda"]["snoozed"]] == [trigger.task_id]
+
+
+@pytest.mark.parametrize("operation", ["count", "admission"])
+@pytest.mark.parametrize("scope", ["overflow", "numeric_alias", "bypass", "foreign"])
+async def test_quota_rejects_invalid_scope_before_sql(drill, workspace, operation, scope):
+    from app.services.tenancy.limits import require_schedule_capacity
+    from tests.shared.maintenance_storage import observed_sql
+
+    tenant, other = (t.id for t in workspace.tenants)
+    async with async_session_maker() as db:
+        await db.execute(update(Tenant).where(Tenant.id == tenant).values(plan="business"))
+        selected = {"overflow": 2**31, "numeric_alias": float(tenant), "bypass": tenant, "foreign": other}[scope]
+        requested = 2**31 if scope == "overflow" else tenant
+        with tenant_scope(selected, bypass=scope == "bypass"), observed_sql() as queries:
+            with pytest.raises(TenantContextError):
+                if operation == "count":
+                    await enabled_schedule_count(requested, session=db)
+                else:
+                    await require_schedule_capacity(db, requested)
+            assert queries == []
+
+
+async def test_owned_source_disqualifies_default_before_first_link(drill, workspace, vk_sources):
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        schedule = await _seed(tenant, "hourly-collect")
+        async with async_session_maker() as db:
+            assert await enabled_schedule_count(tenant, session=db) == 0
+            point = await db.begin_nested()
+            await _lane(db, workspace, vk_sources[0], owner_task_id=schedule)
+            assert await enabled_schedule_count(tenant, session=db) == 1
+            await point.rollback()
+            assert await enabled_schedule_count(tenant, session=db) == 0

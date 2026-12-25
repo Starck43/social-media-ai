@@ -353,3 +353,38 @@ async def test_web_delete_checks_workspace_and_argument_before_lookup(workspace,
                 assert request.session["_flashes"][-1] == {"kind": "error", "text": "Сценарий не найден"}
             assert queries == []
         assert await AgentScenario.objects.get(id=sid) is not None
+
+
+async def test_pinned_source_refreshes_the_callers_cached_scenario(workspace, linked, vk_sources):
+    from sqlalchemy import update
+
+    from tests.shared.legacy_source_links import seed_source_links
+
+    sid, _ = linked
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await create_legacy_schedule(
+            name="Paused reader", job_type="analyze", cron_expr="@once", agent_scenario_id=sid, is_active=False
+        )
+        async with async_session_maker() as db, db.begin():
+            await seed_source_links(db, task.id, [vk_sources[0]])
+        async with async_session_maker() as db:
+            cached = await linked_source_scenario(vk_sources[0], tenant, session=db)
+            assert cached.base_prompt == "Synthetic analysis"
+            async with async_session_maker() as writer, writer.begin():
+                await writer.execute(update(AgentScenario).where(AgentScenario.id == sid).values(base_prompt="Current"))
+            current = await linked_source_scenario(vk_sources[0], tenant, session=db)
+            assert current.id == sid and current.base_prompt == "Current"
+
+
+async def test_renamed_parked_fk_cannot_authorize_scenario_detachment(drill):
+    async with without_schedules(seal=True):
+        async with async_session_maker() as db:
+            point = await db.begin_nested()
+            await db.execute(
+                text("ALTER TABLE t101_hold.agent_tasks RENAME CONSTRAINT fk_agent_tasks_agent_scenario TO renamed_pin")
+            )
+            await db.execute(text("ALTER SCHEMA t101_hold RENAME TO t101_unrecognized"))
+            with pytest.raises(RuntimeError, match="scenario guard missing"):
+                await _legacy_scenario_storage(db)
+            await point.rollback()

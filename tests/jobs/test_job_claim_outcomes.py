@@ -86,6 +86,9 @@ class Column:
     def __init__(self, name):
         self.name = name
 
+    def __getitem__(self, key):
+        return Column((self.name, key))
+
     def __eq__(self, value):
         return self.name, value
 
@@ -98,6 +101,16 @@ class Query:
         self.model = model
         self.criteria = []
         self.locked = False
+        self.changes = None
+        self.result_column = None
+
+    def values(self, **changes):
+        self.changes = changes
+        return self
+
+    def returning(self, column):
+        self.result_column = column
+        return self
 
     def where(self, *criteria):
         self.criteria.extend(criteria)
@@ -145,9 +158,21 @@ class Session:
 
     async def execute(self, query):
         self.fixture.queries.append(query)
-        matched = self.fixture.task if query.model is self.fixture.task_model else self.fixture.stored
+        flag_query = isinstance(query.model, Column)
+        task_query = flag_query or query.model is self.fixture.task_model
+        matched = self.fixture.task if task_query else self.fixture.stored
         if matched is not None and not all(getattr(matched, name) == value for name, value in query.criteria):
             matched = None
+        if flag_query:
+            self.fixture.assertEqual(query.model.name, ("payload", "deactivate_after_success"))
+            return SimpleNamespace(
+                one_or_none=lambda: (matched.payload.get("deactivate_after_success"),) if matched else None
+            )
+        if task_query:
+            self.fixture.assertIs(query.result_column, self.fixture.task_model.id)
+            if matched is not None:
+                vars(matched).update(query.changes)
+                matched = matched.id
         return SimpleNamespace(scalar_one_or_none=lambda: matched)
 
 
@@ -158,7 +183,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.task = SimpleNamespace(
             id=9, tenant_id=31, last_status="prior", last_error="prior", last_run_at=NOW, payload={}, is_active=True
         )
-        self.task_model = SimpleNamespace(id=Column("id"), tenant_id=Column("tenant_id"))
+        self.task_model = SimpleNamespace(id=Column("id"), tenant_id=Column("tenant_id"), payload=Column("payload"))
         self.tenant_id = 31
         self.bypass = False
         self.sessions = 0
@@ -207,7 +232,7 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
             "app.models.managers.base_manager": fixtures.module_with(BaseManager=Base),
             "app.models.scheduling.job": fixtures.module_with(Job=model),
             "app.models.scheduling.agent_task": fixtures.module_with(AgentTask=self.task_model),
-            "sqlalchemy": fixtures.module_with(select=Query),
+            "sqlalchemy": fixtures.module_with(select=Query, update=Query),
             "app.core.database": fixtures.module_with(async_session_maker=lambda: Session(self)),
             "app.core.config": fixtures.module_with(settings=SimpleNamespace(JOB_RETRY_BACKOFF_SECONDS=300)),
             "app.core.tenant_context": fixtures.module_with(
@@ -240,6 +265,8 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.committed)
         self.assertEqual(dict(self.queries[1].criteria), {"id": 9, "tenant_id": 31})
         self.assertTrue(self.queries[1].locked)
+        self.assertEqual(self.queries[2].criteria, self.queries[1].criteria)
+        self.assertEqual(set(self.queries[2].changes), {"last_status", "last_error", "last_run_at"})
         self.assertEqual(self.sessions, 1)
 
     async def test_each_identity_change_or_nonrunning_status_loses_without_mutation(self):
@@ -288,6 +315,8 @@ class ManagerBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.stored.llm_cost)
         self.check_guards.assert_awaited_once()
         self.assertEqual((self.task.last_status, self.task.last_error), ("failed", "failed"))
+        self.assertEqual(len(self.queries), 2)
+        self.assertEqual(dict(self.queries[1].criteria), {"id": 9, "tenant_id": 31})
         self.assertTrue(self.committed)
 
     async def test_receipt_result_is_a_detached_snapshot(self):

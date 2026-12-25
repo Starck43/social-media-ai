@@ -21,7 +21,6 @@ DEPENDENCIES = {
     ),
     "app/models/managers/query_compilation.py": ("app.models.managers.lookup_compiler",),
     "app/models/managers/relation_loading.py": ("app.models.managers.lookup_compiler",),
-    "app/models/managers/job_lifecycle.py": ("app.models.managers.task_inputs",),
     "app/models/managers/job_manager.py": ("app.models.managers.job_lifecycle",),
     "tests/shared/legacy_schedules.py": ("app.tasks.schedule_commands",),
     "app/tasks/schedule_commands.py": ("app.models.managers.task_inputs",),

@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core.database import async_session_maker
 from app.jobs.claim_outcomes import JobClaim
@@ -63,6 +63,29 @@ async def test_only_a_boolean_trial_stops_without_reading_the_schedule(drill, wo
             assert "tenant_id" in write.partition("WHERE")[2]
             assert "RETURNING" in write and "payload" not in write
             assert ("next_run_at=" in write) is stop
+            await db.rollback()
+
+
+@pytest.mark.parametrize("stop", [True, False])
+async def test_success_uses_the_locked_flag_even_with_a_cached_schedule(drill, workspace, stop):
+    with workspace.scope():
+        async with async_session_maker() as db:
+            model, claim = await _target(db, {"deactivate_after_success": not stop})
+            cached = await db.get(model, claim.agent_task_id)
+            # Simulate a worker which has already read the schedule before a configuration change.
+            await db.execute(
+                update(model)
+                .where(model.id == claim.agent_task_id, model.tenant_id == claim.tenant_id)
+                .values(payload={"deactivate_after_success": stop})
+                .execution_options(synchronize_session=False)
+            )
+            assert cached.payload["deactivate_after_success"] is not stop
+            await JobManager._write_task_outcome(db, claim, status="ok", error=None, completed_at=NOW)
+            await db.flush()
+            current = await db.get(model, claim.agent_task_id, populate_existing=True)
+            assert current.payload["deactivate_after_success"] is stop
+            assert current.is_active is not stop
+            assert current.next_run_at == (None if stop else NOW + timedelta(days=1))
             await db.rollback()
 
 

@@ -468,42 +468,42 @@ class JobLifecycleMixin:
         completed_at: datetime,
         refresh_alias: bool = False,
     ) -> None:
-        """Write only the claim's owned Task using the caller-owned transaction.
-
-        No commit, new session or generic permission grant occurs here. A
-        missing target cannot be silently accepted as a successful projection.
-        """
-        from sqlalchemy import select
+        """Settle a terminal receipt in the caller's transaction, after the Job lock."""
+        from sqlalchemy import select, update
 
         schedule = await cls._schedule_model(session)
-
-        task = (
-            await session.execute(
-                select(schedule)
-                .where(schedule.id == claim.agent_task_id, schedule.tenant_id == claim.tenant_id)
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-        if task is None or (refresh_alias and task.job_type != claim.job_type):
-            raise RuntimeError("Job task outcome target unavailable; completion not committed.")
-        task.last_run_at = completed_at
-        task.last_status = status
-        task.last_error = error
-        from .task_inputs import TaskInputsMixin
-
-        if status == "ok" and TaskInputsMixin.wants_deactivate_after_success(task.payload):
-            # A trial task asked to stop after its first success. Same
-            # transaction as the outcome: the task never reads "ok" while
-            # still scheduled to fire again.
-            task.is_active = False
-            task.next_run_at = None
+        unavailable = "Job task outcome target unavailable; completion not committed."
+        scope = (schedule.id == claim.agent_task_id, schedule.tenant_id == claim.tenant_id)
         if refresh_alias:
-            # Checkpoint jobs also maintained the existing compatibility mirror.
-            # Flush before fingerprinting the updated schedule in this transaction.
+            # Only checkpoint settlement owns a compatibility mirror refresh.
+            if claim.job_type != "digest":
+                raise RuntimeError(unavailable)
+            scope += (schedule.job_type == claim.job_type,)
+
+        values = {"last_run_at": completed_at, "last_status": status, "last_error": error}
+        if status == "ok":
+            # Lock the decision through the update. A missing key or JSON null
+            # leaves a recurring schedule alone. A missing row aborts settlement.
+            trial = select(schedule.payload["deactivate_after_success"]).where(*scope).with_for_update()
+            flag = (await session.execute(trial)).one_or_none()
+            if flag is None:
+                raise RuntimeError(unavailable)
+            if flag[0] is True:
+                values.update(is_active=False, next_run_at=None)
+
+        write = update(schedule).where(*scope).values(**values)
+        if refresh_alias:
+            # Fingerprint the actual post-update row, even with a cached instance.
+            write = write.returning(schedule).execution_options(populate_existing=True)
+        else:
+            write = write.returning(schedule.id)
+        target = (await session.execute(write)).scalar_one_or_none()
+        if target is None:
+            raise RuntimeError(unavailable)
+        if refresh_alias:
             from app.services.planner.legacy_migration import compatibility_writer
 
-            await session.flush()
-            await compatibility_writer.refresh_agent(session, task)
+            await compatibility_writer.refresh_agent(session, target)
 
     async def _finalize_claim(
         self,

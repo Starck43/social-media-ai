@@ -10,7 +10,9 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("width,height,motion", [(1440, 900, "no-preference"), (390, 844, "reduce"), (844, 390, "reduce")])
+@pytest.mark.parametrize(
+    "width,height,motion", [(1440, 900, "no-preference"), (390, 844, "reduce"), (844, 390, "reduce")]
+)
 def test_drawer_centers_loader_hides_it_on_load_and_reopens(width, height, motion):
     env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
     drawer = env.get_template("web/_task_editor_dialog.html").render()

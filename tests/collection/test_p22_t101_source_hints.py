@@ -207,3 +207,96 @@ async def test_parked_web_source_pages_never_resolve_historical_managers(drill, 
         with observed_schedule_imports(managers=True) as restored:
             await _source_detail_data(request, vk_sources[0])
         assert restored
+
+
+async def test_reader_scope_order_and_explicit_membership(drill, workspace, vk_sources):
+    from tests.jobs.test_p22_t12_system_schedules import NOW
+    from tests.shared.maintenance_storage import observed_sql
+
+    own, foreign = vk_sources
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+
+            async def create(name, kind="collect", *, active=True):
+                return await create_legacy_schedule(
+                    session=db, name=name, job_type=kind, cron_expr="@once", is_active=active, created_at=NOW
+                )
+
+            paused = await create("Paused", active=False)
+            default = await create("Default", "analyze")
+            explicit = await create("Explicit", "analyze")
+            exclude = await create("Workspace job", "learn")
+            for task in (paused, explicit, exclude):
+                await seed_source_links(db, task.id, [own])
+
+        async def read(active):
+            return await _analysis_readers(tenant, own, source_is_active=active, can_open=False)
+
+        with observed_sql() as queries:
+            rows, aliases, titles = await read(True)
+        assert not aliases and not titles
+        assert [row.id for row in rows] == [explicit.id, default.id, paused.id]
+        assert [row.id for row in (await read(False))[0]] == [explicit.id, paused.id]
+        detail = await _source_detail_data(await _request(workspace), own)
+        assert [(item["id"], item["effective_active"]) for item in detail["schedules"]] == [
+            (explicit.id, True),
+            (paused.id, False),
+        ]
+        assert await _analysis_readers(tenant, foreign, source_is_active=True, can_open=False) == ([], {}, {})
+        assert [(row.name, row.linked) for row in rows] == [("Explicit", True), ("Default", False), ("Paused", True)]
+        schedules = [q for q in queries if "FROM t12_drill.agent_tasks" in q]
+        assert len(schedules) == 1
+        assert all(column not in schedules[0] for column in ("payload", "cron_expr", "next_run_at", "trigger_config"))
+
+
+async def test_default_does_not_claim_private_lane_or_stale_active_source(drill, workspace, vk_sources):
+    own = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        owner = await create_legacy_schedule(name="Lane owner", job_type="collect", cron_expr="@once")
+        await create_legacy_schedule(name="Default", job_type="collect", cron_expr="@once")
+        async with async_session_maker() as db, db.begin():
+            shared = await db.get(Source, own)
+            shared.is_active = False
+            lane = Source(
+                tenant_id=tenant,
+                platform_id=shared.platform_id,
+                name="Private",
+                source_type=SourceType.SEARCH,
+                owner_task_id=owner.id,
+                external_id="private",
+                is_active=True,
+            )
+            db.add(lane)
+            await db.flush()
+            await seed_source_links(db, owner.id, [lane.id])
+        rows, _, _ = await _analysis_readers(tenant, lane.id, source_is_active=True, can_open=False)
+        assert [row.id for row in rows] == [owner.id]
+        assert await _analysis_readers(tenant, own, source_is_active=True, can_open=False) == ([], {}, {})
+
+
+async def test_detail_reads_schedule_state_without_loading_schedule_graph(drill, workspace, vk_sources):
+    from app.models import AgentScenario
+    from tests.shared.maintenance_storage import observed_sql
+
+    own = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            scenario = AgentScenario(tenant_id=tenant, name="Disabled scenario", is_active=False)
+            db.add(scenario)
+            await db.flush()
+            bound = await create_legacy_schedule(
+                session=db, name="Bound", job_type="analyze", cron_expr="0 6 * * *", agent_scenario_id=scenario.id
+            )
+            await seed_source_links(db, bound.id, [own])
+        request = await _request(workspace)
+        with observed_sql() as queries, observed_schedule_imports(managers=True) as imports:
+            detail = await _source_detail_data(request, own)
+        (row,) = detail["schedules"]
+        assert row["id"] == bound.id and row["is_active"] and not row["effective_active"]
+        assert row["next_run_label"] == "не запланирован"
+        assert not detail["is_ready"] and "сценарий" in detail["readiness_hint"]
+        assert "app.models.managers.agent_task_manager" not in imports
+        assert not any("agent_tasks.trigger_config" in sql or "agent_scenarios.base_prompt" in sql for sql in queries)

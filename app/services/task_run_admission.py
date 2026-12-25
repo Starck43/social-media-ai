@@ -299,6 +299,27 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
     return _receipt(run)
 
 
+async def _lock_run_pair(session, task, run_id, job, *, refusal):
+    """Recheck both sides after the Job lock. Never overwrite a concurrently settled receipt."""
+    run = await session.scalar(
+        select(TaskRun)
+        .where(TaskRun.id == run_id, TaskRun.tenant_id == task.tenant_id, TaskRun.task_id == task.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if run is None or run.job_id != (job.id if job is not None else None):
+        raise TaskRunAdmissionError(refusal)
+    if job is not None and (
+        job.job_type != CANONICAL_JOB_TYPE
+        or job.agent_task_id is not None
+        or job.task_run_id != run.id
+        or job.initiated_by_user_id != run.principal_id
+        or job.initiated_by_user_id is None
+    ):
+        raise TaskRunAdmissionError(refusal)
+    return run
+
+
 async def _supersede_waiting(session, task, run_id):
     """Hold task admission lock, then queue Job -> Run locks; never wait on a worker."""
     from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR
@@ -335,16 +356,7 @@ async def _supersede_waiting(session, task, run_id):
     )
     if job is None:
         raise TaskRunAdmissionError("retry_unavailable")
-    run = await session.scalar(
-        select(TaskRun)
-        .where(
-            TaskRun.id == run_id,
-            TaskRun.tenant_id == task.tenant_id,
-            TaskRun.task_id == task.id,
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    run = await _lock_run_pair(session, task, run_id, job, refusal="retry_unavailable")
     if run.status != "pending" or run.checkpoint_encrypted or run.result:
         raise TaskRunAdmissionError("retry_requires_review")
     job.status, job.error, job.finished_at = "failed", CANCELLED_BEFORE_START_ERROR, datetime.now(timezone.utc)
@@ -550,59 +562,37 @@ class TaskRunService:
         from app.services.task_run_worker import project_job_status
 
         task = await authorize_task_run(session, task_id, lock=True)
-        observed = await session.scalar(
-            select(TaskRun).where(
-                TaskRun.id == run_id,
-                TaskRun.tenant_id == task.tenant_id,
-                TaskRun.task_id == task.id,
+        observed = (
+            await session.execute(
+                select(TaskRun.job_id).where(
+                    TaskRun.id == run_id, TaskRun.tenant_id == task.tenant_id, TaskRun.task_id == task.id
+                )
             )
-        )
+        ).one_or_none()
         if observed is None:
             raise TaskRunAdmissionError("run_unavailable")
-        if observed.status == "cancelled":
-            return _receipt(observed)
-        if observed.status not in ACTIVE_RUN_STATUSES:
-            raise TaskRunAdmissionError("run_not_active")
-
+        job = None
         if observed.job_id is not None:
             job = await session.scalar(
                 select(Job)
-                .where(
-                    Job.tenant_id == task.tenant_id,
-                    Job.id == observed.job_id,
-                    Job.task_run_id == observed.id,
-                )
+                .where(Job.tenant_id == task.tenant_id, Job.id == observed.job_id, Job.task_run_id == run_id)
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
-            if job is not None and job.status in ACTIVE_RUN_STATUSES:
-                was_pending = job.status == "pending"
-                job.status = "failed"
-                job.error = CANCELLED_BEFORE_START_ERROR if was_pending else OPERATOR_CANCELLED_ERROR
-                job.finished_at = datetime.now(timezone.utc)
-            await project_job_status(
-                session, task.tenant_id, observed.id, observed.job_id, "cancelled", code="task_cancelled"
-            )
-            run = await session.scalar(
-                select(TaskRun)
-                .where(
-                    TaskRun.id == run_id,
-                    TaskRun.tenant_id == task.tenant_id,
-                    TaskRun.task_id == task.id,
-                )
-                .execution_options(populate_existing=True)
-            )
+            if job is None:
+                raise TaskRunAdmissionError("run_unavailable")
+        run = await _lock_run_pair(session, task, run_id, job, refusal="run_unavailable")
+        if run.status == "cancelled":
+            return _receipt(run)
+        if run.status not in ACTIVE_RUN_STATUSES or (job is not None and job.status != run.status):
+            raise TaskRunAdmissionError("run_not_active")
+        if job is not None:
+            was_pending = job.status == "pending"
+            job.status = "failed"
+            job.error = CANCELLED_BEFORE_START_ERROR if was_pending else OPERATOR_CANCELLED_ERROR
+            job.finished_at = datetime.now(timezone.utc)
+            await project_job_status(session, task.tenant_id, run.id, job.id, "cancelled", code="task_cancelled")
         else:
-            run = await session.scalar(
-                select(TaskRun)
-                .where(
-                    TaskRun.id == run_id,
-                    TaskRun.tenant_id == task.tenant_id,
-                    TaskRun.task_id == task.id,
-                )
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
             run.status = "cancelled"
             run.checkpoint_encrypted = None
             run.result = {**(run.result or {}), "code": "task_cancelled"}

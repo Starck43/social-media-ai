@@ -181,6 +181,29 @@ async def test_stop_preserves_actor_scope_and_caller_rollback(workspace):
         assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
 
 
+async def test_operator_can_stop_an_obsolete_plan_without_revalidating_it(workspace):
+    from sqlalchemy import select
+
+    from app.models.planner import LegacyTaskId
+
+    task, pending = await _schedule(workspace)
+    obsolete = {"task_plan": {"version": 999}}
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            row = await db.get(AgentTask, task.id)
+            row.payload = obsolete
+            await db.flush()
+            mirror = await seed_legacy_mirror(db, row, owner_user_id=workspace.user.id)
+        stopped = await ScheduleCommands().stop(task.id, is_active=False)
+        assert not stopped.is_active and stopped.payload == obsolete
+        assert not await Job.objects.filter(id=pending.id).exists()
+        async with async_session_maker() as db:
+            mapping = await db.scalar(
+                select(LegacyTaskId).filter_by(tenant_id=task.tenant_id, legacy_namespace="agent", legacy_id=task.id)
+            )
+            assert mapping.task_id == mirror.id and mapping.details["is_active"] is False
+
+
 async def test_historical_edits_preserve_update_grants_and_transaction(workspace):
     from tests.shared.legacy_task_edits import update_legacy_schedule
 

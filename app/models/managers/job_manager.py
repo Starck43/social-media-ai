@@ -436,6 +436,71 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             query = query.with_for_update(read=True)
         return await session.scalar(query) is not None
 
+    @classmethod
+    async def _history_schedule(cls, session: AsyncSession, tenant_id: int):
+        """Only a verified retirement can suppress a workspace's historical checks."""
+        from app.core.tenant_context import current_tenant_id, is_bypass
+
+        selected = current_tenant_id()
+        if is_bypass() or not valid_job_key(selected) or not valid_job_key(tenant_id) or selected != tenant_id:
+            raise PermissionError("Job history requires the selected workspace")
+        try:
+            return await cls._schedule_model(session)
+        except ScheduleRetired:
+            return None
+
+    @classmethod
+    async def retention_overrides(cls, session: AsyncSession, tenant_id: int):
+        """Newest first, so malformed overrides cannot shadow the most recent valid one."""
+        from sqlalchemy import select
+
+        schedule = await cls._history_schedule(session, tenant_id)
+        if schedule is None:
+            return ()
+        return await session.scalars(
+            select(schedule.payload)
+            .where(
+                schedule.tenant_id == tenant_id,
+                schedule.job_type == "prune",
+                schedule.is_active.is_(True),
+                schedule.payload["mode"].as_string() == "job_history",
+            )
+            .order_by(schedule.updated_at.desc(), schedule.id.desc())
+        )
+
+    @classmethod
+    async def launch_reference(cls, session: AsyncSession, tenant_id: int, job_id: int):
+        """Keep reverse launch evidence in the same SQL snapshot as the other ownership checks."""
+        from sqlalchemy import select
+
+        if not valid_job_key(job_id):
+            raise ValueError("Invalid launch job")
+        schedule = await cls._history_schedule(session, tenant_id)
+        if schedule is None:
+            return None
+        return select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.launch_job_id == job_id).exists()
+
+    @classmethod
+    async def unmapped_schedule_ids(cls, session: AsyncSession, tenant_id: int, ids: set[int]):
+        """Recheck alias absence, including restricted and deleted aliases, on the original ID read."""
+        from sqlalchemy import select
+
+        from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
+
+        if not ids or not all(map(valid_job_key, ids)):
+            return ()
+        schedule = await cls._history_schedule(session, tenant_id)
+        if schedule is None:
+            return ()
+        mapped = select(LegacyTaskId.id).where(
+            LegacyTaskId.tenant_id == tenant_id,
+            LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+            LegacyTaskId.legacy_id == schedule.id,
+        )
+        return await session.scalars(
+            select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.id.in_(ids), ~mapped.exists())
+        )
+
     async def schedule_for_job(self, task_id: int, *, session: AsyncSession | None = None):
         """Load worker inputs only in the job workspace, even under platform bypass."""
         from sqlalchemy import select
@@ -576,7 +641,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         from app.models.scheduling.job import Job as JobModel
 
         tenant_id = current_tenant_id()
-        if is_bypass() or type(tenant_id) is not int or tenant_id <= 0:
+        if is_bypass() or not valid_job_key(tenant_id) or not valid_job_key(job_id):
             return False
         async with async_session_maker() as session, session.begin():
             await self.lock_source_admission(session, tenant_id)
@@ -616,9 +681,10 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         actor_id = getattr(actor, "id", None)
         if (
             is_bypass()
-            or type(tenant_id) is not int
-            or type(actor_id) is not int
-            or actor_id <= 0
+            or not valid_job_key(tenant_id)
+            or not valid_job_key(job_id)
+            or not valid_job_key(actor_id)
+            or not valid_job_key(initiated_by_user_id)
             or actor_id != initiated_by_user_id
         ):
             raise TenantContextError("Job replay requires the authenticated workspace actor")

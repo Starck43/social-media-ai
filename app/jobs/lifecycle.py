@@ -156,18 +156,10 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *,
 
 
 async def _history_policy(tenant_id: int) -> tuple[int, int] | None:
-    from app.tasks.schedule_storage import legacy_schedules_available
+    from app.models.managers.job_manager import JobManager
 
     async with async_session_maker() as db:
-        if not await legacy_schedules_available(db):
-            return None
-        from app.models import AgentTask
-
-        payloads = await db.scalars(
-            select(AgentTask.payload)
-            .where(AgentTask.tenant_id == tenant_id, AgentTask.job_type == "prune", AgentTask.is_active.is_(True))
-            .order_by(AgentTask.updated_at.desc(), AgentTask.id.desc())
-        )
+        payloads = await JobManager.retention_overrides(db, tenant_id)
         return next((policy for payload in payloads if (policy := retention_policy(payload))), None)
 
 
@@ -208,13 +200,15 @@ async def cleanup_terminal_job_history(
     A valid active `prune` task with mode `job_history` configures that
     workspace's policy. The task's cron schedule does not control retention.
     """
+    from app.models.managers.job_manager import valid_job_key
+
     if tenant_id is None and not is_bypass():
         tenant_id = current_tenant_id()
-        if type(tenant_id) is not int or tenant_id <= 0:
+        if not valid_job_key(tenant_id):
             raise RuntimeError("Job history cleanup requires a tenant scope or trusted maintenance bypass")
-    if tenant_id is not None and (type(tenant_id) is not int or tenant_id <= 0):
+    if tenant_id is not None and not valid_job_key(tenant_id):
         raise ValueError("Invalid tenant id for job history cleanup")
-    if not is_bypass() and current_tenant_id() != tenant_id:
+    if not is_bypass() and (not valid_job_key(current_tenant_id()) or current_tenant_id() != tenant_id):
         raise RuntimeError("Job history cleanup cannot cross the active tenant scope")
     now = now or datetime.now(timezone.utc)
     from app.tasks.maintenance import has_maintenance_schedules

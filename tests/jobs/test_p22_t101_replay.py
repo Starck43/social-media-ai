@@ -12,7 +12,7 @@ from app.jobs import progress
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.handlers import _resolve_sources
 from app.jobs.lifecycle import _history_policy, cleanup_terminal_job_history
-from app.models import AgentTask, Job
+from app.models import Job
 from app.models.managers.job_manager import JobManager
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
 from tests.shared.legacy_task_creation import create_legacy_schedule
@@ -68,9 +68,7 @@ async def test_retention_preserves_original_private_owner_until_replay_finishes(
     manager = JobManager()
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
-            owner = AgentTask(tenant_id=tenant, name="Owned lane", job_type="collect", cron_expr="@once")
-            db.add(owner)
-            await db.flush()
+            owner = await create_legacy_schedule(session=db, name="Owned lane", job_type="collect", cron_expr="@once")
             lane = await _lane(db, workspace, vk_sources[0], owner_task_id=owner.id)
             parent = await _expired(db, tenant, lane, owner=owner.id, status=status)
             ordinary = await _expired(db, tenant, vk_sources[0], status=status)
@@ -208,9 +206,9 @@ async def test_private_release_fences_replay_before_and_after_admission(drill, w
     manager = JobManager()
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
-            owner = AgentTask(tenant_id=tenant, name="Original lane", job_type="collect", cron_expr="@once")
-            db.add(owner)
-            await db.flush()
+            owner = await create_legacy_schedule(
+                session=db, name="Original lane", job_type="collect", cron_expr="@once"
+            )
             lane = await _lane(db, workspace, shared, owner_task_id=owner.id)
             parent = await _expired(db, tenant, lane, owner=owner.id)
         if queued:

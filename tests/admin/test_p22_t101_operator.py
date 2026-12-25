@@ -479,3 +479,39 @@ async def test_invalid_operator_ids_are_refused_before_sql():
                             key, expected_operator_state=operator_stamp(job)
                         )
                     assert not statements and not imports
+
+
+@pytest.mark.parametrize("busy", ["membership", "grant"])
+async def test_operator_admission_refuses_racing_role_changes(busy):
+    import asyncio
+
+    from app.core.access_catalog import resource_for
+    from app.models import ModelType, Permission, PlatformRole, TenantUser
+    from app.models.identity.role import role_permission
+    from app.types import ActionType, PlatformRoleType
+
+    async with console(PlatformRoleType.ADMIN) as (client, user, tenant):
+        job = await seed(user, tenant, "done")
+        path, fields = await confirmation(client, job, "delete")
+        if busy == "membership":
+            row = select(TenantUser.id).filter_by(user_id=user.id, tenant_id=tenant, channel="web").with_for_update()
+        else:
+            row = (
+                select(role_permission.c.permission_id)
+                .join(PlatformRole, PlatformRole.id == role_permission.c.role_id)
+                .join(Permission, Permission.id == role_permission.c.permission_id)
+                .join(ModelType, ModelType.id == Permission.model_type_id)
+                .where(
+                    PlatformRole.codename == "admin",
+                    ModelType.resource_key == resource_for("job").key,
+                    Permission.action_type == ActionType.DELETE,
+                )
+                .with_for_update(of=role_permission)
+            )
+        async with async_session_maker() as db:
+            assert await db.scalar(row)
+            async with asyncio.timeout(10):
+                assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 409
+        assert (await reload_job(job)).status == "done"
+        assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 303
+        assert await reload_job(job) is None

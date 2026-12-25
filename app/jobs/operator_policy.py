@@ -84,36 +84,78 @@ def allowed_now(job, operation: str, expected: str) -> bool:
     return operation in operator_actions(job) and operator_stamp(job) == expected
 
 
+def _required_grants(operation: str):
+    from app.types import ActionType
+
+    required = {("job", ActionType.VIEW)}
+    if operation == "view":
+        return required
+    if operation not in {"replay", "cancel", "delete"}:
+        return set()
+    required.add(("job", ActionType.DELETE if operation == "delete" else ActionType.UPDATE))
+    required.add(("agenttask", ActionType.UPDATE if operation == "replay" else ActionType.DELETE))
+    return required
+
+
 def permitted(operation: str) -> bool:
     """The console role AND the selected membership must grant both resource checks."""
     from app.core.permissions import get_current_user, has_permission
     from app.core.tenant_context import current_tenant_id, is_bypass
-    from app.types import ActionType
+    from app.models.managers.job_manager import valid_job_key
 
     actor = get_current_user()
-    tenant = current_tenant_id()
     if (
-        actor is None
+        not valid_job_key(getattr(actor, "id", None))
         or not actor.is_active
         or not actor.has_admin_access()
         or is_bypass()
-        or type(tenant) is not int
-        or tenant <= 0
+        or not valid_job_key(current_tenant_id())
     ):
         return False
-
-    def granted(resource, action):
-        return actor.has_perm_for(resource, action) and has_permission(actor, resource, action)
-
-    if not granted("job", ActionType.VIEW):
-        return False
-    if operation == "view":
-        return True
-    if operation not in {"replay", "cancel", "delete"}:
-        return False
-    return granted("job", ActionType.DELETE if operation == "delete" else ActionType.UPDATE) and granted(
-        "agenttask", ActionType.UPDATE if operation == "replay" else ActionType.DELETE
+    required = _required_grants(operation)
+    return bool(required) and all(
+        actor.has_perm_for(resource, action) and has_permission(actor, resource, action)
+        for resource, action in required
     )
+
+
+async def _current_actions(session, job, *, lock):
+    """Narrow the request's grants against the current platform and workspace rows."""
+    from sqlalchemy import select
+
+    from app.core.access_catalog import resource_for, workspace_grants
+    from app.core.permissions import get_current_user
+    from app.models.identity.model_type import ModelType
+    from app.models.identity.permission import Permission
+    from app.models.identity.role import role_permission
+    from app.models.managers.tenant_manager import tenant_users
+
+    actions = tuple(op for op in operator_actions(job) if permitted(op))
+    if not actions:
+        return ()
+    actor = get_current_user()
+    roles = await tenant_users.current_web_roles(session, lock=lock)
+    if roles is None or roles.platform != actor.role.codename or roles.role_id != actor.role_id:
+        return ()
+    grants = workspace_grants(roles.workspace)
+    if not actor.is_superuser:
+        # The in-memory role may predate a grant revocation. Lock only
+        # current grants at admission, never trust the request's cache alone.
+        query = (
+            select(ModelType.resource_key, Permission.action_type)
+            .select_from(role_permission)
+            .join(Permission, Permission.id == role_permission.c.permission_id)
+            .join(ModelType, ModelType.id == Permission.model_type_id)
+            .where(
+                role_permission.c.role_id == actor.role_id,
+                ModelType.resource_key.in_([resource_for(name).key for name in ("job", "agenttask")]),
+            )
+        )
+        if lock:
+            query = query.with_for_update(read=True, skip_locked=True)
+        platform = {(resource_for(key).model_name, action) for key, action in await session.execute(query)}
+        grants = grants.intersection(platform)
+    return tuple(op for op in actions if _required_grants(op) <= grants)
 
 
 @asynccontextmanager
@@ -178,24 +220,43 @@ async def _launches_excluded(session) -> bool:
     """))
 
 
-async def available_operations(session, job) -> tuple[str, ...]:
+async def available_operations(session, job, *, lock=False) -> tuple[str, ...]:
     """Reused before showing an action and inside the locked manager transaction."""
     from sqlalchemy import or_, select
 
     from app.core.tenant_context import current_tenant_id
     from app.models.audit.action_audit_event import ActionAuditEvent
+    from app.models.managers.job_manager import JobManager, valid_job_key
     from app.models.planner import LegacyTaskId, TaskRun
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.models.scheduling.job import Job
     from app.models.scheduling.maintenance import MaintenanceSchedule
     from app.tasks.maintenance import has_maintenance_schedules
-    from app.tasks.schedule_storage import legacy_schedules_available
 
-    if job is None or job.tenant_id != current_tenant_id():
+    if (
+        job is None
+        or not valid_job_key(job.id)
+        or not valid_job_key(job.tenant_id)
+        or job.tenant_id != current_tenant_id()
+    ):
         return ()
-    actions = tuple(op for op in operator_actions(job) if permitted(op))
+    actions = await _current_actions(session, job, lock=lock)
     if not actions:
         return ()
+    # Refresh detached list and confirmation data. Each writing manager
+    # has just read this generation under FOR UPDATE in its own session.
+    if not lock:
+        stamp = operator_stamp(job)
+        job = await session.scalar(
+            select(Job)
+            .where(Job.id == job.id, Job.tenant_id == job.tenant_id)
+            .execution_options(populate_existing=True)
+        )
+        if job is None or operator_stamp(job) != stamp:
+            return ()
+        actions = tuple(op for op in actions if op in operator_actions(job))
+        if not actions:
+            return ()
 
     def related(model, predicate):
         return select(1).select_from(model).where(model.tenant_id == job.tenant_id, predicate).exists()
@@ -215,10 +276,9 @@ async def available_operations(session, job) -> tuple[str, ...]:
             & (ActionAuditEvent.actor_kind.in_(("scheduler", "service"))),
         ),
     ]
-    if await legacy_schedules_available(session):
-        from app.models.scheduling.agent_task import AgentTask
-
-        protected.append(related(AgentTask, AgentTask.launch_job_id == job.id))
+    launch = await JobManager.launch_reference(session, job.tenant_id, job.id)
+    if launch is not None:
+        protected.append(launch)
     elif not await _launches_excluded(session):
         return ()
     if await has_maintenance_schedules(session):
@@ -252,4 +312,4 @@ async def available_operations(session, job) -> tuple[str, ...]:
 
 
 async def operator_admitted(session, job, operation: str, expected: str) -> bool:
-    return allowed_now(job, operation, expected) and operation in await available_operations(session, job)
+    return allowed_now(job, operation, expected) and operation in await available_operations(session, job, lock=True)

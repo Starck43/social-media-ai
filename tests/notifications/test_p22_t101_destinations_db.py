@@ -10,15 +10,16 @@ from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, NotificationReceipt, TenantUser
+from app.models import NotificationReceipt, TenantUser
 from app.models.planner import LegacyTaskId, Task
 from app.services.notifications.inbox import PersonalInbox
 from app.services.notifications.reminders import reminder_notifications
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.types import NotificationType
-from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
+from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import without_schedules
 
+pytest_plugins = ("tests.shared.fixtures.personal_workspace",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
@@ -118,11 +119,9 @@ async def test_hidden_alias_never_falls_back_to_existing_schedule(personal_world
     owner, other = personal_world.users[:2]
     with tenant_scope(tenant.id), permission_scope(other, member_grants=workspace_grants("owner")):
         target = await task_service.create(CreateTask(title="Hidden task", visibility="private"))
-    with tenant_scope(tenant.id), permission_scope(owner):
+    with tenant_scope(tenant.id), permission_scope(owner, member_grants=workspace_grants("owner")):
         async with async_session_maker() as db, db.begin():
-            old = AgentTask(tenant_id=tenant.id, name="Old reader", job_type="collect", cron_expr="@once")
-            db.add(old)
-            await db.flush()
+            old = await create_legacy_schedule(session=db, name="Old reader", job_type="collect", cron_expr="@once")
             db.add(
                 LegacyTaskId(
                     tenant_id=tenant.id,

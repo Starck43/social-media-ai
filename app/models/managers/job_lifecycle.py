@@ -406,6 +406,13 @@ class JobLifecycleMixin:
             raise ValueError("A validated running snapshot is required")
         if not is_bypass() and current_tenant_id() != claim.tenant_id:
             raise TenantContextError("Cancellation snapshot does not match the current tenant")
+        if expected_operator_state is not None:
+            from app.models.managers.job_manager import valid_job_key
+
+            if not all(valid_job_key(value) for value in (claim.job_id, claim.tenant_id, claim.attempts)):
+                return False
+            if claim.agent_task_id is not None and not valid_job_key(claim.agent_task_id):
+                return False
         async with async_session_maker() as session:
             async with session.begin():
                 row = (

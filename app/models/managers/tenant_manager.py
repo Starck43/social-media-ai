@@ -15,7 +15,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -394,6 +394,45 @@ class TenantUserManager(BaseManager["TenantUser"]):
             TenantUser.tenant_id.in_(active_tenants), user_id=user_id, channel=WEB_CHANNEL, is_active=True
         )
         return sorted(rows, key=lambda m: m.id)
+
+    @staticmethod
+    async def current_web_roles(session, *, lock=False):
+        """Read the current principal's active roles without reusing cached membership objects."""
+        from ..identity.role import PlatformRole
+        from ..identity.user import User
+        from ..tenancy import Tenant, TenantUser
+        from ..tenancy.workspace_role import WorkspaceRole
+
+        actor = get_current_user()
+        tenant = current_tenant_id()
+        user = getattr(actor, "id", None)
+        if (
+            is_bypass()
+            or not getattr(actor, "is_active", False)
+            or any(type(key) is not int or not 0 < key <= 2_147_483_647 for key in (tenant, user))
+        ):
+            return None
+        query = (
+            select(WorkspaceRole.codename.label("workspace"), PlatformRole.codename.label("platform"), User.role_id)
+            .select_from(TenantUser)
+            .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
+            .join(Tenant, Tenant.id == TenantUser.tenant_id)
+            .join(User, User.id == TenantUser.user_id)
+            .join(PlatformRole, PlatformRole.id == User.role_id)
+            .where(
+                TenantUser.tenant_id == tenant,
+                TenantUser.user_id == user,
+                TenantUser.channel == WEB_CHANNEL,
+                TenantUser.is_active.is_(True),
+                Tenant.is_active.is_(True),
+                User.is_active.is_(True),
+            )
+        )
+        if lock:
+            # Admission already holds the job. Refuse a concurrent role
+            # change instead of waiting in reverse order on account locks.
+            query = query.with_for_update(read=True, skip_locked=True)
+        return (await session.execute(query)).one_or_none()
 
     async def member_grants(self, membership) -> frozenset:
         if membership is None or not membership.is_active or membership.role_id is None:

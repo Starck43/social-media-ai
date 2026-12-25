@@ -33,13 +33,35 @@ async def schedule_destinations(session, identity, ids):
     """Resolve an already authorized batch of old schedule IDs, never native IDs."""
     from sqlalchemy import and_, select
 
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import get_current_user, has_permission
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.models.managers.job_manager import JobManager, valid_job_key
+    from app.models.managers.tenant_manager import tenant_users
     from app.models.planner import LegacyTaskId, Task
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
     from app.services.task_contracts import agent_task_url
-    from app.tasks.schedule_storage import legacy_schedules_available
+    from app.types import ActionType
 
     tenant_id, actor_id, role = identity
+    actor = get_current_user()
+    ids = {key for key in ids if valid_job_key(key)}
+    if (
+        not ids
+        or is_bypass()
+        or not valid_job_key(tenant_id)
+        or not valid_job_key(actor_id)
+        or current_tenant_id() != tenant_id
+        or getattr(actor, "id", None) != actor_id
+        or ("agenttask", ActionType.VIEW) not in workspace_grants(role)
+        or not has_permission(actor, "agenttask", ActionType.VIEW)
+        or not task_service.action_allowed(identity, ActionType.VIEW)
+    ):
+        return {}
+    roles = await tenant_users.current_web_roles(session)
+    if roles is None or roles.workspace != role:
+        return {}
     # Keep hidden and restricted aliases in the result with a NULL target.
     # Otherwise an old schedule could restore access after a revocation.
     aliases = (
@@ -62,21 +84,7 @@ async def schedule_destinations(session, identity, ids):
     mapped = dict((await session.execute(aliases)).all())
     links = {key: f"/web/tasks/{target}" for key, target in mapped.items() if target is not None}
     missing = ids - mapped.keys()
-    if missing and await legacy_schedules_available(session):
-        # Pre-mapping receipts keep their issued namespace only while the
-        # original schedule still exists. Recheck alias absence on this read.
-        from app.models import AgentTask
-
-        old = select(AgentTask.id).where(
-            AgentTask.tenant_id == tenant_id,
-            AgentTask.id.in_(missing),
-            ~select(LegacyTaskId.id)
-            .where(
-                LegacyTaskId.tenant_id == tenant_id,
-                LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
-                LegacyTaskId.legacy_id == AgentTask.id,
-            )
-            .exists(),
-        )
-        links.update((key, agent_task_url(key)) for key in await session.scalars(old))
+    if missing:
+        original = await JobManager.unmapped_schedule_ids(session, tenant_id, missing)
+        links.update((key, agent_task_url(key)) for key in original)
     return links

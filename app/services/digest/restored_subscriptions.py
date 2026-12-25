@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from hmac import compare_digest
 
-from sqlalchemy import literal_column, select
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.permissions import permission_scope
-from app.models import ActionAuditEvent, DigestSubscription, User
+from app.models import ActionAuditEvent, User
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.services.digest import native_custody as custody
 from app.services.digest import subscriptions
@@ -21,7 +21,6 @@ from app.types import ActionType
 
 MARKER = "_t98_restored_digest"
 HOLD = "digest_restored_occurrence_requires_review"
-_ALIAS_VERSION = literal_column("agent_tasks.xmin::text")
 
 
 @dataclass(frozen=True)
@@ -67,6 +66,7 @@ def _rows(sub):
         select(DigestSubscriptionOccurrence)
         .filter_by(tenant_id=sub.tenant_id, subscription_id=sub.id)
         .order_by(DigestSubscriptionOccurrence.due_at, DigestSubscriptionOccurrence.job_id)
+        .execution_options(populate_existing=True)
     )
 
 
@@ -84,19 +84,7 @@ def _has_marker(payload):
 def _slot(sub, alias, rows):
     _require(
         alias.is_active
-        and alias.job_type == subscriptions.JOB_TYPE
-        and alias.name == f"task-digest:{sub.task_id}"
-        and alias.cron_expr == subscriptions.PRESETS[sub.period]
-        and not alias.dry_run
-        and alias.agent_scenario_id is None
-        and alias.trigger_type is None
-        and alias.action_type is None
-        and alias.trigger_config == {}
-        and alias.launch_key is None
-        and alias.launch_job_id is None
-        and alias.launch_fingerprint is None
-        and alias.rate_limit_per_hour is None
-        and alias.cooldown_seconds is None
+        and subscriptions._matches_preset(sub, alias)
         and isinstance(alias.payload, dict)
         and set(alias.payload) == {MARKER}
         and 1 <= len(rows) <= 2
@@ -137,16 +125,15 @@ def _slot(sub, alias, rows):
 
 async def candidate(db, job, *, fixture=True):
     """Recognize existing enrollment separately from the mutable alias marker."""
-    await require_schedule_storage(db)
-    from app.models import AgentTask
-
-    query = subscriptions._subscription_query(job)
-    sub = await db.scalar(query)
+    sub = await db.scalar(subscriptions._subscription_query(job))
     marked_job = _has_marker(job.payload)
     if sub is None:
+        await require_schedule_storage(db)
         _require(not marked_job)
         return None
-    payload = await db.scalar(select(AgentTask.payload).filter_by(id=sub.schedule_id, tenant_id=sub.tenant_id))
+    found = await subscriptions._restoration_marker(db, sub)
+    _require(found is not None)
+    (payload,) = found
     from app.services.digest import protected_handoff
 
     protected = protected_handoff.expects_legacy_restore(sub)
@@ -185,9 +172,9 @@ async def claimed_binding(db, job, candidate_sub, *, lock):
                 raise PermissionError(HOLD) from None
         member = await task_service._actor(db, ActionType.UPDATE, member_channel="web")
     with permission_scope(user, member_grants=workspace_grants(member[2])):
-        sub, alias, proof, zone, _, _ = await custody._guarded_pair(
-            db, candidate_sub.tenant_id, candidate_sub.id, restored_successor=True
-        )
+        pair = await custody._guarded_pair(db, candidate_sub.tenant_id, candidate_sub.id, restored_successor=True)
+        sub, alias, proof, zone = pair.sub, pair.alias, pair.proof, pair.zone
+        _require(protected == protected_handoff.expects_legacy_restore(sub))
         if protected:
             protected_handoff._check_record(sub, proof, "restored")
         # Recheck the lease after the owner/workspace fence, not before it.
@@ -238,19 +225,4 @@ async def claimed_binding(db, job, candidate_sub, *, lock):
             )
         )
         _require(len(audit) == 1)
-        version = await db.scalar(
-            select(subscriptions._SUBSCRIPTION_VERSION).where(
-                DigestSubscription.id == sub.id,
-                DigestSubscription.tenant_id == sub.tenant_id,
-            )
-        )
-        from app.models import AgentTask
-
-        alias_version = await db.scalar(
-            select(_ALIAS_VERSION).where(
-                AgentTask.id == alias.id,
-                AgentTask.tenant_id == sub.tenant_id,
-            )
-        )
-        _require(version is not None and alias_version is not None)
-        return sub, (version, alias_version), receipt, slot
+        return sub, (pair.subscription_version, pair.alias_version), receipt, slot

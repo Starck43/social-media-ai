@@ -27,10 +27,11 @@ async def lock_legacy_candidate(db, tenant_id, alias_id):
     try:
         async with db.begin_nested():
             async with protected_handoff._recorded_owner(db, tenant_id, sub.id):
-                current, alias, proof, zone, _, _ = await custody._guarded_pair(db, tenant_id, sub.id)
-                record, _ = protected_handoff._check_record(current, proof, "restored")
+                pair = await custody._guarded_pair(db, tenant_id, sub.id)
+                current, alias = pair.sub, pair.alias
+                record, _ = protected_handoff._check_record(current, pair.proof, "restored")
                 protected_handoff._require(alias.id == alias_id and current.native_epoch is None and alias.is_active)
-                return current.id, record["generation"], zone
+                return current.id, record["generation"], pair.zone
     except PlannerUnavailable:
         raise PermissionError(protected_handoff.HOLD) from None
     except DBAPIError as error:

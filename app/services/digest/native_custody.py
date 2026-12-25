@@ -1,9 +1,11 @@
 """One committed digest custody rehearsal; unavailable on an ordinary application database."""
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 from hmac import compare_digest, new
 from json import dumps
+from typing import Any
 
 from sqlalchemy import select, text
 
@@ -27,7 +29,6 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts
 from app.tasks.cron import resolve_tz
-from app.tasks.schedule_storage import require_schedule_storage
 from app.types import ActionType
 
 
@@ -70,12 +71,16 @@ async def _payer(db, sub, user_id):
         .order_by(TaskBillingPayer.consent_version.desc())
         .limit(1)
         .with_for_update(read=True, nowait=True)
+        .execution_options(populate_existing=True)
     )
     _require(
         consent and consent.payer_user_id == consent.consented_by_user_id == user_id, "digest_custody_payer_denied"
     )
     account = await db.scalar(
-        select(PersonalBillingAccount).filter_by(user_id=user_id).with_for_update(read=True, nowait=True)
+        select(PersonalBillingAccount)
+        .filter_by(user_id=user_id)
+        .with_for_update(read=True, nowait=True)
+        .execution_options(populate_existing=True)
     )
     _require(account and account.is_active, "digest_custody_payer_denied")
     try:
@@ -84,6 +89,18 @@ async def _payer(db, sub, user_id):
         raise PermissionError("digest_custody_payer_denied") from None
     _require(resolved.id == account.id and resolved.user_id == user_id, "digest_custody_payer_denied")
     return consent.id, consent.consent_version, account.id
+
+
+@dataclass(frozen=True)
+class _CustodyPair:
+    sub: DigestSubscription
+    alias: Any
+    proof: tuple
+    zone: str
+    identity: tuple
+    target: TenantChannel
+    subscription_version: str
+    alias_version: str
 
 
 async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=False):
@@ -106,31 +123,25 @@ async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=Fa
         "digest_custody_owner_required",
     )
     sub_query = (
-        select(DigestSubscription).filter_by(tenant_id=tenant_id, id=subscription_id).with_for_update(nowait=True)
+        select(DigestSubscription, subscriptions._SUBSCRIPTION_VERSION)
+        .filter_by(tenant_id=tenant_id, id=subscription_id)
+        .with_for_update(nowait=True)
+        .execution_options(populate_existing=True)
     )
-    if restored_successor:
-        # Scope discovery can precede the actor/workspace locks. Re-read the
-        # subscription after claiming it instead of retaining stale ORM state.
-        sub_query = sub_query.execution_options(populate_existing=True)
-    sub = await db.scalar(sub_query)
+    selected = (await db.execute(sub_query)).one_or_none()
+    _require(selected is not None, "digest_custody_subscription_unavailable")
+    sub, version = selected
     _require(
-        sub and sub.is_active and sub.creator_id == identity[1] and not sub.last_error,
+        sub.is_active and sub.creator_id == identity[1] and not sub.last_error,
         "digest_custody_subscription_unavailable",
     )
-    await require_schedule_storage(db)
-    from app.models import AgentTask
-    from app.models.scheduling.agent_task import agent_task_sources
-
-    alias = await db.scalar(
-        select(AgentTask).filter_by(tenant_id=tenant_id, id=sub.schedule_id).with_for_update(nowait=True)
-    )
+    found = await subscriptions._versioned_alias(db, sub, lock=True)
+    _require(found is not None, "digest_custody_alias_mismatch")
+    alias, alias_version = found
     task = await task_service._task(db, sub.task_id, identity, lock=True)
-    workspace = await db.get(Tenant, tenant_id)
+    workspace = await db.get(Tenant, tenant_id, populate_existing=True)
     _require(
-        alias
-        and alias.name == f"task-digest:{task.id}"
-        and alias.job_type == subscriptions.JOB_TYPE
-        and task.owner_user_id == identity[1]
+        task.owner_user_id == identity[1]
         and workspace
         and workspace.is_active
         and workspace.plan_holder_user_id == identity[1]
@@ -151,6 +162,8 @@ async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=Fa
     unmapped = await db.scalar(
         select(LegacyTaskId.id).filter_by(tenant_id=tenant_id, legacy_namespace="agent", legacy_id=alias.id)
     )
+    from app.models.scheduling.agent_task import agent_task_sources
+
     linked = await db.scalar(
         select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == alias.id).limit(1)
     )
@@ -168,6 +181,7 @@ async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=Fa
             .filter_by(tenant_id=tenant_id, is_active=True, is_digest_target=True)
             .order_by(TenantChannel.id)
             .with_for_update(read=True, nowait=True)
+            .execution_options(populate_existing=True)
         )
     )
     _require(len(targets) == 1, "digest_custody_recipient_unavailable")
@@ -189,7 +203,7 @@ async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=Fa
         target.chat_id,
         *payer,
     )
-    return sub, alias, proof, zone, identity, target
+    return _CustodyPair(sub, alias, proof, zone, identity, target, version, alias_version)
 
 
 async def _drained(db, sub):
@@ -300,7 +314,8 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
     )
     async with async_session_maker() as db, db.begin():
         await _isolated(db)
-        sub, alias, proof, zone, identity, binding = await _guarded_pair(db, tenant_id, subscription_id)
+        pair = await _guarded_pair(db, tenant_id, subscription_id)
+        sub, alias, proof, zone = pair.sub, pair.alias, pair.proof, pair.zone
         DigestOccurrence(sub.period, zone, expected_due)
         await _drained(db, sub)
         # Read one more candidate than the approved bound so extra history
@@ -359,7 +374,14 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
                 original_due = expected_due
             else:
                 original_due = await _bounded_reversal_history(
-                    db, sub, occurrences, batches, binding, identity, expect_two_settled=expect_two_settled, now=now
+                    db,
+                    sub,
+                    occurrences,
+                    batches,
+                    pair.target,
+                    pair.identity,
+                    expect_two_settled=expect_two_settled,
+                    now=now,
                 )
             _require(
                 compare_digest(sub.native_epoch, _epoch(settings.SECRET_KEY, original_due, proof)),

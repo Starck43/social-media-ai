@@ -23,6 +23,8 @@ from tests.jobs.test_p22_t98_native_digest_db import isolated_target as isolated
 from tests.jobs.test_p22_t98_native_digest_db import native as native
 from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
+# Re-export these fixtures only in this module. Their autouse guards are private to this rehearsal.
+__all__ = ["custody", "delivery", "expire_owned_admission_audit", "isolated_target", "native"]
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 

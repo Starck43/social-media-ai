@@ -7,7 +7,7 @@ from json import dumps
 from secrets import token_hex
 
 from itsdangerous import BadData, URLSafeTimedSerializer
-from sqlalchemy import literal_column, select
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 
 from app.core.access_catalog import workspace_grants
@@ -79,7 +79,8 @@ async def _no_legacy_history(db, sub):
 
 async def _reviewable(db, workspace_id, subscription_id, now, *, confirmed=False):
     await prelock_owner(db, workspace_id)
-    sub, alias, proof, zone, _, _ = await custody._guarded_pair(db, workspace_id, subscription_id)
+    pair = await custody._guarded_pair(db, workspace_id, subscription_id)
+    sub, alias = pair.sub, pair.alias
     _require(
         ((sub.protected_handoff is not None) == confirmed)
         and sub.native_epoch is None
@@ -88,30 +89,12 @@ async def _reviewable(db, workspace_id, subscription_id, now, *, confirmed=False
         and alias.is_active
         and alias.next_run_at is not None
         and alias.next_run_at > now
-        and alias.cron_expr == subscriptions.PRESETS[sub.period]
+        and subscriptions._matches_preset(sub, alias)
         and alias.payload == {}
-        and alias.agent_scenario_id is None
-        and alias.trigger_type is None
-        and alias.trigger_config == {}
-        and alias.action_type is None
-        and not alias.dry_run
-        and alias.launch_key is None
-        and alias.launch_fingerprint is None
-        and alias.launch_job_id is None
-        and alias.rate_limit_per_hour is None
-        and alias.cooldown_seconds is None
     )
     await _no_legacy_history(db, sub)
-    slot = DigestOccurrence(sub.period, zone, alias.next_run_at)
-    from app.models import AgentTask
-
-    alias_version = await db.scalar(
-        select(literal_column("agent_tasks.xmin::text"))
-        .select_from(AgentTask)
-        .filter_by(tenant_id=workspace_id, id=alias.id)
-    )
-    _require(alias_version is not None)
-    return sub, alias, slot, proof, alias_version
+    slot = DigestOccurrence(sub.period, pair.zone, alias.next_run_at)
+    return sub, alias, slot, pair.proof, pair.alias_version
 
 
 async def review(subscription_id: int, *, now: datetime) -> dict:
@@ -236,18 +219,18 @@ async def _recorded_owner(db, tenant_id, subscription_id):
 
 async def _native_pair(db, tenant_id, subscription_id):
     await prelock_owner(db, tenant_id)
-    sub, alias, proof, zone, identity, target = await custody._guarded_pair(db, tenant_id, subscription_id)
-    record, origin = _check_record(sub, proof, "native")
-    _require(sub.native_epoch == _active_epoch(origin, proof, record["generation"]))
-    await native._authority(db, sub)
-    return sub, alias, proof, zone, identity, target, record, origin
+    pair = await custody._guarded_pair(db, tenant_id, subscription_id)
+    record, origin = _check_record(pair.sub, pair.proof, "native")
+    _require(pair.sub.native_epoch == _active_epoch(origin, pair.proof, record["generation"]))
+    await native._authority(db, pair.sub)
+    return pair, record, origin
 
 
 async def bind_native_worker(db, tenant_id, subscription_id):
     try:
         async with _recorded_owner(db, tenant_id, subscription_id):
-            pair = await _native_pair(db, tenant_id, subscription_id)
-        return pair[0]
+            pair, _, _ = await _native_pair(db, tenant_id, subscription_id)
+        return pair.sub
     except PlannerUnavailable:
         raise PermissionError(HOLD) from None
     except DBAPIError as error:
@@ -267,15 +250,17 @@ async def tick_subscription(tenant_id, subscription_id, *, now):
     try:
         async with async_session_maker() as db, db.begin():
             async with _recorded_owner(db, tenant_id, subscription_id):
-                sub, _, _, zone, identity, target, _, origin = await _native_pair(db, tenant_id, subscription_id)
+                pair, _, origin = await _native_pair(db, tenant_id, subscription_id)
+                sub = pair.sub
                 if sub.native_due_at > now:
                     return stats
                 stats["due"] = 1
                 # This first cohort supports only the two proved windows before reversal.
-                second = DigestOccurrence(sub.period, zone, origin).next_due
+                second = DigestOccurrence(sub.period, pair.zone, origin).next_due
                 _require(sub.native_due_at in (origin, second))
                 stats["enqueued"] = int(
-                    await native._admit_locked(db, sub, now, protected_authority=(identity, target)) is not None
+                    await native._admit_locked(db, sub, now, protected_authority=(pair.identity, pair.target))
+                    is not None
                 )
     except (PermissionError, PlannerUnavailable):
         stats["failed"] = 1
@@ -293,7 +278,8 @@ async def reverse(subscription_id: int, *, generation: str, now: datetime) -> da
     _require(type(subscription_id) is int and subscription_id > 0)
     now = custody._utc(now)
     async with async_session_maker() as db, db.begin():
-        sub, alias, proof, zone, identity, target, record, origin = await _native_pair(db, tenant_id, subscription_id)
+        pair, record, origin = await _native_pair(db, tenant_id, subscription_id)
+        sub, alias, proof = pair.sub, pair.alias, pair.proof
         _require(generation == record["generation"] and sub.native_due_at > now)
         for query in (
             select(Job.id).filter_by(tenant_id=tenant_id, agent_task_id=alias.id),
@@ -320,13 +306,13 @@ async def reverse(subscription_id: int, *, generation: str, now: datetime) -> da
             )
         )
         actual = await custody._bounded_reversal_history(
-            db, sub, receipts, batches, target, identity, expect_two_settled=True, now=now
+            db, sub, receipts, batches, pair.target, pair.identity, expect_two_settled=True, now=now
         )
         _require(actual == origin)
         from app.services.digest import restored_subscriptions
 
         next_due = sub.native_due_at
-        alias.payload = restored_subscriptions.marker_at_reversal(sub, next_due, zone, receipts, proof)
+        alias.payload = restored_subscriptions.marker_at_reversal(sub, next_due, pair.zone, receipts, proof)
         sub.native_epoch = sub.native_due_at = sub.native_timezone = sub.native_last_job_id = None
         sub.protected_handoff = {
             **record,

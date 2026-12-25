@@ -3,7 +3,7 @@
 from datetime import datetime
 from hmac import compare_digest
 
-from sqlalchemy import literal_column, select
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
@@ -17,7 +17,7 @@ from app.services.digest.delivery_outcomes import summarize_delivery
 from app.services.digest.html_parts import SPLITTER_VERSION
 from app.services.digest.subscription_occurrence import DigestOccurrence
 from app.tasks.cron import resolve_tz
-from app.tasks.schedule_storage import delivery_paused, require_schedule_storage
+from app.tasks.schedule_storage import delivery_paused
 
 
 def _require(condition, code="subscription_occurrence_unavailable"):
@@ -34,15 +34,19 @@ def native_job(claim):
 
 
 def _rows(tenant_id):
-    return select(DigestSubscription).where(
-        DigestSubscription.tenant_id == tenant_id,
-        DigestSubscription.is_active.is_(True),
-        DigestSubscription.native_epoch.is_not(None),
+    return (
+        select(DigestSubscription)
+        .where(
+            DigestSubscription.tenant_id == tenant_id,
+            DigestSubscription.is_active.is_(True),
+            DigestSubscription.native_epoch.is_not(None),
+        )
+        .execution_options(populate_existing=True)
     )
 
 
 def _admissions(tenant_id):
-    return select(DigestSubscriptionOccurrence).filter_by(tenant_id=tenant_id)
+    return select(DigestSubscriptionOccurrence).filter_by(tenant_id=tenant_id).execution_options(populate_existing=True)
 
 
 def receipt_key(receipt):
@@ -97,40 +101,18 @@ def _occurrence(sub, receipt):
 
 
 async def _authority(session, sub):
-    await require_schedule_storage(session)
-    from app.models import AgentTask
-
-    workspace = await session.get(Tenant, sub.tenant_id)
-    found = (
-        await session.execute(
-            select(AgentTask, literal_column("agent_tasks.xmin::text")).filter_by(
-                id=sub.schedule_id,
-                tenant_id=sub.tenant_id,
-                is_active=False,
-                job_type=subscriptions.JOB_TYPE,
-                next_run_at=None,
-            )
-        )
-    ).one_or_none()
+    found = await subscriptions._versioned_alias(session, sub)
     _require(found is not None)
     alias, version = found
+    workspace = await session.get(Tenant, sub.tenant_id, populate_existing=True)
     _require(
         workspace is not None
         and workspace.is_active
         and resolve_tz(workspace) == sub.native_timezone
-        and alias.name == f"task-digest:{sub.task_id}"
-        and alias.cron_expr == subscriptions.PRESETS[sub.period]
+        and not alias.is_active
+        and alias.next_run_at is None
+        and subscriptions._matches_preset(sub, alias)
         and alias.payload == {}
-        and alias.agent_scenario_id is None
-        and alias.trigger_type is None
-        and alias.action_type is None
-        and alias.trigger_config == {}
-        and not alias.dry_run
-        and alias.launch_key is None
-        and alias.launch_fingerprint is None
-        and alias.launch_job_id is None
-        and alias.rate_limit_per_hour is None
-        and alias.cooldown_seconds is None
     )
     return version
 
@@ -157,6 +139,7 @@ async def claimed_binding(session, job, *, lock=False):
     if selected is None:
         return None
     sub, version = selected
+    _require(protected == protected_handoff.native_bound(sub))
     occurrence = _occurrence(sub, receipt)
     # Both xmin values fence an in-flight attempt only; never persist them.
     alias_version = await _authority(session, sub)
@@ -289,7 +272,7 @@ async def _check_tick_custody(session, sub):
     # the workspace and row locks, before creating any admission.
     from app.services.digest import native_custody
 
-    _, _, proof, _, _, _ = await native_custody._guarded_pair(session, sub.tenant_id, sub.id)
+    pair = await native_custody._guarded_pair(session, sub.tenant_id, sub.id)
     receipt = await session.scalar(
         _admissions(sub.tenant_id)
         .filter_by(
@@ -307,7 +290,7 @@ async def _check_tick_custody(session, sub):
     _require((receipt is None) == (sub.native_last_job_id is None), "digest_custody_missing_native_receipt")
     original_due = sub.native_due_at if receipt is None else receipt.due_at
     _require(
-        compare_digest(sub.native_epoch, native_custody._epoch(settings.SECRET_KEY, original_due, proof)),
+        compare_digest(sub.native_epoch, native_custody._epoch(settings.SECRET_KEY, original_due, pair.proof)),
         "digest_custody_authority_changed",
     )
 

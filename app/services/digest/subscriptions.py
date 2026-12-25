@@ -24,6 +24,7 @@ from app.models import (
     Job,
     User,
 )
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.models.planner import TaskRun
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
@@ -66,6 +67,56 @@ async def configure(session, task_id, period, *, timezone_name):
     return subscription
 
 
+def _alias_identity(sub):
+    return dict(tenant_id=sub.tenant_id, id=sub.schedule_id, job_type=JOB_TYPE, name=f"task-digest:{sub.task_id}")
+
+
+async def _alias_model(session, sub):
+    if not valid_job_key(sub.tenant_id) or sub.tenant_id != _tenant() or not valid_job_key(sub.schedule_id):
+        raise PermissionError("subscription_occurrence_unavailable")
+    return await JobManager._schedule_model(session)
+
+
+async def _restoration_marker(session, sub):
+    # Ordinary legacy handoff can rotate the schedule name. Recognition needs
+    # only its scoped payload. Signed restoration rechecks full identity under lock.
+    model = await _alias_model(session, sub)
+    query = select(model.payload).filter_by(tenant_id=sub.tenant_id, id=sub.schedule_id, job_type=JOB_TYPE)
+    return (await session.execute(query)).one_or_none()
+
+
+async def _versioned_alias(session, sub, *, lock=False):
+    """Read one schedule and its transaction version from the same row image."""
+    model = await _alias_model(session, sub)
+    query = (
+        select(model, literal_column(f"{model.__tablename__}.xmin::text"))
+        .filter_by(**_alias_identity(sub))
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        query = query.with_for_update(nowait=True)
+    return (await session.execute(query)).one_or_none()
+
+
+def _matches_preset(sub, alias):
+    """Cursor state and payload depend on the phase of the handoff."""
+    return (
+        alias.job_type == JOB_TYPE
+        and alias.name == f"task-digest:{sub.task_id}"
+        and alias.cron_expr == PRESETS[sub.period]
+        and alias.agent_scenario_id is None
+        and alias.trigger_type is None
+        and alias.action_type is None
+        and alias.trigger_config == {}
+        and not alias.dry_run
+        and alias.launch_key is None
+        and alias.launch_fingerprint is None
+        and alias.launch_job_id is None
+        and alias.rate_limit_per_hour is None
+        and alias.cooldown_seconds is None
+    )
+
+
 async def stop_digest_alias(session, subscription, *, nowait=False):
     """A schedule FK alone cannot authorize mutating another writer's row."""
     if not await legacy_schedules_available(session):
@@ -74,12 +125,7 @@ async def stop_digest_alias(session, subscription, *, nowait=False):
 
     schedule = await session.scalar(
         select(AgentTask)
-        .where(
-            AgentTask.tenant_id == subscription.tenant_id,
-            AgentTask.id == subscription.schedule_id,
-            AgentTask.job_type == JOB_TYPE,
-            AgentTask.name == f"task-digest:{subscription.task_id}",
-        )
+        .filter_by(**_alias_identity(subscription))
         .with_for_update(nowait=nowait)
         .execution_options(populate_existing=True)
     )
@@ -222,7 +268,6 @@ async def _claim(session, *, lock=False, _protected_fenced=False):
         or (claim.agent_task_id is None and not native_job(claim))
     ):
         raise PermissionError("subscription_claim_required")
-    from app.models.managers.job_manager import JobManager
 
     if lock and claim.agent_task_id is None and not _protected_fenced:
         from app.services.digest import protected_handoff
@@ -230,7 +275,16 @@ async def _claim(session, *, lock=False, _protected_fenced=False):
         # A protected claim must take User/workspace before Job. Others retain
         # their established lease-first claim order.
         lock = not await protected_handoff.is_native_job(session, claim.tenant_id, claim.job_id)
-    query = select(Job).where(Job.status == "running", *JobManager._claim_predicates(Job, claim))
+    query = (
+        select(Job)
+        .where(
+            Job.status == "running",
+            *JobManager._claim_predicates(Job, claim),
+            Job.initiated_by_user_id.is_not_distinct_from(claim.initiated_by_user_id),
+            Job.task_run_id.is_(None),
+        )
+        .execution_options(populate_existing=True)
+    )
     job = await session.scalar(query.with_for_update() if lock else query)
     if job is None:
         raise PermissionError("subscription_claim_lost")
@@ -238,11 +292,15 @@ async def _claim(session, *, lock=False, _protected_fenced=False):
 
 
 def _subscription_query(job):
-    return select(DigestSubscription).where(
-        DigestSubscription.tenant_id == job.tenant_id,
-        DigestSubscription.schedule_id == job.agent_task_id,
-        DigestSubscription.native_epoch.is_(None),
-        DigestSubscription.is_active.is_(True),
+    return (
+        select(DigestSubscription)
+        .where(
+            DigestSubscription.tenant_id == job.tenant_id,
+            DigestSubscription.schedule_id == job.agent_task_id,
+            DigestSubscription.native_epoch.is_(None),
+            DigestSubscription.is_active.is_(True),
+        )
+        .execution_options(populate_existing=True)
     )
 
 
@@ -251,14 +309,19 @@ async def _binding(session, job, *, lock):
         from app.services.digest.native_subscriptions import claimed_binding
 
         return await claimed_binding(session, job, lock=lock)
-    from app.services.digest import restored_subscriptions
+    from app.services.digest import protected_handoff, restored_subscriptions
 
     sub = await restored_subscriptions.candidate(session, job, fixture=settings.DB_SCHEMA == "t12_drill")
     if sub is not None:
         return await restored_subscriptions.claimed_binding(session, job, sub, lock=lock)
     query = _subscription_query(job).add_columns(_SUBSCRIPTION_VERSION)
     selected = (await session.execute(query.with_for_update() if lock else query)).one_or_none()
-    return (*selected, None, None) if selected is not None else None
+    if selected is None:
+        return None
+    # A protected handback may have arrived while waiting for the ordinary lock.
+    if protected_handoff.expects_legacy_restore(selected[0]):
+        raise PermissionError(restored_subscriptions.HOLD)
+    return (*selected, None, None)
 
 
 async def _still_owned(session, binding, *, lock):

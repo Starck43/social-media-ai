@@ -220,7 +220,8 @@ async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sour
     collect.assert_awaited_once()
 
 
-async def test_operator_fixture_cleanup_respects_transfer_and_scope(drill, workspace, vk_sources):
+@pytest.mark.usefixtures("drill")
+async def test_operator_fixture_cleanup_respects_transfer_and_scope(workspace, vk_sources):
     from app.core.tenant_context import current_tenant_id, is_bypass
 
     with workspace.scope():

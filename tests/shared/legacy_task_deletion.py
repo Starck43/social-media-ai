@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
 
 from app.core.permissions import require_permission
+from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models.managers.agent_task_manager import AgentTaskManager
-from app.models.managers.job_manager import JobManager
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.models.planner import Task
 from app.services.planner.legacy_migration import (
     AGENT_NAMESPACE,
@@ -69,13 +71,25 @@ async def _delete_locked(session: AsyncSession, task: AgentTask) -> None:
 async def delete_legacy_schedule(instance_id: int, *, session: AsyncSession | None = None) -> bool:
     manager = AgentTaskManager()
     async with manager._get_owned_session(session) as db:
-        current = await manager._lock_task_for_mutation(db, instance_id)
-        if current is None:
-            return False
-        manager._require_job_retention_permission(current.job_type)
-        await _delete_locked(db, current)
-        await db.flush()
-        return True
+        scope = nullcontext()
+        if is_bypass() and current_tenant_id() is None:
+            # A trusted fixture operator may span workspaces. Resolve only the
+            # issued tenant here and recheck both IDs under normal admission.
+            if not valid_job_key(instance_id):
+                raise ValueError("Invalid task ID")
+            await require_schedule_storage(db)
+            tenant_id = await db.scalar(select(manager.model.tenant_id).where(manager.model.id == instance_id))
+            if tenant_id is None:
+                return False
+            scope = tenant_scope(tenant_id)
+        with scope:
+            current = await manager._lock_task_for_mutation(db, instance_id)
+            if current is None:
+                return False
+            manager._require_job_retention_permission(current.job_type)
+            await _delete_locked(db, current)
+            await db.flush()
+            return True
 
 
 @require_permission("agenttask", ActionType.DELETE)

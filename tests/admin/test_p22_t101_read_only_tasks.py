@@ -21,7 +21,7 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 @pytest.fixture
 def view():
     admin = setup_admin(FastAPI())
-    (registered,) = (item for item in admin._views if getattr(item, "model", None) is AgentTask)
+    (registered,) = (item for item in admin._views if getattr(item, "identity", None) == "agent-task")
     assert type(registered) is AgentTaskAdmin
     return registered
 
@@ -64,6 +64,21 @@ async def test_list_and_details_show_only_selected_workspace_history(view, works
             for pk, expected in ((own, [own]), (foreign, [])):
                 query = view.details_query(SimpleNamespace(path_params={"pk": str(pk)}))
                 assert [row.id for row in (await session.scalars(query)).unique()] == expected
+
+
+@pytest.mark.parametrize("key", [True, 0, -1, 2**31, "1"])
+async def test_stale_bookmark_rejects_invalid_key_before_sql(view, workspace, key):
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    request = SimpleNamespace(
+        state=SimpleNamespace(admin_user=SimpleNamespace(is_active=True, is_superuser=False)),
+        session={},
+        url_for=lambda name, **kw: "/admin/agent-task/list",
+    )
+    with workspace.scope(), observed_sql() as queries, observed_schedule_imports() as imports:
+        response = await view._run_task_now(request, key)
+    assert response.status_code == 303 and not request.session
+    assert queries == [] and imports == []
 
 
 async def test_retired_bookmark_enforces_the_action_grant_without_offering_a_button(view):

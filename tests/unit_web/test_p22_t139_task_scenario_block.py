@@ -180,7 +180,7 @@ def test_scenario_block_layout_with_long_title_on_desktop_and_mobile():
             expect(chips).to_have_count(4)
             # Compact mode shows only active choices; verify that toggling a pill
             # does not reflow its neighbors while the full choice list is expanded.
-            disclosure = panel.get_by_role("button", name="Показать все: фокус анализа")
+            disclosure = panel.locator("[data-methodology-choice-toggle]")
             expect(disclosure).to_have_attribute("aria-expanded", "false")
             disclosure.click()
             expect(disclosure).to_have_attribute("aria-expanded", "true")

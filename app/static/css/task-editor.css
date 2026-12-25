@@ -525,6 +525,17 @@ body[data-shell-section="tasks"][data-embedded="1"]:not(.has-task-run-footer):ha
     background: transparent;
 }
 
+/* Keep a visible separator gap without spending a full section gap on
+   task chrome in a short landscape chat viewport. */
+@media (orientation: landscape) and (max-height: 30rem) {
+    .task-workspace-grid:has(.task-drawer-chat:not([hidden])) {
+        padding-block-start: calc(var(--task-workspace-gap) / 2);
+    }
+    .task-drawer-shell:has(> .task-drawer-chat:not([hidden])) {
+        gap: calc(var(--task-workspace-gap) / 2);
+    }
+}
+
 /* When a live run reserves the fixed footer in a very short drawer,
    allow the task scrollport to reach the composer instead of clipping it.
    The chat floor reserves a history row, suggestions, input, actions and hint. */

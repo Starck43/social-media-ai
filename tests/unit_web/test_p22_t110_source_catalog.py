@@ -26,6 +26,25 @@ def catalog():
     )
 
 
+def test_social_label_is_scoped_to_the_collection_section():
+    page = BeautifulSoup(
+        render(
+            "sources",
+            **_table_context(
+                sources=[_source(7, "Стена")],
+                resources=[NS(title="Отчёты", kind="Папка", path="/reports")],
+            ),
+        ),
+        "html.parser",
+    )
+    assert page.select_one('[data-source-section="collection"] h2').get_text(strip=True) == "Источники социальных сетей"
+    assert page.select_one('[data-source-filter="collection"]').get_text(strip=True) == "Соцсети"
+    assert (
+        page.select_one('[data-source-row="connected"]').find_parent("section").h2.get_text(strip=True)
+        == "Из подключений"
+    )
+
+
 def test_access_freshness_and_usage_are_distinct():
     body = catalog()
     assert ">Доступ</th>" not in body and "Без привязки" not in body

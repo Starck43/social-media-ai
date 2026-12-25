@@ -158,3 +158,79 @@ async def test_running_collection_cannot_replay_after_stop(workspace, vk_sources
                 assert receipt["status"] == expected and receipt["run_id"] == run.id
     finally:
         await purge_tenant_audit_events(workspace.tenants[0].id)
+
+
+@pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires disposable contraction clone")
+async def test_admitted_source_blocks_detached_work_until_stopped(workspace, vk_sources):
+    from app.jobs.source_activity import SourceJobBusy
+    from app.models import Source
+    from app.services.task_run_admission import task_run_service
+
+    source_id, foreign = vk_sources
+    manager = JobManager()
+    try:
+        async with committed_contraction():
+            with workspace.scope():
+                trigger = await _schedule(source_id)
+                receipt = await task_run_service.admit_manual(
+                    trigger.task_id, expected_revision=trigger.revision, request_key="occupancy"
+                )
+                async with async_session_maker() as db, db.begin():
+                    source = await db.get(Source, source_id)
+                    other = Source(
+                        tenant_id=source.tenant_id,
+                        platform_id=source.platform_id,
+                        name="Another group",
+                        external_id="102",
+                        source_type=source.source_type,
+                        is_active=True,
+                    )
+                    db.add(other)
+                with observed_schedule_imports() as imports:
+                    assert await manager.source_activity(source_id) == {"collect": True, "analyze": False}
+                    for free in (other.id, foreign):
+                        assert not any((await manager.source_activity(free)).values())
+                    with workspace.scope(1):
+                        assert not any((await manager.source_activity(source_id)).values())
+                    assert await manager.claim_job(receipt.job_id) is not None
+                    for kind in ("collect", "analyze"):
+                        with pytest.raises(SourceJobBusy) as caught:
+                            await manager.admit_source_job(kind, {"source_ids": [source_id]})
+                        assert caught.value.job.id == receipt.job_id
+                    free_job = await manager.admit_source_job("analyze", {"source_ids": [other.id]})
+                    assert free_job.status == "pending"
+                    await task_run_service.cancel_run(trigger.task_id, receipt.run_id)
+                    assert not any((await manager.source_activity(source_id)).values())
+                    next_job = await manager.admit_source_job("analyze", {"source_ids": [source_id]})
+                    assert next_job.status == "pending"
+                assert not imports
+    finally:
+        await purge_tenant_audit_events(workspace.tenants[0].id)
+
+
+@pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires disposable contraction clone")
+async def test_queued_source_work_defers_native_occurrence_without_consuming_it(workspace, vk_sources):
+    from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
+
+    manager = JobManager()
+    try:
+        async with committed_contraction():
+            with workspace.scope():
+                trigger = await _schedule(vk_sources[0])
+                blocker = await manager.admit_source_job("analyze", {"source_ids": [vk_sources[0]]})
+                with pytest.raises(TaskRunAdmissionError, match="source_busy"):
+                    await task_run_service.admit_manual(
+                        trigger.task_id, expected_revision=trigger.revision, request_key="conflict"
+                    )
+            with tenant_scope(trigger.tenant_id):
+                stats = await task_trigger_service.tick(trigger.tenant_id, trigger.next_due_at)
+                assert stats["enqueued"] == stats["failed"] == 0
+                async with async_session_maker() as db:
+                    cursor = await db.get(TaskTrigger, trigger.id)
+                    assert cursor.enabled and cursor.next_due_at == trigger.next_due_at
+                    assert not await db.scalar(select(TaskRun.id).filter_by(task_id=trigger.task_id))
+                assert await manager.cancel_pending(blocker.id)
+            run, job = await _claim(trigger)
+            assert run.occurrence_at == trigger.next_due_at and job.id != blocker.id
+    finally:
+        await purge_tenant_audit_events(workspace.tenants[0].id)

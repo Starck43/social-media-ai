@@ -15,7 +15,7 @@ import logging
 import re
 from datetime import timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import async_session_maker
@@ -199,7 +199,37 @@ async def _require_synthetic_workspace(db, tenant):
         raise RuntimeError("synthetic planner workspace required")
 
 
-async def _require_disposition(db):
+async def _retained_native_holds(db):
+    """Count only one-to-one terminal pairs. Neither side authorizes a retry."""
+    from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
+    from app.models import Job
+    from app.models.planner import TaskRun
+    from app.services.task_run_admission import CANONICAL_JOB_TYPE
+
+    job, run = Job.__table__, TaskRun.__table__
+    unknown = (run.c.status == "unknown") & job.c.error.startswith(OUTCOME_UNCONFIRMED_PREFIX)
+    cancelled = (run.c.status == "cancelled") & (job.c.error == OPERATOR_CANCELLED_ERROR)
+    # Use the full locked inventory, including workspaces outside the caller's scope.
+    return (
+        await db.execute(
+            select(func.count(), func.count().filter(unknown))
+            .select_from(job.join(run, job.c.task_run_id == run.c.id))
+            .where(
+                job.c.tenant_id == run.c.tenant_id,
+                job.c.id == run.c.job_id,
+                job.c.initiated_by_user_id == run.c.principal_id,
+                job.c.job_type == CANONICAL_JOB_TYPE,
+                job.c.agent_task_id.is_(None),
+                job.c.status == "failed",
+                job.c.finished_at.is_not(None),
+                run.c.admitted_inputs_encrypted != "",
+                unknown | cancelled,
+            )
+        )
+    ).one()
+
+
+async def _require_disposition(db, *, rollback_only=False):
     # The operator has a disposition only for empty stores or the one reviewed
     # planner alias. History drills separately exercise retained references.
     await db.execute(text("""
@@ -210,7 +240,14 @@ async def _require_disposition(db):
     """))
     # A detached job can still be provisioning sources or consuming a
     # replay snapshot. Keep the drain stable until the DDL is rolled back.
-    if any((await db.execute(execution_hold_counts(None))).one()):
+    holds = (await db.execute(execution_hold_counts(None))).one()
+    # The rollback-only command can retain native history under both table
+    # locks. Never subtract these holds from the operator or transfer audit.
+    if holds.open_jobs or holds.open_runs:
+        raise RuntimeError("undrained execution")
+    if (holds.unconfirmed_jobs or holds.unknown_runs) and (
+        not rollback_only or await _retained_native_holds(db) != (holds.unconfirmed_jobs, holds.unknown_runs)
+    ):
         raise RuntimeError("undrained execution")
     if await db.scalar(text("""
         SELECT EXISTS (SELECT FROM t12_drill.legacy_task_ids WHERE legacy_namespace = 'agent')
@@ -440,7 +477,7 @@ async def rehearse_removal(*, reviewed: tuple[int, int, str] | None = None):
             if reviewed is not None:
                 await _require_synthetic_workspace(db, tenant)
             cursor_id = await _lock_store(db, reviewed)
-            await _require_disposition(db)
+            await _require_disposition(db, rollback_only=True)
             access = await _platform_access(db)
             before = await _receipt_identity(db, cursor_id, reviewed)
             removal = await db.begin_nested()

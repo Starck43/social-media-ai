@@ -165,33 +165,51 @@
         if (!wide.matches) showPanel(null, true, false, () => jumpTo(target));
         else jumpTo(target);
     });
+    const dockJsonEl = root.querySelector("[data-dock-context-data]");
+    let taskDockData = null;
+    try { taskDockData = dockJsonEl ? JSON.parse(dockJsonEl.textContent) : null; } catch (_) { /* No data. */ }
+    const canSendTaskSuggestions = Boolean(
+        taskDockData?.task_chat_authorized === true &&
+        taskDockData.context_id === "task:" + taskId &&
+        taskDockData.boundary === "cloud" &&
+        Array.isArray(taskDockData.suggestions) &&
+        taskDockData.suggestions.length
+    );
+    const chatFrame = root.querySelector("[data-hub-agent-frame]");
+    const pushSuggestionsToFrame = () => {
+        if (!canSendTaskSuggestions || !chatFrame?.hasAttribute("src")) return;
+        chatFrame.contentWindow?.postMessage(
+            { type: "task-chat:set-suggestions", taskId, suggestions: taskDockData.suggestions },
+            location.origin
+        );
+    };
+    if (chatFrame && canSendTaskSuggestions) {
+        chatFrame.addEventListener("load", pushSuggestionsToFrame);
+        if (chatFrame.contentDocument?.readyState === "complete") pushSuggestionsToFrame();
+    }
     const questions = context?.querySelector("[data-task-chat-suggestions]");
-    if (questions) {
-        let data;
-        try { data = JSON.parse(root.querySelector("[data-dock-context-data]").textContent); } catch (_) { /* No data. */ }
-        if (data?.task_chat_authorized === true && data.context_id === "task:" + taskId && data.boundary === "cloud") {
-            questions.dispatchEvent(new CustomEvent("task-chat:questions-mount", {
-                bubbles: true,
-                detail: {
-                    suggestions: data.suggestions,
-                    onSelect(text) {
-                        const frame = root.querySelector("[data-hub-tab-pane]:not([hidden]) [data-hub-agent-frame]");
-                        if (!frame?.hasAttribute("src")) return;
-                        const send = () => {
-                            if (!frame.closest("[data-hub-tab-pane]").hidden) {
-                                frame.contentWindow?.postMessage({ type: "task-chat:draft-question", taskId, text }, location.origin);
-                            }
-                        };
-                        const draftQuestion = () => {
-                            if (frame.contentDocument?.readyState === "complete") send();
-                            else frame.addEventListener("load", send, { once: true });
-                        };
-                        if (!wide.matches) showPanel(null, true, false, draftQuestion);
-                        else draftQuestion();
-                    },
+    if (questions && canSendTaskSuggestions) {
+        questions.dispatchEvent(new CustomEvent("task-chat:questions-mount", {
+            bubbles: true,
+            detail: {
+                suggestions: taskDockData.suggestions,
+                onSelect(text) {
+                    const frame = root.querySelector("[data-hub-tab-pane]:not([hidden]) [data-hub-agent-frame]");
+                    if (!frame?.hasAttribute("src")) return;
+                    const send = () => {
+                        if (!frame.closest("[data-hub-tab-pane]").hidden) {
+                            frame.contentWindow?.postMessage({ type: "task-chat:draft-question", taskId, text }, location.origin);
+                        }
+                    };
+                    const draftQuestion = () => {
+                        if (frame.contentDocument?.readyState === "complete") send();
+                        else frame.addEventListener("load", send, { once: true });
+                    };
+                    if (!wide.matches) showPanel(null, true, false, draftQuestion);
+                    else draftQuestion();
                 },
-            }));
-        }
+            },
+        }));
     }
     if (context || contextToggle) syncTab();
     else showPanel(sidebar && !embedded && wide.matches && desktopOpen ? sidebar : null, false);

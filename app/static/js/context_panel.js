@@ -405,16 +405,40 @@
             }
         }
 
+        let dockCloseTimer = null;
+        let dockClosing = false;
+        const prefersReducedMotion = () => Boolean(
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        );
+
         function openDock(launcher) {
             activeLauncher = launcher || toggleBtn;
             applyDockContext(detectPageContext(launcher));
+            if (dockCloseTimer) {
+                clearTimeout(dockCloseTimer);
+                dockCloseTimer = null;
+            }
+            dockClosing = false;
             // The shared shell owns scroll depth, launcher hand-off, aria-expanded
             // and close cleanup once the dock announces its opening.
             dock.shellLauncher = activeLauncher;
             if (!dock.open) {
+                dock.classList.remove('is-open', 'is-closing');
                 if (typeof dock.showModal === 'function') dock.showModal();
                 else dock.setAttribute('open', '');
+                if (prefersReducedMotion()) {
+                    dock.classList.add('is-open');
+                } else {
+                    void dock.offsetWidth;
+                    requestAnimationFrame(() => {
+                        if (dock.open && !dockClosing) dock.classList.add('is-open');
+                    });
+                }
                 dock.dispatchEvent(new CustomEvent('app:shell-dialog-open', { detail: { dialog: dock }, bubbles: true }));
+            } else {
+                dock.classList.remove('is-closing');
+                dock.classList.add('is-open');
             }
             toggleBtn.setAttribute('aria-expanded', 'true');
             if (inputEl && !sendBtn?.disabled) {
@@ -426,8 +450,30 @@
 
         function closeDock() {
             if (typeof dock.close === 'function' && dock.open) {
-                dock.close();
+                if (prefersReducedMotion()) {
+                    dock.close();
+                    return;
+                }
+                if (dockClosing) return;
+                dockClosing = true;
+                dock.classList.remove('is-open');
+                dock.classList.add('is-closing');
+                const finishClose = () => {
+                    if (!dockClosing) return;
+                    if (dockCloseTimer) {
+                        clearTimeout(dockCloseTimer);
+                        dockCloseTimer = null;
+                    }
+                    dock.removeEventListener('transitionend', onTransitionEnd);
+                    if (dock.open) dock.close();
+                };
+                const onTransitionEnd = (event) => {
+                    if (event.target === dock && event.propertyName === 'transform') finishClose();
+                };
+                dock.addEventListener('transitionend', onTransitionEnd);
+                dockCloseTimer = window.setTimeout(finishClose, 320);
             } else {
+                dock.classList.remove('is-open', 'is-closing');
                 dock.removeAttribute('open');
                 dock.dispatchEvent(new Event('close'));
             }
@@ -480,6 +526,12 @@
         });
 
         dock.addEventListener('close', function() {
+            if (dockCloseTimer) {
+                clearTimeout(dockCloseTimer);
+                dockCloseTimer = null;
+            }
+            dockClosing = false;
+            dock.classList.remove('is-open', 'is-closing');
             toggleBtn.setAttribute('aria-expanded', 'false');
         });
 

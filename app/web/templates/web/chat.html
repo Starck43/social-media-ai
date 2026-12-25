@@ -45,9 +45,9 @@
     body[data-shell-section="chat"] .chat-page { max-width: none; flex: 1 1 auto; height: 100%; min-height: 0; padding: 0; width: 100%; overflow: hidden; }
     body[data-shell-section="chat"] .chat-workspace-grid { flex: 1 1 auto; height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
     body[data-shell-section="chat"] .chat-window { max-width: none; grid-row: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; }
-    body[data-shell-section="chat"] .chat-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-inline: 4px; }
-    body[data-shell-section="chat"] .chat-composer { margin: 8px 0 0; }
-    body[data-shell-section="chat"] .chat-hint { margin: 4px 4px 0; }
+    body[data-shell-section="chat"] .chat-messages { flex: 1 1 0; min-height: 0; margin-top: 6px; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; border-radius: var(--ui-radius-card); }
+    body[data-shell-section="chat"] .chat-composer { flex: none; margin: 10px 0 0; }
+    body[data-shell-section="chat"] .chat-hint { flex: none; margin: 6px 2px 2px; }
 </style>
 {% endif %}
 {% endblock %}
@@ -476,6 +476,11 @@
                 </button>
             </div>
             {% endif %}
+            <div class="chat-suggestions" data-task-inline-suggestions x-show="taskSuggestions.length && !isGeneralChat()" x-cloak role="group" aria-label="Быстрые команды по задаче">
+                <template x-for="item in taskSuggestions" :key="item.label">
+                    <button type="button" class="ui-button" @click="draftAction(item.prompt)" :disabled="pending || awaitingConfirmation" x-text="item.label"></button>
+                </template>
+            </div>
             <label class="sr-only" for="chat-message-input">Сообщение агенту</label>
             <textarea
                 id="chat-message-input"

@@ -187,7 +187,15 @@
 .chat-header-hint { margin:6px 4px 0; }
 /* Open layout: no card background, no frame — messages breathe on the page. */
 .chat-window { display:flex; flex-direction:column; min-height:0; border:0; border-radius:0; background:transparent; overflow:visible; }
-.chat-messages { overflow:visible; scrollbar-gutter:auto; }
+.chat-messages {
+    box-sizing: border-box;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-card);
+    background: var(--color-surface);
+    padding: 14px 16px;
+    overflow: visible;
+    scrollbar-gutter: auto;
+}
 .chat-row { display:flex; align-items:flex-start; gap:10px; }
 .chat-row-user { flex-direction:row-reverse; }
 .chat-message-body { max-width:85%; min-width:0; }
@@ -570,16 +578,18 @@
 }
 
 .ui-shell .chat-composer-bar .ui-button {
-    min-height: 44px;
+    min-height: 36px;
+    height: 36px;
 }
 
 .ui-shell .chat-composer-bar :is(.chat-attach, .chat-send) {
     flex: none;
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
     margin: 0;
-    border-radius: var(--ui-radius-card);
+    border-radius: var(--ui-radius-control);
 }
 
 .ui-shell .chat-send:not(.chat-send-stop) {

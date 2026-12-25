@@ -581,6 +581,123 @@ dialog.shell-right-panel {
 	width: min(420px, 100vw);
 }
 
+dialog.chat-dock-drawer {
+	box-sizing: border-box;
+	padding: 16px;
+	border-radius: var(--ui-radius-card) 0 0 var(--ui-radius-card);
+	box-shadow: -12px 0 40px rgb(2 6 23 / .45);
+	overflow: hidden;
+	transform: translateX(100%);
+	transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+	will-change: transform;
+}
+
+dialog.chat-dock-drawer.is-open {
+	transform: translateX(0);
+}
+
+dialog.chat-dock-drawer.is-closing {
+	transform: translateX(100%);
+}
+
+dialog.chat-dock-drawer::backdrop {
+	background: rgb(2 6 23 / 0);
+	transition: background-color 240ms ease;
+}
+
+dialog.chat-dock-drawer.is-open::backdrop {
+	background: rgb(2 6 23 / .6);
+}
+
+dialog.chat-dock-drawer.is-closing::backdrop {
+	background: rgb(2 6 23 / 0);
+}
+
+dialog.chat-dock-drawer[open] {
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+}
+
+.chat-dock-body {
+	flex: 1 1 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.chat-dock-messages {
+	flex: 1 1 0;
+	min-height: 8rem;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 14px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--ui-radius-card);
+	background: var(--color-surface);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.chat-dock-composer {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--ui-radius-card);
+	background: var(--color-surface);
+	transition: border-color 150ms ease;
+}
+
+.chat-dock-composer:focus-within {
+	border-color: var(--ui-accent);
+}
+
+.chat-dock-input {
+	width: 100%;
+	min-height: 48px;
+	max-height: 160px;
+	resize: none;
+	border: 0;
+	padding: 4px 2px;
+	background: transparent;
+	color: var(--color-text);
+	font-size: 13px;
+	line-height: 1.45;
+}
+
+.chat-dock-input:focus {
+	outline: none;
+}
+
+.chat-dock-composer-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.ui-shell .chat-dock-send {
+	min-height: 36px;
+	height: 36px;
+	padding: 0 12px;
+	border-radius: var(--ui-radius-control);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	dialog.chat-dock-drawer,
+	dialog.chat-dock-drawer::backdrop {
+		transition: none;
+	}
+}
+
 .shell-notification-dock { display: flex; }
 
 .chat-dock-launcher {

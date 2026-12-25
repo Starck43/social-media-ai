@@ -61,12 +61,21 @@
     {% if needs_setup and editable %}
         {% set _ = task_questions.append({'label': 'Завершить настройку', 'prompt': 'Проверь, каких настроек не хватает этой задаче, и предложи, как их заполнить. Пока ничего не сохраняй и не запускай.'}) %}
     {% endif %}
+    {% if task.get('paused_at') %}
+        {% set _ = task_questions.append({'label': 'Разобрать паузу', 'prompt': 'Почему задача на паузе и что нужно проверить перед возобновлением? Пока ничего не меняй.'}) %}
+    {% endif %}
+    {% if actions.get('latest_run') and actions['latest_run'].status == 'failed' %}
+        {% set _ = task_questions.append({'label': 'Разобрать ошибку запуска', 'prompt': 'Разбери причину ошибки последнего запуска этой задачи и предложи, как её исправить. Ничего не меняй.'}) %}
+    {% endif %}
     {% set _ = task_questions.append({'label': 'План и шаги по задаче', 'prompt': 'Помоги составить план выполнения этой задачи с учётом её текущих настроек. Пока ничего не меняй.'}) %}
     {% if has_configured_plan %}
         {% set _ = task_questions.append({'label': 'Что мешает выполнению?', 'prompt': 'Проверь доступные настройки, подключения и риски выполнения этой задачи. Ничего не меняй.'}) %}
     {% endif %}
     {% if actions.get('latest_run') %}
         {% set _ = task_questions.append({'label': 'Итоги и следующий шаг', 'prompt': 'Подведи итог по доступным результатам этой задачи и предложи следующий шаг. Отдели факты от предположений.'}) %}
+    {% endif %}
+    {% if task.status == 'done' %}
+        {% set _ = task_questions.append({'label': 'Краткое резюме', 'prompt': 'Подготовь краткое резюме по выполненной задаче и её результатам.'}) %}
     {% endif %}
 {% endif %}
 {% set _emb_q = '?embedded=1' if embedded_editor else '' %}

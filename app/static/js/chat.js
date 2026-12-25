@@ -1,9 +1,13 @@
 if (typeof window !== 'undefined' && window.parent !== window) {
     window.__pendingTaskEditorPrompt = null;
+    window.__pendingTaskSuggestions = null;
     window.addEventListener('message', (event) => {
-        if (event.origin !== window.location.origin || event.source !== window.parent ||
-            event.data?.type !== 'task-editor-prompt' || typeof event.data.text !== 'string') return;
-        window.__pendingTaskEditorPrompt = event.data.text;
+        if (event.origin !== window.location.origin || event.source !== window.parent) return;
+        if (event.data?.type === 'task-editor-prompt' && typeof event.data.text === 'string') {
+            window.__pendingTaskEditorPrompt = event.data.text;
+        } else if (event.data?.type === 'task-chat:set-suggestions' && Array.isArray(event.data.suggestions)) {
+            window.__pendingTaskSuggestions = { taskId: event.data.taskId, suggestions: event.data.suggestions };
+        }
     });
 }
 
@@ -34,6 +38,7 @@ function chatApp() {
             conversation: window.__chatConversation || {value: 'main', title: 'Основной чат', available: true},
             savedCursor: window.__chatSavedCursor || null,
             conversationTabs: window.__chatConversationTabs || [],
+            taskSuggestions: [],
             conversationRequest: 0,
             conversationLoading: false,
             savedTask: window.__chatSavedTask || null,
@@ -98,9 +103,27 @@ function chatApp() {
                         window.__pendingTaskEditorPrompt = null;
                         acceptPrompt(queued);
                     }
+                    const applyTaskSuggestions = (payload) => {
+                        if (!payload || this.conversation?.kind !== 'task' ||
+                            Number(payload.taskId) !== Number(this.conversation.task_id) ||
+                            !Array.isArray(payload.suggestions)) return;
+                        this.taskSuggestions = payload.suggestions
+                            .filter((s) => s && typeof s.label === 'string' && typeof s.prompt === 'string' && s.label.trim() && s.prompt.trim())
+                            .slice(0, 8)
+                            .map((s) => ({ label: s.label.trim(), prompt: s.prompt.slice(0, 1000) }));
+                    };
+                    if (window.__pendingTaskSuggestions) {
+                        const queuedSuggestions = window.__pendingTaskSuggestions;
+                        window.__pendingTaskSuggestions = null;
+                        applyTaskSuggestions(queuedSuggestions);
+                    }
                     window.addEventListener('message', (event) => {
-                        if (event.origin !== window.location.origin || event.source !== window.parent ||
-                            typeof event.data?.text !== 'string') return;
+                        if (event.origin !== window.location.origin || event.source !== window.parent) return;
+                        if (event.data?.type === 'task-chat:set-suggestions') {
+                            applyTaskSuggestions(event.data);
+                            return;
+                        }
+                        if (typeof event.data?.text !== 'string') return;
                         if (event.data.type === 'task-editor-prompt') acceptPrompt(event.data.text);
                         if (event.data.type === 'task-chat:draft-question' && this.conversation?.kind === 'task' &&
                             Number(event.data.taskId) === Number(this.conversation.task_id) && event.data.text.trim()) {

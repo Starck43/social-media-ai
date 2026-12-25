@@ -450,8 +450,10 @@
 }
 
 .task-drawer-agent-box {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: .75rem;
+    min-width: 0;
 }
 
 .task-drawer-agent-banner {
@@ -481,7 +483,7 @@
 
 .task-drawer-agent-frame {
     width: 100%;
-    height: clamp(26rem, 68dvh, 54rem);
+    height: clamp(24rem, calc(100dvh - 15rem), 46rem);
     border: 0;
     display: block;
 }
@@ -2184,43 +2186,7 @@ html:has(.task-instructions-layer:modal),
 [data-task-save]:disabled { opacity: .55; cursor: not-allowed; }
 .task-methodology-panel .sc-slider-stop { min-width: 0; white-space: normal; }
 
-/* Only a visible inline chat owns the remaining workspace height. The task
-   heading and toolbar can wrap; no fixed viewport fraction or nested page scroll. */
-body[data-shell-section="tasks"]:has(.task-drawer-pane:not([hidden]) > .task-drawer-agent-box) {
-    .shell-content, .task-editor--detail, .task-drawer-shell,
-    .task-drawer-pane:not([hidden]) > .task-drawer-agent-box {
-        display: flex;
-        flex-direction: column;
-    }
-    .shell-content { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
-    .task-editor--detail, .task-workspace-grid,
-    .task-drawer-pane:not([hidden]), .task-drawer-agent-frame {
-        flex: 1 1 0;
-        min-height: 0;
-    }
-    .task-workspace-grid {
-        grid-template-rows: minmax(0, 1fr);
-        min-height: 21rem;
-    }
-    .task-drawer-shell {
-        align-self: stretch;
-        padding-bottom: 0;
-        gap: .5rem;
-    }
-    .task-workspace-toolbar { flex: none; }
-    .task-drawer-pane:not([hidden]) { grid-template-rows: minmax(0, 1fr); }
-    .task-drawer-agent-frame { height: auto; }
-    .task-methodology-panel { min-height: 0; overflow-y: auto; }
-    &[data-embedded="1"] {
-        .shell-layout, .shell-page, .shell-content { height: 100dvh; min-height: 0; }
-        .shell-content { padding-bottom: .5rem; overflow: auto; }
-    }
-    @media (max-width: 767px) {
-        .shell-content { padding-bottom: 0; }
-        .task-drawer-tabs { flex-wrap: nowrap; overflow-x: auto; }
-        .task-drawer-tab { flex: none; }
-    }
-}
+/* Keep the shared task header and tabs completely stable when switching into Chat. */
 
 [data-sources-fieldset] .task-inline-source-list {
     max-height: min(15rem, 40vh);

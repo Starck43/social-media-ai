@@ -73,7 +73,7 @@ The approved transition proceeds in stages:
 
 ## Post-T101 documentation retirement
 
-When [P22-T101](../tasks/p22-t101.md) and [P22-T85](../tasks/p22-t85.md) finish
+When [P22-T101](../audit/p22/p22-t101.md) and [P22-T85](../tasks/p22-t85.md) finish
 dropping `agent_tasks`, `agent_task_sources`, and legacy compatibility writers,
 update these active contracts in the same closeout PR so no active document
 describes removed tables as current:

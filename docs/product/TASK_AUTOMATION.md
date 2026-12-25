@@ -15,7 +15,7 @@ The following storage contract applies after the exclusive switch. [T85](../task
 | Operations | maintenance_schedules | [T97](../audit/p22/p22-t97.md) replaces schedule aliases with scoped IDs and verified payer authority. Bound idle work and expose last check and next due in admin. |
 | Delivery | digest_subscriptions, digest_subscription_batches, morning_brief_settings | [T98](../audit/p22/p22-t98.md) owns next due and delivery evidence separately from task execution. Enforce one batch per period and one signed brief per recipient and occurrence. |
 | Effects and costs | action, delivery, audit and billing ledgers | [T99](../audit/p22/p22-t99.md) verifies principal, explicit consent, stable guard keys and immutable receipts across retries in isolation. T85 gates operational transfer. |
-| Entry points | canonical commands and read models | [T100](../audit/p22/p22-t100.md) verifies equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../tasks/p22-t101.md) removes obsolete writers and storage after verified migration. |
+| Entry points | canonical commands and read models | [T100](../audit/p22/p22-t100.md) verifies equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../audit/p22/p22-t101.md) removes obsolete writers and storage after verified migration. |
 
 ## Resources and execution
 

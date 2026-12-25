@@ -34,7 +34,7 @@
 <script src="{{ static_v('js/chat.js') }}"></script>
 {% if request.query_params.get('embedded') == '1' %}
 <style>
-    html, body.ui-shell[data-shell-section="chat"] { height: 100%; max-height: 100%; min-height: 0; margin: 0; overflow: hidden; }
+    html, body.ui-shell[data-shell-section="chat"] { height: 100%; max-height: 100%; min-height: 0; margin: 0; overflow: hidden; background: transparent; }
     body[data-shell-section="chat"] .shell-layout,
     body[data-shell-section="chat"] .shell-page { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
     body[data-shell-section="chat"] .shell-sidebar,
@@ -45,7 +45,7 @@
     body[data-shell-section="chat"] .chat-page { max-width: none; flex: 1 1 auto; height: 100%; min-height: 0; padding: 0; width: 100%; overflow: hidden; }
     body[data-shell-section="chat"] .chat-workspace-grid { flex: 1 1 auto; height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
     body[data-shell-section="chat"] .chat-window { max-width: none; grid-row: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; }
-    body[data-shell-section="chat"] .chat-messages { flex: 1 1 0; min-height: 0; margin-top: 6px; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; border-radius: var(--ui-radius-card); }
+    body[data-shell-section="chat"] .chat-messages { flex: 1 1 0; min-height: 0; margin-top: 6px; overflow-y: auto; overscroll-behavior: contain; }
     body[data-shell-section="chat"] .chat-composer { flex: none; margin: 10px 0 0; }
     body[data-shell-section="chat"] .chat-hint { flex: none; margin: 6px 2px 2px; }
 </style>
@@ -100,18 +100,6 @@
     </div>
     <div class="chat-workspace-grid">
     <section class="chat-window" aria-label="Диалог с агентом">
-        {% if is_embedded and task_chat_intro_empty | default(false) and user and tenant %}
-        <aside class="chat-task-intro ui-surface-subtle" data-task-chat-intro x-ref="taskIntro"
-               data-dismiss-key="chat:task-intro:{{ user.id }}:{{ tenant.id }}:{{ conversation.task_id }}"
-               x-show="taskIntroVisible && !conversationLoading && !pending" x-cloak>
-            <div>
-                <strong>Помощник по задаче</strong>
-                <p>Агент поможет уточнить задачу, завершить настройку или разобраться с результатами.</p>
-            </div>
-            <button type="button" class="ui-sidebar-close" @click="dismissTaskIntro()"
-                    aria-label="Скрыть подсказку «Помощник по задаче»" title="Скрыть подсказку">{{ icon('close') }}</button>
-        </aside>
-        {% endif %}
         <div class="chat-conversation-line min-w-0" data-chat-conversation-line
              x-show="conversation?.available === false{% if not is_embedded %} || !isGeneralChat(){% endif %}" x-cloak>
             {% if not is_embedded %}
@@ -195,17 +183,30 @@
                 </article>
             </template>
         </div>
-        <!-- Messages area: scrolls with the whole page container -->
+        <!-- Embedded history scrolls independently; full chat uses the page scrollport. -->
         <div
             class="chat-messages min-h-0 flex-1 space-y-4{% if is_embedded %} chat-messages--embedded{% endif %}" role="log" aria-live="polite"
+            {% if is_embedded %}:class="{ 'chat-messages--populated': messages.length || sending }"{% endif %}
             :aria-busy="pending"
             x-ref="messages" {% if is_embedded %}tabindex="0" aria-label="История сообщений"{% endif %}
         >
             <button type="button" class="ui-control" x-cloak x-show="older" :disabled="paging || pending"
                     @click="loadOlder('messages')">Предыдущие сообщения</button>
+            {% if is_embedded and task_chat_intro_empty | default(false) and user and tenant %}
+            <aside class="chat-task-intro ui-surface-subtle" data-task-chat-intro x-ref="taskIntro"
+                   data-dismiss-key="chat:task-intro:{{ user.id }}:{{ tenant.id }}:{{ conversation.task_id }}"
+                   x-show="taskIntroVisible && !conversationLoading && !pending" x-cloak>
+                <div>
+                    <strong>Помощник по задаче</strong>
+                    <p>Агент поможет уточнить задачу, завершить настройку или разобраться с результатами.</p>
+                </div>
+                <button type="button" class="ui-sidebar-close" @click="dismissTaskIntro()"
+                        aria-label="Скрыть подсказку «Помощник по задаче»" title="Скрыть подсказку">{{ icon('close') }}</button>
+            </aside>
+            {% endif %}
             <!-- Empty state -->
             <div x-show="messages.length === 0 && !conversationLoading"
-                 class="flex h-full min-h-48 flex-col items-center justify-center text-center">
+                 class="chat-empty-state flex h-full min-h-48 flex-col items-center justify-center text-center">
                 <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-cyan-500/10">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-cyan-700 dark:text-cyan-400" fill="none"
                          viewBox="0 0 24 24"

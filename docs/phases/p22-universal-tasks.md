@@ -199,3 +199,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 150. [P22-T150 — Compact mobile chat and working context](../audit/p22/p22-t150.md). **DONE** (2026-12-25; accepted `6b652f65`, merged `d495ab91`, [#759](https://github.com/Starck43/social-media-ai/pull/759)). [Archived card](../archive/tasks/p22-t150.md).
 151. [P22-T151 — First-use task chat hint](../audit/p22/p22-t151.md). **DONE** (2026-12-25; accepted `f9c4557a`, merged `eaadc893`, [#760](https://github.com/Starck43/social-media-ai/pull/760)). [Archived card](../archive/tasks/p22-t151.md).
 152. [P22-T152 — Compact mobile chat surfaces](../audit/p22/p22-t152.md). **DONE** (2026-12-25; accepted `ce5d6364`, merged `e1ac610a`, [#761](https://github.com/Starck43/social-media-ai/pull/761)). [Archived card](../archive/tasks/p22-t152.md).
+
+153. [P22-T153 — Task detail tab context and instruction editing](../audit/p22/p22-t153.md). **DONE** (2026-12-25; accepted `63d9bca8`, merged `ceae6580`, [#762](https://github.com/Starck43/social-media-ai/pull/762)). [Archived card](../archive/tasks/p22-t153.md).
+154. [P22-T154 — Task notes chronology](../tasks/p22-t154.md). Gate: T101 acceptance.
+156. [P22-T156 — Shared disclosures, monitoring instructions and task chat](../audit/p22/p22-t156.md). **DONE** (2026-12-25; accepted `1901cd08`, merged `b43f691b`, [#763](https://github.com/Starck43/social-media-ai/pull/763)). [Archived card](../archive/tasks/p22-t156.md).

@@ -684,6 +684,7 @@ async def build_task_results_payload(
                 "source_name": source_name
                 or display["source_metadata"].get("source_name")
                 or f"Источник #{a_row.source_id}",
+                "platform_key": s_info.get("platform_key") or "",
                 "platform_label": platform_lbl or "Не сохранена",
                 "vk_reactions": bool(s_info.get("vk_reactions")),
                 "display": display,
@@ -851,12 +852,18 @@ async def build_task_results_payload(
         )
 
     platform_labels: list[str] = []
+    platform_entries: list[dict[str, str]] = []
+    seen_platform_entries: set[tuple[str, str]] = set()
     source_names: list[str] = []
     for meta in source_meta.values():
         p_lbl = meta.get("platform_label")
+        p_key = meta.get("platform_key") or ""
         s_name = meta.get("name")
         if p_lbl and p_lbl not in platform_labels:
             platform_labels.append(p_lbl)
+        if (p_key or p_lbl) and (p_key, p_lbl or "") not in seen_platform_entries:
+            seen_platform_entries.add((p_key, p_lbl or ""))
+            platform_entries.append({"key": p_key, "label": p_lbl or p_key})
         if s_name and s_name not in source_names:
             source_names.append(s_name)
 
@@ -987,6 +994,7 @@ async def build_task_results_payload(
             "scenario_name": plan_info["scenario_name"],
             "run_revision": plan_info["run_revision"],
             "platform_label": ", ".join(platform_labels),
+            "platforms": platform_entries,
             "source_names": source_names,
             "can_edit": bool(can_edit),
         },

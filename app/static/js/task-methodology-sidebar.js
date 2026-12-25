@@ -8,19 +8,31 @@
     const context = grid.querySelector("[data-task-context-panel]");
     const contextToggle = document.querySelector("[data-task-context-toggle]");
     const contexts = [...grid.querySelectorAll("[data-task-context-tab]")];
-    const storageKey = "task_context_sidebar_" + taskId;
     const embedded = window.self !== window.top;
     const wide = window.matchMedia("(min-width: 64rem)");
     const panels = new Map();
     let active = null;
-    let desktopOpen = true;
+    let returnFocus = null;
     let tab = root.querySelector("[data-hub-tab-pane]:not([hidden])")?.dataset.hubTabPane;
     const tabContent = () => contexts.find(section =>
         section.dataset.taskContextTab === (tab === "agent" ? "chat" : tab));
-    const desiredPanel = () => (tab === "edit" && sidebar ? sidebar : tabContent() && context) || null;
-    try {
-        desktopOpen = localStorage.getItem(storageKey) !== "closed";
-    } catch (_) { /* Optional display preference. */ }
+    const desiredPanel = () => (tab === "edit" && (sidebar || settings)) || (tabContent() && context) || null;
+    const panelTitle = panel => panel === context
+        ? tabContent()?.dataset.title
+        : panel?.querySelector(".task-methodology-head h2")?.textContent.trim();
+
+    function focusVisible(target) {
+        if (!target?.getClientRects().length || target.matches(":disabled")) return false;
+        target.focus({ preventScroll: true });
+        return true;
+    }
+
+    function restoreFocus() {
+        const opener = returnFocus;
+        returnFocus = null;
+        return focusVisible(opener) || focusVisible(contextToggle)
+            || focusVisible(root.querySelector('[data-hub-tab-btn][aria-selected="true"]'));
+    }
 
     function syncLayer(panel) {
         const layer = panel.closest("dialog");
@@ -53,10 +65,16 @@
             if (panel.hidden) syncLayer(panel);
         }
         if (contextToggle) {
-            contextToggle.hidden = !desiredPanel();
-            contextToggle.setAttribute("aria-controls", (active || desiredPanel())?.closest("dialog").id || "task-tab-context");
+            const target = active || desiredPanel();
+            const title = panelTitle(target);
+            contextToggle.hidden = !target;
+            contextToggle.setAttribute("aria-controls", target?.closest("dialog").id || "task-tab-context");
             contextToggle.setAttribute("aria-expanded", String(Boolean(active)));
-            contextToggle.setAttribute("aria-label", active ? "Закрыть боковую панель задачи" : "Открыть боковую панель задачи");
+            if (title) {
+                const label = (active ? "Скрыть: " : "Открыть: ") + title;
+                contextToggle.setAttribute("aria-label", label);
+                contextToggle.title = label;
+            }
         }
         if (active) {
             if (userAction && active !== previous) active.classList.add("ui-panel-motion", "ui-panel-away");
@@ -69,20 +87,13 @@
         if (embedded) {
             window.parent.postMessage({ type: "task-editor-instructions", open: !!active }, window.location.origin);
         }
-        if (userAction && wide.matches && (!settings || (active !== settings && previous !== settings))) {
-            desktopOpen = Boolean(active);
-            try { localStorage.setItem(storageKey, desktopOpen ? "open" : "closed"); } catch (_) { /* Optional. */ }
-        }
         if (!userAction) return;
         if (active) {
             active.closest("dialog").scrollTop = 0;
-            active.querySelector(".ui-sidebar-close")?.focus();
-        } else if (afterClose) {
-            afterClose();
-        } else if (panels.get(previous)?.getClientRects().length) {
-            panels.get(previous).focus();
-        } else if (!contextToggle?.hidden) {
-            contextToggle?.focus();
+            focusVisible(active.querySelector(".ui-sidebar-close"));
+        } else {
+            restoreFocus();
+            afterClose?.();
         }
     }
 
@@ -97,6 +108,7 @@
                     return;
                 }
                 if (panel === settings && tab !== "edit") grid.querySelector('[data-hub-tab-btn="edit"]')?.click();
+                returnFocus = toggle;
                 showPanel(panel);
             });
         }
@@ -133,14 +145,20 @@
     }
 
     if (context) register(context, contextToggle);
-    contextToggle?.addEventListener("click", () => showPanel(active ? null : desiredPanel()));
+    contextToggle?.addEventListener("click", () => {
+        if (active) showPanel(null);
+        else if (desiredPanel()) {
+            returnFocus = contextToggle;
+            showPanel(desiredPanel());
+        }
+    });
 
     function syncTab() {
         const content = tabContent();
         for (const section of contexts) section.hidden = section !== content;
-        // Desktop: keep the user's visibility preference across tabs. Narrow
-        // touch/modal: never automatically conceal the newly selected pane.
-        showPanel(wide.matches && desktopOpen ? desiredPanel() : null, false);
+        const title = context?.querySelector("#task-tab-context-title");
+        if (title) title.textContent = content?.dataset.title || "";
+        showPanel(null, false);
     }
     function jumpTo(id) {
         const target = document.getElementById(id);
@@ -150,20 +168,32 @@
         target.scrollIntoView({ block: "nearest" });
     }
     root.addEventListener("task-editor:tab-change", event => {
-        const closeToTab = Boolean(active && !wide.matches && active.contains(document.activeElement));
+        const closeToTab = Boolean(active && active.contains(document.activeElement));
         const target = event.detail.target;
         tab = event.detail.tab;
         syncTab();
+        returnFocus = null;
         if (target) jumpTo(target);
-        else if (closeToTab) root.querySelector('[data-hub-tab-btn][aria-selected="true"]')?.focus();
+        else if (closeToTab) focusVisible(root.querySelector('[data-hub-tab-btn][aria-selected="true"]'));
     });
     context?.addEventListener("click", event => {
-        const link = event.target.closest("[data-task-context-jump]");
-        if (!link) return;
-        event.preventDefault();
-        const target = link.hash.slice(1);
-        if (!wide.matches) showPanel(null, true, false, () => jumpTo(target));
-        else jumpTo(target);
+        const filter = event.target.closest("[data-task-results-filter]");
+        const panel = root.querySelector("[data-task-results-panel]");
+        if (!filter || !panel || tab !== "results" || active !== context) return;
+        const apply = () => {
+            if (tab !== "results") return;
+            panel.dispatchEvent(new CustomEvent("task-results:load", {
+                bubbles: true,
+                detail: { runId: filter.dataset.taskResultsFilter },
+            }));
+        };
+        if (wide.matches) apply();
+        else showPanel(null, true, false, apply);
+    });
+    root.addEventListener("task-results:filter-applied", event => {
+        for (const button of context?.querySelectorAll("[data-task-results-filter]") || []) {
+            button.setAttribute("aria-pressed", String(button.dataset.taskResultsFilter === event.detail.runId));
+        }
     });
     const dockJsonEl = root.querySelector("[data-dock-context-data]");
     let taskDockData = null;
@@ -211,16 +241,12 @@
             },
         }));
     }
-    if (context || contextToggle) syncTab();
-    else showPanel(sidebar && !embedded && wide.matches && desktopOpen ? sidebar : null, false);
+    syncTab();
 
     const nestedDialog = () => document.querySelector("dialog:modal:not(.task-instructions-layer)");
     function resizePanel() {
         if (nestedDialog()) return;
-        if (!active) {
-            if (wide.matches && desktopOpen && context) syncTab();
-            return;
-        }
+        if (!active) return;
         const focused = document.activeElement;
         syncLayer(active);
         if (active.contains(focused)) focused.focus({ preventScroll: true });
@@ -252,27 +278,8 @@
             event.preventDefault();
         }
     });
-    const scenario = grid.querySelector("[data-scenario-dialog]");
-    window.addEventListener("message", event => {
-        if (event.origin !== location.origin || !scenario?.open) return;
-        if (event.source !== scenario.querySelector("iframe").contentWindow) return;
-        if (event.data?.type === "scenario-editor-close") {
-            scenario.close();
-            scenario.querySelector("iframe").removeAttribute("src");
-        }
-    });
-    sidebar.querySelector("[data-scenario-open]")?.addEventListener("click", event => {
-        event.preventDefault();
-        const frame = scenario.querySelector("iframe");
-        if (!frame.hasAttribute("src")) {
-            const url = new URL(event.currentTarget.href);
-            url.searchParams.set("embedded", "1");
-            frame.src = url.href;
-        }
-        scenario.showModal();
-    });
-
     const history = sidebar.querySelector("[data-revision-switcher]");
+    if (!history) return;
     const comparison = grid.querySelector("[data-revision-dialog]");
     history.querySelectorAll("[data-revision-compare]").forEach(button => {
         button.addEventListener("click", () => {
@@ -372,14 +379,6 @@
         });
     }
 
-    // Toggle contextual scope subblocks when analysis direction checkboxes change
-    sidebar.querySelectorAll("[data-analysis-checkbox]").forEach((cb) => {
-        cb.addEventListener("change", () => {
-            const block = sidebar.querySelector(`[data-scope-block="${cb.dataset.analysisCheckbox}"]`);
-            if (block) block.hidden = !cb.checked;
-        });
-    });
-
     // Ownership radio cards: task_override vs update_scenario
     const otherTasksBox = sidebar.querySelector("[data-other-tasks-sync]");
     const modeRadios = sidebar.querySelectorAll("[data-save-mode-radio]");
@@ -398,4 +397,174 @@
         radio.addEventListener("change", syncOwnershipCards);
     });
     syncOwnershipCards();
+
+    const form = sidebar.querySelector("[data-methodology-form]");
+    if (!form) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    for (const block of form.querySelectorAll("[data-scope-block]")) {
+        const row = form.querySelector(`[data-analysis-pill="${block.dataset.scopeBlock}"]`);
+        const toggle = row?.querySelector("[data-methodology-nested-toggle]");
+        const check = row?.querySelector("[data-analysis-checkbox]");
+        if (!toggle || !check) continue;
+        row.append(block);
+        let open = check.checked;
+        const sync = () => {
+            const restoreFocus = block.contains(document.activeElement);
+            block.hidden = !check.checked || !open;
+            toggle.hidden = !check.checked;
+            toggle.setAttribute("aria-expanded", String(!block.hidden));
+            if (block.hidden && restoreFocus) {
+                (check.checked ? toggle : check).focus({preventScroll: true});
+            }
+        };
+        toggle.addEventListener("click", () => { open = !open; sync(); });
+        check.addEventListener("change", () => {
+            if (check.checked) open = true;
+            sync();
+        });
+        sync();
+    }
+
+    for (const button of form.querySelectorAll("[data-methodology-choice-toggle]")) {
+        const choices = document.getElementById(button.getAttribute("aria-controls"));
+        const options = [...choices.querySelectorAll(":scope > [data-methodology-choice]")];
+        if (!options.length) continue;
+        const optionSelection = option => option.querySelector("[data-analysis-checkbox], [name=focus_options]");
+        const isCompactVisible = option => {
+            const check = optionSelection(option);
+            if (!check?.checked) return false;
+            const individual = option.querySelector("[data-methodology-compact-text]");
+            return !individual || Boolean(individual.value.trim());
+        };
+        let animations = [];
+        let expanded = false;
+        const frames = [{opacity: 0, transform: "translateY(-4px)"}, {opacity: 1, transform: "none"}];
+        const sync = (preserveFocus = false) => {
+            for (const option of options) {
+                const hasFocus = option.contains(document.activeElement);
+                const hidden = !expanded && !isCompactVisible(option) && !(preserveFocus && hasFocus);
+                if (hidden && hasFocus) button.focus({preventScroll: true});
+                option.hidden = hidden;
+            }
+        };
+        const setExpanded = (open, animate = false) => {
+            for (const item of animations) item.cancel();
+            for (const option of options) option.inert = false;
+            animations = [];
+            expanded = open;
+            button.setAttribute("aria-expanded", String(open));
+            const action = open ? "Скрыть" : "Показать все";
+            button.setAttribute("aria-label", `${action}: ${choices.getAttribute("aria-label").toLowerCase()}`);
+            const text = button.querySelector("[data-methodology-choice-toggle-text]");
+            if (text) text.textContent = action;
+            const others = options.filter(option => !isCompactVisible(option));
+            if (!open && others.some(option => option.contains(document.activeElement))) button.focus();
+            if (!animate || motion.matches || !others.length || !others[0].animate) {
+                sync();
+                return;
+            }
+            if (open) sync();
+            const running = others.map(option => {
+                option.hidden = false;
+                if (!open) option.inert = true;
+                return option.animate(open ? frames : [...frames].reverse(),
+                    {duration: 180, easing: "ease-out", fill: "forwards"});
+            });
+            animations = running;
+            Promise.allSettled(running.map(item => item.finished)).then(() => {
+                if (animations !== running) return;
+                sync();
+                for (const item of running) item.cancel();
+                for (const option of others) option.inert = false;
+                animations = [];
+            });
+        };
+        const refresh = event => {
+            if (animations.length) return;
+            sync(event.target.matches("[data-methodology-compact-text]"));
+        };
+        choices.addEventListener("change", refresh);
+        choices.addEventListener("input", refresh);
+        choices.addEventListener("focusout", () => queueMicrotask(() => {
+            if (!animations.length) sync(true);
+        }));
+        button.hidden = false;
+        setExpanded(false);
+        button.addEventListener("click", () => setExpanded(!expanded, true));
+        motion.addEventListener("change", () => setExpanded(expanded));
+    }
+
+    const ignored = new Set(["_csrf", "_methodology_attempt", "expected_version", "embedded", "save_mode", "sync_task_ids"]);
+    const snapshot = () => JSON.stringify([...new FormData(form)]
+        .filter(([name]) => !ignored.has(name))
+        .map(([name, value]) => [name, String(value).trim()]));
+    const baseline = snapshot();
+    const syncDirty = () => {
+        const dirty = snapshot() !== baseline;
+        for (const region of form.querySelectorAll("[data-methodology-dirty-only]")) region.hidden = !dirty;
+        return dirty;
+    };
+    form.addEventListener("input", syncDirty);
+    form.addEventListener("change", syncDirty);
+    sidebar.addEventListener("click", () => queueMicrotask(syncDirty));
+    window.addEventListener("pageshow", syncDirty);
+    const scope = history.dataset.historyScope;
+    const attemptVersions = [form.elements.namedItem("expected_version")?.value,
+        form.dataset.methodologyRevision, form.dataset.methodologyScenarioStamp];
+    const attemptBase = attemptVersions.every(Boolean) ? JSON.stringify(attemptVersions) : null;
+    const attemptKey = scope ? `task:methodology-attempt:${scope}` : null;
+    const failure = new URLSearchParams(location.search).get("methodology_failed");
+    const editable = () => [...form.elements].filter(field => field.name && !field.disabled &&
+        !["save_mode", "sync_task_ids"].includes(field.name) &&
+        (field.type !== "hidden" || field === effortInput || field === toxInput || field.name === "llm_model_id"));
+    try {
+        const saved = attemptKey && JSON.parse(sessionStorage.getItem(attemptKey) || "null");
+        if (attemptKey) sessionStorage.removeItem(attemptKey);
+        // A validation retry may reuse a draft only against its original task,
+        // pinned plan and live template. Conflicts are deliberately not replayed.
+        if (saved && failure && attemptBase && saved.base === attemptBase &&
+            saved.attempt === failure && Date.now() - saved.at < 30000) {
+            for (const field of editable()) {
+                const values = saved.fields[field.name];
+                if (!Array.isArray(values)) continue;
+                if (field.name === "llm_model_id") {
+                    const picker = field.closest("[data-chat-model-picker]");
+                    const option = [...(picker?.querySelectorAll("[data-chat-model-option]") || [])]
+                        .find(button => button.dataset.id === values[0] && !button.disabled);
+                    option?.click();
+                    continue;
+                }
+                if (field.type === "checkbox" || field.type === "radio") field.checked = values.includes(field.value);
+                else if (values.length === 1) field.value = values[0];
+                field.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+            if (effortInput) applyEffortIndex(effortValues.indexOf(effortInput.value));
+            if (toxInput && toxSlider) {
+                toxSlider.value = String(Math.max(0, effortValues.indexOf(toxInput.value)));
+                toxSlider.dispatchEvent(new Event("input", {bubbles: true}));
+            }
+        }
+    } catch (_) { /* Native form submission works without storage. */ }
+    form.addEventListener("submit", (event) => {
+        if (!syncDirty()) {
+            event.preventDefault();
+            return;
+        }
+        if (!attemptKey || !attemptBase || !window.crypto?.randomUUID) return;
+        const data = new FormData(form);
+        const fields = Object.fromEntries(editable().map(field => [field.name, data.getAll(field.name)]));
+        try {
+            const attempt = window.crypto.randomUUID();
+            sessionStorage.setItem(attemptKey, JSON.stringify({at: Date.now(), attempt, base: attemptBase, fields}));
+            let marker = form.querySelector('[name="_methodology_attempt"]');
+            if (!marker) {
+                marker = document.createElement("input");
+                marker.type = "hidden";
+                marker.name = "_methodology_attempt";
+                form.appendChild(marker);
+            }
+            marker.value = attempt;
+        } catch (_) { /* Do not block submission. */ }
+    });
+    syncDirty();
 })();

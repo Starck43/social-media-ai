@@ -10,6 +10,7 @@
 {% set _status = hub_status | default('open') %}
 {% set _priority = hub_priority | default('') %}
 {% set _view = hub_view | default('list') %}
+{% set _has_active_filters = hub_has_active_filters | default(false) %}
 {% set _filters_query = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') %}
 {% set _cal_ym = ('&year=' ~ year ~ '&month=' ~ month) if (year | default(none) and month | default(none)) else '' %}
 {% set _list_filters = _filters_query ~ (_facet_qs | default('')) %}
@@ -20,4 +21,14 @@
         <a class="ui-segment" href="{{ _list_url }}" {% if _view == 'list' %}aria-current="page"{% endif %}>{{ icon('tasks') }}<span>Список</span></a>
         <a class="ui-segment" href="{{ _calendar_url }}" {% if _view == 'calendar' %}aria-current="page"{% endif %}>{{ icon('calendar') }}<span>Календарь</span></a>
     </nav>
+    <button type="button"
+            class="ui-button ui-button-icon task-hub-filter-toggle{% if _has_active_filters %} has-active{% endif %}"
+            data-task-filters-toggle
+            aria-expanded="false"
+            aria-controls="task-hub-filters"
+            aria-label="Фильтры"
+            title="Показать или скрыть фильтры">
+        {{ icon('filter') }}
+        {% if _has_active_filters %}<span class="task-hub-filter-dot" aria-hidden="true"></span>{% endif %}
+    </button>
 </div>

@@ -440,6 +440,57 @@ input:disabled + .sc-choice-circle { opacity: .6; }
 .ui-search-picker [data-member-option]:is(:hover, :focus-within) { background: var(--color-surface-secondary); }
 .ui-search-picker [hidden] { display: none !important; }
 .ui-search-picker [data-picker-empty] { padding: .5rem; }
+/* Circular glyph; keep the parent button or summary as the focus target. */
+.ui-circular-chevron {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--color-border);
+    border-radius: 50%;
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
+    transition: color 150ms ease, border-color 150ms ease;
+}
+.ui-circular-chevron .ui-icon { width: 16px; height: 16px; transition: transform 180ms ease; }
+:is(button, summary):is(:hover, :focus-visible) > .ui-circular-chevron,
+[aria-expanded="true"] > .ui-circular-chevron,
+details[open] > summary > .ui-circular-chevron {
+    color: var(--ui-accent);
+    border-color: var(--ui-accent);
+}
+[aria-expanded="true"] > .ui-circular-chevron .ui-icon,
+details[open] > summary > .ui-circular-chevron .ui-icon { transform: rotate(180deg); }
+
+.ui-shell button.ui-circular-disclosure {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .375rem;
+    min-block-size: var(--ui-control-height);
+    min-inline-size: var(--ui-control-height);
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius-control);
+    background: transparent;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+}
+.ui-circular-disclosure:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 2px;
+}
+@media (pointer: coarse), (max-width: 767px) {
+    .ui-shell button.ui-circular-disclosure {
+        min-block-size: var(--ui-control-height-touch);
+        min-inline-size: var(--ui-control-height-touch);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ui-circular-chevron, .ui-circular-chevron .ui-icon { transition: none; }
+}
 .ui-panel-motion { transition: opacity 180ms ease, transform 180ms ease; }
 .ui-panel-away { opacity: 0; transform: translateX(10px); }
 @media (prefers-reduced-motion: reduce) {

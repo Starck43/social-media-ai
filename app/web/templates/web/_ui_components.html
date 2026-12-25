@@ -10,6 +10,10 @@
 </span>
 {%- endmacro %}
 
+{% macro circular_chevron(extra_class='') -%}
+<span class="ui-circular-chevron{% if extra_class %} {{ extra_class }}{% endif %}" aria-hidden="true">{{ icon('chevron-down') }}</span>
+{%- endmacro %}
+
 {% macro disclosure(summary, open=false, data_attrs=none, extra_class='') -%}
 <details class="ui-disclosure{% if extra_class %} {{ extra_class }}{% endif %}"{% if open %} open{% endif %}{% if data_attrs %}{% for k, v in data_attrs.items() %}{% if v is sameas true %} {{ k }}{% else %} {{ k }}="{{ v }}"{% endif %}{% endfor %}{% endif %}>
     <summary class="ui-disclosure-summary">

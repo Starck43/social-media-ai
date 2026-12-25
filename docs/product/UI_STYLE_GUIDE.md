@@ -72,6 +72,7 @@ Reuse these templates before creating any new markup:
 | File | Exports / Purpose | When to use |
 | --- | --- | --- |
 | `web/_ui_components.html` | `status_chip(label, tone='accent', icon_name=none, title='', extra_class='', data_attrs=none)` | Theme-safe semantic status tags (`accent`, `success`, `warning`, `danger`, `muted`). |
+| `web/_ui_components.html` | `circular_chevron(extra_class='')` | Original 28px outlined chevron for collected content and analysis option disclosures. Keep a full-row summary or a transparent `.ui-circular-disclosure` button as the 38/44px target; the glyph is decorative. |
 | `web/_ui_components.html` | `disclosure(summary, open=false, data_attrs=none, extra_class='')` (`{% call %}`) | Quiet collapsible secondary options (e.g. boundary filters & source matrix on empty pages). |
 | `web/_ui_components.html` | `section_banner(title, subtitle='', badge_label='', badge_tone='accent', extra_class='')` | Standard top card header with title, muted hint, optional status chip, and optional `{% call %}` body. |
 | `web/_macros.html` | `icon`, `badge`, `control`, `choice_check`, `switch_toggle`, `empty_state_card` | Core inputs, badges, circular checks, switches, and empty-state welcome cards. |
@@ -137,6 +138,12 @@ For AI-assisted creation flows and multi-option selection (inspired by Notion / 
 - **Circular check indicator (`.sc-choice-circle`):** `20px` circular ring (`border-radius: 999px`) that fills with `--ui-accent` and a crisp white/dark `✓` when selected. Used consistently for both single-choice radio cards (`.sc-radio-card`) and multi-select option cards (`.sc-check-card`, `.sc-preset-item`).
 - **Progressive step collapse:** during creation, vertical radio cards collapse after selection into a compact one-line summary with a `popover_select` chevron trigger so the user can still change the choice before saving. Once saved, immutable fields (such as scenario `task_type`) render as a locked read-only badge (`.sc-readonly-type`).
 - **Vertical-line option trees (`.sc-var-tree`):** expandable advanced option lists use a `2px` accent-tinted left border with circular checkboxes and plain Russian titles + hints — never raw `{variable}` template syntax or JSON textareas in end-user views.
+
+- Use `.ui-disclosure-chevron` as a decorative circular indicator inside
+  the actual disclosure button or summary. The parent owns its accessible
+  name, focus ring, expanded state and touch target. Reuse it for task
+  methodology choices and raw result sections; its rotation respects
+  reduced motion.
 
 ## 5. Color-Coded Range Sliders & Semantic Scales
 
@@ -211,8 +218,21 @@ wide layouts, both themes, disabled/read-only state, and form submission.
 - A docked panel shares its parent's background and scroll; its divider meets the
   header and extends to the bottom. Only overlays need a separate background.
   Respect reduced motion, keep one heading, and restore focus on close.
+- Task card context starts closed and belongs to the current tab. An explicit
+  opener reveals data already authorized for that card; do not copy the main
+  pane into a sidebar or give empty tabs an opener. Use the docked pane when
+  it fits and a native modal on narrow viewports, restoring focus on dismissal.
+  In an embedded task card put the opener beside the tabs when the page
+  header is hidden.
 - Task-specific chat must stay on the authorized task conversation and reuse the
-  embedded chat workspace, never a second global navigation shell.
+  embedded chat workspace, never a second global navigation shell. Let the active
+  tab fill the panel below the task tabs; size by remaining space, not a
+  viewport-height estimate. The iframe and transcript are transparent with no
+  outer frame; history owns scrolling. Keep the styled composer outside the
+  scrollport and hide the redundant global launcher while this tab is active,
+  reserving only mobile navigation and safe-area clearance. If a fixed live-run footer
+  makes the remaining space too short, allow the card to scroll to the
+  composer without hiding the run status.
 
 Component map (load only what the change uses):
 

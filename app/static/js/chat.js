@@ -1359,7 +1359,8 @@ ${text}`
                 // The embedded composer is outside the scrolling transcript. Calling
                 // scrollIntoView on it would move the entire task page instead.
                 if (this.isEmbedded && this.$refs.messages) {
-                    this.$refs.messages.scrollTop = this.$refs.messages.scrollHeight;
+                    this.$refs.messages.scrollTop = this.taskIntroVisible && !this.messages.length
+                        ? 0 : this.$refs.messages.scrollHeight;
                     return;
                 }
                 const target = this.$refs.form || this.$refs.end;

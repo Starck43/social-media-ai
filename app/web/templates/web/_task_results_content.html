@@ -1,6 +1,8 @@
 {% from "web/_macros.html" import card, sentiment_badge, incomplete_analysis_badge %}
+{% from "web/_ui_components.html" import circular_chevron %}
 {% macro metric(value, decimals=0) -%}{% if value is none %}—{% elif decimals %}{{ "%.1f"|format(value) }}{% else %}{{ "%.0f"|format(value) }}{% endif %}{%- endmacro %}
-{% from "web/_icons.html" import icon %}
+{% from "web/_icons.html" import icon, platform_icon %}
+{% set _plat_key_map = {'vk': 'vk', 'vkontakte': 'vk', 'вконтакте': 'vk', 'telegram': 'telegram', 'телеграм': 'telegram', 'max': 'max', 'slack': 'slack', 'email': 'email', 'почта': 'email', 'mail': 'email', 'yandex_disk': 'yandex_disk', 'яндекс диск': 'yandex_disk', 'яндекс.диск': 'yandex_disk', 'mailru_cloud': 'mailru_cloud', 'onec': 'onec', '1с': 'onec', 'bitrix24': 'bitrix24', 'битрикс24': 'bitrix24', 'google_calendar': 'google_calendar', 'yandex_calendar': 'yandex_calendar', 'local_gateway': 'local_gateway'} %}
 {% from "web/_result_answer.html" import answer_body, answer_tools %}
 {% from "web/_task_result_delete_form.html" import monitoring_result_delete_form, monitoring_analysis_delete %}
 {% set _selected_run = selected_run_id|default(none) %}
@@ -35,8 +37,15 @@
                 {% if task.scenario_name and task.scenario_name != mode_label %}
                 <span class="task-hub-pill">{{ task.scenario_name }}</span>
                 {% endif %}
-                {% if task.platform_label %}
-                <span class="task-hub-pill">{{ task.platform_label }}</span>
+                {% set _task_platforms = task.platforms if task.platforms is defined and task.platforms else ([{'key': _plat_key_map.get((task.platform_label or '').strip().lower(), ''), 'label': task.platform_label}] if task.platform_label else []) %}
+                {% if _task_platforms %}
+                <span class="task-hub-pill task-results-platforms" aria-label="Платформы: {{ _task_platforms|map(attribute='label')|join(', ') }}">
+                    <span class="task-results-platforms-label">Платформы:</span>
+                    {% for plat in _task_platforms %}
+                    {% set _pk = plat.key if plat.key is defined and plat.key else _plat_key_map.get((plat.label or '').strip().lower(), '') %}
+                    <span class="task-results-platform-item" title="{{ plat.label }}">{{ platform_icon(_pk, plat.label, decorative=true) if _pk else plat.label }}</span>
+                    {% endfor %}
+                </span>
                 {% endif %}
             </div>
             {% include "web/_task_digest_link.html" %}
@@ -105,7 +114,7 @@
                 {% for c in conclusions %}
                 {% set answer = result_answer_view('analysis', c) if c.analysis_summary and result_answer_view is defined else none %}
                 {% set stats = c.content_statistics %}
-                {% set _conclusion_sources = c.sources if c.sources is defined and c.sources else ([{'platform_label': c.platform_label, 'source_name': c.source_name}] if (c.platform_label or c.source_name) else []) %}
+                {% set _conclusion_sources = c.sources if c.sources is defined and c.sources else ([{'platform_key': c.platform_key if c.platform_key is defined else '', 'platform_label': c.platform_label, 'source_name': c.source_name}] if (c.platform_label or c.source_name) else []) %}
                 <article class="ui-card task-result-conclusion" data-result-conclusion="{{ c.id }}">
                     <header class="task-result-conclusion-head">
                         <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
@@ -119,7 +128,7 @@
 
                     <div class="task-result-conclusion-details">
                         <div class="task-result-conclusion-meta">
-                            <span class="task-result-index">#{{ loop.index }}</span>
+                            <span class="task-result-index">Анализ #{{ loop.index }}</span>
                             <span>{{ (c.analyzed_at or c.run_effective_at or c.analysis_date)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
                             {% if c.sentiment.score is not none %}{{ sentiment_badge(c.sentiment.score) }}{% endif %}
                             {{ incomplete_analysis_badge(c.coverage.incomplete) }}
@@ -127,8 +136,9 @@
                         {% if _conclusion_sources %}
                         <div class="task-result-conclusion-sources" aria-label="Источники">
                             {% for src in _conclusion_sources %}
+                            {% set _pk = src.platform_key if src.platform_key is defined and src.platform_key else _plat_key_map.get((src.platform_label or '').strip().lower(), '') %}
                             <span class="task-result-source-chip">
-                                {% if src.platform_label %}<span class="task-result-source-platform">{{ src.platform_label }}</span>{% endif %}
+                                {% if src.platform_label or _pk %}<span class="task-result-source-platform" title="{{ src.platform_label or _pk }}">{{ platform_icon(_pk, src.platform_label or _pk, decorative=true) if _pk else src.platform_label }}</span>{% endif %}
                                 {% if src.source_name %}<span class="task-result-source-name">{{ src.source_name }}</span>{% endif %}
                             </span>
                             {% endfor %}
@@ -193,7 +203,7 @@
                         <summary class="task-result-raw-summary">
                             <span>Смотреть собранный контент</span>
                             <span class="ui-count">{{ c.raw_posts_count }}</span>
-                            <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                            {{ circular_chevron('task-result-raw-chevron') }}
                         </summary>
                         <div class="task-result-raw-body">
                             {% if c.raw_posts %}
@@ -239,7 +249,7 @@
                         <summary class="task-result-raw-summary">
                             <span>Публикации за период</span>
                             <span class="ui-count">{{ d.raw_posts_count }}</span>
-                            <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                            {{ circular_chevron('task-result-raw-chevron') }}
                         </summary>
                         <div class="task-result-raw-body">
                             {% set posts = d.raw_posts %}
@@ -263,7 +273,7 @@
                 <summary class="task-result-raw-summary">
                     <span>Собранные публикации без вывода агента</span>
                     <span class="ui-count">{{ unanalyzed_items|length }}</span>
-                    <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                    {{ circular_chevron('task-result-raw-chevron') }}
                 </summary>
                 <div class="task-result-raw-body">
                     {% set posts = unanalyzed_items %}
@@ -299,13 +309,13 @@
                 <summary class="task-result-raw-summary">
                     <span>Сохранённые выводы предыдущих запусков</span>
                     <span class="ui-count">{{ conclusions|length }}</span>
-                    <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                    {{ circular_chevron('task-result-raw-chevron') }}
                 </summary>
                 <div class="task-result-raw-body">
                     <div class="task-results-conclusions">
                         {% for c in conclusions %}
                         {% set answer = result_answer_view('analysis', c) if c.analysis_summary and result_answer_view is defined else none %}
-                        {% set _conclusion_sources = c.sources if c.sources is defined and c.sources else ([{'platform_label': c.platform_label, 'source_name': c.source_name}] if (c.platform_label or c.source_name) else []) %}
+                        {% set _conclusion_sources = c.sources if c.sources is defined and c.sources else ([{'platform_key': c.platform_key if c.platform_key is defined else '', 'platform_label': c.platform_label, 'source_name': c.source_name}] if (c.platform_label or c.source_name) else []) %}
                         <article class="ui-card task-result-conclusion" data-result-conclusion="{{ c.id }}">
                             <header class="task-result-conclusion-head">
                                 <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
@@ -323,8 +333,9 @@
                                 {% if _conclusion_sources %}
                                 <div class="task-result-conclusion-sources" aria-label="Источники">
                                     {% for src in _conclusion_sources %}
+                                    {% set _pk = src.platform_key if src.platform_key is defined and src.platform_key else _plat_key_map.get((src.platform_label or '').strip().lower(), '') %}
                                     <span class="task-result-source-chip">
-                                        {% if src.platform_label %}<span class="task-result-source-platform">{{ src.platform_label }}</span>{% endif %}
+                                        {% if src.platform_label or _pk %}<span class="task-result-source-platform" title="{{ src.platform_label or _pk }}">{{ platform_icon(_pk, src.platform_label or _pk, decorative=true) if _pk else src.platform_label }}</span>{% endif %}
                                         {% if src.source_name %}<span class="task-result-source-name">{{ src.source_name }}</span>{% endif %}
                                     </span>
                                     {% endfor %}

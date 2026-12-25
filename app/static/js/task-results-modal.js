@@ -1,5 +1,6 @@
 (() => {
     // Delegated: partial results may be replaced after the modal opens.
+    const copyFeedbackTimers = new WeakMap();
     document.addEventListener("click", async event => {
         const button = event.target.closest("[data-answer-copy]");
         if (!button) return;
@@ -12,6 +13,12 @@
         } catch {
             feedback.textContent = "Буфер обмена недоступен. Выделите текст ответа и скопируйте вручную.";
         }
+        const prevTimer = copyFeedbackTimers.get(feedback);
+        if (prevTimer) clearTimeout(prevTimer);
+        copyFeedbackTimers.set(feedback, window.setTimeout(() => {
+            feedback.textContent = "";
+            copyFeedbackTimers.delete(feedback);
+        }, 3000));
     });
     const modal = document.querySelector("[data-task-results-modal]");
     const modalBody = modal ? modal.querySelector("[data-task-results-modal-body]") : null;
@@ -328,7 +335,8 @@
         });
     }
 
-    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded, selectedRunId } = {}) {
+    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded, selectedRunId,
+        verifyTask = "", onHttpError } = {}) {
         if (!container || !resultsUrl) return false;
         disconnectPagers(container);
         container.replaceChildren(loadingMarkup());
@@ -342,12 +350,30 @@
             const response = await fetch(targetUrl.href, {
                 headers: { Accept: "text/html" },
                 signal,
+                redirect: verifyTask ? "error" : "follow",
+                cache: verifyTask ? "no-store" : "default",
+                credentials: "same-origin",
             });
+            if (signal?.aborted) return false;
             if (!response.ok) {
+                onHttpError?.(response.status);
                 throw new Error(`HTTP ${response.status}`);
             }
             const html = await response.text();
-            container.innerHTML = html;
+            if (signal?.aborted) return false;
+            if (verifyTask) {
+                if (container.closest("[data-task-card]")?.dataset.taskCard !== verifyTask) return false;
+                const replacement = document.createElement("template");
+                replacement.innerHTML = html;
+                const view = replacement.content.querySelector("[data-task-results-view]");
+                if (response.redirected || !view || view.dataset.resultsTaskId !== verifyTask ||
+                    (view.dataset.resultsSelectedRun || "") !== (selectedRunId || "")) {
+                    throw new Error("Unexpected task results response");
+                }
+                container.replaceChildren(replacement.content);
+            } else {
+                container.innerHTML = html;
+            }
             container.dispatchEvent(new Event('shell:popover-mount', { bubbles: true }));
             initPostsPagers(container);
             if (typeof onLoaded === "function") {
@@ -355,11 +381,11 @@
             }
             return true;
         } catch (err) {
-            if (err && err.name === "AbortError") return false;
+            if (signal?.aborted || err?.name === "AbortError") return false;
             renderResultsError(
                 container,
                 "Не удалось загрузить результаты задачи.",
-                resultsFallbackUrl(resultsUrl, selectedRunId)
+                resultsFallbackUrl(resultsUrl, verifyTask ? "" : selectedRunId)
             );
             return false;
         }
@@ -457,32 +483,75 @@
         }
     }
 
-    async function loadEmbeddedResultsPanel(panel, { force = false } = {}) {
+    const embeddedRequests = new WeakMap();
+
+    async function loadEmbeddedResultsPanel(panel, { force = false, runId } = {}) {
         if (!panel) return;
         const resultsUrl = panel.getAttribute("data-task-results-panel");
         if (!resultsUrl) return;
         const state = panel.dataset.resultsState || "";
-        if (state === "loading" || (!force && state === "loaded")) return;
+        const picked = runId !== undefined;
+        if (!picked && (state === "loading" || (!force && state === "loaded"))) return;
+        if (picked && runId && !/^[1-9]\d*$/.test(runId)) return;
         const currentView = panel.querySelector("[data-task-results-view]");
-        const selectedRunId = currentView?.getAttribute("data-results-selected-run") || "";
-        panel.dataset.resultsState = "loading";
-        const ok = await loadResultsPartial(panel, resultsUrl, {
-            selectedRunId,
-            onLoaded: () => {
-                panel.dataset.resultsState = "loaded";
-            },
-        });
-        if (!ok) {
-            panel.dataset.resultsState = "error";
+        const verifyTask = panel.closest("[data-task-card]")?.dataset.taskCard || "";
+        if (picked && !verifyTask) return;
+        let selectedRunId = runId ?? panel.dataset.resultsFilterRun ??
+            currentView?.getAttribute("data-results-selected-run") ?? "";
+        const status = panel.parentElement.querySelector("[data-task-results-filter-status]");
+        if (picked && status) {
+            status.textContent = "Загружаем результаты…";
+            status.hidden = false;
         }
+        embeddedRequests.get(panel)?.abort();
+        const controller = new AbortController();
+        embeddedRequests.set(panel, controller);
+        panel.dataset.resultsState = "loading";
+        panel.setAttribute("aria-busy", "true");
+        let httpError;
+        let ok = await loadResultsPartial(panel, resultsUrl, {
+            signal: controller.signal,
+            selectedRunId,
+            verifyTask,
+            onHttpError: code => { httpError = code; },
+        });
+        if (embeddedRequests.get(panel) !== controller) return;
+
+        // The run route can return 404 both for no visible result and for a
+        // missing/revoked task. Only a fresh, scoped read may show results again.
+        const fallbackToAll = picked && !ok && Boolean(selectedRunId) && httpError === 404;
+        if (fallbackToAll) {
+            selectedRunId = "";
+            if (status) status.textContent = "Результаты этого запуска недоступны. Проверяем все запуски…";
+            ok = await loadResultsPartial(panel, resultsUrl, {
+                signal: controller.signal,
+                selectedRunId,
+                verifyTask,
+            });
+            if (embeddedRequests.get(panel) !== controller) return;
+        }
+
+        embeddedRequests.delete(panel);
+        panel.removeAttribute("aria-busy");
+        panel.dataset.resultsState = ok ? "loaded" : "error";
+        if (!picked) return;
+        if (ok) panel.dataset.resultsFilterRun = selectedRunId;
+        else delete panel.dataset.resultsFilterRun;
+        if (status) {
+            status.hidden = ok && !fallbackToAll;
+            if (!ok) status.textContent = "Результаты задачи недоступны.";
+            else if (fallbackToAll) status.textContent = "Результаты этого запуска недоступны. Показаны все доступные запуски.";
+        }
+        panel.dispatchEvent(new CustomEvent("task-results:filter-applied", {
+            bubbles: true,
+            detail: { runId: ok ? selectedRunId : null },
+        }));
     }
 
     document.addEventListener("task-results:load", (event) => {
         const panel =
             event.target?.closest?.("[data-task-results-panel]") || document.querySelector("[data-task-results-panel]");
-        if (panel) {
-            loadEmbeddedResultsPanel(panel);
-        }
+        if (panel) loadEmbeddedResultsPanel(panel, { runId: event.detail?.runId });
     });
 
     document.querySelectorAll("[data-task-results-panel]").forEach((panel) => {

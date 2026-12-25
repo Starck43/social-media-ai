@@ -29,26 +29,28 @@
 {% set _cal_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ ('&year=' ~ year ~ '&month=' ~ month if (year | default(none) and month | default(none)) else '') %}
 {% set calendar_url = '/web/tasks/calendar?scope=' ~ _scope ~ _cal_filters %}
 <div class="task-hub" data-task-hub="calendar">
-    <form class="task-hub-query" method="get" action="/web/tasks/calendar" aria-label="Фильтры задач" onchange="this.requestSubmit()">
-        <input type="hidden" name="scope" value="{{ _scope }}">
-        {% if year | default(none) %}<input type="hidden" name="year" value="{{ year }}">{% endif %}
-        {% if month | default(none) %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
-        <div class="task-hub-query-row">
-            <div class="task-hub-field">
-                <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
-                {{ work_picker('status', 'task-hub-status', [('all', 'Все'), ('open', 'Текущие'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+    <form id="task-hub-filters" class="task-hub-query" data-task-filters-panel method="get" action="/web/tasks/calendar" aria-label="Фильтры задач" onchange="this.requestSubmit()">
+        <div class="task-hub-query-inner">
+            <input type="hidden" name="scope" value="{{ _scope }}">
+            {% if year | default(none) %}<input type="hidden" name="year" value="{{ year }}">{% endif %}
+            {% if month | default(none) %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
+            <div class="task-hub-query-row">
+                <div class="task-hub-field">
+                    <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
+                    {{ work_picker('status', 'task-hub-status', [('all', 'Все'), ('open', 'Текущие'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+                </div>
+                <div class="task-hub-field">
+                    <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
+                    {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+                </div>
             </div>
-            <div class="task-hub-field">
-                <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
-                {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+            {% if _page.get('can_team', false) %}
+            <div class="task-hub-facets" role="group" aria-label="Чьи задачи">
+                {{ scope_switch('calendar', _scope, true, _cal_filters) }}
             </div>
+            {% endif %}
+            <noscript><button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button></noscript>
         </div>
-        {% if _page.get('can_team', false) %}
-        <div class="task-hub-facets" role="group" aria-label="Чьи задачи">
-            {{ scope_switch('calendar', _scope, true, _cal_filters) }}
-        </div>
-        {% endif %}
-        <noscript><button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button></noscript>
     </form>
 
     {% set hub_view = 'calendar' %}
@@ -56,6 +58,7 @@
     {% set hub_status = _status %}
     {% set hub_priority = _priority %}
     {% set hub_can_team = _page.get('can_team', false) %}
+    {% set hub_has_active_filters = (_status != 'open') or _priority %}
     {% include "web/_task_hub_toolbar.html" %}
 
     {% include "web/_task_hub_decisions.html" %}
@@ -143,18 +146,18 @@
             {% if provider['next_before_id'] %}<a class="ui-control inline-flex min-h-[44px] items-center" href="?year={{ year }}&month={{ month }}&scope={{ _scope }}&status={{ _status }}{% if _priority %}&priority={{ _priority }}{% endif %}&before_{{ provider['kind'] }}={{ provider['next_before_id'] }}">Показать более ранние</a>{% endif %}
         </section>{% endfor %}
     </section>
-</div>
 
-<dialog id="task-calendar-day-dialog" class="shell-dialog task-calendar-day-dialog" data-calendar-day-dialog aria-labelledby="task-calendar-day-title">
-    <div class="shell-dialog-heading task-calendar-day-head">
-        <div class="task-calendar-day-heading">
-            <h2 id="task-calendar-day-title" data-calendar-day-title>Задачи дня</h2>
-            <span class="ui-count" data-calendar-day-count>0</span>
+    <section class="ui-card task-calendar-day-panel" data-calendar-day-panel aria-labelledby="task-calendar-day-title" hidden>
+        <div class="task-calendar-day-head">
+            <div class="task-calendar-day-heading">
+                <h2 id="task-calendar-day-title" data-calendar-day-title aria-live="polite">Задачи дня</h2>
+                <span class="ui-count" data-calendar-day-count>0</span>
+            </div>
         </div>
-        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть список дня">{{ icon('close') }}</button>
-    </div>
-    <ul class="task-calendar-day-list" data-calendar-day-list></ul>
-</dialog>
+        <ul class="task-calendar-day-list" data-calendar-day-list></ul>
+        <p class="task-calendar-day-empty" data-calendar-day-empty hidden>На этот день задач нет.</p>
+    </section>
+</div>
 
 {% if _cards %}
 <div hidden aria-hidden="true">

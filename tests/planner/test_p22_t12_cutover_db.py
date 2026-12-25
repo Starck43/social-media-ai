@@ -793,6 +793,7 @@ async def test_backfill_uses_one_locked_selection_for_alias_and_record(workspace
                 queries = [q for q in sql if "FROM t12_drill.agent_task_sources" in q]
                 assert len(queries) == 1
                 assert "FOR SHARE" in queries[0] and "ORDER BY" in queries[0]
+                assert "t12_drill.agent_tasks" not in queries[0]
                 alias = (await db.scalars(select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_id=row.id))).one()
                 record = (await db.scalars(select(TaskBackfillRecord).filter_by(run_id=run.id))).one()
                 assert record.details["source_ids"] == ids

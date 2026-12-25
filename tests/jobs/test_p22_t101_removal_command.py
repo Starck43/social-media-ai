@@ -94,9 +94,18 @@ async def test_non_fk_reference_in_another_workspace_stops_before_ddl(drill, wor
         async with async_session_maker() as db:
             assert await db.scalar(select(type(row).tenant_id).filter_by(tenant_id=other)) == other
             assert await check_guards(db) is True
+        if reference == "brief":
+            # The hold must survive until the synthetic workspace itself is deleted.
+            with pytest.raises(DBAPIError, match="Brief writer tombstone must remain for its workspace"):
+                async with async_session_maker() as db, db.begin():
+                    await db.delete(row)
+                    await db.flush()
+            async with async_session_maker() as db:
+                assert await db.scalar(select(MorningBriefWriter.writer).filter_by(tenant_id=other)) == "hold"
     finally:
-        async with async_session_maker() as db, db.begin():
-            await db.delete(row)
+        if reference == "alias":
+            async with async_session_maker() as db, db.begin():
+                await db.delete(row)
 
 
 async def test_scope_is_checked_before_touching_any_store(drill, workspace):

@@ -4,12 +4,12 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event, select, text, update
 
 from app.core.access_catalog import resource_for, workspace_grants
 from app.core.database import async_engine, async_session_maker
 from app.core.permissions import permission_scope
-from app.models import Source
+from app.models import Source, TenantUser, WorkspaceRole
 from app.models.managers.tenant_manager import tenant_users
 from app.services.collection.source_deletion import delete_source
 from app.types import SourceType
@@ -28,7 +28,7 @@ async def _request(workspace, *, legacy=True, other=False):
     tenant = workspace.tenants[0].id
     user = workspace.other_user if other else workspace.user
     memberships = await tenant_users.web_memberships(user.id)
-    grants = workspace_grants("viewer" if other else "owner")
+    grants = await tenant_users.member_grants(next(row for row in memberships if row.tenant_id == tenant))
     if not legacy:
         grants = frozenset(pair for pair in grants if pair[0] != resource_for("agenttask").model_name)
     perms = WebPerms(user, memberships, tenant, grants)
@@ -136,9 +136,14 @@ async def test_source_pages_hide_owner_without_historical_grant(drill, workspace
         assert f"№{owner.id}" not in detail["delete_blocker"]
 
 
-async def test_mapped_private_reader_is_not_named_to_another_member(drill, workspace, vk_sources):
+@pytest.mark.parametrize("surface", ["pages", "post"])
+async def test_mapped_private_reader_is_not_named_to_another_member(drill, workspace, vk_sources, surface):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import create_application
     from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
     from app.services.planner.canonical_tasks import CreateTask, task_service
+    from tests.shared.web_session import session_cookie
 
     own = vk_sources[0]
     with workspace.scope():
@@ -146,6 +151,13 @@ async def test_mapped_private_reader_is_not_named_to_another_member(drill, works
         task = await task_service.create(CreateTask(title="Private counterpart", visibility="private"))
         async with async_session_maker() as db, db.begin():
             await seed_source_links(db, linked.id, [own])
+            # A manager can inspect schedules and delete sources but cannot open another user's private card.
+            role = await db.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "manager"))
+            await db.execute(
+                update(TenantUser)
+                .where(TenantUser.tenant_id == workspace.tenants[0].id, TenantUser.user_id == workspace.other_user.id)
+                .values(role_id=role)
+            )
             db.add(
                 LegacyTaskId(
                     tenant_id=workspace.tenants[0].id,
@@ -156,9 +168,25 @@ async def test_mapped_private_reader_is_not_named_to_another_member(drill, works
             )
         owner_page = await _sources_overview(await _request(workspace), group_by_platform=True)
         assert linked.name in owner_page["delete_blockers"][own]
-        with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
+        with permission_scope(workspace.other_user, member_grants=workspace_grants("manager")):
             request = await _request(workspace, other=True)
             assert request.state.web_perms.can("agenttask", "view")
+            assert request.state.web_perms.can("source", "delete")
+            if surface == "post":
+                app = create_application()
+                async with AsyncClient(
+                    transport=ASGITransport(app=app),
+                    base_url="http://testserver",
+                    cookies={"session": session_cookie(workspace.other_user, workspace.tenants[0].id)},
+                    follow_redirects=True,
+                ) as client:
+                    response = await client.post(
+                        f"/sources/{own}/delete", data={"_csrf": app.state.csrf_manager.generate_token()}
+                    )
+                    assert response.status_code == 200 and response.url.path == f"/sources/{own}"
+                    assert "Активных задач: 1" in response.text
+                    assert linked.name not in response.text and f"№{linked.id}" not in response.text
+                return
             overview = await _sources_overview(request, group_by_platform=True)
             detail = await _source_detail_data(request, own)
             assert not detail["schedules"] and not detail["canonical_tasks"]

@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id
 from app.models.managers.base_manager import BaseManager
+from app.models.managers.job_manager import valid_job_key
 from app.services.ai.budget_admission import (
     BudgetAdmissionDenied,
     BudgetAdmissionUnavailable,
@@ -27,6 +28,7 @@ from .personal_billing_manager import (
     POLICY_VERSION,
     PersonalBillingError,
     PersonalBillingUnavailable,
+    payer_schedule_query,
 )
 
 CACHE_RATE_FIELDS = (
@@ -223,15 +225,15 @@ class PersonalLLMBillingManager(BaseManager):
         if not settings.PERSONAL_BILLING_ENABLED:
             raise PersonalBillingUnavailable("Personal billing is not enabled")
         tenant_id = current_tenant_id()
-        if type(tenant_id) is not int or tenant_id <= 0:
+        if not valid_job_key(tenant_id):
             raise PersonalBillingError("Workspace execution scope is required")
         actor_id = self._actor_id()
         execution_values = dict(execution or {})
         task_id = execution_values.get("agent_task_id")
         initiated_by_id = execution_values.get("initiated_by_user_id")
-        if task_id is not None and (type(task_id) is not int or task_id <= 0):
+        if task_id is not None and not valid_job_key(task_id):
             raise PersonalBillingError("Invalid task execution identity")
-        if initiated_by_id is not None and (type(initiated_by_id) is not int or initiated_by_id <= 0):
+        if initiated_by_id is not None and not valid_job_key(initiated_by_id):
             raise PersonalBillingError("Invalid trusted task initiator identity")
         now = None
         dispatch_id = dispatch_id or uuid4().hex
@@ -252,20 +254,16 @@ class PersonalLLMBillingManager(BaseManager):
                 raise PersonalBillingUnavailable("Workspace is inactive")
             payer_hint = actor_id
             if task_id is not None:
-                from .personal_billing_manager import require_schedule_payer_storage
-
-                await require_schedule_payer_storage(session)
-                consent_hint = (
-                    await session.execute(
-                        select(TaskBillingPayer)
-                        .where(TaskBillingPayer.agent_task_id == task_id, TaskBillingPayer.tenant_id == tenant_id)
-                        .order_by(TaskBillingPayer.consent_version.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if consent_hint is None:
+                schedule = await payer_schedule_query(session, tenant_id, task_id)
+                latest_payer = (
+                    select(TaskBillingPayer.payer_user_id)
+                    .where(TaskBillingPayer.agent_task_id == task_id, TaskBillingPayer.tenant_id == tenant_id)
+                    .order_by(TaskBillingPayer.consent_version.desc())
+                    .limit(1)
+                )
+                payer_hint = await session.scalar(latest_payer)
+                if payer_hint is None:
                     raise PersonalBillingUnavailable("Task payer consent is missing")
-                payer_hint = consent_hint.payer_user_id
             user_ids = sorted({value for value in (payer_hint, initiated_by_id or actor_id) if value is not None})
             active_user_ids = (
                 set(
@@ -314,27 +312,10 @@ class PersonalLLMBillingManager(BaseManager):
             if initiated_by_id is not None:
                 receipt["initiated_by_user_id"] = initiated_by_id
             if task_id is not None:
-                from ..scheduling.agent_task import AgentTask
-
-                task = (
-                    await session.execute(
-                        select(AgentTask)
-                        .where(AgentTask.id == task_id, AgentTask.tenant_id == tenant_id)
-                        .with_for_update()
-                    )
-                ).scalar_one_or_none()
-                consent = (
-                    await session.execute(
-                        select(TaskBillingPayer)
-                        .where(TaskBillingPayer.agent_task_id == task_id, TaskBillingPayer.tenant_id == tenant_id)
-                        .order_by(TaskBillingPayer.consent_version.desc())
-                        .limit(1)
-                        .with_for_update()
-                    )
-                ).scalar_one_or_none()
-                if task is None or consent is None:
-                    raise PersonalBillingUnavailable("Task payer consent is missing")
-                payer_id = consent.payer_user_id
+                task = await session.scalar(schedule.with_for_update())
+                payer_id = await session.scalar(latest_payer.with_for_update())
+                if task is None or payer_id is None or payer_id != payer_hint:
+                    raise PersonalBillingUnavailable("Task payer consent is missing or changed")
                 if payer_id not in active_user_ids or (
                     initiated_by_id is not None and initiated_by_id not in active_user_ids
                 ):
@@ -434,6 +415,7 @@ class PersonalLLMBillingManager(BaseManager):
                         PersonalBillingAccount.configured_at.is_not(None),
                         PersonalBillingAccount.policy_version == POLICY_VERSION,
                     )
+                    .execution_options(populate_existing=True)
                     .with_for_update()
                 )
             ).scalar_one_or_none()
@@ -491,6 +473,7 @@ class PersonalLLMBillingManager(BaseManager):
                 await session.execute(
                     select(PersonalLLMBudgetDay)
                     .where(PersonalLLMBudgetDay.account_id == account.id, PersonalLLMBudgetDay.utc_day == day)
+                    .execution_options(populate_existing=True)
                     .with_for_update()
                 )
             ).scalar_one_or_none()

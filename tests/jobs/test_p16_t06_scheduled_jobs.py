@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from pathlib import Path
-from types import ModuleType, SimpleNamespace as NS
+from types import ModuleType
+from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
@@ -44,7 +45,7 @@ def test_permission_errors_are_not_generic_io_errors():
 
 
 def test_calendar_sync_is_a_safe_log_label_and_unknown_stays_bounded():
-    from app.jobs.dispatcher import DISPATCHER_PAYLOAD_KEYS, _log_job_type, _LOG_JOB_TYPES
+    from app.jobs.dispatcher import _LOG_JOB_TYPES, DISPATCHER_PAYLOAD_KEYS, _log_job_type
 
     assert "calendar.sync" in _LOG_JOB_TYPES
     assert _log_job_type("calendar.sync") == "calendar.sync"
@@ -99,9 +100,7 @@ def _calendar_module():
         "sqlalchemy": _module("sqlalchemy", select=lambda *_a, **_k: _FakeQuery()),
         "app.core.database": _module("database", async_session_maker=lambda: _FakeSession()),
         "app.core.permissions": _module("permissions", permission_scope=lambda _user: _FakeSession()),
-        "app.core.tenant_context": _module(
-            "tenant_context", current_tenant_id=lambda: 5, is_bypass=lambda: False
-        ),
+        "app.core.tenant_context": _module("tenant_context", current_tenant_id=lambda: 5, is_bypass=lambda: False),
         "app.models": _module(
             "models",
             User=NS(id=_FakeColumn()),
@@ -119,9 +118,7 @@ def _calendar_module():
             PROVIDERS=("fake",),
             calendar_service=NS(sync=AsyncMock(return_value={"state": "ok", "events": 0})),
         ),
-        "app.services.planner.tasks": _module(
-            "planner_tasks", planner_service=NS(_actor=AsyncMock(return_value=None))
-        ),
+        "app.services.planner.tasks": _module("planner_tasks", planner_service=NS(_actor=AsyncMock(return_value=None))),
         "app.types": _module("types", ActionType=NS(UPDATE="update")),
         "app.jobs.dispatcher": _module("dispatcher"),  # only the constant mirror is used
     }
@@ -168,6 +165,10 @@ def test_calendar_sync_trusted_keys_match_dispatcher_contract():
 # --- catalog execution: scheduled payer identity ---------------------------
 
 
+class _PersonalBillingError(PermissionError):
+    pass
+
+
 class _PersonalBillingUnavailable(RuntimeError):
     pass
 
@@ -193,7 +194,9 @@ def _catalog_execution(resolve_side_effect=None, resolve_return=None, workspace_
                 resolve_scheduled_workspace_owner=payer.resolve_scheduled_workspace_owner,
             ),
             "app.models.managers.personal_billing_manager": _module(
-                "personal_billing_manager", PersonalBillingUnavailable=_PersonalBillingUnavailable
+                "personal_billing_manager",
+                PersonalBillingUnavailable=_PersonalBillingUnavailable,
+                PersonalBillingError=_PersonalBillingError,
             ),
             "app.models": _module(
                 "models",
@@ -272,6 +275,21 @@ async def test_scheduled_learn_falls_back_to_workspace_owner():
 
     assert await execution.run_with_job_catalog(_job("learn"), handler, {}) == {"status": "ok"}
     payer.resolve_scheduled_workspace_owner.assert_awaited_once_with(tenant_id=5)
+
+
+@pytest.mark.asyncio
+async def test_invalid_schedule_cannot_fall_back_to_workspace_owner():
+    execution, _context, payer = _catalog_execution(
+        resolve_side_effect=_PersonalBillingError("retired_schedule_reference"),
+        workspace_owner_return=NS(user_id=9),
+    )
+
+    async def handler(payload):
+        raise AssertionError("an invalid reference must not open the owner's catalog")
+
+    result = await execution.run_with_job_catalog(_job("learn"), handler, {})
+    assert result == {"status": "skipped", "reason": "task_payer_unavailable"}
+    payer.resolve_scheduled_workspace_owner.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -359,9 +377,7 @@ def _handlers_module(memberships):
 
     tenant_users = NS(filter=lambda **_kwargs: _AwaitableQuery(memberships))
     imports = {
-        "app.jobs.source_activity": _module(
-            "source_activity", source_in_task_platform_scope=lambda *_a, **_k: True
-        ),
+        "app.jobs.source_activity": _module("source_activity", source_in_task_platform_scope=lambda *_a, **_k: True),
         "app.services.monitoring": _module("monitoring", selection=NS()),
         "app.services.social.credentials": _module(
             "credentials", AuthorizationRequired=type("AuthorizationRequired", (Exception,), {})

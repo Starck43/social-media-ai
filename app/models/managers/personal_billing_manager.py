@@ -25,12 +25,25 @@ POLICY_VERSION = "personal-daily-cap-v1"
 MAX_USD = Decimal("999999999.999999999")
 
 
-async def require_schedule_payer_storage(session) -> None:
-    """A retained consent or job initiator alone cannot authorize a retired schedule."""
-    from app.tasks.schedule_storage import legacy_schedules_available
+async def payer_schedule_query(session, tenant_id: int, task_id: int, *, explicit_worker: bool = False):
+    """Check storage before reading consent, without taking the schedule lock early."""
+    from app.models.managers.job_manager import JobManager
+    from app.tasks.schedule_storage import ScheduleRetired
 
-    if not await legacy_schedules_available(session):
-        raise PersonalBillingError("retired_schedule_reference")
+    try:
+        query = await JobManager.schedule_reference_query(session, tenant_id, task_id, explicit_worker=explicit_worker)
+    except ScheduleRetired as error:
+        raise PersonalBillingError("retired_schedule_reference") from error
+    if query is None:
+        raise PersonalBillingError("Workspace task scope is required")
+    return query
+
+
+async def require_payer_schedule(session, tenant_id: int, task_id: int, *, explicit_worker: bool = False) -> None:
+    """A retained consent or job initiator alone cannot authorize an absent schedule."""
+    query = await payer_schedule_query(session, tenant_id, task_id, explicit_worker=explicit_worker)
+    if await session.scalar(query) is None:
+        raise PersonalBillingError("Task is absent from the requested workspace")
 
 
 def validated_daily_limit(value: Decimal | int | str) -> Decimal:
@@ -367,22 +380,14 @@ class PersonalBillingManager(BaseManager):
 
         actor_id = self._actor_id()
         tenant_id = current_tenant_id()
-        if type(task_id) is not int or task_id <= 0 or type(tenant_id) is not int or tenant_id <= 0:
-            raise PersonalBillingError("Workspace task scope is required")
         async with self._get_owned_session() as session:
-            await require_schedule_payer_storage(session)
-            from ..scheduling.agent_task import AgentTask
-
+            schedule = await payer_schedule_query(session, tenant_id, task_id)
             workspace = (
                 await session.execute(
                     select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update()
                 )
             ).scalar_one_or_none()
-            task = (
-                await session.execute(
-                    select(AgentTask).where(AgentTask.id == task_id, AgentTask.tenant_id == tenant_id).with_for_update()
-                )
-            ).scalar_one_or_none()
+            task = await session.scalar(schedule.with_for_update())
             user = (
                 await session.execute(
                     select(User).where(User.id == actor_id, User.is_active.is_(True)).with_for_update()
@@ -410,13 +415,6 @@ class PersonalBillingManager(BaseManager):
             )
             if not any(("agenttask", ActionType.UPDATE) in workspace_grants(role) for role in roles):
                 raise PersonalBillingError("Fresh workspace task edit permission is required")
-            user = (
-                await session.execute(
-                    select(User).where(User.id == actor_id, User.is_active.is_(True)).with_for_update()
-                )
-            ).scalar_one_or_none()
-            if user is None:
-                raise PersonalBillingError("Active account owner is required")
             account = (
                 await session.execute(
                     select(PersonalBillingAccount)
@@ -459,19 +457,8 @@ class PersonalBillingManager(BaseManager):
         from ..tenancy.tenant import Tenant
         from ..tenancy.tenant_user import TenantUser
 
-        if type(task_id) is not int or task_id <= 0 or type(tenant_id) is not int or tenant_id <= 0:
-            raise PersonalBillingError("Explicit task and workspace ids are required")
         async with self._get_owned_session() as session:
-            await require_schedule_payer_storage(session)
-            from ..scheduling.agent_task import AgentTask
-
-            task = (
-                await session.execute(
-                    select(AgentTask.id).where(AgentTask.id == task_id, AgentTask.tenant_id == tenant_id)
-                )
-            ).scalar_one_or_none()
-            if task is None:
-                raise PersonalBillingError("Task is absent from the requested workspace")
+            await require_payer_schedule(session, tenant_id, task_id, explicit_worker=True)
             workspace = (
                 await session.execute(select(Tenant.id).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)))
             ).scalar_one_or_none()
@@ -643,6 +630,7 @@ class PersonalBillingManager(BaseManager):
         """Let the active account owner consent to one exact receipt or attempt identity."""
         import re
 
+        from ..billing.billing import PersonalBillingAccount
         from ..billing.ledger import PersonalLegacyAttributionConsent
         from ..identity.user import User
         from ..llm.llm_attempt import LLMAttempt

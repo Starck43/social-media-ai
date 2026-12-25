@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from app.models.billing import PersonalBillingAccount, TaskBillingPayer
+    from app.models.billing import PersonalBillingAccount
 
 
 @dataclass(frozen=True)
@@ -95,10 +95,10 @@ async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
 
     from app.core.database import async_session_maker
     from app.models import Job
-    from app.models.managers.personal_billing_manager import require_schedule_payer_storage
+    from app.models.managers.personal_billing_manager import require_payer_schedule
 
     async with async_session_maker() as session:
-        await require_schedule_payer_storage(session)
+        await require_payer_schedule(session, tenant_id, task_id, explicit_worker=True)
         value = (
             await session.execute(
                 select(Job.initiated_by_user_id)
@@ -143,12 +143,13 @@ async def consent_current_user_as_task_payer(task_id: int):
         from app.core.database import async_session_maker
         from app.core.permissions import get_current_user
         from app.core.tenant_context import current_tenant_id
-        from app.models.managers.personal_billing_manager import require_schedule_payer_storage
+        from app.models.managers.personal_billing_manager import require_payer_schedule
 
         actor = get_current_user()
-        user_id = await _active_actor_in_tenant(getattr(actor, "id", None), current_tenant_id())
+        tenant_id = current_tenant_id()
+        user_id = await _active_actor_in_tenant(getattr(actor, "id", None), tenant_id)
         async with async_session_maker() as session:
-            await require_schedule_payer_storage(session)
+            await require_payer_schedule(session, tenant_id, task_id)
         return OwnerModePayer(user_id=user_id, payer_user_id=user_id, agent_task_id=task_id)
     from app.models import PersonalBillingAccount
 

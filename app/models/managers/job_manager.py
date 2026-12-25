@@ -9,9 +9,8 @@ from .base_manager import BaseManager
 from .job_lifecycle import JobLifecycleMixin
 
 if TYPE_CHECKING:
+    from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
-
-    from app.jobs.claim_outcomes import JobClaim, JobOutcomeReceipt
 
     from ..scheduling.job import Job
 
@@ -377,6 +376,43 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         return tenant_id
 
     @classmethod
+    async def schedule_reference_query(
+        cls,
+        session: AsyncSession,
+        tenant_id: int,
+        task_id: int,
+        *,
+        job_type: str | None = None,
+        active_only: bool = False,
+        explicit_worker: bool = False,
+    ) -> Select | None:
+        """Prepare an ID-only read. The caller chooses lock strength and when to acquire it.
+
+        A worker with an explicit workspace may run outside a request. It
+        cannot override an existing selection or use platform bypass.
+        """
+        from sqlalchemy import select
+
+        from app.core.tenant_context import current_tenant_id, is_bypass
+
+        selected = current_tenant_id()
+        if (
+            is_bypass()
+            or not valid_job_key(tenant_id)
+            or (selected is None and not explicit_worker)
+            or (selected is not None and (not valid_job_key(selected) or selected != tenant_id))
+            or not valid_job_key(task_id)
+        ):
+            return None
+        schedule = await cls._schedule_model(session)
+        query = select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.id == task_id)
+        if job_type is not None:
+            query = query.where(schedule.job_type == job_type)
+        if active_only:
+            query = query.where(schedule.is_active.is_(True))
+        return query
+
+    @classmethod
     async def schedule_reference_exists(
         cls,
         session: AsyncSession,
@@ -388,28 +424,14 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         lock: bool = False,
     ) -> bool:
         """Check an issued reference in the caller's transaction without loading worker inputs."""
-        from sqlalchemy import select
-
-        from app.core.tenant_context import current_tenant_id, is_bypass
-
-        selected = current_tenant_id()
-        if (
-            is_bypass()
-            or not valid_job_key(selected)
-            or not valid_job_key(tenant_id)
-            or selected != tenant_id
-            or not valid_job_key(task_id)
-        ):
-            return False
         try:
-            schedule = await cls._schedule_model(session)
+            query = await cls.schedule_reference_query(
+                session, tenant_id, task_id, job_type=job_type, active_only=active_only
+            )
         except ScheduleRetired:
             return False
-        query = select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.id == task_id)
-        if job_type is not None:
-            query = query.where(schedule.job_type == job_type)
-        if active_only:
-            query = query.where(schedule.is_active.is_(True))
+        if query is None:
+            return False
         if lock:
             query = query.with_for_update(read=True)
         return await session.scalar(query) is not None
@@ -712,7 +734,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
 
     async def source_progress_jobs(self, source_id: int, limit: int = 10) -> list:
         """Recent jobs relevant to this source, without retroactive history matching."""
-        from sqlalchemy import String, and_, cast, func, or_, select
+        from sqlalchemy import String, and_, cast, or_, select
         from sqlalchemy.dialects.postgresql import JSONB
 
         from app.core.database import async_session_maker

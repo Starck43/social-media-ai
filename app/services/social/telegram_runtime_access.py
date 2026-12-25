@@ -18,6 +18,7 @@ from app.core.permissions import get_current_user
 from app.jobs.claim_outcomes import JobClaim
 from app.models import Job, PersonalBillingAccount, TaskBillingPayer, Tenant, TenantUser, User, WorkspaceRole
 from app.models.managers.job_lifecycle import JobLifecycleMixin, claimed_task_run
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.models.managers.personal_billing_manager import POLICY_VERSION
 from app.services.billing.payer import resolve_scheduled_task_payer
 from app.services.social.connector_authorizations import AuthorizationUnavailable
@@ -61,6 +62,11 @@ def _check_context(selection, claim, actor_id=None):
     if (
         type(claim) is not JobClaim
         or claim.tenant_id != selection.tenant_id
+        or not all(valid_job_key(value) for value in (claim.tenant_id, claim.job_id, claim.attempts))
+        or any(
+            value is not None and not valid_job_key(value)
+            for value in (claim.agent_task_id, claim.initiated_by_user_id, claim.task_run_id)
+        )
         or claim.job_type not in ("collect", "task.execute")
         or (claim.initiated_by_user_id is None and claim.agent_task_id is None)
     ):
@@ -94,16 +100,11 @@ async def _job(session, selection, claim, *, lock=False):
 
 
 async def _require_schedule(session, claim, *, lock=False):
-    if claim.agent_task_id is None:
-        raise AuthorizationUnavailable()
-    from app.models import AgentTask
-
-    # Consent writers first lock Tenant, then AgentTask. Taking matching SHARE
-    # locks prevents a new "latest consent" phantom until this transaction ends.
-    task = select(AgentTask.id).where(AgentTask.id == claim.agent_task_id, AgentTask.tenant_id == claim.tenant_id)
-    if lock:
-        task = task.with_for_update(read=True)
-    if (await session.execute(task)).scalar_one_or_none() is None:
+    # Match the consent writer's tenant then schedule order. SHARE blocks
+    # a newer consent until the output transaction ends.
+    if claim.agent_task_id is None or not await JobManager.schedule_reference_exists(
+        session, claim.tenant_id, claim.agent_task_id, lock=lock
+    ):
         raise AuthorizationUnavailable()
 
 

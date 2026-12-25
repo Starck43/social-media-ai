@@ -125,3 +125,14 @@ async def test_payer_and_telegram_after_committed_contraction(drill, workspace):
         assert (await resolve_scheduled_task_payer(task_id=schedule.id, tenant_id=tenant)).user_id == workspace.user.id
         async with async_session_maker() as db:
             await _require_schedule(db, claim, lock=True)
+
+
+@pytest.mark.parametrize("kind, size", [("receipt", 32), ("attempt", 64)])
+async def test_absent_history_cannot_create_attribution(drill, workspace, kind, size):
+    from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
+    from app.services.billing.payer import consent_legacy_identity
+
+    with workspace.scope():
+        await configure_current_personal_account("5")
+        with pytest.raises(PersonalBillingUnavailable, match="Exact legacy financial identity is unavailable"):
+            await consent_legacy_identity(source_kind=kind, source_identity="f" * size)

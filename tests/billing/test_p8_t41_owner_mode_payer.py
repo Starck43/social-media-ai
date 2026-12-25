@@ -4,11 +4,10 @@ Source-only: real `app/services/billing/payer.py` over local doubles. No DB,
 provider or personal account is touched.
 """
 
-import sys
 import unittest
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 from sqlalchemy import Column, Integer
 
@@ -59,7 +58,7 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
                 PersonalBillingAccount=SimpleNamespace(objects=self.manager),
             ),
             "app.models.managers.personal_billing_manager": _module(
-                "personal_billing_manager", require_schedule_payer_storage=self.schedule_storage
+                "personal_billing_manager", require_payer_schedule=self.schedule_storage
             ),
             "app.models.managers.tenant_manager": _module(
                 "tenant_manager",
@@ -119,7 +118,7 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.payer_user_id, 7)
         self.assertEqual(result.agent_task_id, 42)
         self.manager.consent_task_payer.assert_not_awaited()
-        self.schedule_storage.assert_awaited_once()
+        self.schedule_storage.assert_awaited_once_with(ANY, 3, 42)
 
     async def test_consent_refuses_inactive_actor(self):
         self.state["actor"] = None
@@ -130,7 +129,7 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.payer.resolve_scheduled_task_payer(task_id=42, tenant_id=3)
         self.assertEqual(result.user_id, 7)
         self.manager.resolve_task_payer.assert_not_awaited()
-        self.schedule_storage.assert_awaited_once()
+        self.schedule_storage.assert_awaited_once_with(ANY, 3, 42, explicit_worker=True)
 
     async def test_worker_resolves_manual_initiator_behind_a_scheduled_job(self):
         # Scheduled admission stores no initiator, so the newest job is NULL and

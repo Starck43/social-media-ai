@@ -53,7 +53,7 @@ async def run_with_job_catalog(job, handler, payload):
             members = await tenant_users.web_memberships(owner_id) if user else []
             if user is None or not any(m.tenant_id == job.tenant_id for m in members):
                 raise PermissionError("Job has no active personal catalog owner")
-    except PermissionError:
+    except PermissionError as error:
         if job.job_type not in _SKIPPABLE_JOB_TYPES:
             raise
         # Initiator-less scheduled memory/analysis jobs may fall back to the
@@ -62,6 +62,11 @@ async def run_with_job_catalog(job, handler, payload):
         # initiator is never overridden, and digest is never rescued here.
         owner_id = None
         if schedule_id is not None and job.initiated_by_user_id is None:
+            from app.models.managers.personal_billing_manager import PersonalBillingError
+
+            # An invalid schedule cannot acquire another user's catalog.
+            if isinstance(error, PersonalBillingError):
+                return {"status": "skipped", "reason": "task_payer_unavailable"}
             try:
                 from app.services.billing.payer import resolve_scheduled_workspace_owner
 

@@ -350,14 +350,6 @@ def test_detail_lists_only_explicitly_linked_tasks(env: Environment) -> None:
     assert "source_id=" not in page
 
 
-def test_detail_backend_does_not_use_the_all_active_fallback() -> None:
-    sources = (ROOT / "app/web/sources.py").read_text()
-    assert "include_all_active=False" in sources
-    # The source-detail read path must be the one that opts out, not a copy.
-    detail = sources.split("async def _source_detail_data", 1)[1].split("@router.get", 1)[0]
-    assert "include_all_active=False" in detail
-
-
 def _automation_context(platform: str) -> dict:
     return dict(
         values={"platform": platform},

@@ -15,7 +15,9 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("width,height,theme", [(390, 844, "dark"), (844, 390, "light"), (1440, 900, "light")])
+@pytest.mark.parametrize(
+    "width,height,theme", [(375, 812, "light"), (390, 844, "dark"), (844, 390, "light"), (1440, 900, "light")]
+)
 def test_context_at_composer_and_commands(width, height, theme):
     alpine = Path(environ.get("T150_ALPINE_JS", "/nonexistent/alpine.js"))
     if not alpine.is_file():
@@ -61,6 +63,9 @@ def test_context_at_composer_and_commands(width, height, theme):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, executable_path=environ.get("T150_CHROMIUM_BIN"))
         page = browser.new_page(viewport={"width": width, "height": height}, has_touch=width < 1200, color_scheme=theme)
+        safe = {"top": 31, "right": 29, "bottom": 34, "left": 21} if width == 375 else {}
+        if safe:
+            page.context.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": safe})
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.add_init_script(
             f"sessionStorage.setItem('chat.workspace.panel','open');localStorage.setItem('theme','{theme}')"
@@ -72,20 +77,30 @@ def test_context_at_composer_and_commands(width, height, theme):
         commands = page.locator("#chat-quick-commands")
         shortcut = page.get_by_role("button", name="Контекст", exact=True)
         command_toggle = page.get_by_role("button", name="Команды", exact=True)
-        expect(page.get_by_text("Long synthetic conversation item 120", exact=True)).to_be_visible()
+        expect(page.locator(".chat-row-user .chat-bubble-user .whitespace-pre-wrap").last).to_have_text(
+            "Long synthetic conversation item 120"
+        )
         expect(page.locator("[data-chat-dock-toggle]")).to_have_count(0)
         if width >= 1200:
             expect(panel).to_be_visible()
             assert not panel.evaluate("e => e.matches(':modal')")
             expect(shortcut).not_to_be_visible()
             expect(commands).to_be_visible()
+            header_toggle = page.locator("#page-actions .chat-panel-tab")
+            header_toggle.click()
+            expect(panel).not_to_be_visible()
+            header_toggle.press("Enter")
+            expect(panel).to_be_visible()
+            expect(panel).to_be_focused()
+            assert not panel.evaluate("e => e.matches(':modal')")
+            assert posts == []
             assert not errors, errors
             browser.close()
             return
         expect(panel).not_to_be_visible()
         shell = page.locator("#page-content")
         padding = shell.evaluate("e => parseInt(getComputedStyle(e).paddingBottom)")
-        assert padding == (64 if height > width else 0)
+        assert padding == (64 if height > width else 0) + safe.get("bottom", 0)
         expect(commands).not_to_be_visible()
         composer.fill("Не отправлять. Черновик")
         shortcut.scroll_into_view_if_needed()
@@ -94,10 +109,24 @@ def test_context_at_composer_and_commands(width, height, theme):
         shortcut.click()
         expect(panel).to_be_visible()
         assert panel.evaluate("e => e.matches(':modal')")
+        if safe:
+            panel.evaluate(
+                "async e => { e.getBoundingClientRect(); await Promise.all(e.getAnimations().map(a => a.finished)); }"
+            )
+            padding_sides = panel.evaluate(
+                """e => ['Top','Right','Bottom','Left'].map(k => parseFloat(getComputedStyle(e)['padding'+k]))"""
+            )
+            assert padding_sides == list(safe.values())
+            heading = panel.locator(".chat-panel-heading").bounding_box()
+            assert heading["y"] >= safe["top"] and heading["x"] >= safe["left"]
+            assert heading["x"] + heading["width"] <= width - safe["right"] + 1
         assert panel.get_by_role("tab").count() == 4
         tabs = panel.get_by_role("tablist").bounding_box()
         service = panel.get_by_role("link", name="Подключить или проверить сервис").bounding_box()
         assert service["y"] - tabs["y"] - tabs["height"] >= 8
+        assert panel.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+        page.evaluate("document.getElementById('chat-message-input').focus()")
+        assert panel.evaluate("e => e.contains(document.activeElement)")
         page.keyboard.press("Tab")
         assert panel.evaluate("e => e.contains(document.activeElement)")
         page.keyboard.press("Escape")
@@ -114,6 +143,16 @@ def test_context_at_composer_and_commands(width, height, theme):
         assert help_button.bounding_box()["height"] >= 44
         help_button.click()
         expect(composer).to_have_value(re.compile("/help"))
+        command_toggle.click()
+        expect(commands).not_to_be_visible()
+        shortcut.click()
+        page.set_viewport_size({"width": 1280, "height": 800})
+        expect(shortcut).to_be_hidden()
+        expect(panel).to_be_visible()
+        assert not panel.evaluate("e => e.matches(':modal')")
+        page.set_viewport_size({"width": width, "height": height})
+        expect(panel).not_to_be_visible()
+        expect(composer).to_have_value(re.compile("Не отправлять.*", re.S))
         assert posts == []
         assert not errors, errors
         browser.close()

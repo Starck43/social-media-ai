@@ -426,7 +426,7 @@ body[data-shell-section="chat"] .shell-page-heading:has(~ .chat-page) {
 @media(max-width:380px) {
     .chat-page { padding-inline:0; }
     .chat-composer { padding:8px; margin-inline:0; }
-    .chat-workspace-panel { padding:10px; max-width:100%; box-sizing:border-box; }
+    .chat-workspace-panel { max-width:100%; }
     .chat-panel-tabs { gap:2px; }
     .chat-panel-tabs button { padding:4px 6px; font-size:11px; }
 }

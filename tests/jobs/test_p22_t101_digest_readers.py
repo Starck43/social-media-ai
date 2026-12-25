@@ -17,6 +17,7 @@ from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
+from tests.jobs.test_p22_t98_digest_custody_db import custody as custody
 from tests.jobs.test_p22_t98_native_digest_db import DUE, LATE, NEXT, _dispatch, _stored
 from tests.jobs.test_p22_t98_native_digest_db import isolated_target as isolated_target
 from tests.jobs.test_p22_t98_native_digest_db import native as native
@@ -367,3 +368,142 @@ async def test_manual_digest_after_committed_contraction_and_restoration(workspa
             assert await lock_digest_schedule(db, tenant, task.id)
             assert await db.get(DigestRun, ref.run_id) is None
             await db.rollback()
+
+
+@pytest.mark.parametrize("changed", ["alias", "timezone"])
+async def test_native_authority_sees_intervening_commit(workspace, native, delivery, changed):
+    from app.models import Tenant
+
+    with workspace.scope():
+        async with async_session_maker() as reader:
+            sub = await reader.get(DigestSubscription, native.sid)
+            alias = await reader.get(AgentTask, native.schedule_id)
+            tenant = await reader.get(Tenant, sub.tenant_id)
+            assert await native_subscriptions._authority(reader, sub)
+            async with async_session_maker() as writer, writer.begin():
+                if changed == "alias":
+                    (await writer.get(AgentTask, alias.id)).dry_run = True
+                else:
+                    (await writer.get(Tenant, tenant.id)).timezone = "UTC"
+            assert not alias.dry_run and tenant.timezone == sub.native_timezone
+            with pytest.raises(PermissionError, match="subscription_occurrence_unavailable"):
+                await native_subscriptions._authority(reader, sub)
+    delivery.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("changed", ["subscription", "receipt"])
+async def test_native_binding_rechecks_current_scope(workspace, native, delivery, changed):
+    from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
+
+    with workspace.scope():
+        job_id = await native_subscriptions.admit_due_subscription(native.sid, DUE, now=LATE)
+        async with async_session_maker() as reader:
+            job = await reader.get(Job, job_id)
+            sub, _, receipt, _ = await native_subscriptions.claimed_binding(reader, job)
+            async with async_session_maker() as writer, writer.begin():
+                if changed == "subscription":
+                    (await writer.get(DigestSubscription, native.sid)).creator_id = workspace.other_user.id
+                else:
+                    (await writer.get(DigestSubscriptionOccurrence, job_id)).creator_id = workspace.other_user.id
+            assert receipt.creator_id == sub.creator_id == workspace.user.id
+            with pytest.raises(PermissionError, match="subscription_occurrence_unavailable"):
+                await native_subscriptions.claimed_binding(reader, job, lock=True)
+    delivery.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("changed", ["creator", "alias", "target", "payer", "holder"])
+async def test_review_rechecks_locked_authority(workspace, custody, delivery, changed):
+    from app.models import Tenant
+    from app.models.billing.billing import PersonalBillingAccount
+    from app.services.digest import protected_handoff
+    from tests.jobs.test_p22_t98_digest_custody_db import BEFORE
+
+    with workspace.scope():
+        async with async_session_maker() as reader:
+            sub = await reader.get(DigestSubscription, custody.sid)
+            alias = await reader.get(AgentTask, custody.schedule_id)
+            tenant = await reader.get(Tenant, custody.tenant)
+            target = await reader.scalar(select(TenantChannel).filter_by(tenant_id=tenant.id))
+            payer = await reader.get(PersonalBillingAccount, custody.account_id)
+            async with async_session_maker() as writer, writer.begin():
+                if changed == "creator":
+                    (await writer.get(DigestSubscription, sub.id)).creator_id = workspace.other_user.id
+                elif changed == "alias":
+                    (await writer.get(AgentTask, alias.id)).dry_run = True
+                elif changed == "holder":
+                    (await writer.get(Tenant, tenant.id)).plan_holder_user_id = workspace.other_user.id
+                elif changed == "payer":
+                    (await writer.get(PersonalBillingAccount, payer.id)).is_active = False
+                else:
+                    (await writer.get(TenantChannel, target.id)).chat_id = "changed-target"
+            assert sub.creator_id == tenant.plan_holder_user_id == workspace.user.id
+            assert payer.is_active and not alias.dry_run and target.chat_id == "subscription-synthetic"
+            if changed == "target":
+                _, _, _, proof, _ = await protected_handoff._reviewable(reader, tenant.id, sub.id, BEFORE)
+                assert "changed-target" in proof and "subscription-synthetic" not in proof
+            else:
+                with pytest.raises(PermissionError):
+                    await protected_handoff._reviewable(reader, tenant.id, sub.id, BEFORE)
+    delivery.send.assert_not_awaited()
+
+
+async def test_review_versions_are_read_with_the_locked_rows(workspace, custody, delivery):
+    from app.services.digest import protected_handoff
+    from tests.jobs.test_p22_t98_digest_custody_db import BEFORE
+    from tests.shared.maintenance_storage import observed_sql
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            with observed_sql() as queries:
+                _, alias, _, _, version = await protected_handoff._reviewable(db, custody.tenant, custody.sid, BEFORE)
+            assert version == await db.scalar(
+                text("SELECT xmin::text FROM t12_drill.agent_tasks WHERE id=:id"), {"id": alias.id}
+            )
+            for table in ("agent_tasks", "digest_subscriptions"):
+                reads = [query for query in queries if f"FROM t12_drill.{table} " in query]
+                assert len(reads) == 1
+                assert f"{table}.xmin::text" in reads[0] and "FOR UPDATE NOWAIT" in reads[0]
+    delivery.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("marked", [False, True])
+async def test_no_subscription_resolves_no_schedule(workspace, marked):
+    from app.services.digest import restored_subscriptions as restored
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            job = Job(
+                tenant_id=workspace.tenants[0].id, agent_task_id=17, payload={restored.MARKER: {}} if marked else {}
+            )
+            with observed_schedule_imports() as imports, observed_sql() as queries:
+                if marked:
+                    with pytest.raises(PermissionError, match=restored.HOLD):
+                        await restored.candidate(db, job)
+                else:
+                    assert await restored.candidate(db, job) is None
+            assert imports == [] and not any("FROM t12_drill.agent_tasks" in query for query in queries)
+            point = await db.begin_nested()
+            await contract_schedules(db)
+            with observed_schedule_imports() as imports, pytest.raises(ScheduleRetired):
+                await restored.candidate(db, job)
+            assert imports == []
+            await point.rollback()
+            assert await check_guards(db)
+
+
+async def test_changed_handoff_never_falls_back_to_ordinary_binding(workspace, vk_sources, delivery):
+    from app.services.digest import restored_subscriptions as restored
+
+    case = await prepare(workspace, vk_sources)
+    with workspace.scope():
+        async with async_session_maker() as reader:
+            job = Job(tenant_id=workspace.tenants[0].id, agent_task_id=case.schedule_id, payload={})
+            sub = await reader.get(DigestSubscription, case.sid)
+            assert await restored.candidate(reader, job) is None
+            async with async_session_maker() as writer, writer.begin():
+                (await writer.get(DigestSubscription, case.sid)).protected_handoff = {"mode": "restored"}
+            assert sub.protected_handoff is None
+            with pytest.raises(PermissionError, match=restored.HOLD):
+                await subscriptions._binding(reader, job, lock=True)
+    delivery.send.assert_not_awaited()

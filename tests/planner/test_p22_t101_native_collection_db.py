@@ -87,7 +87,11 @@ async def test_selected_collection_without_schedule_storage(workspace, vk_source
                     result = await work_tasks.work_task_results(run.id)
                     history = await work_tasks.work_task_runs(trigger.task_id)
                 assert result["run_id"] == run.id
-                assert [source["source_id"] for source in result["sources"]] == [vk_sources[0]]
+                assert result["items"] == []
+                assert result["sources"] == [
+                    {"source_id": vk_sources[0], "staged_items": 0},
+                    {"source_id": vk_sources[0], "status": "done", "count": 0},
+                ]
                 (receipt,) = history["items"]
                 assert receipt["run_id"] == run.id and receipt["status"] == "done"
             assert not imports

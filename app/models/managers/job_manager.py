@@ -796,24 +796,9 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
 
                 payload = dict(parent.payload) if isinstance(parent.payload, dict) else {}
                 if parent.job_type in SOURCE_JOB_TYPES:
-                    snapshot = payload.get("_effective_snapshot")
-                    task_payload = snapshot.get("task_payload") if isinstance(snapshot, dict) else None
-                    source_ids = task_payload.get("source_ids") if isinstance(task_payload, dict) else None
-                    if (
-                        not isinstance(snapshot, dict)
-                        or snapshot.get("version") != 1
-                        or not isinstance(source_ids, list)
-                        or not source_ids
-                        or any(type(source_id) is not int or source_id <= 0 for source_id in source_ids)
-                        or len(source_ids) != len(set(source_ids))
-                    ):
-                        raise ValueError(
-                            "У старого запуска нет надёжного снимка источников. Создайте новый запуск из задачи."
-                        )
-                    if snapshot.get("action_type"):
-                        raise ValueError(
-                            "У задачи настроено внешнее действие. Проверьте результат и запустите её со страницы задачи."
-                        )
+                    # replay_block_reason validated this locked row's immutable snapshot.
+                    snapshot = payload["_effective_snapshot"]
+                    source_ids = snapshot["task_payload"]["source_ids"]
                     rows = (
                         await session.execute(
                             select(Source.id, Source.owner_task_id, Source.is_active)
@@ -827,10 +812,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                     jobs, task_sources, active = await self._source_activity_context(session, tenant_id)
                     if source_conflict(payload, None, jobs, task_sources, active) is not None:
                         raise ValueError("Для источника уже есть ожидающая или выполняющаяся задача.")
-                elif parent.agent_task_id is not None:
-                    raise ValueError(
-                        "Для повтора задачи откройте её страницу: там будут использованы сохранённые настройки."
-                    )
 
                 payload.pop("agent_task_id", None)
                 payload["retry_of_job_id"] = parent.id

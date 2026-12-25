@@ -32,7 +32,8 @@ def replay_block_reason(job: Any) -> str | None:
     """Return a safe operator-facing reason when a row cannot be replayed."""
     if job is None or job.status not in REPLAYABLE_STATUSES:
         return "Повторить можно только завершённый запуск."
-    if job.job_type not in REPLAYABLE_TYPES or job.job_type == "prune":
+    # A changed discriminator must never detach a canonical receipt from its run.
+    if getattr(job, "task_run_id", None) is not None or job.job_type not in REPLAYABLE_TYPES:
         return "Этот тип задания нельзя безопасно повторить из Jobs."
     result = job.result if isinstance(job.result, dict) else {}
     if outcome_unconfirmed(job.error) or job.error in {"Cancelled by operator", "Cancelled before start"}:

@@ -1518,3 +1518,91 @@ async def test_worker_refuses_invalid_or_newly_private_source(drill, workspace, 
             await writer.rollback()
         async with async_session_maker() as fresh:
             await unchanged(fresh)
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "read", "link"])
+async def test_retired_source_operations_stop_before_historical_imports(drill, workspace, vk_sources, operation):
+    from app.tasks.schedule_storage import ScheduleRetired
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
+    manager = AgentTaskManager()
+    shared = vk_sources[0]
+    with workspace.scope():
+        async with without_schedules(seal=True, sources=True), async_session_maker() as db:
+            fields = await _source_fields(db, shared, "sealed")
+            transaction = db.get_transaction()
+            with observed_schedule_imports(managers=True) as imports, pytest.raises(ScheduleRetired):
+                if operation == "create":
+                    await Source.objects.create(session=db, owner_task_id=71, **fields)
+                elif operation == "update":
+                    await Source.objects.update_by_id(shared, session=db, owner_task_id=71)
+                elif operation == "read":
+                    await manager.get_sources(71, session=db)
+                else:
+                    await manager.add_sources(71, [shared], session=db)
+            assert imports == []
+            assert db.get_transaction() is transaction and transaction.is_active
+            assert not (await db.get(Source, shared)).lane_private
+
+
+async def test_source_links_after_committed_contraction_and_restore(drill, workspace, vk_sources):
+    import os
+
+    from app.tasks.schedule_storage import ScheduleRetired
+    from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports
+
+    if not os.getenv("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone")
+    shared = vk_sources[0]
+    manager = AgentTaskManager()
+    with workspace.scope():
+        async with committed_contraction(), async_session_maker() as db:
+            with observed_schedule_imports(managers=True) as imports:
+                with pytest.raises(ScheduleRetired):
+                    await manager.get_sources(71, session=db)
+                with pytest.raises(ScheduleRetired):
+                    await manager.add_sources(71, [shared], session=db)
+                with pytest.raises(ScheduleRetired):
+                    await Source.objects.update_by_id(shared, session=db, owner_task_id=71)
+                assert await Source.objects.update_by_id(shared, session=db, name="Ordinary edit")
+            assert imports == []
+            await db.rollback()
+        async with async_session_maker() as db:
+            owner = await _schedule(db, workspace.tenants[0].id, "Restored")
+            assert await manager.add_sources(owner, [shared], session=db) == 1
+            assert await manager.get_sources(owner, session=db) == [shared]
+            await db.rollback()
+
+
+async def test_detached_link_stops_projection_and_addition_before_pending_cleanup(drill, workspace, vk_sources):
+    from tests.shared.legacy_source_links import seed_source_links
+
+    shared = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db:
+            task = await _schedule(db, tenant, "Stale selection")
+            lane = await _lane(db, workspace, shared, owner_task_id=task)
+            await seed_source_links(db, task, [lane])
+            pending = Job(tenant_id=tenant, agent_task_id=task, job_type="collect", status="pending", run_at=NOW)
+            db.add(pending)
+            await db.flush()
+            await Source.objects.update_by_id(lane, session=db, owner_task_id=None)
+            with pytest.raises(ValueError, match="unavailable"):
+                await AgentTask.objects.get_sources(task, session=db)
+            with pytest.raises(ValueError, match="unavailable"):
+                await AgentTask.objects.add_sources(task, [shared], session=db)
+            links = agent_task_sources.c
+            assert list(await db.scalars(select(links.source_id).where(links.agent_task_id == task))) == [lane]
+            assert await db.scalar(select(Job.status).filter_by(id=pending.id)) == "pending"
+            await db.rollback()
+
+
+@pytest.mark.parametrize("identity", [True, "1", -1, 2**31])
+async def test_link_identity_is_validated_before_sql(drill, workspace, identity):
+    with workspace.scope(), observed_sql() as queries:
+        with pytest.raises(ValueError, match="Invalid task ID"):
+            await AgentTask.objects.get_sources(identity)
+        with pytest.raises(ValueError, match="Invalid task ID"):
+            await AgentTask.objects.add_sources(identity, [])
+    assert queries == []

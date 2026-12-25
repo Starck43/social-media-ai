@@ -12,7 +12,7 @@ wall lane. The contract these tests pin:
 3. planning is pure: reuse of a workspace source with the same screen name or
    numeric id, creation for the rest, refusal of another task's lane, and the
    same decisions on a re-run;
-4. applying is the only writer: idempotent, links through the shared manager,
+4. applying is the only writer: idempotent, preserves prior links,
    never deletes anything and never touches another task's source.
 
 The first three groups run without a database; the last one runs against the
@@ -30,7 +30,6 @@ import pytest
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Platform, Source
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.collection.lane_import import (
     KIND_COMMUNITY,
     KIND_PERSON,
@@ -465,6 +464,11 @@ async def _load(task_id: int):
     return await AgentTask.objects.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
 
 
+async def _linked_ids(task_id: int):
+    """Check the persisted relationship independently of the worker's projection."""
+    return sorted(row.id for row in (await _load(task_id)).sources)
+
+
 async def _planned(task_row, targets, platform, *, prefetch: bool = True):
     """Plan as the CLI does: the workspace's VK rows are the reuse candidates."""
     rows = []
@@ -495,7 +499,7 @@ async def test_apply_creates_task_owned_wall_lanes(workspace, task, platform) ->
             assert row.owner_task_id == task.id
             assert row.params == {"mode": "auto"}, "the L1->L2 fallback then applies"
             assert row.is_active is True
-        assert set(await AgentTaskManager().get_sources(task.id)) == {community.id, person.id}
+        assert set(await _linked_ids(task.id)) == {community.id, person.id}
 
 
 @pytest.mark.tenancy
@@ -539,7 +543,7 @@ async def test_apply_reuses_an_existing_workspace_source_untouched(workspace, ta
         assert row.params == {"mode": "user"}, "reuse never retunes a source"
         assert row.owner_task_id is None, "a workspace source stays workspace-owned"
         assert row.is_active is True
-        assert existing.id in await AgentTaskManager().get_sources(task.id)
+        assert existing.id in await _linked_ids(task.id)
 
 
 @pytest.mark.tenancy
@@ -574,7 +578,7 @@ async def test_apply_refuses_a_source_owned_by_another_task(workspace, task, pla
         assert row.owner_task_id == other.id, "another task's lane is never taken over"
         assert row.params == {"mode": "user"}
         assert row.is_active is True
-        assert row.id not in await AgentTaskManager().get_sources(task.id)
+        assert row.id not in await _linked_ids(task.id)
 
 
 async def _apply_worker_lane(task_row, kind):
@@ -597,7 +601,7 @@ async def test_worker_lane_link_denial_rolls_back_creation(workspace, task, plat
         with service_permission_scope("source", "create"), pytest.raises(PermissionDeniedError, match="agenttask"):
             await _apply_worker_lane(task_row, kind)
         assert not list(await Source.objects.filter(owner_task_id=task.id))
-        assert await AgentTaskManager().get_sources(task.id) == []
+        assert await _linked_ids(task.id) == []
 
 
 @pytest.mark.tenancy
@@ -605,15 +609,16 @@ async def test_worker_lane_link_denial_rolls_back_creation(workspace, task, plat
 async def test_worker_lane_rejects_sealed_owner(workspace, platform, kind):
     from app.core.config import settings
     from app.tasks.schedule_storage import ScheduleRetired
-    from tests.shared.maintenance_storage import without_schedules
+    from tests.shared.maintenance_storage import observed_schedule_imports, without_schedules
 
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("requires the disposable socket-only T85 cluster")
     tenant_id = workspace.tenants[0].id
     with tenant_scope(tenant_id), operator_permission_scope():
         async with without_schedules(seal=True, sources=True):
-            with pytest.raises(ScheduleRetired):
+            with observed_schedule_imports(managers=True) as imports, pytest.raises(ScheduleRetired):
                 await _apply_worker_lane(_task(tenant_id=tenant_id), kind)
+            assert imports == []
             assert not list(await Source.objects.filter(tenant_id=tenant_id))
 
 
@@ -628,7 +633,7 @@ async def test_worker_lane_competing_imports_share_one_link(workspace, task, pla
         created = [source for result in results for source in result.created_source_ids]
         reused = [source for result in results for source in result.reused_source_ids]
         assert len(created) == 1 and created == reused
-        assert await AgentTaskManager().get_sources(task.id) == created
+        assert await _linked_ids(task.id) == created
         assert [row.id for row in await Source.objects.filter(owner_task_id=task.id)] == created
         if kind == "query":
             assert sum(len(result.linked_source_ids) for result in results) == 1
@@ -679,11 +684,11 @@ async def test_private_collision_preserves_custody_and_other_targets(workspace, 
             preview = await ensure_query_lanes(task_row, specs, platform="vk", dry_run=True)
             assert len(preview.refused) == 1 and not preview.reused_source_ids
             assert preview.missing == ("fresh",)
-            assert not await AgentTaskManager().get_sources(task.id)
+            assert not await _linked_ids(task.id)
             result = await ensure_query_lanes(task_row, specs, platform="vk")
         assert len(result.refused) == 1 and not result.reused_source_ids
         assert len(result.created_source_ids) == 1
-        assert await AgentTaskManager().get_sources(task.id) == list(result.created_source_ids)
+        assert await _linked_ids(task.id) == list(result.created_source_ids)
         stored = await Source.objects.get(id=held.id)
         assert stored.lane_private and not stored.is_active and stored.owner_task_id is None
         assert stored.owner_card_id == held.owner_card_id
@@ -711,7 +716,7 @@ async def test_stale_wall_reuse_is_refused_under_the_write_lock(workspace, task,
                 row.is_active = False
         result = await apply_lane_import(plan)
         assert result.refused and not result.reused_source_ids and not result.created_source_ids
-        assert await AgentTaskManager().get_sources(task.id) == []
+        assert await _linked_ids(task.id) == []
 
 
 @pytest.mark.tenancy
@@ -734,10 +739,10 @@ async def test_query_reuse_validates_spec_before_matching(workspace, task, platf
         for stale in (replace(spec, owner_task_id=task.id + 1), replace(spec, platform="telegram")):
             result = await ensure_query_lanes(task, [stale], platform="vk", dry_run=dry_run)
             assert result.refused and not result.reused_source_ids
-            assert not await AgentTaskManager().get_sources(task.id)
+            assert not await _linked_ids(task.id)
         valid = await ensure_query_lanes(task, [spec], platform="vk", dry_run=dry_run)
         assert valid.reused_source_ids == (source.id,)
-        assert await AgentTaskManager().get_sources(task.id) == ([] if dry_run else [source.id])
+        assert await _linked_ids(task.id) == ([] if dry_run else [source.id])
         assert (await Source.objects.get(id=source.id)).owner_task_id is None
 
 
@@ -747,7 +752,7 @@ async def test_query_dry_run_stops_at_the_storage_seal(workspace, platform):
     from app.services.collection.lane_migration import ensure_query_lanes
     from app.services.collection.planner import query_source_spec
     from app.tasks.schedule_storage import ScheduleRetired
-    from tests.shared.maintenance_storage import without_schedules
+    from tests.shared.maintenance_storage import observed_schedule_imports, without_schedules
 
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("requires the disposable socket-only T85 cluster")
@@ -755,8 +760,9 @@ async def test_query_dry_run_stops_at_the_storage_seal(workspace, platform):
         row = _task(tenant_id=workspace.tenants[0].id)
         spec = query_source_spec(task_id=row.id, platform="vk", query="synthetic")
         async with without_schedules(seal=True, sources=True):
-            with pytest.raises(ScheduleRetired):
+            with observed_schedule_imports(managers=True) as imports, pytest.raises(ScheduleRetired):
                 await ensure_query_lanes(row, [spec], platform="vk", dry_run=True)
+            assert imports == []
 
 
 @pytest.mark.tenancy
@@ -779,5 +785,18 @@ async def test_external_id_collision_cannot_attach_a_different_source_type(works
         else:
             result = await ensure_query_lanes(task, [spec], platform="vk")
         assert result.refused and not result.reused_source_ids
-        assert await AgentTaskManager().get_sources(task.id) == []
+        assert await _linked_ids(task.id) == []
         assert (await Source.objects.get(id=source.id)).source_type == SourceType.USER
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query"])
+@pytest.mark.parametrize("field", ["id", "tenant_id"])
+async def test_worker_rejects_coerced_owner_identity(workspace, task, platform, field, kind):
+    with workspace.scope():
+        row = _task(id=task.id, tenant_id=workspace.tenants[0].id)
+        setattr(row, field, str(getattr(row, field)))
+        with pytest.raises(ValueError, match="Invalid"):
+            await _apply_worker_lane(row, kind)
+        assert await _linked_ids(task.id) == []
+        assert not list(await Source.objects.filter(owner_task_id=task.id))

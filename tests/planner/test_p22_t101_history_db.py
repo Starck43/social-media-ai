@@ -1581,3 +1581,70 @@ async def test_selected_plan_sees_pending_links_and_rollback(chat_plan, history,
         await check("scope_changed")
         await point.rollback()
         await check("available")
+
+
+@pytest.mark.parametrize("surface", ["agent_list", "v1_list", "v1_detail", "configuration", "result"])
+async def test_live_schedule_projection_matches_reader(history, surface):
+    import re
+    from zoneinfo import ZoneInfo
+
+    old, _, (_, latest, _) = history
+    next_run = datetime(2026, 10, 22, 6, 30, tzinfo=timezone.utc)
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(AgentTask, old.id)
+        row.name = "digest"
+        row.cron_expr = "0 8 * * *"
+        row.job_type = "digest"
+        row.is_active = True
+        row.next_run_at = next_run
+        row.last_run_at = datetime(2026, 10, 21, 6, 30, tzinfo=timezone.utc)
+        row.last_error = "PRIVATE diagnostic"
+        row.payload = {"provider_token": "PRIVATE"}
+        row.launch_job_id = latest.id
+        await db.flush()
+        await db.refresh(row)
+        expected = api._task_response(row)
+
+    fields = {"id", "name", "cron_expr", "job_type", "is_active", "last_status"}
+    with observed_sql() as statements:
+        if surface == "agent_list":
+            fields.add("next_run_at")
+            assert await tasks.task_list() == [
+                {
+                    "id": old.id,
+                    "task_url": f"/web/tasks/legacy/agent/{old.id}",
+                    "name": "digest",
+                    "cron": "0 8 * * *",
+                    "job_type": "digest",
+                    "active": True,
+                    "next_run_at": next_run.astimezone(ZoneInfo(settings.SCHEDULER_TIMEZONE)).strftime(
+                        "%d.%m.%Y %H:%M"
+                    ),
+                    "last_status": "ok",
+                }
+            ]
+        elif surface.startswith("v1"):
+            fields = set(api.TaskResponse.model_fields)
+            if surface == "v1_list":
+                assert await api.list_tasks(1, 0) == [expected]
+            else:
+                assert await api.get_task(old.id) == expected
+        else:
+            fields.add("payload")
+            if surface == "result":
+                fields.add("launch_job_id")
+                result = await tasks.task_result(old.id, job_id=latest.id)
+                assert result["job_id"] == latest.id and "PRIVATE" not in str(result)
+                definition = result["task"]
+            else:
+                definition = await task_configuration(old.id)
+            assert definition["name"] == "digest" and definition["plan_status"] == "legacy"
+            assert "PRIVATE" not in str(definition)
+
+    (sql,) = [q for q in statements if "FROM t12_drill.agent_tasks" in q]
+    projection = sql.split("FROM t12_drill.agent_tasks", 1)[0]
+    selected = set(re.findall(r"t12_drill\.agent_tasks\.(\w+)", projection))
+    assert selected == fields
+    assert not any(
+        "t12_drill.tasks.title_encrypted" in q or "t12_drill.tasks.description_encrypted" in q for q in statements
+    )

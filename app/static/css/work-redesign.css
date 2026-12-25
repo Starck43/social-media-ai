@@ -146,6 +146,8 @@
 @media (max-width: 767px) and (orientation: portrait) {
     body:has(> .work-mobile-nav) .chat-dock-launcher { bottom: calc(76px + env(safe-area-inset-bottom)); }
     body:has(> .work-mobile-nav) .shell-content { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+    body[data-shell-section="chat"]:has(> .work-mobile-nav) .shell-content { padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
+    body[data-shell-section="chat"]:has(> .work-mobile-nav) .chat-scroll-bottom { bottom: calc(76px + env(safe-area-inset-bottom)); }
     body:has(> .work-mobile-nav) .shell-attention-popup { bottom: calc(136px + env(safe-area-inset-bottom)); }
 }
 

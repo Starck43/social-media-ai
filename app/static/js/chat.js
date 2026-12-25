@@ -80,7 +80,9 @@ function chatApp() {
 
             init() {
                 try {
-                    this.panelOpen = sessionStorage.getItem('chat.workspace.panel') !== 'closed';
+                    const savedPanel = sessionStorage.getItem('chat.workspace.panel');
+                    const isCompact = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1199px)').matches;
+                    this.panelOpen = isCompact ? savedPanel === 'open' : savedPanel !== 'closed';
                     const savedTab = sessionStorage.getItem('chat.workspace.tab');
                     if (['context', 'decisions', 'runs', 'materials'].includes(savedTab)) this.workspaceTab = savedTab;
                 } catch (_) { /* Storage may be unavailable in private sessions. */ }
@@ -189,7 +191,6 @@ function chatApp() {
                     const target = this.panelOpen ? this.$refs.workspacePanel : this.$refs.panelToggle;
                     target?.focus();
                     this.onScroll();
-                    if (this.panelOpen && !window.matchMedia('(min-width: 1200px)').matches) target?.scrollIntoView({block: 'start'});
                 }));
             },
             openWorkspacePage(path, title, launcher = document.activeElement) {

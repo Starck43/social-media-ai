@@ -1,4 +1,6 @@
 {% from "web/_macros.html" import icon %}
+<div class="chat-workspace-backdrop" x-show="panelOpen" x-cloak @click="toggleWorkspacePanel()"
+     x-transition.opacity.duration.180ms aria-hidden="true"></div>
 <aside id="chat-workspace-panel" class="chat-workspace-panel" tabindex="-1" x-ref="workspacePanel" x-show="panelOpen" x-cloak
        x-transition:enter="chat-panel-transition" x-transition:enter-start="chat-panel-enter-start" x-transition:enter-end="chat-panel-enter-end"
        x-transition:leave="chat-panel-transition" x-transition:leave-start="chat-panel-leave-start" x-transition:leave-end="chat-panel-leave-end"
@@ -10,6 +12,8 @@
             <h2 id="chat-workspace-title">Рабочий контекст</h2>
             <p class="chat-panel-hint">Задачи, решения и материалы рядом с диалогом.</p>
         </div>
+        <button type="button" class="ui-sidebar-close chat-panel-close" @click="toggleWorkspacePanel()"
+                aria-label="Закрыть рабочий контекст" title="Закрыть">{{ icon('close') }}</button>
     </div>
 
     <div class="chat-panel-tabs ui-segments" role="tablist" aria-label="Разделы рабочего контекста" data-workspace-tabs

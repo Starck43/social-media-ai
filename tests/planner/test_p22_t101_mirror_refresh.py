@@ -87,6 +87,9 @@ async def test_refresh_never_restores_an_unreadable_target(workspace, fault):
                 alias.details = {**alias.details, "deleted": True if fault == "tombstone" else "false"}
             row.name = "Must not be published"
             await db.flush()
+            await db.refresh(alias, attribute_names=["details"])
+            if fault == "attachment":
+                assert type(alias.details["attached"]) is int and alias.details["attached"] == 0
             before = (task.title_encrypted, task.version, alias.details, alias.source_fingerprint)
             with pytest.raises(LegacyMappingConflict, match="canonical_task_missing"):
                 await compatibility_writer.refresh_agent(db, row)

@@ -289,8 +289,12 @@ def _require_reader_scope(tenant_id: int, source_ids: list[int]) -> None:
 
 
 def schedule_link_table(schedule):
-    """Use the guarded mapper's actual association table, including unresolved endpoints."""
-    return schedule.sources.property.secondary
+    """Use the same association table for projected reads and locked ORM operations."""
+    from app.models.scheduling import schema
+
+    if getattr(schedule, "__table__", schedule) is not schema.issued_schedules:
+        raise SourceDeleteScopeError()
+    return schema.agent_task_sources
 
 
 async def current_source_reader_keys(session: AsyncSession, tenant_id: int, source_ids: list[int]):

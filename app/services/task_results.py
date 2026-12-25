@@ -420,14 +420,14 @@ async def schedule_write_transferred(task_id: int) -> bool | None:
     )
     owner = LegacyTaskId.details["execution_owner"].as_string()
     async with new_session() as db:
-        model = await JobManager._history_schedule(db, tenant)
-        if model is not None:
+        table = await JobManager._history_table(db, tenant)
+        if table is not None:
             # A live row blocks writes even before mapping or after a transferred card is deleted.
             query = (
                 select(owner)
-                .select_from(model)
+                .select_from(table)
                 .outerjoin(LegacyTaskId, scope)
-                .where(model.id == task_id, model.tenant_id == tenant)
+                .where(table.c.id == task_id, table.c.tenant_id == tenant)
             )
         else:
             context = await _history_actor(db)
@@ -542,10 +542,12 @@ async def operator_schedule_hint(name: str) -> int | None:
     if is_bypass() or not valid_job_key(tenant):
         raise PermissionError("A concrete workspace is required")
     async with new_session() as db:
-        model = await JobManager._history_schedule(db, tenant)
-        if model is None:
+        table = await JobManager._history_table(db, tenant)
+        if table is None:
             return None
-        return await db.scalar(select(model.id).where(model.tenant_id == tenant, model.name == name, model.id > 0))
+        return await db.scalar(
+            select(table.c.id).where(table.c.tenant_id == tenant, table.c.name == name, table.c.id > 0)
+        )
 
 
 async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
@@ -564,15 +566,15 @@ async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
         tenant, actor, role = identity
         mapped = task_service.action_allowed(identity, ActionType.VIEW)
         scope = and_(LegacyTaskId.tenant_id == tenant, LegacyTaskId.legacy_namespace == AGENT_NAMESPACE)
-        model = await JobManager._history_schedule(db, tenant)
-        if model is not None:
-            fields = _schedule_columns(model, "summary" if summary_only else "v1")
+        table = await JobManager._history_table(db, tenant)
+        if table is not None:
+            fields = _schedule_columns(table.c, "summary" if summary_only else "v1")
             query = (
                 select(LegacyTaskId, Task, Bundle("schedule", *fields))
-                .select_from(model)
-                .outerjoin(LegacyTaskId, and_(scope, LegacyTaskId.legacy_id == model.id))
-                .where(model.tenant_id == tenant, model.id > 0)
-                .order_by(model.id)
+                .select_from(table)
+                .outerjoin(LegacyTaskId, and_(scope, LegacyTaskId.legacy_id == table.c.id))
+                .where(table.c.tenant_id == tenant, table.c.id > 0)
+                .order_by(table.c.id)
             )
         else:
             if not mapped:
@@ -602,12 +604,12 @@ async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
                 candidates = []
                 for row in batch:
                     alias, target = row[:2]
-                    schedule = row[2] if model is not None else None
+                    schedule = row[2] if table is not None else None
                     if alias is not None:
                         if target is None:
                             continue
                         if not _RETAINED_FIELDS.isdisjoint(alias.details or {}):
-                            schedule = _retained_schedule(alias, target, identity, storage_sealed=model is None)
+                            schedule = _retained_schedule(alias, target, identity, storage_sealed=table is None)
                             if not schedule or schedule.created_at is None:
                                 continue
                     if schedule is not None:
@@ -678,11 +680,11 @@ async def _history_subject(db, task_id: int, *, view: Literal["v1", "configurati
 
     # Unarchived plans, attached schedules and pre-mapping launches still depend
     # on the old reader. A missing alias is not proof of a visible one.
-    model = await JobManager._history_schedule(db, tenant)
-    if model is None:
+    table = await JobManager._history_table(db, tenant)
+    if table is None:
         return None
 
-    query = select(*_schedule_columns(model, view)).where(model.tenant_id == tenant, model.id == task_id)
+    query = select(*_schedule_columns(table.c, view)).where(table.c.tenant_id == tenant, table.c.id == task_id)
     if row is None:
         query = query.where(~select(LegacyTaskId.id).where(*identity).exists())
     return (await db.execute(query)).one_or_none()

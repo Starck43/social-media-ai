@@ -2351,7 +2351,8 @@ async def test_new_task_conflicts_preserve_saved_state_and_literal_confirmation_
         assert captured and "Saved evidence body must reach the agent" in captured[-1]
 
         cleared = await client.get("/web/chat", params={"page_context": "new_task"})
-        assert cleared.status_code == 200 and "Новая задача" in cleared.text
+        assert cleared.status_code == 200
+        assert BeautifulSoup(cleared.text, "html.parser").select_one("[data-chat-page-context]")["value"] == "new_task"
         recovered = await client.post(
             "/web/chat",
             data={"_csrf": csrf, "text": "Create without evidence", "page_context": "new_task", "conversation": "main"},

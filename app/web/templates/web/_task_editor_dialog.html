@@ -8,6 +8,14 @@
                 aria-label="Вернуться к форме"
                 title="Вернуться к форме">{{ icon('arrow-left') }}</button>
         <h2 id="task-dialog-heading">Редактор задачи</h2>
+        <button type="button"
+                class="shell-icon-button task-dialog-context-toggle"
+                data-dialog-context-toggle
+                hidden
+                aria-controls="task-tab-context"
+                aria-expanded="false"
+                aria-label="Открыть боковую панель задачи"
+                title="Боковая панель задачи">{{ icon('panel-right') }}</button>
         <form method="dialog"><button class="ui-control task-editor-back task-dialog-close-btn" aria-label="Закрыть редактор" title="Закрыть"><span class="task-dialog-close-icon" aria-hidden="true">×</span><span class="task-dialog-back-icon" aria-hidden="true">{{ icon('arrow-left') }}</span></button></form>
     </header>
     <iframe title="Редактор задачи"></iframe>

@@ -385,8 +385,7 @@
             {% endif %}
 
             {% if editable or ('reopen' in refs) %}
-            <div class="task-drawer-section" aria-labelledby="task-actions-heading">
-                <h3 id="task-actions-heading" class="task-drawer-section-label">Действия с задачей</h3>
+            <div class="task-drawer-section task-drawer-section--actions" aria-label="Действия с задачей">
                 {% if 'reopen' in refs %}
                 <form method="post" action="/web/tasks/{{ task.id }}/deadline" class="task-editor-actions">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">

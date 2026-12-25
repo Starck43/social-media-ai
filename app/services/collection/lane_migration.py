@@ -180,6 +180,39 @@ def plan_lane_migration(
     )
 
 
+async def _lock_lane_claim(db: AsyncSession, task_id: int, tenant_id: int) -> None:
+    """Recheck a dispatched attempt after discovery and before writing any lane."""
+    from app.jobs.progress import ProgressStopped, current_claim
+    from app.models.managers.job_manager import JobManager
+    from app.models.scheduling.job import Job
+
+    claim = current_claim()
+    if claim is None:
+        # Direct callers still require the workspace, source and link grants.
+        return
+    if (
+        claim.tenant_id != tenant_id
+        or claim.agent_task_id != task_id
+        or claim.job_type not in COLLECTION_JOB_TYPES
+        or claim.task_run_id is not None
+    ):
+        raise ProgressStopped()
+    # Finalization can already hold Job while waiting for the schedule.
+    # Never wait in the opposite order. Hold this generation through commit.
+    live = (
+        select(Job.id)
+        .where(
+            *JobManager._claim_predicates(Job, claim),
+            Job.status == "running",
+            Job.task_run_id.is_(None),
+            Job.initiated_by_user_id.is_not_distinct_from(claim.initiated_by_user_id),
+        )
+        .with_for_update(read=True, skip_locked=True)
+    )
+    if await db.scalar(live) is None:
+        raise ProgressStopped()
+
+
 @asynccontextmanager
 async def _lane_session(task_id: int, tenant_id: int, *, dry_run: bool = False) -> AsyncIterator[AsyncSession]:
     """Lock before matching so a competing import observes the committed links."""
@@ -196,6 +229,8 @@ async def _lane_session(task_id: int, tenant_id: int, *, dry_run: bool = False) 
                 await require_schedule_storage(db)
             elif await lock_source_owner(db, task_id, tenant_id=tenant_id) is None:
                 raise LaneMigrationError(f"task {task_id} not found in this workspace")
+            else:
+                await _lock_lane_claim(db, task_id, tenant_id)
             yield db
     except DBAPIError as error:
         if "owner_task_id" in str(error):

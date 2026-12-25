@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.services.collection.intent import KIND_COMMUNITY, KIND_PERSON
 from app.services.collection.lane_migration import (
     LaneMigrationError,
     _held_lane,
@@ -36,9 +37,6 @@ from app.services.collection.lane_migration import (
 )
 from app.services.collection.planner import SourceRef
 from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
-
-KIND_COMMUNITY = "community"
-KIND_PERSON = "person"
 
 # Actions of a plan decision.
 REUSE = "reuse"

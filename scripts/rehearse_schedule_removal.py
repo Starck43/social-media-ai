@@ -23,7 +23,7 @@ from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.tasks.maintenance import check_guards, previous_job
 from app.tasks.schedule_storage import require_schedule_storage
-from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, storage_dependencies
+from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, execution_hold_counts, storage_dependencies
 from scripts.rehearse_task_fence import _check_target
 from scripts.transfer_system_schedule import inspect_schedule
 
@@ -166,14 +166,20 @@ async def _require_disposition(db):
     # The operator has a disposition only for empty stores or the one reviewed
     # planner alias. History drills separately exercise retained references.
     await db.execute(text("""
-        LOCK TABLE t12_drill.legacy_task_ids, t12_drill.task_links, t12_drill.morning_brief_writers,
+        LOCK TABLE t12_drill.jobs, t12_drill.task_runs, t12_drill.legacy_task_ids, t12_drill.task_links,
+                   t12_drill.morning_brief_writers, t12_drill.digest_subscription_occurrences,
                    t12_drill.task_billing_payers, t12_drill.llm_attempts, t12_drill.llm_dispatch_receipts,
                    t12_drill.personal_llm_dispatches IN SHARE MODE NOWAIT
     """))
+    # A detached job can still be provisioning sources or consuming a
+    # replay snapshot. Keep the drain stable until the DDL is rolled back.
+    if any((await db.execute(execution_hold_counts(None))).one()):
+        raise RuntimeError("undrained execution")
     if await db.scalar(text("""
         SELECT EXISTS (SELECT FROM t12_drill.legacy_task_ids WHERE legacy_namespace = 'agent')
             OR EXISTS (SELECT FROM t12_drill.task_links WHERE legacy_namespace = 'agent')
             OR EXISTS (SELECT FROM t12_drill.morning_brief_writers)
+            OR EXISTS (SELECT FROM t12_drill.digest_subscription_occurrences)
             OR EXISTS (SELECT FROM t12_drill.task_billing_payers)
             OR EXISTS (SELECT FROM t12_drill.llm_attempts WHERE agent_task_id IS NOT NULL)
             OR EXISTS (SELECT FROM t12_drill.llm_dispatch_receipts WHERE agent_task_id IS NOT NULL)

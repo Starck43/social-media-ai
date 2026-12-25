@@ -167,3 +167,36 @@ async def test_undrained_detached_job_stops_removal_before_ddl(drill, workspace,
     with workspace.scope(), observed_sql() as sql, pytest.raises(RuntimeError, match="undrained"):
         await rehearse_removal()
     assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
+
+
+async def test_execution_holds_survive_queue_pruning_and_do_not_expose_foreign_runs(drill, workspace):
+    from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
+    from app.models import Job
+    from app.models.planner import TaskRun
+    from app.services.task_run_admission import task_run_service
+    from scripts.inspect_legacy_tasks import execution_audit
+    from scripts.rehearse_schedule_removal import rehearse_removal
+    from tests.jobs.test_p22_t04_run_admission_db import _publish
+
+    tenant, other = [row.id for row in workspace.tenants]
+    empty = dict(open_jobs=0, unconfirmed_jobs=0, open_runs=0, unknown_runs=0)
+    task, ref, _ = await _publish(workspace)
+    with workspace.scope():
+        with pytest.raises(ValueError, match="invalid scope"):
+            await execution_audit(other)
+        receipt = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="hold")
+        assert await execution_audit(tenant) == {**empty, "open_jobs": 1, "open_runs": 1}
+        async with async_session_maker() as db, db.begin():
+            job = await db.get(Job, receipt.job_id)
+            job.status = "failed"
+            job.error = OUTCOME_UNCONFIRMED_PREFIX + "private fixture"
+            (await db.get(TaskRun, receipt.run_id)).status = "unknown"
+        assert await execution_audit(tenant) == {**empty, "unconfirmed_jobs": 1, "unknown_runs": 1}
+        async with async_session_maker() as db, db.begin():
+            await db.delete(await db.get(Job, receipt.job_id))
+        assert await execution_audit(tenant) == {**empty, "unknown_runs": 1}
+    with workspace.scope(1):
+        assert await execution_audit(other) == empty
+        with observed_sql() as sql, pytest.raises(RuntimeError, match="undrained"):
+            await rehearse_removal()
+        assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)

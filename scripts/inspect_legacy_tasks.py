@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 
-from sqlalchemy import MetaData, String, Table, case, column, func, null, select, table, text, true
+from sqlalchemy import MetaData, String, Table, case, column, func, null, or_, select, table, text, true
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import async_session_maker
@@ -439,6 +439,43 @@ def _require_audit_scope(tenant_id):
         raise ValueError("invalid scope")
 
 
+def execution_hold_counts(tenant_id):
+    """Independent counts overlap. A stopped queue row does not settle its run.
+
+    The private rehearsal locks both tables and checks every workspace.
+    The operator report always supplies a validated workspace.
+    """
+    from app.jobs.attempt_budget import ATTEMPT_BUDGET_STOP_PREFIX
+    from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
+    from app.models.planner import TaskRun
+
+    def count(model, condition):
+        query = select(func.count()).select_from(model).where(condition)
+        if tenant_id is not None:
+            query = query.where(model.tenant_id == tenant_id)
+        return query.scalar_subquery()
+
+    uncertain = or_(
+        Job.error == OPERATOR_CANCELLED_ERROR,
+        Job.error.startswith(OUTCOME_UNCONFIRMED_PREFIX),
+        Job.error.startswith(ATTEMPT_BUDGET_STOP_PREFIX),
+    )
+    return select(
+        count(Job, Job.status.not_in(("done", "failed"))).label("open_jobs"),
+        count(Job, uncertain).label("unconfirmed_jobs"),
+        count(TaskRun, TaskRun.status.in_(("pending", "running"))).label("open_runs"),
+        count(TaskRun, TaskRun.status == "unknown").label("unknown_runs"),
+    )
+
+
+async def execution_audit(tenant_id):
+    """Read queue and run holds without consulting a schedule or exposing its contents."""
+    _require_audit_scope(tenant_id)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(text("SET TRANSACTION READ ONLY"))
+        return dict((await db.execute(execution_hold_counts(tenant_id))).mappings().one())
+
+
 async def brief_writer_audit(tenant_id):
     """Every selector retains a non-FK schedule reference, even after an alias is lost."""
     from app.models.notifications.morning_brief import MorningBriefWriter
@@ -615,9 +652,21 @@ def main():
         action="store_true",
         help="Count retained Inbox writer references and exit 1 if any remain",
     )
+    scoped.add_argument(
+        "--execution-audit", action="store_true", help="Report incomplete jobs and runs and exit 1 on any hold"
+    )
     scoped.add_argument("--admission-audit", action="store_true", help="Count retained schedule admission references")
     scoped.add_argument("--schedule-review", action="store_true", help="Review system defaults on 0175 or newer")
     args = parser.parse_args()
+    if args.execution_audit:
+        if args.tenant_id is None:
+            parser.error("--execution-audit requires --tenant-id")
+        with tenant_scope(args.tenant_id):
+            report = asyncio.run(execution_audit(args.tenant_id))
+        print(json.dumps(report, sort_keys=True))
+        if any(report.values()):
+            raise SystemExit(1)
+        return
     if args.brief_writer_audit:
         if args.tenant_id is None:
             parser.error("--brief-writer-audit requires --tenant-id")

@@ -654,12 +654,13 @@ async def _run_population_step(
     kinds and the city); every found entity becomes a task-owned wall lane, so
     the source read that follows picks the lanes up in the same run. Returns a
     bounded evidence summary, or None when the task declares no population.
-    Never raises: a blocked or failed search is a NAMED result — one
+    Claim loss stops execution. A blocked or failed search produces one
     `collection_lane_runs` row with the code and a bounded note — and the rest
     of the collect run continues with the sources that are already readable.
     """
     from datetime import datetime, timezone
 
+    from app.jobs.progress import ProgressStopped
     from app.services.collection import lane_runs
     from app.services.collection.intent import CollectionIntentError, parse_collection_intent
     from app.services.collection.population import (
@@ -752,6 +753,8 @@ async def _run_population_step(
             job_id=job_id,
             owner_user_id=owner_user_id,
         )
+    except ProgressStopped:
+        raise
     except PopulationError as error:
         code = error.code
         is_unsupported = code == "population_search_unsupported"
@@ -840,9 +843,10 @@ async def _run_mention_lanes_step(
     The rules stay with the reviewed `ensure_query_lanes`: an existing lane is
     reused, another task's lane is skipped with a bounded note, nothing is
     ever deleted, and a dry run creates nothing and only reports the phrases
-    without a lane. Never raises: a blocked ensure is a bounded note and the
-    collection continues with the sources already linked.
+    without a lane. Claim loss stops execution. Other provisioning failures
+    leave a bounded note and collection continues with existing links.
     """
+    from app.jobs.progress import ProgressStopped
     from app.services.collection.intent import CollectionIntentError, parse_collection_intent
     from app.services.collection.lane_migration import LaneMigrationError, ensure_query_lanes
     from app.services.collection.mention_lanes import mention_lane_queries, mention_note
@@ -904,6 +908,8 @@ async def _run_mention_lanes_step(
             source_ids.extend((*result.created_source_ids, *result.reused_source_ids))
             refused.extend(result.refused[: max(0, 5 - len(refused))])
             missing.extend(result.missing[: max(0, 10 - len(missing))])
+    except ProgressStopped:
+        raise
     except LaneMigrationError as error:
         summary.update(error_code="lane_migration_error", error_hint=" ".join(str(error).split())[:160])
         summary["note"] = mention_note(summary)

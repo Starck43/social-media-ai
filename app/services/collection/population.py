@@ -20,22 +20,13 @@ from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from app.services.collection.intent import MATCH_ALL, MATCH_ANY, CollectionIntent
-from app.services.collection.lane_import import (
-    CREATE,
-    KIND_COMMUNITY,
-    KIND_PERSON,
-    REUSE,
-    SKIP,
-    ResolvedTarget,
-    apply_lane_import,
-    plan_lane_import,
-)
+from app.services.collection.intent import KIND_COMMUNITY, KIND_PERSON, MATCH_ALL, MATCH_ANY, CollectionIntent
 from app.services.collection.pages import ProviderCapabilities
 from app.services.social.credentials import AuthorizationRequired
 
 if TYPE_CHECKING:
     from app.services.collection.intent import DiscoveryIntent
+    from app.services.collection.lane_import import ResolvedTarget
 
 # The lane_type this step reports under in `collection_lane_runs`.
 CANDIDATE_SEARCH_LANE_TYPE = "candidate_search"
@@ -389,6 +380,8 @@ def _combine(per_phrase: list[list[PopulationEntity]], *, mode: str) -> list[Pop
 
 def _target(entity: PopulationEntity) -> ResolvedTarget:
     """The lane-import view of a found entity — the import rules stay shared."""
+    from app.services.collection.lane_import import ResolvedTarget
+
     return ResolvedTarget(
         raw=entity.external_id,
         kind=entity.kind,
@@ -608,6 +601,10 @@ async def resolve_population(
         )
 
     from app.models import Source
+
+    # Native discovery only previews public matches. Only issued schedules
+    # may need the historical lane planner and its source-link writer.
+    from app.services.collection.lane_import import CREATE, SKIP, apply_lane_import, plan_lane_import
 
     workspace_sources = list(
         await Source.objects.filter(

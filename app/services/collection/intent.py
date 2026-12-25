@@ -14,6 +14,9 @@ from typing import Any, Iterable, Mapping
 
 from app.core.config import settings
 
+KIND_COMMUNITY = "community"
+KIND_PERSON = "person"
+
 CONTENT_POSTS = "posts"
 CONTENT_COMMENTS = "comments"
 CONTENT_TYPES = (CONTENT_POSTS, CONTENT_COMMENTS)

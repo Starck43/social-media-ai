@@ -378,15 +378,22 @@ def _tools_module():
     class PermissionDeniedError(Exception):
         pass
 
+    def resolve(permission):
+        assert permission == "scheduling.task.view"
+        return NS(key="scheduling.task"), NS(db_value="view")
+
     return _load(
         TOOLS,
         imports={
             "app.agent": NS(toolset=NS()),
             "app.agent.confirmation": NS(consume_tool_confirmation=lambda spec, arguments: True),
+            "app.agent.tool_contracts": _load(ROOT / "app/agent/tool_contracts.py"),
+            "app.services.llm_tool_serialization": _load(ROOT / "app/services/llm_tool_serialization.py"),
+            "app.core.access_catalog": NS(resolve_permission_key=resolve),
             "app.core.permissions": NS(
                 PermissionDeniedError=PermissionDeniedError,
                 get_current_user=lambda: None,
-                has_permission_by_codename=lambda user, permission: True,
+                has_permission_by_codename=lambda user, permission: permission == "scheduling.task.view",
             ),
         },
     )
@@ -787,28 +794,31 @@ def test_task_update_source_edit_replaces_links(source_ids):
     manager.add_sources.assert_not_awaited()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="call_tool does not validate arguments against the declared JSON schema before dispatch",
-)
 def test_generic_dispatcher_validates_arguments_against_declared_schema():
-    module = _tools_module()
+    calls = []
 
     async def handler(name: str = "default") -> str:
+        calls.append(name)
         return "ran"
 
-    module.tool(
-        name="probe_required",
-        description="offline probe",
-        parameters={
-            "type": "object",
-            "properties": {"name": {"type": "string"}},
-            "required": ["name"],
-        },
-    )(handler)
+    with _no_app_imports():
+        module = _tools_module()
+        module.tool(
+            name="probe_required",
+            description="offline probe",
+            required_permission="scheduling.task.view",
+            parameters={
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+            },
+        )(handler)
 
-    with _no_app_imports(), pytest.raises((TypeError, ValueError, module.ToolError)):
-        asyncio.run(module.call_tool("probe_required", {}))
+        with pytest.raises(module.ToolInputError):
+            asyncio.run(module.call_tool("probe_required", {}))
+        assert calls == []
+        assert asyncio.run(module.call_tool("probe_required", {"name": "provided"})) == "ran"
+        assert calls == ["provided"]
 
 
 # ──────────────────────────────────────────────────────────────────────────────

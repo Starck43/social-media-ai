@@ -201,12 +201,7 @@ async def _lock_lane_claim(db: AsyncSession, task_id: int, tenant_id: int) -> No
     # Never wait in the opposite order. Hold this generation through commit.
     live = (
         select(Job.id)
-        .where(
-            *JobManager._claim_predicates(Job, claim),
-            Job.status == "running",
-            Job.task_run_id.is_(None),
-            Job.initiated_by_user_id.is_not_distinct_from(claim.initiated_by_user_id),
-        )
+        .where(*JobManager._claim_predicates(Job, claim), Job.status == "running")
         .with_for_update(read=True, skip_locked=True)
     )
     if await db.scalar(live) is None:

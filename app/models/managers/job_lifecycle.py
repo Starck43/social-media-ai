@@ -152,15 +152,7 @@ class JobLifecycleMixin:
                 changed = (
                     await session.execute(
                         update(JobModel)
-                        .where(
-                            JobModel.id == claim.job_id,
-                            JobModel.tenant_id == claim.tenant_id,
-                            JobModel.job_type == claim.job_type,
-                            JobModel.agent_task_id.is_not_distinct_from(claim.agent_task_id),
-                            JobModel.status == "running",
-                            JobModel.attempts == claim.attempts,
-                            JobModel.started_at == claim.started_at,
-                        )
+                        .where(*self._claim_predicates(JobModel, claim), JobModel.status == "running")
                         .values(locked_at=func.greatest(JobModel.locked_at, now), updated_at=JobModel.updated_at)
                         .returning(JobModel.id)
                     )
@@ -169,11 +161,17 @@ class JobLifecycleMixin:
 
     @staticmethod
     def _claim_predicates(model, claim: "JobClaim") -> tuple:
+        # A new actor or run cannot inherit an old attempt's heartbeat,
+        # progress, checkpoint or settlement. Ordinary jobs never own runs.
+        if claim.job_type != "task.execute" and claim.task_run_id is not None:
+            return (False,)
         return (
             model.id == claim.job_id,
             model.tenant_id == claim.tenant_id,
             model.job_type == claim.job_type,
             model.agent_task_id.is_not_distinct_from(claim.agent_task_id),
+            model.initiated_by_user_id.is_not_distinct_from(claim.initiated_by_user_id),
+            model.task_run_id.is_not_distinct_from(claim.task_run_id),
             model.attempts == claim.attempts,
             model.started_at == claim.started_at,
         )
@@ -545,12 +543,8 @@ class JobLifecycleMixin:
                         .with_for_update()
                     )
                 ).scalar_one_or_none()
-                if (
-                    row is None
-                    or row.initiated_by_user_id != claim.initiated_by_user_id
-                    or row.task_run_id != claim.task_run_id
-                    or (claim.job_type != "task.execute" and row.task_run_id is not None)
-                    or (claim.job_type == "task.execute" and await claimed_task_run(session, row, claim) is None)
+                if row is None or (
+                    claim.job_type == "task.execute" and await claimed_task_run(session, row, claim) is None
                 ):
                     return JobOutcomeReceipt(claim, OutcomeAck.CLAIM_LOST, error="Job claim no longer owned")
                 now = datetime.now(timezone.utc)

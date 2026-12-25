@@ -107,6 +107,31 @@ async def _lock_catalog(db, aliases, cursors, *, for_dump=False):
         raise RuntimeError("Schedule storage dependencies changed")
 
 
+async def _platform_access(db):
+    """Pin owner access in this database without reading login or password fields.
+
+    PostgreSQL row versions change even on a password-only update. A rewrite
+    or restore also invalidates the inspection, so inspect again on that copy.
+    An empty synthetic installation can have no assigned platform owner.
+    """
+    await db.execute(text("""
+        LOCK TABLE t12_drill.users, t12_drill.roles, t12_drill.tenant_users,
+                   t12_drill.workspace_roles, t12_drill.tenants IN SHARE MODE NOWAIT
+    """))
+    rows = await db.execute(text("""
+        SELECT u.id, u.xmin::text, u.ctid::text, u.is_active, u.role_id,
+               m.id, m.xmin::text, m.ctid::text, m.tenant_id, m.role_id, m.is_active,
+               w.codename, t.is_active
+          FROM t12_drill.users u JOIN t12_drill.roles r ON r.id = u.role_id
+          LEFT JOIN t12_drill.tenant_users m ON m.user_id = u.id
+          LEFT JOIN t12_drill.workspace_roles w ON w.id = m.role_id
+          LEFT JOIN t12_drill.tenants t ON t.id = m.tenant_id
+         WHERE r.codename = 'superuser'
+         ORDER BY u.id, m.id
+    """))
+    return [tuple(row) for row in rows]
+
+
 async def _contract(db, *, reviewed=None, cohort=None):
     if cohort is None:
         cursor_id = await _lock_store(db, reviewed)
@@ -115,6 +140,7 @@ async def _contract(db, *, reviewed=None, cohort=None):
         if reviewed is not None or (await _lock_cohort(db, tenants))[0] != expected:
             raise ValueError("cohort changed")
         cursor_id = None
+    access = await _platform_access(db)
     for table, seal in _SEALS.items():
         column, fk, _ = SCHEDULE_FOREIGN_KEYS[table]
         await db.execute(
@@ -152,6 +178,8 @@ async def _contract(db, *, reviewed=None, cohort=None):
     await db.execute(text("DROP TABLE t12_drill.agent_tasks RESTRICT"))
     if await check_guards(db, allow_parked=False) is not False:
         raise RuntimeError("Schedule storage was not fully removed")
+    if await _platform_access(db) != access:
+        raise RuntimeError("platform access changed")
     return cursor_id
 
 
@@ -247,6 +275,7 @@ async def _cohort_receipts(db, tenants):
     from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, settled
     from scripts.inspect_legacy_tasks import _receipt
 
+    access = await _platform_access(db)
     jobs = set()
     owners = []
     for index, tenant in enumerate(tenants):
@@ -291,7 +320,7 @@ async def _cohort_receipts(db, tenants):
                     raise RuntimeError("unsettled maintenance receipt")
 
     # Only the reviewed jobs and their unique scheduler events belong in this fixture.
-    evidence = [owners]
+    evidence = [owners, access]
     for model, expected in ((MaintenanceSchedule, _TRANSFERS), (Job, len(jobs)), (ActionAuditEvent, len(jobs))):
         rows = (await db.execute(select(model.__table__).order_by(model.id).limit(expected + 1))).all()
         if len(rows) != expected:
@@ -323,9 +352,6 @@ async def _lock_cohort(db, tenants):
         with tenant_scope(tenant):
             await JobManager.lock_source_admission(db, tenant)
     model = await _lock_schedule_tables(db, parking=True)
-    await db.execute(text("""
-        LOCK TABLE t12_drill.users, t12_drill.tenant_users, t12_drill.workspace_roles IN SHARE MODE NOWAIT
-    """))
     await _lock_catalog(db, _TRANSFERS + _DISPOSABLE, _TRANSFERS)
     await _require_disposition(db)
     if await db.scalar(text("SELECT EXISTS (SELECT FROM t12_drill.maintenance_consents)")):
@@ -406,6 +432,7 @@ async def rehearse_removal(*, reviewed: tuple[int, int, str] | None = None):
                 await _require_synthetic_workspace(db, tenant)
             cursor_id = await _lock_store(db, reviewed)
             await _require_disposition(db)
+            access = await _platform_access(db)
             before = await _receipt_identity(db, cursor_id, reviewed)
             removal = await db.begin_nested()
             try:
@@ -418,6 +445,8 @@ async def rehearse_removal(*, reviewed: tuple[int, int, str] | None = None):
                 raise RuntimeError("schedule storage not restored")
             if reviewed is not None and (await inspect_schedule(db, tenant, task))["watermark"] != watermark:
                 raise RuntimeError("schedule changed")
+            if await _platform_access(db) != access:
+                raise RuntimeError("platform access not restored")
             if await _receipt_identity(db, cursor_id, reviewed) != before:
                 raise RuntimeError("maintenance receipt not restored")
             return before

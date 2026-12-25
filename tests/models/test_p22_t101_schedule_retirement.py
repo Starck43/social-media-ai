@@ -59,3 +59,12 @@ def test_historical_setup_never_exposes_a_runtime_mirror_creator():
         importlib.import_module("tests.shared." + module)
     assert not hasattr(LegacyCompatibilityWriter, "agent")
     assert not hasattr(compatibility_writer, "agent")
+
+
+def test_runtime_writer_cannot_backfill_or_issue_schedule_links():
+    from app.services.planner import legacy_migration
+
+    for name in ("_write_agent", "_alias_unresolved", "link", "link_execution"):
+        assert not hasattr(legacy_migration.compatibility_writer, name)
+    for name in ("LegacyBackfillService", "legacy_backfill_service", "_canonical_values_from_agent"):
+        assert not hasattr(legacy_migration, name)

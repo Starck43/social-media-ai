@@ -200,3 +200,40 @@ async def test_execution_holds_survive_queue_pruning_and_do_not_expose_foreign_r
         with observed_sql() as sql, pytest.raises(RuntimeError, match="undrained"):
             await rehearse_removal()
         assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
+
+
+@pytest.mark.parametrize("status", ["unknown", "cancelled"])
+async def test_rollback_preserves_finished_native_holds_only_with_matching_evidence(drill, workspace, status):
+    from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
+    from app.models import Job
+    from app.models.planner import TaskRun
+    from app.services.task_run_admission import task_run_service
+    from scripts.inspect_legacy_tasks import execution_audit
+    from scripts.rehearse_schedule_removal import rehearse_removal
+    from tests.jobs.test_p22_t04_run_admission_db import _publish
+
+    task, ref, _ = await _publish(workspace)
+    with workspace.scope():
+        receipt = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="retain")
+        async with async_session_maker() as db, db.begin():
+            job = await db.get(Job, receipt.job_id)
+            job.status = "failed"
+            job.finished_at = job.run_at
+            job.error = OPERATOR_CANCELLED_ERROR if status == "cancelled" else OUTCOME_UNCONFIRMED_PREFIX + "fixture"
+            run = await db.get(TaskRun, receipt.run_id)
+            run.status = status
+            inputs = run.admitted_inputs_encrypted
+        tenant = workspace.tenants[0].id
+        before = await execution_audit(tenant)
+        assert before["unconfirmed_jobs"] == 1
+        with observed_sql() as sql:
+            await rehearse_removal()
+        assert "DROP TABLE t12_drill.agent_tasks RESTRICT" in sql
+        assert await execution_audit(tenant) == before
+        async with async_session_maker() as db, db.begin():
+            run = await db.get(TaskRun, receipt.run_id)
+            assert run.status == status and run.admitted_inputs_encrypted == inputs
+            run.job_id = None
+        with observed_sql() as sql, pytest.raises(RuntimeError, match="undrained"):
+            await rehearse_removal()
+        assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)

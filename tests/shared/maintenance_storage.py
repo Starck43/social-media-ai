@@ -9,9 +9,8 @@ from sqlalchemy import event, text
 from app.core.database import async_engine, async_session_maker
 from app.tasks.maintenance import check_guards
 from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, storage_dependencies
+from scripts.migrations.schedule_retirement import _RETIRED_TRIGGERS, _SEALS
 from scripts.rehearse_schedule_removal import (
-    _RETIRED_TRIGGERS,
-    _SEALS,
     _contract,
     _lock_store,
     _require_synthetic_workspace,

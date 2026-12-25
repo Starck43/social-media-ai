@@ -16,7 +16,7 @@ import logging
 import re
 from datetime import timedelta
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import async_session_maker
@@ -24,30 +24,18 @@ from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.tasks.maintenance import check_guards, previous_job
 from app.tasks.schedule_storage import require_schedule_storage
-from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, execution_hold_counts, storage_dependencies
+from scripts.inspect_legacy_tasks import storage_dependencies
+from scripts.migrations.schedule_retirement import (
+    _DISPOSABLE,
+    _TRANSFERS,
+    _drop_locked_storage,
+    _lock_catalog,
+    _lock_defaults,
+    _platform_access,
+    _require_disposition,
+)
 from scripts.rehearse_task_fence import _check_target
 from scripts.transfer_system_schedule import inspect_schedule
-
-# Reviewed synthetic inventory. A changed default set requires a new review.
-_TRANSFERS = 16
-_DISPOSABLE = 4
-
-# Drop only these reviewed constraints. Unexpected dependencies must abort RESTRICT.
-_SEALS = {
-    "jobs": "t101_jobs_without_schedules",
-    "social_sources": "t101_no_owner",
-    "bot_actions": "t101_no_action",
-    "digest_runs": "t101_no_run",
-    "digest_subscriptions": "t101_no_subscription",
-}
-
-
-_RETIRED_TRIGGERS = (
-    ("social_sources", "INSERT OR UPDATE OF owner_task_id", "WHEN (NEW.owner_task_id IS NOT NULL)"),
-    ("task_billing_payers", "INSERT", ""),
-    ("llm_dispatch_receipts", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
-    ("personal_llm_dispatches", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
-)
 
 
 async def _start_removal(db):
@@ -87,61 +75,6 @@ async def _lock_store(db, reviewed, *, for_dump=False):
     return cursor_id
 
 
-async def _lock_catalog(db, aliases, cursors, *, for_dump=False):
-    mode = "SHARE ROW EXCLUSIVE" if for_dump else "ACCESS EXCLUSIVE"
-    await db.execute(
-        text(
-            "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
-            f"t12_drill.maintenance_schedules IN {mode} MODE"
-        )
-    )
-    if not await check_guards(db):
-        raise RuntimeError("Schedule storage dependencies changed")
-    for table, expected in (("agent_tasks", aliases), ("agent_task_sources", 0), ("maintenance_schedules", cursors)):
-        if await db.scalar(text(f"SELECT count(*) FROM t12_drill.{table}")) != expected:
-            if not aliases:
-                if for_dump:
-                    raise RuntimeError("expected empty schedule store")
-                raise RuntimeError("Expected empty synthetic schedules and links")
-            raise RuntimeError("Unexpected schedules or links alongside reviewed alias")
-    if not (await storage_dependencies(db))["catalog_matches"]:
-        raise RuntimeError("Schedule storage dependencies changed")
-
-
-async def _platform_access(db):
-    """Pin owner access in this database without reading login or password fields.
-
-    PostgreSQL row versions change even on a password-only update. A rewrite
-    or restore also invalidates the inspection, so inspect again on that copy.
-    An empty synthetic installation can have no assigned platform owner.
-    """
-    await db.execute(text("""
-        LOCK TABLE t12_drill.users, t12_drill.roles, t12_drill.tenant_users,
-                   t12_drill.workspace_roles, t12_drill.tenants, t12_drill.user_credentials IN SHARE MODE NOWAIT
-    """))
-    rows = await db.execute(text("""
-        SELECT u.id, u.xmin::text, u.ctid::text, u.is_active, u.role_id,
-               m.id, m.xmin::text, m.ctid::text, m.tenant_id, m.role_id, m.is_active,
-               w.codename, t.is_active
-          FROM t12_drill.users u JOIN t12_drill.roles r ON r.id = u.role_id
-          LEFT JOIN t12_drill.tenant_users m ON m.user_id = u.id
-          LEFT JOIN t12_drill.workspace_roles w ON w.id = m.role_id
-          LEFT JOIN t12_drill.tenants t ON t.id = m.tenant_id
-         WHERE r.codename = 'superuser'
-         ORDER BY u.id, m.id
-    """))
-    # Token rotation between inspection and handoff is expected. Pin the
-    # credential identity and owner without selecting secrets or OAuth metadata.
-    credentials = await db.execute(text("""
-        SELECT c.id, c.user_id, c.platform, c.kind, c.is_active
-          FROM t12_drill.user_credentials c JOIN t12_drill.users u ON u.id = c.user_id
-          JOIN t12_drill.roles r ON r.id = u.role_id
-         WHERE r.codename = 'superuser'
-         ORDER BY c.id
-    """))
-    return [tuple(row) for row in rows], [tuple(row) for row in credentials]
-
-
 async def _contract(db, *, reviewed=None, cohort=None):
     if cohort is None:
         cursor_id = await _lock_store(db, reviewed)
@@ -154,168 +87,11 @@ async def _contract(db, *, reviewed=None, cohort=None):
     return cursor_id
 
 
-async def _retire_schedule_guards(db):
-    """Keep the remaining triggers and their identities, including non-task billing checks."""
-    from scripts.schema_guards import GUARD_FUNCTIONS
-
-    reject = "RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';"
-    dispatch = GUARD_FUNCTIONS["check_personal_llm_dispatch_account"]
-    # This prefix validates receipt identity, account, initiator, membership and admin probes.
-    prefix, separator, _ = dispatch.partition("IF NEW.agent_task_id IS NOT NULL THEN")
-    if not separator:
-        raise RuntimeError("Unexpected personal dispatch guard")
-    bodies = {
-        "check_personal_llm_dispatch_account": f"{prefix}{separator} {reject} END IF; RETURN NEW; END;",
-        "check_task_billing_payer_consent": f"BEGIN {reject} END;",
-        "fence_maintenance_schedule": f"BEGIN IF NEW.agent_task_id IS NOT NULL THEN {reject} END IF; RETURN NEW; END;",
-        "guard_task_binding": """
-            BEGIN
-                IF TG_OP='UPDATE' AND NEW.tenant_id<>OLD.tenant_id THEN
-                    RAISE EXCEPTION 'Workspace ownership is immutable' USING ERRCODE='23514';
-                END IF;
-                RETURN NEW;
-            END;""",
-    }
-    for name, body in bodies.items():
-        current = await db.scalar(
-            text("""
-                SELECT prosrc FROM pg_proc
-                 WHERE pronamespace='t12_drill'::regnamespace AND proname=:name
-                   AND pronargs=0 AND prorettype='trigger'::regtype
-                   AND NOT prosecdef AND prolang = (SELECT oid FROM pg_language WHERE lanname='plpgsql')
-            """),
-            {"name": name},
-        )
-        expected = GUARD_FUNCTIONS[name].replace("{s}", "t12_drill")
-        if not current or current.replace('"t12_drill".', "t12_drill.").split() != expected.split():
-            raise RuntimeError("Schedule storage dependencies changed")
-        body = body.replace("{s}", "t12_drill")
-        await db.execute(
-            text(
-                f"CREATE OR REPLACE FUNCTION t12_drill.{name}() RETURNS trigger "
-                f"LANGUAGE plpgsql AS $guard$ {body} $guard$"
-            )
-        )
-
-
-async def _drop_locked_storage(db):
-    """Only after locking and checking the complete inventory in the private drill."""
-    await _start_removal(db)
-    access = await _platform_access(db)
-    for table, seal in _SEALS.items():
-        column, fk, _ = SCHEDULE_FOREIGN_KEYS[table]
-        await db.execute(
-            text(f"ALTER TABLE t12_drill.{table} ADD CONSTRAINT {seal} CHECK ({column} IS NULL), DROP CONSTRAINT {fk}")
-        )
-
-    # BEFORE checks run before CHECK constraints. Reject stale requests before
-    # the existing validators would dereference a missing table (42P01).
-    await db.execute(text("""
-        CREATE FUNCTION t12_drill.t101_refuse_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';
-        END $$"""))
-    for table, events, condition in _RETIRED_TRIGGERS:
-        await db.execute(
-            text(
-                f"CREATE TRIGGER a_t101_retired BEFORE {events} ON t12_drill.{table} "
-                f"FOR EACH ROW {condition} EXECUTE FUNCTION t12_drill.t101_refuse_legacy()"
-            )
-        )
-    await db.execute(text("""
-        CREATE FUNCTION t12_drill.t101_check_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            IF EXISTS (SELECT FROM t12_drill.llm_dispatch_receipts
-                       WHERE dispatch_id = NEW.dispatch_id AND tenant_id = NEW.tenant_id
-                         AND agent_task_id IS NOT NULL) THEN
-                RAISE EXCEPTION 'Retired schedule receipt' USING ERRCODE='23514';
-            END IF;
-            RETURN NEW;
-        END $$"""))
-    await db.execute(text("""
-        CREATE TRIGGER b_t101_receipt BEFORE INSERT ON t12_drill.personal_llm_dispatches
-        FOR EACH ROW EXECUTE FUNCTION t12_drill.t101_check_receipt()"""))
-    await _retire_schedule_guards(db)
-    await db.execute(text("DROP TABLE t12_drill.agent_task_sources RESTRICT"))
-    await db.execute(text("DROP TABLE t12_drill.agent_tasks RESTRICT"))
-    if (await storage_dependencies(db))["routine_leads"] or await check_guards(db, allow_parked=False) is not False:
-        raise RuntimeError("Schedule storage was not fully removed")
-    if await _platform_access(db) != access:
-        raise RuntimeError("platform access changed")
-
-
 async def _require_synthetic_workspace(db, tenant):
     await db.execute(text("SET LOCAL lock_timeout = '2s'"))
     slug = await db.scalar(text("SELECT slug FROM t12_drill.tenants WHERE id=:id FOR SHARE"), {"id": tenant})
     if not re.fullmatch(r"plan-[a-f0-9]{32}-0", slug or ""):
         raise RuntimeError("synthetic planner workspace required")
-
-
-async def _retained_native_holds(db):
-    """Count only one-to-one terminal pairs. Neither side authorizes a retry."""
-    from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
-    from app.models import Job
-    from app.models.planner import TaskRun
-    from app.services.task_run_admission import CANONICAL_JOB_TYPE
-
-    job, run = Job.__table__, TaskRun.__table__
-    unknown = (run.c.status == "unknown") & job.c.error.startswith(OUTCOME_UNCONFIRMED_PREFIX)
-    cancelled = (run.c.status == "cancelled") & (job.c.error == OPERATOR_CANCELLED_ERROR)
-    # Use the full locked inventory, including workspaces outside the caller's scope.
-    return (
-        await db.execute(
-            select(func.count(), func.count().filter(unknown))
-            .select_from(job.join(run, job.c.task_run_id == run.c.id))
-            .where(
-                job.c.tenant_id == run.c.tenant_id,
-                job.c.id == run.c.job_id,
-                job.c.initiated_by_user_id == run.c.principal_id,
-                job.c.job_type == CANONICAL_JOB_TYPE,
-                job.c.agent_task_id.is_(None),
-                job.c.status == "failed",
-                job.c.finished_at.is_not(None),
-                run.c.admitted_inputs_encrypted != "",
-                unknown | cancelled,
-            )
-        )
-    ).one()
-
-
-async def _require_disposition(db, *, rollback_only=False):
-    # The operator has a disposition only for empty stores or the one reviewed
-    # planner alias. History drills separately exercise retained references.
-    await db.execute(text("""
-        LOCK TABLE t12_drill.jobs, t12_drill.task_runs, t12_drill.legacy_task_ids, t12_drill.task_links,
-                   t12_drill.morning_brief_writers, t12_drill.digest_subscription_occurrences,
-                   t12_drill.task_billing_payers, t12_drill.llm_attempts, t12_drill.llm_dispatch_receipts,
-                   t12_drill.personal_llm_dispatches IN SHARE MODE NOWAIT
-    """))
-    # A detached job can still be provisioning sources or consuming a
-    # replay snapshot. Keep the drain stable until the DDL is rolled back.
-    holds = (await db.execute(execution_hold_counts(None))).one()
-    # The rollback-only command can retain native history under both table
-    # locks. Never subtract these holds from the operator or transfer audit.
-    if holds.open_jobs or holds.open_runs:
-        raise RuntimeError("undrained execution")
-    if (holds.unconfirmed_jobs or holds.unknown_runs) and (
-        not rollback_only or await _retained_native_holds(db) != (holds.unconfirmed_jobs, holds.unknown_runs)
-    ):
-        raise RuntimeError("undrained execution")
-    if await db.scalar(text("""
-        SELECT EXISTS (SELECT FROM t12_drill.legacy_task_ids WHERE legacy_namespace = 'agent')
-            OR EXISTS (SELECT FROM t12_drill.task_links WHERE legacy_namespace = 'agent')
-            OR EXISTS (SELECT FROM t12_drill.morning_brief_writers)
-            OR EXISTS (SELECT FROM t12_drill.digest_subscription_occurrences)
-            OR EXISTS (SELECT FROM t12_drill.task_billing_payers)
-            OR EXISTS (SELECT FROM t12_drill.llm_attempts WHERE agent_task_id IS NOT NULL)
-            OR EXISTS (SELECT FROM t12_drill.llm_dispatch_receipts WHERE agent_task_id IS NOT NULL)
-            OR EXISTS (SELECT FROM t12_drill.personal_llm_dispatches WHERE agent_task_id IS NOT NULL)
-    """)):
-        raise RuntimeError("unreviewed schedule references")
-    for table in _SEALS:
-        column, _, _ = SCHEDULE_FOREIGN_KEYS[table]
-        if await db.scalar(text(f"SELECT EXISTS (SELECT FROM t12_drill.{table} WHERE {column} IS NOT NULL)")):
-            raise RuntimeError("unreviewed schedule references")
 
 
 async def _receipt_identity(db, cursor_id, reviewed):
@@ -529,7 +305,7 @@ async def rehearse_removal(*, reviewed: tuple[int, int, str] | None = None):
             if reviewed is not None:
                 await _require_synthetic_workspace(db, tenant)
             cursor_id = await _lock_store(db, reviewed)
-            await _require_disposition(db, rollback_only=True)
+            await _require_disposition(db, retain_native_history=True)
             access = await _platform_access(db)
             before = await _receipt_identity(db, cursor_id, reviewed)
             removal = await db.begin_nested()
@@ -555,8 +331,6 @@ async def rehearse_removal(*, reviewed: tuple[int, int, str] | None = None):
 async def rehearse_restored_defaults():
     """Exercise startup against retained history. Never commit the cutover."""
     from app.core.database import _check_startup_schema
-    from app.tasks.bootstrap import RETIRED_SOURCE_DEFAULTS
-    from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, matches_system_definition
 
     if is_bypass() or current_tenant_id() is not None:
         raise ValueError("invalid scope")
@@ -564,31 +338,7 @@ async def rehearse_restored_defaults():
         outer = await db.begin_nested()
         try:
             await _start_removal(db)
-            cursors = await db.scalar(text("SELECT count(*) FROM t12_drill.maintenance_schedules"))
-            await _lock_catalog(db, _TRANSFERS + _DISPOSABLE, cursors)
-            await _require_disposition(db, rollback_only=True)
-            schedules = (await db.execute(text("SELECT * FROM t12_drill.agent_tasks"))).all()
-            mapped = (
-                await db.execute(text("SELECT * FROM t12_drill.maintenance_schedules WHERE legacy_id IS NOT NULL"))
-            ).all()
-            owners = {row.legacy_id: row for row in mapped}
-            remaining = {row.tenant_id: SYSTEM_NAMES.union(RETIRED_SOURCE_DEFAULTS) for row in schedules}
-            if len(owners) != _TRANSFERS or len(remaining) != 2:
-                raise RuntimeError("unexpected restored inventory")
-            for row in schedules:
-                if row.is_active or not matches_system_definition(row) or row.name not in remaining[row.tenant_id]:
-                    raise RuntimeError("unexpected restored schedule")
-                remaining[row.tenant_id] = remaining[row.tenant_id] - {row.name}
-                if row.name in SYSTEM_NAMES:
-                    owner = owners.pop(row.id, None)
-                    if not owner or (owner.tenant_id, owner.name, owner.definition_hash) != (
-                        row.tenant_id,
-                        row.name,
-                        definition_hash(row.name),
-                    ):
-                        raise RuntimeError("unexpected maintenance owner")
-            if owners or any(remaining.values()):
-                raise RuntimeError("incomplete restored inventory")
+            await _lock_defaults(db)
             access = await _platform_access(db)
             removal = await db.begin_nested()
             try:

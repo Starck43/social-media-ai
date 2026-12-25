@@ -29,10 +29,12 @@ def migration():
         try:
             connection.execute(sa.text("SELECT pg_advisory_xact_lock(160120)"))
             module.op = Operations(MigrationContext.configure(connection))
+            # This isolated historical migration expects the pre-T101 relation name.
+            module.op.rename_table("social_sources", "sources", schema=settings.DB_SCHEMA)
             module.op.drop_constraint("uq_platforms_type", "platforms", schema=settings.DB_SCHEMA, type_="unique")
             table = sa.Table("platforms", sa.MetaData(), schema=settings.DB_SCHEMA, autoload_with=connection)
             # Fresh owned schema has only reference platforms; never erase another test's rows.
-            assert connection.scalar(sa.text("SELECT count(*) FROM test_schema.sources")) == 0
+            assert connection.scalar(sa.text(f'SELECT count(*) FROM "{settings.DB_SCHEMA}".sources')) == 0
             connection.execute(table.delete())
             yield module, connection, table
         finally:

@@ -106,7 +106,7 @@ async def without_schedules(
             if not seal:
                 raise ValueError("Source drill requires sealed jobs")
             await db.execute(
-                text("ALTER TABLE t12_drill.sources ADD CONSTRAINT t101_no_owner CHECK (owner_task_id IS NULL)")
+                text("ALTER TABLE t12_drill.social_sources ADD CONSTRAINT t101_no_owner CHECK (owner_task_id IS NULL)")
             )
             await db.execute(
                 text("ALTER TABLE t12_drill.agent_task_sources ADD CONSTRAINT t101_no_links CHECK (false)")
@@ -141,7 +141,7 @@ async def without_schedules(
                 await db.execute(text("ALTER TABLE t12_drill.agent_tasks DROP CONSTRAINT t101_no_scenario"))
             if sources:
                 await db.execute(text("ALTER TABLE t12_drill.agent_task_sources DROP CONSTRAINT t101_no_links"))
-                await db.execute(text("ALTER TABLE t12_drill.sources DROP CONSTRAINT t101_no_owner"))
+                await db.execute(text("ALTER TABLE t12_drill.social_sources DROP CONSTRAINT t101_no_owner"))
             if seal:
                 await db.execute(text("ALTER TABLE t12_drill.jobs DROP CONSTRAINT t101_jobs_without_schedules"))
             await db.execute(text("DROP SCHEMA t101_hold"))

@@ -462,7 +462,7 @@ async def test_fixed_workspace_role_presets_bound_home_queries(home, role_code, 
 
     def observe_sources(connection, cursor, statement, parameters, context, executemany):
         sql = statement.replace('"', "").lower()
-        if re.search(r"\b(?:from|join)\s+" + re.escape(settings.DB_SCHEMA.lower()) + r"\.sources\b", sql):
+        if re.search(r"\b(?:from|join)\s+" + re.escape(settings.DB_SCHEMA.lower()) + r"\.social_sources\b", sql):
             source_reads.append(True)
 
     try:

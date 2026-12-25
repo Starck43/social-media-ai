@@ -58,7 +58,7 @@ async def test_usage_across_reversal(drill, workspace, vk_sources):
 
 
 @pytest.mark.parametrize(
-    "table,seal", [("t12_drill.sources", "t101_no_owner"), ("t101_hold.agent_task_sources", "t101_no_links")]
+    "table,seal", [("t12_drill.social_sources", "t101_no_owner"), ("t101_hold.agent_task_sources", "t101_no_links")]
 )
 async def test_jobs_alone_cannot_authorize_source_removal(drill, workspace, vk_sources, table, seal):
     tenant = workspace.tenants[0].id

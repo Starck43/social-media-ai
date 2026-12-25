@@ -47,7 +47,7 @@ class TaskPlanBinding(Base, TenantScopedMixin):
         ),
         ForeignKeyConstraint(
             ["tenant_id", "source_id"],
-            [f"{S}.sources.tenant_id", f"{S}.sources.id"],
+            [f"{S}.social_sources.tenant_id", f"{S}.social_sources.id"],
             name="fk_task_binding_source_scope",
             deferrable=True,
             initially="DEFERRED",
@@ -69,5 +69,5 @@ class TaskPlanBinding(Base, TenantScopedMixin):
     revision: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64), primary_key=True)
     kind: Mapped[str] = mapped_column(String(24))
-    source_id: Mapped[int | None] = mapped_column(ForeignKey(f"{S}.sources.id", ondelete="SET NULL"))
+    source_id: Mapped[int | None] = mapped_column(ForeignKey(f"{S}.social_sources.id", ondelete="SET NULL"))
     connection_id: Mapped[int | None] = mapped_column(ForeignKey(f"{S}.workspace_connections.id", ondelete="SET NULL"))

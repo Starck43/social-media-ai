@@ -21,16 +21,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 MODELS = {
     "Platform": ("platform", "platforms", "PlatformManager", False),
-    "Source": ("source", "sources", "SourceManager", True),
+    "SocialSource": ("source", "social_sources", "SourceManager", True),
     "CollectedItem": ("collected_item", "collected_items", "CollectedItemManager", True),
 }
-# Schema expression snapshots; a model may only change with an accepted
-# migration. `CollectedItem` and `Source` moved in migration 0108 (typed
-# collected identity, task-scoped query sources); `Platform` is unchanged.
+# P22-T101 renames the source mapper and relation, including the reverse
+# Platform relationship. CollectedItem keeps its original soft reference.
 SCHEMA_FINGERPRINTS = {
     "CollectedItem": "3307bf52e75054b334133d00acd43b5e02bf15e2770e00c320a06c1c3f64de9c",
-    "Platform": "4a9416530007127cfc34ec0f987a61622b15ae4373c899933a640c4c5438564f",
-    "Source": "2cbfe3dc737f45ac60951be8e33acdedbdda22e84d73721b4ad51df297a423bc",
+    "Platform": "a0f91377c48cef8f99d801f53323d5f6c0ef29c9da49159f80e4b8842c6f9ca2",
+    "SocialSource": "2cdeb19ab48872296d29606c8c4dc28419d3ec07237c2478f55ed789645ee52c",
 }
 
 

@@ -61,7 +61,7 @@ class CollectionCandidate(Base, TenantScopedMixin, TimestampMixin):
     # `new`, `confirmed` or `rejected`.
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="new", server_default="new")
     source_id: Mapped[int | None] = mapped_column(
-        ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="SET NULL"),
+        ForeignKey(f"{settings.DB_SCHEMA}.social_sources.id", ondelete="SET NULL"),
         nullable=True,
     )
     discovered_by: Mapped[str | None] = mapped_column(String(100), nullable=True)

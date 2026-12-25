@@ -5,6 +5,8 @@ import os
 from datetime import timedelta
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import func, select, text
 
 from app.core.config import settings
@@ -36,7 +38,7 @@ async def private_queue_target():
             text("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''")
         )
         assert (await session.scalars(text("SELECT version_num FROM t99_effect_drill.alembic_version"))).all() == [
-            "0188"
+            ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
         ]
 
 

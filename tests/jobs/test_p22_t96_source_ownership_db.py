@@ -118,7 +118,7 @@ async def _lane_state(tenant, schedule, source_id):
             await db.execute(
                 text(
                     "SELECT s.xmin::text AS src, t.xmin::text AS task, t.next_run_at, h.id, h.xmin::text AS seen "
-                    "FROM t12_drill.sources s JOIN t12_drill.agent_tasks t "
+                    "FROM t12_drill.social_sources s JOIN t12_drill.agent_tasks t "
                     "ON t.tenant_id=s.tenant_id AND t.id=s.owner_task_id "
                     "JOIN t12_drill.collection_seen h ON h.tenant_id=s.tenant_id AND h.source_id=s.id "
                     "WHERE s.tenant_id=:tenant AND t.id=:schedule AND s.id=:source AND t.is_active "

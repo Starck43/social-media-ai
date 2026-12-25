@@ -123,7 +123,7 @@ async def test_lane_preview_reads_only_scoped_planning_inputs(workspace, drill, 
     else:
         assert "sample" in result.output
         resolver.assert_not_awaited()
-    reads = [(tx, sql) for tx, sql in observed if "t12_drill.agent_tasks." in sql or "t12_drill.sources." in sql]
+    reads = [(tx, sql) for tx, sql in observed if "t12_drill.agent_tasks." in sql or "t12_drill.social_sources." in sql]
     assert any("t12_drill.agent_task_sources" in sql for _, sql in reads)
     assert not any("agent_tasks.launch_key" in sql or "sources.params" in sql for _, sql in reads)
     assert not any("agent_tasks.last_error" in sql or "agent_tasks.trigger_config" in sql for _, sql in reads)

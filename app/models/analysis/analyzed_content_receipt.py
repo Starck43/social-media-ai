@@ -18,7 +18,10 @@ class AnalyzedContentReceipt(Base, TenantScopedMixin):
     __tablename__ = "analyzed_content_receipts"
     __table_args__ = (
         UniqueConstraint(
-            "tenant_id", "source_id", "content_hash", "analysis_fingerprint",
+            "tenant_id",
+            "source_id",
+            "content_hash",
+            "analysis_fingerprint",
             name="uq_analyzed_content_receipt_identity",
         ),
         Index("ix_analyzed_content_receipts_source", "tenant_id", "source_id"),
@@ -27,7 +30,7 @@ class AnalyzedContentReceipt(Base, TenantScopedMixin):
 
     id: Mapped[int] = Column(Integer, primary_key=True)
     source_id: Mapped[int] = Column(
-        Integer, ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="CASCADE"), nullable=False
+        Integer, ForeignKey(f"{settings.DB_SCHEMA}.social_sources.id", ondelete="CASCADE"), nullable=False
     )
     content_hash: Mapped[str] = Column(String(64), nullable=False)
     analysis_fingerprint: Mapped[str] = Column(String(64), nullable=False)

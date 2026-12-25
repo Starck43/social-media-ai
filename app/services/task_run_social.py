@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 
-from app.models import CollectedItem, Source
+from app.models import CollectedItem, SocialSource
 from app.services.monitoring.selection import SelectionScope, select_for_collection
 from app.services.task_parameters import parse_step_parameters
 from app.services.task_run_operations import StepOutput, date_window
@@ -154,9 +154,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
     for resource in resources:
         selection = resource.selection
         source = await session.scalar(
-            select(Source)
-            .where(Source.id == selection.resource_id, Source.tenant_id == context.tenant_id)
-            .options(selectinload(Source.platform))
+            select(SocialSource)
+            .where(SocialSource.id == selection.resource_id, SocialSource.tenant_id == context.tenant_id)
+            .options(selectinload(SocialSource.platform))
         )
         if source is None:
             raise PermissionError("resource_unavailable")
@@ -224,7 +224,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             if start is not None and end is not None:
                 start_dt = universal_date_parser(start)
                 end_dt = _end_of_day_if_date_only(end, universal_date_parser(end))
-                identity = Source.objects.collection_cursor_identity(source)
+                identity = SocialSource.objects.collection_cursor_identity(source)
                 feed_key = _collection_feed_key(
                     collector_source,
                     collection,
@@ -312,7 +312,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 and not result.get("public_coverage_limited")
                 and not comments_incomplete
             ):
-                await Source.objects.update_collection_cursor(
+                await SocialSource.objects.update_collection_cursor(
                     source.id,
                     cursor_spec[0],
                     covered_from=cursor_spec[1],
@@ -486,9 +486,9 @@ async def analyze_posts(session, context, step, inputs, resources):
         if source_id not in permitted:
             raise PermissionError("resource_unavailable")
         source = await session.scalar(
-            select(Source)
-            .where(Source.id == source_id, Source.tenant_id == context.tenant_id)
-            .options(selectinload(Source.platform))
+            select(SocialSource)
+            .where(SocialSource.id == source_id, SocialSource.tenant_id == context.tenant_id)
+            .options(selectinload(SocialSource.platform))
         )
         rows = list(
             await session.scalars(

@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def synthetic_metadata():
     metadata = MetaData()
     Table(
-        "sources",
+        "social_sources",
         metadata,
         Column("id", Integer, primary_key=True),
         Column("name", String(50), nullable=False),
@@ -51,7 +51,7 @@ def synthetic_metadata():
 
 def test_registry_lists_every_table_including_association_tables():
     tables = build_table_registry(synthetic_metadata())
-    assert [item["table"] for item in tables] == ["agent_task_sources", "sources", "users"]
+    assert [item["table"] for item in tables] == ["agent_task_sources", "social_sources", "users"]
     # An association table has no model, but it is still a table the owner asked to see.
     assert find_table(tables, "agent_task_sources")["model"] is None
     assert find_table(tables, "sessions") is None
@@ -67,7 +67,7 @@ def test_registry_describes_columns_without_reading_rows():
 
 
 def test_registry_labels_resource_keys_from_the_access_catalog():
-    item = find_table(build_table_registry(Base.metadata), "sources")
+    item = find_table(build_table_registry(Base.metadata), "social_sources")
     assert item["model"] == "source"
     assert item["resource_key"] == "collection.source"
 
@@ -83,7 +83,7 @@ def test_registry_covers_the_whole_model_metadata():
 def test_registry_search_and_paging_clamp():
     tables = build_table_registry(synthetic_metadata())
     assert [item["table"] for item in filter_tables(tables, "USER")] == ["users"]
-    assert [item["table"] for item in filter_tables(tables, "collection.source")] == ["sources"]
+    assert [item["table"] for item in filter_tables(tables, "collection.source")] == ["social_sources"]
     page = paginate_tables(tables, 9, 2)
     assert (page["page"], page["pages"], page["total"]) == (2, 2, 3)
     assert [item["table"] for item in page["items"]] == ["users"]

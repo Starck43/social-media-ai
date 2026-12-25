@@ -78,11 +78,12 @@ async def _snapshot(db, tenant, source, alias, consent, account, methods):
     # Each table is bounded separately, but all five pin sets must use one
     # statement snapshot. READ COMMITTED does not pin subsequent statements.
     pins = {
-        name: [] for name in ("sources", "collection_seen", "collected_items", "ai_analytics", "collection_candidates")
+        name: []
+        for name in ("social_sources", "collection_seen", "collected_items", "ai_analytics", "collection_candidates")
     }
     branches = []
     for table in pins:
-        column = "id" if table == "sources" else "source_id"
+        column = "id" if table == "social_sources" else "source_id"
         branches.append(
             f"(SELECT '{table}' AS kind, tableoid::oid, id, xmin::text FROM t12_drill.{table} "
             f"WHERE tenant_id=:tenant AND {column}=:source ORDER BY id LIMIT 257)"
@@ -91,7 +92,7 @@ async def _snapshot(db, tenant, source, alias, consent, account, methods):
     for kind, relation, row_id, version in await db.execute(query, {"tenant": tenant, "source": source.id}):
         _require(len(pins[kind]) < 256, "history_bound")
         pins[kind].append((relation, row_id, version))
-    _require(len(pins["sources"]) == 1, "ownership_drift")
+    _require(len(pins["social_sources"]) == 1, "ownership_drift")
     return fingerprint(
         {
             "rows": pins,

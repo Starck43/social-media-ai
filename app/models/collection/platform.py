@@ -11,7 +11,7 @@ from ...types import PlatformType
 from ..base import Base
 
 if TYPE_CHECKING:
-    from .. import Source
+    from .. import SocialSource
 
 
 @app_label("collection")
@@ -28,8 +28,8 @@ class Platform(Base):
     is_active: Mapped[bool | None] = mapped_column(default=True, server_default=text("true"), nullable=True)
 
     # Relationships
-    sources: Mapped[list["Source"]] = relationship(
-        "Source",
+    sources: Mapped[list["SocialSource"]] = relationship(
+        "SocialSource",
         back_populates="platform",
         cascade="all, delete-orphan",  # Удаляем источники при удалении платформы
         passive_deletes=True,

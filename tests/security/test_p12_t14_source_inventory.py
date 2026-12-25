@@ -100,7 +100,7 @@ async def test_scoped_inventory_redacted_paged_and_read_only(workspace, make_use
             conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             with pytest.raises(sa.exc.DBAPIError), conn.begin_nested():
                 conn.execute(
-                    sa.text(f'UPDATE "{settings.DB_SCHEMA}".sources SET is_active = false WHERE id = :id'),
+                    sa.text(f'UPDATE "{settings.DB_SCHEMA}".social_sources SET is_active = false WHERE id = :id'),
                     {"id": sources[0].id},
                 )
     finally:

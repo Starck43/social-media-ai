@@ -50,6 +50,12 @@ _EXPLICIT_FK_COLUMNS = frozenset({"owner_user_id", "llm_model_id"})
 class BaseAdmin(ModelView):
     """Base admin view with common configurations."""
 
+    def _identity_for_object(self, obj: Any) -> str:
+        # SQLAdmin otherwise slugifies the renamed class on related-record links.
+        if getattr(type(obj), "__tablename__", None) == "social_sources":
+            return "source"
+        return super()._identity_for_object(obj)
+
     form_converter = AdminFormConverter
 
     # Common settings

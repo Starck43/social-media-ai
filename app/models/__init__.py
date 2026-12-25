@@ -34,6 +34,7 @@ from .collection import (
     CollectionLaneRun,
     CollectionSeen,
     Platform,
+    SocialSource,
     Source,
 )
 from .communications import (
@@ -206,6 +207,7 @@ __all__ = [
     "PersonalLegacyAttribution",
     # Social monitoring models
     "Platform",
+    "SocialSource",
     "Source",
     "AgentScenario",
     "ScenarioTemplate",

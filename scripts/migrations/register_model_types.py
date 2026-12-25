@@ -98,7 +98,11 @@ def register_model_types(connection, is_upgrade=True):
     existing = {row.resource_key: row.id for row in connection.execute(select(ModelType.__table__))}
     tables = set(inspector.get_table_names(schema=settings.DB_SCHEMA))
     for resource in RESOURCES:
-        if resource.table_name not in tables:
+        # Earlier revisions still create the source grants under their original relation.
+        table_name = resource.table_name
+        if resource.key == "collection.source" and "sources" in tables and table_name not in tables:
+            table_name = "sources"
+        if table_name not in tables:
             continue
         identity = existing.get(resource.key)
         if identity is None:
@@ -107,7 +111,7 @@ def register_model_types(connection, is_upgrade=True):
                 .values(
                     resource_key=resource.key,
                     model_name=resource.model_name,
-                    table_name=resource.table_name,
+                    table_name=table_name,
                     description="Registered platform resource",
                     is_managed=True,
                 )

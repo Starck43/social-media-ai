@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 
@@ -80,7 +82,9 @@ async def _isolated_numbered_target():
             )
         ).one()
         assert tuple(actual) == (url.database, witness["cluster_name"], witness["port"], witness["started_at"])
-        assert (await db.scalars(text("SELECT version_num FROM t12_drill.alembic_version"))).all() == ["0188"]
+        assert (await db.scalars(text("SELECT version_num FROM t12_drill.alembic_version"))).all() == [
+            ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
+        ]
 
 
 async def _stage(workspace):

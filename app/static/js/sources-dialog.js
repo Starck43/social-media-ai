@@ -34,7 +34,7 @@
     detailBody.addEventListener('htmx:afterSettle', mountPickers);
 
     const requests = new WeakMap();
-    const load = async (dialog, body, url, label) => {
+    const load = async (dialog, body, url) => {
         requests.get(dialog)?.abort();
         const request = new AbortController();
         requests.set(dialog, request);
@@ -63,7 +63,6 @@
             body.innerHTML = loading('Не удалось загрузить источники. Обновите страницу.');
             open(dialog);
         }
-        if (label) dialog.setAttribute('aria-label', label);
     };
 
     // Filters can change with replaceState long after the catalog was rendered.
@@ -85,7 +84,7 @@
         if (listTrigger) {
             event.preventDefault();
             listDialog.shellLauncher = listTrigger;
-            load(listDialog, listBody, listTrigger.dataset.sourcesDialogUrl, 'Источники');
+            load(listDialog, listBody, listTrigger.dataset.sourcesDialogUrl);
             return;
         }
         const detailTrigger = event.target.closest('[data-source-dialog-url]');
@@ -104,7 +103,7 @@
                 if (trigger) trigger.setAttribute('aria-expanded', 'false');
             }
             detailDialog.shellLauncher = menu?.querySelector('[data-popover-trigger]') || detailTrigger;
-            load(detailDialog, detailBody, detailTrigger.dataset.sourceDialogUrl, 'Источник');
+            load(detailDialog, detailBody, detailTrigger.dataset.sourceDialogUrl);
         }
     });
 

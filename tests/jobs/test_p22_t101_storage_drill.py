@@ -285,10 +285,10 @@ async def _probe_physical_reversal(workspace, settled):
         ],
         [
             "CREATE SCHEMA t101_elsewhere",
-            "CREATE TABLE t101_elsewhere.sources (id integer PRIMARY KEY)",
+            "CREATE TABLE t101_elsewhere.social_sources (id integer PRIMARY KEY)",
             "ALTER TABLE t12_drill.agent_task_sources DROP CONSTRAINT agent_task_sources_source_id_fkey",
             "ALTER TABLE t12_drill.agent_task_sources ADD CONSTRAINT agent_task_sources_source_id_fkey "
-            "FOREIGN KEY (source_id) REFERENCES t101_elsewhere.sources(id) ON DELETE CASCADE",
+            "FOREIGN KEY (source_id) REFERENCES t101_elsewhere.social_sources(id) ON DELETE CASCADE",
         ],
         [
             "ALTER TABLE t12_drill.agent_tasks DROP CONSTRAINT schedules_tenant_id_fkey",

@@ -351,5 +351,5 @@ async def test_database_catalog_has_composite_fk_and_ownership_guards():
             ("llm_providers", "guard_llm_catalog_custody"),
             ("llm_models", "guard_llm_catalog_custody"),
             ("agent_task_sources", "guard_task_source_binding"),
-            ("sources", "guard_workspace_ownership"),
+            ("social_sources", "guard_workspace_ownership"),
         } <= guards

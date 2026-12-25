@@ -100,8 +100,8 @@ class PlatformAdmin(BaseAdmin, model=Platform):
 
 
 class SourceAdmin(BaseAdmin, model=Source):
-    name = "Источник"
-    name_plural = "Источники"
+    name = "Источник социальной сети"
+    name_plural = "Источники социальных сетей"
     list_hint = "Сверьте пространство, платформу и внешний идентификатор. Дата проверки помогает найти давно не проверенные источники."
     icon = "fa fa-rss"
     category = "Источники и сбор"
@@ -393,5 +393,8 @@ class SourceAdmin(BaseAdmin, model=Source):
                 },
             )
 
+
+# SQLAdmin derives this from the class name. Keep issued /admin/source links.
+SourceAdmin.identity = "source"
 
 __all__ = [name for name in globals() if not name.startswith("__")]

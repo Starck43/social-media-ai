@@ -14,7 +14,7 @@ from .schema import agent_task_sources, issued_schedules
 
 if TYPE_CHECKING:
     from ..analysis.agent_scenario import AgentScenario
-    from ..collection.source import Source
+    from ..collection.source import SocialSource
     from ..tenancy.tenant import Tenant
 
 
@@ -60,7 +60,7 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
 
     # Prefetched snapshot only. Persist additions through add_schedule_sources under admission locks.
     # Losing the last explicit link would widen selection to all active shared sources.
-    sources: Mapped[list["Source"]] = relationship("Source", secondary=agent_task_sources, viewonly=True)
+    sources: Mapped[list["SocialSource"]] = relationship("SocialSource", secondary=agent_task_sources, viewonly=True)
 
     def __str__(self) -> str:
         return f"{self.name} ({self.cron_expr})"

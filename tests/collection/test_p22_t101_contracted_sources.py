@@ -108,7 +108,7 @@ async def test_owner_seal_cannot_be_removed_after_drop(drill, workspace, vk_sour
             await db.execute(text(_SEAL))
             async with verified_source_contraction(db):
                 await contract_schedules(db)
-                await db.execute(text("ALTER TABLE t12_drill.sources DROP CONSTRAINT t101_no_owner"))
+                await db.execute(text("ALTER TABLE t12_drill.social_sources DROP CONSTRAINT t101_no_owner"))
                 with pytest.raises(SourceDeleteScopeError):
                     await reviewed_source_delete(db, tenant_id=tenant, source_id=vk_sources[0])
             await point.rollback()
@@ -120,7 +120,7 @@ async def test_renaming_the_relations_is_not_a_physical_contraction(drill, works
         await db.execute(text(_SEAL))
         async with verified_source_contraction(db):
             await db.execute(
-                text("ALTER TABLE t12_drill.sources ADD CONSTRAINT t101_no_owner CHECK (owner_task_id IS NULL)")
+                text("ALTER TABLE t12_drill.social_sources ADD CONSTRAINT t101_no_owner CHECK (owner_task_id IS NULL)")
             )
             await db.execute(
                 text(
@@ -228,7 +228,7 @@ async def test_paused_link_confirmation_covers_exact_siblings_and_minimal_locked
             await db.rollback()
         assert await links.get_sources(task.id) == [source, siblings[1].id]
         locked = [q for q in queries if "FOR UPDATE" in q]
-        source_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.sources " in q)
+        source_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.social_sources " in q)
         task_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.agent_tasks " in q)
         links_lock = next(i for i, q in enumerate(locked) if "FROM t12_drill.agent_task_sources " in q)
         assert source_lock < task_lock < links_lock

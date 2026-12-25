@@ -27,6 +27,7 @@ RESOURCE_KEYS = {
     "tenant_invites": "tenancy.invite",
     "tenant_channels": "tenancy.channel",
     "sources": "collection.source",
+    "social_sources": "collection.source",
     "platforms": "collection.platform",
     "collected_items": "collection.collected_item",
     "agent_scenarios": "analysis.scenario",

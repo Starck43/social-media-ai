@@ -17,7 +17,7 @@ from .base_manager import BaseManager
 if TYPE_CHECKING:
     from app.types import SourceType
 
-    from ..collection.source import Source
+    from ..collection.source import SocialSource
 
 
 def _protect_telegram_binding(source, changes):
@@ -45,9 +45,9 @@ def _protect_telegram_binding(source, changes):
             raise PermissionError("telegram_source_picker_required")
 
 
-class SourceManager(BaseManager["Source"]):
+class SourceManager(BaseManager["SocialSource"]):
     """
-    Manager for Source model with specialized methods for social media monitoring.
+    Manager for SocialSource model with specialized methods for social media monitoring.
 
     Provides methods for:
     — Finding sources by a platform, type, activity status
@@ -62,14 +62,14 @@ class SourceManager(BaseManager["Source"]):
     """
 
     def __init__(self):
-        from ..collection.source import Source
+        from ..collection.source import SocialSource
 
-        super().__init__(Source)
+        super().__init__(SocialSource)
 
     # --- permission-gated writes (user surfaces: web, agent tools, CLI) ----
 
     @require_permission("source", ActionType.CREATE)
-    async def create(self, *args: Any, session: AsyncSession | None = None, **kwargs: Any) -> "Source":
+    async def create(self, *args: Any, session: AsyncSession | None = None, **kwargs: Any) -> "SocialSource":
         if {"owner_card_id", "lane_private", "tenant"}.intersection(kwargs):
             raise PermissionError("source_lane_ownership_reserved")
         if type(kwargs.get("params")) is dict and "telegram_authorization" in kwargs["params"]:
@@ -90,7 +90,7 @@ class SourceManager(BaseManager["Source"]):
     @with_db_session
     async def update_by_id(
         self, instance_id: int, *args: Any, session: AsyncSession | None = None, **kwargs: Any
-    ) -> Optional["Source"]:
+    ) -> Optional["SocialSource"]:
         if {"owner_card_id", "lane_private", "tenant"}.intersection(kwargs):
             raise PermissionError("source_lane_ownership_reserved")
         owner = None
@@ -136,7 +136,7 @@ class SourceManager(BaseManager["Source"]):
         self,
         source_id: Optional[int] = None,
         external_id: Optional[str] = None,
-    ) -> tuple["Source", dict[str, Any]]:
+    ) -> tuple["SocialSource", dict[str, Any]]:
         """
         Get source with its platform data in a single query using the ORM.
 
@@ -178,7 +178,7 @@ class SourceManager(BaseManager["Source"]):
 
     async def get_active_sources(
         self, platform_id: Optional[int] = None, source_type: Optional["SourceType"] = None
-    ) -> list["Source"]:
+    ) -> list["SocialSource"]:
         """
         Get all active sources with optional filters.
 
@@ -201,7 +201,7 @@ class SourceManager(BaseManager["Source"]):
 
     async def get_sources_for_monitoring(
         self, hours_since_check: int = 24, platform_id: Optional[int] = None
-    ) -> list["Source"]:
+    ) -> list["SocialSource"]:
         """
         Get sources that need monitoring (not checked recently or never checked).
 
@@ -224,7 +224,7 @@ class SourceManager(BaseManager["Source"]):
 
         return [s for s in sources if s.last_checked is None or cast(datetime, s.last_checked) <= cutoff_time]
 
-    async def get_source_by_platform(self, platform_id: int, external_id: str) -> Optional["Source"]:
+    async def get_source_by_platform(self, platform_id: int, external_id: str) -> Optional["SocialSource"]:
         """
         Get source by a platform and external ID.
 
@@ -247,7 +247,7 @@ class SourceManager(BaseManager["Source"]):
         params: Optional[dict] = None,
         is_active: bool = True,
         owner_user_id: Optional[int] = None,
-    ) -> "Source":
+    ) -> "SocialSource":
         """
         Create a new source with validation.
 
@@ -284,7 +284,7 @@ class SourceManager(BaseManager["Source"]):
 
     async def search_sources(
         self, query: str, platform_id: Optional[int] = None, source_type: Optional["SourceType"] = None
-    ) -> list["Source"]:
+    ) -> list["SocialSource"]:
         """
         Search sources by name or external ID with filters.
 
@@ -325,7 +325,7 @@ class SourceManager(BaseManager["Source"]):
         self,
         source_type: "SourceType",
         platform_id: Optional[int] = None,
-    ) -> list["Source"]:
+    ) -> list["SocialSource"]:
         """
         Get sources by type with optional filters.
 
@@ -343,7 +343,9 @@ class SourceManager(BaseManager["Source"]):
 
         return list(await qs)
 
-    async def update_last_checked(self, source_id: int, timestamp: Optional[datetime] = None) -> Optional["Source"]:
+    async def update_last_checked(
+        self, source_id: int, timestamp: Optional[datetime] = None
+    ) -> Optional["SocialSource"]:
         """Update last_checked timestamp for a source.
 
         Collector/ingest bookkeeping: bypasses the permission gate (runs
@@ -369,7 +371,7 @@ class SourceManager(BaseManager["Source"]):
         return await BaseManager.update_by_id(self, source_id, last_checked=timestamp)
 
     @staticmethod
-    def collection_cursor_identity(source: Source) -> str:
+    def collection_cursor_identity(source: SocialSource) -> str:
         """Compare the observed binding with the locked source, excluding mutable coverage."""
         params = source.params or {}
         return json.dumps(

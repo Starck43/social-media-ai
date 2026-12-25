@@ -20,7 +20,7 @@ def _schema():
 # Direct foreign keys from unscoped tables into workspace-owned rows.
 # Each tuple gives the local column, parent table and referenced column.
 _INDIRECT = {
-    "agent_task_sources": (("agent_task_id", "agent_tasks", "id"), ("source_id", "sources", "id")),
+    "agent_task_sources": (("agent_task_id", "agent_tasks", "id"), ("source_id", "social_sources", "id")),
     "notification_receipts": (("notification_id", "notifications", "id"),),
     "workspace_connection_secrets": (("connection_id", "workspace_connections", "id"),),
     "llm_dispatch_reservation_events": (("dispatch_id", "llm_dispatch_receipts", "dispatch_id"),),

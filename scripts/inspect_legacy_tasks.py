@@ -37,7 +37,7 @@ from app.tasks.schedule_storage import ScheduleRetired
 SCHEDULE_FOREIGN_KEYS = {
     "agent_task_sources": ("agent_task_id", "agent_task_sources_agent_task_id_fkey", "c"),
     "jobs": ("agent_task_id", "fk_jobs_agent_task", "n"),
-    "sources": ("owner_task_id", "fk_sources_owner_task_id", "n"),
+    "social_sources": ("owner_task_id", "fk_sources_owner_task_id", "n"),
     "bot_actions": ("agent_task_id", "fk_bot_actions_agent_task_id", "n"),
     "digest_runs": ("agent_task_id", "fk_digest_runs_agent_task", "n"),
     "digest_subscriptions": ("schedule_id", "digest_subscriptions_schedule_id_fkey", "a"),
@@ -45,7 +45,7 @@ SCHEDULE_FOREIGN_KEYS = {
 # DROP RESTRICT will not complain about losing these references. The fourth
 # outbound key (association to schedule) is already in SCHEDULE_FOREIGN_KEYS.
 _EXTERNAL_TARGETS = {
-    ("agent_task_sources", "source_id", "agent_task_sources_source_id_fkey", "c", "sources"),
+    ("agent_task_sources", "source_id", "agent_task_sources_source_id_fkey", "c", "social_sources"),
     ("agent_tasks", "agent_scenario_id", "fk_agent_tasks_agent_scenario", "n", "agent_scenarios"),
     ("agent_tasks", "tenant_id", "schedules_tenant_id_fkey", "c", "tenants"),
 }
@@ -194,7 +194,7 @@ async def _compare_standalone(db, tenant_id, report, schedule, bindings):
     if not await db.scalar(
         text(
             "SELECT 1 FROM information_schema.columns WHERE table_schema=:schema "
-            "AND table_name='sources' AND column_name='lane_private'"
+            "AND table_name='social_sources' AND column_name='lane_private'"
         ),
         {"schema": Source.__table__.schema},
     ):

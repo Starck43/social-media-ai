@@ -215,11 +215,11 @@ async def test_read_sources_drops_force_refresh_shifts_cursor_and_skips_closed_w
             return []
 
     async def fake_update_cursor(source_id, feed_key, *, covered_from, covered_to, expected_identity):
-        assert expected_identity == task_run_social.Source.objects.collection_cursor_identity(db_source)
+        assert expected_identity == task_run_social.SocialSource.objects.collection_cursor_identity(db_source)
         cursor_updates.append((source_id, feed_key, covered_from, covered_to))
 
     monkeypatch.setattr(collector_mod, "ContentCollector", FakeCollector)
-    monkeypatch.setattr(task_run_social.Source.objects, "update_collection_cursor", fake_update_cursor)
+    monkeypatch.setattr(task_run_social.SocialSource.objects, "update_collection_cursor", fake_update_cursor)
 
     platform = SimpleNamespace(platform_type="vk")
 

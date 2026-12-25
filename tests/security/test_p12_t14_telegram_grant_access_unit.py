@@ -175,7 +175,7 @@ async def test_one_fresh_joined_query_produces_only_non_secret_snapshot(monkeypa
         "personal_connector_authorizations.owner_user_id = test_schema.workspace_authorization_grants.owner_user_id"
         in sql
     )
-    assert "workspace_authorization_grants.tenant_id = test_schema.sources.tenant_id" in sql
+    assert "workspace_authorization_grants.tenant_id = test_schema.social_sources.tenant_id" in sql
     assert "workspace_authorization_grants.owner_user_id = test_schema.users.id" in sql
     assert sql.count("is_active IS true") == 6
     for predicate in (

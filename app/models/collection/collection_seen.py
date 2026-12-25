@@ -48,7 +48,7 @@ class CollectionSeen(Base, TenantScopedMixin, TimestampMixin):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[int] = mapped_column(
-        ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="CASCADE"),
+        ForeignKey(f"{settings.DB_SCHEMA}.social_sources.id", ondelete="CASCADE"),
         nullable=False,
     )
     content_type: Mapped[str] = mapped_column(String(20), nullable=False, default="post")

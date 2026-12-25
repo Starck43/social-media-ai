@@ -101,14 +101,14 @@ def test_count_once_across_owned_legacy_and_plan_links():
     engine = create_engine("sqlite://", execution_options={"schema_translate_map": {Source.__table__.schema: None}})
     with engine.begin() as db:
         run = db.exec_driver_sql
-        run("CREATE TABLE sources(id, tenant_id, owner_task_id, owner_card_id)")
+        run("CREATE TABLE social_sources(id, tenant_id, owner_task_id, owner_card_id)")
         run("CREATE TABLE agent_task_sources(source_id, agent_task_id)")
         run("CREATE TABLE agent_tasks(id, tenant_id)")
         run("CREATE TABLE legacy_task_ids(tenant_id, legacy_namespace, legacy_id, resolution, task_id)")
         run("CREATE TABLE task_bindings(source_id, task_id, revision, tenant_id)")
         for name in ("task_triggers", "task_runs", "task_plan_revisions"):
             run(f"CREATE TABLE {name}(task_id, revision, tenant_id, status)")
-        run("INSERT INTO sources VALUES(11,7,1,100),(12,7,NULL,NULL)")
+        run("INSERT INTO social_sources VALUES(11,7,1,100),(12,7,NULL,NULL)")
         run("INSERT INTO agent_tasks VALUES(1,7),(2,7),(3,8)")
         run("INSERT INTO agent_task_sources VALUES(11,1),(11,2),(11,3)")
         run("INSERT INTO legacy_task_ids VALUES(7,?,1,'mapped',100)", (AGENT_NAMESPACE,))
@@ -133,7 +133,7 @@ def test_count_once_across_owned_legacy_and_plan_links():
 
         # Historical link rows have no tenant column. Check both endpoints,
         # including missing targets, without disabling the live PostgreSQL guard.
-        run("INSERT INTO sources VALUES(13,8,NULL,NULL)")
+        run("INSERT INTO social_sources VALUES(13,8,NULL,NULL)")
         run("INSERT INTO agent_task_sources VALUES(13,2),(14,2)")
         assert db.execute(usage([13, 14])).all() == []
 

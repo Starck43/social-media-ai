@@ -13,7 +13,7 @@ from ...types import PeriodType
 from ..base import Base, TenantScopedMixin, TimestampMixin
 
 if TYPE_CHECKING:
-    from .. import Source
+    from .. import SocialSource
 
 
 @app_label("analysis")
@@ -37,7 +37,7 @@ class AIAnalytics(Base, TenantScopedMixin, TimestampMixin):
 
     id: Mapped[int] = Column(Integer, primary_key=True)
     source_id: Mapped[int] = Column(
-        Integer, ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="CASCADE"), nullable=False
+        Integer, ForeignKey(f"{settings.DB_SCHEMA}.social_sources.id", ondelete="CASCADE"), nullable=False
     )
     analysis_date: Mapped[Date] = Column(Date, nullable=True, default=date.today, server_default=text("CURRENT_DATE"))
     # Store as PostgreSQL enum matching the existing DB analysis_period_type type
@@ -99,7 +99,7 @@ class AIAnalytics(Base, TenantScopedMixin, TimestampMixin):
     )
 
     # Relationships
-    source: Mapped["Source"] = relationship("Source", back_populates="analytics")
+    source: Mapped["SocialSource"] = relationship("SocialSource", back_populates="analytics")
     parent: Mapped["AIAnalytics | None"] = relationship(
         "AIAnalytics",
         remote_side="AIAnalytics.id",

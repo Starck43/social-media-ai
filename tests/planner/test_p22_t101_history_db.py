@@ -1552,7 +1552,7 @@ async def test_selected_plan_holds_one_transaction_through_projection(
     assert None not in transactions and len(transactions) == 1
     assert "app.models.managers.agent_task_manager" not in imports
     (selection,) = [q for q in sql if "JOIN t12_drill.agent_task_sources" in q]
-    assert "t12_drill.sources" in selection and "payload" not in selection and "sources.params" not in selection
+    assert "t12_drill.social_sources" in selection and "payload" not in selection and "sources.params" not in selection
 
 
 async def test_selected_plan_requires_scenario_before_reading_links(chat_plan, workspace):

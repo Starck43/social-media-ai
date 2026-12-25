@@ -35,7 +35,12 @@ agent_task_sources = Table(
         ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", ondelete="CASCADE"),
         primary_key=True,
     ),
-    Column("source_id", Integer, ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "source_id",
+        Integer,
+        ForeignKey(f"{settings.DB_SCHEMA}.social_sources.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
     schema=settings.DB_SCHEMA,
 )
 

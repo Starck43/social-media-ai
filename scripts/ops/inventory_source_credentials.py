@@ -52,7 +52,7 @@ def inventory(conn, *, schema: str, tenant_id: int, after_id: int = 0, limit: in
                 "CASE WHEN CAST(s.params AS jsonb)->>'mode' IN ('auto','api','user') "
                 "THEN CAST(s.params AS jsonb)->>'mode' "
                 "WHEN CAST(s.params AS jsonb)->>'mode' IS NULL THEN 'auto' ELSE 'unknown' END AS mode "
-                f"FROM {quote}.sources s JOIN {quote}.platforms p ON p.id=s.platform_id "
+                f"FROM {quote}.social_sources s JOIN {quote}.platforms p ON p.id=s.platform_id "
                 "WHERE s.tenant_id=:tenant AND s.id>:cursor AND p.platform_type::text IN ('vk','telegram') "
                 "ORDER BY s.id LIMIT :page_size"
             ),

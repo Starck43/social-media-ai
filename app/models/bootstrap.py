@@ -111,7 +111,7 @@ def bind_managers(models):
     models.BotAction.objects = import_module("app.models.managers.bot_action_manager").BotActionManager()
     models.BusinessCommand.objects = BaseManager(models.BusinessCommand)
     models.BusinessCommandTarget.objects = BaseManager(models.BusinessCommandTarget)
-    models.Source.objects = import_module("app.models.managers.source_manager").SourceManager()
+    models.SocialSource.objects = import_module("app.models.managers.source_manager").SourceManager()
     models.AgentScenario.objects = import_module("app.models.managers.agent_scenario_manager").AgentScenarioManager()
     models.ScenarioTemplate.objects = BaseManager(models.ScenarioTemplate)
     models.LLMBudgetDay.objects = BaseManager(models.LLMBudgetDay)

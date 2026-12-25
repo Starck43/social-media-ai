@@ -49,7 +49,7 @@ class BotAction(Base, TenantScopedMixin, TimestampMixin):
         Integer, ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", ondelete="SET NULL"), nullable=True
     )
     source_id: Mapped[int | None] = Column(
-        Integer, ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey(f"{settings.DB_SCHEMA}.social_sources.id", ondelete="SET NULL"), nullable=True
     )
     analytics_id: Mapped[int | None] = Column(
         Integer, ForeignKey(f"{settings.DB_SCHEMA}.ai_analytics.id", ondelete="SET NULL"), nullable=True
@@ -101,7 +101,7 @@ class BotAction(Base, TenantScopedMixin, TimestampMixin):
     attempts: Mapped[int] = Column(Integer, nullable=False, default=0, server_default=sa.text("0"))
 
     scenario = relationship("AgentScenario", foreign_keys=[agent_scenario_id])
-    source = relationship("Source", foreign_keys=[source_id])
+    source = relationship("SocialSource", foreign_keys=[source_id])
     analytics = relationship("AIAnalytics", foreign_keys=[analytics_id])
 
     if TYPE_CHECKING:

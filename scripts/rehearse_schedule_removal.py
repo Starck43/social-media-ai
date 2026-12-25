@@ -35,7 +35,7 @@ _DISPOSABLE = 4
 # Drop only these reviewed constraints. Unexpected dependencies must abort RESTRICT.
 _SEALS = {
     "jobs": "t101_jobs_without_schedules",
-    "sources": "t101_no_owner",
+    "social_sources": "t101_no_owner",
     "bot_actions": "t101_no_action",
     "digest_runs": "t101_no_run",
     "digest_subscriptions": "t101_no_subscription",
@@ -43,7 +43,7 @@ _SEALS = {
 
 
 _RETIRED_TRIGGERS = (
-    ("sources", "INSERT OR UPDATE OF owner_task_id", "WHEN (NEW.owner_task_id IS NOT NULL)"),
+    ("social_sources", "INSERT OR UPDATE OF owner_task_id", "WHEN (NEW.owner_task_id IS NOT NULL)"),
     ("task_billing_payers", "INSERT", ""),
     ("llm_dispatch_receipts", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
     ("personal_llm_dispatches", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),

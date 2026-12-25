@@ -893,8 +893,15 @@ def test_the_bulk_table_map_covers_every_bulk_guarded_table():
 def test_frozen_baseline_and_post_baseline_migrations_match_guard_module():
     baseline = _baseline_trigger_statements()
     revisions = migration_trigger_statements()
+
+    # ALTER TABLE RENAME moves both attached triggers without recreating them.
+    def current_names(items):
+        return {(name, "social_sources" if table == "sources" else table): sql for (name, table), sql in items.items()}
+
+    baseline = current_names(baseline)
+    revisions = current_names(revisions)
     expected = _module_pairs()
-    migration_pairs = migration_trigger_pairs()
+    migration_pairs = set(current_names(dict.fromkeys(migration_trigger_pairs())))
     assert set(baseline) | migration_pairs == expected, (
         "Frozen baseline and later migration guards differ from scripts/schema_guards.py: "
         f"baseline-only={sorted(set(baseline) - expected)}, "
@@ -924,6 +931,12 @@ def test_guard_trigger_functions_exist():
 def test_frozen_baseline_and_later_migration_function_bodies_match_guard_module():
     bodies = _baseline_function_bodies()
     bodies.update({name: body for name, (_path, body) in migration_function_bodies().items()})
+    # The rename also changes exactly these two references in the installed function.
+    bodies["guard_task_binding"] = (
+        bodies["guard_task_binding"]
+        .replace(".sources WHERE", ".social_sources WHERE")
+        .replace("TG_TABLE_NAME='sources'", "TG_TABLE_NAME='social_sources'")
+    )
     assert set(bodies) == set(GUARDS.GUARD_FUNCTIONS)
     diverged = []
     for name, body in bodies.items():
@@ -960,8 +973,7 @@ def test_unresolved_guard_ddl_without_call_bindings_fails_closed():
 
 
 def test_guard_inventory_resolves_literal_mapping_items_loop():
-    tree = ast.parse(
-        """
+    tree = ast.parse("""
 hooks = {
     "workspace_connections": "AFTER UPDATE OF tenant_id",
     "workspace_roles": "AFTER UPDATE OR DELETE",
@@ -973,8 +985,7 @@ def upgrade():
             f'CREATE TRIGGER file_insight_revoke {events} ON "{s}"."{table}" '
             'FOR EACH ROW EXECUTE FUNCTION "x".file_insight_revoke_hook()'
         )
-"""
-    )
+""")
     statements = set()
     for function, sql, unresolved in _executes(tree):
         statements.update(_statements(sql, unresolved, function, tree))
@@ -1042,14 +1053,12 @@ def test_guard_inventory_maps_each_pair_row_to_its_own_trigger_and_event():
 
 
 def test_guard_inventory_reads_equality_but_not_unknown_comparisons():
-    tree = ast.parse(
-        """
+    tree = ast.parse("""
 def upgrade():
     for level in ("ROW", "STATEMENT"):
         trigger = "row_name" if level == "ROW" else "other_name"
         op.execute(f"CREATE TRIGGER {trigger} ON x.t FOR EACH {level}")
-"""
-    )
+""")
     statements = set()
     for function, sql, unresolved in _executes(tree):
         statements.update(statement.strip() for statement in _statements(sql, unresolved, function, tree))
@@ -1065,14 +1074,12 @@ def upgrade():
 
 
 def test_guard_inventory_refuses_unreadable_pair_rows():
-    tree = ast.parse(
-        """
+    tree = ast.parse("""
 def upgrade():
     for event, level in PAIRS:
         trigger = "a" if level == "ROW" else "b"
         op.execute(f"CREATE TRIGGER {trigger} BEFORE {event} ON x.t FOR EACH {level}")
-"""
-    )
+""")
     for function, sql, unresolved in _executes(tree):
         try:
             _statements(sql, unresolved, function, tree)
@@ -1084,8 +1091,7 @@ def upgrade():
 
 def test_guard_inventory_resolves_tuple_loop_with_equality_conditional():
     """P11-T37's regression, kept here so one parser copy owns both lanes' cases."""
-    tree = ast.parse(
-        """
+    tree = ast.parse("""
 def upgrade():
     schema = settings.DB_SCHEMA
     quoted = op.get_context().dialect.identifier_preparer.quote_schema(schema)
@@ -1096,8 +1102,7 @@ def upgrade():
             ON {quoted}.service_plan_backfill_resolutions FOR EACH {level}
             EXECUTE FUNCTION {quoted}.service_plan_policy_immutable()
         \"\"\"))
-"""
-    )
+""")
     statements = set()
     for function, sql, unresolved in _executes(tree):
         statements.update(_statements(sql, unresolved, function, tree))
@@ -1111,14 +1116,12 @@ def upgrade():
 
 
 def test_p21_t13_nested_loop_binding_preserves_correlated_outer_values():
-    tree = ast.parse(
-        """
+    tree = ast.parse("""
 def upgrade():
     for table in ("a", "b"):
         for event, level in (("UPDATE", "ROW"), ("TRUNCATE", "STATEMENT")):
             op.execute(f"CREATE TRIGGER guard_{table}_{level} BEFORE {event} ON x.{table} FOR EACH {level}")
-"""
-    )
+""")
     statements = set()
     for function, sql, unresolved in _executes(tree):
         statements.update(statement.strip() for statement in _statements(sql, unresolved, function, tree))
@@ -1137,16 +1140,14 @@ def test_p21_t13_enumerate_start_is_not_silently_treated_as_zero():
 
 
 def test_p21_t13_named_guard_body_format_preserves_literal_sql():
-    tree = ast.parse(
-        """
+    tree = ast.parse("""
 GUARDS = (("guard_a", "BEGIN SELECT id FROM {s}.a; RETURN NEW; END"),)
 def upgrade():
     s = settings.DB_SCHEMA
     for name, body in GUARDS:
         rendered = body.format(s=s)
         op.execute(f"CREATE FUNCTION {s}.{name}() RETURNS trigger AS $$ {rendered} $$ LANGUAGE plpgsql")
-"""
-    )
+""")
     statements = set()
     for function, sql, unresolved in _executes(tree):
         statements.update(_statements(sql, unresolved, function, tree))
@@ -1270,7 +1271,7 @@ def test_trigger_events_keep_migration_order():
     )
     truncate = next(t for t in GUARDS.GUARD_TRIGGERS if t.name == "llm_dispatch_receipts_no_truncate")
     assert truncate.definition("s").endswith('FOR EACH STATEMENT EXECUTE FUNCTION "s"."reject_llm_receipt_mutation"()')
-    column_scoped = next(t for t in GUARDS.GUARD_TRIGGERS if t.table == "sources")
+    column_scoped = next(t for t in GUARDS.GUARD_TRIGGERS if t.table == "social_sources")
     assert 'UPDATE OF "tenant_id", "owner_task_id" ON' in column_scoped.definition("s")
 
 

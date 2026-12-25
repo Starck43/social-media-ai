@@ -51,7 +51,7 @@ RESOURCES = (
     _resource("tenancy.workspace_role", "WorkspaceRole", "workspace_roles", "VIEW"),
     _resource("tenancy.invite", "TenantInvite", "tenant_invites", "VIEW CREATE UPDATE DELETE", True),
     _resource("tenancy.channel", "TenantChannel", "tenant_channels", "VIEW CREATE UPDATE DELETE", True),
-    _resource("collection.source", "Source", "sources", "VIEW CREATE UPDATE DELETE ANALYZE EXPORT", True),
+    _resource("collection.source", "Source", "social_sources", "VIEW CREATE UPDATE DELETE ANALYZE EXPORT", True),
     _resource("collection.platform", "Platform", "platforms", "VIEW CREATE UPDATE DELETE"),
     _resource("collection.collected_item", "CollectedItem", "collected_items", "VIEW CREATE UPDATE DELETE", True),
     _resource("analysis.scenario", "AgentScenario", "agent_scenarios", "VIEW CREATE UPDATE DELETE CONFIGURE", True),
@@ -89,6 +89,8 @@ SUPERUSER_ONLY_PERMISSIONS = frozenset(
 
 _BY_KEY = {r.key: r for r in RESOURCES}
 _BY_MODEL = {r.model_name: r for r in RESOURCES}
+# Keep source as the stored permission name across the ORM rename.
+_BY_MODEL["socialsource"] = _BY_KEY["collection.source"]
 _BY_MODEL["role"] = _BY_KEY["identity.platform_role"]
 _BY_MODEL["credential"] = _BY_KEY["identity.credential"]
 _BY_TABLE = {r.table_name: r for r in RESOURCES}

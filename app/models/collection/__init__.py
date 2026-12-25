@@ -11,10 +11,11 @@ if TYPE_CHECKING:
     from .collection_lane_run import CollectionLaneRun
     from .collection_seen import CollectionSeen
     from .platform import Platform
-    from .source import Source
+    from .source import SocialSource, Source
 
 __all__ = [
     "Platform",
+    "SocialSource",
     "Source",
     "CollectedItem",
     "CollectionSeen",
@@ -23,6 +24,7 @@ __all__ = [
 ]
 _MODULES = {
     "Platform": "platform",
+    "SocialSource": "source",
     "Source": "source",
     "CollectedItem": "collected_item",
     "CollectionSeen": "collection_seen",

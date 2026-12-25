@@ -1154,7 +1154,7 @@ async def test_job_schedule_miss_never_reads_foreign_payload(drill, workspace, v
         reads = [s for s in statements if "FROM t12_drill.agent_tasks" in s]
         assert reads and all("tenant_id" in sql.partition("WHERE")[2] or "payload" not in sql for sql in reads)
         assert sum("FROM pg_trigger" in sql for sql in statements) == 1
-        assert not any("FROM t12_drill.sources" in sql for sql in statements)
+        assert not any("FROM t12_drill.social_sources" in sql for sql in statements)
     with workspace.scope():
         missing = await _load_task(2**31 - 1)
         assert missing is None
@@ -1677,7 +1677,7 @@ async def test_source_owner_locks_without_schedule_manager(drill, workspace, vk_
             write = next(
                 i
                 for i, q in enumerate(sql)
-                if q.startswith(("INSERT INTO t12_drill.sources ", "UPDATE t12_drill.sources "))
+                if q.startswith(("INSERT INTO t12_drill.social_sources ", "UPDATE t12_drill.social_sources "))
             )
             assert admission < owner < write
             assert not [name for name in imports if name.endswith("agent_task_manager")]

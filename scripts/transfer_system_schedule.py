@@ -175,7 +175,7 @@ async def _lock_schedule_tables(db, *, parking):
         "jobs",
         "action_audit_events",
         "agent_task_sources",
-        "sources",
+        "social_sources",
         "bot_actions",
         "digest_runs",
         "digest_subscriptions",

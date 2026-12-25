@@ -63,7 +63,7 @@ async def execute():
 
     models = {
         "tenants": Tenant,
-        "sources": Source,
+        "social_sources": Source,
         "collected_items": CollectedItem,
         "jobs": Job,
         "ai_analytics": AIAnalytics,
@@ -113,11 +113,11 @@ async def execute():
             raise FixtureGuardError("guard_03")
         if phase.get() == "admission" and not (
             (kind == "insert" and table.name in {"collected_items", "jobs"})
-            or (kind == "update" and table.name == "sources")
+            or (kind == "update" and table.name == "social_sources")
         ):
             raise FixtureGuardError("guard_02")
         if phase.get() == "creation" and not (
-            kind == "insert" and table.name in {"tenants", "sources", "collected_items", "ai_analytics"}
+            kind == "insert" and table.name in {"tenants", "social_sources", "collected_items", "ai_analytics"}
         ):
             raise FixtureGuardError("guard_04")
         if kind == "update":
@@ -128,7 +128,7 @@ async def execute():
             ]
             allowed = (
                 {"params", "last_item_id", "last_checked", "updated_at"}
-                if table.name == "sources"
+                if table.name == "social_sources"
                 else {"analyze_attempts", "updated_at"}
             )
             if not targets or not all(targets) or not {target.group(1) for target in targets} <= allowed:
@@ -147,7 +147,7 @@ async def execute():
                 else:
                     if values.get("tenant_id") not in owned["tenants"]:
                         raise FixtureGuardError("guard_10")
-                    if table.name == "sources":
+                    if table.name == "social_sources":
                         if (
                             not str(values.get("name", "")).startswith(prefix)
                             or (values.get("params") or {}).get("synthetic") != prefix
@@ -164,7 +164,7 @@ async def execute():
                         ):
                             raise FixtureGuardError("guard_19")
                     else:
-                        if values.get("source_id") not in owned["sources"]:
+                        if values.get("source_id") not in owned["social_sources"]:
                             raise FixtureGuardError("guard_09")
                         if table.name == "collected_items" and not str(values.get("external_id", "")).startswith(
                             source.external_id + "_"
@@ -199,7 +199,7 @@ async def execute():
                     owned["tenants"]
                     if left.name == "tenant_id"
                     else (
-                        owned["sources"]
+                        owned["social_sources"]
                         if left.name == "source_id"
                         else owned[table.name] if left.name == "id" else set()
                     )
@@ -338,7 +338,7 @@ async def execute():
                     )
                     session.add(source)
                     await session.flush()
-                    owned["sources"].add(source.id)
+                    owned["social_sources"].add(source.id)
         finally:
             phase.reset(token)
         with patch.object(Job.objects, "enqueue", future_enqueue):
@@ -490,31 +490,31 @@ async def execute():
                 tenants = list((await session.execute(select(Tenant).where(Tenant.id.in_(owned["tenants"])))).scalars())
                 if any(row.slug not in {prefix + "-a", prefix + "-b"} or row.is_active is not False for row in tenants):
                     raise FixtureGuardError("guard_08")
-                for name in ("sources", "jobs", "collected_items", "ai_analytics"):
+                for name in ("social_sources", "jobs", "collected_items", "ai_analytics"):
                     model = models[name]
                     rows = list(
                         (await session.execute(select(model).where(model.tenant_id.in_(owned["tenants"])))).scalars()
                     )
                     for row in rows:
-                        if name == "sources":
-                            valid = row.id in owned["sources"] and row.params.get("synthetic") == prefix
+                        if name == "social_sources":
+                            valid = row.id in owned["social_sources"] and row.params.get("synthetic") == prefix
                         elif name == "jobs":
                             valid = row.payload.get("synthetic") == prefix and row.payload.get("source_ids") == [
                                 source.id
                             ]
                         elif name == "collected_items":
-                            valid = row.source_id in owned["sources"] and row.external_id.startswith(
+                            valid = row.source_id in owned["social_sources"] and row.external_id.startswith(
                                 source.external_id + "_"
                             )
                         else:
-                            valid = row.source_id in owned["sources"] and row.summary_data.get("synthetic") == prefix
+                            valid = row.source_id in owned["social_sources"] and row.summary_data.get("synthetic") == prefix
                         if not valid:
                             raise FixtureGuardError("guard_20")
             token = phase.set("cleanup")
             try:
                 async with factory() as session:
                     async with session.begin():
-                        for name in ("jobs", "collected_items", "ai_analytics", "sources"):
+                        for name in ("jobs", "collected_items", "ai_analytics", "social_sources"):
                             model = models[name]
                             await session.execute(delete(model).where(model.tenant_id.in_(owned["tenants"])))
                         await session.execute(delete(Tenant).where(Tenant.id.in_(owned["tenants"])))

@@ -141,7 +141,7 @@ async def test_cohort_drops_both_stores_under_locks_then_restores_every_receipt(
         "collected_items",
         "users",
         "workspace_roles",
-        "sources",
+        "social_sources",
         "morning_brief_writers",
     ):
         assert f"t12_drill.{name}" in locks

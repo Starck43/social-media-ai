@@ -19,7 +19,7 @@ from app.integrations.task_resource_pins import (
     WorkspaceConnectionPin,
     legacy_credential_pin,
 )
-from app.models import Platform, Source, WorkspaceConnectionSecret
+from app.models import Platform, SocialSource, WorkspaceConnectionSecret
 from app.models.managers.workspace_connection_manager import _authorize, _connection
 from app.services.file_workspace.yandex_reader import _stored_policy
 from app.services.local_connector.runtime import get_gateway
@@ -100,11 +100,11 @@ async def _social_issue(session, tenant_id, actor_id, capability, selection, *, 
     if capability.platform_type is None:
         return ResolutionIssue.UNSUPPORTED
     source = await session.scalar(
-        select(Source)
+        select(SocialSource)
         .join(Platform)
         .where(
-            Source.id == selection.resource_id,
-            Source.available_for_task_binding(tenant_id),
+            SocialSource.id == selection.resource_id,
+            SocialSource.available_for_task_binding(tenant_id),
             Platform.platform_type == capability.platform_type,
             Platform.is_active.is_(True),
         )

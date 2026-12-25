@@ -66,7 +66,7 @@ class TenantUser(Base):
 
 
 class Source(Base):
-    __tablename__ = "sources"
+    __tablename__ = "social_sources"
     id = Column(Integer, primary_key=True)
     platform_id = Column(ForeignKey(Platform.id))
     tenant_id = Column(ForeignKey(Tenant.id))
@@ -480,7 +480,7 @@ async def test_limit_after_scope_and_no_unfiltered_total_or_write_controls(harne
 
 @pytest.mark.asyncio
 async def test_raw_values_are_escaped_and_relationships_not_rendered(harness):
-    harness.store.db.execute("UPDATE sources SET name=? WHERE id=10", ("<img src=x onerror=alert(1)>",))
+    harness.store.db.execute("UPDATE social_sources SET name=? WHERE id=10", ("<img src=x onerror=alert(1)>",))
     await grant(harness, actor())
     env = Environment(loader=FileSystemLoader(ROOT / "app/templates"), autoescape=True, enable_async=True)
     env.globals["related_inlines"] = INLINE.related_inlines

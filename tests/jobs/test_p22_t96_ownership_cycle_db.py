@@ -58,8 +58,10 @@ def _cycle(tmp_path, shared, foreign, lane, recorded, owner, tenant):
         config.attributes["connection"] = conn
         assert _head(conn) == head
         before = _permissions(conn)
+        command.downgrade(config, "0188")
+        original_permissions = _permissions(conn)
         command.downgrade(config, "0175")
-        assert _head(conn) == "0175" and _permissions(conn) == before
+        assert _head(conn) == "0175" and _permissions(conn) == original_permissions
         lanes = {"tenant": tenant, "ids": [lane, recorded]}
         conn.execute(
             text("UPDATE t96_cycle.sources SET owner_task_id = :owner WHERE tenant_id=:tenant AND id=ANY(:ids)"),
@@ -95,7 +97,7 @@ def _cycle(tmp_path, shared, foreign, lane, recorded, owner, tenant):
         assert all(r["decision"] == "unresolved" for r in rows.values())
         with pytest.raises(RuntimeError, match="review required"), conn.begin_nested():
             command.upgrade(config, head)
-        assert _head(conn) == "0175" and _permissions(conn) == before
+        assert _head(conn) == "0175" and _permissions(conn) == original_permissions
 
         directory = tmp_path / "evidence"
         directory.mkdir()
@@ -125,7 +127,7 @@ async def test_historical_release_cannot_become_shared(workspace, vk_sources, tm
     assert require_isolated_schema() == "t96_cycle"
     with engine.connect() as conn:
         assert conn.scalar(text("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''"))
-        assert set(conn.scalars(text("SELECT id FROM t96_cycle.sources"))) == set(vk_sources)
+        assert set(conn.scalars(text("SELECT id FROM t96_cycle.social_sources"))) == set(vk_sources)
 
     tenant = workspace.tenants[0].id
     shared, foreign = vk_sources

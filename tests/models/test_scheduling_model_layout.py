@@ -25,7 +25,7 @@ MODELS = {"AgentTask": "agent_task", "Job": "job"}
 # went stale on every model-body edit, while identity/layout coverage lives in
 # test_model_bootstrap.py and the structural checks below.
 CONTRACT_FINGERPRINTS = {
-    "agent_task_sources": "cae70099aaa00c5f9ccd7a7a40195a8f00909deaa1cf488094f0c4b9116d0d5b",
+    "agent_task_sources": "cbf7aca047ce5e4cec9dee2990ee7937a78f07ff92071eb7133eb1187df19dfe",
 }
 
 

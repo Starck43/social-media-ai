@@ -84,7 +84,9 @@ class SourceIdentityTests(unittest.TestCase):
         self.base.registry.dispose()
 
     def test_canonical_leaf_and_lazy_domain_export_share_one_real_mapped_class(self):
-        cls = self.leaf.Source
+        cls = self.leaf.SocialSource
+        self.assertIs(self.domain.SocialSource, cls)
+        self.assertIs(self.leaf.Source, cls)
         self.assertIs(self.domain.Source, cls)
         self.assertIs(self.domain.__dict__["Source"], cls)
         self.assertIn("Source", self.domain.__all__)
@@ -94,8 +96,8 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertIs(self.leaf.TimestampMixin, self.bases.TimestampMixin)
         self.assertEqual(cls.__module__, "app.models.collection.source")
         self.assertEqual(cls._app_label, "collection")
-        self.assertEqual(list(self.base.metadata.tables), ["p11_t14_isolated.sources"])
-        self.assertIs(cls.__table__, self.base.metadata.tables["p11_t14_isolated.sources"])
+        self.assertEqual(list(self.base.metadata.tables), ["p11_t14_isolated.social_sources"])
+        self.assertIs(cls.__table__, self.base.metadata.tables["p11_t14_isolated.social_sources"])
         self.assertEqual([mapper.class_ for mapper in self.base.registry.mappers], [cls])
 
     def test_actual_bootstrap_binds_the_same_class_once(self):
@@ -124,7 +126,7 @@ class SourceIdentityTests(unittest.TestCase):
             },
         )
         bootstrap.import_module = lambda name: manager_module
-        models = Models(Source=self.leaf.Source)
+        models = Models(SocialSource=self.leaf.SocialSource, Source=self.leaf.Source)
         bootstrap.bind_managers(models)
         self.assertEqual(len(self.manager_calls), 1)
         self.assertIs(models.Source.objects.model, self.leaf.Source)

@@ -20,7 +20,7 @@ DOMAINS = {
         "billing": "PersonalBillingAccount",
         "dispatch": "PersonalLLMDispatch",
     },
-    "collection": {"collected_item": "CollectedItem", "platform": "Platform", "source": "Source"},
+    "collection": {"collected_item": "CollectedItem", "platform": "Platform", "source": "SocialSource"},
     "identity": {
         "model_type": "ModelType",
         "permission": "Permission",

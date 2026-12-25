@@ -476,7 +476,7 @@ END;""",
         "          IF TG_TABLE_NAME='agent_task_sources' THEN\n"
         "            SELECT tenant_id INTO task_tenant FROM {s}.agent_tasks "
         "WHERE id=NEW.agent_task_id FOR KEY SHARE;\n"
-        "            SELECT tenant_id, owner_task_id INTO source_tenant, source_owner FROM {s}.sources "
+        "            SELECT tenant_id, owner_task_id INTO source_tenant, source_owner FROM {s}.social_sources "
         "WHERE id=NEW.source_id FOR SHARE;\n"
         "            IF task_tenant IS NULL OR source_tenant IS NULL OR task_tenant<>source_tenant\n"
         "               OR (source_owner IS NOT NULL AND source_owner<>NEW.agent_task_id) THEN\n"
@@ -493,7 +493,7 @@ END;""",
         "USING ERRCODE='23514'; END IF;\n"
         "            END IF;\n"
         "          ELSE\n"
-        "            IF TG_TABLE_NAME='sources' THEN\n"
+        "            IF TG_TABLE_NAME='social_sources' THEN\n"
         "              IF NEW.owner_task_id IS NOT NULL THEN\n"
         "                PERFORM 1 FROM {s}.agent_tasks "
         "WHERE id=NEW.owner_task_id AND tenant_id=NEW.tenant_id FOR KEY SHARE;\n"
@@ -1058,14 +1058,14 @@ GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
         events=("INSERT", "UPDATE"),
     ),
     GuardTrigger(
-        table="sources",
+        table="social_sources",
         name="guard_workspace_ownership",
         function="guard_task_binding",
         events=("INSERT", "UPDATE"),
         columns=("tenant_id", "owner_task_id"),
     ),
     GuardTrigger(
-        "sources",
+        "social_sources",
         "preserve_source_lane",
         "preserve_source_lane",
         ("INSERT", "UPDATE"),

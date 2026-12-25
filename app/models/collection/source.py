@@ -28,8 +28,8 @@ if TYPE_CHECKING:
 
 
 @app_label("collection")
-class Source(Base, TenantScopedMixin, TimestampMixin):
-    __tablename__ = "sources"
+class SocialSource(Base, TenantScopedMixin, TimestampMixin):
+    __tablename__ = "social_sources"
     # Only the registered writer validates a schedule owner. Never override tenant scope via the relationship.
     __read_only_fields__ = ("owner_task_id", "owner_card_id", "lane_private", "tenant")
 
@@ -81,7 +81,7 @@ class Source(Base, TenantScopedMixin, TimestampMixin):
         nullable=True,
         comment="Watermark of the newest ingested item for push-based sources (Telegram Bot API)",
     )
-    # A query lane owns a task-scoped Source so staged rows and analytics keep a
+    # A query lane owns a task-scoped SocialSource so staged rows and analytics keep a
     # stable source_id. Such a row is hidden from the global source list and is
     # excluded from the empty-set/all-active fallback; known walls keep NULL.
     owner_task_id: Mapped[int | None] = mapped_column(
@@ -158,3 +158,7 @@ class Source(Base, TenantScopedMixin, TimestampMixin):
     @property
     def platform_url(self) -> str:
         return f"{self.platform.base_url}/{self.external_id}"
+
+
+# Existing imports and serialized class references use the same mapper.
+Source = SocialSource

@@ -138,6 +138,44 @@ async def test_committed_contraction_requires_named_clone_and_empty_store(worksp
         )
 
 
+@pytest.mark.parametrize("path", ["preflight", "create_all"])
+@pytest.mark.parametrize("missing", ["stores", "links"])
+async def test_bootstrap_cannot_recreate_retired_storage(workspace, path, missing):
+    from app.models import Base
+    from app.services.crud import create_tables
+    from app.tasks.maintenance import check_guards
+    from scripts.rehearse_task_fence import _check_target
+    from scripts.setup_test_db import check_existing_schema
+    from tests.shared.maintenance_storage import observed_sql
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("requires the disposable socket-only T85 cluster")
+    async with async_session_maker() as db:
+        await _check_target(db)
+        point = await db.begin_nested()
+        try:
+            if missing == "stores":
+                await contract_schedules(db)
+            else:
+                await db.execute(text("DROP TABLE t12_drill.agent_task_sources RESTRICT"))
+            conn = await db.connection()
+            with observed_sql() as statements, pytest.raises(RuntimeError, match="retired storage"):
+                if path == "preflight":
+                    await check_existing_schema(conn, Base.metadata, settings.DB_SCHEMA)
+                else:
+                    await conn.run_sync(create_tables)
+            assert not any(
+                sql.lstrip().upper().startswith(("CREATE ", "ALTER ", "DROP ", "TRUNCATE ")) for sql in statements
+            )
+            assert await db.scalar(text("SELECT to_regclass('t12_drill.agent_task_sources') IS NULL"))
+            if missing == "stores":
+                assert await check_guards(db) is False
+        finally:
+            await point.rollback()
+        assert await check_guards(db) is True
+        await check_existing_schema(await db.connection(), Base.metadata, settings.DB_SCHEMA, require_all_tables=True)
+
+
 async def _probe_physical_reversal(workspace, settled):
     # Keep every probe on the connection holding the transactional DDL locks.
     async with async_session_maker() as db:

@@ -210,7 +210,11 @@ async def test_admitted_source_blocks_detached_work_until_stopped(workspace, vk_
 
 @pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires disposable contraction clone")
 async def test_queued_source_work_defers_native_occurrence_without_consuming_it(workspace, vk_sources):
+    from fastapi import HTTPException
+
+    from app.api.v2 import tasks as api
     from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
+    from app.web.task_surface import _run_error
 
     manager = JobManager()
     try:
@@ -222,6 +226,17 @@ async def test_queued_source_work_defers_native_occurrence_without_consuming_it(
                     await task_run_service.admit_manual(
                         trigger.task_id, expected_revision=trigger.revision, request_key="conflict"
                     )
+                with pytest.raises(HTTPException) as conflict:
+                    await api.run_task(trigger.task_id, "api", expected_revision=trigger.revision)
+                assert conflict.value.status_code == 409 and conflict.value.detail == "source_busy"
+                reply = await work_tasks.work_task_run(trigger.task_id, "agent", trigger.revision)
+                assert reply == {
+                    "code": "source_busy",
+                    "error": "Try again when source collection or analysis finishes.",
+                }
+                failure = _run_error(reply["code"], trigger.task_id)
+                assert failure["title"] == "Источник уже обрабатывается"
+                assert "повторите запуск" in failure["hint"]
             with tenant_scope(trigger.tenant_id):
                 stats = await task_trigger_service.tick(trigger.tenant_id, trigger.next_due_at)
                 assert stats["enqueued"] == stats["failed"] == 0
@@ -232,5 +247,36 @@ async def test_queued_source_work_defers_native_occurrence_without_consuming_it(
                 assert await manager.cancel_pending(blocker.id)
             run, job = await _claim(trigger)
             assert run.occurrence_at == trigger.next_due_at and job.id != blocker.id
+    finally:
+        await purge_tenant_audit_events(workspace.tenants[0].id)
+
+
+@pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires disposable contraction clone")
+async def test_concurrent_manual_and_detached_admission_has_one_winner(workspace, vk_sources):
+    from app.jobs.source_activity import SourceJobBusy
+    from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
+
+    try:
+        async with committed_contraction():
+            with workspace.scope():
+                trigger = await _schedule(vk_sources[0])
+                native, detached = await asyncio.gather(
+                    task_run_service.admit_manual(
+                        trigger.task_id, expected_revision=trigger.revision, request_key="race"
+                    ),
+                    JobManager().admit_source_job("collect", {"source_ids": [vk_sources[0]]}),
+                    return_exceptions=True,
+                )
+                async with async_session_maker() as db:
+                    (job,) = (await db.scalars(select(Job).filter_by(tenant_id=trigger.tenant_id))).all()
+                    assert job.status == "pending"
+                    if isinstance(native, TaskRunAdmissionError):
+                        assert native.code == "source_busy"
+                        assert job.id == detached.id and job.job_type == "collect"
+                        assert not await db.scalar(select(TaskRun.id).filter_by(task_id=trigger.task_id))
+                    else:
+                        assert isinstance(detached, SourceJobBusy)
+                        assert job.id == native.job_id == detached.job.id
+                        assert job.task_run_id == native.run_id
     finally:
         await purge_tenant_audit_events(workspace.tenants[0].id)

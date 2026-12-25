@@ -108,8 +108,8 @@ async def _admission(operation):
         try:
             return await operation
         except TaskRunAdmissionError as error:
-            if error.code == "vk_refresh_pending":
-                raise HTTPException(409, detail="vk_refresh_pending") from None
+            if error.code in {"vk_refresh_pending", "source_busy"}:
+                raise HTTPException(409, detail=error.code) from None
             raise HTTPException(409 if error.code in CONFLICT_CODES else 422) from None
         except PermissionError:
             raise HTTPException(403) from None

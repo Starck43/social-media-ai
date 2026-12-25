@@ -13,6 +13,7 @@ from typing import Any
 # already bounded by ``task_run_admission._RESULT_CODES``; unknown values keep
 # the generic failure text instead of leaking an arbitrary string.
 CODE_MESSAGES: dict[str, tuple[str, str]] = {
+    "source_busy": ("Источник уже обрабатывается", "Дождитесь окончания сбора или анализа и повторите запуск."),
     "vk_refresh_pending": ("Запуск пока не начат", "Повторите запуск через несколько секунд."),
     "reauth_required": (
         "Нужно заново подключить доступ к источнику",

@@ -38,8 +38,11 @@ async def _call(operation, *, conflict: str = "stale") -> Any:
     except PlannerConflict:
         return _failure(conflict)
     except (ExecutionPlanError, TaskRunAdmissionError) as error:
-        if isinstance(error, TaskRunAdmissionError) and error.code == "vk_refresh_pending":
-            return {"error": "The run has not started. Try again in a few seconds.", "code": error.code}
+        if isinstance(error, TaskRunAdmissionError):
+            if error.code == "vk_refresh_pending":
+                return {"error": "The run has not started. Try again in a few seconds.", "code": error.code}
+            if error.code == "source_busy":
+                return {"error": "Try again when source collection or analysis finishes.", "code": error.code}
         if str(error) == "workspace_task_limit":
             return {"error": "Pause another schedule or change the workspace plan", "code": "workspace_task_limit"}
         return _failure("invalid")

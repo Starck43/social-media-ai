@@ -385,3 +385,20 @@ async def test_owned_source_disqualifies_default_before_first_link(drill, worksp
             assert await enabled_schedule_count(tenant, session=db) == 1
             await point.rollback()
             assert await enabled_schedule_count(tenant, session=db) == 0
+
+
+async def test_quota_snapshot_does_not_resolve_a_writer(drill, workspace):
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        await _seed(tenant, "hourly-collect")
+        async with async_session_maker() as db:
+            with observed_schedule_imports(managers=True) as imports, observed_sql() as sql:
+                assert await enabled_schedule_count(tenant, session=db) == 0
+            (snapshot,) = [query for query in sql if "FROM t12_drill.task_triggers" in query]
+            assert all(
+                "FROM t12_drill." + table in snapshot
+                for table in ("agent_tasks", "digest_subscriptions", "morning_brief_settings")
+            )
+            assert not [name for name in imports if name.endswith("agent_task_manager")]

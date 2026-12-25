@@ -39,7 +39,11 @@ def observed_schedule_imports(*, managers=False):
     original_import = builtins.__import__
 
     def observe(name, globals=None, locals=None, fromlist=(), level=0):
-        if (name.startswith("app.models") or name == "scheduling.agent_task") and watched.intersection(fromlist or ()):
+        if managers and name.rsplit(".", 1)[-1] == "agent_task_manager":
+            imports.append(name)
+        elif (name.startswith("app.models") or name == "scheduling.agent_task") and watched.intersection(
+            fromlist or ()
+        ):
             imports.append(name)
         return original_import(name, globals, locals, fromlist, level)
 

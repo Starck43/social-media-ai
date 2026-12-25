@@ -800,3 +800,45 @@ async def test_worker_rejects_coerced_owner_identity(workspace, task, platform, 
             await _apply_worker_lane(row, kind)
         assert await _linked_ids(task.id) == []
         assert not list(await Source.objects.filter(owner_task_id=task.id))
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query"])
+async def test_worker_keeps_lanes_without_resolving_schedule_manager(workspace, task, platform, kind):
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
+    with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
+        task_row = await _load(task.id)
+        with observed_schedule_imports(managers=True) as imports:
+            first = await _apply_worker_lane(task_row, kind)
+            second = await _apply_worker_lane(task_row, kind)
+        assert len(first.created_source_ids) == 1
+        assert list(second.reused_source_ids) == list(first.created_source_ids) == await _linked_ids(task.id)
+        assert not second.created_source_ids
+        assert not [name for name in imports if name.endswith("agent_task_manager")]
+
+
+@pytest.mark.tenancy
+@pytest.mark.parametrize("kind", ["wall", "query", "preview"])
+@pytest.mark.parametrize("scope", ["bypass", "numeric_alias", "foreign"])
+async def test_lane_workspace_checked_before_storage(workspace, task, platform, kind, scope):
+    from app.core.tenant_context import TenantContextError
+    from app.services.collection.lane_migration import ensure_query_lanes
+    from app.services.collection.planner import query_source_spec
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    tenant, other = (t.id for t in workspace.tenants)
+    selected = {"bypass": tenant, "numeric_alias": float(tenant), "foreign": other}[scope]
+    row = _task(id=task.id, tenant_id=tenant)
+    spec = query_source_spec(task_id=task.id, platform="vk", query="synthetic")
+    with tenant_scope(selected, bypass=scope == "bypass"), operator_permission_scope():
+        with observed_schedule_imports(managers=True) as imports, observed_sql() as sql:
+            with pytest.raises(TenantContextError):
+                if kind == "preview":
+                    await ensure_query_lanes(row, [spec], platform="vk", dry_run=True)
+                else:
+                    await _apply_worker_lane(row, kind)
+            assert not sql and not imports
+    with workspace.scope():
+        assert not await _linked_ids(task.id)
+        assert not list(await Source.objects.filter(owner_task_id=task.id))

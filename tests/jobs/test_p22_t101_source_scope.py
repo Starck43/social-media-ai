@@ -1625,3 +1625,58 @@ async def test_link_identity_is_validated_before_sql(drill, workspace, identity)
         with pytest.raises(ValueError, match="Invalid task ID"):
             await AgentTask.objects.add_sources(identity, [])
     assert queries == []
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "read", "link"])
+@pytest.mark.parametrize("scope", ["bypass", "numeric_alias", "missing", "overflow"])
+async def test_source_owner_requires_real_workspace_before_storage(drill, workspace, vk_sources, operation, scope):
+    from app.core.tenant_context import TenantContextError, tenant_scope
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
+    tenant, shared = workspace.tenants[0].id, vk_sources[0]
+    selected = {"bypass": tenant, "numeric_alias": float(tenant), "missing": None, "overflow": 2**31}[scope]
+    manager = AgentTaskManager()
+    with workspace.scope(), tenant_scope(selected, bypass=scope == "bypass"):
+        async with async_session_maker() as db:
+            with observed_schedule_imports(managers=True) as imports, observed_sql() as sql:
+                with pytest.raises(TenantContextError):
+                    if operation == "create":
+                        await Source.objects.create(session=db, owner_task_id=71)
+                    elif operation == "update":
+                        await Source.objects.update_by_id(shared, session=db, owner_task_id=71)
+                    elif operation == "read":
+                        await manager.get_sources(71, session=db)
+                    else:
+                        await manager.add_sources(71, [shared], session=db)
+                assert not sql and not imports and not db.in_transaction()
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+async def test_source_owner_locks_without_schedule_manager(drill, workspace, vk_sources, operation):
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
+    tenant, shared = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        async with async_session_maker() as db:
+            task = await _schedule(db, tenant, "Bound")
+            fields = await _source_fields(db, shared, "admitted")
+            with observed_schedule_imports(managers=True) as imports, observed_sql() as sql:
+                if operation == "create":
+                    lane = await Source.objects.create(session=db, owner_task_id=task, **fields)
+                else:
+                    lane = await Source.objects.update_by_id(shared, session=db, owner_task_id=task)
+            assert lane.lane_private and lane.owner_task_id == task
+            admission = next(
+                i for i, q in enumerate(sql) if "FROM t12_drill.tenants " in q and "FOR NO KEY UPDATE" in q
+            )
+            owner = next(i for i, q in enumerate(sql) if "FROM t12_drill.agent_tasks " in q and "FOR UPDATE" in q)
+            write = next(
+                i
+                for i, q in enumerate(sql)
+                if q.startswith(("INSERT INTO t12_drill.sources ", "UPDATE t12_drill.sources "))
+            )
+            assert admission < owner < write
+            assert not [name for name in imports if name.endswith("agent_task_manager")]
+            await db.rollback()
+        assert not (await Source.objects.get(id=shared)).lane_private
+        assert not await Source.objects.exists(external_id="admitted")

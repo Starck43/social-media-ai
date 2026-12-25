@@ -6,6 +6,21 @@ from typing import Any
 SOURCE_BASED_JOB_TYPES = frozenset({"collect", "analyze"})
 
 
+def has_discovery_inputs(collection: Any) -> bool:
+    """Older plans kept search queries directly on the collection."""
+    if not isinstance(collection, dict):
+        return False
+    discovery = collection.get("discovery")
+    return bool(
+        collection.get("queries")
+        or (
+            isinstance(discovery, dict)
+            and discovery.get("queries")
+            and (discovery.get("communities") or discovery.get("people"))
+        )
+    )
+
+
 class TaskInputsMixin:
     """Validate saved schedules and read task inputs for execution."""
 

@@ -420,7 +420,7 @@ async def test_source_readiness_canonical_only(monkeypatch):
     monkeypatch.setattr(sources, "source_connection_status", AsyncMock(return_value=None))
     source = _source(2939, "Стена")
     task = {"effective_active": True}
-    assert await sources._readiness(source, [], {}, canonical_tasks=[task]) == (True, "")
+    assert await sources._readiness(source, [], canonical_tasks=[task]) == (True, "")
     task["effective_active"] = False
-    ready, hint = await sources._readiness(source, [], {}, canonical_tasks=[task])
+    ready, hint = await sources._readiness(source, [], canonical_tasks=[task])
     assert not ready and "нет активного расписания" in hint

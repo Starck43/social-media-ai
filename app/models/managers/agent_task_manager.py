@@ -12,7 +12,7 @@ from app.tasks.schedule_storage import (
 from app.types import ActionType
 
 from .base_manager import BaseManager
-from .task_inputs import SOURCE_BASED_JOB_TYPES, TaskInputsMixin
+from .task_inputs import TaskInputsMixin, has_discovery_inputs
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -305,47 +305,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         )
         return [source_id for _, source_id in rows]
 
-    async def for_source(
-        self,
-        source_id: int,
-        tenant_id: int,
-        *,
-        session: AsyncSession | None = None,
-        source_is_active: bool = True,
-        include_all_active: bool = True,
-    ) -> list["AgentTask"]:
-        """Tasks that schedule analysis for one source in an explicit tenant.
-
-        Explicitly linked tasks are included even when paused. Tasks with no
-        source links act on all active sources, so they apply only while this
-        source is active. Callers may disable that fallback when resolving the
-        historic explicit-link-first source window.
-        """
-        from sqlalchemy import exists, literal, not_, or_, select
-
-        from ..scheduling.agent_task import AgentTask, agent_task_sources
-
-        linked = exists(
-            select(literal(1)).where(
-                agent_task_sources.c.agent_task_id == AgentTask.id,
-                agent_task_sources.c.source_id == source_id,
-            )
-        )
-        criteria = [
-            AgentTask.tenant_id == tenant_id,
-            AgentTask.job_type.in_(tuple(SOURCE_BASED_JOB_TYPES)),
-        ]
-        if include_all_active and source_is_active:
-            any_link = exists(select(literal(1)).where(agent_task_sources.c.agent_task_id == AgentTask.id))
-            criteria.append(or_(linked, not_(any_link)))
-        else:
-            criteria.append(linked)
-        return await (
-            self.filter(*criteria, session=session)
-            .prefetch_related("agent_scenario", "sources")
-            .order_by(AgentTask.created_at.desc(), AgentTask.id.desc())
-        )
-
     @staticmethod
     def _task_effectively_active(task, workspace_active_source_ids) -> bool:
         """Whether a task is effectively active — i.e. should be scheduled/shown as active.
@@ -372,16 +331,12 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             return True
         payload = getattr(task, "payload", None)
         plan = payload.get("task_plan") if isinstance(payload, dict) else None
-        source_scope = plan.get("source_scope") if isinstance(plan, dict) else None
-        if source_scope == "discovery":
-            collection = plan.get("collection")
-            discovery = collection.get("discovery") if isinstance(collection, dict) else None
-            if (
-                isinstance(discovery, dict)
-                and discovery.get("queries")
-                and (discovery.get("communities") or discovery.get("people"))
-            ) or (isinstance(collection, dict) and collection.get("queries")):
-                return True
+        if (
+            isinstance(plan, dict)
+            and plan.get("source_scope") == "discovery"
+            and has_discovery_inputs(plan.get("collection"))
+        ):
+            return True
         linked = task.sources or []
         if linked:
             # Explicit links: active iff at least one is active — no fallback.
@@ -407,21 +362,3 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             .rows()
         )
         return {r.id for r in rows}
-
-    async def effective_active_map(
-        self, tasks: list["AgentTask"], workspace_active_source_ids: Optional[set[int]] = None
-    ) -> dict[int, bool]:
-        """`{task_id: is_effectively_active}` for a batch of tasks.
-
-        A task bound to a deactivated scenario, or a source-based task (collect/
-        analyze) with no active source to operate on, is not effectively active,
-        regardless of its `is_active` flag. Pass `workspace_active_source_ids` to
-        avoid a second query when the caller already holds the workspace's active
-        source ids.
-        """
-        active = (
-            workspace_active_source_ids
-            if workspace_active_source_ids is not None
-            else await self.get_workspace_active_source_ids()
-        )
-        return {t.id: self._task_effectively_active(t, active) for t in tasks}

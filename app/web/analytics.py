@@ -1172,18 +1172,12 @@ async def _analysis_readers(tenant_id: int, source_id: int, *, source_is_active:
 
     from app.core.database import async_session_maker
     from app.models.planner import Task
-    from app.services.collection.source_deletion import legacy_source_storage, plan_source_readers
+    from app.services.collection.source_deletion import plan_source_readers, source_schedule_readers
     from app.services.planner.canonical_tasks import task_service
     from app.types import ActionType
 
     async with async_session_maker() as session:
-        schedules = []
-        if await legacy_source_storage(session):
-            from app.models.managers.agent_task_manager import AgentTaskManager
-
-            schedules = await AgentTaskManager().for_source(
-                source_id, tenant_id, session=session, source_is_active=source_is_active
-            )
+        schedules = await source_schedule_readers(session, tenant_id, source_id, source_is_active=source_is_active)
         if not can_open:
             return schedules, {}, {}
         try:
@@ -1201,7 +1195,7 @@ async def _analysis_readers(tenant_id: int, source_id: int, *, source_is_active:
         titles = {task.id: task_service.project(task).title for task in rows}
 
         # An all-active default is a label even if it has a canonical mirror.
-        linked = [task.id for task in schedules if any(source.id == source_id for source in task.sources)]
+        linked = [task.id for task in schedules if task.linked]
         if not linked:
             return schedules, {}, titles
         from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
@@ -1349,9 +1343,8 @@ async def _analysis_retry_context(
             origin = _safe_analytics_return(origin_url) or f"/analytics/{row.id}"
             links = {tid: {"id": tid, "name": name, "linked": True} for tid, name in titles.items()}
             for task in schedules:
-                linked = any(source.id == row.source_id for source in task.sources)
-                entry = {"id": task.id, "name": task.name, "linked": linked}
-                if linked and task.id in aliases:
+                entry = {"id": task.id, "name": task.name, "linked": task.linked}
+                if task.linked and task.id in aliases:
                     links.setdefault(aliases[task.id], entry)
                 else:
                     context["task_labels"].append(entry)

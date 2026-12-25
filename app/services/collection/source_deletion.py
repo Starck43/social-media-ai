@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -301,6 +302,100 @@ async def source_delete_readers(session: AsyncSession, tenant_id: int, source_id
             .order_by(refs.c.source_id, AgentTask.id)
         )
     ).all()
+
+
+@dataclass(frozen=True)
+class SourceSchedule:
+    """The detail card and readiness check need no historical ORM relationships."""
+
+    id: int
+    name: str
+    linked: bool
+    is_active: bool
+    cron_expr: str
+    next_run_at: datetime | None
+    effective_active: bool
+
+
+async def source_schedule_readers(
+    session: AsyncSession, tenant_id: int, source_id: int, *, source_is_active: bool, with_readiness: bool = False
+):
+    """Read historical labels for analytics, or schedules for detail, within the caller's transaction."""
+    from app.core.tenant_context import current_tenant_id
+
+    if not valid_source_row_id(tenant_id) or current_tenant_id() != tenant_id or not valid_source_row_id(source_id):
+        raise SourceDeleteScopeError()
+    if not await legacy_source_storage(session):
+        return []
+
+    from sqlalchemy import case
+    from sqlalchemy.orm import aliased
+
+    from app.models import AgentScenario, Source
+    from app.models.managers.task_inputs import SOURCE_BASED_JOB_TYPES, has_discovery_inputs
+    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+
+    links = agent_task_sources.c
+    selection = select(links.source_id).where(links.agent_task_id == AgentTask.id)
+    linked = selection.where(links.source_id == source_id).exists()
+    applies = linked
+    if source_is_active:
+        # Any explicit link, even one whose target is no longer visible, rules out the default.
+        applies = or_(linked, Source.available_for_task_binding(tenant_id) & ~selection.exists())
+    query = (
+        select(AgentTask.id, AgentTask.name, linked.label("linked"))
+        .select_from(AgentTask)
+        .join(Source, Source.id == source_id)
+        .where(
+            Source.tenant_id == tenant_id,
+            AgentTask.tenant_id == tenant_id,
+            AgentTask.job_type.in_(SOURCE_BASED_JOB_TYPES),
+            applies,
+        )
+        .order_by(AgentTask.created_at.desc(), AgentTask.id.desc())
+    )
+    if not with_readiness:
+        return (await session.execute(query)).all()
+
+    scenario_active = (
+        select(AgentScenario.id)
+        .where(
+            AgentScenario.id == AgentTask.agent_scenario_id,
+            AgentScenario.tenant_id == tenant_id,
+            AgentScenario.is_active.is_(True),
+        )
+        .exists()
+    )
+    sibling = aliased(Source)
+    active_selection = (
+        selection.join(sibling, sibling.id == links.source_id)
+        .where(sibling.tenant_id == tenant_id, sibling.is_active.is_(True))
+        .exists()
+    )
+    plan = AgentTask.payload["task_plan"]
+    query = query.add_columns(
+        AgentTask.is_active,
+        AgentTask.cron_expr,
+        AgentTask.next_run_at,
+        or_(AgentTask.agent_scenario_id.is_(None), scenario_active).label("scenario_ready"),
+        active_selection.label("active_selection"),
+        case((plan["source_scope"].as_string() == "discovery", plan["collection"])).label("discovery"),
+    )
+    # An unlinked result already matched this active shared source above.
+    return [
+        SourceSchedule(
+            row.id,
+            row.name,
+            row.linked,
+            row.is_active,
+            row.cron_expr,
+            row.next_run_at,
+            row.is_active
+            and row.scenario_ready
+            and (not row.linked or row.active_selection or has_discovery_inputs(row.discovery)),
+        )
+        for row in await session.execute(query)
+    ]
 
 
 def source_reader_keys(tenant_id: int, source_ids: list[int]):

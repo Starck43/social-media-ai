@@ -787,37 +787,27 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     schedules = []
     canonical_tasks = []
     readiness_tasks = None
-    effective_schedules = {}
     async with async_session_maker() as session:
         identity = await _source_task_identity(session, request)
         hints = await _source_hints(session, [source], can_view_legacy=can_view_legacy_tasks, identity=identity)
         if hints.legacy and can_view_legacy_tasks:
-            from app.models.managers.agent_task_manager import AgentTaskManager
+            from app.services.collection.source_deletion import source_schedule_readers
 
-            task_manager = AgentTaskManager()
             # Readiness includes all-active schedules. Only explicit links appear in the list.
-            readiness_tasks = await task_manager.for_source(
-                source.id,
-                source.tenant_id,
-                session=session,
-                source_is_active=source.is_active,
+            readiness_tasks = await source_schedule_readers(
+                session, source.tenant_id, source.id, source_is_active=source.is_active, with_readiness=True
             )
-            active_ids = await task_manager.get_workspace_active_source_ids(session=session)
-            effective_schedules = await task_manager.effective_active_map(readiness_tasks, active_ids)
-            explicit = [task for task in readiness_tasks if any(row.id == source.id for row in task.sources)]
+            explicit = [task for task in readiness_tasks if task.linked]
             # Only unmapped schedules can be shown under a historical name. Even when
             # a mapping is readable its canonical card is rendered separately below.
             mapped = await _hidden_schedule_ids(session, source.tenant_id, {task.id for task in explicit}, None)
-            schedules = [
-                _schedule_view(task, effective_schedules[task.id]) for task in explicit if task.id not in mapped
-            ]
+            schedules = [_schedule_view(task) for task in explicit if task.id not in mapped]
         if identity is not None:
             canonical_tasks = await _source_canonical_tasks(session, source.id, identity)
     delete_blocker = hints.blockers.get(source.id)
     is_ready, readiness_hint = await _readiness(
         source,
         readiness_tasks,
-        effective_schedules,
         canonical_tasks=canonical_tasks,
     )
 
@@ -984,11 +974,11 @@ def _analysis_row(a) -> dict:
     }
 
 
-def _schedule_view(task, effective_active: bool | None = None) -> dict:
+def _schedule_view(task) -> dict:
     """A task as the schedule list needs it."""
     from app.tasks.cron import cron_to_human
 
-    effective = task.is_active if effective_active is None else effective_active
+    effective = task.effective_active
     return {
         "id": task.id,
         "name": task.name,
@@ -1121,7 +1111,7 @@ async def _stale_sources_summary(request: Request, sources: list) -> dict | None
 # next to each line is the way to read the rest.
 
 
-async def _readiness(source, schedules, effective_schedules=None, *, canonical_tasks=()) -> tuple[bool, str]:
+async def _readiness(source, schedules, *, canonical_tasks=()) -> tuple[bool, str]:
     """Why nothing is coming out of this source — or True when nothing is wrong.
 
     The reasons are ordered as an operator would hit them, so the hint names
@@ -1133,10 +1123,7 @@ async def _readiness(source, schedules, effective_schedules=None, *, canonical_t
     if not source.is_active:
         return False, "Источник выключен — сбор по нему не идёт."
     if not any(task["effective_active"] for task in canonical_tasks):
-        legacy_active = any(
-            task.is_active and (effective_schedules is None or effective_schedules.get(task.id, False))
-            for task in schedules or ()
-        )
+        legacy_active = any(task.effective_active for task in schedules or ())
         if canonical_tasks and not legacy_active:
             return False, "Есть связанные задачи, но нет активного расписания сбора."
         if schedules is not None and not legacy_active:

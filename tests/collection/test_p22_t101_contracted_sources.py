@@ -315,3 +315,86 @@ async def test_owner_and_sibling_hints_follow_uncommitted_changes_and_rollback(d
             source.owner_task_id = task.id
             stale = await read(source)
             assert stale.owners == {} and "Не удалось проверить" in stale.blockers[own]
+
+
+async def test_schedule_projections_require_the_callers_drop_witness(drill, workspace, vk_sources):
+    from app.services.collection.source_deletion import source_schedule_readers
+
+    own = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db:
+
+            async def read(detail):
+                return await source_schedule_readers(db, tenant, own, source_is_active=True, with_readiness=detail)
+
+            with pytest.raises(SourceDeleteScopeError):
+                await source_schedule_readers(db, workspace.tenants[1].id, vk_sources[1], source_is_active=True)
+            point = await db.begin_nested()
+            await db.execute(text(_SEAL))
+            async with verified_source_contraction(db):
+                await contract_schedules(db)
+                with observed_schedule_imports(managers=True) as imports:
+                    assert await read(False) == await read(True) == []
+                assert not imports
+            with pytest.raises(SourceDeleteScopeError):
+                await read(True)
+            await point.rollback()
+            with observed_schedule_imports(managers=True) as restored:
+                assert await read(False) == await read(True) == []
+            assert restored
+
+
+async def test_schedule_selection_discovery_and_rollback(drill, workspace, vk_sources):
+    from app.services.collection.source_deletion import source_schedule_readers
+    from app.types import SourceType
+
+    own = vk_sources[0]
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            shared = await db.get(Source, own)
+            shared.is_active = False
+            reader = await create_legacy_schedule(session=db, name="Selected", job_type="collect", cron_expr="@once")
+            await seed_source_links(db, reader.id, [own])
+
+        async with async_session_maker() as db:
+
+            async def ready():
+                (row,) = await source_schedule_readers(db, tenant, own, source_is_active=False, with_readiness=True)
+                assert row.id == reader.id and row.linked
+                return row.effective_active
+
+            assert not await ready()
+            point = await db.begin_nested()
+            sibling = Source(
+                tenant_id=tenant,
+                platform_id=shared.platform_id,
+                source_type=SourceType.USER,
+                name="Active sibling",
+                external_id="sibling",
+                is_active=True,
+            )
+            db.add(sibling)
+            await db.flush()
+            assert not await ready()
+            await seed_source_links(db, reader.id, [sibling.id])
+            assert await ready()
+            await point.rollback()
+            assert not await ready()
+
+            for scope, collection, expected in (
+                ("discovery", {"queries": ["q"]}, True),
+                ("discovery", {"discovery": {"queries": ["q"], "people": True}}, True),
+                ("discovery", {"discovery": {"queries": ["q"], "communities": True}}, True),
+                ("discovery", {"discovery": {"queries": ["q"]}}, False),
+                ("discovery", {"discovery": {"people": True}}, False),
+                ("selected", {"queries": ["q"]}, False),
+            ):
+                point = await db.begin_nested()
+                historical = await db.get(type(reader), reader.id)
+                historical.payload = {"task_plan": {"source_scope": scope, "collection": collection}}
+                await db.flush()
+                assert await ready() is expected
+                await point.rollback()
+                assert not await ready()

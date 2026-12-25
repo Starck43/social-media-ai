@@ -86,8 +86,7 @@ def _retry_scope(tasks, *, perms):
 
 
 def _task(task_id, name, *, linked):
-    sources = [NS(id=2939)] if linked else []
-    return NS(id=task_id, name=name, sources=sources)
+    return NS(id=task_id, name=name, linked=linked)
 
 
 @pytest.mark.asyncio

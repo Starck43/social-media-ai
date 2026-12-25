@@ -7,7 +7,6 @@ from typing import Any
 
 from fastapi import Request
 
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.collection.intent import (
     COLLECTION_JOB_TYPES,
     CollectionIntentError,
@@ -17,6 +16,7 @@ from app.services.collection.intent import (
 from app.services.monitoring.selection import SelectionError, build_selection_payload
 from app.types import AgentActionType, BotTriggerType
 from app.utils.date_parsing import parse_date
+from tests.shared.legacy_schedules import LegacySchedules
 from tests.shared.legacy_task_inputs import build_dates_payload
 
 
@@ -283,7 +283,7 @@ def _payload_from_form(
             raise ValueError("Срок хранения должен быть целым числом от 1 до 8760 часов")
         return payload
     payload: dict = {}
-    if AgentTaskManager.requires_sources(job_type) and window_type != "rolling":
+    if LegacySchedules.requires_sources(job_type) and window_type != "rolling":
         start = parse_date(start_date)
         if start is None:
             raise ValueError("Укажите дату начала сбора контента — иначе первый запуск вытянет всё с первого поста")
@@ -291,7 +291,7 @@ def _payload_from_form(
         payload.update(build_dates_payload(start, end, force_refresh=False))
         payload["force_reanalyze"] = False
         payload["collect_before_analyze"] = True
-    elif AgentTaskManager.requires_sources(job_type) and window_type == "rolling":
+    elif LegacySchedules.requires_sources(job_type) and window_type == "rolling":
         payload.pop("cli_dates", None)
     if job_type == "digest":
         payload.pop("task_plan", None)

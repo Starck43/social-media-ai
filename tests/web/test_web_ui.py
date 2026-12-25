@@ -18,6 +18,7 @@ from app.core.tenant_context import PlatformScopeMiddleware, current_tenant_id, 
 from app.main import create_application
 from app.models import AgentTask, Job, PersonalBillingAccount, User
 from app.models.managers.tenant_manager import TenantInviteManager, TenantUserManager, tenants
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_adapters import historical_web_client
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
@@ -543,7 +544,7 @@ async def test_run_now_on_once_completes_task() -> None:
             # The task belongs to the registered workspace, and the manager is
             # fail-closed for an unscoped read even under bypass.
             with tenant_scope(tenant_id, bypass=True):
-                task = await AgentTask.objects.get(name=name)
+                task = await schedule_rows.get(name=name)
                 task_id = task.id
                 jobs = await Job.objects.filter(agent_task_id=task.id).values(Job.id).rows()
             assert task.cron_expr == "@once"
@@ -619,7 +620,7 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
             # The inline run resolves the stored payer, so one has to consent.
             await _task_payer(user, tenant_id, task_id)
             with tenant_scope(tenant_id, bypass=True):
-                task = await AgentTask.objects.get(id=task_id)
+                task = await schedule_rows.get(id=task_id)
             outcome = await run_task_now(task)
 
             # No personal LLM catalog exists in this fixture, so the digest
@@ -629,7 +630,7 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
 
             with tenant_scope(bypass=True):
                 job = await Job.objects.get(id=outcome["job_id"])
-                refreshed = await AgentTask.objects.get(id=task_id)
+                refreshed = await schedule_rows.get(id=task_id)
 
             # Executed, not queued: the worker had no chance to claim it, and the
             # row carries the failure reason (PermissionError -> permission_error,

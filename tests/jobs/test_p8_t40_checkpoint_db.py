@@ -37,11 +37,12 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs import progress
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
-from app.models import AgentTask, Job, PlatformRole, Tenant, User, WorkspaceRole
+from app.models import Job, PlatformRole, Tenant, User, WorkspaceRole
 from app.models.managers.job_manager import JobManager
 from app.models.managers.tenant_manager import tenant_users, tenants
 from app.services import task_pipeline
 from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
@@ -210,7 +211,7 @@ async def test_claimed_once_task_survives_admission_deactivation_but_rechecks_pa
         workspace.tasks.append(task)
         manager, job, claim = await _claimed_analyze(workspace, task_id=task.id)
         with tenant_scope(workspace.tenant.id):
-            task_row = await AgentTask.objects.get(id=task.id)
+            task_row = await schedule_rows.get(id=task.id)
         assert task_row.is_active is False
         assert task_row.launch_job_id is None
 

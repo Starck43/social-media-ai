@@ -10,9 +10,10 @@ from sqlalchemy import func, select
 from app.core.database import new_session
 from app.core.tenant_context import tenant_scope
 from app.models import LegacyTaskId
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.planner.canonical_task import Task
+from app.services.collection.schedule_sources import get_schedule_sources
 from tests.api.test_api_permissions import _auth_headers, _drop, _platform_value, _register_owner
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_adapters import historical_api_client
 
@@ -83,7 +84,7 @@ async def test_task_and_source_links_rollback_as_one_unit(monkeypatch, fail_afte
             )
             assert response.status_code == 400, response.text
             with tenant_scope(tenant_id):
-                assert await AgentTaskManager().filter(name=name).first() is None
+                assert await schedule_rows.filter(name=name).first() is None
         finally:
             if source_id is not None and owner is not None:
                 headers = await _auth_headers(client, owner.username)
@@ -142,7 +143,7 @@ async def test_task_create_scopes_and_triggers_persist_through_uow() -> None:
                 created_ids.append(task_id)
                 assert response.json()["payload"]["task_plan"]["source_scope"] == scope
                 with tenant_scope(tenant_id):
-                    assert await AgentTaskManager().get_sources(task_id) == expected_links
+                    assert await get_schedule_sources(task_id) == expected_links
         finally:
             if owner is not None:
                 headers = await _auth_headers(client, owner.username)
@@ -195,15 +196,15 @@ async def test_duplicate_concurrent_creates_commit_one_task() -> None:
             assert sum(not isinstance(result, BaseException) for result in results) == 1
             assert sum(isinstance(result, IntegrityError) for result in results) == 1
             with tenant_scope(tenant_id):
-                matches = await AgentTaskManager().filter(name=name).all()
+                matches = await schedule_rows.filter(name=name).all()
                 assert len(matches) == 1
-                assert await AgentTaskManager().get_sources(matches[0].id) == [source_id]
+                assert await get_schedule_sources(matches[0].id) == [source_id]
         finally:
             if owner is not None:
                 headers = await _auth_headers(client, owner.username)
                 if name is not None:
                     with tenant_scope(tenant_id):
-                        matches = await AgentTaskManager().filter(name=name).all()
+                        matches = await schedule_rows.filter(name=name).all()
                     for task in matches:
                         await client.delete(f"/api/v1/fixture-tasks/{task.id}", headers=headers)
                 if source_id is not None:
@@ -285,7 +286,7 @@ async def test_ordinary_api_create_writes_scoped_alias_and_rolls_back_mapping(mo
             )
             assert response.status_code == 400, response.text
             with tenant_scope(tenant_id):
-                assert await AgentTaskManager().filter(name=rollback_name).first() is None
+                assert await schedule_rows.filter(name=rollback_name).first() is None
                 async with new_session() as session:
                     alias_count = await session.scalar(
                         select(func.count())
@@ -326,24 +327,24 @@ async def test_foreign_workspace_source_rolls_back_task_and_same_name_is_tenant_
                     await create_task_with_sources(
                         task_values=_task_values(shared_name), source_ids=None, tenant_id=tenant_b
                     )
-                assert await AgentTaskManager().filter(name=shared_name).first() is None
+                assert await schedule_rows.filter(name=shared_name).first() is None
                 with pytest.raises(ValueError, match="same workspace"):
                     await create_task_with_sources(
                         task_values=_task_values(shared_name),
                         source_ids=[source_b],
                         tenant_id=tenant_a,
                     )
-                assert await AgentTaskManager().filter(name=shared_name).first() is None
+                assert await schedule_rows.filter(name=shared_name).first() is None
                 task_a = await create_task_with_sources(
                     task_values=_task_values(shared_name), source_ids=None, tenant_id=tenant_a
                 )
-                assert await AgentTaskManager().filter(name=shared_name).count() == 1
+                assert await schedule_rows.filter(name=shared_name).count() == 1
             with tenant_scope(tenant_b), permission_scope(owner_b, is_owner=True):
                 task_b = await create_task_with_sources(
                     task_values=_task_values(shared_name), source_ids=None, tenant_id=tenant_b
                 )
                 assert task_b.tenant_id == tenant_b
-                assert await AgentTaskManager().filter(name=shared_name).count() == 1
+                assert await schedule_rows.filter(name=shared_name).count() == 1
             assert task_a.tenant_id == tenant_a
         finally:
             if owner_a is not None:
@@ -420,7 +421,7 @@ async def test_legacy_oneoff_rolls_back_source_failure_and_keeps_inactive_task_o
             assert recovered.is_active is False
             assert recovered.next_run_at is None
             with tenant_scope(tenant_id):
-                assert await AgentTaskManager().get_sources(recovered.id) == [source_id]
+                assert await get_schedule_sources(recovered.id) == [source_id]
             dispatch.assert_not_awaited()
         finally:
             if owner is not None:
@@ -437,7 +438,6 @@ async def test_payer_consent_failure_keeps_committed_plan_inactive(monkeypatch) 
     """A post-commit payer failure leaves a recoverable inactive draft."""
     from unittest.mock import AsyncMock
 
-    from app.models import AgentTask
     from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 
     async with await historical_api_client() as client:
@@ -468,11 +468,11 @@ async def test_payer_consent_failure_keeps_committed_plan_inactive(monkeypatch) 
             )
             assert response.status_code == 409, response.text
             with tenant_scope(tenant_id):
-                task = await AgentTask.objects.filter(name=name).first()
+                task = await schedule_rows.filter(name=name).first()
                 assert task is not None
                 task_id = task.id
                 assert task.is_active is False
-                assert await AgentTaskManager().get_sources(task.id) == []
+                assert await get_schedule_sources(task.id) == []
         finally:
             if task_id is not None and owner is not None:
                 headers = await _auth_headers(client, owner.username)
@@ -493,7 +493,6 @@ async def test_persist_task_create_requires_caller_owned_transaction() -> None:
 
 async def test_legacy_cli_create_rolls_back_task_when_source_link_write_fails(monkeypatch) -> None:
     """The CLI legacy create path keeps task and source association in one transaction."""
-    from app.models import AgentTask
     from tests.shared.legacy_cli_writers import _add_task
 
     async with await historical_api_client() as client:
@@ -515,7 +514,7 @@ async def test_legacy_cli_create_rolls_back_task_when_source_link_write_fails(mo
             with tenant_scope(tenant_id), pytest.raises(ValueError, match="injected CLI link failure"):
                 await _add_task(name, "0 9 * * *", "collect", {}, [source_id], None, str(tenant_id))
             with tenant_scope(tenant_id):
-                assert await AgentTask.objects.filter(name=name).first() is None
+                assert await schedule_rows.filter(name=name).first() is None
         finally:
             if source_id is not None and owner is not None:
                 headers = await _auth_headers(client, owner.username)

@@ -17,26 +17,22 @@ def test_binding_parses_once_and_still_checks_both_none_mismatches():
     payload = plans.apply_task_plan({}, raw, job_type="analyze")
     manager = load_isolated_source(
         "app.models.managers._reuse_task",
-        ROOT / "app/models/managers/agent_task_manager.py",
+        ROOT / "app/models/managers/task_inputs.py",
         {
-            "app.core.database": NS(with_db_session=lambda f: f),
-            "app.core.permissions": NS(require_permission=lambda *a: lambda f: f),
-            "app.types": NS(ActionType=NS(CREATE="create", UPDATE="update", DELETE="delete")),
-            "app.models.managers.base_manager": NS(BaseManager=object),
             "app.services.task_plans": plans,
         },
     )
     original = plans.parse_task_plan
     plans.parse_task_plan = Mock(wraps=original)
-    manager.AgentTaskManager._validate_task_plan_binding("analyze", payload, "@once", 3)
+    manager.TaskInputsMixin._validate_task_plan_binding("analyze", payload, "@once", 3)
     assert plans.parse_task_plan.call_count == 1
     for scenario in (None, 9):
         with pytest.raises(ValueError, match="scenario"):
-            manager.AgentTaskManager._validate_task_plan_binding("analyze", payload, "@once", scenario)
+            manager.TaskInputsMixin._validate_task_plan_binding("analyze", payload, "@once", scenario)
     payload_without_scenario = plans.apply_task_plan({}, plan(scenario_id=None), job_type="analyze")
     with pytest.raises(ValueError, match="scenario"):
-        manager.AgentTaskManager._validate_task_plan_binding("analyze", payload_without_scenario, "@once", 3)
-    manager.AgentTaskManager._validate_task_plan_binding("analyze", payload_without_scenario, "@once", None)
+        manager.TaskInputsMixin._validate_task_plan_binding("analyze", payload_without_scenario, "@once", 3)
+    manager.TaskInputsMixin._validate_task_plan_binding("analyze", payload_without_scenario, "@once", None)
 
 
 def test_preview_serializes_only_once():

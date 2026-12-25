@@ -23,10 +23,11 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import AgentTask, Platform, Role, Source, User
+from app.models import Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import ActionType, PlatformRoleType, WorkspaceRoleType
 from app.web.perms import WebPerms
+from tests.shared.legacy_schedules import schedule_rows
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав для этого действия"
@@ -237,7 +238,7 @@ async def _save_card(client: AsyncClient, title: str) -> None:
     response = await client.post("/web/tasks/new", data={"title": title, "_csrf": token})
     assert response.status_code == 200 and title in response.text
     with tenant_scope(bypass=True):
-        assert await AgentTask.objects.filter(name=title).first() is None
+        assert await schedule_rows.filter(name=title).first() is None
 
 
 async def test_owner_may_create_a_task_and_sees_the_button() -> None:
@@ -319,7 +320,7 @@ async def test_non_owner_without_rights_is_read_only_even_when_posting_directly(
             assert DENIED in resp.text
 
             with tenant_scope(bypass=True):
-                assert await AgentTask.objects.filter(name=name).first() is None
+                assert await schedule_rows.filter(name=name).first() is None
     finally:
         await _drop(member, tenant_id)
         await _drop(owner, tenant_id)

@@ -7,8 +7,9 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import RedirectResponse, Response
 
-from app.models import AgentScenario, AgentTask, Source
+from app.models import AgentScenario, Source
 from app.web.deps import add_flash
+from tests.shared.legacy_schedules import LegacySchedules, schedule_rows
 from tests.shared.legacy_task_forms import _check_task_sources
 
 
@@ -69,7 +70,6 @@ async def _can_activate(
     the workspace. Workspace/memory-level types need no source.
     """
     from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
     with tenant_scope(tenant_id):
         if scenario_id is not None:
@@ -77,7 +77,7 @@ async def _can_activate(
             if scenario is None or not scenario.is_active:
                 return "выбранный сценарий деактивирован"
 
-        if not AgentTaskManager.requires_sources(job_type):
+        if not LegacySchedules.requires_sources(job_type):
             return None
         plan = payload.get("task_plan") if isinstance(payload, dict) else None
         collection = plan.get("collection") if isinstance(plan, dict) else None
@@ -139,7 +139,7 @@ async def _duplicate_name(request: Request, back: str, name: str, exclude_id: in
     reported as what it is; the unique constraint stays the real guard, since a
     check and an insert cannot be made atomic from here.
     """
-    query = AgentTask.objects.filter(name=name, tenant_id=request.state.tenant_id)
+    query = schedule_rows.filter(name=name, tenant_id=request.state.tenant_id)
     if exclude_id is not None:
         query = query.exclude(id=exclude_id)
     existing = await query.first()

@@ -18,6 +18,7 @@ from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_triggers import task_trigger_service
 from app.services.tenancy.limits import check_task_limit, enabled_schedule_count, plan_overage
 from app.tasks.bootstrap import ensure_default_tasks
+from app.tasks.schedule_commands import ScheduleCommands
 from app.web.settings import _plan_usage
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.jobs.test_p22_t12_system_schedules import NOW, _seed
@@ -187,12 +188,11 @@ async def test_both_morning_brief_writers_refuse_new_slot_at_capacity(drill, wor
 
 async def test_schedule_manager_cannot_issue_an_old_keyed_receipt(drill, workspace):
     from app.models import Job
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from tests.shared.legacy_admission import LegacyAdmission
 
     tenant = workspace.tenants[0].id
     with workspace.scope():
-        assert not hasattr(AgentTaskManager, "_admit_task_run")
+        assert not hasattr(ScheduleCommands, "_admit_task_run")
         key = "synthetic-receipt-101"
         task = await _seed(tenant, cron_expr="@once", is_active=False, launch_key=key)
         with pytest.raises(TypeError, match="launch_request_key"):

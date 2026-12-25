@@ -372,6 +372,8 @@ async def test_a_forged_cross_workspace_foreign_key_is_refused_at_flush(personal
     writes many-to-one relationships as raw FK values. The session must validate
     them in the same transaction.
     """
+    from tests.shared.legacy_schedules import schedule_rows
+
     actor = fk_actor
     active, foreign = personal_world.tenants
     await _member(active, actor, "admin")
@@ -406,15 +408,16 @@ async def test_a_forged_cross_workspace_foreign_key_is_refused_at_flush(personal
         _exit(entered)
 
     with setup_scope():
-        from app.models import AgentTask
 
         # The refused write left no row anywhere.
-        assert await AgentTask.objects.get(name=forged.name) is None
+        assert await schedule_rows.get(name=forged.name) is None
 
 
 @pytest.mark.asyncio
 async def test_a_workspace_write_without_an_actor_is_refused():
     """The session is fail-closed: no actor means no write at all."""
+    from tests.shared.legacy_schedules import schedule_rows
+
     actor = await _user("sess-write-anon")
     workspace = await _workspace()
     await _member(workspace, actor, "admin")
@@ -428,9 +431,8 @@ async def test_a_workspace_write_without_an_actor_is_refused():
         await session.rollback()
 
     with setup_scope():
-        from app.models import AgentTask
 
-        assert await AgentTask.objects.get(name=task.name) is None
+        assert await schedule_rows.get(name=task.name) is None
 
 
 # --- helpers --------------------------------------------------------------

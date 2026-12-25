@@ -25,11 +25,12 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import AgentTask, Platform, Role, Source, User
+from app.models import Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.types import PlatformRoleType, WorkspaceRoleType
 from app.web.nav import MOBILE_NAV_ITEMS, NAV_ITEMS
 from tests.shared.account_cleanup import purge_account  # noqa: E402
+from tests.shared.legacy_schedules import schedule_rows
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав для этого действия"
@@ -319,7 +320,7 @@ async def test_legacy_schedule_post_opens_editor_without_creating() -> None:
             )
             assert resp.status_code == 200 and resp.url.path == "/web/tasks/new"
             with tenant_scope(bypass=True):
-                assert await AgentTask.objects.filter(name=name).first() is None
+                assert await schedule_rows.filter(name=name).first() is None
         finally:
             await _drop(user, tenant_id)
 

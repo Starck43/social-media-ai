@@ -11,10 +11,11 @@ import pytest
 from app.jobs import dispatcher
 from app.jobs.handlers import handle_digest
 from app.jobs.recovery_policy import outcome_unconfirmed
-from app.models import AgentTask, DigestRun, Job
+from app.models import DigestRun, Job
 from app.services.digest import builder
 from tests.shared.fixtures.digest_delivery import digest_delivery, dispatch_digest, make_schedule
 from tests.shared.legacy_enqueue import enqueue_legacy_job, tick_tenant
+from tests.shared.legacy_schedules import schedule_rows
 
 SCHEDULE_NAME = "it-e2e-digest"
 ONCE_NAME = "it-e2e-once"
@@ -81,14 +82,14 @@ async def test_schedule_to_channel_end_to_end(monkeypatch):
     stats = await tick_tenant(schedule.tenant_id)
     assert stats["enqueued"] == 1
 
-    refreshed = await AgentTask.objects.get(id=schedule.id)
+    refreshed = await schedule_rows.get(id=schedule.id)
     assert refreshed.next_run_at > due
     assert refreshed.last_status == "queued"
 
     # Worker claims its job → digest built and delivered
     assert await dispatch_digest(schedule) == 1
     assert len(sent) == 1 and "Тестовая сводка" in sent[0]
-    assert (await AgentTask.objects.get(id=schedule.id)).last_status == "ok"
+    assert (await schedule_rows.get(id=schedule.id)).last_status == "ok"
 
     run = await DigestRun.objects.get(agent_task_id=schedule.id)
     assert run.status == "sent" and run.message_id == "1234"
@@ -156,7 +157,7 @@ async def test_failed_delivery_stops_for_review_and_reattempt_reuses_run_row(mon
     (failed,) = await Job.objects.filter(job_type="digest")
     assert failed.status == "failed" and outcome_unconfirmed(failed.error)
     assert failed.attempts == 1
-    assert (await AgentTask.objects.get(id=schedule.id)).last_status == "failed"
+    assert (await schedule_rows.get(id=schedule.id)).last_status == "failed"
 
     run = await DigestRun.objects.get(agent_task_id=schedule.id)
     assert run.status == "failed"
@@ -193,7 +194,7 @@ async def test_once_task_is_deactivated_after_trigger():
     stats = await tick_tenant(schedule.tenant_id)
     assert stats["enqueued"] == 1
 
-    refreshed = await AgentTask.objects.get(id=schedule.id)
+    refreshed = await schedule_rows.get(id=schedule.id)
     assert refreshed.is_active is False
     assert refreshed.next_run_at is None
     assert refreshed.last_status == "queued"

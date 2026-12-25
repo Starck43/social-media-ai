@@ -144,10 +144,10 @@ class ManagerBoundaryTests(unittest.TestCase):
     def test_inherited_lifecycle_and_inputs_remain_explicit(self):
         # Parse only: never initialize app models/config or a worker.
         for filename, facade, mixin in (
-            ("job_manager.py", "JobManager", "JobLifecycleMixin"),
-            ("agent_task_manager.py", "AgentTaskManager", "TaskInputsMixin"),
+            ("app/models/managers/job_manager.py", "JobManager", "JobLifecycleMixin"),
+            ("app/tasks/schedule_commands.py", "ScheduleChecks", "TaskInputsMixin"),
         ):
-            tree = ast.parse((ROOT / "app/models/managers" / filename).read_text())
+            tree = ast.parse((ROOT / filename).read_text())
             cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == facade)
             self.assertIn(mixin, [ast.unparse(base) for base in cls.bases])
 

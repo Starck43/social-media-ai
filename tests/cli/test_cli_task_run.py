@@ -16,6 +16,7 @@ from app.models.managers.tenant_manager import tenants
 from app.types.enums.platform_types import SourceType
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.legacy_cli_writers import _add_task, _remove_task, _run_task
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
@@ -180,7 +181,7 @@ async def test_task_run_records_the_trigger():
 
     await _cli(_run_task, task=str(task.id), **RUN_ARGS)
 
-    fresh = await _all(AgentTask.objects.get(id=task.id))
+    fresh = await _all(schedule_rows.get(id=task.id))
     assert fresh.last_run_at is not None
     assert fresh.is_active is False  # a one-shot is disarmed by running it
 
@@ -220,7 +221,7 @@ async def test_one_off_run_lands_in_the_requested_workspace(other):
     await _cli(_run_task, task=None, **{**RUN_ARGS, "tenant": other.slug})
 
     with tenant_scope(other.id):
-        one_off = await AgentTask.objects.filter(name__startswith="one-off-collect-")
+        one_off = await schedule_rows.filter(name__startswith="one-off-collect-")
     assert one_off, "the one-off task was not created in the requested workspace"
     # A disarmed one-shot: a still-armed one would be re-enqueued by the scheduler.
     assert all(not t.is_active for t in one_off)
@@ -234,7 +235,7 @@ async def test_repeated_one_off_runs_do_not_collide(other):
         await _cli(_run_task, task=None, **{**RUN_ARGS, "tenant": other.slug})
 
     with tenant_scope(other.id):
-        assert len(await AgentTask.objects.filter(name__startswith="one-off-collect-")) == 2
+        assert len(await schedule_rows.filter(name__startswith="one-off-collect-")) == 2
 
 
 async def test_task_add_rejects_a_foreign_source(other):
@@ -254,7 +255,7 @@ async def test_task_add_rejects_a_foreign_source(other):
         )
 
     with tenant_scope(bypass=True):
-        assert await AgentTask.objects.filter(name=name) == []
+        assert await schedule_rows.filter(name=name) == []
 
 
 async def test_task_add_persists_target_params_in_payload():
@@ -276,7 +277,7 @@ async def test_task_add_persists_target_params_in_payload():
         tenant="owner",
     )
 
-    task = await _all(AgentTask.objects.get(name=name))
+    task = await _all(schedule_rows.get(name=name))
     payload = dict(task.payload or {})
     assert payload["brands"] == ["Арт-Сервис"]
     assert payload["keywords_list"] == ["клей"]
@@ -289,8 +290,8 @@ async def test_task_remove_only_targets_the_selected_workspace(other):
 
     with tenant_scope(bypass=True):
         assert await _cli(_remove_task, name=name, tenant="owner") == 1
-        assert await AgentTask.objects.get(id=selected.id) is None
-        assert (await AgentTask.objects.get(id=foreign.id)).tenant_id == other.id
+        assert await schedule_rows.get(id=selected.id) is None
+        assert (await schedule_rows.get(id=foreign.id)).tenant_id == other.id
 
 
 async def test_cli_helper_preserves_operator_authority_under_narrowing_and_restores_scope():
@@ -332,7 +333,7 @@ async def test_task_add_normalizes_the_collection_block():
         tenant="owner",
     )
 
-    task = await _all(AgentTask.objects.get(name=name))
+    task = await _all(schedule_rows.get(name=name))
     block = (task.payload or {})["collection"]
     assert block["version"] == 1
     assert block["content_types"] == ["posts", "comments"]
@@ -358,7 +359,7 @@ async def test_task_add_rejects_a_malformed_collection_without_creating():
         )
 
     with tenant_scope(bypass=True):
-        assert await AgentTask.objects.filter(name=name) == []
+        assert await schedule_rows.filter(name=name) == []
 
 
 async def test_task_add_drops_a_collection_for_a_non_collecting_job():
@@ -374,5 +375,5 @@ async def test_task_add_drops_a_collection_for_a_non_collecting_job():
         tenant="owner",
     )
 
-    task = await _all(AgentTask.objects.get(name=name))
+    task = await _all(schedule_rows.get(name=name))
     assert "collection" not in (task.payload or {})

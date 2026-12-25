@@ -38,7 +38,6 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import (
     AgentScenario,
-    AgentTask,
     Job,
     PersonalBillingAccount,
     Platform,
@@ -55,6 +54,7 @@ from app.services.billing.payer import configure_current_personal_account
 from app.services.task_plans import apply_task_plan, materialize_task_plan_window, parse_task_plan, task_plan_block
 from app.types import SourceType
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_launch import launch_identity, launch_social_task
 from tests.support.schema_guard import require_isolated_schema
@@ -135,10 +135,10 @@ class Workspace:
         # This fixture owns a fresh tenant, so clean every task in that tenant,
         # including one created just before an assertion failed to record its ID.
         with tenant_scope(bypass=True):
-            tasks = await AgentTask.objects.filter(tenant_id=self.tenant.id)
+            tasks = await schedule_rows.filter(tenant_id=self.tenant.id)
             for task in reversed(tasks):
                 await delete_legacy_schedule(task.id)
-            assert await AgentTask.objects.filter(tenant_id=self.tenant.id) == []
+            assert await schedule_rows.filter(tenant_id=self.tenant.id) == []
             for scenario_id in reversed(self.scenario_ids):
                 await AgentScenario.objects.delete_by_id(scenario_id)
             for source_id in reversed(self.source_ids):
@@ -235,7 +235,7 @@ async def test_same_request_concurrently_creates_one_task_and_one_job(workspace)
     assert first["job_id"] == second["job_id"]
     with tenant_scope(workspace.tenant.id):
         jobs = await Job.objects.filter(agent_task_id=first["task_id"])
-        task = await AgentTask.objects.get(id=first["task_id"])
+        task = await schedule_rows.get(id=first["task_id"])
     assert len(jobs) == 1
     assert task is not None and task.launch_job_id == jobs[0].id
     workspace.task_ids.append(first["task_id"])
@@ -301,10 +301,10 @@ async def test_manual_rerun_does_not_replace_automatic_request_receipt(workspace
         first = await launch_social_task(plan, request_id="request-manual-again-01")
         workspace.task_ids.append(first["task_id"])
         await Job.objects.update_by_id(first["job_id"], status="done", finished_at=datetime.now(timezone.utc))
-        task = await AgentTask.objects.get(id=first["task_id"])
+        task = await schedule_rows.get(id=first["task_id"])
         second = await enqueue_task_run(task, initiated_by_user_id=workspace.user.id)
         replay = await launch_social_task(plan, request_id="request-manual-again-01")
-        refreshed = await AgentTask.objects.get(id=task.id)
+        refreshed = await schedule_rows.get(id=task.id)
 
     assert second.id != first["job_id"]
     assert replay["job_id"] == first["job_id"]
@@ -329,7 +329,7 @@ async def test_missing_personal_payer_keeps_an_inactive_draft_without_a_job(work
             task_plan_block(parse_task_plan(plan)),
             "analyze",
         )
-        task = await AgentTask.objects.filter(launch_key=key).first()
+        task = await schedule_rows.filter(launch_key=key).first()
         jobs = await Job.objects.filter(agent_task_id=task.id) if task is not None else []
     assert task is not None and task.is_active is False and task.launch_job_id is None
     assert jobs == []
@@ -346,7 +346,7 @@ async def test_selected_source_from_another_workspace_is_refused(workspace):
             with pytest.raises(ValueError, match="outside the task's platform/workspace"):
                 await launch_social_task(_plan(scenario.id, foreign_source.id), request_id="request-foreign-source-01")
         with tenant_scope(workspace.tenant.id):
-            assert await AgentTask.objects.count() == 0
+            assert await schedule_rows.count() == 0
     finally:
         await foreign.cleanup()
 

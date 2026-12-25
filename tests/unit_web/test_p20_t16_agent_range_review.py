@@ -1,4 +1,4 @@
-"""Current calendar input boundaries and the remaining schedule manager's isolation."""
+"""Current calendar input boundaries and historical query isolation."""
 
 from __future__ import annotations
 
@@ -6,19 +6,20 @@ import pytest
 from sqlalchemy.dialects import sqlite
 
 from app.core import tenant_context
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.workspace.task_surface import calendar_view
+from app.tasks.schedule_commands import ScheduleCommands
+from tests.shared.legacy_schedules import schedule_rows
 
 __source_only__ = True
 
 
-def test_retired_schedule_queries_are_absent_from_the_runtime_manager():
-    assert not hasattr(AgentTaskManager, "upcoming_effective")
-    assert not hasattr(AgentTaskManager, "upcoming_effective_range")
+def test_retired_schedule_queries_are_absent_from_the_schedule_commands():
+    assert not hasattr(ScheduleCommands, "upcoming_effective")
+    assert not hasattr(ScheduleCommands, "upcoming_effective_range")
 
 
 def test_manager_query_retains_context_tenant_guard():
-    manager = AgentTaskManager()
+    manager = schedule_rows
     with tenant_context.tenant_scope(42):
         query = manager.get_queryset()
     sql = "\n".join(str(criterion.compile(dialect=sqlite.dialect())) for criterion in query._criterion)

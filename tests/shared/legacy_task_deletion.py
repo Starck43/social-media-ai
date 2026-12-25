@@ -10,7 +10,6 @@ from sqlalchemy import select, update
 
 from app.core.permissions import require_permission
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager, valid_job_key
 from app.models.planner import Task
 from app.services.planner.legacy_migration import (
@@ -21,6 +20,7 @@ from app.services.planner.legacy_migration import (
 )
 from app.tasks.schedule_storage import require_schedule_storage
 from app.types import ActionType
+from tests.shared.legacy_schedules import LegacySchedules
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,7 +69,7 @@ async def _delete_locked(session: AsyncSession, task: AgentTask) -> None:
 
 @require_permission("agenttask", ActionType.DELETE)
 async def delete_legacy_schedule(instance_id: int, *, session: AsyncSession | None = None) -> bool:
-    manager = AgentTaskManager()
+    manager = LegacySchedules()
     async with manager._get_owned_session(session) as db:
         scope = nullcontext()
         if is_bypass() and current_tenant_id() is None:
@@ -96,7 +96,7 @@ async def delete_legacy_schedule(instance_id: int, *, session: AsyncSession | No
 async def delete_legacy_schedules(session: AsyncSession | None = None, **filters: Any) -> int:
     from app.models.scheduling.agent_task import AgentTask
 
-    manager = AgentTaskManager()
+    manager = LegacySchedules()
     async with manager._get_owned_session(session) as db:
         await require_schedule_storage(db)
         query = manager.get_queryset(db).filter(**filters)

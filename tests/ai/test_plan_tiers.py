@@ -10,7 +10,7 @@ Two kinds of test, and the split matters:
   previous state of this code was exactly that (a `plan` column nothing read).
   Each test drives the real creation path, because a check in the wrong file is
   a check that does not run — which is why these go through
-  `Source.objects` / `AgentTaskManager` / `ScenarioService` / the manager, not
+  `Source.objects` / `ScheduleCommands` / `ScenarioService` / the manager, not
   through `limits.py` directly.
 """
 

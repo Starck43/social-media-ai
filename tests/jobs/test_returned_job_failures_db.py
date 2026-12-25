@@ -9,8 +9,9 @@ from app.core.permissions import get_current_user, has_permission, service_permi
 from app.core.personal_catalog_context import current_catalog_owner_id
 from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
-from app.models import AgentTask, Job
+from app.models import Job
 from tests.shared.fixtures.scheduled_payer import claim_scheduled_job, scheduled_payer
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -58,7 +59,7 @@ async def test_declared_failure_persists_job_and_task_failure_with_known_cost(wo
     await dispatcher.execute_job(job, handler, allow_retry=True)
     with tenant_scope(workspace.tenants[0].id):
         stored = await Job.objects.get(id=job.id)
-        task = await AgentTask.objects.get(id=task.id)
+        task = await schedule_rows.get(id=task.id)
         assert stored.status == "failed" and stored.finished_at is not None
         assert stored.error == "invalid_structured_output" and float(stored.llm_cost) == pytest.approx(0.031)
         assert stored.result == {"status": "failed", "error": "invalid_structured_output", "llm_cost": 0.031}

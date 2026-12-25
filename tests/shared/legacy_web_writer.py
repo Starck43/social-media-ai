@@ -7,9 +7,9 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Form, Request
 from fastapi.responses import RedirectResponse
 
-from app.models import AgentScenario, AgentTask
-from app.models.managers.agent_task_manager import AgentTaskManager
+from app.models import AgentScenario
 from app.web.deps import action_tenant_id, add_flash, ensure_csrf, guard_web, safe_next
+from tests.shared.legacy_schedules import LegacySchedules, schedule_rows
 from tests.shared.legacy_task_forms import (
     _apply_targets,
     _can_manage_job_retention,
@@ -153,7 +153,7 @@ async def task_create(
         return RedirectResponse(back, status_code=302)
 
     parsed_source_ids: list[int] = []
-    if AgentTaskManager.requires_sources(job_type):
+    if LegacySchedules.requires_sources(job_type):
         for s in source_ids:
             s = s.strip()
             if s.isdigit():
@@ -328,7 +328,7 @@ async def task_create(
     # A ticked-but-off source activates with the save: the operator named the
     # source the task should run on, so it must not stay off and block the
     # activation check right below.
-    if AgentTaskManager.requires_sources(job_type):
+    if LegacySchedules.requires_sources(job_type):
         await _activate_selected_sources(tenant_id, parsed_source_ids)
 
     # A task can only be created active when it has an active scenario and, for
@@ -400,7 +400,7 @@ async def task_create(
             )
             return RedirectResponse(back, status_code=302)
         await update_legacy_schedule(task.id, is_active=True)
-        task = await AgentTask.objects.get(id=task.id, tenant_id=tenant_id)
+        task = await schedule_rows.get(id=task.id, tenant_id=tenant_id)
 
     # "Создать и выполнить" only queues the job. It used to run the handler
     # inside this request, which for a long job (an `analyze` task draining a

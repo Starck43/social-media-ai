@@ -21,7 +21,7 @@ from app.core.permissions import operator_permission_scope
 from app.core.config import settings
 from app.core.database import async_engine
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Notification, NotificationReceipt
+from app.models import Notification, NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
 from app.services.social import connections
 from app.types import WorkspaceRoleType
@@ -29,6 +29,7 @@ from app.types import WorkspaceRoleType
 from tests.web.test_web_settings import _client, _csrf, _invitee, _login
 from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
+from tests.shared.legacy_schedules import schedule_rows
 
 # isort: on
 
@@ -107,7 +108,7 @@ async def _publish(attention):
     foreign = await event(workspaces[1], "source", sources[1].id, recipients=[users[1].id])
     wrong_reference = await event(workspaces[0], "source", sources[1].id)
     with tenant_scope(workspaces[0]), operator_permission_scope():
-        task = await AgentTask.objects.filter(tenant_id=workspaces[0]).first()
+        task = await schedule_rows.filter(tenant_id=workspaces[0]).first()
         await delete_legacy_schedule(task.id)
     deleted = await event(workspaces[0], "task", task.id)
     assert len(rows) == 4
@@ -194,7 +195,7 @@ async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(atte
     data, event, own, foreign, wrong, deleted = await _publish(attention)
     users, workspaces, _ = data
     with tenant_scope(bypass=True), operator_permission_scope():
-        task = await AgentTask.objects.filter(tenant_id=workspaces[0]).first()
+        task = await schedule_rows.filter(tenant_id=workspaces[0]).first()
         await update_legacy_schedule(
             task.id, last_status="failed", last_run_at=datetime.now(timezone.utc) - timedelta(minutes=1)
         )
@@ -226,7 +227,7 @@ async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(atte
     assert await _receipt_state(users[1], (foreign.id,)) == {foreign.id: False}
     assert await _receipt_state(users[0], (wrong.id, deleted.id)) == {}
     with tenant_scope(bypass=True), operator_permission_scope():
-        assert (await AgentTask.objects.get(id=task.id)).last_status == "failed"
+        assert (await schedule_rows.get(id=task.id)).last_status == "failed"
 
 
 async def test_partial_feed_reports_fresh_task_identity_and_recovery(attention, monkeypatch):
@@ -235,7 +236,7 @@ async def test_partial_feed_reports_fresh_task_identity_and_recovery(attention, 
     data, create_event, own, foreign, wrong, deleted = await _publish(attention)
     _, workspaces, _ = data
     with tenant_scope(bypass=True), operator_permission_scope():
-        task = await AgentTask.objects.filter(tenant_id=workspaces[0]).first()
+        task = await schedule_rows.filter(tenant_id=workspaces[0]).first()
         await update_legacy_schedule(
             task.id, last_status="failed", last_run_at=datetime.now(timezone.utc) - timedelta(minutes=1)
         )

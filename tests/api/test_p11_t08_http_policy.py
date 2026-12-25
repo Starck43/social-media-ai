@@ -300,7 +300,7 @@ async def test_invalid_list_bounds_return_422_without_running_list_queries(monke
     """HTTP validation rejects out-of-range values before an endpoint touches a manager."""
     from app.api.v1.endpoints import credentials, llm_models, llm_providers, roles, scenarios, sources, tasks
     from app.api.v1.endpoints import user as user_endpoints
-    from app.models import AgentScenario, AgentTask, PlatformRole, Source, User
+    from app.models import AgentScenario, PlatformRole, Source, User
     from app.models.managers.user_credential_manager import user_credentials
 
     app = FastAPI()
@@ -343,7 +343,7 @@ async def test_invalid_list_bounds_return_422_without_running_list_queries(monke
         raise AssertionError("invalid pagination must fail before endpoint manager access")
 
     monkeypatch.setattr(Source.objects, "filter", unexpected_manager_query)
-    monkeypatch.setattr(AgentTask.objects, "filter", unexpected_manager_query)
+    monkeypatch.setattr("app.services.task_results.schedule_history", unexpected_manager_query)
     monkeypatch.setattr(AgentScenario.objects, "filter", unexpected_manager_query)
     monkeypatch.setattr(User.objects, "get_active_users", unexpected_manager_query)
     monkeypatch.setattr(PlatformRole.objects, "prefetch_related", unexpected_manager_query)

@@ -13,7 +13,7 @@ from tests.source_import_isolation import load_isolated_source
 
 ROOT = Path(__file__).resolve().parents[2]
 DEPENDENCIES = {
-    "tests/shared/legacy_admission.py": ("app.models.managers.agent_task_manager", "tests.shared.legacy_enqueue"),
+    "tests/shared/legacy_admission.py": ("tests.shared.legacy_schedules", "tests.shared.legacy_enqueue"),
     "app/models/managers/base_manager.py": (
         "app.models.managers.lookup_compiler",
         "app.models.managers.query_compilation",
@@ -23,7 +23,8 @@ DEPENDENCIES = {
     "app/models/managers/relation_loading.py": ("app.models.managers.lookup_compiler",),
     "app/models/managers/job_lifecycle.py": ("app.models.managers.task_inputs",),
     "app/models/managers/job_manager.py": ("app.models.managers.job_lifecycle",),
-    "app/models/managers/agent_task_manager.py": ("app.models.managers.task_inputs",),
+    "tests/shared/legacy_schedules.py": ("app.tasks.schedule_commands",),
+    "app/tasks/schedule_commands.py": ("app.models.managers.task_inputs",),
     "app/jobs/handlers.py": ("app.jobs.job_handlers.digest", "app.jobs.job_handlers.prune"),
     "app/services/ai/analyzer.py": ("app.services.ai.analysis_stats",),
     "app/services/ai/reporting.py": ("app.services.ai.report_scope",),

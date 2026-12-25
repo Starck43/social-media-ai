@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.task_inputs import has_discovery_inputs
 from app.tasks.schedule_storage import delivery_paused, legacy_schedules_available
+from tests.shared.legacy_schedules import LegacySchedules
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,7 +58,7 @@ def _busy_admission_receipt(task_id: int, job: Any) -> dict[str, Any]:
     return {"status": "busy", "task_id": task_id, "job": job}
 
 
-class LegacyAdmission(AgentTaskManager):
+class LegacyAdmission(LegacySchedules):
     """Keep the original transaction isolated from the runtime manager."""
 
     @staticmethod
@@ -69,7 +69,7 @@ class LegacyAdmission(AgentTaskManager):
         scenario = getattr(task, "agent_scenario", None)
         if scenario is not None and not scenario.is_active:
             return False
-        if not AgentTaskManager.requires_sources(getattr(task, "job_type", "") or ""):
+        if not LegacySchedules.requires_sources(getattr(task, "job_type", "") or ""):
             return True
         payload = getattr(task, "payload", None)
         plan = payload.get("task_plan") if isinstance(payload, dict) else None

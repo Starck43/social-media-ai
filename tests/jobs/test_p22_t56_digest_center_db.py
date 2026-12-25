@@ -29,6 +29,7 @@ from app.services.digest import subscriptions
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
+from app.tasks.schedule_commands import ScheduleCommands
 from app.types import ActionType
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.shared.legacy_admission import LegacyAdmission
@@ -200,16 +201,15 @@ async def test_add_edit_resume_and_morning_schedule_are_paused(workspace, vk_sou
 
 @pytest.mark.parametrize("kind", ["digest.subscription", "social.brief", "social.brief.native"])
 async def test_stale_schedule_cannot_rearm_or_advance(workspace, kind):
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.schedule_storage import ScheduleRetired
 
     now = datetime.now(timezone.utc)
     due = now - timedelta(hours=1)
     tenant = workspace.tenants[0].id
     with workspace.scope():
-        manager = AgentTaskManager()
+        commands = ScheduleCommands()
         with pytest.raises(ScheduleRetired, match="scheduled_delivery_paused"):
-            await manager.create(name="New delivery", job_type=kind, cron_expr="0 7 * * *")
+            await commands.reject_create(name="New delivery", job_type=kind, cron_expr="0 7 * * *")
         async with async_session_maker() as db, db.begin():
             old = AgentTask(
                 tenant_id=tenant,
@@ -223,8 +223,8 @@ async def test_stale_schedule_cannot_rearm_or_advance(workspace, kind):
             db.add(old)
             await db.flush()
             schedule_id = old.id
-        assert not hasattr(manager, "get_due")
-        assert not hasattr(manager, "_admit_task_run")
+        assert not hasattr(commands, "get_due")
+        assert not hasattr(commands, "_admit_task_run")
         assert (
             await LegacyAdmission()._admit_task_run(schedule_id, now=now, scheduled=True, expected_next_run_at=due)
             is None
@@ -233,9 +233,9 @@ async def test_stale_schedule_cannot_rearm_or_advance(workspace, kind):
         async with async_session_maker() as db:
             assert (await db.get(AgentTask, schedule_id)).next_run_at == due
             assert await db.scalar(select(Job.id).filter_by(tenant_id=tenant)) is None
-        assert not (await manager.update_by_id(schedule_id, is_active=False)).is_active
+        assert not (await commands.stop(schedule_id, is_active=False)).is_active
         with pytest.raises(ScheduleRetired, match="scheduled_delivery_paused"):
-            await manager.update_by_id(schedule_id, is_active=True)
+            await commands.stop(schedule_id, is_active=True)
 
 
 async def test_preview_is_scoped_and_repeated_send_is_blocked(workspace, vk_sources, client):

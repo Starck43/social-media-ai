@@ -12,11 +12,12 @@ from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
-from app.models import AgentTask, Job, Notification, Role, User
+from app.models import Job, Notification, Role, User
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.notifications import service
 from app.types import PlatformRoleType
 from tests.shared.fixtures.scheduled_payer import claim_scheduled_job, scheduled_payer
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -92,7 +93,7 @@ async def test_exception_logs_and_notification_safe_without_changing_audit(
         assert record.exc_info is None and record.exc_text is None
     with tenant_scope(workspace.tenants[0].id):
         stored = await Job.objects.get(id=job.id)
-        updated_task = await AgentTask.objects.get(id=task.id)
+        updated_task = await schedule_rows.get(id=task.id)
         notes = await Notification.objects.filter(related_entity_type="task", related_entity_id=task.id)
         assert len(notes) == (0 if should_retry else 1)
         notification = notes[0] if notes else None

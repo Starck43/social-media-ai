@@ -17,7 +17,6 @@ from app.core.database import async_session_maker
 from app.jobs.handlers import _resolve_sources
 from app.models import AgentTask, CollectedItem, Job, Platform, Source
 from app.models.collection.collection_seen import CollectionSeen
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.planner import (
     LegacyTaskId,
     Task,
@@ -29,6 +28,7 @@ from app.models.planner import (
 )
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.planner import query_source_spec
+from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.services.planner.legacy_migration import LegacyMappingConflict
 from app.services.social import vk_connections, vk_oauth
 from app.services.social.vk_client import VKClient
@@ -125,10 +125,9 @@ async def _stage(workspace):
         )
         schedule.payload = prepared.payload
         await db.flush()
-        manager = AgentTaskManager()
-        assert await manager.get_sources(schedule.id, session=db) == []
-        assert await manager.add_sources(schedule.id, [private.id], session=db) == 1
-        assert await manager.get_sources(schedule.id, session=db) == [private.id]
+        assert await get_schedule_sources(schedule.id, session=db) == []
+        assert await add_schedule_sources(schedule.id, [private.id], session=db) == 1
+        assert await get_schedule_sources(schedule.id, session=db) == [private.id]
         alias = await db.scalar(
             select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=schedule.id)
         )

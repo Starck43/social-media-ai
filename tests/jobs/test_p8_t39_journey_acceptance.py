@@ -31,10 +31,11 @@ import pytest
 from test_p8_t29_social_launch import Workspace
 
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Job, Source
-from app.models.managers.agent_task_manager import AgentTaskManager
+from app.models import Job, Source
 from app.models.managers.job_manager import JobManager
 from app.services.billing.payer import configure_current_personal_account
+from app.services.collection.schedule_sources import get_schedule_sources
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -91,7 +92,7 @@ async def test_collect_discovery_launch_replays_and_projects_partial_results(lau
     assert replay["job_id"] == first["job_id"]
     assert consent.await_count == 1
     with tenant_scope(launch_workspace.tenant.id):
-        task = await AgentTask.objects.prefetch_related("sources").get(id=first["task_id"])
+        task = await schedule_rows.prefetch_related("sources").get(id=first["task_id"])
         jobs = await Job.objects.filter(agent_task_id=first["task_id"])
         after_launch_sources = await Source.objects.count()
     assert task is not None
@@ -100,7 +101,7 @@ async def test_collect_discovery_launch_replays_and_projects_partial_results(lau
     assert len(jobs) == 1 and jobs[0].id == first["job_id"]
     assert after_launch_sources == before_sources, "launch admission must not create shared Source rows"
     with launch_workspace.actor_scope():
-        assert await AgentTaskManager().get_sources(task.id) == []
+        assert await get_schedule_sources(task.id) == []
         saved = await call_tool("task_get", {"task_id": task.id})
         revised_plan = {**saved["plan"], "goal": "Find recent repair requests"}
         revised_preview = await call_tool("task_plan", {"plan": revised_plan})
@@ -187,5 +188,5 @@ async def test_collect_launch_rolls_back_task_when_source_binding_write_fails(la
             )
 
     with tenant_scope(launch_workspace.tenant.id):
-        assert await AgentTask.objects.filter(tenant_id=launch_workspace.tenant.id) == []
+        assert await schedule_rows.filter(tenant_id=launch_workspace.tenant.id) == []
         assert await Job.objects.filter(tenant_id=launch_workspace.tenant.id) == []

@@ -13,9 +13,10 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _claimed_outcome, execute_job
-from app.models import AgentTask, Job, Source
+from app.models import Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.monitoring.collector import ContentCollector
 from app.services.planner.legacy_migration import (
@@ -27,6 +28,7 @@ from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import handle_task_run
+from app.tasks.schedule_commands import ScheduleCommands
 from app.tasks.schedule_storage import ScheduleRetired
 from scripts.rehearse_collect_handoff import reverse, switch
 from tests.shared.collect_handoff import drill as drill
@@ -34,6 +36,7 @@ from tests.shared.collect_handoff import prepare_collection as _prepare
 from tests.shared.collect_handoff import switch_collection as _switch
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules
 from tests.shared.legacy_task_edits import update_legacy_schedule
@@ -50,15 +53,15 @@ async def test_reject_drift_without_disarming_old_schedule(drill, workspace, vk_
         await update_legacy_schedule(schedule_id, dry_run=True)
         with pytest.raises(LegacyMappingConflict, match="stale_handoff"):
             await switch(schedule_id, **expected)
-        row = await AgentTask.objects.get(id=schedule_id)
+        row = await schedule_rows.get(id=schedule_id)
         with pytest.raises(LegacyMappingConflict, match="unsupported_collection"):
             await switch(schedule_id, **{**expected, "expected_fingerprint": _agent_fingerprint(row)})
         assert row.is_active and row.next_run_at is not None
         await update_legacy_schedule(schedule_id, dry_run=False, next_run_at=row.next_run_at + timedelta(minutes=1))
-        changed = await AgentTask.objects.get(id=schedule_id)
+        changed = await schedule_rows.get(id=schedule_id)
         with pytest.raises(LegacyMappingConflict, match="cursor_drift"):
             await switch(schedule_id, **{**expected, "expected_fingerprint": _agent_fingerprint(changed)})
-        assert (await AgentTask.objects.get(id=schedule_id)).is_active
+        assert (await schedule_rows.get(id=schedule_id)).is_active
         async with async_session_maker() as db:
             assert not await db.scalar(select(TaskTrigger.id).filter_by(task_id=expected["expected_task_id"]))
             assert not await db.scalar(
@@ -79,7 +82,7 @@ async def test_reverse_before_first_tick_requires_matching_workspace_and_owner(d
             await reverse(schedule_id, expected_task_id=armed.task_id)
     with workspace.scope():
         assert await reverse(schedule_id, expected_task_id=armed.task_id) == armed.next_due_at
-        assert (await AgentTask.objects.get(id=schedule_id)).is_active
+        assert (await schedule_rows.get(id=schedule_id)).is_active
 
 
 async def test_ownership_and_source_changes_stop_transfer(drill, workspace, vk_sources, monkeypatch):
@@ -107,7 +110,7 @@ async def test_ownership_and_source_changes_stop_transfer(drill, workspace, vk_s
             )
         with pytest.raises(LegacyMappingConflict, match="standalone_required"):
             await switch(schedule_id, **expected)
-        assert (await AgentTask.objects.get(id=schedule_id)).is_active
+        assert (await schedule_rows.get(id=schedule_id)).is_active
 
 
 @pytest.mark.usefixtures("drill")
@@ -143,24 +146,24 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
                 schedule_id, now=armed.next_due_at, initiated_by_user_id=workspace.user.id, timezone_name="UTC"
             )
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
-            await AgentTask.objects.update_by_id(schedule_id, is_active=True)
+            await ScheduleCommands().stop(schedule_id, is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await LegacySourceLinks().set_sources(schedule_id, [])
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
-            await AgentTask.objects.add_sources(schedule_id, [vk_sources[0]])
+            await add_schedule_sources(schedule_id, [vk_sources[0]])
         with pytest.raises(ScheduleRetired, match="retired_schedule_bulk_update"):
-            await AgentTask.objects.update(is_active=True)
+            await ScheduleCommands().reject_bulk_update(is_active=True)
         with pytest.raises(PermissionError, match="AgentTask"):
-            await AgentTask.objects.filter(id=schedule_id).update(is_active=True)
+            await schedule_rows.filter(id=schedule_id).update(is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
-            await AgentTask.objects.delete_by_id(schedule_id)
+            await ScheduleCommands().reject_delete(schedule_id)
         with pytest.raises(ScheduleRetired, match="retired_schedule_delete"):
-            await AgentTask.objects.delete(id=schedule_id)
+            await ScheduleCommands().reject_bulk_delete(id=schedule_id)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await delete_legacy_schedule(schedule_id)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await delete_legacy_schedules(id=schedule_id)
-        row = await AgentTask.objects.get(id=schedule_id)
+        row = await schedule_rows.get(id=schedule_id)
         assert not row.is_active and row.next_run_at is None
         async with async_session_maker() as db, db.begin():
             with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
@@ -169,7 +172,7 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
         async with async_session_maker() as db, db.begin():
             with pytest.raises(ScheduleRetired, match="retired_schedule_delete"):
                 await compatibility_writer.delete_agent(db, row)
-        assert (await AgentTask.objects.get(id=schedule_id)).is_active
+        assert (await schedule_rows.get(id=schedule_id)).is_active
 
 
 async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sources, monkeypatch):
@@ -235,4 +238,4 @@ async def test_operator_fixture_cleanup_respects_transfer_and_scope(workspace, v
         assert not await delete_legacy_schedule(schedule_id)
     with workspace.scope():
         assert await reverse(schedule_id, expected_task_id=armed.task_id) == armed.next_due_at
-        assert (await AgentTask.objects.get(id=schedule_id)).is_active
+        assert (await schedule_rows.get(id=schedule_id)).is_active

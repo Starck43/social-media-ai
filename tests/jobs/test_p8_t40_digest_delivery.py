@@ -35,8 +35,9 @@ from test_p8_t29_social_launch import Workspace
 
 from app.core.permissions import PermissionDeniedError, permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, DigestRun, Job, PlatformRole, TenantChannel, User, WorkspaceRole
+from app.models import DigestRun, Job, PlatformRole, TenantChannel, User, WorkspaceRole
 from app.models.managers.tenant_manager import tenant_users
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.task_plans import apply_task_plan
 from app.types import ActionType
 from tests.shared.legacy_enqueue import enqueue_legacy_job
@@ -114,7 +115,7 @@ async def _composed_run(workspace: Workspace, *, suffix: str = "run", text: str 
             agent_scenario_id=scenario.id,
         )
         workspace.task_ids.append(task.id)
-        await AgentTask.objects.add_sources(task.id, [source.id])
+        await add_schedule_sources(task.id, [source.id])
         job = await enqueue_legacy_job("analyze", payload={"task_plan": payload["task_plan"]}, agent_task_id=task.id)
         await Job.objects.update_by_id(
             job.id,

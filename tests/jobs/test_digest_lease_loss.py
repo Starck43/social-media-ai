@@ -13,11 +13,12 @@ import pytest
 from app.jobs import dispatcher
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.recovery_policy import outcome_unconfirmed
-from app.models import AgentTask, DigestRun, Job
+from app.models import DigestRun, Job
 from app.models.managers.digest_run_manager import DIGEST_RUN_IN_PROGRESS, FORCED_TAKEOVER_AFTER
 from app.services.digest import builder
 from tests.shared.fixtures.digest_delivery import digest_delivery, dispatch_digest, make_schedule
 from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 SCHEDULE_NAME = "it-digest-lease"
@@ -116,8 +117,8 @@ async def test_lease_loss_mid_send_stops_for_review_without_resend(workspace, mo
     assert len(runs) == 1 and runs[0].id == run.id and runs[0].status == "sent"
 
     with workspace.scope(1):
-        assert (await AgentTask.objects.get(id=other.id)).is_active
-        assert not (await AgentTask.objects.get(id=parked.id)).is_active
+        assert (await schedule_rows.get(id=other.id)).is_active
+        assert not (await schedule_rows.get(id=parked.id)).is_active
         assert (await Job.objects.get(id=pending.id)).status == "pending"
         running = await Job.objects.get(id=stale_job.id)
         assert running.status == "running" and running.locked_at == stale

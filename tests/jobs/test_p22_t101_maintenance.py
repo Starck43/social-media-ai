@@ -17,6 +17,7 @@ from app.models.managers.job_manager import JobManager
 from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
 from app.tasks.cron import next_run_at
 from app.tasks.maintenance import check_guards, definition_hash, previous_job, tick_maintenance
+from app.tasks.schedule_commands import ScheduleCommands
 from scripts.inspect_legacy_tasks import admission_audit
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
 from tests.shared.legacy_admission import LegacyAdmission
@@ -277,10 +278,9 @@ async def test_missing_legacy_job_cannot_be_treated_as_first_occurrence(drill, w
 
 
 async def test_observed_due_row_cannot_cross_the_storage_switch(drill, workspace):
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
     tenant = workspace.tenants[0].id
-    manager = AgentTaskManager()
+    manager = ScheduleCommands()
     with workspace.scope():
         task_id = await _seed(tenant)
         (observed,) = await get_due(NOW)
@@ -314,23 +314,23 @@ async def test_stale_writes_leave_caller_transaction_usable_and_resume_after_rol
     with workspace.scope():
         async with without_schedules(seal=True):
             with pytest.raises(ScheduleRetired):
-                await AgentTask.objects.update(is_active=False)
+                await ScheduleCommands().reject_bulk_update(is_active=False)
             with pytest.raises(ScheduleRetired):
-                await AgentTask.objects.delete(name=values["name"])
+                await ScheduleCommands().reject_bulk_delete(name=values["name"])
         async with without_schedules():
             with pytest.raises(RuntimeError, match="maintenance guard missing"):
-                await AgentTask.objects.create(**values)
+                await ScheduleCommands().reject_create(**values)
         async with async_session_maker() as db:
             point = await db.begin_nested()
             await contract_schedules(db)
             with pytest.raises(ScheduleRetired):
-                await AgentTask.objects.create(**values, session=db)
+                await ScheduleCommands().reject_create(**values, session=db)
             with pytest.raises(ScheduleRetired):
-                await AgentTask.objects.update_by_id(1, is_active=False, session=db)
+                await ScheduleCommands().stop(1, is_active=False, session=db)
             with pytest.raises(ScheduleRetired):
-                await AgentTask.objects.delete_by_id(1, session=db)
+                await ScheduleCommands().reject_delete(1, session=db)
             with pytest.raises(ScheduleRetired):
-                await AgentTask.objects.delete(name=values["name"], session=db)
+                await ScheduleCommands().reject_bulk_delete(name=values["name"], session=db)
             assert await db.scalar(select(Job.id)) is None
             await point.rollback()
             restored = await create_legacy_schedule(**values, session=db)

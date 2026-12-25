@@ -33,13 +33,16 @@ from app.core.database import async_session_maker
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job, Platform, PlatformRole, Source, Tenant, User
+from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.services.collection.source_deletion import (
     SourceDeleteBlocked,
     SourceDeletion,
     TaskRef,
     delete_source,
 )
+from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
@@ -106,18 +109,16 @@ async def _task(tenant_id: int, name: str, *, is_active: bool = True) -> AgentTa
 
 
 async def _link(task: AgentTask, source_ids: list[int]) -> None:
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
     with tenant_scope(task.tenant_id), service_permission_scope("agenttask", "update"):
-        assert await AgentTaskManager().add_sources(task.id, source_ids) == len(set(source_ids))
+        assert await add_schedule_sources(task.id, source_ids) == len(set(source_ids))
 
 
 async def _pause(tenant_id: int, task_id: int) -> None:
     """Stop a task the way the task form does — the operator's own move."""
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
     with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-        await AgentTaskManager().update_by_id(task_id, is_active=False)
+        await ScheduleCommands().stop(task_id, is_active=False)
 
 
 async def _activate(tenant_id: int, task_id: int) -> None:
@@ -140,14 +141,13 @@ async def _delete(tenant_id: int, source_id: int):
 
 async def _task_row(tenant_id: int, task_id: int) -> AgentTask | None:
     with tenant_scope(tenant_id):
-        return await AgentTask.objects.get(id=task_id)
+        return await schedule_rows.get(id=task_id)
 
 
 async def _links(tenant_id: int, task_id: int) -> list[int]:
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
     with tenant_scope(tenant_id):
-        return await AgentTaskManager().get_sources(task_id)
+        return await get_schedule_sources(task_id)
 
 
 async def test_an_active_tasks_last_explicit_source_refuses_the_delete():
@@ -312,7 +312,7 @@ async def test_a_cross_tenant_owner_reference_is_rejected_atomically_at_insert()
         with tenant_scope(tenant.id):
             assert await Source.objects.filter(name="malformed-owner").first() is None
         with tenant_scope(other.id):
-            assert await AgentTask.objects.get(id=foreign_task.id) is not None
+            assert await schedule_rows.get(id=foreign_task.id) is not None
     finally:
         await _drop_tenant(tenant)
         await _drop_tenant(other)

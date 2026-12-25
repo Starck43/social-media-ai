@@ -33,9 +33,9 @@ PENDING_OCCURRENCE_FIELDS = (
 async def update_legacy_schedule(
     instance_id: int, *, session: "AsyncSession | None" = None, **values: Any
 ) -> "AgentTask | None":
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from tests.shared.legacy_schedules import LegacySchedules
 
-    manager = AgentTaskManager()
+    manager = LegacySchedules()
     async with manager._get_owned_session(session) as db:
         current = await manager._lock_and_validate_update(db, instance_id, values)
         if current is None:

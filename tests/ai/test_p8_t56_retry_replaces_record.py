@@ -20,10 +20,10 @@ from app.models import (
     Platform,
     Source,
 )
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.ai.analysis_context import analysis_fingerprint
 from app.services.ai.dedup import item_hash
 from app.services.ai.scenario_schema import compile_scenario_output
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.types import PeriodType, PlatformType, SourceType
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
@@ -202,7 +202,7 @@ async def test_retry_receipts_stop_the_owning_task_from_paying_again(retry_conte
             agent_scenario_id=scenario.id,
             is_active=True,
         )
-        assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
+        assert await add_schedule_sources(task.id, [source.id]) == 1
         items, window = await _stage(source, 2)
         # The task's earlier run saved a body but no coverage (its stage failed).
         original = await AIAnalytics.objects.create(

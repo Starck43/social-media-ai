@@ -20,10 +20,11 @@ from app.core.tenant_context import TenantContextError, tenant_scope
 from app.jobs.attempt_budget import ATTEMPT_BUDGET_STOP_PREFIX
 from app.jobs.claim_outcomes import JobClaim
 from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX, outcome_unconfirmed
-from app.models import AgentTask, Job, Tenant
+from app.models import Job, Tenant
 from app.models.managers import job_lifecycle as manager_module
 from app.models.managers.job_manager import JobManager
 from tests.shared.legacy_enqueue import create_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
@@ -97,7 +98,7 @@ async def make_task(tenant, *, last_run_at=TRIGGERED, last_status="queued", last
 
 async def stored_task(tenant, task):
     with tenant_scope(tenant.id):
-        return await AgentTask.objects.get(id=task.id)
+        return await schedule_rows.get(id=task.id)
 
 
 async def stored(tenant, job):

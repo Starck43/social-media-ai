@@ -18,6 +18,7 @@ from app.jobs.dispatcher import _notify_job_result, execute_job
 from app.models import AgentTask, Job, Notification
 from app.models.managers.tenant_manager import tenants
 from tests.shared.legacy_enqueue import create_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 
@@ -69,7 +70,7 @@ async def test_claimed_failure_sets_status_and_error(_tenant):
         job = await _make_job(_tenant, task.id)
         receipt = await Job.objects.mark_failed(job.id, "boom", claim=JobClaim.capture(job))
         assert receipt.acknowledgement == OutcomeAck.FAILED
-        task = await AgentTask.objects.get(id=task.id)
+        task = await schedule_rows.get(id=task.id)
         assert task.last_status == "failed"
         assert task.last_error == "boom"
         assert task.last_run_at is not None
@@ -123,7 +124,7 @@ async def test_execute_job_failure_updates_task_and_notifies(_tenant):
         assert job.status == "failed"
         assert job.error.endswith("runtime_error")
         assert "kaboom" not in job.error
-        task = await AgentTask.objects.get(id=task.id)
+        task = await schedule_rows.get(id=task.id)
         assert task.last_status == "failed"
         assert task.last_error == job.error
         notes = await Notification.objects.filter(
@@ -146,7 +147,7 @@ async def test_execute_job_success_updates_task_and_notifies(_tenant):
     with tenant_scope(bypass=True):
         job = await Job.objects.get(id=job.id)
         assert job.status == "done"
-        task = await AgentTask.objects.get(id=task.id)
+        task = await schedule_rows.get(id=task.id)
         assert task.last_status == "ok"
         assert task.last_error is None
         notes = await Notification.objects.filter(
@@ -171,7 +172,7 @@ async def test_execute_job_skipped_does_not_notify(_tenant):
     with tenant_scope(bypass=True):
         job = await Job.objects.get(id=job.id)
         assert job.status == "done"
-        task = await AgentTask.objects.get(id=task.id)
+        task = await schedule_rows.get(id=task.id)
         assert task.last_status == "ok"
         notes = await Notification.objects.filter(
             related_entity_type="task", related_entity_id=task.id, notification_type="REPORT_READY"

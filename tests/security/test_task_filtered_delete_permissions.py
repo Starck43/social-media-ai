@@ -10,7 +10,9 @@ from app.core.permissions import PermissionDeniedError
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, Job
 from app.models.managers.base_manager import BaseManager
+from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared.legacy_enqueue import create_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
@@ -28,7 +30,7 @@ async def _schedule(workspace, name="private-task", index=0):
 async def _check_pair(workspace, pair, *, present, index=0):
     task, job = pair
     with workspace.scope(index):
-        assert await AgentTask.objects.filter(id=task.id).exists() is present
+        assert await schedule_rows.filter(id=task.id).exists() is present
         assert await Job.objects.filter(id=job.id).exists() is present
 
 
@@ -37,13 +39,13 @@ async def test_filtered_delete_refuses_actor_without_delete_before_storage(works
     # Any attempted query against this sentinel fails the test.
     with workspace.scope(grants=workspace_grants("viewer")):
         with pytest.raises(PermissionDeniedError, match="agenttask.delete"):
-            await AgentTask.objects.delete(session=object(), **filters)
+            await ScheduleCommands().reject_bulk_delete(session=object(), **filters)
 
 
 async def test_batch_refusal_does_not_replace_the_update_permission_check(workspace):
     with workspace.scope(grants=workspace_grants("viewer")):
         with pytest.raises(PermissionDeniedError, match="agenttask.update"):
-            await AgentTask.objects.update(is_active=True)
+            await ScheduleCommands().reject_bulk_update(is_active=True)
 
 
 @pytest.mark.parametrize("field", ["name", "id", "all"])
@@ -93,7 +95,7 @@ async def test_direct_delete_cannot_detach_a_pending_job(workspace, route, role)
     with workspace.scope(grants=workspace_grants(role)):
         with pytest.raises(PermissionError, match="AgentTask"):
             if route == "queryset":
-                await AgentTask.objects.filter(id=task.id).exclude(name="other").delete()
+                await schedule_rows.filter(id=task.id).exclude(name="other").delete()
             else:
                 await BaseManager(AgentTask).delete(id=task.id)
         assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
@@ -114,8 +116,8 @@ async def test_generic_single_write_preserves_schedule_and_pending_job(workspace
             else:
                 await manager.delete_by_id(task.id)
     with workspace.scope():
-        assert not await AgentTask.objects.filter(name="other").exists()
-        assert (await AgentTask.objects.get(id=task.id)).cron_expr == "@once"
+        assert not await schedule_rows.filter(name="other").exists()
+        assert (await schedule_rows.get(id=task.id)).cron_expr == "@once"
         assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
 
 
@@ -140,19 +142,18 @@ async def test_operator_cleanup_by_tenant_removes_only_its_queued_jobs(workspace
     ],
 )
 async def test_retired_single_edit_keeps_schedule_and_queue(workspace, changes):
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.schedule_storage import ScheduleRetired
 
     task, job = await _schedule(workspace)
     if changes.get("is_active") is True:
         with workspace.scope():
-            assert not (await AgentTask.objects.update_by_id(task.id, is_active=False)).is_active
+            assert not (await ScheduleCommands().stop(task.id, is_active=False)).is_active
     with workspace.scope(), pytest.raises(ScheduleRetired, match="retired_schedule_update"):
-        await AgentTask.objects.update_by_id(task.id, **changes)
+        await ScheduleCommands().stop(task.id, **changes)
     with tenant_scope(bypass=True), pytest.raises(ScheduleRetired, match="retired_schedule_update"):
-        await AgentTaskManager().update_by_id(task.id, **changes)
+        await ScheduleCommands().stop(task.id, **changes)
     with workspace.scope():
-        stored = await AgentTask.objects.get(id=task.id)
+        stored = await schedule_rows.get(id=task.id)
         assert stored.is_active is (changes.get("is_active") is not True)
         assert (stored.payload, stored.cron_expr, stored.last_status) == (
             task.payload,
@@ -166,16 +167,16 @@ async def test_stop_preserves_actor_scope_and_caller_rollback(workspace):
     task, job = await _schedule(workspace)
     with workspace.scope(grants=workspace_grants("viewer")):
         with pytest.raises(PermissionDeniedError, match="agenttask.update"):
-            await AgentTask.objects.update_by_id(task.id, session=object(), is_active=False)
+            await ScheduleCommands().stop(task.id, session=object(), is_active=False)
     with workspace.scope(1):
-        assert await AgentTask.objects.update_by_id(task.id, is_active=False) is None
+        assert await ScheduleCommands().stop(task.id, is_active=False) is None
     with workspace.scope():
         async with async_session_maker() as db:
-            stopped = await AgentTask.objects.update_by_id(task.id, session=db, is_active=False)
+            stopped = await ScheduleCommands().stop(task.id, session=db, is_active=False)
             assert stopped.is_active is False
             assert await db.get(Job, job.id) is None
             await db.rollback()
-        assert (await AgentTask.objects.get(id=task.id)).is_active
+        assert (await schedule_rows.get(id=task.id)).is_active
         assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
 
 
@@ -194,7 +195,7 @@ async def test_historical_edits_preserve_update_grants_and_transaction(workspace
             assert edited.cron_expr == "0 7 * * *"
             assert await db.get(Job, job.id) is None
             await db.rollback()
-        stored = await AgentTask.objects.get(id=task.id)
+        stored = await schedule_rows.get(id=task.id)
         assert (stored.name, stored.cron_expr) == (task.name, task.cron_expr)
         assert (await Job.objects.get(id=job.id)).agent_task_id == task.id
 
@@ -202,7 +203,6 @@ async def test_historical_edits_preserve_update_grants_and_transaction(workspace
 @pytest.mark.parametrize("route", ["id", "name", "all", "operator"])
 async def test_retired_delete_preserves_schedule_alias_lane_and_queue(workspace, vk_sources, route):
     from app.models import Source
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.planner import Task
     from app.services.planner.legacy_migration import compatibility_writer
     from app.tasks.schedule_storage import ScheduleRetired
@@ -232,12 +232,12 @@ async def test_retired_delete_preserves_schedule_alias_lane_and_queue(workspace,
         async with async_session_maker() as db, db.begin():
             with pytest.raises(ScheduleRetired, match="retired_schedule_delete"):
                 if route == "id":
-                    await AgentTask.objects.delete_by_id(task.id, session=db)
+                    await ScheduleCommands().reject_delete(task.id, session=db)
                 elif route == "operator":
-                    await AgentTaskManager().delete(tenant_id=task.tenant_id, session=db)
+                    await ScheduleCommands().reject_bulk_delete(tenant_id=task.tenant_id, session=db)
                 else:
                     filters = {"name": task.name} if route == "name" else {}
-                    await AgentTask.objects.delete(session=db, **filters)
+                    await ScheduleCommands().reject_bulk_delete(session=db, **filters)
             assert not db.deleted and not db.dirty
             assert (await db.get(Job, job.id)).agent_task_id == task.id
     with workspace.scope():
@@ -269,7 +269,7 @@ async def test_historical_delete_keeps_caller_rollback_and_grants(workspace, fil
             assert await delete_legacy_schedules(id=task.id) == 0
         else:
             assert not await delete_legacy_schedule(task.id)
-            assert not await AgentTask.objects.delete_by_id(task.id)
+            assert not await ScheduleCommands().reject_delete(task.id)
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
             mirror = await compatibility_writer.agent(db, task, owner_user_id=workspace.user.id)

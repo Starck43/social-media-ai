@@ -67,7 +67,6 @@ def load_handlers(fresh_rows):
             BotAction=SimpleNamespace(objects=SimpleNamespace()),
             CollectedItem=Collected,
         ),
-        "app.models.managers.agent_task_manager": SimpleNamespace(AgentTaskManager=object),
         "app.services.ai.trigger_evaluator": SimpleNamespace(trigger_evaluator=trigger),
         "app.services.social.guards": SimpleNamespace(
             extract_target_user=Mock(), guards_checker=SimpleNamespace(check=AsyncMock())

@@ -27,10 +27,11 @@ from httpx import ASGITransport, AsyncClient
 from app.core.database import new_session
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import ActionAuditEvent, AgentScenario, AgentTask, CollectedItem, Job, Platform, Source, User
+from app.models import ActionAuditEvent, AgentScenario, CollectedItem, Job, Platform, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import SourceType
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_schedules import schedule_rows
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -235,7 +236,7 @@ async def test_saving_and_running_queues_the_job_instead_of_blocking(client, mon
         assert "последний запуск ожидал очереди" not in resp.text
 
         with tenant_scope(bypass=True):
-            all_tasks = await AgentTask.objects.filter(name=task_name)
+            all_tasks = await schedule_rows.filter(name=task_name)
             assert all_tasks, f"no task named {task_name}"
             task = all_tasks[0]
             assert task.tenant_id == tenant_id, f"landed in tenant {task.tenant_id}, expected {tenant_id}"
@@ -344,7 +345,7 @@ async def test_a_repeated_submit_reports_the_clash_instead_of_a_500(client):
         assert "уже существует" in second.text
 
         with tenant_scope(bypass=True):
-            names = await AgentTask.objects.filter(name=task_name, tenant_id=tenant_id)
+            names = await schedule_rows.filter(name=task_name, tenant_id=tenant_id)
         assert len(names) == 1, "the repeat must not create a second task"
     finally:
         await _drop(user, tenant_id)
@@ -363,7 +364,7 @@ async def test_a_task_can_still_be_saved_under_its_own_name(client):
         created = await _create(client, task_name, source.id)
         assert created.status_code == 200
         with tenant_scope(bypass=True):
-            task = await AgentTask.objects.filter(name=task_name, tenant_id=tenant_id).first()
+            task = await schedule_rows.filter(name=task_name, tenant_id=tenant_id).first()
         assert task is not None, f"no task named {task_name}"
 
         updated = await _create(client, task_name, source.id, path=f"/tasks/{task.id}")
@@ -373,7 +374,7 @@ async def test_a_task_can_still_be_saved_under_its_own_name(client):
         assert "уже существует" not in updated.text, "saving under its current name must not be refused"
 
         with tenant_scope(bypass=True):
-            rows = await AgentTask.objects.filter(name=task_name, tenant_id=tenant_id)
+            rows = await schedule_rows.filter(name=task_name, tenant_id=tenant_id)
         assert [row.id for row in rows] == [task.id], "the update must not create a second task"
         assert rows[0].name == task_name
     finally:
@@ -547,7 +548,7 @@ async def test_checking_a_deactivated_source_activates_it_and_the_task(client):
         with tenant_scope(bypass=True):
             fresh = await Source.objects.get(id=source.id)
             assert fresh.is_active, "the checked source must be active after the save"
-            task = await AgentTask.objects.filter(name=task_name).first()
+            task = await schedule_rows.filter(name=task_name).first()
             assert task is not None and task.is_active, "the task must be activatable now"
     finally:
         await _drop(user, tenant_id)

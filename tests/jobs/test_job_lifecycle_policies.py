@@ -219,14 +219,14 @@ def test_replay_requires_complete_safe_source_snapshot():
 
 def test_retention_task_manager_requires_job_update_permission():
     from app.core.permissions import PermissionDeniedError
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.tasks.schedule_commands import ScheduleCommands
 
     with (
         patch("app.core.permissions.get_current_user", return_value=object()),
         patch("app.core.permissions.has_permission", return_value=False),
     ):
         try:
-            AgentTaskManager._require_job_retention_permission("prune")
+            ScheduleCommands._require_job_retention_permission("prune")
         except PermissionDeniedError:
             pass
         else:
@@ -235,22 +235,23 @@ def test_retention_task_manager_requires_job_update_permission():
         patch("app.core.permissions.get_current_user", return_value=object()),
         patch("app.core.permissions.has_permission", return_value=True),
     ):
-        AgentTaskManager._require_job_retention_permission("prune")
+        ScheduleCommands._require_job_retention_permission("prune")
 
 
 def test_history_retention_policy_requires_recurring_schedule_but_legacy_prune_does_not():
-    from app.models.managers.agent_task_manager import AgentTaskManager
+
+    from app.tasks.schedule_commands import ScheduleCommands
 
     try:
-        AgentTaskManager._validate_job_retention_schedule(
+        ScheduleCommands._validate_job_retention_schedule(
             "prune", {"mode": "job_history", "success_hours": 48, "failure_hours": 72}, "@once"
         )
     except ValueError as error:
         assert "повторяемой" in str(error)
     else:
         raise AssertionError("A one-time policy task would deactivate and silently restore the default")
-    AgentTaskManager._validate_job_retention_schedule("prune", {"mode": "legacy"}, "@once")
-    AgentTaskManager._validate_job_retention_schedule("prune", {"mode": "job_history"}, "0 9 * * *")
+    ScheduleCommands._validate_job_retention_schedule("prune", {"mode": "legacy"}, "@once")
+    ScheduleCommands._validate_job_retention_schedule("prune", {"mode": "job_history"}, "0 9 * * *")
 
 
 def test_web_prune_payload_roundtrip_and_history_clear_guards():

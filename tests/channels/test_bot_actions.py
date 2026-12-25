@@ -18,8 +18,8 @@ from app.models import (
     TenantUser,
     WorkspaceRole,
 )
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.bot_action_manager import BotActionManager
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.social.guards import GuardsChecker
 from app.types import AgentActionType, BotActionStatus, BotTriggerType, PlatformType, SourceType, WorkspaceRoleType
 from tests.shared.fixtures.personal_workspace import personal_world
@@ -92,7 +92,7 @@ async def task(scenario, source):
     # "all active sources", so the analyze handler sweeps in whatever sources
     # other tests left behind and `stats["sources"]` depends on the test run's
     # order rather than on this fixture.
-    assert await AgentTaskManager().add_sources(t.id, [source.id]) == 1
+    assert await add_schedule_sources(t.id, [source.id]) == 1
     yield t
     await delete_legacy_schedule(t.id)
 

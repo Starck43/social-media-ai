@@ -23,8 +23,9 @@ from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
 from app.jobs.claim_outcomes import OutcomeAck
-from app.models import AgentTask, PlatformRole, TenantUser, User, WorkspaceRole
+from app.models import PlatformRole, TenantUser, User, WorkspaceRole
 from app.services.billing.payer import resolve_scheduled_workspace_owner
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
 
@@ -78,7 +79,7 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
         tenant = tenant if tenant is not None else self.own
         task_id = task_id if task_id is not None else self.task.id
         with tenant_scope(tenant.id):
-            task = await AgentTask.objects.get(id=task_id)
+            task = await schedule_rows.get(id=task_id)
         return task.last_status, task.last_error, task.last_run_at, task.updated_at
 
     async def test_job_and_task_changes_are_invisible_until_the_same_commit(self):
@@ -318,7 +319,7 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
         await self.done(claim, result={"ok": True})
 
         with tenant_scope(self.own.id):
-            task = await AgentTask.objects.get(id=self.task.id)
+            task = await schedule_rows.get(id=self.task.id)
         self.assertFalse(task.is_active, "the trial task must not be scheduled again")
         self.assertEqual(task.last_status, "ok")
         self.assertIsNone(task.next_run_at)
@@ -330,7 +331,7 @@ class AtomicityDatabaseTests(unittest.IsolatedAsyncioTestCase):
         await self.done(claim, result={"ok": True})
 
         with tenant_scope(self.own.id):
-            task = await AgentTask.objects.get(id=self.task.id)
+            task = await schedule_rows.get(id=self.task.id)
         self.assertTrue(task.is_active, "a recurring task is unaffected by a success")
 
 

@@ -52,8 +52,10 @@ from app.models import (
 from app.models.managers.action_audit_event_manager import ActionAuditEventManager
 from app.models.managers.tenant_manager import tenant_users, tenants
 from app.services.billing.payer import configure_current_personal_account
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.task_plans import apply_task_plan, parse_task_plan, task_plan_block
 from app.types import SourceType
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_contracts import TaskLaunchError
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
@@ -163,10 +165,10 @@ class AdmissionWorkspace:
 
     async def cleanup(self) -> None:
         with tenant_scope(bypass=True):
-            tasks = await AgentTask.objects.filter(tenant_id=self.tenant.id)
+            tasks = await schedule_rows.filter(tenant_id=self.tenant.id)
             for task in reversed(tasks):
                 await delete_legacy_schedule(task.id)
-            assert await AgentTask.objects.filter(tenant_id=self.tenant.id) == []
+            assert await schedule_rows.filter(tenant_id=self.tenant.id) == []
             assert await TaskBillingPayer.objects.filter(tenant_id=self.tenant.id).count() == 0
             jobs = await Job.objects.filter(tenant_id=self.tenant.id)
             for job in reversed(jobs):
@@ -257,7 +259,7 @@ async def _prepare_receipt_task(
             next_run_at=None,
             agent_scenario_id=scenario.id,
         )
-        await AgentTask.objects.add_sources(task.id, [source.id])
+        await add_schedule_sources(task.id, [source.id])
         # Seed a trusted receipt identity through the ORM because public manager
         # methods intentionally reject caller-supplied launch identity fields.
         from sqlalchemy import update
@@ -304,8 +306,8 @@ async def test_same_key_concurrent_launch_creates_one_task_and_job(
     assert first["task_id"] == second["task_id"]
     assert first["job_id"] == second["job_id"]
     with tenant_scope(workspace.tenant.id):
-        task = await AgentTask.objects.get(id=first["task_id"])
-        tasks = await AgentTask.objects.filter(launch_key=task.launch_key)
+        task = await schedule_rows.get(id=first["task_id"])
+        tasks = await schedule_rows.filter(launch_key=task.launch_key)
         jobs = await Job.objects.filter(agent_task_id=first["task_id"])
     assert len(tasks) == 1
     assert len(jobs) == 1

@@ -1,37 +1,23 @@
+"""Permission checks, refusals and the operator stop for issued schedules."""
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Optional
+from contextlib import nullcontext
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
-from app.services.collection.schedule_sources import (
-    add_schedule_sources,
-    get_schedule_sources,
-    lock_schedule_for_mutation,
-)
-from app.tasks.schedule_storage import (
-    ScheduleRetired,
-    delivery_paused,
-    require_schedule_storage,
-)
+from app.models.managers.task_inputs import TaskInputsMixin
+from app.services.collection.schedule_sources import lock_schedule_for_mutation
+from app.tasks.schedule_storage import ScheduleRetired, delivery_paused, require_schedule_storage
 from app.types import ActionType
-
-from .base_manager import BaseManager
-from .task_inputs import TaskInputsMixin
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from ..scheduling.agent_task import AgentTask
 
-
-class AgentTaskManager(TaskInputsMixin, BaseManager):
-    """Manager for AgentTask model: cron validation and next-run computation."""
-
-    def __init__(self):
-        from ..scheduling.agent_task import AgentTask
-
-        super().__init__(AgentTask)
+class ScheduleChecks(TaskInputsMixin):
+    """Validate a mutation within the admission lock and caller's transaction."""
 
     @staticmethod
     def _require_job_retention_permission(job_type: str | None) -> None:
@@ -64,21 +50,11 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             kwargs.get("job_type"), kwargs.get("payload"), kwargs.get("cron_expr"), kwargs.get("agent_scenario_id")
         )
 
-    @require_permission("agenttask", ActionType.CREATE)
-    @with_db_session
-    async def create(self, session: "AsyncSession", **kwargs: Any) -> "AgentTask":
-        """Reject stale creation even while the old storage remains available."""
-        self._validate_create_fields(kwargs)
-        await require_schedule_storage(session)
-        raise ScheduleRetired("retired_schedule_create")
-
-    async def _lock_task_for_mutation(self, session: "AsyncSession", task_id: int):
+    async def _lock_task_for_mutation(self, session: AsyncSession, task_id: int):
         """Take the admission gate before a task row lock and refresh identity state."""
         return await lock_schedule_for_mutation(session, task_id)
 
-    async def _lock_and_validate_update(
-        self, session: "AsyncSession", instance_id: int, kwargs: dict[str, Any]
-    ) -> Optional["AgentTask"]:
+    async def _lock_and_validate_update(self, session: AsyncSession, instance_id: int, kwargs: dict[str, Any]):
         if {"id", "tenant_id"}.intersection(kwargs):
             raise ValueError("AgentTask identity fields cannot be updated")
         self._validate_write_fields(kwargs)
@@ -119,18 +95,50 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         return current
 
     @staticmethod
-    async def _refresh_after_update(session: "AsyncSession", updated: "AgentTask", *, replaces_pending: bool) -> None:
+    async def _refresh_after_update(session: AsyncSession, updated, *, replaces_pending: bool) -> None:
         if replaces_pending:
-            from .job_manager import JobManager
+            from app.models.managers.job_manager import JobManager
 
             await JobManager().delete_pending_for_task(session, tenant_id=updated.tenant_id, task_id=updated.id)
         from app.services.planner.legacy_migration import compatibility_writer
 
         await compatibility_writer.refresh_agent(session, updated)
 
+    @staticmethod
+    async def _validate_scenario_binding(session, tenant_id: int, scenario_id: int | None) -> None:
+        if scenario_id is None:
+            return
+        if type(scenario_id) is not int or not 0 < scenario_id <= 2_147_483_647:
+            raise ValueError("Invalid scenario ID")
+        from sqlalchemy import select
+
+        from app.models.analysis.agent_scenario import AgentScenario
+
+        identity = (
+            await session.execute(
+                select(AgentScenario.id)
+                .where(AgentScenario.id == scenario_id, AgentScenario.tenant_id == tenant_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if identity is None:
+            raise ValueError("Scenario is unavailable in this workspace")
+
+
+class ScheduleCommands(ScheduleChecks):
+    """An issued schedule may only be stopped. There is no general row access."""
+
+    @require_permission("agenttask", ActionType.CREATE)
+    @with_db_session
+    async def reject_create(self, session: AsyncSession, **kwargs: Any) -> NoReturn:
+        """Reject stale creation even while the old storage remains available."""
+        self._validate_create_fields(kwargs)
+        await require_schedule_storage(session)
+        raise ScheduleRetired("retired_schedule_create")
+
     @require_permission("agenttask", ActionType.UPDATE)
     @with_db_session
-    async def update_by_id(self, instance_id: int, session: "AsyncSession", **kwargs: Any) -> Optional["AgentTask"]:
+    async def stop(self, instance_id: int, session: AsyncSession, **kwargs: Any):
         """Allow a scoped stop, never a new plan, reactivation or worker outcome."""
         current = await self._lock_and_validate_update(session, instance_id, kwargs)
         if current is None:
@@ -146,13 +154,13 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         return current
 
     @require_permission("agenttask", ActionType.UPDATE)
-    async def update(self, **values: Any) -> int:
+    async def reject_bulk_update(self, **values: Any) -> NoReturn:
         """An old batch edit must never rearm aliases or invalidate queued jobs."""
         raise ScheduleRetired("retired_schedule_bulk_update")
 
     @require_permission("agenttask", ActionType.DELETE)
     @with_db_session
-    async def delete_by_id(self, instance_id: int, session: "AsyncSession") -> bool:
+    async def reject_delete(self, instance_id: int, session: AsyncSession) -> bool:
         current = await self._lock_task_for_mutation(session, instance_id)
         if current is None:
             return False
@@ -160,32 +168,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         raise ScheduleRetired("retired_schedule_delete")
 
     @require_permission("agenttask", ActionType.DELETE)
-    async def delete(self, session: AsyncSession | None = None, **filters: Any) -> int:
+    async def reject_bulk_delete(self, session: AsyncSession | None = None, **filters: Any) -> NoReturn:
         """Refuse stale bulk cleanup without selecting or locking the matching schedules."""
-        async with self._get_owned_session(session) as db:
+        from app.core.database import async_session_maker
+
+        async with nullcontext(session) if session is not None else async_session_maker() as db:
             await require_schedule_storage(db)
             raise ScheduleRetired("retired_schedule_delete")
-
-    @staticmethod
-    async def _validate_scenario_binding(session, tenant_id: int, scenario_id: int | None) -> None:
-        if scenario_id is None:
-            return
-        if type(scenario_id) is not int or not 0 < scenario_id <= 2_147_483_647:
-            raise ValueError("Invalid scenario ID")
-        from sqlalchemy import select
-
-        from ..analysis.agent_scenario import AgentScenario
-
-        identity = (
-            await session.execute(
-                select(AgentScenario.id)
-                .where(AgentScenario.id == scenario_id, AgentScenario.tenant_id == tenant_id)
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-        if identity is None:
-            raise ValueError("Scenario is unavailable in this workspace")
-
-    # Old callers keep the same entry points until the schedule model retires.
-    add_sources = staticmethod(add_schedule_sources)
-    get_sources = staticmethod(get_schedule_sources)

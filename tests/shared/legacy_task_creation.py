@@ -16,10 +16,10 @@ if TYPE_CHECKING:
 @require_permission("agenttask", ActionType.CREATE)
 async def create_legacy_schedule(*, session: "AsyncSession | None" = None, **values: Any) -> "AgentTask":
     """Seed an intact historical schedule with its original checks and transaction boundaries."""
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.schedule_storage import require_schedule_storage
+    from tests.shared.legacy_schedules import LegacySchedules
 
-    manager = AgentTaskManager()
+    manager = LegacySchedules()
     manager._validate_create_fields(values)
     async with manager._get_owned_session(session) as db:
         await require_schedule_storage(db)
@@ -52,13 +52,14 @@ async def persist_task_create(
     write roll back the task row as well. The optional tenant id must match the
     task tenant resolved by BaseManager, including its bypass/default path.
     """
+    from tests.shared.legacy_schedules import LegacySchedules
+
     if not session.in_transaction():
         raise RuntimeError("Task creation requires an active transaction")
 
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from tests.shared.legacy_source_links import LegacySourceLinks
 
-    manager = AgentTaskManager()
+    manager = LegacySchedules()
     stamped = await manager._apply_tenant(session, dict(task_values))
     resolved_tenant_id = stamped.get("tenant_id")
     if tenant_id is not None and tenant_id != resolved_tenant_id:

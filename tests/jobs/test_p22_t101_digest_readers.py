@@ -6,6 +6,7 @@ from sqlalchemy import select, text
 from app.core.database import async_session_maker
 from app.core.tenant_context import TenantContextError, tenant_scope
 from app.models import AgentTask, DigestRun, DigestSubscription, Job, TenantChannel
+from app.services.collection.schedule_sources import get_schedule_sources
 from app.services.digest import native_custody, native_subscriptions, subscriptions
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.digest.job_delivery import assert_legacy_allowed
@@ -708,7 +709,7 @@ async def test_digest_stop_and_delete_preserve_other_history(workspace, vk_sourc
             if kind == "canonical":
                 assert (await db.get(Job, ids[0])).task_run_id == other.run_id
             if kind == "link":
-                assert await AgentTask.objects.get_sources(aid, session=db) == [vk_sources[0]]
+                assert await get_schedule_sources(aid, session=db) == [vk_sources[0]]
 
 
 async def test_digest_stop_refreshes_alias_before_mutation(workspace, vk_sources, delivery):

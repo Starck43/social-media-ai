@@ -34,10 +34,13 @@ from test_p8_t29_social_launch import Workspace
 
 from app.core.config import settings
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Job
+from app.models import Job
 from app.services.billing.payer import configure_current_personal_account
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.task_plans import apply_task_plan
+from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
 from tests.shared.legacy_task_launch import launch_social_task
@@ -105,7 +108,7 @@ async def test_composed_same_request_concurrently_admits_one_job(launch_workspac
     assert first["job_id"] == second["job_id"]
     launch_workspace.task_ids.append(first["task_id"])
     with tenant_scope(launch_workspace.tenant.id):
-        task = await AgentTask.objects.get(id=first["task_id"])
+        task = await schedule_rows.get(id=first["task_id"])
         jobs = await Job.objects.filter(agent_task_id=first["task_id"])
     assert task is not None and task.job_type == "analyze"
     assert task.payload["task_plan"]["version"] == 2
@@ -147,14 +150,14 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
             agent_scenario_id=scenario.id,
         )
         launch_workspace.task_ids.append(task.id)
-        await AgentTask.objects.add_sources(task.id, [source.id])
+        await add_schedule_sources(task.id, [source.id])
         first = await LegacyAdmission()._admit_task_run(
             task.id, now=fixed_now, expected_next_run_at=due, scheduled=True, timezone_name="UTC"
         )
     assert first is not None and first["status"] == "enqueued"
     with tenant_scope(launch_workspace.tenant.id):
         job = await Job.objects.get(id=first["job"].id)
-        queued_task = await AgentTask.objects.get(id=task.id)
+        queued_task = await schedule_rows.get(id=task.id)
     assert job is not None and queued_task is not None
     snapshot = job.payload["_effective_snapshot"]["task_payload"]
     materialized = snapshot["task_plan"]
@@ -188,12 +191,12 @@ async def test_schedule_materializes_windows_and_pause_edit_invalidate_pending_j
     # Pausing removes the replaceable queued occurrence. Resuming admits one new
     # due occurrence; editing its canonical definition removes that stale job.
     with launch_workspace.actor_scope():
-        await AgentTask.objects.update_by_id(task.id, is_active=False)
+        await ScheduleCommands().stop(task.id, is_active=False)
     with tenant_scope(launch_workspace.tenant.id):
         assert await Job.objects.filter(agent_task_id=task.id) == []
     with launch_workspace.actor_scope():
         await update_legacy_schedule(task.id, is_active=True)
-        resumed = await AgentTask.objects.get(id=task.id)
+        resumed = await schedule_rows.get(id=task.id)
         assert resumed is not None
         resumed_due = resumed.next_run_at
         assert resumed_due is not None

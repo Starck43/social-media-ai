@@ -35,6 +35,7 @@ from app.tasks.cron import next_run_at
 from app.types import SourceType
 from scripts.rehearse_collect_handoff import reverse, review, switch
 from tests.planner import test_p22_t85_collect_handoff_db as handoff
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_task_with_sources
 
 drill = handoff.drill
@@ -91,7 +92,7 @@ async def _pair(workspace, y):
         dict(
             expected_task_id=projection.id,
             expected_version=projection.version,
-            expected_fingerprint=_agent_fingerprint(await AgentTask.objects.get(id=schedule.id)),
+            expected_fingerprint=_agent_fingerprint(await schedule_rows.get(id=schedule.id)),
         ),
     )
 
@@ -233,10 +234,10 @@ async def test_reverse_pair_only_after_one_settled_receipt(drill, workspace, vk_
             assert receipt.status == "done" and receipt.result["coverage"] == "partial"
             with pytest.raises(LegacyMappingConflict, match="unsettled_occurrence"):
                 await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=worker_receipt)
-            assert not (await AgentTask.objects.get(id=schedule)).is_active
+            assert not (await schedule_rows.get(id=schedule)).is_active
             return
         cursor = await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=worker_receipt)
-        row = await AgentTask.objects.get(id=schedule)
+        row = await schedule_rows.get(id=schedule)
         assert row.is_active and row.next_run_at == cursor > armed.next_due_at
         assert (await task_run_service.get_receipt(run.id)).status == "done"
         with pytest.raises(ExecutionPlanError, match="plan_revision_unavailable"):
@@ -347,7 +348,7 @@ async def test_reverse_checks_persisted_items_including_deduplicated_rows(
         else:
             assert await reverse(schedule, expected_task_id=armed.task_id, worker_receipt=worker_receipt) == following
 
-        legacy = await AgentTask.objects.get(id=schedule)
+        legacy = await schedule_rows.get(id=schedule)
         async with async_session_maker() as db:
             trigger = await db.get(TaskTrigger, armed.trigger_id)
             if history == "intact":

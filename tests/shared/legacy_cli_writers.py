@@ -81,7 +81,6 @@ async def _add_task(
     from datetime import datetime, timedelta, timezone
 
     from app.core.tenant_context import tenant_scope
-    from app.models import AgentTask
     from app.models.managers.tenant_manager import tenants
     from app.services.collection.intent import (
         CollectionIntentError,
@@ -91,6 +90,7 @@ async def _add_task(
     from app.tasks.cron import next_run_at
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_schedules import schedule_rows
     from tests.shared.legacy_source_links import LegacySourceLinks
 
     if not isinstance(parsed_payload, dict):
@@ -108,7 +108,7 @@ async def _add_task(
 
     tenant_id = await _require_explicit_tenant(tenant)
     with tenant_scope(tenant_id):
-        if await AgentTask.objects.get(name=name):
+        if await schedule_rows.get(name=name):
             rprint(f"[red]AgentTask '{name}' already exists[/red]")
             raise typer.Exit(EXIT_TARGET_UNRESOLVED)
         # Checked before the insert: a rejected source must not leave a task
@@ -363,14 +363,14 @@ def task_add(
 async def _remove_task(name: str, tenant: str | None) -> int:
     """Delete exactly one named task inside an explicitly selected workspace."""
     from app.core.tenant_context import tenant_scope
-    from app.models import AgentTask
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_schedules import schedule_rows
     from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
     tenant_id = await _require_explicit_tenant(tenant)
     with tenant_scope(tenant_id):
-        matches = await AgentTask.objects.filter(name=name, tenant_id=tenant_id)
+        matches = await schedule_rows.filter(name=name, tenant_id=tenant_id)
         if not matches:
             rprint("[yellow]Not found[/yellow]")
             raise typer.Exit(EXIT_TARGET_UNRESOLVED)
@@ -404,6 +404,7 @@ def task_pause(
     from app.core.tenant_context import tenant_scope
     from app.models import AgentTask
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_schedules import schedule_rows
     from tests.shared.legacy_task_edits import update_legacy_schedule
 
     async def _run():
@@ -411,7 +412,7 @@ def task_pause(
         from cli._tenant import tenant_label
 
         with tenant_scope(tenant_id):
-            matches: list[AgentTask] = await AgentTask.objects.filter(name=name, tenant_id=tenant_id)
+            matches: list[AgentTask] = await schedule_rows.filter(name=name, tenant_id=tenant_id)
             if not matches:
                 rprint("[yellow]Not found[/yellow]")
                 raise typer.Exit(EXIT_TARGET_UNRESOLVED)
@@ -468,7 +469,6 @@ def task_update(
 
     from app.core.tenant_context import tenant_scope
     from app.models import AgentTask, Tenant
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.services.collection.intent import (
         CollectionIntentError,
         apply_collection,
@@ -479,6 +479,7 @@ def task_update(
     from app.utils.date_parsing import parse_date
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
+    from tests.shared.legacy_schedules import LegacySchedules, schedule_rows
     from tests.shared.legacy_source_links import LegacySourceLinks
     from tests.shared.legacy_task_edits import update_legacy_schedule
     from tests.shared.legacy_task_inputs import build_dates_payload
@@ -507,7 +508,7 @@ def task_update(
     async def _run():
         tenant_id = await _require_explicit_tenant(tenant)
         with tenant_scope(tenant_id):
-            matches: list[AgentTask] = await AgentTask.objects.filter(name=name, tenant_id=tenant_id)
+            matches: list[AgentTask] = await schedule_rows.filter(name=name, tenant_id=tenant_id)
             if not matches:
                 rprint("[yellow]Not found[/yellow]")
                 raise typer.Exit(EXIT_TARGET_UNRESOLVED)
@@ -552,7 +553,7 @@ def task_update(
 
                 # Handle date fields for collect/analyze
                 new_job_type = job_type if job_type is not None else task.job_type
-                if stored_plan is None and AgentTaskManager.requires_sources(new_job_type):
+                if stored_plan is None and LegacySchedules.requires_sources(new_job_type):
                     start = parse_date(start_date) if start_date else None
                     end = parse_date(end_date) if end_date else None
                     fr = force_refresh if force_refresh is not None else task.payload.get("force_refresh", False)
@@ -702,10 +703,10 @@ async def _run_task(
     """
     from app.core.tenant_context import tenant_scope
     from app.jobs.dispatcher import run_job_now
-    from app.models import AgentTask
     from cli._tenant import tenant_label
     from cli.commands.task_output import task_print as rprint
     from tests.shared.legacy_enqueue import enqueue_task_run
+    from tests.shared.legacy_schedules import schedule_rows
     from tests.shared.legacy_source_links import LegacySourceLinks
     from tests.shared.legacy_task_creation import create_legacy_schedule
     from tests.shared.legacy_task_inputs import build_dates_payload
@@ -714,9 +715,9 @@ async def _run_task(
     if task:
         with tenant_scope(tenant_id):
             if task.isdigit():
-                target = await AgentTask.objects.get(id=int(task), tenant_id=tenant_id)
+                target = await schedule_rows.get(id=int(task), tenant_id=tenant_id)
             else:
-                matches = await AgentTask.objects.filter(name=task, tenant_id=tenant_id)
+                matches = await schedule_rows.filter(name=task, tenant_id=tenant_id)
                 if len(matches) > 1:
                     rprint("[red]Task name is ambiguous in the selected workspace[/red]")
                     raise typer.Exit(EXIT_TARGET_UNRESOLVED)

@@ -304,8 +304,8 @@ async def test_raw_cleanup_honors_other_context_date_window(receipt_context):
     from datetime import datetime, timezone
 
     from app.models import CollectedItem
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.services.ai.scenario_schema import compile_scenario_output
+    from app.services.collection.schedule_sources import add_schedule_sources
 
     receipt_source, scenario = receipt_context
     inside_hash, outside_hash = "1" * 64, "2" * 64
@@ -322,7 +322,7 @@ async def test_raw_cleanup_honors_other_context_date_window(receipt_context):
             agent_scenario_id=scenario.id,
             is_active=True,
         )
-        assert await AgentTaskManager().add_sources(task.id, [receipt_source.id]) == 1
+        assert await add_schedule_sources(task.id, [receipt_source.id]) == 1
         other_fingerprint = analysis_fingerprint(
             scenario,
             task_payload=task.payload,
@@ -371,11 +371,11 @@ async def test_receipt_only_handler_skip_does_not_replay_actions(receipt_context
 
     from app.jobs import handlers
     from app.models import BotAction, CollectedItem
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.entitlement_manager import EntitlementManager
     from app.services.ai import analyzer as analyzer_module
     from app.services.ai.dedup import item_hash
     from app.services.ai.trigger_evaluator import trigger_evaluator
+    from app.services.collection.schedule_sources import add_schedule_sources
     from app.services.social.guards import guards_checker
     from app.types import AgentActionType
 
@@ -400,7 +400,7 @@ async def test_receipt_only_handler_skip_does_not_replay_actions(receipt_context
             trigger_config={"keywords": ["covered"]},
             is_active=True,
         )
-        assert await AgentTaskManager().add_sources(task.id, [receipt_source.id]) == 1
+        assert await add_schedule_sources(task.id, [receipt_source.id]) == 1
         old = await AIAnalytics.objects.create(
             source_id=receipt_source.id,
             analysis_date=date.today(),

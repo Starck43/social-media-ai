@@ -16,7 +16,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import operator_permission_scope, permission_scope
 from app.core.pii import encrypt_pii
 from app.core.tenant_context import tenant_scope
-from app.models import AgentScenario, AgentTask, AIAnalytics, Platform, Source, TaskPlanRevision
+from app.models import AgentScenario, AIAnalytics, Platform, Source, TaskPlanRevision
 from app.models.planner import Task, TaskPlanBinding, TaskTrigger
 from app.schemas.work_tasks import WorkTaskCreate
 from app.services.ai.scenario import next_copy_name, scenario_service
@@ -33,6 +33,7 @@ from tests.security.test_web_permissions import (
     _name,
     _register,
 )
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
@@ -399,7 +400,7 @@ async def test_safe_delete_pauses_detaches_active_tasks_and_preserves_history(mo
                     )
 
                 # Legacy AgentTask preserved, deactivated, and agent_scenario_id set to NULL
-                leg_row = await AgentTask.objects.get(id=legacy_task_id)
+                leg_row = await schedule_rows.get(id=legacy_task_id)
                 assert leg_row is not None
                 assert leg_row.agent_scenario_id is None
                 assert leg_row.is_active is False

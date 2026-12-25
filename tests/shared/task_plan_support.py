@@ -126,7 +126,6 @@ def adapter_update(surface, payload, changes):
         get=AsyncMock(return_value=row),
         filter=AsyncMock(return_value=[row]),
     )
-    model = NS(objects=objects)
     manager = type(
         "Manager",
         (),
@@ -142,8 +141,8 @@ def adapter_update(surface, payload, changes):
         "app.core.database": NS(new_session=Session),
         "app.core.permissions": NS(service_permission_scope=lambda *a: nullcontext()),
         "app.core.tenant_context": NS(tenant_scope=lambda *a: nullcontext(), current_tenant_id=lambda: 2),
-        "app.models": NS(AgentTask=model, Tenant=NS(objects=NS(get=AsyncMock(return_value=NS(timezone="UTC"))))),
-        "app.models.managers.agent_task_manager": NS(AgentTaskManager=manager),
+        "app.models": NS(Tenant=NS(objects=NS(get=AsyncMock(return_value=NS(timezone="UTC"))))),
+        "tests.shared.legacy_schedules": NS(LegacySchedules=manager, schedule_rows=objects),
         "tests.shared.legacy_source_links": NS(LegacySourceLinks=manager),
         "tests.shared.legacy_task_edits": NS(update_legacy_schedule=update),
         "app.models.managers.tenant_manager": NS(tenants=NS(get=AsyncMock(return_value=NS(timezone="UTC")))),
@@ -172,7 +171,7 @@ def adapter_update(surface, payload, changes):
             "require_model_perm": lambda *a: None,
             "ActionType": NS(UPDATE="update"),
             "HTTPException": fastapi.HTTPException,
-            "AgentTask": model,
+            "schedule_rows": objects,
             "TaskResponse": object,
             "tenant_scope": lambda *a: nullcontext(),
             "service_permission_scope": lambda *a: nullcontext(),

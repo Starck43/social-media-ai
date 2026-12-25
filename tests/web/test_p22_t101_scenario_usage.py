@@ -25,6 +25,7 @@ from app.services.task_run_triggers import task_trigger_service
 from app.types import ActionType
 from app.web.perms import WebPerms
 from app.web.scenarios import _scenario_usage_map
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import (
     contract_schedules,
@@ -158,7 +159,7 @@ async def test_mixed_usage_respects_grants_and_detaches_inactive_rows_too(worksp
         assert result["paused_legacy_tasks"] == 1 and result["detached_legacy_tasks"] == 2
         assert result["total_paused"] == 2
         for row in rows:
-            stored = await AgentTask.objects.get(id=row.id)
+            stored = await schedule_rows.get(id=row.id)
             assert stored.agent_scenario_id is None and not stored.is_active
 
 

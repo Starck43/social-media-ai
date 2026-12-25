@@ -39,8 +39,9 @@ from app.core.tenant_context import (
     current_tenant_ids,
     tenant_scope,
 )
-from app.models import AgentTask, LLMModel, LLMProvider, PlatformRole, Source, Tenant, TenantUser, User
+from app.models import LLMModel, LLMProvider, PlatformRole, Source, Tenant, TenantUser, User
 from app.types import ActionType, PlatformRoleType
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy
@@ -311,11 +312,11 @@ async def test_an_unaffiliated_operator_cannot_open_a_workspace_task():
 
     other = await _workspace()
     with tenant_scope(workspace.id):
-        assert (await AgentTask.objects.all()) != []
-        assert await AgentTask.objects.get(id=task.id) is not None
+        assert (await schedule_rows.all()) != []
+        assert await schedule_rows.get(id=task.id) is not None
     with tenant_scope(other.id):
-        assert await AgentTask.objects.all() == []
-        assert await AgentTask.objects.get(id=task.id) is None
+        assert await schedule_rows.all() == []
+        assert await schedule_rows.get(id=task.id) is None
 
 
 # --- rights ---------------------------------------------------------------

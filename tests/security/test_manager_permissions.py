@@ -1,6 +1,6 @@
 """Manager write protection: Phase 5 pins enforcement on three managers.
 
-`AgentTaskManager`, `AgentScenarioManager` and `SourceManager` gate their
+`ScheduleCommands`, `AgentScenarioManager` and `SourceManager` gate their
 user-facing writes with `@require_permission` from `app/core/permissions.py`
 (the same predicate the API/console/web use: `User.has_perm_for()`).
 A worker holding a matching claim can settle its job without user grants.
@@ -18,15 +18,17 @@ from app.core.permissions import PermissionDeniedError, permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import Role, User
 from app.models.managers.agent_scenario_manager import AgentScenarioManager
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.source_manager import SourceManager
+from app.services.collection.schedule_sources import add_schedule_sources
+from app.tasks.schedule_commands import ScheduleCommands
 from app.types import PlatformRoleType, WorkspaceRoleType
 from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
-TASK_WRITE_METHODS = ("create", "update_by_id", "delete_by_id", "add_sources")
+TASK_WRITE_METHODS = ("reject_create", "stop", "reject_delete", "reject_bulk_update", "reject_bulk_delete")
 SCENARIO_WRITE_METHODS = ("create", "create_scenario", "update_by_id", "update_scenario_activity", "delete_by_id")
 SOURCE_WRITE_METHODS = ("create", "create_source", "update_by_id", "delete_by_id")
 
@@ -83,29 +85,28 @@ async def _workspace() -> int:
     return tenant.id
 
 
-# --- AgentTaskManager --------------------------------------------------
+# --- ScheduleCommands --------------------------------------------------
 
 
 async def test_task_writes_deny_viewer_allow_admin_and_pass_bypass():
-    from app.models import AgentTask
 
     viewer = await _viewer()
     admin = await _loaded(await _user(await _role("SUPERUSER")))
 
     with tenant_scope(await _workspace()), _member(viewer, "viewer"):
         with pytest.raises(PermissionDeniedError):
-            await AgentTask.objects.create(name="nope", cron_expr="@once", job_type="digest")
+            await ScheduleCommands().reject_create(name="nope", cron_expr="@once", job_type="digest")
         with pytest.raises(PermissionDeniedError):
             await LegacySourceLinks().set_sources(1, [])
         with pytest.raises(PermissionDeniedError):
-            await AgentTaskManager().add_sources(1, [])
+            await add_schedule_sources(1, [])
 
     with tenant_scope(await _workspace()), _member(admin, "owner"):
         task = await create_legacy_schedule(name=f"ok-{secrets.token_hex(3)}", cron_expr="@once", job_type="digest")
         assert task.id
-        assert await AgentTask.objects.update_by_id(task.id, is_active=False) is not None
+        assert await ScheduleCommands().stop(task.id, is_active=False) is not None
         assert await LegacySourceLinks().set_sources(task.id, []) == 0
-        assert await AgentTaskManager().add_sources(task.id, []) == 0
+        assert await add_schedule_sources(task.id, []) == 0
         assert await delete_legacy_schedule(task.id) is True
 
     # Explicit operator bypass remains; an anonymous tenant write is refused.
@@ -114,14 +115,16 @@ async def test_task_writes_deny_viewer_allow_admin_and_pass_bypass():
         assert await delete_legacy_schedule(task.id) is True
     with tenant_scope(await _workspace()), permission_scope(None):
         with pytest.raises(PermissionDeniedError):
-            await AgentTask.objects.create(name=f"job-{secrets.token_hex(3)}", cron_expr="@once", job_type="digest")
+            await ScheduleCommands().reject_create(
+                name=f"job-{secrets.token_hex(3)}", cron_expr="@once", job_type="digest"
+            )
         with pytest.raises(PermissionDeniedError):
-            await AgentTask.objects.delete_by_id(1)
+            await ScheduleCommands().reject_delete(1)
 
 
 async def test_worker_can_record_an_outcome_without_user_write_grants(workspace):
     from app.jobs.claim_outcomes import JobClaim, OutcomeAck
-    from app.models import AgentTask, Job
+    from app.models import Job
 
     tenant = workspace.tenants[0].id
     with workspace.scope():
@@ -133,30 +136,30 @@ async def test_worker_can_record_an_outcome_without_user_write_grants(workspace)
             pending.id, "synthetic", allow_retry=False, claim=JobClaim.capture(acquired)
         )
         assert receipt.acknowledgement == OutcomeAck.FAILED
-        recorded = await AgentTask.objects.get(id=task.id)
+        recorded = await schedule_rows.get(id=task.id)
         assert (recorded.last_status, recorded.last_error) == ("failed", "synthetic")
         assert recorded.last_run_at is not None
 
 
-def test_legacy_manager_has_no_polling_operations():
+def test_schedule_commands_have_no_polling_operations():
     for name in ("get_due", "get_active", "get_sources_map", "mark_triggered"):
-        assert not hasattr(AgentTaskManager, name)
+        assert not hasattr(ScheduleCommands, name)
 
 
-def test_legacy_manager_has_no_admission_operations():
+def test_schedule_commands_have_no_admission_operations():
     from app.models import AgentTask
 
     for name in ("_admit_task_run", "_admit_locked_task", "_occurrence_payload"):
-        assert not hasattr(AgentTaskManager, name)
-        assert not hasattr(AgentTask.objects, name)
+        assert not hasattr(ScheduleCommands, name)
+        assert AgentTask.objects is None
 
 
 @pytest.mark.parametrize("name", ["set_sources", "_mutate_task_sources"])
-def test_legacy_manager_has_no_source_replacement(name):
+def test_schedule_commands_have_no_source_replacement(name):
     from app.models import AgentTask
 
-    assert not hasattr(AgentTaskManager, name)
-    assert not hasattr(AgentTask.objects, name)
+    assert not hasattr(ScheduleCommands, name)
+    assert AgentTask.objects is None
 
 
 # --- AgentScenarioManager ----------------------------------------------
@@ -306,8 +309,9 @@ def _is_gated(fn) -> bool:
 
 def test_gated_method_inventory():
     """Every method in the inventory exists and carries the decorator."""
+    assert _is_gated(add_schedule_sources)
     for manager_cls, methods in (
-        (AgentTaskManager, TASK_WRITE_METHODS),
+        (ScheduleCommands, TASK_WRITE_METHODS),
         (LegacySourceLinks, ("set_sources",)),
         (AgentScenarioManager, SCENARIO_WRITE_METHODS),
         (SourceManager, SOURCE_WRITE_METHODS),

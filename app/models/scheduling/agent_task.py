@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from functools import cached_property
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     JSON,
@@ -28,7 +27,6 @@ from ..base import Base, TenantScopedMixin, TimestampMixin
 if TYPE_CHECKING:
     from ..analysis.agent_scenario import AgentScenario
     from ..collection.source import Source
-    from ..managers.agent_task_manager import AgentTaskManager
     from ..tenancy.tenant import Tenant
 
 
@@ -45,19 +43,6 @@ agent_task_sources = Table(
     Column("source_id", Integer, ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="CASCADE"), primary_key=True),
     schema=settings.DB_SCHEMA,
 )
-
-
-class _HistoryObjects:
-    """Register FK metadata at startup without loading the old schedule manager."""
-
-    @cached_property
-    def manager(self) -> AgentTaskManager:
-        from ..managers.agent_task_manager import AgentTaskManager
-
-        return AgentTaskManager()
-
-    def __get__(self, instance, owner):
-        return self.manager.__get__(instance, owner)
 
 
 @app_label("scheduling")
@@ -140,16 +125,9 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
     # not load the schedule store through automatically discovered fields.
     agent_scenario: Mapped["AgentScenario | None"] = relationship("AgentScenario")
 
-    # Prefetched snapshot only. Persist additions through add_sources under admission locks.
+    # Prefetched snapshot only. Persist additions through add_schedule_sources under admission locks.
     # Losing the last explicit link would widen selection to all active shared sources.
     sources: Mapped[list["Source"]] = relationship("Source", secondary=agent_task_sources, viewonly=True)
-
-    if TYPE_CHECKING:
-        from ..managers.base_manager import BaseManager
-
-        objects: ClassVar[AgentTaskManager | BaseManager]
-    else:
-        objects: ClassVar = _HistoryObjects()
 
     def __str__(self) -> str:
         return f"{self.name} ({self.cron_expr})"

@@ -89,10 +89,10 @@ from app.models import (  # noqa: E402
 )
 from app.models.base import Base  # noqa: E402
 from app.models.identity.role import role_permission  # noqa: E402
-from app.models.managers.agent_task_manager import AgentTaskManager  # noqa: E402
 from app.models.managers.tenant_manager import TenantUserManager  # noqa: E402
 from app.models.planner import Task, TaskPlanRevision, TaskRun, TaskTrigger  # noqa: E402
 from app.models.scheduling.agent_task import agent_task_sources  # noqa: E402
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.planner.canonical_tasks import CreateTask, task_service  # noqa: E402
 from app.types import PlatformRoleType, SourceType, WorkspaceRoleType  # noqa: E402
 from app.web import dashboard  # noqa: E402
@@ -261,7 +261,7 @@ async def home():
                     next_run_at=next_run - timedelta(minutes=2),
                 )
                 tasks.append(linked_task)
-                await AgentTaskManager().add_sources(linked_task.id, [inactive_source.id])
+                await add_schedule_sources(linked_task.id, [inactive_source.id])
         yield users, tenant_ids, sources
     finally:
         with tenant_scope(bypass=True), operator_permission_scope():

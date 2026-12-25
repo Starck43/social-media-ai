@@ -691,7 +691,7 @@ async def test_web_queue_reports_existing_job_without_claiming_it():
         "enqueue_task_run": AsyncMock(side_effect=activity.SourceJobBusy(NS(id=9, status="running"))),
         "SourceJobBusy": activity.SourceJobBusy,
         "launch_job_background": lambda job_id, **kw: None,  # busy path returns early; never called
-        "AgentTaskManager": lambda: NS(get_sources=AsyncMock(return_value=[1])),
+        "get_schedule_sources": AsyncMock(return_value=[1]),
         "_can_activate": AsyncMock(return_value=None),
     }
     exec(
@@ -751,7 +751,7 @@ async def test_busy_api_run_returns_conflict_without_running_existing_job():
         "HTTPException": HTTPException,
         "LegacyExecutionTransferred": LegacyExecutionTransferred,
         "SourceJobBusy": activity.SourceJobBusy,
-        "AgentTask": NS(objects=NS(get=AsyncMock(return_value=NS(payload={})))),
+        "schedule_rows": NS(get=AsyncMock(return_value=NS(payload={}))),
         "enqueue_task_run": AsyncMock(side_effect=activity.SourceJobBusy(NS(id=9, status="running"))),
         "run_job_now": run,
     }

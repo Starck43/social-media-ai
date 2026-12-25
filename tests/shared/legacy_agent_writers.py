@@ -44,15 +44,15 @@ def _missing_task_fields(
     start_date: str | None,
 ) -> list[str]:
     """Names of the fields this task must carry but does not."""
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.utils.date_parsing import parse_date
+    from tests.shared.legacy_schedules import LegacySchedules
 
     missing: list[str] = []
     if not str(job_type or "").strip():
         missing.append("job_type (что запускать)")
     if not str(cron or "").strip():
         missing.append("cron (расписание)")
-    if job_type and AgentTaskManager.requires_sources(job_type) and not parse_date(start_date):
+    if job_type and LegacySchedules.requires_sources(job_type) and not parse_date(start_date):
         missing.append(_REQUIRED_START_DATE[0] + " (YYYY-MM-DD — " + _REQUIRED_START_DATE[1] + ")")
     return missing
 
@@ -83,10 +83,10 @@ async def task_add(
     from zoneinfo import ZoneInfo
 
     from app.core.tenant_context import current_tenant_id
-    from app.models import AgentTask, Tenant
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.models import Tenant
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
     from app.utils.date_parsing import parse_date
+    from tests.shared.legacy_schedules import LegacySchedules, schedule_rows
     from tests.shared.legacy_task_edits import update_legacy_schedule
     from tests.shared.legacy_task_inputs import build_dates_payload
 
@@ -142,7 +142,7 @@ async def task_add(
         return {"error": f"Unknown job_type: {job_type!r}. Use one of: {', '.join(job_types)}"}
     if not validate_cron(cron):
         return {"error": f"Invalid cron expression: {cron!r}"}
-    if await AgentTask.objects.get(name=name):
+    if await schedule_rows.get(name=name):
         return {"error": f"Task {name!r} already exists"}
 
     from app.services.monitoring.selection import SelectionError, build_selection_payload
@@ -176,7 +176,7 @@ async def task_add(
 
     # collect/analyze need a content start date — without it a fresh source
     # drains the whole history from the first post (same rule as the web form).
-    if AgentTaskManager.requires_sources(job_type) and plan_block is None:
+    if LegacySchedules.requires_sources(job_type) and plan_block is None:
         start = parse_date(start_date)
         if start is None:
             return {"error": "Для задачи этого типа укажите start_date (с какой даты собирать контент, YYYY-MM-DD)"}
@@ -285,10 +285,10 @@ async def task_add(
 
 
 async def task_remove(name: str) -> dict[str, Any]:
-    from app.models import AgentTask
+    from tests.shared.legacy_schedules import schedule_rows
     from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
-    task = await AgentTask.objects.get(name=name)
+    task = await schedule_rows.get(name=name)
     if task is None:
         return {"status": "not_found", "name": name}
     try:
@@ -324,10 +324,10 @@ async def task_update(
 ) -> dict[str, Any]:
     from app.core.database import new_session
     from app.core.tenant_context import current_tenant_id
-    from app.models import AgentTask, Tenant
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.models import Tenant
     from app.tasks.cron import next_run_at, resolve_tz, validate_cron
     from app.utils.date_parsing import parse_date
+    from tests.shared.legacy_schedules import LegacySchedules, schedule_rows
     from tests.shared.legacy_source_links import LegacySourceLinks
     from tests.shared.legacy_task_edits import update_legacy_schedule
     from tests.shared.legacy_task_inputs import build_dates_payload
@@ -335,8 +335,8 @@ async def task_update(
     session = new_session()
     try:
         async with session.begin():
-            manager = AgentTaskManager()
-            task = await AgentTask.objects.get(name=name, session=session)
+            manager = LegacySchedules()
+            task = await schedule_rows.get(name=name, session=session)
             if task is None:
                 return {"error": f"Task {name!r} not found"}
             task = await manager._lock_task_for_mutation(session, task.id)
@@ -422,7 +422,7 @@ async def task_update(
                     return {"error": f"Некорректная {field}: {value!r} (ожидается YYYY-MM-DD)"}
             new_job_type = job_type if job_type is not None else task.job_type
             existing_dates = (task.payload or {}).get("cli_dates") or {}
-            if AgentTaskManager.requires_sources(new_job_type) and parsed_plan is None and existing_plan is None:
+            if LegacySchedules.requires_sources(new_job_type) and parsed_plan is None and existing_plan is None:
                 start = (
                     parse_date(start_date) if start_date is not None else parse_date(existing_dates.get("start_date"))
                 )
@@ -549,10 +549,10 @@ async def task_update(
 
 
 async def task_pause(name: str, pause: bool = True) -> dict[str, Any]:
-    from app.models import AgentTask
+    from tests.shared.legacy_schedules import schedule_rows
     from tests.shared.legacy_task_edits import update_legacy_schedule
 
-    task = await AgentTask.objects.get(name=name)
+    task = await schedule_rows.get(name=name)
     if task is None:
         return {"error": f"Task {name!r} not found"}
     try:

@@ -45,10 +45,10 @@ async def queue_task_now(task: "AgentTask", initiated_by_user_id: int | None = N
     """
     from app.jobs.dispatcher import launch_job_background
     from app.jobs.source_activity import SourceJobBusy
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.services.collection.schedule_sources import get_schedule_sources
     from tests.shared.legacy_enqueue import enqueue_task_run
 
-    linked_sources = await AgentTaskManager().get_sources(task.id)
+    linked_sources = await get_schedule_sources(task.id)
     blocked = await _can_activate(
         task.tenant_id, task.job_type, linked_sources, task.agent_scenario_id, payload=task.payload
     )

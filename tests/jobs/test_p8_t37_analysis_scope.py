@@ -71,7 +71,6 @@ def worker(rows, collected, *, scope="discovery", admitted=(), planned=True):
                 objects=NS(count_for_source=AsyncMock(return_value=1), for_source=AsyncMock(side_effect=staged))
             ),
         ),
-        "app.models.managers.agent_task_manager": NS(AgentTaskManager=lambda: NS()),
         "app.services.ai.trigger_evaluator": NS(trigger_evaluator=NS()),
         "app.services.social.guards": NS(guards_checker=NS()),
         "app.types": NS(BotActionStatus=NS(PENDING="pending")),

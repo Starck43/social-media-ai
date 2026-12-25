@@ -353,7 +353,7 @@ def _task_module(path):
                 Tenant=NS(objects=NS(get=AsyncMock(return_value=NS()))),
                 Source=NS(objects=NS(filter=AsyncMock(return_value=[]))),
             ),
-            "app.models.managers.agent_task_manager": NS(AgentTaskManager=TaskManager),
+            "tests.shared.legacy_schedules": NS(LegacySchedules=TaskManager, schedule_rows=manager),
             "tests.shared.legacy_source_links": NS(LegacySourceLinks=TaskManager),
             "tests.shared.legacy_task_edits": NS(update_legacy_schedule=manager.update_by_id),
             "app.models.managers.job_manager": NS(JobManager=NS(lock_source_admission=AsyncMock())),

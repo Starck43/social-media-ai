@@ -19,8 +19,10 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.lifecycle import cleanup_terminal_job_history
 from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
-from app.models import AgentTask, Job, Platform, PlatformRole, Source, Tenant, User
+from app.models import Job, Platform, PlatformRole, Source, Tenant, User
 from app.models.managers.job_manager import JobManager
+from app.services.collection.schedule_sources import add_schedule_sources
+from app.tasks.schedule_commands import ScheduleCommands
 from app.types import PlatformType, SourceType
 from tests.shared.legacy_enqueue import create_legacy_job
 from tests.shared.legacy_task_creation import create_legacy_schedule
@@ -90,7 +92,7 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 is_active=is_active,
             )
             if sources:
-                assert await AgentTask.objects.add_sources(task.id, [source.id for source in sources]) == len(sources)
+                assert await add_schedule_sources(task.id, [source.id for source in sources]) == len(sources)
             return task
 
     async def create_job(self, tenant, **changes):
@@ -154,7 +156,7 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(await Job.objects.get(id=foreign.id))
 
         with tenant_scope(bypass=True):
-            await AgentTask.objects.update_by_id(policy.id, is_active=False)
+            await ScheduleCommands().stop(policy.id, is_active=False)
         reverted = await self.create_job(self.own, finished_at=NOW - timedelta(hours=30))
         with tenant_scope(self.own.id):
             # Deactivation restores the 24-hour built-in default, so both

@@ -35,11 +35,12 @@ from sqlalchemy import delete, select
 from app.core.database import async_session_maker
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, CollectionLaneRun, Platform, PlatformRole, Source, Tenant, User
-from app.models.managers.agent_task_manager import AgentTaskManager
+from app.models import CollectionLaneRun, Platform, PlatformRole, Source, Tenant, User
 from app.services.collection.intent import CollectionIntent, parse_collection_intent
 from app.services.collection.population import PopulationError, resolve_population
+from app.services.collection.schedule_sources import get_schedule_sources
 from app.types import SourceType
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
@@ -376,7 +377,7 @@ def _patch_db_client(monkeypatch: pytest.MonkeyPatch, client) -> None:
 
 
 async def _load(task_id: int):
-    return await AgentTask.objects.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
+    return await schedule_rows.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
 
 
 @pytest.mark.tenancy
@@ -400,7 +401,7 @@ async def test_population_creates_task_owned_lanes_and_links_the_task(workspace,
             assert row.owner_task_id == task.id
             assert row.params == {"mode": "auto"}
             assert row.is_active is True
-        linked = await AgentTaskManager().get_sources(task.id)
+        linked = await get_schedule_sources(task.id)
         assert set(result.linked_source_ids) == set(linked)
         assert set(linked) == {row.id for row in by_external.values()}
 
@@ -454,7 +455,7 @@ async def test_a_foreign_task_lane_is_refused_and_reported_not_taken(workspace, 
             assert row.owner_task_id == other.id, "another task's lane is never taken over"
             assert row.params == {"mode": "user"}
             assert row.is_active is True
-            assert row.id not in await AgentTaskManager().get_sources(task.id)
+            assert row.id not in await get_schedule_sources(task.id)
     finally:
         with tenant_scope(workspace.id), operator_permission_scope():
             await delete_legacy_schedule(other.id)

@@ -20,11 +20,12 @@ from app.core.permissions import get_current_user, has_permission, permission_sc
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import AgentTask, Job, Platform, Source, User
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.tenant_manager import TenantUserManager, tenants
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.tasks.cron import next_run_at, resolve_tz
 from app.types import SourceType
 from tests.shared.legacy_enqueue import get_due, tick_tenant
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 WORKSPACE_TZ = "Asia/Yekaterinburg"  # UTC+5, deliberately not Europe/Moscow
@@ -128,7 +129,7 @@ async def test_tick_advances_a_task_in_the_workspace_zone(client: AsyncClient) -
                 tenant_id=tenant_id,
             )
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
+            assert await add_schedule_sources(task.id, [source.id]) == 1
 
         with tenant_scope(tenant_id), permission_scope(None):
             assert get_current_user() is None
@@ -140,7 +141,7 @@ async def test_tick_advances_a_task_in_the_workspace_zone(client: AsyncClient) -
 
         assert stats["enqueued"] == 1, "the due task must have been enqueued"
         with tenant_scope(tenant_id):
-            refreshed = await AgentTask.objects.get(id=task.id)
+            refreshed = await schedule_rows.get(id=task.id)
 
         # 09:00 in the workspace zone, not 09:00 in the global default zone.
         expected = next_run_at(CRON, WORKSPACE_TZ, after=now)
@@ -161,8 +162,8 @@ async def test_default_tasks_are_bootstrapped_in_the_workspace_zone(client: Asyn
 
         with tenant_scope(tenant_id):
             await ensure_default_tasks(tenant_id)
-            rows = await AgentTask.objects.filter(name="planner-events-daily")
-            assert not await AgentTask.objects.filter(job_type__in=["collect", "analyze"])
+            rows = await schedule_rows.filter(name="planner-events-daily")
+            assert not await schedule_rows.filter(job_type__in=["collect", "analyze"])
 
         assert not rows, "native maintenance must not create an AgentTask"
         from sqlalchemy import select
@@ -215,13 +216,13 @@ async def test_workspace_tick_does_not_enqueue_or_advance_foreign_due_tasks(clie
             assert {row.id for row in await get_due(now)} == {own_task.id}
             stats = await tick_tenant(tenant_id, now=now, tz=WORKSPACE_TZ)
             assert stats == {"due": 1, "enqueued": 1, "failed": 0}
-            refreshed = await AgentTask.objects.get(id=own_task.id)
+            refreshed = await schedule_rows.get(id=own_task.id)
             assert refreshed.next_run_at == next_run_at(CRON, WORKSPACE_TZ, after=now)
             jobs = await Job.objects.filter(agent_task_id=own_task.id)
             assert len(jobs) == 1 and jobs[0].tenant_id == tenant_id
             assert not has_permission(None, "agenttask", "create")
         with tenant_scope(other_tenant_id):
-            untouched = await AgentTask.objects.get(id=foreign_task.id)
+            untouched = await schedule_rows.get(id=foreign_task.id)
             assert (untouched.next_run_at, untouched.last_run_at, untouched.last_status) == foreign_before
             assert not await Job.objects.filter(agent_task_id=foreign_task.id)
     finally:

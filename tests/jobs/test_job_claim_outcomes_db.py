@@ -32,9 +32,10 @@ from app.core.database import async_engine, async_session_maker
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import TenantContextError, tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
-from app.models import AgentTask, Job, Tenant
+from app.models import Job, Tenant
 from app.models.managers.job_manager import JobManager
 from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 NOW = datetime(2026, 10, 10, tzinfo=timezone.utc)
@@ -137,7 +138,7 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
         row = await self.read(job.id)
         self.assertEqual((row.status, row.result, row.llm_cost), ("done", {"status": "ok"}, 0))
         with tenant_scope(self.own.id):
-            task = await AgentTask.objects.get(id=self.task.id)
+            task = await schedule_rows.get(id=self.task.id)
         self.assertEqual(task.last_status, "ok")
 
     async def test_old_worker_after_reap_before_reclaim_cannot_write(self):
@@ -225,7 +226,7 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row.status, "failed")
         self.assertAlmostEqual(row.llm_cost, 0.12)
         with tenant_scope(self.own.id):
-            task = await AgentTask.objects.get(id=self.task.id)
+            task = await schedule_rows.get(id=self.task.id)
         self.assertEqual((task.last_status, task.last_error), ("failed", "invalid_structured_output"))
 
     async def test_retry_uses_this_generation_and_does_not_project_terminal_task(self):
@@ -316,7 +317,7 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 await self.done(claim, result={"status": "ok"})
         self.assertEqual(self.evidence(await self.read(job.id)), before)
         with tenant_scope(self.own.id):
-            task = await AgentTask.objects.get(id=self.task.id)
+            task = await schedule_rows.get(id=self.task.id)
         self.assertIsNone(task.last_status)
         self.assertIsNone(task.last_error)
 

@@ -53,12 +53,13 @@ from app.agent.toolset import tasks
 from app.core.config import settings
 from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, AgentTask, Platform, Source
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.tenant_manager import tenants
+from app.services.collection.schedule_sources import get_schedule_sources
 from app.tasks import cron as cron_module
 from app.tasks.cron import resolve_tz
 from app.types import SourceType
 from tests.shared import legacy_agent_writers
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -180,9 +181,9 @@ async def _create_task(
 
 async def _snapshot(workspace, name: str) -> StoredTask:
     with tenant_scope(workspace.tenant_id):
-        task = await AgentTask.objects.get(name=name)
+        task = await schedule_rows.get(name=name)
         assert task is not None, f"task {name!r} is absent"
-        source_ids = await AgentTaskManager().get_sources(task.id)
+        source_ids = await get_schedule_sources(task.id)
         return StoredTask(
             id=task.id,
             cron_expr=task.cron_expr,
@@ -454,7 +455,7 @@ async def test_task_add_refuses_unavailable_sources_without_creating_a_task(two_
             )
         assert "Task sources must belong to the same workspace" in result["error"]
         with tenant_scope(own.tenant_id):
-            assert await AgentTask.objects.get(name=name) is None
+            assert await schedule_rows.get(name=name) is None
 
 
 async def test_task_add_refuses_foreign_scenario_without_creating_a_task(two_workspaces) -> None:
@@ -475,7 +476,7 @@ async def test_task_add_refuses_foreign_scenario_without_creating_a_task(two_wor
 
     assert "Scenario is unavailable in this workspace" in result["error"]
     with tenant_scope(own.tenant_id):
-        assert await AgentTask.objects.get(name=name) is None
+        assert await schedule_rows.get(name=name) is None
 
 
 async def test_foreign_scenario_update_rolls_back_other_task_changes(two_workspaces) -> None:
@@ -519,7 +520,7 @@ async def test_invalid_scenario_ids_are_refused_before_task_writes(workspace, sc
         )
     assert create_result.get("error"), create_result
     with tenant_scope(workspace.tenant_id):
-        assert await AgentTask.objects.get(name=create_name) is None
+        assert await schedule_rows.get(name=create_name) is None
 
     with workspace.as_owner(owner):
         update_result = await legacy_agent_writers.task_update(

@@ -9,7 +9,7 @@ from app.api.v1.endpoints import social
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.oauth import source_return
-from app.models.managers.agent_task_manager import AgentTaskManager
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.web import connections
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
@@ -60,7 +60,7 @@ async def test_usage_and_type_choices_are_independent_of_delete_menu(catalog_own
         )
     try:
         with tenant_scope(source.tenant_id), service_permission_scope("agenttask", "update"):
-            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
+            assert await add_schedule_sources(task.id, [source.id]) == 1
         listing = await client.get("/web/sources")
         row = listing.text.split(f'<a href="/web/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
         assert 'title="Связанных задач: 1"' in row.split("data-source-actions-menu")[0]

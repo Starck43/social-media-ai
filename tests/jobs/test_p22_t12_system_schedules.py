@@ -11,8 +11,8 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import AgentTask, Job
 from app.models.audit.action_audit_event import ActionAuditEvent
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager
+from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS, ensure_default_tasks
 from app.tasks.cron import next_run_at
 from scripts.rehearse_task_fence import _check_target
@@ -763,14 +763,13 @@ async def test_transferred_alias_cannot_acquire_sources(drill, workspace, vk_sou
     with workspace.scope():
         task = await _seed(tenant)
         await _move(tenant, task)
-        manager = AgentTaskManager()
         source = await Source.objects.get(id=vk_sources[0])
         before = await _inspect(tenant, task)
         with pytest.raises(ValueError, match="maintenance"):
             if operation == "set":
                 await LegacySourceLinks().set_sources(task, [source.id])
             elif operation == "add":
-                await manager.add_sources(task, [source.id])
+                await add_schedule_sources(task, [source.id])
             elif operation == "create":
                 await Source.objects.create(
                     platform_id=source.platform_id,
@@ -785,8 +784,8 @@ async def test_transferred_alias_cannot_acquire_sources(drill, workspace, vk_sou
         assert await _inspect(tenant, task) == before
         assert (await Source.objects.get(id=source.id)).owner_task_id is None
         await _move(tenant, task, rollback=True)
-        assert await manager.add_sources(task, [source.id]) == 1
-        assert await manager.get_sources(task) == [source.id]
+        assert await add_schedule_sources(task, [source.id]) == 1
+        assert await get_schedule_sources(task) == [source.id]
 
 
 async def test_source_owner_stays_in_workspace_and_supports_normal_lane_changes(drill, workspace, vk_sources):

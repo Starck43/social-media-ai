@@ -25,7 +25,9 @@ from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
+from app.services.collection.schedule_sources import add_schedule_sources
 from app.types import PlatformRoleType, WorkspaceRoleType
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
@@ -364,8 +366,7 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
     task are all untouched.
     """
     from app.core.permissions import service_permission_scope
-    from app.models import AgentTask
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.services.collection.schedule_sources import get_schedule_sources
 
     client = await _client()
     user, tenant_id = await _register(client, "SrcDelScope")
@@ -382,7 +383,7 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
             )
         source = await _row_source(tenant_id, _name("last-source"))
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
+            assert await add_schedule_sources(task.id, [source.id]) == 1
 
         token = await _csrf(client, f"/sources/{source.id}")
         resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -397,12 +398,12 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
         # The task was neither paused nor widened: still running, still on
         # exactly the source the operator chose, with no pause note written.
         with tenant_scope(tenant_id):
-            row = await AgentTask.objects.get(id=task.id)
+            row = await schedule_rows.get(id=task.id)
         assert row is not None
         assert row.is_active is True
         assert row.last_error is None
         with tenant_scope(tenant_id):
-            assert await AgentTaskManager().get_sources(task.id) == [source.id]
+            assert await get_schedule_sources(task.id) == [source.id]
     finally:
         if source is not None:
             await _drop_source(source.id)
@@ -416,8 +417,8 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
 async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
     """A paused task cannot lose its last explicit source and later widen."""
     from app.core.permissions import service_permission_scope
-    from app.models import AgentTask
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.services.collection.schedule_sources import get_schedule_sources
+    from app.tasks.schedule_commands import ScheduleCommands
 
     client = await _client()
     user, tenant_id = await _register(client, "SrcDelPaused")
@@ -434,8 +435,8 @@ async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
             )
         source = await _row_source(tenant_id, _name("paused-source"))
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
-            await AgentTaskManager().update_by_id(task.id, is_active=False)
+            assert await add_schedule_sources(task.id, [source.id]) == 1
+            await ScheduleCommands().stop(task.id, is_active=False)
 
         token = await _csrf(client, f"/sources/{source.id}")
         resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -447,9 +448,9 @@ async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
         with tenant_scope(bypass=True):
             assert await Source.objects.get(id=source.id) is not None
         with tenant_scope(tenant_id):
-            row = await AgentTask.objects.get(id=task.id)
+            row = await schedule_rows.get(id=task.id)
             assert row is not None and row.is_active is False
-            assert await AgentTaskManager().get_sources(task.id) == [source.id]
+            assert await get_schedule_sources(task.id) == [source.id]
         from types import SimpleNamespace
 
         from app.jobs.handlers import _resolve_sources
@@ -477,8 +478,6 @@ async def test_delete_refusal_names_every_active_task_in_the_plural():
     active reader, not just the first.
     """
     from app.core.permissions import service_permission_scope
-    from app.models import AgentTask
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
     client = await _client()
     user, tenant_id = await _register(client, "SrcDelPlural")
@@ -503,8 +502,8 @@ async def test_delete_refusal_names_every_active_task_in_the_plural():
             )
         source = await _row_source(tenant_id, _name("shared-source"))
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            assert await AgentTaskManager().add_sources(first.id, [source.id]) == 1
-            assert await AgentTaskManager().add_sources(second.id, [source.id]) == 1
+            assert await add_schedule_sources(first.id, [source.id]) == 1
+            assert await add_schedule_sources(second.id, [source.id]) == 1
 
         token = await _csrf(client, f"/sources/{source.id}")
         resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -517,7 +516,7 @@ async def test_delete_refusal_names_every_active_task_in_the_plural():
         with tenant_scope(bypass=True):
             assert await Source.objects.get(id=source.id) is not None
         with tenant_scope(tenant_id):
-            rows = {task_id: await AgentTask.objects.get(id=task_id) for task_id in (first.id, second.id)}
+            rows = {task_id: await schedule_rows.get(id=task_id) for task_id in (first.id, second.id)}
         assert all(row is not None and row.is_active is True for row in rows.values())
     finally:
         if source is not None:
@@ -628,7 +627,6 @@ async def test_delete_refuses_a_task_owned_query_lane():
 async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
     """A paused owner with no explicit link leaves a deletable orphan lane."""
     from app.core.permissions import service_permission_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.types import SourceType
 
     client = await _client()
@@ -667,7 +665,7 @@ async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
         assert "удалён вместе с его аналитикой" in response.text
         with tenant_scope(tenant_id):
             assert await Source.objects.get(id=source.id) is None
-            paused = await AgentTaskManager().get(id=task.id)
+            paused = await schedule_rows.get(id=task.id)
         source = None
         assert paused is not None and paused.is_active is False and paused.last_error is None
     finally:
@@ -689,7 +687,8 @@ async def test_delete_refuses_a_source_an_active_task_reads():
     task no longer blocks: its schedule is off, the source may be retired.
     """
     from app.core.permissions import service_permission_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
+    from app.services.collection.schedule_sources import get_schedule_sources
+    from app.tasks.schedule_commands import ScheduleCommands
 
     client = await _client()
     user, tenant_id = await _register(client, "SrcDelActive")
@@ -708,7 +707,7 @@ async def test_delete_refuses_a_source_an_active_task_reads():
             )
         source = await _row_source(tenant_id, _name("in-use"))
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            assert await AgentTaskManager().add_sources(task.id, [source.id]) == 1
+            assert await add_schedule_sources(task.id, [source.id]) == 1
 
         # The page says so up front: no delete action, the task named instead.
         detail = await client.get(f"/sources/{source.id}")
@@ -729,7 +728,7 @@ async def test_delete_refuses_a_source_an_active_task_reads():
 
         # A paused task is still blocked when this is its last explicit source.
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
-            await AgentTaskManager().update_by_id(task.id, is_active=False)
+            await ScheduleCommands().stop(task.id, is_active=False)
         token = await _csrf(client, f"/sources/{source.id}")
         resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
         assert resp.status_code == 200
@@ -738,7 +737,7 @@ async def test_delete_refuses_a_source_an_active_task_reads():
         with tenant_scope(bypass=True):
             assert await Source.objects.get(id=source.id) is not None
         with tenant_scope(tenant_id):
-            assert await AgentTaskManager().get_sources(task.id) == [source.id]
+            assert await get_schedule_sources(task.id) == [source.id]
     finally:
         if source is not None:
             await _drop_source(source.id)

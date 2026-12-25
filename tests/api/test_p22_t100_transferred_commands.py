@@ -18,6 +18,7 @@ from cli.commands.tasks import EXIT_TARGET_UNRESOLVED, task_app
 from cli.commands.work_tasks import app as worktasks
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -96,7 +97,7 @@ async def test_confirmed_delete_does_not_release_old_writer(client, transferred,
     response = await client.patch(f"/api/v1/tasks/{schedule_id}/pause?resume=true")
     assert response.status_code == 409
     with workspace.scope():
-        legacy = await AgentTask.objects.get(id=schedule_id)
+        legacy = await schedule_rows.get(id=schedule_id)
         assert not legacy.is_active and legacy.next_run_at is None
     async with async_session_maker() as db:
         alias = (
@@ -156,7 +157,7 @@ async def test_cli_refuses_old_writer_then_member_controls_only_reviewed_schedul
     assert resumed.exit_code == 0, (resumed.output, resumed.exception)
     assert json.loads(resumed.stdout)["enabled"]
     with workspace.scope():
-        assert not (await AgentTask.objects.get(id=schedule_id)).is_active
+        assert not (await schedule_rows.get(id=schedule_id)).is_active
 
 
 async def test_member_revision_history_sync_and_append_only_rollback(client, workspace, vk_sources):
@@ -271,7 +272,7 @@ async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, tr
         response = await AgentTaskAdmin()._run_task_now(request, schedule_id)
         assert response.status_code == 303
         assert request.session["admin_message"]["type"] == "error"
-        assert not (await AgentTask.objects.get(id=schedule_id)).is_active
+        assert not (await schedule_rows.get(id=schedule_id)).is_active
 
     async with async_session_maker() as db:
         trigger = await db.get(TaskTrigger, armed.trigger_id)
@@ -386,7 +387,7 @@ async def test_installed_cli_exposes_member_commands_and_never_mutates_by_name(d
         assert result.exit_code == EXIT_TARGET_UNRESOLVED, (result.output, result.exception)
         assert f"resolve agent {schedule.id}" in result.output
     with workspace.scope():
-        current = await AgentTask.objects.get(id=schedule.id)
+        current = await schedule_rows.get(id=schedule.id)
         assert current and not current.is_active and current.cron_expr == "0 8 * * *"
     for command in ("add", "collect", "digest", "analyze", "prune", "learn", "reflect"):
         args = ["task", "--operator-user", str(operator.id), "--output", "json", command, "--tenant", str(tenant)]
@@ -435,7 +436,7 @@ async def test_retired_v1_never_creates_or_launches_and_preserves_reads(client, 
         assert (await client.get(detail["resolve"])).status_code == 404
     assert (await client.get(old)).json()["name"] == row.name
     with workspace.scope():
-        assert not (await AgentTask.objects.get(id=row.id)).is_active
+        assert not (await schedule_rows.get(id=row.id)).is_active
     async with async_session_maker() as db:
         assert not await db.scalar(select(AgentTask.id).filter_by(tenant_id=tenant, name="No copy"))
         assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))

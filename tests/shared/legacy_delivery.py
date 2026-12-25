@@ -119,6 +119,7 @@ async def configure_schedule(
     from sqlalchemy.exc import IntegrityError
 
     from app.tasks.schedule_storage import delivery_paused
+    from tests.shared.legacy_schedules import LegacySchedules
 
     if delivery_paused("social.brief"):
         raise PermissionError("scheduled_delivery_paused")
@@ -126,7 +127,6 @@ async def configure_schedule(
     from app.core.database import async_session_maker
     from app.core.tenant_context import current_tenant_id
     from app.models import AgentTask, MorningBriefSettings
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.job_manager import JobManager
     from app.services.social import brief_writer
     from app.services.tenancy.limits import require_schedule_capacity
@@ -213,7 +213,7 @@ async def configure_schedule(
                     task.next_run_at = next_at
                 else:
                     await require_schedule_capacity(session, tenant_id)
-                    manager = AgentTaskManager()
+                    manager = LegacySchedules()
                     values = await manager._apply_tenant(
                         session,
                         {

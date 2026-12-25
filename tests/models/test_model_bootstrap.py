@@ -61,7 +61,10 @@ def test_canonical_classes_keep_facade_identity_and_manager_binding(domain):
         assert cls is getattr(importlib.import_module(f"app.models.{domain}"), name)
         assert cls is getattr(importlib.import_module(f"app.models.{domain}.{module}"), name)
         assert cls.__module__ == f"app.models.{domain}.{module}"
-        assert cls.objects.model is cls
+        if name == "AgentTask":
+            assert "objects" not in vars(cls) and cls.objects is None
+        else:
+            assert cls.objects.model is cls
         assert sum(mapper.class_ is cls for mapper in public.Base.registry.mappers) == 1
 
 

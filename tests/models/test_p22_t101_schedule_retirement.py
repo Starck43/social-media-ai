@@ -41,3 +41,12 @@ def test_historical_fixtures_do_not_register_schedule_operations(module):
     import_module("tests.shared." + module)
     assert "objects" not in vars(AgentTask)
     assert "app.models.managers.agent_task_manager" not in sys.modules
+
+
+def test_commands_never_acquire_an_orm_or_historical_write_surface():
+    from app.models.managers.base_manager import BaseManager
+    from app.tasks.schedule_commands import ScheduleCommands
+
+    assert not issubclass(ScheduleCommands, BaseManager)
+    for method in ("model", "get_queryset", "create", "update_by_id", "delete", "add_sources", "set_sources"):
+        assert not hasattr(ScheduleCommands, method)

@@ -24,10 +24,11 @@ import pytest
 
 from app.agent.toolset import scenarios as tools
 from app.core.tenant_context import tenant_scope
-from app.models import AgentScenario, AgentTask
+from app.models import AgentScenario
 from app.models.managers.agent_memory_manager import agent_memory
 from app.services.ai import scenario_prefs
 from app.services.ai.scenario_templates import TEMPLATES, expand_template, list_templates
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 
@@ -350,7 +351,7 @@ async def test_delete_reports_the_tasks_that_lose_their_scenario(owned_schedules
     assert await AgentScenario.objects.get(id=row.id) is None
 
     with tenant_scope(bypass=True):
-        remaining = await AgentTask.objects.get(id=task.id)
+        remaining = await schedule_rows.get(id=task.id)
     assert remaining is not None and remaining.agent_scenario_id is None
 
 
@@ -508,7 +509,7 @@ async def test_task_add_stores_targets_in_payload_and_warns(owned_schedules) -> 
             brands=["Арт-Сервис"],
         )
         owned_schedules.append(ok["id"])
-        stored = await AgentTask.objects.get(name=name)
+        stored = await schedule_rows.get(name=name)
         stored_payload = dict(stored.payload or {})
 
     assert ok["status"] == "created"

@@ -54,7 +54,6 @@ def test_domain_paths_single_mapper_manager_and_tenant_scope_preserved(name):
     public = importlib.import_module("app.models")
     domain = importlib.import_module("app.models.scheduling")
     leaf = importlib.import_module(f"app.models.scheduling.{module}")
-    manager_module = importlib.import_module(f"app.models.managers.{module}_manager")
     cls = getattr(public, name)
     assert cls is getattr(domain, name) is getattr(leaf, name)
     assert name in public.__all__ and name in domain.__all__
@@ -65,7 +64,11 @@ def test_domain_paths_single_mapper_manager_and_tenant_scope_preserved(name):
     assert cls.__tenant_scoped__
     assert "tenant_id" in cls.__table__.c
     assert sum(mapper.class_.__name__ == name for mapper in public.Base.registry.mappers) == 1
-    assert isinstance(cls.objects, getattr(manager_module, f"{name}Manager")) and cls.objects.model is cls
+    if name == "AgentTask":
+        assert "objects" not in vars(cls) and cls.objects is None
+    else:
+        manager_module = importlib.import_module(f"app.models.managers.{module}_manager")
+        assert isinstance(cls.objects, getattr(manager_module, f"{name}Manager")) and cls.objects.model is cls
 
 
 @pytest.mark.parametrize("name", MODELS)
@@ -199,9 +202,9 @@ assert 'app.models.managers.agent_task_manager' not in sys.modules
 from app.models import AgentTask
 from app.models.scheduling import AgentTask as exported
 assert 'app.models.managers.agent_task_manager' not in sys.modules
-manager = AgentTask.objects
-assert manager is exported.objects and manager.model is AgentTask
-assert not hasattr(AgentTask(), 'objects')
+assert AgentTask is exported
+assert 'objects' not in vars(AgentTask)
+assert AgentTask.objects is AgentTask().objects is None
 """
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
@@ -215,7 +218,7 @@ assert not hasattr(AgentTask(), 'objects')
         "app.models.scheduling.job",
         "app.models.notifications.digest_run",
         "app.models.actions.agent_action",
-        "app.models.managers.agent_task_manager",
+        "app.tasks.schedule_commands",
         "app.models.managers.job_manager",
     ],
 )
@@ -230,7 +233,10 @@ domain = importlib.import_module('app.models.scheduling')
 for name, module in json.loads(sys.argv[2]).items():
     cls = getattr(public, name)
     assert cls is getattr(domain, name) is getattr(importlib.import_module(f'app.models.scheduling.{module}'), name)
-    assert cls.objects.model is cls
+    if name == 'AgentTask':
+        assert 'objects' not in vars(cls) and cls.objects is None
+    else:
+        assert cls.objects.model is cls
     assert sum(mapper.class_.__name__ == name for mapper in public.Base.registry.mappers) == 1
 assert domain.agent_task_sources is importlib.import_module('app.models.scheduling.agent_task').agent_task_sources
 """

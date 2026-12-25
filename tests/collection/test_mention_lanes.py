@@ -32,12 +32,13 @@ import pytest
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import AgentTask, CollectionLaneRun, Platform, Source
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.collection.intent import parse_collection_intent
 from app.services.collection.mention_lanes import mention_lane_queries, mention_note
 from app.services.collection.planner import query_source_spec
+from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.types import SourceType
 from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule
@@ -132,7 +133,7 @@ async def _make_task(workspace, payload: dict[str, Any]) -> AgentTask:
 
 async def _load(task_id: int):
     """The task with its linked sources — the step reads the links from it."""
-    return await AgentTask.objects.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
+    return await schedule_rows.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
 
 
 def _payload(**collection: Any) -> dict[str, Any]:
@@ -169,7 +170,7 @@ async def test_a_phrase_without_a_lane_gets_a_task_owned_lane(workspace, task, p
         assert lane.owner_task_id == task.id
         assert lane.params == {"query": "доставка", "mode": "auto"}
         assert lane.is_active is True
-        assert await AgentTaskManager().get_sources(task.id) == [lane.id]
+        assert await get_schedule_sources(task.id) == [lane.id]
 
 
 @pytest.mark.tenancy
@@ -186,7 +187,7 @@ async def test_a_second_run_creates_no_duplicate_and_changes_no_link(workspace, 
         assert second["linked"] == 0, "a steady-state re-run writes no link"
         lanes = await Source.objects.filter(owner_task_id=task.id)
         assert len(lanes) == 1
-        assert await AgentTaskManager().get_sources(task.id) == [lanes[0].id]
+        assert await get_schedule_sources(task.id) == [lanes[0].id]
 
 
 @pytest.mark.tenancy
@@ -225,7 +226,7 @@ async def test_a_lane_owned_by_another_task_is_refused_not_taken(workspace, task
             assert row.owner_task_id == other.id, "another task's lane is never taken over"
             assert row.params == {"query": "доставка", "mode": "user"}
             assert row.is_active is True
-            assert foreign.id not in await AgentTaskManager().get_sources(task.id)
+            assert foreign.id not in await get_schedule_sources(task.id)
         finally:
             await delete_legacy_schedule(other.id)
 
@@ -256,7 +257,7 @@ async def test_any_mode_produces_one_lane_per_phrase(workspace, task, platform) 
         assert summary["created"] == 2
         lanes = await Source.objects.filter(owner_task_id=task.id)
         assert sorted(row.params["query"] for row in lanes) == ["доставка", "пицца"]
-        assert sorted(await AgentTaskManager().get_sources(task.id)) == sorted(row.id for row in lanes)
+        assert sorted(await get_schedule_sources(task.id)) == sorted(row.id for row in lanes)
 
 
 @pytest.mark.tenancy
@@ -271,7 +272,7 @@ async def test_a_dry_run_creates_nothing_and_reports_the_missing_phrases(workspa
         assert summary["missing"] == ["доставка", "пицца"]
         assert "сухой прогон" in summary["note"]
         assert await Source.objects.filter(owner_task_id=task.id) == []
-        assert await AgentTaskManager().get_sources(task.id) == []
+        assert await get_schedule_sources(task.id) == []
 
 
 # --- per-source evidence rows (real database) ---------------------------------
@@ -331,7 +332,7 @@ async def test_a_collected_wall_source_writes_one_evidence_row(workspace, task, 
     )
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         await update_legacy_schedule(task.id, payload={"collection": {"limit": 2}})
-        assert await AgentTaskManager().add_sources(task.id, [wall_source.id]) == 1
+        assert await add_schedule_sources(task.id, [wall_source.id]) == 1
 
         payload = await _claimed_payload(task)
         stats = await handle_collect(payload)
@@ -363,7 +364,7 @@ async def test_a_failed_source_writes_a_bounded_error_code(workspace, wall_sourc
     with tenant_scope(workspace.tenants[0].id), operator_permission_scope():
         task = await _make_task(workspace, {"collection": {"limit": 2}})
         try:
-            assert await AgentTaskManager().add_sources(task.id, [wall_source.id]) == 1
+            assert await add_schedule_sources(task.id, [wall_source.id]) == 1
 
             stats = await handle_collect(await _claimed_payload(task))
 

@@ -29,7 +29,7 @@ import pytest
 
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Platform, Source
+from app.models import Platform, Source
 from app.services.collection.lane_import import (
     KIND_COMMUNITY,
     KIND_PERSON,
@@ -41,6 +41,7 @@ from app.services.collection.lane_import import (
     resolve_lane_targets,
 )
 from app.types import SourceType
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.platform_catalog import shared_platform
@@ -461,7 +462,7 @@ async def task(workspace):
 
 async def _load(task_id: int):
     """The task with its linked sources — the planner reads both."""
-    return await AgentTask.objects.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
+    return await schedule_rows.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
 
 
 async def _linked_ids(task_id: int):

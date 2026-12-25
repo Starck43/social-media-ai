@@ -11,7 +11,9 @@ from app.services import task_creation, task_preparation
 from app.services.planner.legacy_migration import project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.workspace import task_surface
+from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared import legacy_assignment
+from tests.shared.legacy_schedules import schedule_rows
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy
@@ -81,7 +83,6 @@ async def test_historical_assignment_shares_card_and_keeps_result_scoped(workspa
 async def test_retired_schedule_create_does_not_insert_even_with_grants(workspace, entry):
     from app.core.permissions import operator_permission_scope
     from app.core.tenant_context import tenant_scope
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.schedule_storage import ScheduleRetired
 
     tenant = workspace.tenants[0].id
@@ -89,21 +90,21 @@ async def test_retired_schedule_create_does_not_insert_even_with_grants(workspac
     if entry == "operator":
         with tenant_scope(tenant), operator_permission_scope():
             with pytest.raises(ScheduleRetired, match="retired_schedule_create"):
-                await AgentTask.objects.create(**values)
+                await ScheduleCommands().reject_create(**values)
     elif entry == "bypass":
         with tenant_scope(bypass=True), pytest.raises(ScheduleRetired, match="retired_schedule_create"):
-            await AgentTask.objects.create(**values)
+            await ScheduleCommands().reject_create(**values)
     elif entry == "bound":
         with workspace.scope(), pytest.raises(ScheduleRetired, match="retired_schedule_create"):
-            await AgentTask.objects.create(**values)
+            await ScheduleCommands().reject_create(**values)
     else:
         with workspace.scope():
             async with async_session_maker() as db, db.begin():
                 with pytest.raises(ScheduleRetired, match="retired_schedule_create"):
-                    await AgentTaskManager().create(**values, session=db)
+                    await ScheduleCommands().reject_create(**values, session=db)
                 assert await db.scalar(select(AgentTask.id).filter_by(tenant_id=tenant)) is None
     with workspace.scope():
-        assert not await AgentTask.objects.filter(tenant_id=tenant).exists()
+        assert not await schedule_rows.filter(tenant_id=tenant).exists()
         assert not await Job.objects.filter(tenant_id=tenant).exists()
 
 
@@ -116,7 +117,7 @@ async def test_historical_insert_keeps_grants_scope_validation_and_caller_rollba
 
     values = dict(name="Historical assignment", cron_expr="@once", job_type="collect")
     with workspace.scope(grants=workspace_grants("viewer")):
-        for create in (AgentTask.objects.create, create_legacy_schedule):
+        for create in (ScheduleCommands().reject_create, create_legacy_schedule):
             with pytest.raises(PermissionDeniedError, match="agenttask.create"):
                 await create(session=object(), **values)
     with workspace.scope(1):
@@ -126,7 +127,7 @@ async def test_historical_insert_keeps_grants_scope_validation_and_caller_rollba
             await create_legacy_schedule(**values, tenant_id=workspace.tenants[1].id)
         with pytest.raises(ValueError, match="Scenario is unavailable"):
             await create_legacy_schedule(**values, agent_scenario_id=foreign.id)
-        for create in (AgentTask.objects.create, create_legacy_schedule):
+        for create in (ScheduleCommands().reject_create, create_legacy_schedule):
             with pytest.raises(ValueError, match="server-managed"):
                 await create(**values, launch_key="forged")
             with pytest.raises(ValueError, match="relationships"):
@@ -136,4 +137,4 @@ async def test_historical_insert_keeps_grants_scope_validation_and_caller_rollba
             assert task.tenant_id == workspace.tenants[0].id
             assert await db.scalar(select(AgentTask.id).filter_by(name=values["name"])) == task.id
             await db.rollback()
-        assert not await AgentTask.objects.filter(name=values["name"]).exists()
+        assert not await schedule_rows.filter(name=values["name"]).exists()

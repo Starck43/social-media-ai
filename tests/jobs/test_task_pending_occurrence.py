@@ -40,13 +40,15 @@ from app.models import (
     User,
     WorkspaceRole,
 )
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.base_manager import BaseManager
 from app.models.managers.job_manager import JobManager
+from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
+from app.tasks.schedule_commands import ScheduleChecks, ScheduleCommands
 from app.tasks.schedule_storage import ScheduleRetired
 from app.types import AgentActionType, BotTriggerType, SourceType
 from tests.shared import legacy_enqueue
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules
@@ -130,13 +132,13 @@ async def task_job_ids(tenant: Tenant, task: AgentTask) -> set[int]:
 
 async def stored_task(tenant: Tenant, task: AgentTask) -> AgentTask | None:
     with tenant_scope(tenant.id):
-        return await AgentTask.objects.get(id=task.id)
+        return await schedule_rows.get(id=task.id)
 
 
 async def update_task(tenant: Tenant, task: AgentTask, **changes) -> AgentTask | None:
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
         if len(changes) == 1 and changes.get("is_active") is False:
-            return await AgentTask.objects.update_by_id(task.id, **changes)
+            return await ScheduleCommands().stop(task.id, **changes)
         return await update_legacy_schedule(task.id, **changes)
 
 
@@ -154,10 +156,9 @@ async def make_source(tenant: Tenant, name: str) -> Source:
 
 async def mutate_sources(tenant: Tenant, task: AgentTask, kind: str, source_ids: list[int]) -> int:
     with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
-        manager = AgentTaskManager()
         if kind == "set":
             return await LegacySourceLinks().set_sources(task.id, source_ids)
-        return await manager.add_sources(task.id, source_ids)
+        return await add_schedule_sources(task.id, source_ids)
 
 
 async def make_source_task(tenant: Tenant) -> AgentTask:
@@ -279,7 +280,7 @@ async def replay_actor(workspace):
         # task/billing bindings and jobs before its principal. The workspace
         # fixture then clears its audit evidence and the workspace itself.
         with tenant_scope(workspace.id), service_permission_scope("agenttask", "delete"):
-            for task in await AgentTask.objects.all():
+            for task in await schedule_rows.all():
                 await delete_legacy_schedule(task.id)
             await Job.objects.delete()
         await User.objects.delete_by_id(user.id)
@@ -473,7 +474,7 @@ async def test_source_link_change_drops_the_stale_pending_job(workspace, kind, t
 
     assert changed == len(set(source_ids)), "the manager reports the ids it was asked to link"
     with tenant_scope(tenant.id):
-        assert await AgentTaskManager().get_sources(task.id) == expected, "membership is the requested one"
+        assert await get_schedule_sources(task.id) == expected, "membership is the requested one"
     remaining = await task_job_ids(tenant, task)
     if drops_pending:
         assert pending.id not in remaining
@@ -508,7 +509,7 @@ async def test_foreign_workspace_source_is_rejected_without_touching_links_or_oc
         await Tenant.objects.delete_by_id(other.id)
 
     with tenant_scope(tenant.id):
-        assert await AgentTaskManager().get_sources(task.id) == [linked.id], "the rejected links changed nothing"
+        assert await get_schedule_sources(task.id) == [linked.id], "the rejected links changed nothing"
     assert await task_job_ids(tenant, task) == {pending.id}, "a rejected mutation must not drop the occurrence"
 
 
@@ -535,7 +536,7 @@ async def test_retired_bulk_update_preserves_both_queues_and_history(workspace):
 
         with tenant_scope(tenant.id), service_permission_scope("agenttask", "update"):
             with pytest.raises(ScheduleRetired, match="retired_schedule_bulk_update"):
-                await AgentTaskManager().update(dry_run=True)
+                await ScheduleCommands().reject_bulk_update(dry_run=True)
 
         assert await task_job_ids(tenant, first) == {pending.id, retained.id, running.id}
         assert await task_job_ids(tenant, second) == {queued.id, done.id}
@@ -554,7 +555,7 @@ async def test_retired_bulk_update_preserves_both_queues_and_history(workspace):
 async def test_generic_batch_writes_refuse_schedules(workspace, generic, operation):
     task = await make_task(workspace)
     queued = await make_job(workspace, task)
-    manager = BaseManager(AgentTask) if generic else AgentTask.objects
+    manager = BaseManager(AgentTask) if generic else schedule_rows
     right = "create" if operation == "insert" else "update"
     with tenant_scope(workspace.id), service_permission_scope("agenttask", right):
         with pytest.raises(PermissionError, match="AgentTask"):
@@ -800,7 +801,7 @@ async def test_deletion_that_wins_the_row_lock_leaves_admission_with_nothing(wor
     pending = await make_job(tenant, task)
     locked = asyncio.Event()
     release_deletion = asyncio.Event()
-    original_lock = AgentTaskManager._lock_task_for_mutation
+    original_lock = ScheduleChecks._lock_task_for_mutation
 
     async def gated_lock(self, session, task_id):
         current = await original_lock(self, session, task_id)
@@ -809,7 +810,7 @@ async def test_deletion_that_wins_the_row_lock_leaves_admission_with_nothing(wor
             await release_deletion.wait()
         return current
 
-    monkeypatch.setattr(AgentTaskManager, "_lock_task_for_mutation", gated_lock)
+    monkeypatch.setattr(ScheduleChecks, "_lock_task_for_mutation", gated_lock)
     admission_entered = asyncio.Event()
     deletion = asyncio.create_task(delete_task(tenant, task))
     admission = None
@@ -939,7 +940,7 @@ async def test_source_replacement_that_commits_wins_the_admission_race(workspace
     assert [job.id for job in jobs] == [receipt["job"].id]
     assert stale.id not in {job.id for job in jobs}, "the replaced occurrence is stale"
     with tenant_scope(tenant.id):
-        assert await AgentTaskManager().get_sources(task.id) == new_ids
+        assert await get_schedule_sources(task.id) == new_ids
 
 
 async def test_source_replacement_that_rolls_back_keeps_old_membership_and_occurrence(workspace):
@@ -963,7 +964,7 @@ async def test_source_replacement_that_rolls_back_keeps_old_membership_and_occur
         await session.close()
 
     with tenant_scope(tenant.id):
-        assert await AgentTaskManager().get_sources(task.id) == [old.id]
+        assert await get_schedule_sources(task.id) == [old.id]
     assert await task_job_ids(tenant, task) == {pending.id}, "the cleanup rolled back with the mutation"
 
     busy = await admit_manual(tenant, task)
@@ -980,4 +981,4 @@ async def test_source_replacement_that_rolls_back_keeps_old_membership_and_occur
     jobs = await task_jobs(tenant, task)
     assert {job.id: job.status for job in jobs} == {pending.id: "done", receipt["job"].id: "pending"}
     with tenant_scope(tenant.id):
-        assert await AgentTaskManager().get_sources(task.id) == [old.id]
+        assert await get_schedule_sources(task.id) == [old.id]

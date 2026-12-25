@@ -34,6 +34,7 @@ from app.services.notifications.messenger import messenger_service
 from app.services.social import protected_brief_handoff as protected
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import JOB_TYPE, admit_due, save_settings
+from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_enqueue import tick_tenant
 from tests.shared.payer_cleanup import purge_task_payer_consents
@@ -182,7 +183,7 @@ async def test_exact_two_v2_receipts_and_first_restored_v1_preserve_original_ali
             await _opened(case.tenant, case.user, eid, expected_origin=origin, due=due)
         # The canonical legacy pause still works after restoration. It
         # does not use native settings revocation or remove the tombstone.
-        paused = await AgentTask.objects.update_by_id(alias.id, is_active=False)
+        paused = await ScheduleCommands().stop(alias.id, is_active=False)
         assert paused is not None and not paused.is_active
     with tenant_scope(case.tenant):
         assert (await tick_tenant(case.tenant, now=LATE + 4 * DAY, tz="Europe/Kirov"))["enqueued"] == 0

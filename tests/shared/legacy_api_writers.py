@@ -10,9 +10,9 @@ from app.api.deps import require_model_perm
 from app.api.v1.endpoints.tasks import _task_response, _write_conflict
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask
 from app.services.planner.legacy_migration import LegacyExecutionTransferred
 from app.types import ActionType
+from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_inputs import (
     TaskCreate,
     TaskPlanRunRequest,
@@ -141,7 +141,7 @@ async def create_task(
     from tests.shared.legacy_task_edits import update_legacy_schedule
 
     # Check for duplicate name in workspace
-    existing = await AgentTask.objects.filter(name=request.name).first()
+    existing = await schedule_rows.filter(name=request.name).first()
     if existing:
         raise HTTPException(status_code=409, detail=f"Task '{request.name}' already exists")
 
@@ -283,7 +283,7 @@ async def create_task(
                     detail=f"Task {task.id} was saved inactive; configure personal billing and consent before activation.",
                 ) from error
             await update_legacy_schedule(task.id, is_active=True)
-            task = await AgentTask.objects.get(id=task.id)
+            task = await schedule_rows.get(id=task.id)
 
     return _task_response(task)
 
@@ -296,7 +296,7 @@ async def update_task(
     """Update a task — only provided fields are changed."""
     from tests.shared.legacy_task_edits import update_legacy_schedule
 
-    task = await AgentTask.objects.get(id=task_id)
+    task = await schedule_rows.get(id=task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -404,7 +404,7 @@ async def update_task(
     finally:
         await session.close()
 
-    task = await AgentTask.objects.get(id=task_id)
+    task = await schedule_rows.get(id=task_id)
     return _task_response(task)
 
 
@@ -415,7 +415,7 @@ async def delete_task(
     """Delete a task."""
     from tests.shared.legacy_task_deletion import delete_legacy_schedules
 
-    task = await AgentTask.objects.get(id=task_id)
+    task = await schedule_rows.get(id=task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -435,7 +435,7 @@ async def pause_task(
     """Pause or resume a task."""
     from tests.shared.legacy_task_edits import update_legacy_schedule
 
-    task = await AgentTask.objects.get(id=task_id)
+    task = await schedule_rows.get(id=task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -446,7 +446,7 @@ async def pause_task(
             await update_legacy_schedule(task_id, is_active=resume)
     except LegacyExecutionTransferred as error:
         raise _write_conflict(error.schedule_id, "POST /api/v2/tasks/{task_id}/schedule") from None
-    task = await AgentTask.objects.get(id=task_id)
+    task = await schedule_rows.get(id=task_id)
     return _task_response(task)
 
 
@@ -459,7 +459,7 @@ async def run_task(
     from app.jobs.dispatcher import run_job_now
     from tests.shared.legacy_enqueue import enqueue_task_run
 
-    task = await AgentTask.objects.get(id=task_id)
+    task = await schedule_rows.get(id=task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 

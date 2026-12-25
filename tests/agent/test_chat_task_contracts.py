@@ -26,9 +26,9 @@ import pytest
 from app import models as model_package
 from app.agent.tools import get_tool, tool_specs
 from app.core import database as database_module
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.tasks import cron as cron_module
 from tests.shared import legacy_agent_writers, legacy_task_creation, legacy_task_edits
+from tests.shared.legacy_schedules import LegacySchedules
 from tests.shared.legacy_source_links import LegacySourceLinks
 
 TASK_NAME = "chat-task"
@@ -166,7 +166,7 @@ class _SourceWriteTrace:
         """
 
         async def set_sources(manager_self, task_id, source_ids, session=None):
-            assert isinstance(manager_self, AgentTaskManager)
+            assert isinstance(manager_self, LegacySchedules)
             available = {row.id: row for row in self.sources.rows}
             if any(
                 source_id not in available
@@ -229,7 +229,7 @@ def install(monkeypatch):
         trace = _SourceWriteTrace(source_store)
         session.participants = [task_store, trace]
 
-        monkeypatch.setattr(model_package, "AgentTask", _model(task_store))
+        monkeypatch.setattr("tests.shared.legacy_schedules.schedule_rows", task_store)
         monkeypatch.setattr(legacy_task_creation, "create_legacy_schedule", task_store.create)
         monkeypatch.setattr(legacy_task_edits, "update_legacy_schedule", task_store.update_by_id)
         monkeypatch.setattr(model_package, "Source", _model(source_store))
@@ -248,7 +248,7 @@ def install(monkeypatch):
             assert db_session is session
             assert tenant_id == TENANT_ID
 
-        monkeypatch.setattr(AgentTaskManager, "_lock_task_for_mutation", lock_task)
+        monkeypatch.setattr(LegacySchedules, "_lock_task_for_mutation", lock_task)
         monkeypatch.setattr("app.models.managers.job_manager.JobManager.lock_source_admission", lock_admission)
         monkeypatch.setattr(LegacySourceLinks, "set_sources", trace.patch_target())
         return SimpleNamespace(
@@ -389,7 +389,7 @@ async def test_task_update_merges_after_the_task_lock(install, monkeypatch) -> N
         task.payload = {"brands": ["concurrent"], "collection": {"limit": 20}}
         return task
 
-    monkeypatch.setattr(AgentTaskManager, "_lock_task_for_mutation", locked_current)
+    monkeypatch.setattr(LegacySchedules, "_lock_task_for_mutation", locked_current)
     await legacy_agent_writers.task_update(name=TASK_NAME, period="week")
 
     payload = env.tasks.updates[0]["payload"]

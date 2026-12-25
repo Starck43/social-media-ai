@@ -26,7 +26,6 @@ from app.models import (
     Source,
     TenantUser,
 )
-from app.models.managers.agent_task_manager import AgentTaskManager
 from app.services.notifications.messenger import messenger_service
 from app.services.notifications.reminders import reminder_notifications
 from app.services.social.brief_schedule import (
@@ -34,12 +33,14 @@ from app.services.social.brief_schedule import (
     verify_occurrence_token,
 )
 from app.services.social.morning_brief import SocialBriefRepository, preview
+from app.tasks.schedule_commands import ScheduleCommands
 from app.types import PeriodType, PlatformType, SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief import historical_brief_notifications
 from tests.shared.legacy_brief_dispatch import publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
+from tests.shared.legacy_schedules import schedule_rows
 from tests.support.schema_guard import require_isolated_schema
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -354,9 +355,9 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
         assert task.next_run_at is not None
 
         with pytest.raises(ValueError, match="managed by their schedule form"):
-            await AgentTaskManager().update_by_id(task.id, name="edited outside schedule form")
+            await ScheduleCommands().stop(task.id, name="edited outside schedule form")
         with pytest.raises(ValueError, match="signed morning brief schedule service"):
-            await AgentTaskManager().create(
+            await ScheduleCommands().reject_create(
                 name="Unsigned brief",
                 cron_expr="5 7 * * *",
                 job_type="social.brief",
@@ -531,7 +532,7 @@ async def test_brief_handoff_during_preview_preserves_window_for_current_schedul
             "occurrence_token": brief_schedule.occurrence_token(tenant_id, task.id, token, task.next_run_at),
         }
         with tenant_scope(tenant_id):
-            return await handle_social_brief(payload, load_task=lambda task_id: AgentTask.objects.get(id=task_id))
+            return await handle_social_brief(payload, load_task=lambda task_id: schedule_rows.get(id=task_id))
 
     old = await configure("07:05", "telegram")
 

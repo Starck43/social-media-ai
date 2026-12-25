@@ -352,7 +352,7 @@ def test_detail_lists_only_explicitly_linked_tasks(env: Environment) -> None:
     assert "Связанные с источником задачи" in page
     assert "Задач, в которых указан этот источник, пока нет." in page
     assert "Создать задачу для источника" not in page
-    assert "source_id=" not in page
+    assert "source_id=" not in page and "Добавить задачу" not in page
 
 
 def _automation_context(platform: str, can_connect: bool) -> dict:

@@ -146,10 +146,10 @@ async def enqueue_task_run(
 async def get_due(now: datetime):
     """Observe pre-switch candidates in the current fixture workspace."""
     from app.core.database import async_session_maker
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.tasks.schedule_storage import delivery_paused, legacy_schedules_available
+    from tests.shared.legacy_admission import LegacyAdmission
 
-    tasks = AgentTaskManager()
+    tasks = LegacyAdmission()
     async with async_session_maker() as db:
         if not await legacy_schedules_available(db):
             return []

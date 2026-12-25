@@ -378,8 +378,7 @@ async def test_unlinked_snapshot_matches_worker_and_never_resets_attempts(drill,
                 for source in (shared, lane):
                     db.add(CollectedItem(tenant_id=tenant, source_id=source, content_hash="a" * 64, analyze_attempts=3))
 
-        manager = AgentTaskManager()
-        assert await manager.get_workspace_active_source_ids() == {shared}
+        assert await LegacyAdmission().get_workspace_active_source_ids() == {shared}
         assert [r.id for r in await _resolve_sources(await _loaded(owner))] == [lane]
         assert [r.id for r in await _resolve_sources(await _loaded(other))] == [shared]
         if kind == "analyze":
@@ -458,8 +457,7 @@ async def test_private_only_workspace_keeps_unlinked_occurrence_pending(drill, w
             other = await _schedule(db, tenant, "No shared sources")
             await _lane(db, workspace, shared, owner_task_id=owner)
             await db.execute(update(Source).filter_by(id=shared).values(is_active=False))
-        manager = AgentTaskManager()
-        assert await manager.get_workspace_active_source_ids() == set()
+        assert await LegacyAdmission().get_workspace_active_source_ids() == set()
         async with async_session_maker() as db:
             assert await required_capabilities(db, {}) == set()
         assert await LegacyAdmission()._admit_task_run(other, now=NOW, expected_next_run_at=NOW, scheduled=True) is None
@@ -505,7 +503,7 @@ async def test_canonical_custody_is_a_dependency_without_generic_access(drill, w
                 ]
                 readers = await current_source_reader_keys(db, tenant, [lane, shared, foreign])
                 assert (await db.execute(select(readers))).all() == [(lane, task.id)]
-            assert await AgentTaskManager().get_workspace_active_source_ids() == {shared}
+            assert await LegacyAdmission().get_workspace_active_source_ids() == {shared}
             assert [r.id for r in await _resolve_sources(None)] == [shared]
             assert not await _resolve_sources(None, {"source_ids": [shared, lane]})
 

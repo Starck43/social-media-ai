@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from bs4 import BeautifulSoup
 from jinja2 import Environment, FileSystemLoader
 from playwright.sync_api import expect, sync_playwright
 
@@ -141,7 +143,15 @@ def _sample_models() -> list[dict]:
     ]
 
 
-def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage: dict | None = None, models=None):
+def _render_editor(
+    *,
+    create: bool = True,
+    scenario_id: int | None = None,
+    usage: dict | None = None,
+    models=None,
+    active: bool = True,
+    task_create: bool = True,
+):
     env = _jinja_env()
     models_list = _sample_models() if models is None else models
     draft = ScenarioDraft(
@@ -149,7 +159,7 @@ def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage
         description="Отзывы клиентов",
         task_type="social",
         thinking_effort="medium",
-        is_active=True,
+        is_active=active,
         content_types=ScenarioBuilder.content_types_for_media(True),
         analysis_types=["sentiment", "keywords"],
         base_prompt="Проанализируй отзывы: {text}" if not create else None,
@@ -204,7 +214,7 @@ def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage
         "templates": [],
     }
     html = env.get_template("web/scenario_wizard.html").render(
-        perms=_FakePerms(),
+        perms=_FakePerms(task_create=task_create),
         csrf="csrf-token-1",
         create=create,
         scenario_id=scenario_id,
@@ -284,6 +294,27 @@ def test_list_template_renders_flat_task_type_groups_without_nesting():
     assert 'data-scenario-group="social"' in html
     assert 'data-scenario-group="mail"' in html
     assert "<details" not in html, "flat grouping must not nest groups inside accordions"
+
+
+@pytest.mark.parametrize("active", [True, False])
+@pytest.mark.parametrize("task_create", [True, False])
+def test_saved_scenario_offers_task_prefill_only_when_allowed_and_active(active, task_create):
+    page = _render_editor(create=False, scenario_id=15, usage={"total": 0}, active=active, task_create=task_create)
+    actions = BeautifulSoup(page, "html.parser").select_one(
+        'template[x-teleport="#page-actions"] .scenario-header-actions'
+    )
+    assert actions is not None
+    links = actions.select('a[href^="/web/tasks/new"]')
+    if active and task_create:
+        (link,) = links
+        assert link["href"] == "/web/tasks/new?scenario_id=15" and link.has_attr("data-unified-task-editor")
+    else:
+        assert not links
+    hint = actions.select_one(".scenario-hint")
+    if task_create and not active:
+        assert hint is not None and hint.get_text(strip=True) == "Активируйте сценарий для создания задачи"
+    else:
+        assert hint is None
 
 
 def test_editor_template_contracts_header_buttons_and_clean_controls():

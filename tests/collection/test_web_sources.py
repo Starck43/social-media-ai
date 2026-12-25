@@ -250,10 +250,10 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
         from types import SimpleNamespace
 
         from app.jobs.handlers import _resolve_sources
-        from app.models.managers.agent_task_manager import AgentTaskManager
+        from tests.shared.legacy_admission import LegacyAdmission
 
         with tenant_scope(tenant_id):
-            active = await AgentTaskManager().get_workspace_active_source_ids()
+            active = await LegacyAdmission().get_workspace_active_source_ids()
             resolved = await _resolve_sources(SimpleNamespace(id=task.id, tenant_id=tenant_id, sources=[], payload={}))
         assert visible.id in active
         assert lane.id not in active

@@ -12,7 +12,7 @@ from app.tasks.schedule_storage import (
 from app.types import ActionType
 
 from .base_manager import BaseManager
-from .task_inputs import TaskInputsMixin, has_discovery_inputs
+from .task_inputs import TaskInputsMixin
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -304,61 +304,3 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             .rows()
         )
         return [source_id for _, source_id in rows]
-
-    @staticmethod
-    def _task_effectively_active(task, workspace_active_source_ids) -> bool:
-        """Whether a task is effectively active — i.e. should be scheduled/shown as active.
-
-        A task is effectively active only when all of:
-          - its own `is_active` flag is set;
-          - its scenario (if one is chosen) is active — a deactivated scenario
-            suspends every task bound to it;
-          - if its job type operates on sources (collect/analyze) it has at
-            least one active source: an explicit linked source that is active,
-            or (with no linked sources, which works over "all active sources")
-            any active source in the workspace. Workspace/memory-level types
-            (digest/prune/learn/reflect) never need a source.
-
-        `workspace_active_source_ids` is the set of active source ids in the task's
-        workspace, used only for the "no linked sources" case.
-        """
-        if not getattr(task, "is_active", False):
-            return False
-        scenario = getattr(task, "agent_scenario", None)
-        if scenario is not None and not scenario.is_active:
-            return False
-        if not AgentTaskManager.requires_sources(getattr(task, "job_type", "") or ""):
-            return True
-        payload = getattr(task, "payload", None)
-        plan = payload.get("task_plan") if isinstance(payload, dict) else None
-        if (
-            isinstance(plan, dict)
-            and plan.get("source_scope") == "discovery"
-            and has_discovery_inputs(plan.get("collection"))
-        ):
-            return True
-        linked = task.sources or []
-        if linked:
-            # Explicit links: active iff at least one is active — no fallback.
-            return any(getattr(s, "is_active", True) for s in linked)
-        # No linked sources -> operates over "all active sources".
-        return bool(workspace_active_source_ids)
-
-    async def get_workspace_active_source_ids(self, *, session: AsyncSession | None = None) -> set[int]:
-        """Active non-lane source ids in the current (tenant-scoped) workspace.
-
-        A task-scoped query lane (`owner_task_id` set) is owned by the task that
-        created it. It never counts as a generic source: the "no linked sources
-        means all active" fallback must not let one task collect through
-        another task's search lane.
-        """
-        from app.core.tenant_context import current_tenant_id
-
-        from ..collection.source import Source
-
-        rows = (
-            await Source.objects.filter(Source.available_for_task_binding(current_tenant_id()), session=session)
-            .values(Source.id)
-            .rows()
-        )
-        return {r.id for r in rows}

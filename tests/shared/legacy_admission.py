@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from app.models.managers.agent_task_manager import AgentTaskManager
+from app.models.managers.task_inputs import has_discovery_inputs
 from app.tasks.schedule_storage import delivery_paused, legacy_schedules_available
 
 if TYPE_CHECKING:
@@ -59,6 +60,42 @@ def _busy_admission_receipt(task_id: int, job: Any) -> dict[str, Any]:
 
 class LegacyAdmission(AgentTaskManager):
     """Keep the original transaction isolated from the runtime manager."""
+
+    @staticmethod
+    def _task_effectively_active(task, workspace_active_source_ids) -> bool:
+        """Reproduce pre-switch queue admission for historical fixtures."""
+        if not getattr(task, "is_active", False):
+            return False
+        scenario = getattr(task, "agent_scenario", None)
+        if scenario is not None and not scenario.is_active:
+            return False
+        if not AgentTaskManager.requires_sources(getattr(task, "job_type", "") or ""):
+            return True
+        payload = getattr(task, "payload", None)
+        plan = payload.get("task_plan") if isinstance(payload, dict) else None
+        if (
+            isinstance(plan, dict)
+            and plan.get("source_scope") == "discovery"
+            and has_discovery_inputs(plan.get("collection"))
+        ):
+            return True
+        linked = task.sources or []
+        if linked:
+            # Explicit links: active iff at least one is active — no fallback.
+            return any(getattr(s, "is_active", True) for s in linked)
+        # No linked sources -> operates over "all active sources".
+        return bool(workspace_active_source_ids)
+
+    @staticmethod
+    async def get_workspace_active_source_ids() -> set[int]:
+        """Historical defaults consume active shared sources only."""
+        from app.core.tenant_context import current_tenant_id
+        from app.models.collection.source import Source
+
+        rows = (
+            await Source.objects.filter(Source.available_for_task_binding(current_tenant_id())).values(Source.id).rows()
+        )
+        return {row.id for row in rows}
 
     async def _admit_task_run(
         self,

@@ -46,7 +46,7 @@ def _json_preview(preview: Any) -> Any:
 async def task_list() -> list[dict[str, Any]]:
     from app.services.task_results import schedule_history
 
-    return _schedule_rows(await schedule_history())
+    return _schedule_rows(await schedule_history(summary_only=True))
 
 
 def _schedule_rows(rows):

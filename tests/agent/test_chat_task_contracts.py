@@ -20,15 +20,12 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
 
 import pytest
 
 from app import models as model_package
 from app.agent.tools import get_tool, tool_specs
-from app.agent.toolset import tasks
 from app.core import database as database_module
-from app.core.config import settings
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.tasks import cron as cron_module
 from tests.shared import legacy_agent_writers, legacy_task_creation, legacy_task_edits
@@ -264,31 +261,6 @@ def install(monkeypatch):
         )
 
     return _install
-
-
-async def test_task_list_formats_rows() -> None:
-    next_run = datetime(2026, 10, 22, 6, 30, tzinfo=timezone.utc)
-    row = SimpleNamespace(
-        id=17,
-        name="digest",
-        cron_expr="0 8 * * *",
-        job_type="digest",
-        is_active=True,
-        next_run_at=next_run,
-        last_status="ok",
-    )
-    assert tasks._schedule_rows([row]) == [
-        {
-            "id": 17,
-            "task_url": "/web/tasks/legacy/agent/17",
-            "name": "digest",
-            "cron": "0 8 * * *",
-            "job_type": "digest",
-            "active": True,
-            "next_run_at": next_run.astimezone(ZoneInfo(settings.SCHEDULER_TIMEZONE)).strftime("%d.%m.%Y %H:%M"),
-            "last_status": "ok",
-        }
-    ]
 
 
 def test_task_tools_keep_registration_and_confirmation_metadata() -> None:

@@ -941,7 +941,9 @@ async def test_retired_writes_during_parking(history, workspace, state):
         if state in codes or state == "missing":
             await check(codes.get(state, "legacy_write_retired"))
         async with _park_history(old, mirror, seal=True, archive=False):
-            await check(codes.get(state))
+            with observed_schedule_imports(managers=True) as imports:
+                await check(codes.get(state))
+            assert not imports
             if state in codes:
                 assert (await client.get(resolver)).json()["task"]["id"] == mirror.id != old.id
                 with workspace.scope(1):

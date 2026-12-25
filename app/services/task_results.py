@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from app.core.database import new_session
 from app.core.permissions import get_current_user, has_permission, require_permission
@@ -394,10 +394,95 @@ async def _visible_schedules(db, tenant, schedules):
     ]
 
 
-async def schedule_history(*, limit=None, offset=0):
+async def schedule_write_transferred(task_id: int) -> bool | None:
+    """Return the retired command's transfer flag, or None if no guidance is visible."""
+    from sqlalchemy import and_, select
+
+    from app.models.planner import LegacyTaskId, Task
+    from app.models.planner.legacy import AGENT_NAMESPACE
+    from app.services.planner.canonical_tasks import task_service
+    from app.tasks.schedule_storage import legacy_schedules_available
+
+    tenant = current_tenant_id()
+    if not tenant or is_bypass() or type(task_id) is not int or not 0 < task_id <= 2_147_483_647:
+        return None
+    scope = and_(
+        LegacyTaskId.tenant_id == tenant,
+        LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+        LegacyTaskId.legacy_id == task_id,
+    )
+    owner = LegacyTaskId.details["execution_owner"].as_string()
+    async with new_session() as db:
+        if await legacy_schedules_available(db):
+            # A live row blocks writes even before mapping or after a transferred card is deleted.
+            from app.models import AgentTask
+
+            query = (
+                select(owner)
+                .select_from(AgentTask)
+                .outerjoin(LegacyTaskId, scope)
+                .where(AgentTask.id == task_id, AgentTask.tenant_id == tenant)
+            )
+        else:
+            context = await _history_actor(db)
+            if not context or not task_service.action_allowed(context, ActionType.VIEW):
+                return None
+            _, actor, role = context
+            query = (
+                select(owner)
+                .select_from(LegacyTaskId)
+                .join(Task, (Task.tenant_id == tenant) & (Task.id == LegacyTaskId.task_id))
+                .where(scope, LegacyTaskId.readable_mapping(), task_service.visibility(actor, role))
+            )
+        row = (await db.execute(query)).one_or_none()
+        # A missing owner on an existing row still warrants a refusal with a resolver link.
+        return None if row is None else row[0] == "task_trigger"
+
+
+def _history_target_fields():
+    from sqlalchemy.orm import load_only
+
+    from app.models.planner import Task
+
+    return load_only(
+        Task.recurrence_source, Task.owner_user_id, Task.assignee_id, Task.visibility, Task.version, raiseload=True
+    )
+
+
+def _schedule_columns(schedule, view: Literal["summary", "v1", "configuration", "result"]):
+    """Keep v1 payloads and diagnostics out of the unpaginated agent list."""
+    common = (
+        schedule.id,
+        schedule.name,
+        schedule.cron_expr,
+        schedule.job_type,
+        schedule.is_active,
+        schedule.last_status,
+    )
+    if view == "summary":
+        return *common, schedule.next_run_at
+    if view == "configuration":
+        return *common, schedule.payload
+    if view == "result":
+        return *common, schedule.payload, schedule.launch_job_id
+    if view == "v1":
+        return (
+            *common,
+            schedule.payload,
+            schedule.next_run_at,
+            schedule.last_run_at,
+            schedule.last_error,
+            schedule.agent_scenario_id,
+            schedule.created_at,
+            schedule.updated_at,
+        )
+    raise ValueError("Unknown schedule view")
+
+
+async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
     """Stream in issued ID order. Rejected receipts never consume a page slot."""
     from sqlalchemy import and_, select
-    from sqlalchemy.orm import load_only
+    from sqlalchemy.orm import Bundle
 
     from app.models.planner import LegacyTaskId, Task
     from app.models.planner.legacy import AGENT_NAMESPACE
@@ -415,8 +500,9 @@ async def schedule_history(*, limit=None, offset=0):
         if live:
             from app.models import AgentTask
 
+            fields = _schedule_columns(AgentTask, "summary" if summary_only else "v1")
             query = (
-                select(LegacyTaskId, Task, AgentTask)
+                select(LegacyTaskId, Task, Bundle("schedule", *fields))
                 .select_from(AgentTask)
                 .outerjoin(LegacyTaskId, and_(scope, LegacyTaskId.legacy_id == AgentTask.id))
                 .where(AgentTask.tenant_id == tenant, AgentTask.id > 0)
@@ -441,9 +527,7 @@ async def schedule_history(*, limit=None, offset=0):
                 task_service.visibility(actor, role),
                 mapped,
             ),
-        ).options(
-            load_only(Task.recurrence_source, Task.owner_user_id, Task.assignee_id, Task.visibility, Task.version)
-        )
+        ).options(_history_target_fields())
         # 50 plans × 500 selected IDs = at most 25,000 ID parameters per source query.
         rows = await db.stream(query.execution_options(yield_per=50))
         page = []
@@ -476,13 +560,13 @@ async def schedule_history(*, limit=None, offset=0):
 
 async def schedule_detail(task_id: int):
     async with new_session() as db:
-        schedule = await _history_subject(db, task_id)
+        schedule = await _history_subject(db, task_id, view="v1")
     if isinstance(schedule, _RetainedSchedule) and schedule.created_at is None:
         return None
     return schedule
 
 
-async def _history_subject(db, task_id: int):
+async def _history_subject(db, task_id: int, *, view: Literal["v1", "configuration", "result"] = "result"):
     """Resolve a schedule ID in its original namespace, including pre-mapping receipts."""
     from sqlalchemy import select
 
@@ -513,7 +597,9 @@ async def _history_subject(db, task_id: int):
         if not readable or not task_service.action_allowed(context, ActionType.VIEW):
             return None
         target = await db.scalar(
-            select(Task).where(Task.tenant_id == tenant, Task.id == alias.task_id, task_service.visibility(actor, role))
+            select(Task)
+            .where(Task.tenant_id == tenant, Task.id == alias.task_id, task_service.visibility(actor, role))
+            .options(_history_target_fields())
         )
         if target is None:
             return None
@@ -530,10 +616,10 @@ async def _history_subject(db, task_id: int):
         return None
     from app.models import AgentTask
 
-    query = select(AgentTask).where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
+    query = select(*_schedule_columns(AgentTask, view)).where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
     if row is None:
         query = query.where(~select(LegacyTaskId.id).where(*identity).exists())
-    return await db.scalar(query)
+    return (await db.execute(query)).one_or_none()
 
 
 async def _task_definition(db, task: Any) -> dict[str, Any]:
@@ -589,7 +675,7 @@ async def task_configuration(task_id: int) -> dict | None:
     if type(current_tenant_id()) is not int or is_bypass():
         raise PermissionError("A concrete workspace is required")
     async with new_session() as db:
-        task = await _history_subject(db, task_id)
+        task = await _history_subject(db, task_id, view="configuration")
         return await _task_definition(db, task) if task is not None else None
 
 

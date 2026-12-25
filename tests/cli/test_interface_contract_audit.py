@@ -266,8 +266,32 @@ def _models(*, providers=None, models=None, model=None):
     )
 
 
-def _task_module(path=TASKS):
-    """Load the reader or historical writer with its module-level and function-local imports declared."""
+def _task_reader():
+    """The agent list has access only to the scoped seven-column reader."""
+    task = NS(
+        id=1,
+        name="fixture",
+        job_type="digest",
+        cron_expr="0 9 * * *",
+        is_active=True,
+        next_run_at=None,
+        last_status=None,
+    )
+    history = AsyncMock(return_value=[task])
+    module = _load(
+        TASKS,
+        imports={
+            "app.agent.tools": NS(tool=lambda **kwargs: (lambda fn: fn)),
+            "app.core.config": NS(settings=NS(SCHEDULER_TIMEZONE="UTC")),
+            "app.services.task_contracts": _load(ROOT / "app/services/task_contracts.py"),
+            "app.services.task_results": NS(schedule_history=history),
+        },
+    )
+    return module, history, task
+
+
+def _task_module(path):
+    """Load the historical writer with its module-level and function-local imports declared."""
     from contextlib import asynccontextmanager
 
     task = NS(
@@ -282,9 +306,7 @@ def _task_module(path=TASKS):
         next_run_at=None,
         last_status=None,
     )
-    task.id = 1
     manager = NS(
-        schedule_history=AsyncMock(return_value=[task]),
         get=AsyncMock(return_value=task),
         update_by_id=AsyncMock(),
         add_sources=AsyncMock(return_value=0),
@@ -326,7 +348,6 @@ def _task_module(path=TASKS):
             "app.core.tenant_context": NS(current_tenant_id=lambda: 7),
             "app.core.database": NS(new_session=lambda: session),
             "app.core.config": NS(settings=NS(SCHEDULER_TIMEZONE="UTC")),
-            "app.services.task_results": NS(schedule_history=manager.schedule_history),
             "app.models": NS(
                 AgentTask=NS(id=1, objects=manager),
                 Tenant=NS(objects=NS(get=AsyncMock(return_value=NS()))),
@@ -453,7 +474,7 @@ def _runtime_scope():
 def test_isolated_sources_never_import_application_modules():
     with _no_app_imports():
         _CliHarness(models=_models())
-        _task_module()
+        _task_reader()
         _tools_module()
         _runtime_scope()
 
@@ -688,10 +709,10 @@ def test_task_list_resolves_schedule_history():
             imported.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
     assert "AgentTask" not in ast.unparse(task_list)
     assert "schedule_history" in imported
-    module, manager, task = _task_module()
+    module, history, task = _task_reader()
     with _no_app_imports():
         rows = asyncio.run(module.task_list())
-    manager.schedule_history.assert_awaited_once_with()
+    history.assert_awaited_once_with(summary_only=True)
     assert rows == [
         {
             "name": task.name,

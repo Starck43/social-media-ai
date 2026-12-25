@@ -240,18 +240,18 @@ def test_retention_task_manager_requires_job_update_permission():
 
 def test_history_retention_policy_requires_recurring_schedule_but_legacy_prune_does_not():
 
-    from app.tasks.schedule_commands import ScheduleCommands
+    from tests.shared.legacy_schedule_inputs import TaskInputsMixin
 
     try:
-        ScheduleCommands._validate_job_retention_schedule(
+        TaskInputsMixin._validate_job_retention_schedule(
             "prune", {"mode": "job_history", "success_hours": 48, "failure_hours": 72}, "@once"
         )
     except ValueError as error:
         assert "повторяемой" in str(error)
     else:
         raise AssertionError("A one-time policy task would deactivate and silently restore the default")
-    ScheduleCommands._validate_job_retention_schedule("prune", {"mode": "legacy"}, "@once")
-    ScheduleCommands._validate_job_retention_schedule("prune", {"mode": "job_history"}, "0 9 * * *")
+    TaskInputsMixin._validate_job_retention_schedule("prune", {"mode": "legacy"}, "@once")
+    TaskInputsMixin._validate_job_retention_schedule("prune", {"mode": "job_history"}, "0 9 * * *")
 
 
 def test_web_prune_payload_roundtrip_and_history_clear_guards():

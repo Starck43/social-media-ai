@@ -16,6 +16,21 @@ class SourceJobBusy(RuntimeError):
         super().__init__(f"Source work is already pending or running (job #{job.id})")
 
 
+def has_discovery_inputs(collection: Any) -> bool:
+    """Older plans kept search queries directly on the collection."""
+    if not isinstance(collection, dict):
+        return False
+    discovery = collection.get("discovery")
+    return bool(
+        collection.get("queries")
+        or (
+            isinstance(discovery, dict)
+            and discovery.get("queries")
+            and (discovery.get("communities") or discovery.get("people"))
+        )
+    )
+
+
 def source_in_task_platform_scope(source: Any, platforms: set[str]) -> bool:
     """Use the same platform identity in admission and worker revalidation."""
     kind = getattr(getattr(source, "platform", None), "platform_type", None)

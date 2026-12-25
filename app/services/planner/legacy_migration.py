@@ -23,7 +23,7 @@ from app.services.planner.legacy_identity import (
     LegacyReference,
     _validate_reference,
 )
-from app.tasks.schedule_storage import ScheduleRetired, require_schedule_storage
+from app.tasks.schedule_storage import require_schedule_storage
 
 if TYPE_CHECKING:
     from app.models.scheduling import AgentTask
@@ -372,11 +372,6 @@ class LegacyCompatibilityWriter:
             .values(deleted_at=datetime.now(timezone.utc))
             .execution_options(synchronize_session=False)
         )
-
-    async def delete_agent(self, session: AsyncSession, row: AgentTask) -> None:
-        """Reject stale deletion after checking storage and the current execution owner."""
-        await self.require_agent_writer(session, row)
-        raise ScheduleRetired("retired_schedule_delete")
 
     @staticmethod
     def _copy_planner(task: Task, row: PlannerTask):

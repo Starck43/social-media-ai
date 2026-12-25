@@ -145,7 +145,7 @@ class ManagerBoundaryTests(unittest.TestCase):
         # Parse only: never initialize app models/config or a worker.
         for filename, facade, mixin in (
             ("app/models/managers/job_manager.py", "JobManager", "JobLifecycleMixin"),
-            ("app/tasks/schedule_commands.py", "ScheduleChecks", "TaskInputsMixin"),
+            ("tests/shared/legacy_schedules.py", "LegacySchedules", "TaskInputsMixin"),
         ):
             tree = ast.parse((ROOT / filename).read_text())
             cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == facade)

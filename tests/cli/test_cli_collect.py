@@ -49,10 +49,9 @@ def test_cli_dates_round_trip_through_the_worker_without_a_schedule():
 
 
 def test_collection_helpers_are_independent_of_schedule_validation():
-    from app.models.managers.task_inputs import TaskInputsMixin
+    from importlib.util import find_spec
 
-    assert not hasattr(TaskInputsMixin, "parse_date")
-    assert not hasattr(TaskInputsMixin, "build_selection_payload")
+    assert find_spec("app.models.managers.task_inputs") is None
 
 
 @pytest.mark.tenancy

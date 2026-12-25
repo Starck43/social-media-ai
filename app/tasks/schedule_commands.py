@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
-from app.models.managers.task_inputs import TaskInputsMixin
 from app.services.collection.schedule_sources import lock_schedule_for_mutation
 from app.tasks.schedule_storage import ScheduleRetired, delivery_paused, require_schedule_storage
 from app.types import ActionType
@@ -16,7 +15,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
-class ScheduleChecks(TaskInputsMixin):
+class ScheduleChecks:
     """Validate a mutation within the admission lock and caller's transaction."""
 
     @staticmethod
@@ -38,23 +37,19 @@ class ScheduleChecks(TaskInputsMixin):
         if {"tenant", "agent_scenario", "sources"}.intersection(kwargs):
             raise ValueError("AgentTask relationships cannot be assigned directly")
 
-    def _validate_create_fields(self, kwargs: dict[str, Any]) -> None:
+    def _check_create_request(self, kwargs: dict[str, Any]) -> None:
         self._validate_write_fields(kwargs)
         if delivery_paused(kwargs.get("job_type")):
             raise ScheduleRetired("scheduled_delivery_paused")
         if kwargs.get("job_type") == "social.brief":
             raise ValueError("Use the signed morning brief schedule service")
         self._require_job_retention_permission(kwargs.get("job_type"))
-        self._validate_job_retention_schedule(kwargs.get("job_type"), kwargs.get("payload"), kwargs.get("cron_expr"))
-        self._validate_task_plan_binding(
-            kwargs.get("job_type"), kwargs.get("payload"), kwargs.get("cron_expr"), kwargs.get("agent_scenario_id")
-        )
 
     async def _lock_task_for_mutation(self, session: AsyncSession, task_id: int):
         """Take the admission gate before a task row lock and refresh identity state."""
         return await lock_schedule_for_mutation(session, task_id)
 
-    async def _lock_and_validate_update(self, session: AsyncSession, instance_id: int, kwargs: dict[str, Any]):
+    async def _lock_update_request(self, session: AsyncSession, instance_id: int, kwargs: dict[str, Any]):
         if {"id", "tenant_id"}.intersection(kwargs):
             raise ValueError("AgentTask identity fields cannot be updated")
         self._validate_write_fields(kwargs)
@@ -71,27 +66,6 @@ class ScheduleChecks(TaskInputsMixin):
             raise ValueError("Morning brief tasks are managed by their schedule form")
         self._require_job_retention_permission(getattr(current, "job_type", None))
         self._require_job_retention_permission(kwargs.get("job_type"))
-        self._validate_job_retention_schedule(
-            kwargs.get("job_type", current.job_type),
-            kwargs.get("payload", current.payload),
-            kwargs.get("cron_expr", current.cron_expr),
-        )
-        from app.services.task_plans import validate_vk_access_retained
-
-        validate_vk_access_retained(
-            current.payload, kwargs.get("payload", current.payload), job_type=kwargs.get("job_type", current.job_type)
-        )
-        self._validate_task_plan_binding(
-            kwargs.get("job_type", current.job_type),
-            kwargs.get("payload", current.payload),
-            kwargs.get("cron_expr", current.cron_expr),
-            kwargs.get("agent_scenario_id", current.agent_scenario_id),
-        )
-        await self._validate_scenario_binding(
-            session,
-            current.tenant_id,
-            kwargs.get("agent_scenario_id", current.agent_scenario_id),
-        )
         return current
 
     @staticmethod
@@ -104,26 +78,6 @@ class ScheduleChecks(TaskInputsMixin):
 
         await compatibility_writer.refresh_agent(session, updated)
 
-    @staticmethod
-    async def _validate_scenario_binding(session, tenant_id: int, scenario_id: int | None) -> None:
-        if scenario_id is None:
-            return
-        if type(scenario_id) is not int or not 0 < scenario_id <= 2_147_483_647:
-            raise ValueError("Invalid scenario ID")
-        from sqlalchemy import select
-
-        from app.models.analysis.agent_scenario import AgentScenario
-
-        identity = (
-            await session.execute(
-                select(AgentScenario.id)
-                .where(AgentScenario.id == scenario_id, AgentScenario.tenant_id == tenant_id)
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-        if identity is None:
-            raise ValueError("Scenario is unavailable in this workspace")
-
 
 class ScheduleCommands(ScheduleChecks):
     """An issued schedule may only be stopped. There is no general row access."""
@@ -132,7 +86,7 @@ class ScheduleCommands(ScheduleChecks):
     @with_db_session
     async def reject_create(self, session: AsyncSession, **kwargs: Any) -> NoReturn:
         """Reject stale creation even while the old storage remains available."""
-        self._validate_create_fields(kwargs)
+        self._check_create_request(kwargs)
         await require_schedule_storage(session)
         raise ScheduleRetired("retired_schedule_create")
 
@@ -140,12 +94,14 @@ class ScheduleCommands(ScheduleChecks):
     @with_db_session
     async def stop(self, instance_id: int, session: AsyncSession, **kwargs: Any):
         """Allow a scoped stop, never a new plan, reactivation or worker outcome."""
-        current = await self._lock_and_validate_update(session, instance_id, kwargs)
+        current = await self._lock_update_request(session, instance_id, kwargs)
         if current is None:
             return None
         if len(kwargs) != 1 or kwargs.get("is_active") is not False:
             raise ScheduleRetired("retired_schedule_update")
 
+        # A retired parser, credential or missing scenario cannot prevent
+        # the operator from stopping an issued schedule.
         was_active = current.is_active
         current.is_active = False
         await session.flush()

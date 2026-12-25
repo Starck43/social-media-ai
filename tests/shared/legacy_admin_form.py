@@ -218,10 +218,10 @@ class HistoricalTaskForm(BaseAdmin, model=AgentTask):
         # active source to operate on. Empty links fall back to "all active
         # sources", so the check is on the workspace, mirroring the web rule.
         from app.core.tenant_context import tenant_scope
+        from app.jobs.source_activity import SOURCE_JOB_TYPES
         from app.models import Source
-        from app.models.managers.task_inputs import TaskInputsMixin
 
-        if active and TaskInputsMixin.requires_sources(job_type):
+        if active and job_type in SOURCE_JOB_TYPES:
             submitted = data.get("sources") or []
             submitted_ids = [int(v) if isinstance(v, (int, str)) else getattr(v, "id", None) for v in submitted]
             submitted_ids = [i for i in submitted_ids if i is not None]

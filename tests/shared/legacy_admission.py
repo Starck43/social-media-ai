@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from app.models.managers.task_inputs import has_discovery_inputs
+from app.jobs.source_activity import has_discovery_inputs
 from app.tasks.schedule_storage import delivery_paused, legacy_schedules_available
 from tests.shared.legacy_schedules import LegacySchedules
 

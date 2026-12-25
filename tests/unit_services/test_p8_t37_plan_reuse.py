@@ -16,8 +16,8 @@ def test_binding_parses_once_and_still_checks_both_none_mismatches():
     raw = plan()
     payload = plans.apply_task_plan({}, raw, job_type="analyze")
     manager = load_isolated_source(
-        "app.models.managers._reuse_task",
-        ROOT / "app/models/managers/task_inputs.py",
+        "tests.shared._reuse_task",
+        ROOT / "tests/shared/legacy_schedule_inputs.py",
         {
             "app.services.task_plans": plans,
         },

@@ -1,24 +1,6 @@
-"""Task input validation/projection helpers, independent of persistence ownership."""
+"""Validate historical fixture inputs without adding write commands to the application."""
 
 from typing import Any
-
-# Workspace-level jobs do not need concrete source links or content date bounds.
-SOURCE_BASED_JOB_TYPES = frozenset({"collect", "analyze"})
-
-
-def has_discovery_inputs(collection: Any) -> bool:
-    """Older plans kept search queries directly on the collection."""
-    if not isinstance(collection, dict):
-        return False
-    discovery = collection.get("discovery")
-    return bool(
-        collection.get("queries")
-        or (
-            isinstance(discovery, dict)
-            and discovery.get("queries")
-            and (discovery.get("communities") or discovery.get("people"))
-        )
-    )
 
 
 class TaskInputsMixin:
@@ -57,8 +39,3 @@ class TaskInputsMixin:
         for key in ("collection", "cli_dates"):
             if payload.get(key) != canonical.get(key):
                 raise ValueError(f"Task plan and {key} must be stored together in canonical form")
-
-    @staticmethod
-    def requires_sources(job_type: str) -> bool:
-        """Whether a task of this job type needs at least one active source."""
-        return job_type in SOURCE_BASED_JOB_TYPES

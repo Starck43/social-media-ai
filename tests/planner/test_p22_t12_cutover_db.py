@@ -17,6 +17,7 @@ from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.legacy_migration import compatibility_writer, project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+from app.tasks.schedule_commands import ScheduleCommands
 from scripts.backfill_legacy_tasks import legacy_backfill_service
 from tests.shared.legacy_task_creation import persist_task_create, seed_legacy_mirror
 
@@ -529,7 +530,7 @@ async def test_obsolete_backfill_and_mirror_writes_stop_before_changes(workspace
                     elif operation == "resume":
                         await legacy_backfill_service.process(db, run)
                     elif operation == "delete":
-                        await compatibility_writer.delete_agent(db, stale)
+                        await ScheduleCommands().reject_delete(stale.id, session=db)
                     else:
                         await legacy_backfill_service.link_execution(
                             db,
@@ -652,7 +653,7 @@ async def test_retired_alias_delete_preserves_the_target_and_the_mapping(workspa
 
         async with async_session_maker() as db, db.begin():
             with pytest.raises(ScheduleRetired, match="retired_schedule_delete"):
-                await compatibility_writer.delete_agent(db, old)
+                await ScheduleCommands().reject_delete(old.id, session=db)
             assert not db.new and not db.dirty and not db.deleted
             # Retain the transfer fence. A denied command must leave the card available to other writers.
             with pytest.raises(DBAPIError) as conflict:

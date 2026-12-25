@@ -608,8 +608,8 @@ async def source_schedule_readers(
     from sqlalchemy import case
     from sqlalchemy.orm import aliased
 
+    from app.jobs.source_activity import SOURCE_JOB_TYPES, has_discovery_inputs
     from app.models import AgentScenario, Source
-    from app.models.managers.task_inputs import SOURCE_BASED_JOB_TYPES, has_discovery_inputs
 
     links = schedule_link_table(schedule).c
     selection = select(links.source_id).where(links.agent_task_id == schedule.id)
@@ -626,7 +626,7 @@ async def source_schedule_readers(
             schedule_source_scope(tenant_id, schedule.id),
             schedule.tenant_id == tenant_id,
             schedule.id > 0,
-            schedule.job_type.in_(SOURCE_BASED_JOB_TYPES),
+            schedule.job_type.in_(SOURCE_JOB_TYPES),
             applies,
         )
         .order_by(schedule.created_at.desc(), schedule.id.desc())

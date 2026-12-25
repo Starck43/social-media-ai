@@ -48,6 +48,9 @@ def test_commands_never_acquire_an_orm_or_historical_write_surface():
     from app.tasks.schedule_commands import ScheduleCommands
 
     assert not issubclass(ScheduleCommands, BaseManager)
+    assert not hasattr(ScheduleCommands, "_lock_and_validate_update")
+    assert not hasattr(ScheduleCommands, "_validate_task_plan_binding")
+    assert not hasattr(ScheduleCommands, "_validate_scenario_binding")
     for method in ("model", "get_queryset", "create", "update_by_id", "delete", "add_sources", "set_sources"):
         assert not hasattr(ScheduleCommands, method)
 
@@ -64,7 +67,7 @@ def test_historical_setup_never_exposes_a_runtime_mirror_creator():
 def test_runtime_writer_cannot_backfill_or_issue_schedule_links():
     from app.services.planner import legacy_migration
 
-    for name in ("_write_agent", "_alias_unresolved", "link", "link_execution"):
+    for name in ("_write_agent", "_alias_unresolved", "link", "link_execution", "delete_agent"):
         assert not hasattr(legacy_migration.compatibility_writer, name)
     for name in ("LegacyBackfillService", "legacy_backfill_service", "_canonical_values_from_agent"):
         assert not hasattr(legacy_migration, name)

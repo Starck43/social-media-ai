@@ -529,3 +529,69 @@ async def test_operator_admission_refuses_racing_role_changes(busy):
         assert (await reload_job(job)).status == "done"
         assert (await client.post(path, data=fields, follow_redirects=False)).status_code == 303
         assert await reload_job(job) is None
+
+
+@pytest.mark.parametrize(("width", "theme"), [(390, "dark"), (390, "light"), (1440, "light"), (1440, "dark")])
+async def test_schedule_list_and_keyboard_details_in_chromium(detail_records, width, theme):
+    import os
+    from urllib.parse import urlsplit
+
+    from playwright.async_api import async_playwright, expect
+
+    client, tenant, _, scenario, _ = detail_records
+    async with async_session_maker() as db, db.begin():
+        row = AgentTask(
+            tenant_id=tenant,
+            name="History only",
+            job_type="analyze",
+            cron_expr="@once",
+            agent_scenario_id=scenario.id,
+            is_active=False,
+            dry_run=True,
+        )
+        db.add(row)
+        await db.flush()
+        details = f"/admin/agent-task/details/{row.id}"
+
+    async def serve(route):
+        request = route.request
+        url = urlsplit(request.url)
+        if (
+            request.method != "GET"
+            or url.netloc != "testserver"
+            or not url.path.startswith(("/admin/agent-task/", "/admin/statics/", "/static/"))
+        ):
+            return await route.abort()
+        response = await client.get(request.url)
+        await route.fulfill(
+            status=response.status_code,
+            body=response.content,
+            headers={"content-type": response.headers.get("content-type", "")},
+        )
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        try:
+            page = await browser.new_page(viewport={"width": width, "height": 850}, service_workers="block")
+            page.set_default_timeout(8000)
+            await page.route("**/*", serve)
+            await page.add_init_script(f"localStorage.setItem('theme', '{theme}')")
+            await page.goto("http://testserver/admin/agent-task/list?search=History")
+            await expect(page.locator(".admin-console")).to_have_attribute("data-theme", theme)
+            table = page.locator(".admin-list-scroll")
+            headers = [title.strip() for title in await table.locator("thead th").all_text_contents()]
+            index = headers.index("Тестовый прогон (dry-run)")
+            await expect(table.locator("tbody tr td").nth(index)).to_have_text("Да")
+            assert not await page.locator('a[href*="/agent-task/edit/"], a[href*="/action/run-now"]').count()
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            link = table.locator(f'a[href$="{details}"]')
+            await link.focus()
+            await page.keyboard.press("Enter")
+            await page.wait_for_url("**" + details)
+            await expect(page.locator(".admin-detail-table")).to_contain_text(row.name)
+            await expect(
+                page.locator(f'.admin-detail-table a[href$="/agent-scenario/details/{scenario.id}"]')
+            ).to_be_visible()
+            await expect(page.get_by_role("link", name="Назад", exact=True)).to_be_visible()
+        finally:
+            await browser.close()

@@ -21,15 +21,12 @@ Where a behavior is observable it is asserted behaviorally: the created row's
 owner and the manager's refusal, not the shape of `views.py`.
 """
 
-import re
 import secrets
-from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from app.core.tenant_context import tenant_scope
-
-ROOT = Path(__file__).resolve().parents[2]
 
 # Tables that are the platform's own administration, not somebody's data.
 PLATFORM_CATALOG_MODELS = {
@@ -42,38 +39,35 @@ PLATFORM_CATALOG_MODELS = {
 }
 
 
-def _registered_models() -> list[str]:
-    """The model names in `setup_admin()`'s `view_configs`."""
-    source = (ROOT / "app/admin/setup.py").read_text()
-    block = source.split("view_configs = [", 1)[1].split("]", 1)[0]
-    views = re.findall(r"^\s*(\w+),", block, flags=re.MULTILINE)
-    assert len(views) == 16, views
-    from app.admin import setup as setup_module
+def test_every_console_model_is_narrowed_by_the_scope():
+    from fastapi import FastAPI
+    from sqladmin import ModelView
 
-    app = setup_module.__dict__
+    from app.admin.setup import setup_admin
     from app.core.access_catalog import resource_for
 
-    models = []
-    for name in views:
-        view = app[name]
-        if view.model is None:
-            assert view.identity == "agent-task" and resource_for(view.permission_model).workspace
-            assert not view.can_create and not view.can_edit and not view.can_delete
-        else:
-            models.append(view.model.__name__)
-    return models
-
-
-def test_every_console_model_is_narrowed_by_the_scope():
-    from app.models import Base
-
+    admin = setup_admin(FastAPI())
+    views = {view.identity: view for view in admin._views if isinstance(view, ModelView)}
+    archive = views.pop("agent-task")
+    assert archive.model is None and resource_for(archive.permission_model).workspace
+    assert not archive.can_create and not archive.can_edit and not archive.can_delete
+    # Both global catalogs added after the original 16 views have stricter gates.
+    catalogs = {"PlanModelGrant", "ScenarioTemplate"}
+    assert catalogs <= {view.model.__name__ for view in views.values()}
+    assert PLATFORM_CATALOG_MODELS <= {view.model.__name__ for view in views.values()}
     ungated = []
-    for model_name in _registered_models():
+    for view in views.values():
+        model = view.model
+        model_name = model.__name__
+        if model_name in catalogs:
+            for owner in (False, True):
+                actor = SimpleNamespace(is_superuser=owner, is_active=True)
+                request = SimpleNamespace(state=SimpleNamespace(admin_user=actor))
+                assert view.is_accessible(request) is owner
+                assert view.is_visible(request) is owner
+            continue
         if model_name in PLATFORM_CATALOG_MODELS:
             continue
-        model = next(
-            item for item in Base.registry._class_registry.values() if getattr(item, "__name__", None) == model_name
-        )
         personal = bool(getattr(model, "__personal_scoped__", False) and hasattr(model, "owner_user_id"))
         tenant = bool(getattr(model, "__tenant_scoped__", False) and hasattr(model, "tenant_id"))
         if not (personal or tenant):

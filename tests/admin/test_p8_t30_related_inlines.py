@@ -689,6 +689,8 @@ def test_canonical_registered_views_compile_without_database_connections(monkeyp
     # in the offline FK inventory without binding the registered view.
     from app.core.access_catalog import resource_for
     from app.models import Base as AppBase
+    from app.models import SocialSource
+    from tests.shared.legacy_schedules import schedule_rows
 
     archive = admin._find_model_view("agent-task")
     assert archive.model is None
@@ -697,7 +699,12 @@ def test_canonical_registered_views_compile_without_database_connections(monkeyp
         for m in AppBase.registry.mappers
         if m.local_table.name == resource_for(archive.permission_model).table_name
     )
+    assert historical is schedule_rows.model
     views.append(archive.display_view(historical()))
+    source = admin._find_model_view("source")
+    assert source.model is SocialSource
+    assert source._identity_for_object(SocialSource()) == "source"
+    assert source._identity_for_object(admin._find_model_view("platform").model()) == "platform"
     tables = {view.model.__table__ for view in views}
     assert len(tables) == len(views) == 18
     # Compare each registered relationship to SQLAlchemy metadata, including

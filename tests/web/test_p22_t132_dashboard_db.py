@@ -2325,8 +2325,19 @@ async def test_new_task_conflicts_preserve_saved_state_and_literal_confirmation_
             headers=ajax,
         )
         assert seeded.status_code == 200
-        conflict_get = await client.get("/web/chat", params={"page_context": "new_task"}, follow_redirects=False)
-        assert conflict_get.status_code == 409
+        conflict_post = await client.post(
+            "/web/chat",
+            data={
+                "_csrf": csrf,
+                "text": "New task with stale evidence",
+                "page_context": "new_task",
+                "conversation": "main",
+            },
+            headers=ajax,
+        )
+        assert conflict_post.status_code == 409
+        assert "Открыть весь чат" in conflict_post.json()["detail"]
+        assert captured == []
         preserved = await client.post(
             "/web/chat",
             data={
@@ -2339,8 +2350,31 @@ async def test_new_task_conflicts_preserve_saved_state_and_literal_confirmation_
         assert preserved.status_code == 200
         assert captured and "Saved evidence body must reach the agent" in captured[-1]
 
-        cleared = await client.get("/web/chat")
-        assert cleared.status_code == 200
+        cleared = await client.get("/web/chat", params={"page_context": "new_task"})
+        assert cleared.status_code == 200 and "Новая задача" in cleared.text
+        recovered = await client.post(
+            "/web/chat",
+            data={"_csrf": csrf, "text": "Create without evidence", "page_context": "new_task", "conversation": "main"},
+            headers=ajax,
+        )
+        assert recovered.status_code == 200
+        assert "Новая задача" in captured[-1] and "Saved evidence body" not in captured[-1]
+
+        # A successful login must also remove evidence from a previous identity/session.
+        await client.get(
+            "/web/chat",
+            params={"context_type": "knowledge", "context_id": snippet_id, "boundary": "cloud"},
+            headers=ajax,
+        )
+        relogged = await client.post("/web/login", data={"username": user.username, "password": pw, "_csrf": csrf})
+        assert relogged.status_code == 302
+        clean_login = await client.post(
+            "/web/chat",
+            data={"_csrf": csrf, "text": "New task after login", "page_context": "new_task", "conversation": "main"},
+            headers=ajax,
+        )
+        assert clean_login.status_code == 200
+        assert "Saved evidence body" not in captured[-1]
         async with async_session_maker() as db, db.begin():
             main_session = AgentSession(
                 tenant_id=tenant.id,

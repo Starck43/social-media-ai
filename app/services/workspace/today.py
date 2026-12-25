@@ -529,7 +529,7 @@ class TodayRepository:
                         TaskTrigger.enabled.is_(True), TaskTrigger.next_due_at >= start, TaskTrigger.next_due_at < end
                     )
                 ),
-                and_(exists(trigger.where(TaskTrigger.enabled.is_(True))), has_scheduled_run),
+                and_(exists(trigger), has_scheduled_run),
             )
             today_due = func.coalesce(today_due, False)
             marked = select(state.c.task_id).where(
@@ -543,7 +543,12 @@ class TodayRepository:
                 task_service.visibility(identity[1], identity[2]),
                 Task.status.in_(("todo", "in_progress")),
                 or_(
-                    ~exists(trigger), exists(trigger.where(TaskTrigger.enabled.is_(True))), Task.paused_at.is_not(None)
+                    ~exists(trigger),
+                    exists(trigger.where(TaskTrigger.enabled.is_(True))),
+                    Task.paused_at.is_not(None),
+                    # Include executed series for the read-only exhaustion check
+                    # in describe(); disabled non-exhausted series still stay hidden.
+                    and_(Task.recurrence.is_not(None), has_scheduled_run),
                 ),
                 or_(~(and_(exists(trigger), Task.recurrence.is_(None), late)), has_scheduled_run),
             )

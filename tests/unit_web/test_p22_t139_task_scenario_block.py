@@ -178,6 +178,12 @@ def test_scenario_block_layout_with_long_title_on_desktop_and_mobile():
             expect(toggle).to_have_attribute("aria-expanded", "true")
             chips = panel.get_by_role("group", name="Фокус анализа").locator("label")
             expect(chips).to_have_count(4)
+            # Compact mode shows only active choices; verify that toggling a pill
+            # does not reflow its neighbors while the full choice list is expanded.
+            disclosure = panel.get_by_role("button", name="Показать все: фокус анализа")
+            expect(disclosure).to_have_attribute("aria-expanded", "false")
+            disclosure.click()
+            expect(disclosure).to_have_attribute("aria-expanded", "true")
             geometry = """els => els.map(el => {
                 const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
                 return [r.x - p.x, r.y - p.y, r.width, r.height];

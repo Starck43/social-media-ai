@@ -2,31 +2,42 @@
 <dialog id="task-tab-context" class="task-instructions-layer" aria-labelledby="task-tab-context-title">
     <aside class="task-methodology-panel ui-side-panel" data-task-context-panel hidden>
         <div class="task-methodology-head">
-            <h2 id="task-tab-context-title">По задаче</h2>
+            <h2 id="task-tab-context-title"></h2>
             <button type="button" class="ui-sidebar-close" data-task-context-close
-                    aria-label="Закрыть боковую панель" title="Закрыть боковую панель">{{ icon('close') }}</button>
+                    aria-label="Скрыть" title="Скрыть">{{ icon('close') }}</button>
         </div>
-        {% if not is_new_assist %}
-        <nav class="task-context-links" data-task-context-tab="manage" aria-label="Управление задачей" hidden>
-            <a href="#task-management-summary" data-task-context-jump>{{ icon('document') }}<span>Кратко о задаче</span></a>
-            <a href="#task-management-runs" data-task-context-jump>{{ icon('clock') }}<span>История запусков</span></a>
-            <button type="button" data-hub-tab-switch="results">{{ icon('chart') }}<span>К результатам</span></button>
-        </nav>
-        <nav class="task-context-links" data-task-context-tab="results" aria-label="Результаты задачи" hidden>
-            <a href="/web/tasks/{{ task.id }}/results"{% if embedded_editor %} target="_top"{% endif %}>{{ icon('chart') }}<span>Открыть результаты на отдельной странице</span></a>
-            <button type="button" data-hub-tab-switch="manage" data-task-context-target="task-management-runs">{{ icon('clock') }}<span>История запусков</span></button>
-        </nav>
+        {% if not is_new_assist and (task_next_due or task_completed) %}
+        <section data-task-context-tab="manage" data-title="Сроки выполнения" aria-labelledby="task-tab-context-title" hidden>
+            <dl class="task-editor-facts">
+                {% if task_next_due %}
+                <div>
+                    <dt class="ui-muted">Следующий запуск</dt>
+                    <dd>{{ task_next_due | human_dt(tz=_tz | default('UTC')) }}</dd>
+                </div>
+                {% endif %}
+                {% if task_completed %}
+                <div>
+                    <dt class="ui-muted">Задача завершена</dt>
+                    <dd>{{ task_completed | human_dt(tz=_tz | default('UTC')) }}</dd>
+                </div>
+                {% endif %}
+            </dl>
+        </section>
         {% endif %}
-        {% if editable %}
-        <nav class="task-context-links" data-task-context-tab="edit" aria-label="Редактирование задачи" hidden>
-            <a href="#task-editor-automation" data-task-context-jump>{{ icon('sliders') }}<span>К сценарию и расписанию</span></a>
-            {% if needs_setup and can_delegate_setup %}
-            <button type="button" data-hub-tab-switch="agent">{{ icon('chat') }}<span>В чат по задаче</span></button>
-            {% endif %}
-        </nav>
+        {% if context_runs %}
+        <section data-task-context-tab="results" data-title="Результаты по запускам" aria-labelledby="task-tab-context-title" hidden>
+            <div class="task-context-links">
+                <button type="button" data-task-results-filter="" aria-pressed="true">{{ icon('layers') }}<span>Все запуски</span></button>
+                {% for run in context_runs %}
+                <button type="button" data-task-results-filter="{{ run.run_id }}" aria-pressed="false">
+                    {{ icon('chart') }}<span>Запуск №{{ run.run_id }}{% if run.effective_at %} · {{ run.effective_at | human_dt(tz=_tz | default('UTC')) }}{% endif %}</span>
+                </button>
+                {% endfor %}
+            </div>
+        </section>
         {% endif %}
         {% if task_questions %}
-        <section data-task-context-tab="chat" aria-label="Быстрые команды чата" hidden>
+        <section data-task-context-tab="chat" data-title="Быстрые команды чата" aria-labelledby="task-tab-context-title" hidden>
             <p class="task-editor-meta">Выберите вопрос. Он добавится в черновик, не отправляя сообщение.</p>
             <div class="chat-dock-suggestions task-context-suggestions" data-task-chat-suggestions role="group" aria-label="Быстрые команды"></div>
         </section>

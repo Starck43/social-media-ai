@@ -464,6 +464,11 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
     )
     thinking_efforts = [{"value": eff.value, "label": eff.label, "hint": eff.hint} for eff in ThinkingEffort.ordered()]
     revisions = await execution_plan_service.list_revisions(task_id, limit=20, include_comparison=True)
+    scenario_updated_at = getattr(live_scenario, "updated_at", None)
+    scenario_edit_stamp = "missing" if live_scenario is None else ""
+    if scenario_updated_at is not None:
+        live_fingerprint = (drift or {}).get("live_fingerprint", "") or "inactive"
+        scenario_edit_stamp = f"{scenario_id}:{scenario_updated_at}:{live_fingerprint}"
 
     return {
         "scenario_id": scenario_id,
@@ -471,6 +476,7 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         "scenario_exists": live_scenario is not None,
         "scenario_is_active": bool(live_scenario and live_scenario.is_active),
         "current_revision": int(stored.revision),
+        "scenario_edit_stamp": scenario_edit_stamp,
         "is_task_override": bool(drift and drift.get("is_task_override")),
         "drift": drift,
         "draft": draft,
@@ -2438,6 +2444,15 @@ async def task_hub_save_methodology(request: Request, task_id: int = Path(gt=0))
         ),
     )
     embedded = _is_embedded(request, form)
+    attempt = str(form.get("_methodology_attempt") or "")
+
+    def failed_save() -> RedirectResponse:
+        response = _task_redirect(task_id, embedded=embedded, edit=True)
+        if re.fullmatch(r"[0-9a-f-]{36}", attempt):
+            location, fragment, anchor = response.headers["location"].partition("#")
+            response.headers["location"] = f"{location}&methodology_failed={attempt}{fragment}{anchor}"
+        return response
+
     save_mode = (form.get("save_mode") or "task_override").strip()
     if save_mode not in {"task_override", "update_scenario"}:
         raise HTTPException(422, "Invalid save_mode")
@@ -2477,7 +2492,7 @@ async def task_hub_save_methodology(request: Request, task_id: int = Path(gt=0))
         )
     except ValueError as err:
         add_flash(request, "error", str(err))
-        return _task_redirect(task_id, embedded=embedded, edit=True)
+        return failed_save()
 
     sync_raw_ids = form.getlist("sync_task_ids") if hasattr(form, "getlist") else []
     sync_task_ids = [int(str(v).strip()) for v in sync_raw_ids if str(v).strip().isdigit() and int(str(v).strip()) > 0]
@@ -2495,7 +2510,7 @@ async def task_hub_save_methodology(request: Request, task_id: int = Path(gt=0))
     except PlannerUnavailable:
         raise HTTPException(404, "Task unavailable") from None
     except PlannerConflict:
-        add_flash(request, "warning", "Задача изменилась. Обновите карточку и повторите сохранение.")
+        add_flash(request, "warning", "Задача уже изменилась. Показана свежая версия; предыдущие правки не применены.")
         return _task_redirect(task_id, embedded=embedded, edit=True)
     except (ExecutionPlanError, PlanLimitError, ScenarioSchemaError) as err:
         code = str(err)
@@ -2503,7 +2518,7 @@ async def task_hub_save_methodology(request: Request, task_id: int = Path(gt=0))
             add_flash(request, "error", "Выбранная модель недоступна плательщику задачи.")
         else:
             add_flash(request, "error", f"Не удалось сохранить методику: {code}")
-        return _task_redirect(task_id, embedded=embedded, edit=True)
+        return failed_save()
 
     if model_note:
         add_flash(request, "info", model_note)

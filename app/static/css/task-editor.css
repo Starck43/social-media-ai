@@ -7,11 +7,12 @@
 }
 
 .task-editor--detail {
+    --task-workspace-gap: .85rem;
     width: 100%;
     max-width: 100%;
     margin-inline: 0;
     display: grid;
-    gap: .85rem;
+    gap: var(--task-workspace-gap);
 }
 
 .task-editor--panel {
@@ -1730,6 +1731,7 @@ dialog.task-editor-dialog::backdrop {
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
     gap: 1.25rem;
+    padding-block-start: var(--task-workspace-gap);
     position: relative;
 }
 
@@ -1740,6 +1742,9 @@ dialog.task-editor-dialog::backdrop {
     gap: .35rem;
 }
 .task-panel-actions { margin-inline-start: auto; justify-content: flex-end; }
+.task-workspace-toolbar:has(> [data-task-context-toggle]:not([hidden])) { flex-wrap: nowrap; }
+.task-workspace-toolbar .task-drawer-tabs { min-width: 0; }
+.task-workspace-toolbar > [data-task-context-toggle] { flex: none; }
 
 .task-methodology-toggle-btn {
     display: inline-flex;
@@ -2182,10 +2187,6 @@ html:has(.task-instructions-layer:modal),
         flex-direction: column;
         flex: 1 0 auto;
     }
-    /* The workspace divider lives on the card column, not the grid: with the
-       side panel open it stops at the panel's inline border instead of
-       crossing above the panel, and survives sidebar state changes. */
-    .task-workspace-grid > .task-drawer-shell { border-top: 1px solid var(--color-border); }
     .task-workspace-grid.has-open-sidebar {
         grid-template-columns: minmax(0, 1fr) clamp(22rem, 38%, 36rem);
         flex: 1 0 auto;
@@ -2429,7 +2430,7 @@ html:has(.task-instructions-layer:modal),
     font: inherit;
     text-align: start;
 }
-.task-context-links :is(a, button):is(:hover, :focus-visible) {
+.task-context-links :is(a, button):is(:hover, :focus-visible, [aria-pressed="true"]) {
     border-color: var(--ui-accent);
     color: var(--ui-accent);
     background: var(--ui-accent-soft);
@@ -2437,3 +2438,20 @@ html:has(.task-instructions-layer:modal),
 .task-context-links .ui-icon { flex: 0 0 1rem; height: 1rem; }
 .task-context-suggestions { margin-block-start: .5rem; }
 .ui-shell .task-context-suggestions button { min-height: 44px; }
+
+/* Methodology choices use one set of submitted controls in both view states. */
+.task-methodology-choice-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+.task-methodology-choices-compact > [data-methodology-choice]:not(:has(:checked)),
+.task-methodology-form [hidden] { display: none !important; }
+.task-methodology-pills > .task-methodology-subblock {
+    box-sizing: border-box;
+    flex: 0 0 calc(100% - 1.5rem);
+    margin-inline-start: 1.5rem;
+    border-inline-start: 2px solid var(--color-border);
+    padding-inline-start: .75rem;
+}

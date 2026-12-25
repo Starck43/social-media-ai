@@ -440,6 +440,32 @@ input:disabled + .sc-choice-circle { opacity: .6; }
 .ui-search-picker [data-member-option]:is(:hover, :focus-within) { background: var(--color-surface-secondary); }
 .ui-search-picker [hidden] { display: none !important; }
 .ui-search-picker [data-picker-empty] { padding: .5rem; }
+/* Shared indicator; keep the parent button/summary as the focus target. */
+.ui-disclosure-chevron {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--color-border);
+    border-radius: 50%;
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
+    transition: color 150ms ease, border-color 150ms ease;
+}
+.ui-disclosure-chevron .ui-icon { width: 16px; height: 16px; transition: transform 180ms ease; }
+:is(button, summary):is(:hover, :focus-visible) > .ui-disclosure-chevron,
+[aria-expanded="true"] > .ui-disclosure-chevron,
+details[open] > summary > .ui-disclosure-chevron {
+    color: var(--ui-accent);
+    border-color: var(--ui-accent);
+}
+[aria-expanded="true"] > .ui-disclosure-chevron .ui-icon,
+details[open] > summary > .ui-disclosure-chevron .ui-icon { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+    .ui-disclosure-chevron, .ui-disclosure-chevron .ui-icon { transition: none; }
+}
 .ui-panel-motion { transition: opacity 180ms ease, transform 180ms ease; }
 .ui-panel-away { opacity: 0; transform: translateX(10px); }
 @media (prefers-reduced-motion: reduce) {

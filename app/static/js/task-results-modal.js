@@ -335,10 +335,12 @@
         });
     }
 
-    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded, selectedRunId } = {}) {
+    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded, selectedRunId, keepCurrent = false } = {}) {
         if (!container || !resultsUrl) return false;
-        disconnectPagers(container);
-        container.replaceChildren(loadingMarkup());
+        if (!keepCurrent) {
+            disconnectPagers(container);
+            container.replaceChildren(loadingMarkup());
+        }
         const targetUrl = new URL(resultsUrl, window.location.origin);
         targetUrl.searchParams.set("partial", "1");
         if (selectedRunId !== undefined && selectedRunId !== null && String(selectedRunId) !== "") {
@@ -350,11 +352,29 @@
                 headers: { Accept: "text/html" },
                 signal,
             });
+            if (signal?.aborted) return false;
+            if (keepCurrent && (response.status === 401 || response.status === 403)) {
+                disconnectPagers(container);
+                renderResultsError(container, "Результаты задачи недоступны.", resultsFallbackUrl(resultsUrl));
+                return false;
+            }
             if (!response.ok) {
                 throw new Error(`HTTP ${response.status}`);
             }
             const html = await response.text();
-            container.innerHTML = html;
+            if (signal?.aborted) return false;
+            if (keepCurrent) {
+                const replacement = document.createElement("template");
+                replacement.innerHTML = html;
+                const view = replacement.content.querySelector("[data-task-results-view]");
+                const expectedTask = container.closest("[data-task-card]")?.dataset.taskCard;
+                if (!view || (expectedTask && view.dataset.resultsTaskId !== expectedTask) ||
+                    (view.dataset.resultsSelectedRun || "") !== (selectedRunId || "")) return false;
+                disconnectPagers(container);
+                container.replaceChildren(replacement.content);
+            } else {
+                container.innerHTML = html;
+            }
             container.dispatchEvent(new Event('shell:popover-mount', { bubbles: true }));
             initPostsPagers(container);
             if (typeof onLoaded === "function") {
@@ -362,7 +382,7 @@
             }
             return true;
         } catch (err) {
-            if (err && err.name === "AbortError") return false;
+            if (signal?.aborted || err?.name === "AbortError" || keepCurrent) return false;
             renderResultsError(
                 container,
                 "Не удалось загрузить результаты задачи.",
@@ -464,32 +484,62 @@
         }
     }
 
-    async function loadEmbeddedResultsPanel(panel, { force = false } = {}) {
+    const embeddedRequests = new WeakMap();
+
+    async function loadEmbeddedResultsPanel(panel, { force = false, runId } = {}) {
         if (!panel) return;
         const resultsUrl = panel.getAttribute("data-task-results-panel");
         if (!resultsUrl) return;
         const state = panel.dataset.resultsState || "";
-        if (state === "loading" || (!force && state === "loaded")) return;
+        const picked = runId !== undefined;
+        if (!picked && (state === "loading" || (!force && state === "loaded"))) return;
+        if (picked && runId && !/^[1-9]\d*$/.test(runId)) return;
         const currentView = panel.querySelector("[data-task-results-view]");
-        const selectedRunId = currentView?.getAttribute("data-results-selected-run") || "";
+        const selectedRunId = runId ?? panel.dataset.resultsFilterRun ??
+            currentView?.getAttribute("data-results-selected-run") ?? "";
+        const status = panel.parentElement.querySelector("[data-task-results-filter-status]");
+        if (picked && status) {
+            status.textContent = "Загружаем результаты…";
+            status.hidden = false;
+        }
+        embeddedRequests.get(panel)?.abort();
+        const controller = new AbortController();
+        embeddedRequests.set(panel, controller);
         panel.dataset.resultsState = "loading";
+        panel.setAttribute("aria-busy", "true");
         const ok = await loadResultsPartial(panel, resultsUrl, {
+            signal: controller.signal,
             selectedRunId,
-            onLoaded: () => {
-                panel.dataset.resultsState = "loaded";
-            },
+            keepCurrent: picked,
         });
-        if (!ok) {
-            panel.dataset.resultsState = "error";
+        if (embeddedRequests.get(panel) !== controller) return;
+        embeddedRequests.delete(panel);
+        panel.removeAttribute("aria-busy");
+        const keptPrevious = Boolean(currentView?.isConnected);
+        panel.dataset.resultsState = ok || (picked && keptPrevious) ? "loaded" : "error";
+        if (!picked) return;
+        if (ok) {
+            panel.dataset.resultsFilterRun = selectedRunId;
+            if (status) status.hidden = true;
+            panel.dispatchEvent(new CustomEvent("task-results:filter-applied", {
+                bubbles: true,
+                detail: { runId: selectedRunId },
+            }));
+        } else {
+            if (status) {
+                status.textContent = selectedRunId
+                    ? (keptPrevious ? "Результаты этого запуска недоступны. Показаны прежние результаты." :
+                        "Результаты этого запуска недоступны. Загружаем все запуски.")
+                    : "Не удалось показать все запуски." + (keptPrevious ? " Показаны прежние результаты." : "");
+            }
+            if (selectedRunId && !keptPrevious) void loadEmbeddedResultsPanel(panel);
         }
     }
 
     document.addEventListener("task-results:load", (event) => {
         const panel =
             event.target?.closest?.("[data-task-results-panel]") || document.querySelector("[data-task-results-panel]");
-        if (panel) {
-            loadEmbeddedResultsPanel(panel);
-        }
+        if (panel) loadEmbeddedResultsPanel(panel, { runId: event.detail?.runId });
     });
 
     document.querySelectorAll("[data-task-results-panel]").forEach((panel) => {

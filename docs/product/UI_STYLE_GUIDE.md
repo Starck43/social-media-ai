@@ -138,6 +138,12 @@ For AI-assisted creation flows and multi-option selection (inspired by Notion / 
 - **Progressive step collapse:** during creation, vertical radio cards collapse after selection into a compact one-line summary with a `popover_select` chevron trigger so the user can still change the choice before saving. Once saved, immutable fields (such as scenario `task_type`) render as a locked read-only badge (`.sc-readonly-type`).
 - **Vertical-line option trees (`.sc-var-tree`):** expandable advanced option lists use a `2px` accent-tinted left border with circular checkboxes and plain Russian titles + hints — never raw `{variable}` template syntax or JSON textareas in end-user views.
 
+- Use `.ui-disclosure-chevron` as a decorative circular indicator inside
+  the actual disclosure button or summary. The parent owns its accessible
+  name, focus ring, expanded state and touch target. Reuse it for task
+  methodology choices and raw result sections; its rotation respects
+  reduced motion.
+
 ## 5. Color-Coded Range Sliders & Semantic Scales
 
 Use interactive visual controls instead of technical enums or raw JSON for numeric thresholds and ordinal levels:
@@ -211,6 +217,12 @@ wide layouts, both themes, disabled/read-only state, and form submission.
 - A docked panel shares its parent's background and scroll; its divider meets the
   header and extends to the bottom. Only overlays need a separate background.
   Respect reduced motion, keep one heading, and restore focus on close.
+- Task card context starts closed and belongs to the current tab. An explicit
+  opener reveals data already authorized for that card; do not copy the main
+  pane into a sidebar or give empty tabs an opener. Use the docked pane when
+  it fits and a native modal on narrow viewports, restoring focus on dismissal.
+  In an embedded task card put the opener beside the tabs when the page
+  header is hidden.
 - Task-specific chat must stay on the authorized task conversation and reuse the
   embedded chat workspace, never a second global navigation shell. Let the active
   tab fill the panel below the task tabs; size by remaining space, not a

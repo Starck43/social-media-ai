@@ -435,18 +435,30 @@
         const toggle = row?.querySelector("[data-methodology-nested-toggle]");
         const check = row?.querySelector("[data-analysis-checkbox]");
         if (!toggle || !check) continue;
-        row.append(block);
+        const inline = block.hasAttribute("data-scope-inline");
+        if (inline) toggle.before(block);
+        else row.append(block);
         let open = check.checked;
         const sync = () => {
-            const restoreFocus = block.contains(document.activeElement);
-            block.hidden = !check.checked || !open;
-            toggle.hidden = !check.checked;
-            toggle.setAttribute("aria-expanded", String(!block.hidden));
-            if (block.hidden && restoreFocus) {
+            const expanded = check.checked && open;
+            if (!expanded && block.contains(document.activeElement)) {
                 (check.checked ? toggle : check).focus({preventScroll: true});
             }
+            if (inline) {
+                block.hidden = false;
+                block.inert = !expanded; // Keep successful controls in the form when collapsed.
+                block.toggleAttribute("data-open", expanded);
+            } else block.hidden = !expanded;
+            toggle.hidden = !check.checked;
+            toggle.setAttribute("aria-expanded", String(expanded));
         };
         toggle.addEventListener("click", () => { open = !open; sync(); });
+        if (inline) block.addEventListener("keydown", event => {
+            if (event.key !== "Escape" || event.isComposing || !open || !check.checked) return;
+            event.preventDefault();
+            open = false;
+            sync();
+        });
         check.addEventListener("change", () => {
             if (check.checked) open = true;
             sync();

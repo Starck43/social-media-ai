@@ -166,19 +166,21 @@
                 {% for grp in mp.social_catalog.get('groups', []) %}
                 {% for at in grp.get('items', []) %}
                 <div class="task-methodology-choice-row" data-methodology-choice data-analysis-pill="{{ at.value }}">
-                <label class="ui-pill-btn task-methodology-pill-check">
-                    <input type="checkbox"
-                           name="analysis_types"
-                           value="{{ at.value }}"
-                           {% if at.value in (_draft.analysis_types or []) %}checked{% endif %}
-                           data-analysis-checkbox="{{ at.value }}">{{ choice_check() }}
-                    <span>{{ at.label }}</span>
-                </label>
-                {% if at.value in ('sentiment', 'topics', 'keywords', 'toxicity', 'intent') %}
-                <button type="button" class="ui-circular-disclosure task-methodology-nested-toggle"
-                        data-methodology-nested-toggle aria-expanded="false" aria-controls="tm-scope-{{ at.value }}"
-                        aria-label="Параметры: {{ at.label }}" hidden>{{ circular_chevron() }}</button>
-                {% endif %}
+                    <div class="ui-pill-btn task-methodology-direction-pill">
+                        <label class="task-methodology-pill-check">
+                            <input type="checkbox"
+                                   name="analysis_types"
+                                   value="{{ at.value }}"
+                                   {% if at.value in (_draft.analysis_types or []) %}checked{% endif %}
+                                   data-analysis-checkbox="{{ at.value }}">{{ choice_check() }}
+                            <span>{{ at.label }}</span>
+                        </label>
+                        {% if at.value in ('sentiment', 'topics', 'keywords', 'toxicity', 'intent') %}
+                        <button type="button" class="task-methodology-nested-toggle"
+                                data-methodology-nested-toggle aria-expanded="false" aria-controls="tm-scope-{{ at.value }}"
+                                aria-label="Параметры: {{ at.label }}" hidden>{{ icon('chevron-down') }}</button>
+                        {% endif %}
+                    </div>
                 </div>
                 {% endfor %}
                 {% endfor %}
@@ -199,26 +201,24 @@
                     </div>
                 </div>
 
-                <div class="task-methodology-subblock" id="tm-scope-topics" data-scope-block="topics" {% if 'topics' not in (_draft.analysis_types or []) %}hidden{% endif %}>
-                    <span class="task-methodology-sublabel">Темы (до {{ _vs.max_topics }})</span>
+                <div class="task-methodology-inline" id="tm-scope-topics" data-scope-block="topics" data-scope-inline {% if 'topics' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <input type="hidden" name="scope_max_topics" value="{{ _vs.max_topics }}">
                     <input type="text"
                            name="scope_custom_topics" data-methodology-compact-text
                            value="{{ _vs.custom_topics }}"
-                           class="ui-control w-full"
+                           aria-label="Темы (до {{ _vs.max_topics }})"
                            placeholder="Свои темы через запятую">
                     {% for tp in _vs.topic_presets %}
                     <input type="hidden" name="scope_topic_presets" value="{{ tp }}">
                     {% endfor %}
                 </div>
 
-                <div class="task-methodology-subblock" id="tm-scope-keywords" data-scope-block="keywords" {% if 'keywords' not in (_draft.analysis_types or []) %}hidden{% endif %}>
-                    <span class="task-methodology-sublabel">Ключевые слова (до {{ _vs.max_keywords }})</span>
+                <div class="task-methodology-inline" id="tm-scope-keywords" data-scope-block="keywords" data-scope-inline {% if 'keywords' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <input type="hidden" name="scope_max_keywords" value="{{ _vs.max_keywords }}">
                     <input type="text"
                            name="scope_custom_keywords" data-methodology-compact-text
                            value="{{ _vs.custom_keywords }}"
-                           class="ui-control w-full"
+                           aria-label="Ключевые слова (до {{ _vs.max_keywords }})"
                            placeholder="Слова через запятую">
                 </div>
 

@@ -15,6 +15,7 @@ import re
 import secrets
 
 import pytest
+from bs4 import BeautifulSoup
 from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
@@ -219,7 +220,13 @@ async def test_detail_page_explains_how_the_source_collects() -> None:
             assert f"/web/analytics?source_id={source_id}&amp;days=all" in page.text
             assert 'id="source-analysis-progress"' not in page.text
             assert "Последние анализы" not in page.text
-            assert dict(COLLECTION_MODES)[MODE_USER] in page.text
+            sidebar = BeautifulSoup(page.text, "html.parser").select_one("aside.source-detail-sidebar")
+            label = sidebar.find("span", string="Режим сбора")
+            line = label.find_parent("div", class_="source-line")
+            assert line.strong.get_text(strip=True) == "Личный аккаунт"
+            assert line.find_next_sibling("p", class_="source-caption").get_text(strip=True) == (
+                "Для чтения нужен доступ к источнику через подключённый аккаунт."
+            )
         finally:
             if source_id is not None:
                 with tenant_scope(bypass=True):

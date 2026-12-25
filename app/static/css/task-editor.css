@@ -687,7 +687,9 @@ body[data-shell-section="tasks"][data-embedded="1"]:not(.has-task-run-footer):ha
 
 .task-editor-dialog[open] {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+    overflow-x: hidden;
 }
 
 .task-editor-dialog::backdrop {
@@ -703,6 +705,7 @@ body[data-shell-section="tasks"][data-embedded="1"] {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    min-width: 0;
     padding: .6rem 1rem;
     border-bottom: 1px solid var(--color-border);
     font-weight: 650;

@@ -88,7 +88,7 @@ async def _check_parked(operator, tenant, command):
 @pytest.mark.parametrize("command", ["lanes", "import"])
 async def test_lane_preview_reads_only_scoped_planning_inputs(workspace, drill, vk_sources, monkeypatch, command):
     task, _ = await _schedules(workspace, vk_sources)
-    resolver = AsyncMock(return_value=[ResolvedTarget("club101", KIND_COMMUNITY, "-101", 101, None, "Example")])
+    resolver = AsyncMock(return_value=[ResolvedTarget("club101", KIND_COMMUNITY, "-101", -101, None, "Example")])
     monkeypatch.setattr("app.services.collection.lane_import.resolve_lane_targets", resolver)
     options = ("--query", "sample") if command == "lanes" else ("--community", "club101")
     observed = []

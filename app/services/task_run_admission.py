@@ -9,6 +9,8 @@ from functools import wraps
 from hashlib import sha256
 from itertools import islice
 
+from sqlalchemy import select
+
 from app.core.access_catalog import workspace_grants
 from app.core.database import with_db_session
 from app.core.permissions import get_current_user, has_permission, permission_scope
@@ -17,9 +19,6 @@ from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import Job, User
 from app.models.planner import Task, TaskRun, TaskTrigger
 from app.models.planner.execution_plan import TaskPlanRevision
-from app.types import ActionType
-from sqlalchemy import select
-
 from app.services.execution_plan_contracts import parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.vk_connections import (
@@ -29,6 +28,7 @@ from app.services.social.vk_connections import (
     with_run_vk_renewal,
 )
 from app.services.task_execution_plans import execution_plan_service
+from app.types import ActionType
 
 CANONICAL_JOB_TYPE = "task.execute"
 ACTIVE_RUN_STATUSES = ("pending", "running")
@@ -323,7 +323,6 @@ async def _lock_run_pair(session, task, run_id, job, *, refusal):
 async def _supersede_waiting(session, task, run_id):
     """Hold task admission lock, then queue Job -> Run locks; never wait on a worker."""
     from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR
-
     from app.services.task_run_worker import project_job_status
 
     runs = list(
@@ -558,7 +557,6 @@ class TaskRunService:
             raise TaskRunAdmissionError("invalid_run")
 
         from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR, OPERATOR_CANCELLED_ERROR
-
         from app.services.task_run_worker import project_job_status
 
         task = await authorize_task_run(session, task_id, lock=True)

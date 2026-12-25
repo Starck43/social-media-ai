@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from unittest.mock import AsyncMock
 
 import pytest
@@ -14,7 +15,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import OutcomeAck
 from app.jobs.dispatcher import execute_job
-from app.models import Job
+from app.models import CollectedItem, Job
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskPlanBinding, TaskRun, TaskTrigger
 from app.services.monitoring.collector import ContentCollector
@@ -79,7 +80,23 @@ async def _execute(trigger):
 
 @pytest.mark.skipif(not os.environ.get("T101_COMMIT_REHEARSAL"), reason="requires disposable contraction clone")
 async def test_selected_collection_without_schedule_storage(workspace, vk_sources, monkeypatch):
-    collect = AsyncMock(return_value={"staged": 0, "content_hashes": []})
+    async def stage(source, *, run_id, **kwargs):
+        digest = sha256(f"native-{source.id}".encode()).hexdigest()
+        async with async_session_maker() as db, db.begin():
+            db.add(
+                CollectedItem(
+                    tenant_id=source.tenant_id,
+                    source_id=source.id,
+                    platform="vk",
+                    external_id=f"native-{source.id}",
+                    content_hash=digest,
+                    published_at=trigger.next_due_at - timedelta(hours=1),
+                    run_id=run_id,
+                )
+            )
+        return {"staged": 1, "content_hashes": [digest]}
+
+    collect = AsyncMock(side_effect=stage)
     monkeypatch.setattr(ContentCollector, "collect_from_source", collect)
     try:
         async with committed_contraction():
@@ -94,10 +111,14 @@ async def test_selected_collection_without_schedule_storage(workspace, vk_source
                     result = await work_tasks.work_task_results(run.id)
                     history = await work_tasks.work_task_runs(trigger.task_id)
                 assert result["run_id"] == run.id
-                assert result["items"] == []
+                (item,) = result["items"]
+                assert item["kind"] == "collected" and item["source_id"] == vk_sources[0]
+                async with async_session_maker() as db:
+                    stored = await db.get(CollectedItem, item["id"])
+                    assert stored.tenant_id == run.tenant_id and stored.run_id == run.job_id
                 assert result["sources"] == [
-                    {"source_id": vk_sources[0], "staged_items": 0},
-                    {"source_id": vk_sources[0], "status": "done", "count": 0},
+                    {"source_id": vk_sources[0], "staged_items": 1},
+                    {"source_id": vk_sources[0], "status": "done", "count": 1},
                 ]
                 (receipt,) = history["items"]
                 assert receipt["run_id"] == run.id and receipt["status"] == "done"

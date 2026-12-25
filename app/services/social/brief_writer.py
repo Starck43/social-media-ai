@@ -120,20 +120,23 @@ def _plain_alias(task):
 
 async def active_name_conflict(db, tenant_id, user_id):
     """Even a repurposed active namesake hides the saved Inbox time."""
-    model = await JobManager._history_schedule(db, tenant_id)
-    if model is None:
+    table = await JobManager._history_table(db, tenant_id)
+    if table is None:
         return False
-    namesake = select(model.id).filter_by(tenant_id=tenant_id, name=f"Morning social brief [{user_id}]", is_active=True)
+    namesake = select(table.c.id).filter_by(
+        tenant_id=tenant_id, name=f"Morning social brief [{user_id}]", is_active=True
+    )
     return await db.scalar(select(namesake.exists()))
 
 
 async def require_no_legacy_owner(db, tenant_id, user_id):
     """Check signed ownership even on inactive rows. Parking cannot authorize a new writer."""
-    model = await JobManager._history_schedule(db, tenant_id, allow_parked=False)
-    if model is None:
+    table = await JobManager._history_table(db, tenant_id, allow_parked=False)
+    if table is None:
         return
     # Project current signed inputs without reusing a cached mutable schedule.
-    query = select(model.id, model.tenant_id, model.job_type, model.payload, model.cron_expr).filter_by(
+    fields = table.c
+    query = select(fields.id, fields.tenant_id, fields.job_type, fields.payload, fields.cron_expr).filter_by(
         tenant_id=tenant_id, job_type=_LEGACY_JOB
     )
     for alias in await db.execute(query):

@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Optional
 from app.tasks.schedule_storage import (
     ScheduleRetired,
     delivery_paused,
-    legacy_schedules_available,
     require_schedule_storage,
 )
 
@@ -404,6 +403,14 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             raise TenantContextError("Source admission plan holder changed")
 
     @staticmethod
+    async def _schedule_table(session: AsyncSession, *, allow_parked=True):
+        """Require intact storage before preparing a scalar read or an FK lock."""
+        await require_schedule_storage(session, allow_parked=allow_parked)
+        from app.models.scheduling.schema import issued_schedules
+
+        return issued_schedules
+
+    @staticmethod
     async def _schedule_model(session: "AsyncSession", *, allow_parked=True):
         await require_schedule_storage(session, allow_parked=allow_parked)
         from app.models.scheduling.agent_task import AgentTask
@@ -450,10 +457,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             or not valid_job_key(task_id)
         ):
             return None
-        await require_schedule_storage(session)
-        from app.models.scheduling.schema import issued_schedules
-
-        schedule = issued_schedules.c
+        schedule = (await cls._schedule_table(session)).c
         query = select(schedule.id).where(schedule.tenant_id == tenant_id, schedule.id == task_id)
         if job_type is not None:
             query = query.where(schedule.job_type == job_type)
@@ -494,14 +498,13 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             raise PermissionError("Job history requires the selected workspace")
 
     @classmethod
-    async def _history_table(cls, session: AsyncSession, tenant_id: int):
+    async def _history_table(cls, session: AsyncSession, tenant_id: int, *, allow_parked=True):
         """Read issued evidence without registering the mutable schedule mapper."""
         cls._require_history_workspace(tenant_id)
-        if not await legacy_schedules_available(session):
+        try:
+            return await cls._schedule_table(session, allow_parked=allow_parked)
+        except ScheduleRetired:
             return None
-        from app.models.scheduling.schema import issued_schedules
-
-        return issued_schedules
 
     @classmethod
     async def _history_schedule(cls, session: AsyncSession, tenant_id: int, *, allow_parked=True):
@@ -620,20 +623,19 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
 
         from app.models.analysis.agent_scenario import AgentScenario
         from app.models.collection.source import Source
-        from app.models.scheduling import schema
         from app.services.collection.source_deletion import schedule_link_table
 
         tenant_id = self._job_workspace(task_id)
         async with self._get_owned_session(session) as db:
-            await require_schedule_storage(db)
-            schedule = schema.issued_schedules.c
-            links = schedule_link_table(schema.issued_schedules).c
+            table = await self._schedule_table(db)
+            schedule = table.c
+            links = schedule_link_table(table).c
             # Read explicit membership with the inputs. A disappearing link must
             # never turn a scoped job into a request for every workspace source.
             source_ids = (
                 select(func.array_agg(links.source_id))
                 .where(links.agent_task_id == schedule.id)
-                .correlate(schema.issued_schedules)
+                .correlate(table)
                 .scalar_subquery()
             )
             query = select(
@@ -691,10 +693,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
 
         tenant_id = self._job_workspace(task_id)
         async with self._get_owned_session() as db:
-            await require_schedule_storage(db)
-            from app.models.scheduling.schema import issued_schedules
-
-            schedule = issued_schedules.c
+            schedule = (await self._schedule_table(db)).c
             query = select(schedule.id, schedule.is_active, schedule.cron_expr, schedule.launch_job_id).where(
                 schedule.tenant_id == tenant_id, schedule.id == task_id
             )
@@ -733,19 +732,17 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         task_sources: dict[int, set[int]] = {}
         inline = {}
         if unpinned or hints:
-            await require_schedule_storage(session)
-            from app.models.scheduling import schema
-
-            schedule = schema.issued_schedules.c
+            table = await JobManager._schedule_table(session)
+            schedule = table.c
             if unpinned:
                 from app.services.collection.source_deletion import schedule_link_table
 
-                links = schedule_link_table(schema.issued_schedules)
+                links = schedule_link_table(table)
                 # Retain a key for an empty local schedule. Only a missing schedule
                 # may fall back to payload IDs. Filter foreign links in the JOIN.
                 query = (
                     select(schedule.id.label("schedule_id"), Source.id.label("source_id"))
-                    .select_from(schema.issued_schedules)
+                    .select_from(table)
                     .outerjoin(links, links.c.agent_task_id == schedule.id)
                     .outerjoin(Source, (Source.id == links.c.source_id) & (Source.tenant_id == tenant_id))
                     .where(schedule.tenant_id == tenant_id, schedule.id.in_(unpinned))

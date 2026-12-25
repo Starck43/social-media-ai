@@ -178,7 +178,7 @@ def _require_schedule_workspace(tenant_id: int) -> None:
         raise TenantContextError("Schedule usage requires the owning workspace")
 
 
-def _recurring_user_schedule_count(schedule, tenant_id: int):
+def _recurring_user_schedule_count(table, tenant_id: int):
     """Build the intact-store count for the same statement snapshot as native slots."""
     from sqlalchemy import and_, func, or_, select
     from sqlalchemy.dialects.postgresql import JSONB
@@ -186,6 +186,7 @@ def _recurring_user_schedule_count(schedule, tenant_id: int):
     from app.services.collection.source_deletion import schedule_source_dependency
     from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 
+    schedule = table.c
     # A user-provided name alone cannot exempt a custom schedule.
     default = or_(
         *(
@@ -209,7 +210,7 @@ def _recurring_user_schedule_count(schedule, tenant_id: int):
         schedule.cooldown_seconds.is_(None),
         schedule.rate_limit_per_hour.is_(None),
         or_(schedule.trigger_config.is_(None), schedule.trigger_config.cast(JSONB).in_([{}, JSONB.NULL])),
-        ~schedule_source_dependency(schedule, schedule.id),
+        ~schedule_source_dependency(table, schedule.id),
         ~schedule.dry_run,
     )
     return (
@@ -246,9 +247,9 @@ async def enabled_schedule_count(tenant_id: int, *, session=None) -> int:
         + count(MorningBriefSettings, MorningBriefSettings.enabled)
         + count(DigestSubscription, DigestSubscription.is_active, DigestSubscription.native_epoch.is_not(None))
     )
-    schedule = await JobManager._history_schedule(session, tenant_id)
-    if schedule is not None:
-        total += _recurring_user_schedule_count(schedule, tenant_id)
+    table = await JobManager._history_table(session, tenant_id)
+    if table is not None:
+        total += _recurring_user_schedule_count(table, tenant_id)
     return await session.scalar(select(total))
 
 

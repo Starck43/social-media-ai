@@ -518,17 +518,17 @@ async def operator_schedule_list():
         # This is the sole cross-workspace projection. Never broaden the
         # member reader to accept platform bypass for this command.
         try:
-            model = await JobManager._schedule_model(db)
+            table = await JobManager._schedule_table(db)
         except ScheduleRetired:
             return []
 
         return (
             await db.execute(
-                select(*_schedule_columns(model, "summary"), Tenant.slug)
-                .select_from(model)
-                .outerjoin(Tenant, Tenant.id == model.tenant_id)
-                .where(model.id > 0)
-                .order_by(model.id)
+                select(*_schedule_columns(table.c, "summary"), Tenant.slug)
+                .select_from(table)
+                .outerjoin(Tenant, Tenant.id == table.c.tenant_id)
+                .where(table.c.id > 0)
+                .order_by(table.c.id)
             )
         ).all()
 

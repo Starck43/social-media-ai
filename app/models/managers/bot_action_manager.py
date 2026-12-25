@@ -91,7 +91,7 @@ class BotActionManager(BaseManager["BotAction"]):
         tenant_id = current_tenant_id()
         if not valid_job_key(tenant_id) or not valid_job_key(task_id):
             return None
-        schedule = await JobManager._schedule_model(session)
+        schedule = (await JobManager._schedule_table(session)).c
         query = select(schedule.id, schedule.rate_limit_per_hour, schedule.cooldown_seconds).where(
             schedule.tenant_id == tenant_id, schedule.id == task_id
         )
@@ -242,7 +242,7 @@ class BotActionManager(BaseManager["BotAction"]):
         if linked:
             from app.models import Tenant
 
-            schedule = await JobManager._schedule_model(session)
+            schedule = (await JobManager._schedule_table(session)).c
             # Acquire the FK locks before insertion, in workspace, schedule and evidence order.
             # A concurrent removal must fail validation without aborting the caller's transaction.
             workspace = select(Tenant.id).where(Tenant.id == tenant_id).with_for_update(read=True, key_share=True)

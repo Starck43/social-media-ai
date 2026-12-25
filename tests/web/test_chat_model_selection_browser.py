@@ -14,8 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from httpx import ASGITransport, AsyncClient
-from PIL import Image
 from itsdangerous import TimestampSigner
+from PIL import Image
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.admin.csrf import CSRFTokenManager
@@ -243,7 +243,7 @@ async def test_selecting_model_saves_without_replacing_the_chat(chat_browser_app
             await pw_api.expect(trigger).to_contain_text("Text model")
             await pw_api.expect(trigger).to_be_focused()
             if not embedded:
-                await pw_api.expect(scope.locator("[data-chat-model]")).to_have_text("Модель: Text model")
+                await pw_api.expect(scope.locator(".shell-page-heading [data-chat-model]")).to_have_count(0)
             if touch:
                 await pw_api.expect(picker).not_to_have_attribute("open", "")
             assert (state.agent_model_id, state.agent_reasoning_effort) == (20, "high")

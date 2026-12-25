@@ -277,6 +277,10 @@ function chatApp() {
                 const existing = input.value.trim();
                 input.value = existing ? input.value + '\n\n' + text : text;
                 this.draftNotice = existing ? 'Запрос добавлен к вашему черновику. Проверьте перед отправкой.' : 'Запрос подготовлен. Уточните детали и отправьте.';
+                if (this.compactContext && this.panelOpen && this.$refs.workspacePanel?.matches(':modal')) {
+                    this.panelOpen = false;
+                    this.syncWorkspacePanel();
+                }
                 this.resizeInput();
                 input.focus();
                 this.$nextTick(() => this.scrollToBottom());
@@ -536,11 +540,6 @@ function chatApp() {
                     }
                     this.attachmentPolicy = data.attachment_policy;
                     this.modelUnsynced = false;
-                    const headline = document.querySelector('[data-chat-model]');
-                    if (headline && data.label) {
-                        const auto = data.model_id === null ? headline.dataset.autoSuffix : '';
-                        headline.textContent = headline.dataset.labelPrefix + data.label + auto;
-                    }
                     picker?.dispatchEvent(new CustomEvent('model-picker:saved', {detail: data, bubbles: true}));
                 } catch (_) {
                     // The response may have been lost after the write; stay safe until a fresh save.

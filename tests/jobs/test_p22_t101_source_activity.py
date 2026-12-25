@@ -137,7 +137,10 @@ async def test_activity_through_parking_drop_and_handback(drill, workspace, vk_s
 
 
 async def test_staged_readers_share_one_guard_and_hold_detached_jobs(drill, workspace, vk_sources):
+    from sqlalchemy import text
+
     from app.core.tenant_context import tenant_scope
+    from app.services.collection.source_deletion import SourceDeleteScopeError, verified_source_contraction
     from app.services.collection.staged_consumers import historical_consumers
 
     tenant = workspace.tenants[0].id
@@ -157,13 +160,20 @@ async def test_staged_readers_share_one_guard_and_hold_detached_jobs(drill, work
                 assert await held(db) == {"sample"}
             assert not sql
             point = await db.begin_nested()
-            await contract_schedules(db)
-            with observed_schedule_imports() as imports:
-                assert not await held(db)
-                db.add(Job(tenant_id=tenant, job_type="collect", status="pending", run_at=NOW, payload={}))
-                await db.flush()
-                assert await held(db) == {"sample"}
-            assert not imports
+            await db.execute(
+                text("ALTER TABLE t12_drill.agent_task_sources ADD CONSTRAINT t101_no_links CHECK (false)")
+            )
+            async with verified_source_contraction(db):
+                await contract_schedules(db)
+                with observed_schedule_imports() as imports:
+                    assert not await held(db)
+                    db.add(Job(tenant_id=tenant, job_type="collect", status="pending", run_at=NOW, payload={}))
+                    await db.flush()
+                    assert await held(db) == {"sample"}
+                assert not imports
+            # Losing the witness must stop cleanup even with both tables absent.
+            with pytest.raises(SourceDeleteScopeError):
+                await held(db)
             await point.rollback()
             assert not await held(db)
 

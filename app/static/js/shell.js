@@ -838,11 +838,11 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
             if (!this.complete || AttentionPreferences.quietNow(this.preferences)) this.clearTaskToasts();
             const allowed = this.primed && this.preferencesReady && this.complete && !this.openModal &&
                 this.preferences.popup && !AttentionPreferences.quietNow(this.preferences);
-            const ordinary = [];
-            for (const item of fresh) {
-                if (this.isTaskToast(item)) {
-                    if (allowed && item.toast_status !== 'cancelled') this.showTaskToast(item);
-                } else ordinary.push(item);
+            const ordinary = fresh.filter(item => !this.isTaskToast(item));
+            if (allowed) {
+                // IDs are scoped server receipt IDs, not display sort or string-key order.
+                const outcomes = fresh.filter(item => this.isTaskToast(item) && item.toast_status !== 'cancelled');
+                outcomes.sort((a, b) => a.id - b.id).slice(-3).forEach(item => this.showTaskToast(item));
             }
             this.popupVisible = allowed && ordinary.length > 0;
             if (this.popupVisible) {

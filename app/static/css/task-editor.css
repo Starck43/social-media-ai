@@ -660,9 +660,7 @@ body[data-shell-section="tasks"][data-embedded="1"] {
     grid-column: 1;
     z-index: 1;
     display: grid;
-    place-content: center;
-    justify-items: center;
-    gap: .75rem;
+    place-items: center;
     min-height: 0;
     background: var(--color-surface);
     color: var(--color-text-secondary);
@@ -670,6 +668,12 @@ body[data-shell-section="tasks"][data-embedded="1"] {
 }
 
 .task-editor-dialog > .task-editor-dialog-loader[hidden] { display: none; }
+
+.task-editor-dialog-loading-state {
+    display: grid;
+    justify-items: center;
+    gap: .75rem;
+}
 
 .task-editor-dialog-skeleton {
     display: grid;

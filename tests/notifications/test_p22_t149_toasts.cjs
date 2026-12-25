@@ -75,6 +75,12 @@ const refresh = async (bell, items, extra = {}) => {
     assert.equal(grouped.showPopup(), false);
     assert.equal(grouped.items.length, 4);
 
+    const burst = setup(4000);
+    await refresh(burst, [old]);
+    await refresh(burst, [item(15, 'success'), item(14, 'success'), item(12, 'success'), item(13, 'success')]);
+    assert.deepEqual(Array.from(burst.taskToasts, n => n.title), ['Задача 13', 'Задача 14', 'Задача 15']);
+    burst.clearTaskToasts();
+
     const override = setup(6500);
     await refresh(override, [old]);
     await refresh(override, [success, old]);

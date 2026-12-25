@@ -10,7 +10,7 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("width,height,motion", [(1440, 900, "no-preference"), (390, 844, "reduce")])
+@pytest.mark.parametrize("width,height,motion", [(1440, 900, "no-preference"), (390, 844, "reduce"), (844, 390, "reduce")])
 def test_drawer_centers_loader_hides_it_on_load_and_reopens(width, height, motion):
     env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
     drawer = env.get_template("web/_task_editor_dialog.html").render()
@@ -19,7 +19,7 @@ def test_drawer_centers_loader_hides_it_on_load_and_reopens(width, height, motio
     )
     script = (ROOT / "app/static/js/task-editor-dialog.js").read_text()
     html = (
-        f"<!doctype html><html><head><style>{styles}</style></head><body>"
+        f'<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>{styles}</style></head><body>'
         '<a id="first" href="/web/tasks/12" data-unified-task-editor>Open task</a>'
         '<a id="second" href="/web/tasks/13" data-unified-task-editor>Other task</a>'
         f"{drawer}<script>{script}</script></body></html>"
@@ -53,9 +53,16 @@ def test_drawer_centers_loader_hides_it_on_load_and_reopens(width, height, motio
         expect(dialog).to_have_class("task-editor-dialog is-open")
         expect(skeleton).to_be_visible()
         expect(frame).to_have_attribute("aria-busy", "true")
-        box, skeleton_box = loader.bounding_box(), skeleton.bounding_box()
-        assert abs(box["x"] + box["width"] / 2 - skeleton_box["x"] - skeleton_box["width"] / 2) < 2
-        assert abs(box["y"] + box["height"] / 2 - skeleton_box["y"] - skeleton_box["height"] / 2) < 24
+        dialog.evaluate("el => Promise.all(el.getAnimations().map(a => a.finished))")
+        dx, dy = loader.evaluate(
+            """el => {
+                const body = el.getBoundingClientRect();
+                const group = el.firstElementChild.getBoundingClientRect();
+                return [Math.abs(body.x + body.width / 2 - group.x - group.width / 2),
+                        Math.abs(body.y + body.height / 2 - group.y - group.height / 2)];
+            }"""
+        )
+        assert dx < 2 and dy < 2
         assert waiting
         waiting.pop(0).fulfill(content_type="text/html", body="<main id='page-content'>Task form</main>")
         expect(loader).to_be_hidden()
@@ -68,8 +75,11 @@ def test_drawer_centers_loader_hides_it_on_load_and_reopens(width, height, motio
         with page.expect_request("**/12?embedded=1"):
             first.click()
         expect(loader).to_be_visible()
-        page.get_by_role("button", name="Закрыть редактор").click()
+        close = page.get_by_role("button", name="Закрыть редактор")
+        expect(close).to_be_visible()
+        close.click()
         expect(dialog).not_to_have_attribute("open", "")
+        expect(first).to_be_focused()
         with page.expect_request("**/13?embedded=1"):
             second.click()
         expect(loader).to_be_visible()

@@ -31,7 +31,7 @@ def test_bell_toast_and_persisted_inbox(width, height, theme):
     )
     layout = (
         f'<!doctype html><html data-theme="{theme}" class="{theme}"><head>'
-        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         f"<style>{styles}</style>"
         '<script defer src="/shell.js"></script><script defer src="/alpine.js"></script></head>'
         f'<body class="ui-shell" data-shell-section="today">{bell}<nav class="work-mobile-nav"></nav></body></html>'

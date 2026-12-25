@@ -55,6 +55,30 @@ async def test_plan_occupancy_never_loads_a_schedule_or_its_links(drill, workspa
         assert any("pg_trigger" in sql for sql in statements)
 
 
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_native_admission_never_resolves_mutable_issued_links(drill, workspace, vk_sources, pinned):
+    local, foreign = vk_sources
+    tenant = workspace.tenants[0].id
+    # A stale payload may point outside the workspace. An unpinned issued
+    # worker can still refresh its links until it drains.
+    payload = {"source_ids": [foreign]}
+    if pinned:
+        payload["task_plan"] = {"source_scope": "selected"}
+    with workspace.scope():
+        async with async_session_maker() as db:
+            _, job_id = await _issued(db, "Draining", links=[local], job=payload)
+            with observed_schedule_imports() as imports, observed_sql() as statements:
+                assert await JobManager.ordinary_sources_busy(db, tenant, {local}) is (not pinned)
+                (await db.get(Job, job_id)).status = "cancelled"
+                await db.flush()
+                assert not await JobManager.ordinary_sources_busy(db, tenant, {local})
+            assert not imports
+            assert not any(
+                "FROM t12_drill.agent_tasks" in sql or "JOIN t12_drill.agent_task_sources" in sql for sql in statements
+            )
+            await db.rollback()
+
+
 async def test_unpinned_readers_project_local_ids_and_refresh_links_without_hydration(drill, workspace, vk_sources):
     local, foreign = vk_sources
     tenant = workspace.tenants[0].id

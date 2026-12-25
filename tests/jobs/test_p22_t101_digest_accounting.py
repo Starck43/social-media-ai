@@ -101,6 +101,8 @@ async def test_digest_accounting_survives_reversal(world, monkeypatch, lost):
     monkeypatch.setattr(llm_client, "provider_http_client", transport)
     admitted = await _admit(world)
     async with _park_empty_schedules():
+        with world.scope():
+            assert await JobManager().source_activity(world.source) == {"collect": False, "analyze": True}
         job = await JobManager.claim_job(admitted.job_id)
         outcome = await _execute_claimed(job)
         async with async_session_maker() as db:

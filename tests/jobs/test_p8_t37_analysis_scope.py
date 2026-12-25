@@ -58,7 +58,11 @@ def worker(rows, collected, *, scope="discovery", admitted=(), planned=True):
         update_current=AsyncMock(),
         ProgressStopped=type("ProgressStopped", (Exception,), {}),
     )
+    # Keep capability derivation real. Only the persistent entitlement ledger
+    # is outside this source-only worker handoff.
+    admission = AsyncMock()
     imports = {
+        "app.models.managers.entitlement_manager": NS(EntitlementManager=lambda: NS(admit_execution=admission)),
         "app.jobs.source_activity": activity,
         "app.services.social.credentials": NS(AuthorizationRequired=type("AuthorizationRequired", (Exception,), {})),
         "app.services.monitoring": NS(selection=selection),
@@ -97,14 +101,20 @@ def worker(rows, collected, *, scope="discovery", admitted=(), planned=True):
         "discovered_source_ids": [404],
     }  # client-like key must not authorize anything
     result = asyncio.run(module.handle_analyze(job))
+    admission.assert_awaited_once()
+    assert admission.await_args.kwargs == {"job_id": job["job_id"]}
+    assert ("connector.vk.read" in admission.await_args.args[0]) == bool(result["sources"])
     return result, analyzer, module, queries
 
 
-def source(source_id, *, tenant=2, active=True, platform="vk"):
+def source(source_id, *, tenant=2, active=True, platform="vk", private=False, owner=None):
     return NS(
         id=source_id,
         tenant_id=tenant,
         is_active=active,
+        source_type="group",
+        lane_private=private,
+        owner_task_id=owner,
         name=f"source-{source_id}",
         platform=NS(platform_type=platform),
         params={},
@@ -138,6 +148,13 @@ def test_analysis_rechecks_active_tenant_and_platform_after_collection(changed):
     result, analyzer, _, queries = worker([changed], [99])
     assert queries and result["sources"] == 0
     analyzer.analyze_content.assert_not_awaited()
+
+
+@pytest.mark.parametrize("owner,expected", [(7, 1), (8, 0), (None, 0)])
+def test_collected_private_lane_requires_this_tasks_ownership(owner, expected):
+    result, analyzer, _, _ = worker([source(99, private=True, owner=owner)], [99])
+    assert result["sources"] == expected
+    assert analyzer.analyze_content.await_count == expected
 
 
 def test_legacy_nonplanned_unified_run_keeps_existing_source_resolution():

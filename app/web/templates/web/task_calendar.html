@@ -29,26 +29,28 @@
 {% set _cal_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ ('&year=' ~ year ~ '&month=' ~ month if (year | default(none) and month | default(none)) else '') %}
 {% set calendar_url = '/web/tasks/calendar?scope=' ~ _scope ~ _cal_filters %}
 <div class="task-hub" data-task-hub="calendar">
-    <form class="task-hub-query" method="get" action="/web/tasks/calendar" aria-label="Фильтры задач" onchange="this.requestSubmit()">
-        <input type="hidden" name="scope" value="{{ _scope }}">
-        {% if year | default(none) %}<input type="hidden" name="year" value="{{ year }}">{% endif %}
-        {% if month | default(none) %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
-        <div class="task-hub-query-row">
-            <div class="task-hub-field">
-                <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
-                {{ work_picker('status', 'task-hub-status', [('all', 'Все'), ('open', 'Текущие'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+    <form id="task-hub-filters" class="task-hub-query" data-task-filters-panel method="get" action="/web/tasks/calendar" aria-label="Фильтры задач" onchange="this.requestSubmit()">
+        <div class="task-hub-query-inner">
+            <input type="hidden" name="scope" value="{{ _scope }}">
+            {% if year | default(none) %}<input type="hidden" name="year" value="{{ year }}">{% endif %}
+            {% if month | default(none) %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
+            <div class="task-hub-query-row">
+                <div class="task-hub-field">
+                    <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
+                    {{ work_picker('status', 'task-hub-status', [('all', 'Все'), ('open', 'Текущие'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+                </div>
+                <div class="task-hub-field">
+                    <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
+                    {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+                </div>
             </div>
-            <div class="task-hub-field">
-                <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
-                {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+            {% if _page.get('can_team', false) %}
+            <div class="task-hub-facets" role="group" aria-label="Чьи задачи">
+                {{ scope_switch('calendar', _scope, true, _cal_filters) }}
             </div>
+            {% endif %}
+            <noscript><button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button></noscript>
         </div>
-        {% if _page.get('can_team', false) %}
-        <div class="task-hub-facets" role="group" aria-label="Чьи задачи">
-            {{ scope_switch('calendar', _scope, true, _cal_filters) }}
-        </div>
-        {% endif %}
-        <noscript><button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button></noscript>
     </form>
 
     {% set hub_view = 'calendar' %}
@@ -56,6 +58,7 @@
     {% set hub_status = _status %}
     {% set hub_priority = _priority %}
     {% set hub_can_team = _page.get('can_team', false) %}
+    {% set hub_has_active_filters = (_status != 'open') or _priority %}
     {% include "web/_task_hub_toolbar.html" %}
 
     {% include "web/_task_hub_decisions.html" %}

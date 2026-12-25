@@ -38,34 +38,36 @@
 {% set task_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ _facet_qs %}
 {% set list_url = '/web/tasks?scope=' ~ _scope ~ task_filters %}
 <div class="task-hub" data-task-hub="unified-list">
-    <form class="task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач" onchange="this.requestSubmit()">
-        <input type="hidden" name="scope" value="{{ _scope }}">
-        {% if _filter_commitments %}<input type="hidden" name="boundary" value="{{ _boundary }}">{% endif %}
-        <div class="task-hub-query-row">
-            <div class="task-hub-field">
-                <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
-                {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+    <form id="task-hub-filters" class="task-hub-query" data-task-filters-panel method="get" action="/web/tasks" aria-label="Фильтры задач" onchange="this.requestSubmit()">
+        <div class="task-hub-query-inner">
+            <input type="hidden" name="scope" value="{{ _scope }}">
+            {% if _filter_commitments %}<input type="hidden" name="boundary" value="{{ _boundary }}">{% endif %}
+            <div class="task-hub-query-row">
+                <div class="task-hub-field">
+                    <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
+                    {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+                </div>
+                <div class="task-hub-field">
+                    <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
+                    {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+                </div>
             </div>
-            <div class="task-hub-field">
-                <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
-                {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+            <div class="task-hub-facets" role="group" aria-label="Быстрые фильтры">
+                {% for key, label, active in [
+                    ('today', 'Сегодня', _filter_today),
+                    ('overdue', 'Просроченные', _filter_overdue),
+                    ('scheduled', 'По расписанию', _filter_scheduled),
+                    ('important', 'Важные', _filter_important),
+                    ('commitments', 'Договорённости', _filter_commitments),
+                    ('decisions', 'Ждут моего решения', _filter_decisions),
+                ] %}
+                <label class="ui-pill-btn task-hub-facet{% if active %} is-active{% endif %}" data-task-filter="{{ key }}">
+                    <input type="checkbox" class="sr-only" name="filter" value="{{ key }}" {% if active %}checked{% endif %}>
+                    <span>{{ label }}</span>
+                </label>
+                {% endfor %}
+                {{ scope_switch('list', _scope, page.can_team | default(false), task_filters) }}
             </div>
-        </div>
-        <div class="task-hub-facets" role="group" aria-label="Быстрые фильтры">
-            {% for key, label, active in [
-                ('today', 'Сегодня', _filter_today),
-                ('overdue', 'Просроченные', _filter_overdue),
-                ('scheduled', 'По расписанию', _filter_scheduled),
-                ('important', 'Важные', _filter_important),
-                ('commitments', 'Договорённости', _filter_commitments),
-                ('decisions', 'Ждут моего решения', _filter_decisions),
-            ] %}
-            <label class="ui-pill-btn task-hub-facet{% if active %} is-active{% endif %}" data-task-filter="{{ key }}">
-                <input type="checkbox" class="sr-only" name="filter" value="{{ key }}" {% if active %}checked{% endif %}>
-                <span>{{ label }}</span>
-            </label>
-            {% endfor %}
-            {{ scope_switch('list', _scope, page.can_team | default(false), task_filters) }}
         </div>
     </form>
 
@@ -74,6 +76,7 @@
     {% set hub_status = _status %}
     {% set hub_priority = _priority %}
     {% set hub_can_team = page.can_team | default(false) %}
+    {% set hub_has_active_filters = (_status != 'open') or _priority or (_active_filters | length > 0) %}
     {% include "web/_task_hub_toolbar.html" %}
 
     {% if _filter_commitments %}

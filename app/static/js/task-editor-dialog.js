@@ -823,6 +823,37 @@
             return;
         }
 
+        const filtersToggle = event.target.closest("[data-task-filters-toggle]");
+        if (filtersToggle) {
+            event.preventDefault();
+            const panelId = filtersToggle.getAttribute("aria-controls");
+            const panel = panelId ? document.getElementById(panelId) : null;
+            if (!panel) return;
+            const willOpen = !panel.classList.contains("is-open");
+            const reducedMotion =
+                typeof window.matchMedia === "function" &&
+                window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            filtersToggle.setAttribute("aria-expanded", willOpen ? "true" : "false");
+            if (willOpen) {
+                panel.classList.add("is-open");
+                if (reducedMotion) {
+                    panel.classList.add("is-settled");
+                } else {
+                    const onOpenEnd = (e) => {
+                        if (e.target !== panel || e.propertyName !== "grid-template-rows") return;
+                        panel.removeEventListener("transitionend", onOpenEnd);
+                        if (panel.classList.contains("is-open")) panel.classList.add("is-settled");
+                    };
+                    panel.addEventListener("transitionend", onOpenEnd);
+                }
+            } else {
+                panel.classList.remove("is-settled");
+                void panel.offsetHeight;
+                panel.classList.remove("is-open");
+            }
+            return;
+        }
+
         const toggleBtn = event.target.closest("[data-task-row-toggle]");
         if (toggleBtn) {
             event.preventDefault();

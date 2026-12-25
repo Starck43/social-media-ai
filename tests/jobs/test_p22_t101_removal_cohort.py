@@ -264,3 +264,42 @@ async def test_cohort_pin_protects_platform_owner_outside_payer_role(drill, work
     with observed_sql() as sql, pytest.raises(ValueError, match="cohort changed"):
         await rehearse_cohort(tenants, watermark=mark)
     assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
+
+
+async def test_owner_vault_can_renew_but_cannot_change_hands_during_handoff(drill, workspace, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from app.core.config import settings
+    from app.models import PlatformRole, User, UserCredential
+    from app.utils.crypto import decrypt_secret, encrypt_secret
+    from scripts.rehearse_schedule_removal import rehearse_cohort
+
+    monkeypatch.setattr(settings, "CREDENTIALS_KEY", Fernet.generate_key().decode())
+    tenants = await _populate(workspace)
+    actor = workspace.user.id
+    async with async_session_maker() as db, db.begin():
+        owner = await db.get(User, actor)
+        owner.role_id = await db.scalar(select(PlatformRole.id).filter_by(codename="superuser"))
+        token = UserCredential(
+            user_id=actor,
+            platform="vk",
+            kind="user_token",
+            secret_encrypted=encrypt_secret("synthetic"),
+            refresh_secret_encrypted=encrypt_secret("initial"),
+            meta={"refresh_available": True},
+        )
+        db.add(token)
+    mark = await rehearse_cohort(tenants)
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(UserCredential, token.id)
+        row.secret_encrypted = encrypt_secret("renewed")
+        row.refresh_secret_encrypted = encrypt_secret("rotated")
+    assert await rehearse_cohort(tenants, watermark=mark) == mark
+    async with async_session_maker() as db, db.begin():
+        row = await db.get(UserCredential, token.id)
+        assert row.user_id == actor and row.is_active and row.reveal() == "renewed"
+        assert decrypt_secret(row.refresh_secret_encrypted) == "rotated"
+        row.user_id = workspace.other_user.id
+    with observed_sql() as sql, pytest.raises(ValueError, match="cohort changed"):
+        await rehearse_cohort(tenants, watermark=mark)
+    assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)

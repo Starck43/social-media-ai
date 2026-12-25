@@ -28,7 +28,6 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import (
-    AgentTask,
     LLMBudgetDay,
     LLMBudgetReservation,
     LLMCatalog,
@@ -66,6 +65,7 @@ from app.services.ai.dispatch_seam import (
     DispatchDenial,
     DispatchRequest,
 )
+from tests.shared.legacy_schedules import AgentTask
 
 POLICY_VERSION = 11
 CREDENTIAL_VERSION = 1

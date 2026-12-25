@@ -14,7 +14,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim, JobClaimLostError, OutcomeAck
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentTask, Job, PersonalBillingAccount, TaskBillingPayer, TenantUser
+from app.models import Job, PersonalBillingAccount, TaskBillingPayer, TenantUser
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun, TaskTrigger
 from app.services import task_run_operations
@@ -26,6 +26,7 @@ from app.services.social.telegram_runtime_access import _capture_execution, _che
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from tests.jobs.test_p22_t04_run_admission_db import _publish
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql, without_schedules
 

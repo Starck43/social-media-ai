@@ -11,7 +11,7 @@ from app.agent.confirmation import confirmed_dispatch_scope
 from app.agent.identity import RuntimeIdentity, memory_actor_scope
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
-from app.models import AgentTask, Source
+from app.models import Source
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.source_deletion import SourceDeleteBlocked, delete_source
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -19,6 +19,7 @@ from app.services.task_execution_plans import execution_plan_service
 from app.types import SourceType
 from cli.commands import sources
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

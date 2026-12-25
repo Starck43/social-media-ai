@@ -9,7 +9,6 @@ from sqlalchemy import select, text
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import (
-    AgentTask,
     Job,
     MorningBriefOccurrence,
     MorningBriefSettings,
@@ -29,6 +28,7 @@ from tests.shared.fixtures.personal_workspace import personal_world as personal_
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief_dispatch import execute_comparison_job
 from tests.shared.legacy_delivery import configure_schedule
+from tests.shared.legacy_schedules import AgentTask
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 

@@ -6,13 +6,14 @@ from sqlalchemy import select, text
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import ActionAuditEvent, AgentTask, Job, Notification, NotificationDelivery, NotificationReceipt
+from app.models import ActionAuditEvent, Job, Notification, NotificationDelivery, NotificationReceipt
 from app.models.managers.job_manager import JobManager
 from app.services.planner.legacy_migration import compatibility_writer
 from app.services.social import brief_schedule as brief
 from app.services.social.morning_brief import local_window
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.legacy_schedules import AgentTask
 
 
 def _require(ok, reason):

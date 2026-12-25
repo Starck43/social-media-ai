@@ -8,7 +8,7 @@ from sqlalchemy import func, select, text
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, AIAnalytics, DigestSubscription, Job, Tenant
+from app.models import AIAnalytics, DigestSubscription, Job, Tenant
 from app.models.billing.billing import PersonalBillingAccount
 from app.models.planner import TaskRun
 from app.services.digest import protected_handoff as handoff
@@ -18,6 +18,7 @@ from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admissi
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
 from tests.jobs.test_p22_t98_digest_custody_db import UTC, ZONE, _execute, _native_history
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.payer_cleanup import purge_task_payer_consents
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

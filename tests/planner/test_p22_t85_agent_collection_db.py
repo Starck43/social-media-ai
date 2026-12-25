@@ -8,10 +8,11 @@ from sqlalchemy import select
 
 from app.agent.toolset import work_tasks as tools
 from app.core.database import async_session_maker
-from app.models import AgentTask, Job, Source
+from app.models import Job, Source
 from app.models.planner import LegacyTaskId, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.execution_plan_contracts import parse_execution_plan
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

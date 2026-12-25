@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
-from app.models import AgentTask, Job, Source
+from app.models import Job, Source
 from app.models.collection.collection_seen import CollectionSeen
 from app.models.planner import LegacyTaskId, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.collection.planner import query_source_spec
@@ -19,6 +19,7 @@ from scripts.rehearse_collect_handoff import review
 from scripts.rehearse_source_ownership import inspect_lane
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.planner import test_p22_t85_collect_handoff_db as handoff
+from tests.shared.legacy_schedules import AgentTask
 
 drill = handoff.drill
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

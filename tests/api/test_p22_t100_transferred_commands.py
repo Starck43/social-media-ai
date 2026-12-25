@@ -12,13 +12,13 @@ from app.core.api_scope import TENANT_ID_HEADER
 from app.core.database import async_session_maker
 from app.core.hashing import get_password_hash
 from app.main import create_application
-from app.models import AgentTask, Job, PlatformRole, User
+from app.models import Job, PlatformRole, User
 from app.models.planner import LegacyTaskId, Task, TaskParticipant, TaskTrigger
 from cli.commands.tasks import EXIT_TARGET_UNRESOLVED, task_app
 from cli.commands.work_tasks import app as worktasks
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

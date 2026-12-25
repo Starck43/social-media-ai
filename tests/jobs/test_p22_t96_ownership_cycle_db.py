@@ -13,13 +13,14 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.database import async_session_maker, engine
-from app.models import AgentTask, Job
+from app.models import Job
 from app.models.collection.collection_seen import CollectionSeen
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from migrations.bridges.p22t96_ownership import inventory
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.jobs.test_p22_t96_lane_lifetime_db import _check_quarantine, _lane
+from tests.shared.legacy_schedules import AgentTask
 from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

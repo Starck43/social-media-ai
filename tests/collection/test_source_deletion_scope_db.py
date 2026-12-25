@@ -32,7 +32,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Job, Platform, PlatformRole, Source, Tenant, User
+from app.models import Job, Platform, PlatformRole, Source, Tenant, User
 from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.services.collection.source_deletion import (
     SourceDeleteBlocked,
@@ -42,7 +42,7 @@ from app.services.collection.source_deletion import (
 )
 from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared.legacy_enqueue import enqueue_legacy_job
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy

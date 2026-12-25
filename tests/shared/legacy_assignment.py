@@ -5,13 +5,14 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id
-from app.models import AgentTask, Job
+from app.models import Job
 from app.services.planner.contracts import TaskCreate, TaskUpdate
 from app.services.planner.legacy_migration import compatibility_writer
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
 from app.services.task_contracts import agent_task_url
 from app.services.workspace.task_surface import _positive, actor_identity, quick_origin
 from app.types import ActionType
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import persist_task_create
 
 REFERENCE_KEY = "planner_reference"

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _claimed_outcome, execute_job
-from app.models import AgentTask, CollectedItem, Job, Source
+from app.models import CollectedItem, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.billing.payer import configure_current_personal_account, consent_current_user_as_task_payer
@@ -35,7 +35,7 @@ from app.tasks.cron import next_run_at
 from app.types import SourceType
 from scripts.rehearse_collect_handoff import reverse, review, switch
 from tests.planner import test_p22_t85_collect_handoff_db as handoff
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_task_with_sources
 
 drill = handoff.drill

@@ -73,7 +73,6 @@ from app.core.permissions import operator_permission_scope, permission_scope  # 
 from app.core.tenant_context import tenant_scope  # noqa: E402
 from app.models import (  # noqa: E402
     AgentScenario,
-    AgentTask,
     AIAnalytics,
     DigestRun,
     Job,
@@ -97,6 +96,7 @@ from app.services.planner.canonical_tasks import CreateTask, task_service  # noq
 from app.types import PlatformRoleType, SourceType, WorkspaceRoleType  # noqa: E402
 from app.web import dashboard  # noqa: E402
 from tests.shared.account_cleanup import purge_account  # noqa: E402
+from tests.shared.legacy_schedules import AgentTask  # noqa: E402
 from tests.shared.legacy_task_creation import create_legacy_schedule  # noqa: E402
 from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules  # noqa: E402
 from tests.shared.platform_catalog import shared_platform

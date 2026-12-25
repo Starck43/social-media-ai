@@ -54,9 +54,12 @@ def test_domain_paths_single_mapper_manager_and_tenant_scope_preserved(name):
     public = importlib.import_module("app.models")
     domain = importlib.import_module("app.models.scheduling")
     leaf = importlib.import_module(f"app.models.scheduling.{module}")
-    cls = getattr(public, name)
-    assert cls is getattr(domain, name) is getattr(leaf, name)
-    assert name in public.__all__ and name in domain.__all__
+    cls = getattr(leaf, name)
+    for namespace in (public, domain):
+        if name == "AgentTask":
+            assert name not in namespace.__all__ and not hasattr(namespace, name)
+        else:
+            assert name in namespace.__all__ and getattr(namespace, name) is cls
     assert cls.__module__ == f"app.models.scheduling.{module}"
     assert cls.__table__ is public.Base.metadata.tables[cls.__table__.fullname]
     # `_app_label` is derived by the registry from the class module, so pinning
@@ -73,20 +76,20 @@ def test_domain_paths_single_mapper_manager_and_tenant_scope_preserved(name):
 
 @pytest.mark.parametrize("name", MODELS)
 def test_canonical_class_serialization_resolves(name):
-    cls = getattr(importlib.import_module("app.models.scheduling"), name)
+    cls = getattr(importlib.import_module(f"app.models.scheduling.{MODELS[name]}"), name)
     assert pickle.loads(pickle.dumps(cls)) is cls
 
 
 def test_task_source_association_has_single_identity_and_one_way_navigation():
     from sqlalchemy.orm import configure_mappers
 
-    from app.models import AgentScenario, AgentTask, Base, Source, Tenant
-    from app.models.scheduling import agent_task_sources as domain
-    from app.models.scheduling.agent_task import agent_task_sources as canonical
+    from app.models import AgentScenario, Base, Source, Tenant
     from app.models.scheduling.agent_task import agent_task_sources as leaf
+    from app.models.scheduling.schema import agent_task_sources as canonical
+    from tests.shared.legacy_schedules import AgentTask
 
     configure_mappers()
-    assert canonical is domain is leaf is Base.metadata.tables[leaf.fullname]
+    assert canonical is leaf is Base.metadata.tables[leaf.fullname]
     assert sum(table.name == "agent_task_sources" for table in Base.metadata.tables.values()) == 1
     assert tuple(column.name for column in leaf.primary_key.columns) == ("agent_task_id", "source_id")
     assert AgentTask.__mapper__.relationships["sources"].secondary is leaf
@@ -95,7 +98,7 @@ def test_task_source_association_has_single_identity_and_one_way_navigation():
     assert next(iter(leaf.c.source_id.foreign_keys)).ondelete == "CASCADE"
     assert AgentTask.__mapper__.relationships["agent_scenario"].mapper.class_ is AgentScenario
     assert AgentTask.__mapper__.relationships["tenant"].mapper.class_ is Tenant
-    tree = ast.parse((ROOT / "app/models/scheduling/agent_task.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "app/models/scheduling/schema.py").read_text(encoding="utf-8"))
     association = next(
         value
         for value in tree.body
@@ -106,7 +109,8 @@ def test_task_source_association_has_single_identity_and_one_way_navigation():
 
 
 def test_action_relationships_and_guard_defaults_preserved():
-    from app.models import AgentScenario, AgentTask, AIAnalytics, BotAction, Source
+    from app.models import AgentScenario, AIAnalytics, BotAction, Source
+    from tests.shared.legacy_schedules import AgentTask
 
     for field, target in [
         ("scenario", AgentScenario),
@@ -146,7 +150,8 @@ def test_existing_status_and_cost_types_and_checkpoint_unknown_state_preserved()
 def test_named_uniqueness_and_nullable_task_foreign_keys_preserved():
     from sqlalchemy import UniqueConstraint
 
-    from app.models import AgentTask, DigestRun, Job
+    from app.models import DigestRun, Job
+    from tests.shared.legacy_schedules import AgentTask
 
     for model, name, expected in [
         (AgentTask, "uq_agent_task_tenant_name", ("tenant_id", "name")),
@@ -199,10 +204,11 @@ assert 'AgentTask' not in vars(legacy_migration)
 assert 'AgentTaskManager' not in managers.__all__
 assert 'app.models.managers.agent_task_manager' not in sys.modules
 
-from app.models import AgentTask
-from app.models.scheduling import AgentTask as exported
+assert 'app.models.scheduling.agent_task' not in sys.modules
+from app.models.scheduling.agent_task import AgentTask
+configure_mappers()
 assert 'app.models.managers.agent_task_manager' not in sys.modules
-assert AgentTask is exported
+assert AgentTask.__table__ is schedule
 assert 'objects' not in vars(AgentTask)
 assert AgentTask.objects is AgentTask().objects is None
 """
@@ -230,15 +236,18 @@ import sys
 importlib.import_module(sys.argv[1])
 public = importlib.import_module('app.models')
 domain = importlib.import_module('app.models.scheduling')
+assert ('app.models.scheduling.agent_task' in sys.modules) == (sys.argv[1] == 'app.models.scheduling.agent_task')
 for name, module in json.loads(sys.argv[2]).items():
-    cls = getattr(public, name)
-    assert cls is getattr(domain, name) is getattr(importlib.import_module(f'app.models.scheduling.{module}'), name)
+    cls = getattr(importlib.import_module(f'app.models.scheduling.{module}'), name)
     if name == 'AgentTask':
+        assert not hasattr(public, name) and not hasattr(domain, name)
         assert 'objects' not in vars(cls) and cls.objects is None
     else:
+        assert cls is getattr(public, name) is getattr(domain, name)
         assert cls.objects.model is cls
     assert sum(mapper.class_.__name__ == name for mapper in public.Base.registry.mappers) == 1
-assert domain.agent_task_sources is importlib.import_module('app.models.scheduling.agent_task').agent_task_sources
+assert not hasattr(domain, 'agent_task_sources')
+assert domain.schema.agent_task_sources is importlib.import_module('app.models.scheduling.agent_task').agent_task_sources
 """
     result = subprocess.run(
         [sys.executable, "-c", code, first, json.dumps(MODELS)],

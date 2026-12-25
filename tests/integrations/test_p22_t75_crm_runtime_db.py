@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.integrations.catalog import CATALOG_VERSION
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentScenario, AgentTask
+from app.models import AgentScenario
 from app.models.contacts.core import Contact, ContactIdentity
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.job_manager import JobManager
@@ -28,6 +28,7 @@ from app.types import ActionType
 from app.utils.crypto import encrypt_secret
 from app.web import task_editor
 from scripts.backfill_legacy_tasks import legacy_backfill_service
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.support.schema_guard import require_isolated_schema
 

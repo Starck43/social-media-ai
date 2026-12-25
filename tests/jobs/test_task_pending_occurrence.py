@@ -30,7 +30,6 @@ from app.core.tenant_context import TenantContextError, tenant_scope
 from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
 from app.models import (
     ActionAuditEvent,
-    AgentTask,
     Job,
     Platform,
     PlatformRole,
@@ -48,7 +47,7 @@ from app.tasks.schedule_storage import ScheduleRetired
 from app.types import AgentActionType, BotTriggerType, SourceType
 from tests.shared import legacy_enqueue
 from tests.shared.legacy_admission import LegacyAdmission
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule, delete_legacy_schedules

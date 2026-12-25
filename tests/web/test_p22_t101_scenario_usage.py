@@ -10,7 +10,7 @@ from sqlalchemy.orm import joinedload
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
-from app.models import AgentScenario, AgentTask, TaskPlanRevision, TenantUser
+from app.models import AgentScenario, TaskPlanRevision, TenantUser
 from app.models.planner import Task, TaskTrigger
 from app.services.ai.scenario import (
     _scenario_schedule_model,
@@ -25,7 +25,7 @@ from app.services.task_run_triggers import task_trigger_service
 from app.types import ActionType
 from app.web.perms import WebPerms
 from app.web.scenarios import _scenario_usage_map
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import (
     contract_schedules,

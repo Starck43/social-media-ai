@@ -45,12 +45,12 @@ assert scheduling.Job is models.Job and canonical_tasks.task_service is not None
 
 
 def test_mapper_keeps_issued_identity_without_an_implicit_manager():
-    from app.models import AgentTask, Base, Job
-    from app.models.scheduling import AgentTask as exported
-    from app.models.scheduling import agent_task_sources
+    from app.models import Base, Job
+    from app.models.scheduling.schema import agent_task_sources, issued_schedules
+    from tests.shared.legacy_schedules import AgentTask
 
     configure_mappers()
-    assert exported is AgentTask
+    assert issued_schedules is AgentTask.__table__
     assert AgentTask.__table__ is Base.metadata.tables[AgentTask.__table__.fullname]
     assert next(iter(Job.agent_task_id.foreign_keys)).column is AgentTask.__table__.c.id
     assert AgentTask.sources.property.secondary is agent_task_sources
@@ -64,7 +64,7 @@ def test_mapper_keeps_issued_identity_without_an_implicit_manager():
 def test_historical_fixtures_do_not_register_schedule_operations(module):
     from importlib import import_module
 
-    from app.models import AgentTask
+    from tests.shared.legacy_schedules import AgentTask
 
     import_module("tests.shared." + module)
     assert "objects" not in vars(AgentTask)

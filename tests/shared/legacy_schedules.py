@@ -13,6 +13,9 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
+__all__ = ["AgentTask", "LegacySchedules", "schedule_rows"]
+
+
 class LegacySchedules(ScheduleChecks, TaskInputsMixin, BaseManager):
     """Keep historical transactions under the real tenant and write guards."""
 

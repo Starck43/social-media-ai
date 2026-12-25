@@ -11,7 +11,6 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.models import (
-    AgentTask,
     AIAnalytics,
     DigestRun,
     DigestSubscription,
@@ -31,6 +30,7 @@ from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

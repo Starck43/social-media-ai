@@ -18,10 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core import database
 from app.core.config import settings
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Platform, Source, Tenant
+from app.models import Platform, Source, Tenant
 from app.models.managers import base_manager as manager_module
 from app.models.managers.base_manager import BaseManager, Prefetch
 from app.types import SourceType
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_source_links import seed_source_links
 
 pytestmark = pytest.mark.tenancy

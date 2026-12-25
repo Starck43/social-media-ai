@@ -12,13 +12,14 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.operator_policy import available_operations, operator_stamp, verified_launch_contraction
-from app.models import AgentTask, Job, MaintenanceSchedule, User
+from app.models import Job, MaintenanceSchedule, User
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.planner import LegacyTaskId
 from app.models.tenancy.entitlement_usage import EntitlementUsage
 from app.tasks.maintenance import definition_hash
 from scripts.rehearse_task_fence import _check_target
 from tests.admin.test_p22_t82_job_controls import SECRET, confirmation, console, reload_job, seed
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_source_links import seed_source_links
 from tests.shared.maintenance_storage import without_schedules
 

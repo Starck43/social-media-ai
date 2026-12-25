@@ -113,7 +113,8 @@ def test_canonical_serialized_class_reference_resolves(name):
 def test_relationships_across_domain_boundaries():
     from sqlalchemy.orm import configure_mappers
 
-    from app.models import AgentScenario, AgentTask, AIAnalytics, LLMModel, LLMProvider, Source
+    from app.models import AgentScenario, AIAnalytics, LLMModel, LLMProvider, Source
+    from tests.shared.legacy_schedules import AgentTask
 
     configure_mappers()
     assert LLMProvider.__mapper__.relationships["models"].mapper.class_ is LLMModel

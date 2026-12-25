@@ -16,7 +16,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, BotAction, Job
+from app.models import BotAction, Job
 from app.models.planner import Task, TaskEffectReceipt, TaskRun, TaskTrigger
 from app.services import task_run_effect_claim
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -36,6 +36,7 @@ from scripts.p22_t99_reversal_window import (
     check_windows,
 )
 from tests.jobs.test_p22_t99_effect_claim_db import _admit, _execute
+from tests.shared.legacy_schedules import AgentTask
 from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t99_effect_claim_db",)

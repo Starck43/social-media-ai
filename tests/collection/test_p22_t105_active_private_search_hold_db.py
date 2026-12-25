@@ -15,7 +15,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.handlers import _resolve_sources
-from app.models import AgentTask, CollectedItem, Job, Platform, Source
+from app.models import CollectedItem, Job, Platform, Source
 from app.models.collection.collection_seen import CollectionSeen
 from app.models.planner import (
     LegacyTaskId,
@@ -36,6 +36,7 @@ from app.services.task_creation import prepare_task_plan_create
 from app.types import PlatformType, SourceType
 from scripts.rehearse_collect_handoff import review, switch
 from scripts.rehearse_task_fence import _check_target
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import persist_task_create
 from tests.support.schema_guard import require_isolated_schema
 

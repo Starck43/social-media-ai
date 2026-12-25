@@ -16,7 +16,6 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import (
     ActionAuditEvent,
-    AgentTask,
     AIAnalytics,
     Job,
     Notification,
@@ -40,7 +39,7 @@ from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief import historical_brief_notifications
 from tests.shared.legacy_brief_dispatch import publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.support.schema_guard import require_isolated_schema
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

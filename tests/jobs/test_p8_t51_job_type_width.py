@@ -5,8 +5,9 @@ Source-only: no DB rows, external calls or migrations are touched.
 
 import unittest
 
-from app.models import AgentTask, Job
+from app.models import Job
 from app.tasks.bootstrap import DEFAULT_TASKS
+from tests.shared.legacy_schedules import AgentTask
 
 
 def _too_long(column) -> dict[str, str]:

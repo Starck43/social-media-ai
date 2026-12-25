@@ -10,13 +10,13 @@ from sqlalchemy import delete, text
 from app.core.database import async_session_maker
 from app.core.permissions import has_permission, operator_permission_scope, permission_scope, service_permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import ActionAuditEvent, AgentTask, Job, Notification, Platform, PlatformRole, Source, Tenant, User
+from app.models import ActionAuditEvent, Job, Notification, Platform, PlatformRole, Source, Tenant, User
 from app.models.managers.job_manager import JobManager
 from app.models.managers.tenant_manager import tenants
 from app.types.enums.platform_types import SourceType
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.legacy_cli_writers import _add_task, _remove_task, _run_task
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 

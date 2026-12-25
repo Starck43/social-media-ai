@@ -10,7 +10,7 @@ from app.agent.toolset.system import system_status
 from app.agent.toolset.work_tasks import work_task_schedule
 from app.core.database import async_session_maker
 from app.core.tenant_context import TenantContextError, tenant_scope
-from app.models import AgentTask, Tenant
+from app.models import Tenant
 from app.models.planner import TaskTrigger
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -23,6 +23,7 @@ from app.web.settings import _plan_usage
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.jobs.test_p22_t12_system_schedules import NOW, _seed
 from tests.shared.legacy_delivery import configure_subscription
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)

@@ -24,7 +24,7 @@ from app.core.database import async_engine, async_session_maker
 from app.core.pii import decrypt_pii
 from app.core.tenant_context import tenant_scope
 from app.integrations.task_resources import ResolutionIssue
-from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
+from app.models import AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.models.planner import TaskRun
 from app.services import task_run_results
@@ -38,6 +38,7 @@ from tests.jobs.test_p22_t98_protected_handoff_db import _stage
 from tests.jobs.test_p22_t98_protected_handoff_db import protected as protected
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

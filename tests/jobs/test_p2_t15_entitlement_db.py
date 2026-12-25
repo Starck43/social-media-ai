@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, insert, select, text, update
 from app.core.database import async_engine, async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import TenantContextError, tenant_scope
-from app.models import AgentTask, EntitlementUsage, Job, Platform, Source, Tenant
+from app.models import EntitlementUsage, Job, Platform, Source, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.entitlement_manager import EntitlementManager
 from app.models.scheduling.agent_task import agent_task_sources
@@ -23,6 +23,7 @@ from app.services.tenancy.plan_catalog import PLAN_CATALOG, PlanGrant
 from app.types import PlatformType, SourceType
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 from tests.shared.legacy_enqueue import enqueue_task_run
+from tests.shared.legacy_schedules import AgentTask
 from tests.support.schema_guard import require_isolated_schema
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

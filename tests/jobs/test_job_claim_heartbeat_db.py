@@ -65,8 +65,9 @@ async def execute():
     from app.core.config import settings
     from app.core.tenant_context import TenantContextError, tenant_scope
     from app.jobs.claim_outcomes import JobClaim
-    from app.models import AgentTask, Job, Tenant
+    from app.models import Job, Tenant
     from app.models.managers.job_manager import JobManager
+    from tests.shared.legacy_schedules import AgentTask
 
     if settings.DB_SCHEMA != "test_schema":
         raise RuntimeError("Stop: app schema differs from approved test_schema")

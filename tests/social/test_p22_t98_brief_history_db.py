@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Job, Notification, NotificationDelivery, NotificationReceipt, TenantUser
+from app.models import Job, Notification, NotificationDelivery, NotificationReceipt, TenantUser
 from app.services.notifications.inbox import PersonalInbox
 from app.services.notifications.messenger import messenger_service
 from app.services.social.brief_history import _message_token, delivered_window
@@ -27,6 +27,7 @@ from tests.shared.fixtures.personal_workspace import personal_world as personal_
 from tests.shared.legacy_brief_dispatch import publish_dispatch
 from tests.shared.legacy_brief_signing import prepare_dispatch
 from tests.shared.legacy_delivery import configure_schedule
+from tests.shared.legacy_schedules import AgentTask
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 

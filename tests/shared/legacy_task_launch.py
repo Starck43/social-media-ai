@@ -193,9 +193,10 @@ async def execute_task_launch(command: TaskLaunchCommand) -> TaskLaunchResult:
 
     from app.core.database import async_session_maker
     from app.jobs.source_activity import SourceJobBusy
-    from app.models import AgentScenario, AgentTask, Platform, Source, Tenant
+    from app.models import AgentScenario, Platform, Source, Tenant
     from app.models.managers.job_manager import JobManager
     from app.services.billing.payer import consent_current_user_as_task_payer
+    from tests.shared.legacy_schedules import AgentTask
 
     plan = parse_task_plan(raw_plan)
     if plan.trigger.type != "once":

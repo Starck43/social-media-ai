@@ -18,7 +18,7 @@ from app.jobs.claim_outcomes import JobClaim
 from app.jobs.dispatcher import _execute_claimed
 from app.jobs.handlers import HANDLERS
 from app.jobs.progress import ProgressSession, bind, unbind
-from app.models import AgentTask, Job, MorningBriefOccurrence, MorningBriefSettings, Notification, NotificationReceipt
+from app.models import Job, MorningBriefOccurrence, MorningBriefSettings, Notification, NotificationReceipt
 from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_writer
@@ -32,6 +32,7 @@ from tests.shared.fixtures.personal_workspace import personal_world as personal_
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief_dispatch import execute_comparison_job, publish_dispatch
 from tests.shared.legacy_delivery import configure_schedule
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.maintenance_storage import committed_contraction, without_schedules
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope

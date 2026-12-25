@@ -16,9 +16,9 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import PlatformScopeMiddleware, current_tenant_id, is_bypass, tenant_scope
 from app.main import create_application
-from app.models import AgentTask, Job, PersonalBillingAccount, User
+from app.models import Job, PersonalBillingAccount, User
 from app.models.managers.tenant_manager import TenantInviteManager, TenantUserManager, tenants
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_adapters import historical_web_client
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedules

@@ -35,12 +35,13 @@ async def execute():
     from app.core.tenant_context import TenantContextError, tenant_scope
     from app.jobs.claim_outcomes import JobClaim, OutcomeAck
     from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
-    from app.models import AgentTask, Job, Tenant
+    from app.models import Job, Tenant
     from app.models.managers import base_manager
     from app.models.managers.job_manager import JobManager
     from app.services.digest.delivery_outcomes import DeliveryFailure
     from source_import_isolation import load_isolated_source
     from tests.shared.legacy_admission import LegacyAdmission
+    from tests.shared.legacy_schedules import AgentTask
 
     for model in (Tenant, AgentTask, Job):
         if model.__table__.schema != 'test_schema' or settings.DB_SCHEMA != 'test_schema':

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select, text
 
 from app.core.database import async_session_maker
-from app.models import AgentTask, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant
+from app.models import DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
 from app.services.digest import subscriptions
@@ -18,6 +18,7 @@ from app.tasks.cron import next_run_at, resolve_tz
 from app.types import ActionType
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.legacy_enqueue import enqueue_legacy_job
+from tests.shared.legacy_schedules import AgentTask
 
 
 def _require(ok, reason):

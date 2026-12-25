@@ -10,7 +10,7 @@ from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
-from app.models import AgentTask, Job
+from app.models import Job
 from app.models.planner import LegacyTaskId, Task, TaskBackfillRecord
 from app.models.planner.task_decision import TaskDecision
 from app.models.scheduling.agent_task import agent_task_sources
@@ -19,6 +19,7 @@ from app.services.planner.legacy_migration import compatibility_writer, project_
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.tasks.schedule_commands import ScheduleCommands
 from scripts.backfill_legacy_tasks import legacy_backfill_service
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import persist_task_create, seed_legacy_mirror
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

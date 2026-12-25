@@ -7,9 +7,10 @@ from sqlalchemy import delete
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, Job, PersonalBillingAccount, TaskBillingPayer
+from app.models import Job, PersonalBillingAccount, TaskBillingPayer
 from app.models.llm.llm_attempt import LLMAttempt
 from scripts.inspect_task_billing import _counts, billing_review
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

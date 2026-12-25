@@ -9,7 +9,7 @@ from sqlalchemy import func, select, text
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, BotAction
+from app.models import BotAction
 from app.models.planner import Task, TaskEffectReceipt
 from app.services import task_run_effect_claim
 from app.services.social.guards import GuardsChecker
@@ -18,6 +18,7 @@ from app.services.task_run_effect_claim import DRILL_SCHEMA, synthetic_effect_si
 from app.types import BotActionStatus
 from tests.jobs.test_p22_t99_effect_claim_db import _admit, _execute
 from tests.jobs.test_p22_t99_effect_inventory_db import _fixture_pair, _inspect
+from tests.shared.legacy_schedules import AgentTask
 from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t99_effect_claim_db",)

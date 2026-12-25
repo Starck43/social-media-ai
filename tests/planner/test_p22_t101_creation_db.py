@@ -6,14 +6,14 @@ import pytest
 from sqlalchemy import select
 
 from app.core.database import async_session_maker
-from app.models import AgentTask, Job
+from app.models import Job
 from app.services import task_creation, task_preparation
 from app.services.planner.legacy_migration import project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.workspace import task_surface
 from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared import legacy_assignment
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = pytest.mark.tenancy

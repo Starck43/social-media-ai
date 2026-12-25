@@ -12,7 +12,7 @@ from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, PlannerTask, User
+from app.models import PlannerTask, User
 from app.models.managers.tenant_manager import tenant_users
 from app.services.planner.legacy_migration import compatibility_writer, project_legacy_task
 from app.types import ActionType
@@ -22,6 +22,7 @@ from app.web.perms import WebPerms
 from app.web.planner import router as planner_router
 from app.web.task_surface import router as hub_router
 from app.web.tasks import router as agent_router
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

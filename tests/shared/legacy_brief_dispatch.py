@@ -255,9 +255,10 @@ async def publish_dispatch(
     from sqlalchemy.dialects.postgresql import insert
 
     from app.core.database import async_session_maker
-    from app.models import AgentTask, NotificationDelivery, NotificationReceipt
+    from app.models import NotificationDelivery, NotificationReceipt
     from app.tasks.schedule_storage import delivery_paused
     from app.types import NotificationType
+    from tests.shared.legacy_schedules import AgentTask
 
     if delivery_paused("social.brief"):
         return None

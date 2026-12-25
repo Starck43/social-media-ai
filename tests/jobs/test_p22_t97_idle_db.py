@@ -112,7 +112,7 @@ async def test_late_commit_rechecked_once_and_receipt_preserved(drill, workspace
         report = await schedule_review(tenant)
         assert report["schedules"][0]["receipt"] == "done"
         await _move(tenant, task, rollback=True)
-        from app.models import AgentTask
+        from tests.shared.legacy_schedules import AgentTask
 
         async with async_session_maker() as db:
             assert (await db.get(AgentTask, task)).next_run_at == NOW + 3 * MINUTE

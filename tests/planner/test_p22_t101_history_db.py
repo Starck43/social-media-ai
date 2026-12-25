@@ -18,7 +18,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import PermissionDeniedError, get_current_user
 from app.core.pii import encrypt_pii
 from app.core.tenant_context import current_tenant_id
-from app.models import AgentTask, Job, Source, TenantUser
+from app.models import Job, Source, TenantUser
 from app.models.planner import LegacyTaskId, Task, TaskPlanRevision, TaskRun, TaskTrigger
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.notifications.attention import schedule_destinations
@@ -40,6 +40,7 @@ from app.types import ActionType
 from scripts.inspect_legacy_tasks import inventory
 from scripts.rehearse_task_fence import _check_target
 from tests.planner.test_p22_t85_agent_links_db import _private_app
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.shared.maintenance_storage import committed_contraction, observed_schedule_imports, observed_sql
 

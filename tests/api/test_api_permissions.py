@@ -22,9 +22,10 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import AgentTask, Role, Source, User, WorkspaceRole
+from app.models import Role, Source, User, WorkspaceRole
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import ActionType, PlatformRoleType, WorkspaceRoleType
+from tests.shared.legacy_schedules import AgentTask
 
 # ── fixtures ──────────────────────────────────────────────────────────────────
 

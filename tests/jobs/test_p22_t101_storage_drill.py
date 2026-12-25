@@ -101,8 +101,8 @@ async def test_native_run_and_replay_across_storage_reversal(workspace, monkeypa
 async def test_committed_contraction_requires_named_clone_and_empty_store(workspace, monkeypatch):
     if settings.DB_SCHEMA != "t12_drill" or not os.environ.get("T101_COMMIT_REHEARSAL"):
         pytest.skip("requires a named disposable clone for committed removal")
-    from app.models import AgentTask
     from app.tasks.maintenance import check_guards
+    from tests.shared.legacy_schedules import AgentTask
 
     with monkeypatch.context() as patch:
         patch.setenv("T101_COMMIT_REHEARSAL", "wrong-name")

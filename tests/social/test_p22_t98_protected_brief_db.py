@@ -17,7 +17,6 @@ from app.jobs.handlers import HANDLERS
 from app.jobs.progress import ProgressSession, bind, unbind
 from app.models import (
     ActionAuditEvent,
-    AgentTask,
     Job,
     MorningBriefOccurrence,
     MorningBriefSettings,
@@ -37,6 +36,7 @@ from app.services.social.native_morning_brief import JOB_TYPE, admit_due, save_s
 from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.payer_cleanup import purge_task_payer_consents
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope

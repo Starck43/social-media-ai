@@ -70,9 +70,10 @@ def test_catalog_restores_filter_query_hash_and_can_reset_no_matches():
 
 
 def test_count_once_across_owned_legacy_and_plan_links():
-    from app.models import AgentTask, Source
+    from app.models import Source
     from app.services.collection.source_deletion import _reader_counts, _source_reader_keys
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
+    from tests.shared.legacy_schedules import AgentTask
 
     # Exercise the same projection as the guarded intact-store reader on the synthetic schema.
     def usage(ids):

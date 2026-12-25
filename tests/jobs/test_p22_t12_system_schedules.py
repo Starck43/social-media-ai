@@ -9,7 +9,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, Job
+from app.models import Job
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
 from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
@@ -19,6 +19,7 @@ from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.maintenance_queues import approval, outbox, reminder
 

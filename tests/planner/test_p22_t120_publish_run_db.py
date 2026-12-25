@@ -15,13 +15,14 @@ from app.agent.toolset import work_tasks as tools
 from app.api.v2 import tasks as api
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentScenario, AgentTask, Job, PersonalBillingAccount
+from app.models import AgentScenario, Job, PersonalBillingAccount
 from app.models.planner import Task, TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
 from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
 from app.services import task_run_admission
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from cli.commands import work_tasks as cli
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

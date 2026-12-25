@@ -14,13 +14,13 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, permission_scope
 from app.core.tenant_context import current_tenant_id
-from app.models import AgentTask, Job
+from app.models import Job
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.user.auth import get_authenticated_user
 from app.web import task_routes, task_surface
 from scripts.rehearse_task_fence import _check_target
 from tests.shared import legacy_agent_writers
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.shared.legacy_task_edits import update_legacy_schedule
 

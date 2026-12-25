@@ -8,11 +8,12 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import async_session_maker
-from app.models import AgentTask, Job, PersonalBillingAccount, PersonalLLMDispatch, Source, TaskBillingPayer
+from app.models import Job, PersonalBillingAccount, PersonalLLMDispatch, Source, TaskBillingPayer
 from app.models.analysis.agent_scenario import AgentScenario
 from app.models.llm.llm_dispatch_receipt import LLMDispatchReceipt
 from app.tasks.maintenance import check_guards
 from scripts.rehearse_task_fence import _check_target
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.maintenance_storage import contract_schedules
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)

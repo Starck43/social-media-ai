@@ -501,9 +501,9 @@ async def test_readiness_and_history_exclude_another_schedules_private_lane(dril
 
 
 async def test_negative_schedule_cannot_impersonate_a_canonical_reader(drill, workspace, vk_sources):
-    from app.models import AgentTask
     from app.types import ActionType
     from app.web.sources import _source_hints
+    from tests.shared.legacy_schedules import AgentTask
 
     tenant, source = workspace.tenants[0].id, vk_sources[0]
     with workspace.scope():

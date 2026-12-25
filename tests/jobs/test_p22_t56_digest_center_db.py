@@ -14,7 +14,6 @@ from app.core.hashing import get_password_hash
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import (
-    AgentTask,
     AIAnalytics,
     DigestSubscription,
     DigestSubscriptionBatch,
@@ -33,6 +32,7 @@ from app.tasks.schedule_commands import ScheduleCommands
 from app.types import ActionType
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.shared.legacy_admission import LegacyAdmission
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

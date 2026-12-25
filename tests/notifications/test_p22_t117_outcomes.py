@@ -13,13 +13,14 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.oauth import OAuthFlowError, WorkspaceOAuthService, encode_secret_bundle
 from app.jobs.dispatcher import _notify_canonical_run
-from app.models import AgentTask, Job, Notification, NotificationReceipt, TenantUser
+from app.models import Job, Notification, NotificationReceipt, TenantUser
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.planner import Task, TaskPlanRevision, TaskRun
 from app.services.notifications.inbox import InboxEntry, PersonalInbox
 from app.services.notifications.service import notify
 from app.types import NotificationType
 from tests.shared.fixtures.personal_workspace import personal_world
+from tests.shared.legacy_schedules import AgentTask
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 

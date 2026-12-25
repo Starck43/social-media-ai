@@ -13,7 +13,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import OutcomeAck
 from app.jobs.dispatcher import execute_job
-from app.models import AgentTask, Job, Notification, NotificationReceipt, TenantUser
+from app.models import Job, Notification, NotificationReceipt, TenantUser
 from app.models.billing.billing import TaskBillingPayer
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun, TaskTrigger
@@ -29,6 +29,7 @@ from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

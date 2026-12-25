@@ -10,7 +10,6 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.dispatcher import _execute_claimed
 from app.models import (
-    AgentTask,
     AIAnalytics,
     DigestRun,
     DigestSubscription,
@@ -34,6 +33,7 @@ from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admissi
 from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.payer_cleanup import purge_task_payer_consents
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

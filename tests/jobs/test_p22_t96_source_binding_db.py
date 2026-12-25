@@ -3,13 +3,14 @@
 import pytest
 
 from app.core.database import async_session_maker
-from app.models import AgentTask, Source
+from app.models import Source
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import _dynamic_sources, execution_plan_service
 from app.services.task_plans import parse_task_plan
 from app.web.task_editor import _sources
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

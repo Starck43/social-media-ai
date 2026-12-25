@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import async_session_maker
 from app.jobs.handlers import _resolve_sources
-from app.models import AgentTask, Source
+from app.models import Source
 from app.models.collection.collection_seen import CollectionSeen
 from app.services.collection.source_deletion import SourceDeleteBlocked, delete_source, plan_source_ids
 from app.services.commands.task_deletion import task_deletion_service
@@ -14,6 +14,7 @@ from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.types import SourceType
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

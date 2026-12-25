@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.dispatcher import run_job_now
-from app.models import AgentTask, BotAction
+from app.models import BotAction
 from app.models.planner import TaskEffectReceipt, TaskRun
 from app.services.planner.legacy_migration import _agent_fingerprint
 from app.services.task_execution_plans import execution_plan_service
@@ -28,6 +28,7 @@ from scripts.p22_t99_reversal_window import (
 )
 from tests.jobs.test_p22_t99_effect_claim_db import _admit, _effects
 from tests.jobs.test_p22_t99_effect_inventory_db import LOCK_FIXTURE, _fixture_pair, _utc
+from tests.shared.legacy_schedules import AgentTask
 from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t99_effect_claim_db",)

@@ -439,7 +439,7 @@ async def test_a_workspace_write_without_an_actor_is_refused():
 
 
 def _task(tenant: Tenant, scenario_id: int | None, label: str):
-    from app.models import AgentTask
+    from tests.shared.legacy_schedules import AgentTask
 
     return AgentTask(
         tenant_id=tenant.id,

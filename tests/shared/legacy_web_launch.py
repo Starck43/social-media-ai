@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.models import AgentTask
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_web_form import _can_activate
 
 

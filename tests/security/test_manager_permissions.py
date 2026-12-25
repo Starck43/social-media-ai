@@ -147,7 +147,7 @@ def test_schedule_commands_have_no_polling_operations():
 
 
 def test_schedule_commands_have_no_admission_operations():
-    from app.models import AgentTask
+    from tests.shared.legacy_schedules import AgentTask
 
     for name in ("_admit_task_run", "_admit_locked_task", "_occurrence_payload"):
         assert not hasattr(ScheduleCommands, name)
@@ -156,7 +156,7 @@ def test_schedule_commands_have_no_admission_operations():
 
 @pytest.mark.parametrize("name", ["set_sources", "_mutate_task_sources"])
 def test_schedule_commands_have_no_source_replacement(name):
-    from app.models import AgentTask
+    from tests.shared.legacy_schedules import AgentTask
 
     assert not hasattr(ScheduleCommands, name)
     assert AgentTask.objects is None

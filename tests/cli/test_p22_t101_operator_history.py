@@ -14,12 +14,13 @@ from typer.testing import CliRunner
 from app.core.database import async_engine, async_session_maker
 from app.core.permissions import operator_permission_scope, permission_scope, platform_request_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, PlatformRole, Source, User
+from app.models import PlatformRole, Source, User
 from app.services.collection.lane_import import KIND_COMMUNITY, ResolvedTarget
 from app.services.collection.source_deletion import operator_lane_preview
 from app.services.task_results import operator_schedule_hint, operator_schedule_list
 from app.types import SourceType
 from cli.main import app
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_source_links import seed_source_links
 from tests.shared.maintenance_storage import (
     committed_contraction,

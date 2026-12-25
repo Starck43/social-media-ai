@@ -5,7 +5,7 @@ from sqlalchemy import select, text
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import TenantContextError, tenant_scope
-from app.models import AgentTask, DigestRun, DigestSubscription, Job, TenantChannel
+from app.models import DigestRun, DigestSubscription, Job, TenantChannel
 from app.services.collection.schedule_sources import get_schedule_sources
 from app.services.digest import native_custody, native_subscriptions, subscriptions
 from app.services.digest.delivery_outcomes import DeliveryFailure
@@ -22,6 +22,7 @@ from tests.jobs.test_p22_t98_digest_custody_db import custody as custody
 from tests.jobs.test_p22_t98_native_digest_db import DUE, LATE, NEXT, _dispatch, _stored
 from tests.jobs.test_p22_t98_native_digest_db import isolated_target as isolated_target
 from tests.jobs.test_p22_t98_native_digest_db import native as native
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.maintenance_storage import contract_schedules, without_schedules
 
 # Re-export these fixtures only in this module. Their autouse guards are private to this rehearsal.

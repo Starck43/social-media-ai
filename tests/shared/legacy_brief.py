@@ -34,7 +34,7 @@ class HistoricalBriefNotifications(ReminderNotifications):
         # historical inbox receipt cannot authorize a new external delivery.
         if delivery_paused("social.brief") or not await legacy_schedules_available(session):
             return None
-        from app.models import AgentTask
+        from tests.shared.legacy_schedules import AgentTask
 
         task = await session.scalar(
             select(AgentTask)

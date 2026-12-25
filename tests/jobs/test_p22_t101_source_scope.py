@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import async_session_maker
 from app.jobs.handlers import _resolve_sources
-from app.models import AgentScenario, AgentTask, CollectedItem, Job, Source, Tenant
+from app.models import AgentScenario, CollectedItem, Job, Source, Tenant
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.entitlement_policy import required_capabilities
 from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
@@ -18,7 +18,7 @@ from tests.jobs.test_p22_t12_system_schedules import NOW
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import admit_legacy_source_job, get_due
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_source_links import LegacySourceLinks
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 from tests.shared.maintenance_storage import observed_sql, without_schedules

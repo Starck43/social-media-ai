@@ -8,11 +8,11 @@ from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import PermissionDeniedError
 from app.core.tenant_context import TenantContextError, tenant_scope
-from app.models import AgentTask, Job
+from app.models import Job
 from app.models.managers.base_manager import BaseManager
 from app.tasks.schedule_commands import ScheduleCommands
 from tests.shared.legacy_enqueue import create_legacy_job
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule, seed_legacy_mirror
 from tests.shared.legacy_task_deletion import delete_legacy_schedules
 

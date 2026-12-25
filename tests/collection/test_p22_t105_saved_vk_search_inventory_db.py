@@ -7,12 +7,13 @@ import pytest
 from sqlalchemy import select, text
 
 from app.core.database import async_session_maker
-from app.models import AgentTask, CollectedItem, Platform, Source
+from app.models import CollectedItem, Platform, Source
 from app.models.planner import Task, TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.collection.planner import query_source_spec
 from app.services.collection.source_deletion import current_source_reader_keys, plan_source_counts
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.types import PlatformType, SourceType
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

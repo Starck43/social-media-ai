@@ -11,8 +11,8 @@ from starlette.exceptions import HTTPException
 from app.admin.setup import setup_admin
 from app.admin.views import AgentTaskAdmin
 from app.core.database import async_engine, async_session_maker
-from app.models import AgentTask
 from app.types import ActionType
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

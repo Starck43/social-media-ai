@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.personal_catalog_context import current_catalog_owner_id
 from app.jobs.claim_outcomes import JobClaim
-from app.models import AgentTask, Job, TenantUser
+from app.models import Job, TenantUser
 from app.models.billing.billing import PersonalBillingAccount
 from app.models.managers.job_manager import JobManager
 from app.models.scheduling.maintenance import MaintenanceSchedule
@@ -25,6 +25,7 @@ from app.services.billing.payer import (
 from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
 from app.tasks.maintenance import tick_maintenance
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.payer_cleanup import purge_task_payer_consents
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)

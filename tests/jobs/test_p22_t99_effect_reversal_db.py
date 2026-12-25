@@ -11,7 +11,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentTask, BotAction
+from app.models import BotAction
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskEffectReceipt, TaskRun
 from app.services import task_run_effect_claim
@@ -20,6 +20,7 @@ from app.services.task_run_admission import task_run_service
 from app.services.task_run_effect_claim import DRILL_SCHEMA, reserve_effect, synthetic_effect_sink
 from app.types import BotActionStatus
 from tests.jobs.test_p22_t99_effect_claim_db import _admit, _execute
+from tests.shared.legacy_schedules import AgentTask
 from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t99_effect_claim_db",)

@@ -227,9 +227,10 @@ async def test_native_receipt_is_exact_and_history_rechecks_membership(sink, wor
 async def test_mapped_legacy_job_and_action_keep_opaque_identity_on_replay(workspace):
     from datetime import datetime, timezone
 
-    from app.models import AgentTask, BotAction
+    from app.models import BotAction
     from app.models.planner import LegacyTaskId
     from app.services.planner.legacy_migration import AGENT_NAMESPACE, compatibility_writer, resolve_legacy_task
+    from tests.shared.legacy_schedules import AgentTask
 
     tenant = workspace.tenants[0].id
     now = datetime.now(timezone.utc)

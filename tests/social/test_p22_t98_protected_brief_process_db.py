@@ -17,7 +17,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Job, MorningBriefOccurrence, MorningBriefSettings, Notification, NotificationDelivery
+from app.models import Job, MorningBriefOccurrence, MorningBriefSettings, Notification, NotificationDelivery
 from app.models.billing.billing import PersonalBillingAccount
 from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
@@ -28,6 +28,7 @@ from app.services.social.native_morning_brief import JOB_TYPE
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_brief_dispatch import execute_comparison_job
+from tests.shared.legacy_schedules import AgentTask
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
 from tests.social.test_p22_t98_brief_custody_db import DUE, LATE, NEXT

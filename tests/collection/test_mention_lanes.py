@@ -31,14 +31,14 @@ import pytest
 
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, CollectionLaneRun, Platform, Source
+from app.models import CollectionLaneRun, Platform, Source
 from app.services.collection.intent import parse_collection_intent
 from app.services.collection.mention_lanes import mention_lane_queries, mention_note
 from app.services.collection.planner import query_source_spec
 from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 from app.types import SourceType
 from tests.shared.legacy_enqueue import enqueue_legacy_job
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.legacy_task_edits import update_legacy_schedule

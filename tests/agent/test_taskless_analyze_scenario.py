@@ -10,10 +10,11 @@ from sqlalchemy import delete
 
 from app.core.database import async_session_maker
 from app.jobs.handlers import _resolve_content_window, handle_analyze
-from app.models import AgentScenario, AgentTask, CollectedItem, LLMCatalog, LLMModel, LLMProvider
+from app.models import AgentScenario, CollectedItem, LLMCatalog, LLMModel, LLMProvider
 from app.models.managers.job_manager import JobManager
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.ai.scenario import linked_source_scenario
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.maintenance_storage import without_schedules
 
 pytestmark = pytest.mark.tenancy

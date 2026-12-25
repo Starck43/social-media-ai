@@ -26,7 +26,7 @@ from app.services.planner.legacy_identity import (
 from app.tasks.schedule_storage import require_schedule_storage
 
 if TYPE_CHECKING:
-    from app.models.scheduling import AgentTask
+    from app.models.scheduling.agent_task import AgentTask
 
 # Preserve historical imports for migration scripts and compatibility callers.
 _json_default = legacy_fingerprint._json_default

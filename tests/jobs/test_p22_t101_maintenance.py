@@ -12,7 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
-from app.models import AgentTask, Job, MaintenanceSchedule
+from app.models import Job, MaintenanceSchedule
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
 from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
@@ -23,6 +23,7 @@ from scripts.inspect_legacy_tasks import admission_audit
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import get_due, tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
 from tests.shared.maintenance_storage import (

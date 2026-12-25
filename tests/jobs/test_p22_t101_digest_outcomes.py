@@ -9,7 +9,7 @@ from sqlalchemy import select, text
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.dispatcher import JobOutcomePersistenceError, execute_job
-from app.models import AgentTask, DigestRun, Job
+from app.models import DigestRun, Job
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
 from app.services.digest.delivery_outcomes import DeliveryFailure
@@ -20,7 +20,7 @@ from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_digest_job_delivery import claim, execute
 from tests.jobs.test_digest_job_delivery import fake_build as fake_build
 from tests.jobs.test_digest_job_delivery import requeue, target, transport
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)

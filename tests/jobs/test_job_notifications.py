@@ -15,10 +15,10 @@ from app.core.config import settings
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.dispatcher import _notify_job_result, execute_job
-from app.models import AgentTask, Job, Notification
+from app.models import Job, Notification
 from app.models.managers.tenant_manager import tenants
 from tests.shared.legacy_enqueue import create_legacy_job
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 

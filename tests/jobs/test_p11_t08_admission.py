@@ -38,7 +38,6 @@ from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import (
     AgentScenario,
-    AgentTask,
     Job,
     PersonalBillingAccount,
     Platform,
@@ -55,7 +54,7 @@ from app.services.billing.payer import configure_current_personal_account
 from app.services.collection.schedule_sources import add_schedule_sources
 from app.services.task_plans import apply_task_plan, parse_task_plan, task_plan_block
 from app.types import SourceType
-from tests.shared.legacy_schedules import schedule_rows
+from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_contracts import TaskLaunchError
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule

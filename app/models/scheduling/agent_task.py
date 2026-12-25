@@ -1,28 +1,16 @@
+"""Historical ORM access for issued work, loaded after the storage check."""
+
 from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import (
-    JSON,
-    Boolean,
-    Column,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Table,
-    Text,
-    UniqueConstraint,
-    text,
-)
 from sqlalchemy.orm import Mapped, relationship
 
-from ...core.config import settings
 from ...core.decorators import app_label
 from ...types import AgentActionType, BotTriggerType
 from ..base import Base, TenantScopedMixin, TimestampMixin
+from .schema import agent_task_sources, issued_schedules
 
 if TYPE_CHECKING:
     from ..analysis.agent_scenario import AgentScenario
@@ -30,97 +18,42 @@ if TYPE_CHECKING:
     from ..tenancy.tenant import Tenant
 
 
-# Many-to-many between tasks and sources (replaces the old payload["source_ids"] list)
-agent_task_sources = Table(
-    "agent_task_sources",
-    Base.metadata,
-    Column(
-        "agent_task_id",
-        Integer,
-        ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", ondelete="CASCADE"),
-        primary_key=True,
-    ),
-    Column("source_id", Integer, ForeignKey(f"{settings.DB_SCHEMA}.sources.id", ondelete="CASCADE"), primary_key=True),
-    schema=settings.DB_SCHEMA,
-)
-
-
 @app_label("scheduling")
 class AgentTask(Base, TenantScopedMixin, TimestampMixin):
-    """Cron-based task that enqueues background jobs (collect/prune/digest/analyze/learn/reflect)."""
+    """An issued schedule. Never register a manager or accept new plans."""
 
-    # Direct writes bypass transfer checks and queued-job cleanup.
     __allow_direct_write__ = False
-    __tablename__ = "agent_tasks"
-    __table_args__ = (
-        UniqueConstraint("tenant_id", "name", name="uq_agent_task_tenant_name"),
-        UniqueConstraint("tenant_id", "launch_key", name="uq_agent_task_tenant_launch_key"),
-        Index("ix_agent_tasks_tenant_id", "tenant_id"),
-        Index("idx_agent_tasks_next_run_at", "next_run_at"),
-        {"schema": settings.DB_SCHEMA},
-    )
+    __table__ = issued_schedules
+    __tablename__ = __table__.name
 
-    id: Mapped[int] = Column(Integer, primary_key=True)
-    name: Mapped[str] = Column(String(100), nullable=False)
+    # Reuse the table's original columns instead of creating fresh mixin columns.
+    tenant_id = issued_schedules.c.tenant_id
+    created_at = issued_schedules.c.created_at
+    updated_at = issued_schedules.c.updated_at
 
-    # A one-off task can retain a launch receipt after the corresponding job
-    # is pruned. These fields are assigned only by the trusted launch service.
-    launch_key: Mapped[str | None] = Column(String(64), nullable=True)
-    launch_fingerprint: Mapped[str | None] = Column(String(64), nullable=True)
-    launch_job_id: Mapped[int | None] = Column(Integer, nullable=True)
+    if TYPE_CHECKING:
+        id: Mapped[int]
+        name: Mapped[str]
+        launch_key: Mapped[str | None]
+        launch_fingerprint: Mapped[str | None]
+        launch_job_id: Mapped[int | None]
+        cron_expr: Mapped[str]
+        job_type: Mapped[str]
+        payload: Mapped[dict[str, Any]]
+        is_active: Mapped[bool]
+        next_run_at: Mapped[datetime | None]
+        last_run_at: Mapped[datetime | None]
+        last_status: Mapped[str | None]
+        last_error: Mapped[str | None]
+        trigger_type: Mapped[BotTriggerType | None]
+        trigger_config: Mapped[dict[str, Any] | None]
+        action_type: Mapped[AgentActionType | None]
+        rate_limit_per_hour: Mapped[int | None]
+        cooldown_seconds: Mapped[int | None]
+        dry_run: Mapped[bool]
+        agent_scenario_id: Mapped[int | None]
 
-    cron_expr: Mapped[str] = Column(String(100), nullable=False)  # 5-field cron expression
-    # Job type to enqueue: simple names plus dotted dispatch keys such as
-    # 'comms.outbox.dispatch' and 'documents.approvals.expire' (P8-T51).
-    job_type: Mapped[str] = Column(String(64), nullable=False)
-    # Job payload: {"period": "week", "tracked_users": ["vk:1"], "keywords_list": [...], ...}
-    # Selection (tracked users, text scope) lives here, not on a source or a
-    # scenario: docs/connectors/COLLECTION.md#task-selection-contract.
-    payload: Mapped[dict[str, Any]] = Column(JSON, default=dict, nullable=False, server_default=text("'{}'::json"))
-    is_active: Mapped[bool] = Column(Boolean, default=True, nullable=False, server_default="true")
-    next_run_at: Mapped[datetime | None] = Column(DateTime(timezone=True), nullable=True)
-    last_run_at: Mapped[datetime | None] = Column(DateTime(timezone=True), nullable=True)
-    last_status: Mapped[str] = Column(String(20), nullable=True)  # ok | failed | skipped
-    last_error: Mapped[str] = Column(Text, nullable=True)
-
-    # ── Trigger and action configuration ──────────────────────────────────────
-    # These live on the task, not the scenario. A scenario says *how to analyse*
-    # a piece of content and is meant to be reused; *whether to act on it* belongs
-    # to the run that produced the analysis — two tasks sharing one scenario may
-    # want different keywords, different actions and different safety limits.
-
-    trigger_type: Mapped[BotTriggerType | None] = BotTriggerType.sa_column(
-        type_name="bot_trigger_type", nullable=True, store_as_name=True
-    )
-    # Parameters for trigger evaluation (keywords, threshold, spike multiplier...)
-    trigger_config: Mapped[dict[str, Any]] = Column(JSON, nullable=True, default=dict)
-
-    action_type: Mapped[AgentActionType | None] = AgentActionType.sa_column(
-        type_name="bot_action_type", nullable=True, store_as_name=True
-    )
-
-    # Guards for action safety
-    rate_limit_per_hour: Mapped[int | None] = Column(
-        Integer, nullable=True, comment="Max actions per hour for this task"
-    )
-    cooldown_seconds: Mapped[int | None] = Column(Integer, nullable=True, comment="Min seconds between actions")
-    # Whether this task only rehearses: collect/analyze report what would happen
-    # without staging raw rows or calling a model. Set by an admin on the task
-    # form, and available as `--dry-on` in the CLI. Never a side effect of an
-    # unrelated run.
-    dry_run: Mapped[bool] = Column(Boolean, nullable=False, default=False, server_default="false")
-
-    # Owning workspace (tenant);
     tenant: Mapped["Tenant"] = relationship("Tenant")
-
-    # Reusable scenario applied when this task runs (the scenario lives on the
-    # task, not the source — a source may be reused across tasks with different
-    # scenarios; the workspace default is the fallback for taskless runs)
-    agent_scenario_id: Mapped[int | None] = Column(
-        Integer,
-        ForeignKey(f"{settings.DB_SCHEMA}.agent_scenarios.id", ondelete="SET NULL"),
-        nullable=True,
-    )
     # Keep archive navigation one-way. Source and scenario details must
     # not load the schedule store through automatically discovered fields.
     agent_scenario: Mapped["AgentScenario | None"] = relationship("AgentScenario")

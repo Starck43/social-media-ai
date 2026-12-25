@@ -13,7 +13,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
+from app.models import AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun
 from app.services.digest import subscriptions as module
@@ -25,6 +25,7 @@ from app.types import ActionType
 from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
 from tests.shared.legacy_delivery import configure_subscription
 from tests.shared.legacy_enqueue import enqueue_legacy_job, tick_tenant
+from tests.shared.legacy_schedules import AgentTask
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

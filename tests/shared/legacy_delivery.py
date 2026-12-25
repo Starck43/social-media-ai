@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from app.models import AgentTask, DigestSubscription
+from app.models import DigestSubscription
 from app.services.digest import subscriptions
 from app.services.digest.subscriptions import JOB_TYPE, PRESETS, _tenant
 from app.services.planner.canonical_tasks import task_service
@@ -19,6 +19,7 @@ from app.tasks.cron import next_run_at
 from app.tasks.schedule_storage import delivery_paused
 from app.types import ActionType
 from tests.shared.legacy_brief_signing import signed_payload
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import seed_legacy_mirror
 
 UTC = timezone.utc
@@ -127,10 +128,11 @@ async def configure_schedule(
 
     from app.core.database import async_session_maker
     from app.core.tenant_context import current_tenant_id
-    from app.models import AgentTask, MorningBriefSettings
+    from app.models import MorningBriefSettings
     from app.models.managers.job_manager import JobManager
     from app.services.social import brief_writer
     from app.services.tenancy.limits import require_schedule_capacity
+    from tests.shared.legacy_schedules import AgentTask
 
     schedule = configure(
         tenant_id,

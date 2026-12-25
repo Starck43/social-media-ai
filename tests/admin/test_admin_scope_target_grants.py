@@ -15,8 +15,9 @@ from app.admin.session import AdminAsyncSession
 from app.core.database import async_engine
 from app.core.permissions import operator_permission_scope, permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentScenario, AgentTask, Source, Tenant
+from app.models import AgentScenario, Source, Tenant
 from app.types import ActionType
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 pytestmark = pytest.mark.tenancy

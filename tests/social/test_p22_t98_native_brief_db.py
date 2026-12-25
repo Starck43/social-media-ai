@@ -12,7 +12,6 @@ from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import (
-    AgentTask,
     Job,
     MorningBriefOccurrence,
     Notification,
@@ -31,6 +30,7 @@ from app.types import NotificationType
 from scripts.rehearse_task_fence import _check_target
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_delivery import configure_schedule
+from tests.shared.legacy_schedules import AgentTask
 from tests.social.test_p20_t02_schedule_db import owner_scope
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]

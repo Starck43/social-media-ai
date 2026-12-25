@@ -165,9 +165,16 @@ async def test_retired_signed_schedule_cannot_advertise_a_future_delivery(brief_
 
 
 async def test_native_saved_time_is_hidden_while_a_conflicting_name_is_active(case):
+    from app.services.social.brief_writer import require_no_legacy_owner
+    from tests.shared.maintenance_storage import observed_schedule_imports
+
     world, row = case
     with owner_scope(world):
-        original = await inbox_status(row.tenant_id, row.user_id)
+        with observed_schedule_imports() as imports:
+            original = await inbox_status(row.tenant_id, row.user_id)
+            async with async_session_maker() as db:
+                await require_no_legacy_owner(db, row.tenant_id, row.user_id)
+        assert not imports
         assert (original.state, original.next_at, original.saved_at) == ("staged", None, DUE)
         # A damaged or repurposed namesake still conflicts. Never rely on
         # a valid v1 payload or a particular job type for this fence.

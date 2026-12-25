@@ -446,7 +446,7 @@ async def test_retired_v1_never_creates_or_launches_and_preserves_reads(client, 
 async def test_operator_schedule_reads_across_retirement(drill, workspace, operator, operation):
     from app.services.task_digest_delivery import _bind_report
     from cli.main import app
-    from tests.shared.maintenance_storage import without_schedules
+    from tests.shared.maintenance_storage import observed_schedule_imports, without_schedules
 
     own, other = workspace.tenants
 
@@ -503,7 +503,9 @@ async def test_operator_schedule_reads_across_retirement(drill, workspace, opera
                 )
                 for row, t in zip(schedules, (own, other))
             ]
-        await check(expected)
+        with observed_schedule_imports() as imports:
+            await check(expected)
+        assert not imports
         if operation == "list":
             from app.core.permissions import permission_scope
 

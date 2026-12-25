@@ -402,4 +402,4 @@ async def test_quota_snapshot_does_not_resolve_a_writer(drill, workspace):
                 "FROM t12_drill." + table in snapshot
                 for table in ("agent_tasks", "digest_subscriptions", "morning_brief_settings")
             )
-            assert not [name for name in imports if name.endswith("agent_task_manager")]
+            assert not imports

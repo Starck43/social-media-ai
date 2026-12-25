@@ -872,7 +872,7 @@ async def test_action_import_refuses_concurrent_schedule_removal_without_losing_
 
 async def test_action_history_import_across_retirement_and_reversal(drill, workspace):
     from app.models import BotAction
-    from tests.shared.maintenance_storage import contract_schedules
+    from tests.shared.maintenance_storage import contract_schedules, observed_schedule_imports
 
     async def refused(db):
         with pytest.raises(PermissionError, match="retired_schedule_reference"):
@@ -892,7 +892,9 @@ async def test_action_history_import_across_retirement_and_reversal(drill, works
             await refused(db)
             await point.rollback()
             task = await _schedule(db, workspace.tenants[0].id, "Restored")
-            imported = await BotAction.objects.create(session=db, agent_task_id=task)
+            with observed_schedule_imports() as imports:
+                imported = await BotAction.objects.create(session=db, agent_task_id=task)
+            assert not imports
             assert imported.agent_task_id == task
             await db.rollback()
         assert not await BotAction.objects.exists()
@@ -999,12 +1001,14 @@ async def test_action_guard_reads_only_live_limits(drill, workspace):
     from types import SimpleNamespace
 
     from app.services.social.guards import guards_checker
+    from tests.shared.maintenance_storage import observed_schedule_imports
 
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
             task = await _schedule(db, workspace.tenants[0].id, "Existing")
-        with observed_sql() as statements:
+        with observed_schedule_imports() as imports, observed_sql() as statements:
             assert await guards_checker.check_for_action(SimpleNamespace(agent_task_id=task)) == (True, None)
+        assert not imports
         (query,) = [s for s in statements if "FROM t12_drill.agent_tasks" in s]
         assert "rate_limit_per_hour" in query and "cooldown_seconds" in query and "tenant_id" in query
         assert "payload" not in query and "agent_task_sources" not in query and "cron_expr" not in query

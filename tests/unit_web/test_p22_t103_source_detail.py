@@ -3,6 +3,7 @@
 from types import SimpleNamespace as NS
 
 import pytest
+from bs4 import BeautifulSoup
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from tests.unit_web.test_p22_t48_source_management import TEMPLATES, _connection, _detail_context, _source
@@ -21,8 +22,12 @@ def render(name="source_detail", **flags):
         user=NS(username="Мария", has_admin_access=lambda: False),
         request=NS(query_params={}),
         members=[NS(id=3, username="Мария"), NS(id=4, username="Иван")],
-        modes=[("pull", "API"), ("user", "Аккаунт")],
-        mode_labels={"pull": "API платформы", "user": "Личный аккаунт"},
+        mode=NS(
+            key="pull",
+            label="Автоматически",
+            hint="Способ чтения зависит от платформы, действий задачи и доступных подключений.",
+            is_push=False,
+        ),
     )
     context.update(flags)
     return env.get_template("web/" + name + ".html").render(**context)
@@ -34,8 +39,9 @@ def test_active_source_with_paused_collection_and_no_explicit_links():
     assert "Включён" in page and "на паузе." in page and "задач для всех активных источников" in page
     assert 'href="/web/tasks"' in page
     assert 'class="source-stats">' in page and "последних анализов · 0" not in page
-    assert "Автоматически" in page and "Владелец workspace" not in page
-    assert "<select" not in page and page.count("data-popover-select") == 4
+    sidebar = BeautifulSoup(page, "html.parser").select_one(".source-detail-sidebar")
+    assert "Автоматически" in sidebar.get_text() and "Владелец workspace" not in page
+    assert "<select" not in page and page.count("data-popover-select") == 2
 
 
 def test_read_only_does_not_reveal_task_counts_or_controls():
@@ -53,10 +59,19 @@ def test_read_only_does_not_reveal_task_counts_or_controls():
 
 
 def test_blocker_is_visible_text_and_orphan_is_not_silently_reassigned():
-    page = render(delete_blocker="Занят", orphaned_owner_id=21, owner_connection=_connection(), source_owner_id=3)
-    assert 'name="token_owner" value="21"' in page and 'data-popover-option="21" aria-selected="true"' in page
-    assert "попросите владельца" in page and "/connections/vk/authorize" not in page
+    page = render(delete_blocker="Занят", orphaned_owner_id=21)
+    doc = BeautifulSoup(page, "html.parser")
+    assert "Сохранение не изменит привязку." in doc.select_one(".source-settings-form").get_text()
+    assert not doc.select('[name="token_owner"], [name="mode"], [data-vk-reconnect]')
+    assert "Не назначено" in doc.select_one(".source-detail-sidebar").get_text()
+    assert doc.select_one('.source-deletion button[disabled][title="Занят"]')
     assert ">Занят</p>" in page and "data-source-review" not in page
+
+
+def test_other_members_connection_cannot_be_reauthorized():
+    page = render(owner_connection=_connection(), source_owner_id=3, owner_label="Мария")
+    assert "попросите владельца" in page and "/connections/vk/authorize" not in page
+    assert "data-vk-reconnect" not in page
 
 
 @pytest.mark.parametrize("dialog", [False, True])
@@ -67,13 +82,18 @@ def test_editor_preserves_values_and_dialog_boundary(dialog):
         can_delete_unprocessed=True,
         is_superuser=True,
         token_owner=NS(id=4),
+        source_owner_id=4,
+        owner_label="Иван",
         pending_count=12,
         given_up=3,
     )
     assert '<details class="source-stats"' not in page
     assert 'aria-controls="source-waiting"' in page and 'class="source-value">9 ' in page
     assert 'aria-controls="source-stopped"' in page and 'class="source-value">3 ' in page
-    assert 'name="tenant_id" value="7"' in page and 'name="token_owner" value="4"' in page
+    doc = BeautifulSoup(page, "html.parser")
+    assert doc.select_one('.source-settings-form input[name="tenant_id"][value="7"]')
+    assert not doc.select('[name="token_owner"], [name="mode"]')
+    assert "Иван" in doc.select_one(".source-detail-sidebar").get_text()
     assert page.count("ui-button-primary") == 1
     assert ('hx-target="#source-detail-body"' in page) is dialog
     assert ('name="dialog_view" value="1"' in page) is dialog
@@ -95,8 +115,6 @@ def test_source_values_and_automatic_owner(dialog):
         "external_id": "ext7",
         "platform": "vk",
         "source_type": "user",
-        "mode": "pull",
-        "token_owner": "",
         "is_active": "on",
     }
     if dialog:
@@ -106,12 +124,11 @@ def test_source_values_and_automatic_owner(dialog):
     assert all("disabled" not in field for field in inputs)
     assert "checked" in next(field for field in inputs if field["name"] == "is_active")
     assert "font-mono" in next(field for field in inputs if field["name"] == "external_id")["class"].split()
-    assert 'data-popover-option="" aria-selected="true"' in form and "Автоматически" in form
-    assert "Без личного токена" in page and "только общий доступ" in form
-    pinned = render(
-        template, dialog_view=dialog, source_owner_id=4, owner_label="Иван (личный токен)", token_owner=NS(id=4)
-    )
-    assert "Иван (личный токен)" in pinned and 'name="token_owner" value="4"' in pinned
+    assert "Не назначено" in BeautifulSoup(page, "html.parser").select_one(".source-detail-sidebar").get_text()
+    pinned = render(template, dialog_view=dialog, source_owner_id=4, owner_label="Иван", token_owner=NS(id=4))
+    doc = BeautifulSoup(pinned, "html.parser")
+    assert "Иван" in doc.select_one(".source-detail-sidebar").get_text()
+    assert not doc.select('[name="token_owner"], [name="mode"]')
 
 
 def test_platform_icon_exposes_one_label_only_when_standalone():

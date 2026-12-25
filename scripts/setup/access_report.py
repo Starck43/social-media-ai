@@ -109,7 +109,9 @@ async def build_report(*, migrated: bool = False) -> dict[str, object]:
         return dict(sorted(counts.items()))
 
     retired = sorted(table for table in table_counts if table in RETIRED_MODEL_TABLES)
-    unmapped = sorted(table for table in table_counts if table not in RESOURCE_KEYS and table not in RETIRED_MODEL_TABLES)
+    unmapped = sorted(
+        table for table in table_counts if table not in RESOURCE_KEYS and table not in RETIRED_MODEL_TABLES
+    )
     return {
         "migration": "0096",
         "predicted_platform_assignments": dict(sorted(predicted_platform.items())),

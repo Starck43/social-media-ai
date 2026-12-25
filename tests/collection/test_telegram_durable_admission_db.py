@@ -507,7 +507,9 @@ async def execute():
                                 source.external_id + "_"
                             )
                         else:
-                            valid = row.source_id in owned["social_sources"] and row.summary_data.get("synthetic") == prefix
+                            valid = (
+                                row.source_id in owned["social_sources"] and row.summary_data.get("synthetic") == prefix
+                            )
                         if not valid:
                             raise FixtureGuardError("guard_20")
             token = phase.set("cleanup")

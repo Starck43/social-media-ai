@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from app.core.config import settings
 from app.core.tenant_context import tenant_scope
 from app.services.social import connector_authorizations
 from app.services.social import telegram_grant_access as access
@@ -160,8 +161,9 @@ async def test_one_fresh_joined_query_produces_only_non_secret_snapshot(monkeypa
     selected = sql.split("\nFROM", 1)[0]
     assert "secret_encrypted" not in selected
     assert "subject_key" not in selected
+    schema = settings.DB_SCHEMA
     for table in (
-        "sources",
+        "social_sources",
         "platforms",
         "tenants",
         "users",
@@ -170,13 +172,13 @@ async def test_one_fresh_joined_query_produces_only_non_secret_snapshot(monkeypa
         "workspace_authorization_grants",
         "personal_connector_authorizations",
     ):
-        assert "test_schema." + table in sql
+        assert f"{schema}.{table}" in sql
     assert (
-        "personal_connector_authorizations.owner_user_id = test_schema.workspace_authorization_grants.owner_user_id"
+        f"personal_connector_authorizations.owner_user_id = {schema}.workspace_authorization_grants.owner_user_id"
         in sql
     )
-    assert "workspace_authorization_grants.tenant_id = test_schema.social_sources.tenant_id" in sql
-    assert "workspace_authorization_grants.owner_user_id = test_schema.users.id" in sql
+    assert f"workspace_authorization_grants.tenant_id = {schema}.social_sources.tenant_id" in sql
+    assert f"workspace_authorization_grants.owner_user_id = {schema}.users.id" in sql
     assert sql.count("is_active IS true") == 6
     for predicate in (
         "tenant_users.channel =",

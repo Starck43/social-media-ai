@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from copy import deepcopy
+from importlib import import_module
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ from tests.support.schema_guard import require_isolated_schema
 
 
 @pytest.fixture
-def migration():
+def migration(monkeypatch):
     require_isolated_schema()
     spec = importlib.util.spec_from_file_location(
         "q16_migration", Path("migrations/versions/0120_shared_platform_config.py")
@@ -29,8 +30,11 @@ def migration():
         try:
             connection.execute(sa.text("SELECT pg_advisory_xact_lock(160120)"))
             module.op = Operations(MigrationContext.configure(connection))
-            # This isolated historical migration expects the pre-T101 relation name.
-            module.op.rename_table("social_sources", "sources", schema=settings.DB_SCHEMA)
+            # Restore the two historical inputs to 0120 inside the fixture transaction.
+            for version in ("p22t101_social_sources", "0165_p22t27_drop_platform_params"):
+                historical = import_module(f"migrations.versions.{version}")
+                monkeypatch.setattr(historical, "op", module.op)
+                historical.downgrade()
             module.op.drop_constraint("uq_platforms_type", "platforms", schema=settings.DB_SCHEMA, type_="unique")
             table = sa.Table("platforms", sa.MetaData(), schema=settings.DB_SCHEMA, autoload_with=connection)
             # Fresh owned schema has only reference platforms; never erase another test's rows.
@@ -77,7 +81,7 @@ def test_upgrade_preserves_custom_values_references_and_exact_downgrade(migratio
     module, connection, table = migration
     original = seed(connection, table)
     sources = sa.Table("sources", sa.MetaData(), schema=settings.DB_SCHEMA, autoload_with=connection)
-    tenant = connection.scalar(sa.text("SELECT id FROM test_schema.tenants ORDER BY id LIMIT 1"))
+    tenant = connection.scalar(sa.text(f'SELECT id FROM "{settings.DB_SCHEMA}".tenants ORDER BY id LIMIT 1'))
     connection.execute(
         sources.insert().values(
             id=-16120,
@@ -141,7 +145,7 @@ def test_source_collision_is_not_silently_merged(migration):
     module, connection, table = migration
     original = seed(connection, table)
     sources = sa.Table("sources", sa.MetaData(), schema=settings.DB_SCHEMA, autoload_with=connection)
-    tenant = connection.scalar(sa.text("SELECT id FROM test_schema.tenants ORDER BY id LIMIT 1"))
+    tenant = connection.scalar(sa.text(f'SELECT id FROM "{settings.DB_SCHEMA}".tenants ORDER BY id LIMIT 1'))
     for index, platform_id in enumerate([-101, -100]):
         connection.execute(
             sources.insert().values(
@@ -168,8 +172,8 @@ def test_unknown_platform_reference_fails_without_cascade(migration):
     module.op.create_table(
         "q16_unknown_reference",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("platform_id", sa.Integer(), sa.ForeignKey("test_schema.platforms.id")),
-        schema="test_schema",
+        sa.Column("platform_id", sa.Integer(), sa.ForeignKey(f"{settings.DB_SCHEMA}.platforms.id")),
+        schema=settings.DB_SCHEMA,
     )
     with pytest.raises(ValueError, match="platform_unknown_reference"):
         module.upgrade()

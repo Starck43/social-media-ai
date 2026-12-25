@@ -436,6 +436,65 @@ async def test_backfill_refreshes_preloaded_schedule_after_another_writer_commit
             assert (await db.get(Task, mirror.id)).title_encrypted == current.name
 
 
+@pytest.mark.parametrize("namespace", ["planner", "agent"])
+async def test_backfill_keeps_newer_mirror_versions_across_cached_reads(workspace, namespace):
+    from app.models import PlannerTask
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            if namespace == "planner":
+                old = PlannerTask(
+                    tenant_id=tenant,
+                    owner_user_id=workspace.user.id,
+                    title_encrypted="Original",
+                    timezone="UTC",
+                    priority="medium",
+                    status="todo",
+                    version=1,
+                    occurrence_key="once",
+                    series_template_encrypted="{}",
+                )
+            else:
+                old = AgentTask(
+                    tenant_id=tenant, name="Original", job_type="collect", cron_expr="@once", is_active=False
+                )
+            db.add(old)
+            await db.flush()
+            run = await legacy_backfill_service.start(db, tenant_id=tenant)
+            if namespace == "agent":
+                mirror = await compatibility_writer.agent(db, old, owner_user_id=workspace.user.id)
+            else:
+                mirror = await compatibility_writer.planner(db, old)
+        async with async_session_maker() as reader, reader.begin():
+            original = await reader.get(type(old), old.id)
+            cached = await reader.get(Task, mirror.id)
+            async with async_session_maker() as writer, writer.begin():
+                source = await writer.get(type(old), old.id, with_for_update=True)
+                for title in ("First edit", "Second edit"):
+                    if namespace == "agent":
+                        source.name = title
+                        await writer.flush()
+                        target = await compatibility_writer.refresh_agent(writer, source)
+                    else:
+                        source.title_encrypted = title
+                        source.version += 1
+                        await writer.flush()
+                        target = await compatibility_writer.planner(writer, source)
+                assert target.version == 3 and target.title_encrypted == "Second edit"
+            assert cached.version == 1 and cached.title_encrypted == "Original"
+            resumed = await legacy_backfill_service.start(reader, tenant_id=tenant)
+            assert resumed.id == run.id
+            report = await legacy_backfill_service.process(reader, resumed)
+            assert report["status"] == "completed" and report[f"{namespace}_cursor"] == original.id
+            assert cached.version == 3 and cached.title_encrypted == "Second edit"
+        async with async_session_maker() as db:
+            saved = await db.get(Task, mirror.id)
+            assert saved.version == 3 and saved.title_encrypted == "Second edit"
+            record = (await db.scalars(select(TaskBackfillRecord).filter_by(tenant_id=tenant, run_id=run.id))).one()
+            assert record.task_id == mirror.id and record.outcome == "replayed"
+
+
 @pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
 @pytest.mark.parametrize("operation", ["start", "resume", "delete", "link"])
 async def test_obsolete_backfill_and_mirror_writes_stop_before_changes(workspace, operation):

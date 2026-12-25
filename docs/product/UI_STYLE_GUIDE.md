@@ -227,9 +227,10 @@ wide layouts, both themes, disabled/read-only state, and form submission.
 - Task-specific chat must stay on the authorized task conversation and reuse the
   embedded chat workspace, never a second global navigation shell. Let the active
   tab fill the panel below the task tabs; size by remaining space, not a
-  viewport-height estimate. The iframe is transparent, history owns scrolling,
-  and the composer remains outside the scrollport. In a short landscape
-  card, keep the global launcher beside the chat. If a fixed live-run footer
+  viewport-height estimate. The iframe and transcript are transparent with no
+  outer frame; history owns scrolling. Keep the styled composer outside the
+  scrollport and hide the redundant global launcher while this tab is active,
+  reserving only mobile navigation and safe-area clearance. If a fixed live-run footer
   makes the remaining space too short, allow the card to scroll to the
   composer without hiding the run status.
 

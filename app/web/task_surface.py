@@ -315,10 +315,10 @@ async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
     return RedirectResponse(f"/web/tasks/{task.id}{suffix}", status_code=302)
 
 
-async def _load_methodology_panel(request: Request, task_id: int, data: dict) -> dict | None:
+async def _load_methodology_panel(request: Request, task_id: int, data: dict) -> tuple[dict | None, str]:
     """Build pinned methodology sidebar, drift state, and revision history for task detail/edit."""
     if not perms_can(request, "agentscenario", "view"):
-        return None
+        return None, "denied"
     from sqlalchemy import select
 
     from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
@@ -351,18 +351,27 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         task_row = await canonical_tasks._task(session, task_id, identity)
         stored = await execution_plan_service._revision(session, task_row)
         if stored is None:
-            return None
+            task = data["task"]
+            state = "unavailable" if task.get("has_scenario") or task.get("plan_values") else "unconfigured"
+            return None, state
         try:
             raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
         except (PIIError, ValueError, TypeError):
-            return None
+            return None, "unavailable"
 
-        scenario_id = _primary_scenario_id_from_plan_dict(raw_def.get("plan"))
-        if scenario_id is None:
-            return None
-        pinned_snap = ((raw_def.get("methodology") or {}).get("scenarios") or {}).get(str(scenario_id))
-        if not isinstance(pinned_snap, dict):
-            return None
+        plan = raw_def.get("plan") if isinstance(raw_def, dict) else None
+        steps = plan.get("steps") if isinstance(plan, dict) else None
+        if not isinstance(steps, list) or not steps or any(not isinstance(step, dict) for step in steps):
+            return None, "unavailable"
+        scenario_id = _primary_scenario_id_from_plan_dict(plan)
+        if not scenario_id or scenario_id < 0:
+            has_scenario_ref = any(step.get("scenario_id") is not None for step in steps)
+            return None, "unavailable" if has_scenario_ref else "unconfigured"
+        methodology = raw_def.get("methodology")
+        snapshots = methodology.get("scenarios") if isinstance(methodology, dict) else None
+        pinned_snap = snapshots.get(str(scenario_id)) if isinstance(snapshots, dict) else None
+        if not isinstance(pinned_snap, dict) or not pinned_snap:
+            return None, "unavailable"
 
         live_scenario = await session.scalar(
             select(AgentScenario).where(
@@ -505,7 +514,7 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         "can_update_scenario": can_update_scenario and bool(live_scenario and live_scenario.is_active),
         "can_create_scenario": perms_can(request, "agentscenario", "create"),
         "other_linked_tasks": other_linked_tasks,
-    }
+    }, "ready"
 
 
 async def _render_card(request, task_id, *, form=None, error=None, step=None, status=200):
@@ -526,7 +535,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     automation = (
         await editor_options() if is_editable else {"platforms": {}, "source_types": {}, "sources": [], "scenarios": []}
     )
-    methodology_panel = await _load_methodology_panel(request, task_id, data)
+    methodology_panel, methodology_state = await _load_methodology_panel(request, task_id, data)
     return render(
         request,
         "web/task_hub_detail.html",
@@ -540,6 +549,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         setup_saved=query_params.get("setup_saved") == "1",
         automation=automation,
         methodology_panel=methodology_panel,
+        methodology_state=methodology_state,
         members=(await hub.members() if data["task"].get("can_share") and is_editable else []),
         run_key=uuid4().hex,
         can_manage=hub.can_manage_tasks(),

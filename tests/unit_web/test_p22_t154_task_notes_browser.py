@@ -61,7 +61,7 @@ def test_save_draft_history_and_link(width, theme):
         page.goto("http://task.test/web/tasks/135?tab=manage")
         form = page.locator("[data-note-form]")
         text = form.locator("textarea")
-        switch = form.get_by_role("switch")
+        switch = form.locator('input[role="switch"]')
         save = form.get_by_role("button")
         panel = page.locator("[data-notes-panel]")
         expect(panel).to_be_hidden()

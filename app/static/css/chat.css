@@ -205,11 +205,10 @@ body[data-shell-section="chat"] .shell-page-heading:has(~ .chat-page) {
 }
 .chat-header-hint { color:var(--color-text-secondary); font-size:.75rem; }
 body[data-shell-section="chat"] .shell-page-title:has(#chat-main-status) {
-    display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; min-width:0;
+    display:flex; align-items:center; gap:6px; min-width:0;
 }
 body[data-shell-section="chat"] .shell-page-context:has(#chat-main-status) { margin:0; }
 .chat-header-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.chat-model-line { color:var(--color-text-secondary); }
 .chat-header-hint { margin:6px 4px 0; }
 /* Open layout: no card background, no frame — messages breathe on the page. */
 .chat-window { display:flex; flex-direction:column; min-height:0; border:0; border-radius:0; background:transparent; overflow:visible; }
@@ -516,6 +515,7 @@ body[data-shell-section="chat"] .shell-page-context:has(#chat-main-status) { mar
         padding: max(6px, env(safe-area-inset-top)) 16px 6px;
         border-radius: 0;
     }
+    #chat-main-status .ui-badge { padding:.125rem .25rem; font-size:.75rem; }
     body[data-shell-section="chat"] .shell-page-heading:has(~ .chat-page) .shell-page-title {
         grid-column: 1;
         grid-row: 1;

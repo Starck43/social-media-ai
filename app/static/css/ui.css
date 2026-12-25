@@ -157,7 +157,7 @@ html.dark .ui-button-danger-quiet:hover {
 @media (pointer:coarse), (max-width:767px) {
     .ui-shell .ui-button.ui-composer-send { --composer-action-size:var(--ui-control-height-touch); }
 }
-.ui-shell textarea.ui-composer-input:is(:focus, :focus-visible) { outline:none; border:0; box-shadow:none; }
+.ui-shell form:focus-within textarea.ui-composer-input:is(:focus, :focus-visible) { outline:none; border:0; box-shadow:none; }
 .ui-button-icon svg { width: 1.125rem; height: 1.125rem; }
 .ui-shell button.ui-sidebar-close,
 .ui-sidebar-close {

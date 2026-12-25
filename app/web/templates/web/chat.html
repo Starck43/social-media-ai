@@ -57,15 +57,14 @@
 {% block content %}
 {% set is_embedded = request.query_params.get('embedded') == '1' %}
 <div class="chat-page flex flex-col" x-data="chatApp()">
-    {# The shell page heading owns the title; only the workspace controls move into
-       its action row, so there is one heading text and one line of controls. #}
+    {# Same actions, one visible placement: header on desktop, composer on compact screens. #}
     {% macro chat_utilities() %}
-            {% if can_select_chat_model | default(false) %}
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon" @click="$refs.chatParameters.showModal()"
-                    aria-label="Параметры чата" title="Параметры чата">{{ icon('sliders') }}</button>
-            {% endif %}
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')"
-                    aria-label="Очистить чат" title="Очистить чат">{{ icon('broom') }}</button>
+        {% if can_select_chat_model | default(false) %}
+        <button type="button" class="ui-button ui-button-quiet ui-button-icon" @click="$refs.chatParameters.showModal()"
+                aria-label="Параметры чата" title="Параметры чата">{{ icon('sliders') }}</button>
+        {% endif %}
+        <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')"
+                aria-label="Очистить чат" title="Очистить чат">{{ icon('broom') }}</button>
     {% endmacro %}
     {% if not is_embedded %}
     <template x-teleport="#chat-main-status">

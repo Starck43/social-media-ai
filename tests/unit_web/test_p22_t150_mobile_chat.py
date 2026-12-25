@@ -25,6 +25,7 @@ def test_context_at_composer_and_commands(width, height, theme):
     template = _build_jinja_env().get_template("web/chat.html")
     html = template.render(
         **_chat_page_context(
+            can_select_chat_model=True,
             messages=[
                 {"role": "user", "id": i, "content": f"Long synthetic conversation item {i}"} for i in range(1, 121)
             ],
@@ -81,6 +82,20 @@ def test_context_at_composer_and_commands(width, height, theme):
             "Long synthetic conversation item 120"
         )
         expect(page.locator("[data-chat-dock-toggle]")).to_have_count(0)
+        title = page.locator("#page-heading").bounding_box()
+        badge = page.locator("#chat-main-status .ui-badge").bounding_box()
+        assert (
+            badge["x"] >= title["x"] + title["width"]
+            and abs((title["y"] + title["height"] / 2) - (badge["y"] + badge["height"] / 2)) < 8
+        )
+        expect(page.locator(".shell-page-heading [data-chat-model]")).to_have_count(0)
+        messages = page.locator(".chat-messages")
+        for prop, value in [
+            ("background-color", "rgba(0, 0, 0, 0)"),
+            ("border-top-width", "0px"),
+            ("padding-left", "0px"),
+        ]:
+            expect(messages).to_have_css(prop, value)
         if width >= 1200:
             expect(panel).to_be_visible()
             assert not panel.evaluate("e => e.matches(':modal')")
@@ -98,11 +113,26 @@ def test_context_at_composer_and_commands(width, height, theme):
             browser.close()
             return
         expect(panel).not_to_be_visible()
+        expect(page.locator("#page-actions")).to_be_hidden()
+        for name in ("Параметры чата", "Очистить чат"):
+            expect(page.get_by_role("button", name=name, exact=True)).to_have_count(1)
+        page.get_by_role("button", name="Параметры чата", exact=True).click()
+        params = page.get_by_role("dialog", name="Параметры чата пространства")
+        expect(params).to_be_visible()
+        params.get_by_role("button", name="Отмена").click()
+        page.get_by_role("button", name="Очистить чат", exact=True).click()
+        confirm = page.get_by_role("dialog", name="Очистить историю диалога?")
+        expect(confirm).to_be_visible()
+        confirm.locator("[data-confirm-cancel]").click()
+        assert posts == []
+        expect(shortcut).to_have_css("font-size", "12px")
+        assert shortcut.bounding_box()["height"] >= 44
         shell = page.locator("#page-content")
         padding = shell.evaluate("e => parseInt(getComputedStyle(e).paddingBottom)")
         assert padding == (64 if height > width else 0) + safe.get("bottom", 0)
         expect(commands).not_to_be_visible()
         composer.fill("Не отправлять. Черновик")
+        expect(composer).to_have_css("outline-style", "none")
         shortcut.scroll_into_view_if_needed()
         before = shell.evaluate("el => el.scrollTop")
         assert before > height
@@ -137,6 +167,11 @@ def test_context_at_composer_and_commands(width, height, theme):
         shortcut.press("Enter")
         panel.get_by_role("button", name="Закрыть рабочий контекст").click()
         expect(shortcut).to_be_focused()
+        shortcut.click()
+        panel.get_by_role("button", name="Что дальше?").click()
+        expect(panel).not_to_be_visible()
+        expect(composer).to_be_focused()
+        expect(composer).to_have_value(re.compile(r"Не отправлять. Черновик\n\nПредложи следующий шаг"))
         command_toggle.click()
         expect(commands).to_be_visible()
         help_button = commands.locator('[data-quick-action="help"]')

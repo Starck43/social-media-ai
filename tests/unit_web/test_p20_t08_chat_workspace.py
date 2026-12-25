@@ -318,8 +318,8 @@ def test_chat_template_renders_boundary_badge_chips_quick_actions_and_four_tabs(
         'href="/web/settings?tab=connections"'
         in rendered.split('id="chat-workspace-panel"', 1)[1].split("</dialog>", 1)[0]
     )
-    assert "data-chat-model" in rendered
-    assert "Модель: ZRO/deepseek-v4.1-flash (автовыбор)" in rendered
+    assert "data-chat-model " not in rendered
+    assert 'class="chat-model-trigger-label">ZRO/deepseek-v4.1-flash</span>' in rendered
     # No routing jargon in the heading: only a restricted route is labelled, in plain words.
     assert "data-chat-boundary-badge" not in rendered
     assert "Контур:" not in rendered

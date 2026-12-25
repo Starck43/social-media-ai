@@ -2052,7 +2052,8 @@ html:has(.task-instructions-layer:modal),
     pointer-events: none;
 }
 
-.task-methodology-pill-check:has(input:checked) {
+.ui-pill-btn.task-methodology-pill-check:has(input:checked),
+.task-methodology-direction-pill:has([data-analysis-checkbox]:checked) {
     border-color: var(--ui-accent);
     background: var(--ui-accent-soft);
     color: var(--ui-accent);
@@ -2506,18 +2507,89 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-choice-row {
     --choice-pill-inset: .65rem;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: .5rem;
-    row-gap: .3rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .3rem;
+    container-type: inline-size;
 }
-.task-methodology-choice-row > .task-methodology-pill-check {
+.ui-pill-btn.task-methodology-direction-pill {
+    --nested-target: var(--ui-control-height);
+    box-sizing: border-box;
     justify-self: start;
-    max-width: 100%;
-    padding-inline: var(--choice-pill-inset);
+    max-inline-size: 100%;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
     white-space: normal;
+    cursor: default;
 }
-.task-methodology-choice-row > .task-methodology-nested-toggle { grid-column: 2; }
+.task-methodology-direction-pill > label {
+    display: flex;
+    flex: none;
+    box-sizing: border-box;
+    align-items: center;
+    gap: .375rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: .25rem var(--choice-pill-inset);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.task-methodology-direction-pill:has(> button:not([hidden])) > label {
+    max-inline-size: calc(100% - var(--nested-target));
+    padding-inline-end: 0;
+}
+.task-methodology-direction-pill:has(> [data-scope-inline][data-open]) > label { max-inline-size: 58%; }
+.task-methodology-direction-pill:focus-within {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 2px;
+}
+.ui-shell .task-methodology-nested-toggle {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: var(--nested-target);
+    min-block-size: var(--nested-target);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+.task-methodology-nested-toggle .ui-icon { inline-size: .875rem; block-size: .875rem; }
+.task-methodology-nested-toggle[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
+.task-methodology-direction-pill > .task-methodology-inline {
+    display: flex;
+    align-items: stretch;
+    inline-size: 0;
+    min-inline-size: 0;
+    overflow: hidden;
+    opacity: 0;
+    background: var(--color-surface-secondary);
+    transition: inline-size 180ms ease, opacity 150ms ease;
+}
+.task-methodology-direction-pill > .task-methodology-inline[data-open] {
+    inline-size: 100cqi;
+    opacity: 1;
+}
+.task-methodology-inline > input[type="text"] {
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding-inline: .5rem;
+    border: 0;
+    border-radius: 0;
+    outline: none;
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+}
+.task-methodology-inline[inert] > input[type="text"] { visibility: hidden; }
+@media (pointer: coarse), (max-width: 767px) {
+    .ui-pill-btn.task-methodology-direction-pill { --nested-target: var(--ui-control-height-touch); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .task-methodology-direction-pill > .task-methodology-inline { transition: none; }
+}
 .task-methodology-choice-row > .task-methodology-subblock {
     grid-column: 1 / -1;
     min-width: 0;

@@ -30,17 +30,21 @@ def schedule_workspace(task_id: int, tenant_id: int | None = None) -> int:
     return selected
 
 
-async def lock_schedule_for_mutation(session: AsyncSession, task_id: int, *, tenant_id: int | None = None):
-    """Lock in admission order and refresh the schedule before checking transfer."""
-    tenant_id = schedule_workspace(task_id, tenant_id)
-    schedule = await JobManager._schedule_model(session)
-    await JobManager.lock_source_admission(session, tenant_id)
-    row = await session.scalar(
+async def _lock_schedule_row(session, schedule, tenant_id: int, task_id: int):
+    return await session.scalar(
         select(schedule)
         .where(schedule.id == task_id, schedule.tenant_id == tenant_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+
+
+async def lock_schedule_for_mutation(session: AsyncSession, task_id: int, *, tenant_id: int | None = None):
+    """Lock in admission order and refresh the schedule before checking transfer."""
+    tenant_id = schedule_workspace(task_id, tenant_id)
+    schedule = await JobManager._schedule_model(session)
+    await JobManager.lock_source_admission(session, tenant_id)
+    row = await _lock_schedule_row(session, schedule, tenant_id, task_id)
     if row is not None:
         from app.services.planner.legacy_migration import compatibility_writer
 
@@ -85,18 +89,28 @@ async def lock_link_sources(db: AsyncSession, task, values: list[int]) -> None:
         raise ValueError("A task-owned source cannot be linked to another task")
 
 
-async def _linked_ids(session: AsyncSession, schedule, tenant_id: int, task_id: int) -> list[int]:
-    ids = await schedule_source_evidence(session, schedule, tenant_id, task_id, lock=False)
+async def select_schedule_sources(session: AsyncSession, task_id: int, *, refresh=None) -> list[int] | None:
+    """Use a separate statement after a lock wait so newly committed links are visible."""
+    tenant_id = schedule_workspace(task_id)
+    schedule = await JobManager._schedule_model(session)
+    if refresh is not None:
+        current = await _lock_schedule_row(session, schedule, tenant_id, task_id)
+        if current is not refresh:
+            from app.services.planner.legacy_migration import LegacyMappingConflict
+
+            raise LegacyMappingConflict("schedule_unavailable")
+    return await schedule_source_evidence(session, schedule, tenant_id, task_id, locked_row=refresh)
+
+
+def _linked_ids(ids: list[int] | None) -> list[int]:
     if ids is None:
         raise ValueError("A linked source is unavailable to this task")
     return ids
 
 
 async def get_schedule_sources(task_id: int, *, session: AsyncSession | None = None) -> list[int]:
-    tenant_id = schedule_workspace(task_id)
     async with nullcontext(session) if session is not None else async_session_maker() as db:
-        schedule = await JobManager._schedule_model(db)
-        return await _linked_ids(db, schedule, tenant_id, task_id)
+        return _linked_ids(await select_schedule_sources(db, task_id))
 
 
 @require_permission("agenttask", ActionType.UPDATE)
@@ -115,7 +129,7 @@ async def add_schedule_sources(task_id: int, source_ids: list[int], session: Asy
         if task is None:
             return 0
         schedule = type(task)
-        existing = await _linked_ids(db, schedule, task.tenant_id, task_id)
+        existing = _linked_ids(await schedule_source_evidence(db, schedule, task.tenant_id, task_id))
         await lock_link_sources(db, task, sorted(values.union(existing)))
         added = sorted(values.difference(existing))
         if added:

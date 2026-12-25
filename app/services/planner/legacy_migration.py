@@ -8,15 +8,15 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import inspect, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models.managers.job_manager import JobManager, valid_job_key
+from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
+from app.models.managers.job_manager import valid_job_key
 from app.models.planner import (
     LegacyTaskId,
     PlannerTask,
     Task,
 )
 from app.models.planner.legacy import AGENT_NAMESPACE, PLANNER_NAMESPACE
-from app.services.collection.source_deletion import schedule_source_evidence
+from app.services.collection.schedule_sources import select_schedule_sources
 from app.services.planner import legacy_fingerprint, legacy_identity
 from app.services.planner.legacy_identity import (
     LegacyIdentityError,
@@ -142,26 +142,15 @@ def _agent_reference(row: AgentTask) -> LegacyReference:
     return LegacyReference(row.tenant_id, AGENT_NAMESPACE, row.id)
 
 
-async def _source_ids(session: AsyncSession, schedule, reference: LegacyReference, *, lock: bool) -> list[int]:
-    ids = await schedule_source_evidence(session, schedule, reference.tenant_id, reference.legacy_id, lock=lock)
+async def _agent_source_ids(session: AsyncSession, row: AgentTask, *, for_write: bool = False) -> list[int]:
+    reference = _agent_reference(row)
+    # Offline callers can supply a workspace only after the reference has
+    # ruled out bypass and a conflicting selection.
+    with tenant_scope(reference.tenant_id):
+        ids = await select_schedule_sources(session, reference.legacy_id, refresh=row if for_write else None)
     if ids is None:
         raise LegacyMappingConflict("schedule_source_unavailable")
     return ids
-
-
-async def _agent_source_ids(session: AsyncSession, row: AgentTask, *, for_write: bool = False) -> list[int]:
-    reference = _agent_reference(row)
-    schedule = await JobManager._schedule_model(session)
-    if for_write:
-        current = await session.scalar(
-            select(schedule)
-            .where(schedule.tenant_id == reference.tenant_id, schedule.id == reference.legacy_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if current is not row:
-            raise LegacyMappingConflict("schedule_unavailable")
-    return await _source_ids(session, schedule, reference, lock=for_write)
 
 
 def _canonical_values_from_planner(row: PlannerTask) -> dict[str, Any]:

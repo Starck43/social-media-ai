@@ -25,6 +25,7 @@ from app.core.database import async_session_maker
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, PlannerTask, Task, TaskBackfillRecord, TaskBackfillRun, TaskLink
 from app.models.planner.legacy import AGENT_NAMESPACE, PLANNER_NAMESPACE
+from app.services.collection.source_deletion import schedule_source_evidence
 from app.services.planner.legacy_identity import LegacyIdentityError, LegacyReference, resolve_legacy_task
 from app.services.planner.legacy_migration import (
     LegacyMappingConflict,
@@ -34,7 +35,6 @@ from app.services.planner.legacy_migration import (
     _planner_access_fingerprint,
     _planner_fingerprint,
     _require_agent_workspace,
-    _source_ids,
     _timestamp,
     compatibility_writer,
 )
@@ -549,7 +549,11 @@ class LegacyBackfillService:
             elif owner is None:
                 reason = "owner_unproven"
             # _locked_batch already selected and refreshed the schedule FOR UPDATE.
-            source_ids = await _source_ids(session, schedule, reference, lock=True)
+            source_ids = await schedule_source_evidence(
+                session, schedule, reference.tenant_id, reference.legacy_id, locked_row=row
+            )
+            if source_ids is None:
+                raise LegacyMappingConflict("schedule_source_unavailable")
             task = None
             if reason is None:
                 task = await self._write_agent(

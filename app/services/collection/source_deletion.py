@@ -381,20 +381,29 @@ def schedule_source_scope(tenant_id: int, task_id: int, *, source=None):
 
 
 async def schedule_source_evidence(
-    session: AsyncSession, schedule, tenant_id: int, task_id: int, *, lock: bool
+    session: AsyncSession, schedule, tenant_id: int, task_id: int, *, locked_row=None
 ) -> list[int] | None:
-    """After admission, distinguish an empty selection from an unavailable endpoint."""
+    """Scope ordinary reads by join. A writer supplies its freshly locked row."""
+    from sqlalchemy import inspect
+
     from app.models import Source
 
     table = schedule_link_table(schedule)
     links = table.c
-    issued = (
-        select(links.source_id)
-        .join(schedule, schedule.id == links.agent_task_id)
-        .where(schedule.tenant_id == tenant_id, schedule.id == task_id)
-        .order_by(links.source_id)
-    )
-    if lock:
+    issued = select(links.source_id).where(links.agent_task_id == task_id).order_by(links.source_id)
+    if locked_row is None:
+        issued = issued.join(schedule, schedule.id == links.agent_task_id).where(schedule.tenant_id == tenant_id)
+    else:
+        if (
+            type(locked_row) is not schedule
+            or locked_row not in session
+            or not inspect(locked_row).persistent
+            or inspect(locked_row).identity != (task_id,)
+            or inspect(locked_row).attrs.tenant_id.history.has_changes()
+            or locked_row.tenant_id != tenant_id
+            or locked_row.id != task_id
+        ):
+            raise SourceDeleteScopeError()
         issued = issued.with_for_update(read=True, of=table)
     selected = issued.cte("selected_sources")
     # Lock the eligible rows before the outer join. PostgreSQL cannot lock its nullable side.
@@ -404,7 +413,7 @@ async def schedule_source_evidence(
         .where(schedule_source_scope(tenant_id, task_id))
         .order_by(Source.id)
     )
-    if lock:
+    if locked_row is not None:
         eligible = eligible.with_for_update(read=True, of=Source)
     available = eligible.cte("available_sources")
     query = (

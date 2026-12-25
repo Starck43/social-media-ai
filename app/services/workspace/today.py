@@ -903,7 +903,6 @@ class TodayProjection:
         payload: dict[str, Any] = {
             "lines": [],
             "notices": [],
-            "warnings": [],
             "chat_url": "/chat",
             "digests_url": "/digests/morning",
             "generated_at": "",
@@ -967,16 +966,6 @@ class TodayProjection:
         payload["notices"] = (
             [str(row) for row in notices if isinstance(row, str)][:3] if isinstance(notices, list) else []
         )
-        attention_items = (context or {}).get("attention") or []
-        payload["warnings"] = [
-            {
-                "label": str(item.get("title") or "Требуется внимание"),
-                "href": "#today-attention",
-                "item_key": str(item.get("item_key") or ""),
-            }
-            for item in attention_items
-            if isinstance(item, dict) and item.get("kind") in {"personal_connection", "workspace_connection"}
-        ][:4]
         payload["coverage"] = str(brief_data.get("marker_label") or "Охват ограничен сохранёнными результатами.")
 
         item = {

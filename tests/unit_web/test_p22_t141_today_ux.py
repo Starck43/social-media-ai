@@ -930,23 +930,26 @@ async def test_new_task_page_context_reaches_agent_boundary_without_evidence_res
     assert getattr(task_conflict.value, "status_code", None) == 409
     assert scope_turns == []
 
-    # Full-chat GET with a saved evidence selection rejects new-task handoff before clearing it.
+    # An explicit GET handoff clears evidence before rendering the new-task page.
+    # POST above still refuses a stale selection, including local-only evidence.
     get_mod, _ = _load_chat_module(resolve_fn=forbidden_resolve)
-    saved = {"context_type": "document", "context_id": "9", "boundary": "cloud", "tenant_id": 12}
     get_req = NS(
         headers={},
-        state=NS(
-            web_user=NS(id=7),
-            tenant_id=12,
-            memberships=[],
-            web_perms=NS(can_open_chat=True),
-        ),
-        session={"evidence_context": dict(saved)},
+        state=NS(web_user=None, tenant_id=None, web_perms=NS(can_open_chat=True)),
+        session={
+            "evidence_context": {
+                "context_type": "document",
+                "context_id": "9",
+                "boundary": "local_only",
+                "tenant_id": 12,
+            }
+        },
     )
-    with pytest.raises(Exception) as get_conflict:
-        await get_mod.chat_page(get_req, page_context="new_task")
-    assert getattr(get_conflict.value, "status_code", None) == 409
-    assert get_req.session["evidence_context"] == saved
+    result = await get_mod.chat_page(get_req, page_context="new_task")
+    assert result.status_code == 200
+    assert result.context["page_context"] == "new_task"
+    assert result.context["scoped_context"] is None
+    assert "evidence_context" not in get_req.session
 
 
 def test_full_chat_switch_clears_new_task_page_context():
@@ -1007,7 +1010,8 @@ def test_full_chat_switch_clears_new_task_page_context():
         browser.close()
 
 
-def test_onboarding_new_task_dock_preserves_intent_to_agent_request():
+@pytest.mark.parametrize("width,theme", [(390, "light"), (390, "dark"), (1280, "light"), (1280, "dark")])
+def test_onboarding_new_task_dock_preserves_intent_to_agent_request(width, theme):
     import os
 
     from playwright.sync_api import expect, sync_playwright
@@ -1030,7 +1034,7 @@ def test_onboarding_new_task_dock_preserves_intent_to_agent_request():
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
-        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page = browser.new_page(viewport={"width": width, "height": 800}, color_scheme=theme)
         posts = []
 
         def serve(route):
@@ -1043,6 +1047,10 @@ def test_onboarding_new_task_dock_preserves_intent_to_agent_request():
                     return route.fulfill(path=str(asset)) if asset.is_file() else route.fulfill(status=404)
                 if url.path == "/web/chat" and route.request.method == "POST":
                     posts.append(route.request.post_data or "")
+                    if len(posts) > 1:
+                        return route.fulfill(
+                            status=409, json={"detail": "Нажмите «Открыть весь чат», чтобы снять контекст."}
+                        )
                     return route.fulfill(json={"messages": [{"role": "assistant", "content": "Ответ агента"}]})
             return route.abort()
 
@@ -1066,6 +1074,10 @@ def test_onboarding_new_task_dock_preserves_intent_to_agent_request():
         assert 'name="context_type"' not in body and 'name="context_id"' not in body
         assert "мониторинг отзывов за неделю" in body
         assert drawer.locator("[data-dock-open-full]").get_attribute("href").find("page_context=new_task") >= 0
+        composer.fill("Сохранённый черновик")
+        drawer.locator("[data-dock-send]").click()
+        expect(drawer.get_by_text("Нажмите «Открыть весь чат», чтобы снять контекст.", exact=True)).to_be_visible()
+        expect(composer).to_have_value("Сохранённый черновик")
         browser.close()
 
 
@@ -1804,3 +1816,78 @@ def test_today_plan_minimal_cards_centered_confirm_and_right_drawers(width, them
         chat_drawer.locator("[data-task-chat-close]").click()
         expect(chat_drawer).not_to_be_visible()
         browser.close()
+
+
+@pytest.mark.parametrize("last_status", ["failed", "done", "pending", "running"])
+def test_t141_f1_manual_run_never_checks_earlier_scheduled_success(last_status):
+    row = task(
+        trigger_exists=True,
+        trigger_enabled=True,
+        last_run_status=last_status,
+        last_run_by_schedule=False,
+        last_scheduled_run_status="done",
+    )
+    result = describe(row, row, NOW)
+    assert result["schedule_run_done"] is False
+    assert result["last_run_by_schedule"] is False
+
+
+@pytest.mark.parametrize("last_status,checked", [("done", True), ("failed", False), ("unknown", False)])
+def test_t141_f1_exhausted_disabled_trigger_retains_executed_occurrence(last_status, checked):
+    row = task(
+        trigger_exists=True,
+        trigger_enabled=False,
+        series_exhausted=True,
+        recurrence="FREQ=DAILY;COUNT=1",
+        due_date=NOW.date(),
+        occurrence_index=1,
+        last_run_status=last_status,
+        last_run_by_schedule=True,
+        last_scheduled_run_status=last_status,
+    )
+    result = describe(row, row, NOW)
+    assert result is not None
+    assert result["agenda_bucket"] == "today"
+    assert result["schedule_run_done"] is checked
+
+
+@pytest.mark.asyncio
+async def test_t141_f1_auth_context_reset_respects_csrf_and_workspace_membership():
+    from app.web import auth
+
+    evidence = {"context_type": "document", "context_id": "secret", "boundary": "local_only", "tenant_id": 1}
+    req = NS(
+        session={"evidence_context": evidence},
+        state=NS(web_user=NS(id=7), tenant_id=1, memberships=[NS(tenant_id=2)]),
+        cookies={},
+        headers={},
+        url=NS(scheme="http"),
+    )
+    from app.admin.csrf import CSRFTokenManager
+
+    manager = CSRFTokenManager(secret_key="t141-f1-context-reset")
+    req.app = NS(state=NS(csrf_manager=manager))
+    await auth.logout(req, token="invalid")
+    assert req.session["evidence_context"] == evidence
+    valid = manager.generate_token()
+    await auth.select_workspace(req, tenant_id=999, token=valid)
+    assert req.session["evidence_context"] == evidence
+    await auth.select_workspace(req, tenant_id=2, token=valid)
+    assert "evidence_context" not in req.session
+    req.session["evidence_context"] = evidence
+    await auth.logout(req, token=valid)
+    assert "evidence_context" not in req.session
+
+
+def test_t141_f1_configured_preview_uses_localized_platform_metadata():
+    template = _templates().get_template("web/_sources_connect_panel.html")
+    html = template.render(
+        preview_only=True,
+        configured_sources_preview=[
+            {"name": "Сообщество", "platform": "vk", "platform_label": "ВКонтакте"},
+            {"name": "Канал", "platform": "telegram", "platform_label": "Telegram"},
+        ],
+        automation={"platforms": {}},
+    )
+    dom = BeautifulSoup(html, "html.parser")
+    assert [row.get_text(" ", strip=True) for row in dom.select("li")] == ["Сообщество ВКонтакте", "Канал Telegram"]

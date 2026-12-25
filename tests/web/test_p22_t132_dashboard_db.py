@@ -1123,6 +1123,7 @@ async def test_today_plan_uses_executed_schedules_latest_scheduled_outcome_and_s
     scheduled_failure_then_success = await make_task("Scheduled failure then successive success")
     closed_scheduled = await make_task("Closed today scheduled task")
     closed_plain = await make_task("Closed today ordinary task")
+    final_scheduled = await make_task("Final exhausted scheduled occurrence")
 
     await scheduled(only_pending, "pending", [])
     await scheduled(only_skipped, "skipped", [])
@@ -1140,6 +1141,18 @@ async def test_today_plan_uses_executed_schedules_latest_scheduled_outcome_and_s
     await later_scheduled(scheduled_failure_then_success, failure_run, "done")
     await _record(scheduled_done, user, completions=[("failed", "failed", now)], status="failed")
     await _record(scheduled_failed, user, completions=[("done", "done", now)], status="done")
+    await scheduled(final_scheduled, "done", [("done", "done", now)])
+    async with async_session_maker() as db, db.begin():
+        await db.execute(
+            update(Task)
+            .where(Task.id == final_scheduled.id, Task.tenant_id == tenant.id)
+            .values(recurrence="FREQ=DAILY;COUNT=1", due_at=now - timedelta(hours=1), timezone="UTC")
+        )
+        await db.execute(
+            update(TaskTrigger)
+            .where(TaskTrigger.task_id == final_scheduled.id, TaskTrigger.tenant_id == tenant.id)
+            .values(enabled=False, next_due_at=None)
+        )
     await _record(closed_scheduled, user, completions=[("done", "done", now)], scheduled=True, status="done")
     async with async_session_maker() as db, db.begin():
         await db.execute(
@@ -1177,10 +1190,11 @@ async def test_today_plan_uses_executed_schedules_latest_scheduled_outcome_and_s
     assert only_pending.id not in today_ids and only_skipped.id not in today_ids
     assert only_pending.id not in all_ids or only_pending.id in {row["id"] for row in agenda["current"]}
     by_today_id = {row["id"]: row for row in agenda["today"]}
-    assert scheduled_done.id in today_ids and by_today_id[scheduled_done.id]["schedule_run_done"] is True
+    assert scheduled_done.id in today_ids and by_today_id[scheduled_done.id]["schedule_run_done"] is False
     assert by_today_id[scheduled_done.id]["last_run_label"] == "Ошибка"
     assert scheduled_failed.id in today_ids and by_today_id[scheduled_failed.id]["schedule_run_done"] is False
     assert by_today_id[scheduled_failed.id]["last_run_label"] == "Успех"
+    assert final_scheduled.id in today_ids and by_today_id[final_scheduled.id]["schedule_run_done"] is True
     assert scheduled_done_then_pending.id not in today_ids
     assert scheduled_done_then_skipped.id not in today_ids
     assert scheduled_done_then_cancelled.id not in today_ids

@@ -132,6 +132,7 @@ async def login_submit(
     request.session["token"] = tokens["access_token"]
     request.session.pop("app_tenant_id", None)
     request.session.pop("_flashes", None)
+    request.session.pop("evidence_context", None)
     return RedirectResponse(_login_target(next) or "/", status_code=302, headers=_NO_STORE)
 
 
@@ -146,6 +147,7 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
         request.session.pop("token", None)
         request.session.pop("app_tenant_id", None)
         request.session.pop("_flashes", None)
+        request.session.pop("evidence_context", None)
     return response
 
 
@@ -279,6 +281,7 @@ async def select_workspace(request: Request, tenant_id: int = Form(...), token: 
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse("/", status_code=302, headers=_NO_STORE)
     if any(m.tenant_id == tenant_id for m in request.state.memberships):
+        request.session.pop("evidence_context", None)
         return remember_workspace(
             request,
             RedirectResponse("/", status_code=302, headers=_NO_STORE),

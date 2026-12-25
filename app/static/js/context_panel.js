@@ -380,7 +380,7 @@
                 const payload = await response.json().catch(() => null);
                 if (loadingBubble) loadingBubble.remove();
                 if (!response.ok) {
-                    const errMsg = (payload && payload.error) || 'Не удалось получить ответ агента. Попробуйте ещё раз.';
+                    const errMsg = (payload?.error || payload?.detail) || 'Не удалось получить ответ агента. Попробуйте ещё раз.';
                     appendDockBubble('error', errMsg);
                 } else {
                     const msgs = Array.isArray(payload?.messages) ? payload.messages : [];

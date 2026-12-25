@@ -44,11 +44,10 @@ def describe(row, schedule, now):
     scheduled_status = getattr(row, "last_scheduled_run_status", None)
     if scheduled_status is None and last_by_schedule:
         scheduled_status = last_status
-    # The newest scheduled occurrence decides execution; a later pending/skipped/
-    # cancelled occurrence never keeps an earlier success checked.
-    last_by_schedule = (
-        scheduled_status in EXECUTED_RUN_STATUSES if scheduled_status is not None else bool(last_by_schedule)
-    )
+    # Scheduled history keeps the plan visible; only the latest overall run
+    # can mark it completed. Pending/skipped/cancelled admissions never ran.
+    scheduled_executed = scheduled_status in EXECUTED_RUN_STATUSES
+    last_by_schedule = last_by_schedule and last_status in EXECUTED_RUN_STATUSES
     today = now.date()
     late = (due_at < now if due_at else due_day < today) if due_day else False
     if (
@@ -57,11 +56,12 @@ def describe(row, schedule, now):
         and not paused
         and cron
         and not getattr(row, "trigger_enabled", False)
+        and not (getattr(row, "series_exhausted", False) and scheduled_executed)
     ):
         return None
-    if getattr(row, "series_exhausted", False) and not last_by_schedule:
+    if getattr(row, "series_exhausted", False) and not scheduled_executed:
         return None
-    if cron and not recurrence and late and not last_by_schedule:
+    if cron and not recurrence and late and not scheduled_executed:
         return None
     if recurrence:
         from app.services.planner.recurrence import parse_rule
@@ -69,7 +69,7 @@ def describe(row, schedule, now):
         try:
             rule = parse_rule(recurrence, timed=due_at is not None)
             until = rule.until
-            if not last_by_schedule and (
+            if not scheduled_executed and (
                 (until is not None and until < (now if isinstance(until, datetime) else today))
                 or (rule.count is not None and getattr(row, "occurrence_index", 0) >= rule.count)
             ):
@@ -78,7 +78,7 @@ def describe(row, schedule, now):
             # A malformed/unresolvable recurrence must never convert into an overdue task.
             pass
     next_due = _local(getattr(row, "trigger_next", None), now)
-    scheduled_active_plan = bool(recurring and last_by_schedule)
+    scheduled_active_plan = bool(recurring and scheduled_executed)
     bucket = (
         "snoozed"
         if paused
@@ -97,7 +97,7 @@ def describe(row, schedule, now):
     deadline = due_at.strftime("%d.%m, %H:%M") if due_at else due_day.strftime("%d.%m.%Y") if due_day else ""
     deadline_at = due_at or (datetime.combine(due_day, time.max, tzinfo=now.tzinfo) if due_day else None)
     last = RUN_STATES.get(last_status)
-    schedule_run_done = bool(recurring and last_by_schedule and scheduled_status == "done")
+    schedule_run_done = bool(recurring and last_by_schedule and last_status == "done")
     visibility = str(getattr(row, "visibility", "private") or "private")
     return {
         "agenda_bucket": bucket,
@@ -199,6 +199,7 @@ async def decorate_tasks(session, rows, identity, *, now):
         select(
             TaskRun.task_id,
             TaskRun.status,
+            TaskRun.trigger_id,
             func.row_number()
             .over(partition_by=TaskRun.task_id, order_by=(TaskRun.created_at.desc(), TaskRun.id.desc()))
             .label("n"),
@@ -206,8 +207,11 @@ async def decorate_tasks(session, rows, identity, *, now):
         .where(TaskRun.tenant_id == tenant_id, TaskRun.task_id.in_(task_ids))
         .subquery()
     )
-    last_rows = (await session.execute(select(ordered.c.task_id, ordered.c.status).where(ordered.c.n == 1))).all()
-    last = {tid: status for tid, status in last_rows}
+    last_rows = (
+        await session.execute(select(ordered.c.task_id, ordered.c.status, ordered.c.trigger_id).where(ordered.c.n == 1))
+    ).all()
+    last = {tid: status for tid, status, _ in last_rows}
+    latest_scheduled = {tid: trigger_id is not None for tid, _, trigger_id in last_rows}
     scheduled_ordered = (
         select(
             TaskRun.task_id,
@@ -317,7 +321,7 @@ async def decorate_tasks(session, rows, identity, *, now):
             trigger_enabled=bool(trigger and trigger.enabled),
             trigger_next=trigger.next_due_at if trigger else None,
             last_run_status=last.get(row.id),
-            last_run_by_schedule=last_scheduled.get(row.id) in EXECUTED_RUN_STATUSES,
+            last_run_by_schedule=latest_scheduled.get(row.id, False),
             last_scheduled_run_status=last_scheduled.get(row.id),
             occurrence_index=row.occurrence_index,
             may_complete=can_edit,

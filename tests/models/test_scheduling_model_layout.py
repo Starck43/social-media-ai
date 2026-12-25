@@ -180,6 +180,33 @@ def test_unknown_export_raises_attribute_error():
         getattr(importlib.import_module("app.models.scheduling"), "UnknownSchedulingModel")
 
 
+def test_planner_bootstrap_resolves_foreign_keys_without_the_schedule_manager():
+    code = """
+import sys
+from sqlalchemy.orm import configure_mappers
+from app.models import Base, Job
+from app.models import managers
+from app.services.planner import canonical_tasks, legacy_migration
+
+configure_mappers()
+schedule = next(t for t in Base.metadata.tables.values() if t.name == 'agent_tasks')
+assert next(iter(Job.agent_task_id.foreign_keys)).column is schedule.c.id
+assert canonical_tasks.task_service and legacy_migration.compatibility_writer
+assert 'AgentTask' not in vars(legacy_migration)
+assert 'AgentTaskManager' not in managers.__all__
+assert 'app.models.managers.agent_task_manager' not in sys.modules
+
+from app.models import AgentTask
+from app.models.scheduling import AgentTask as exported
+assert 'app.models.managers.agent_task_manager' not in sys.modules
+manager = AgentTask.objects
+assert manager is exported.objects and manager.model is AgentTask
+assert not hasattr(AgentTask(), 'objects')
+"""
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize(
     "first",
     [

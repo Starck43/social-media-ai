@@ -387,6 +387,56 @@ async def test_retirement_inventory_never_treats_unmapped_as_unused(workspace, v
 
 
 @pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
+@pytest.mark.parametrize("sealed", [False, True], ids=["damaged", "parked"])
+async def test_backfill_source_reader_checks_storage_before_loading_links(workspace, sealed):
+    from app.services.planner.legacy_migration import _agent_source_ids
+    from app.tasks.schedule_storage import ScheduleRetired
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql, without_schedules
+
+    with workspace.scope():
+        stale = AgentTask(id=13, tenant_id=workspace.tenants[0].id)
+        error = ScheduleRetired if sealed else RuntimeError
+        reason = "retired_schedule_reference" if sealed else "maintenance guard missing"
+        async with without_schedules(seal=sealed, sources=sealed), async_session_maker() as db:
+            with observed_schedule_imports() as imports, observed_sql() as sql, pytest.raises(error, match=reason):
+                await _agent_source_ids(db, stale)
+            assert (
+                not imports and sql and all("FROM t12_drill.agent_task_sources" not in statement for statement in sql)
+            )
+            assert not db.new and not db.dirty and not db.deleted
+        async with async_session_maker() as db:
+            assert await _agent_source_ids(db, stale) == []
+
+
+async def test_backfill_refreshes_preloaded_schedule_after_another_writer_commits(workspace):
+    from app.services.planner.legacy_migration import _agent_fingerprint
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            old = AgentTask(tenant_id=tenant, name="Original", job_type="collect", cron_expr="@once", is_active=False)
+            db.add(old)
+            await db.flush()
+            mirror = await compatibility_writer.agent(db, old, owner_user_id=workspace.user.id)
+        async with async_session_maker() as reader, reader.begin():
+            cached = await reader.get(AgentTask, old.id)
+            async with async_session_maker() as writer, writer.begin():
+                current = await writer.get(AgentTask, old.id, with_for_update=True)
+                current.name = "Changed after preload"
+                await writer.flush()
+                await compatibility_writer.refresh_agent(writer, current)
+            assert cached.name == "Original"
+            run = await legacy_backfill_service.start(reader, tenant_id=tenant)
+            report = await legacy_backfill_service.process(reader, run)
+            assert report["status"] == "completed" and report["agent_cursor"] == old.id
+            assert cached.name == current.name
+        async with async_session_maker() as db:
+            record = (await db.scalars(select(TaskBackfillRecord).filter_by(tenant_id=tenant, run_id=run.id))).one()
+            assert record.source_fingerprint == _agent_fingerprint(current)
+            assert (await db.get(Task, mirror.id)).title_encrypted == current.name
+
+
+@pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
 @pytest.mark.parametrize("operation", ["start", "resume", "delete", "link"])
 async def test_obsolete_backfill_and_mirror_writes_stop_before_changes(workspace, operation):
     from app.models.planner import TaskBackfillRun, TaskLink

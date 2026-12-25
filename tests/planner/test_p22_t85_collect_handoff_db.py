@@ -110,6 +110,30 @@ async def test_ownership_and_source_changes_stop_transfer(drill, workspace, vk_s
         assert (await AgentTask.objects.get(id=schedule_id)).is_active
 
 
+async def test_backfill_rechecks_preloaded_alias_after_concurrent_transfer(drill, workspace, vk_sources):
+    from app.models.planner import LegacyTaskId, TaskBackfillRun
+    from app.services.planner.legacy_migration import LegacyExecutionTransferred, legacy_backfill_service
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        schedule_id, expected = await _prepare(workspace, vk_sources[0])
+        async with async_session_maker() as reader:
+            alias = await reader.scalar(
+                select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=schedule_id)
+            )
+            armed = await switch(schedule_id, **expected)
+            assert alias.details.get("execution_owner") != "task_trigger"
+            run = await legacy_backfill_service.start(reader, tenant_id=tenant)
+            with pytest.raises(LegacyExecutionTransferred):
+                await legacy_backfill_service.process(reader, run)
+            assert alias.details["execution_owner"] == "task_trigger"
+            assert run.agent_cursor == 0 and not run.counts["agent"]
+            await reader.rollback()
+        async with async_session_maker() as db:
+            assert await db.scalar(select(TaskBackfillRun).filter_by(tenant_id=tenant)) is None
+        assert await reverse(schedule_id, expected_task_id=armed.task_id) == armed.next_due_at
+
+
 async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, workspace, vk_sources):
     with workspace.scope():
         schedule_id, armed = await _switch(workspace, vk_sources[0])

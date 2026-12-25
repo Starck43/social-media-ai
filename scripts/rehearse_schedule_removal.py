@@ -4,7 +4,8 @@ Run without arguments for empty stores. For one transferred synthetic
 planner schedule, pass --tenant-id, --task-id and the --watermark from
 scripts.transfer_system_schedule inspect. Inspect the synthetic owner-mode
 pair with --cohort A B --inspect, then repeat with --watermark instead of
---inspect to rehearse its removal. No result authorizes a switch.
+--inspect to rehearse its removal. Use --restored-defaults only on a
+private restore with twenty retired defaults. No result authorizes a switch.
 """
 
 import argparse
@@ -149,6 +150,13 @@ async def _contract(db, *, reviewed=None, cohort=None):
         if reviewed is not None or (await _lock_cohort(db, tenants))[0] != expected:
             raise ValueError("cohort changed")
         cursor_id = None
+    await _drop_locked_storage(db)
+    return cursor_id
+
+
+async def _drop_locked_storage(db):
+    """Only after locking and checking the complete inventory in the private drill."""
+    await _start_removal(db)
     access = await _platform_access(db)
     for table, seal in _SEALS.items():
         column, fk, _ = SCHEDULE_FOREIGN_KEYS[table]
@@ -189,7 +197,6 @@ async def _contract(db, *, reviewed=None, cohort=None):
         raise RuntimeError("Schedule storage was not fully removed")
     if await _platform_access(db) != access:
         raise RuntimeError("platform access changed")
-    return cursor_id
 
 
 async def _require_synthetic_workspace(db, tenant):
@@ -500,6 +507,56 @@ async def rehearse_removal(*, reviewed: tuple[int, int, str] | None = None):
             await outer.rollback()
 
 
+async def rehearse_restored_defaults():
+    """Exercise startup against retained history. Never commit the cutover."""
+    from app.core.database import _check_startup_schema
+    from app.tasks.bootstrap import RETIRED_SOURCE_DEFAULTS
+    from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, matches_system_definition
+
+    if is_bypass() or current_tenant_id() is not None:
+        raise ValueError("invalid scope")
+    async with async_session_maker() as db:
+        outer = await db.begin_nested()
+        try:
+            await _start_removal(db)
+            cursors = await db.scalar(text("SELECT count(*) FROM t12_drill.maintenance_schedules"))
+            await _lock_catalog(db, _TRANSFERS + _DISPOSABLE, cursors)
+            await _require_disposition(db, rollback_only=True)
+            schedules = (await db.execute(text("SELECT * FROM t12_drill.agent_tasks"))).all()
+            mapped = (
+                await db.execute(text("SELECT * FROM t12_drill.maintenance_schedules WHERE legacy_id IS NOT NULL"))
+            ).all()
+            owners = {row.legacy_id: row for row in mapped}
+            remaining = {row.tenant_id: SYSTEM_NAMES.union(RETIRED_SOURCE_DEFAULTS) for row in schedules}
+            if len(owners) != _TRANSFERS or len(remaining) != 2:
+                raise RuntimeError("unexpected restored inventory")
+            for row in schedules:
+                if row.is_active or not matches_system_definition(row) or row.name not in remaining[row.tenant_id]:
+                    raise RuntimeError("unexpected restored schedule")
+                remaining[row.tenant_id] = remaining[row.tenant_id] - {row.name}
+                if row.name in SYSTEM_NAMES:
+                    owner = owners.pop(row.id, None)
+                    if not owner or (owner.tenant_id, owner.name, owner.definition_hash) != (
+                        row.tenant_id,
+                        row.name,
+                        definition_hash(row.name),
+                    ):
+                        raise RuntimeError("unexpected maintenance owner")
+            if owners or any(remaining.values()):
+                raise RuntimeError("incomplete restored inventory")
+            access = await _platform_access(db)
+            removal = await db.begin_nested()
+            try:
+                await _drop_locked_storage(db)
+                await _check_startup_schema(await db.connection())
+            finally:
+                await removal.rollback()
+            if not await check_guards(db) or await _platform_access(db) != access:
+                raise RuntimeError("restore failed")
+        finally:
+            await outer.rollback()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--tenant-id", type=int)
@@ -507,9 +564,15 @@ def main():
     parser.add_argument("--watermark")
     parser.add_argument("--cohort", type=int, nargs=2, metavar=("FIRST", "SECOND"))
     parser.add_argument("--inspect", action="store_true")
+    parser.add_argument("--restored-defaults", action="store_true")
     args = parser.parse_args()
     try:
-        if args.cohort is not None:
+        if args.restored_defaults:
+            if args.inspect or any(v is not None for v in (args.tenant_id, args.task_id, args.watermark, args.cohort)):
+                parser.error("--restored-defaults takes no other arguments")
+            asyncio.run(rehearse_restored_defaults())
+            report = {"outcome": "rolled_back", "transferred": _TRANSFERS, "disposable": _DISPOSABLE}
+        elif args.cohort is not None:
             if args.tenant_id is not None or args.task_id is not None or args.inspect == (args.watermark is not None):
                 parser.error("provide --cohort with exactly one of --inspect or --watermark and no individual pins")
             pin = asyncio.run(rehearse_cohort(tuple(args.cohort), watermark=args.watermark))

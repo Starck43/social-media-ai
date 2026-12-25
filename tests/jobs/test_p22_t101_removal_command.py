@@ -237,3 +237,11 @@ async def test_rollback_preserves_finished_native_holds_only_with_matching_evide
         with observed_sql() as sql, pytest.raises(RuntimeError, match="undrained"):
             await rehearse_removal()
         assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
+
+
+async def test_restored_defaults_require_complete_inventory_before_ddl(drill):
+    from scripts.rehearse_schedule_removal import rehearse_restored_defaults
+
+    with observed_sql() as sql, pytest.raises(RuntimeError, match="Unexpected schedules"):
+        await rehearse_restored_defaults()
+    assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)

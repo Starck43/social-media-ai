@@ -5,10 +5,11 @@ from __future__ import annotations
 from starlette.responses import JSONResponse
 
 from app.admin import job_controls
+from app.models import AgentTask
+from app.tasks.schedule_storage import legacy_schedules_available
 
 from ._shared import (
     ActionType,
-    AgentTask,
     Any,
     BaseAdmin,
     BotAction,
@@ -234,19 +235,24 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         **BaseAdmin.column_formatters,
     }
 
-    @staticmethod
-    async def history_available() -> bool:
-        from app.core.database import async_session_maker
-        from app.tasks.schedule_storage import legacy_schedules_available
-
-        async with async_session_maker() as session:
-            return await legacy_schedules_available(session)
+    history_available = staticmethod(legacy_schedules_available)
 
     async def _run_query(self, stmt):
-        # SQLAdmin routes the list, detail and export through this method.
-        if not await self.history_available():
-            return []
-        return await super()._run_query(stmt)
+        # Keep the guard and all loaders on SQLAdmin's scoped session.
+        async with self.session_maker(expire_on_commit=False) as session:
+            if not await self.history_available(session):
+                return []
+            return (await session.scalars(stmt)).unique().all()
+
+    def _scoped_history(self, stmt: Select) -> Select:
+        from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
+
+        if is_bypass():
+            return stmt
+        tenant_id = current_tenant_id()
+        if type(tenant_id) is not int or tenant_id <= 0:
+            raise TenantContextError("Schedule history requires a selected workspace")
+        return stmt.where(self.model.tenant_id == tenant_id)
 
     async def count(self, request: Request, stmt: Select | None = None) -> int:
         from sqlalchemy import func, select
@@ -258,11 +264,16 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         return rows[0] if rows else 0
 
     def list_query(self, request: Request) -> Select:
-        return AgentTask.objects.prefetch_related("sources", "agent_scenario").filter().to_select()
+        from sqlalchemy.orm import load_only
+
+        # SQLAdmin loads the tenant relation for list and export. Reserve
+        # source and scenario lookups for the authorized detail page.
+        names = dict.fromkeys([*self._list_prop_names, *self._export_prop_names, "tenant_id"])
+        fields = [getattr(self.model, name) for name in names if name in self._mapper.column_attrs]
+        return self._scoped_history(super().list_query(request)).options(load_only(*fields, raiseload=True))
 
     def details_query(self, request: Request) -> Select:
-        pk = int(request.path_params["pk"])
-        return AgentTask.objects.prefetch_related("sources", "agent_scenario").filter(id=pk).to_select()
+        return self._scoped_history(super().details_query(request))
 
     @action(name="run-now", add_in_list=False, add_in_detail=False, include_in_schema=False)
     async def run_now_action(self, request: Request):
@@ -282,18 +293,24 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
 
     async def _run_task_now(self, request: Request, task_id: int):
         """Limit any guidance to a schedule the authenticated actor can see."""
+        from sqlalchemy import select
+
+        from app.core.database import async_session_maker
         from app.core.tenant_context import current_tenant_id, tenant_scope
 
         admin_user = self.get_admin_user(request)
         if admin_user is None or not getattr(admin_user, "is_active", False):
             raise HTTPException(status_code=403, detail="Доступ запрещён: оператор не аутентифицирован")
 
-        # Read only inside the actor's selected workspace. Preserve its id;
-        # opening a tenant-less scope would either leak rows via bypass or fail
-        # closed for every ordinary operator. Only the owner retains bypass.
+        # The old POST needs only proof that the ID is in scope. Never
+        # issue a launch or read the schedule payload from a stale form.
         with tenant_scope(current_tenant_id(), bypass=bool(getattr(admin_user, "is_superuser", False))):
-            task = await AgentTask.objects.get(id=task_id) if await self.history_available() else None
-        if task:
+            async with async_session_maker() as session:
+                visible = None
+                if await self.history_available(session):
+                    stmt = self._scoped_history(select(self.model.id).where(self.model.id == task_id))
+                    visible = await session.scalar(stmt)
+        if visible is not None:
             request.session["admin_message"] = {
                 "type": "error",
                 "message": "Запуск по старому расписанию отключён. Откройте «Операции с задачами» и проверьте версию плана.",

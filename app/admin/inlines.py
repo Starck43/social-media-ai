@@ -133,11 +133,17 @@ def scoped_projection(
     return select(*(rows.c[name] for name in selected)).distinct().order_by(*(rows.c[key] for key in keys)).limit(limit)
 
 
-async def read_rows(view: Any, statement: Any) -> list[dict]:
-    """Use SQLAdmin's existing session factory, not a separate engine/target."""
+async def read_rows(view: Any, statement: Any) -> list[dict] | None:
+    """A retired history view returns None. A visible, empty section returns []."""
+    available = getattr(view, "history_available", None)
     if view.is_async:
         async with view.session_maker(expire_on_commit=False) as session:
+            if available is not None and not await available(session):
+                return None
             return [dict(row) for row in (await session.execute(statement)).mappings()]
+
+    if available is not None:
+        raise RuntimeError("Guarded history requires an async admin session")
 
     def read_sync():
         with view.session_maker(expire_on_commit=False) as session:
@@ -243,9 +249,6 @@ async def related_inlines(view: Any, obj: Any, request: Any) -> list[dict]:
         or not view.has_permission(request, "details", obj)
     ):
         return []
-    available = getattr(view, "history_available", None)
-    if available is not None and not await available():
-        return []
     mapper = inspect(view.model)
     keys = [mapper.get_property_by_column(column).key for column in mapper.primary_key]
     if any(getattr(obj, key, None) is None for key in keys):
@@ -265,9 +268,6 @@ async def related_inlines(view: Any, obj: Any, request: Any) -> list[dict]:
         if not columns:
             continue
         for foreign_key, predicate in reverse_foreign_keys(obj, target.model):
-            available = getattr(target, "history_available", None)
-            if available is not None and not await available():
-                break
             # Stable names isolate every FK's navigation, including two FKs to
             # one parent. Only metadata, never request-supplied SQL identifiers.
             section_id = f"inline-{target.identity}-{foreign_key.replace(', ', '-')}"
@@ -275,10 +275,14 @@ async def related_inlines(view: Any, obj: Any, request: Any) -> list[dict]:
             count_rows = await read_rows(
                 target, select(func.count().label("total")).select_from(statement.order_by(None).subquery())
             )
+            if count_rows is None:
+                break
             pagination, sizes = inline_pagination(target, request, section_id, count_rows[0]["total"])
             rows = await read_rows(
                 target, statement.limit(pagination.page_size).offset((pagination.page - 1) * pagination.page_size)
             )
+            if rows is None:
+                break
             pagination.rows = [[cell_text(row[name]) for name in columns] for row in rows]
             sections.append(
                 {

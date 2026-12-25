@@ -30,7 +30,6 @@ from app.core.personal_catalog_context import catalog_execution_scope
 from app.core.provider_uid import slugify_uid
 from app.models import (
     AgentScenario,
-    AgentTask,
     AIAnalytics,
     BotAction,
     CollectedItem,

@@ -6,12 +6,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
 from app.admin.views import AgentTaskAdmin
 from app.core.permissions import operator_permission_scope, permission_scope
-from app.core.tenant_context import tenant_scope
+from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.types import ActionType
 from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.maintenance_storage import observed_sql
 
 pytestmark = pytest.mark.tenancy
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -80,14 +82,47 @@ async def test_staff_run_now_reads_only_active_workspace_task(workspace, monkeyp
     action = _unwrapped_action()
 
     with tenant_scope(workspace_a.id), permission_scope(actor, member_grants=member_grants):
-        # The real AgentTask manager lookup must hide a guessed foreign ID.
+        # A guessed foreign ID must not produce a hint, even for staff with UPDATE.
         foreign = _Request(task_b.id, actor)
         await action(AgentTaskAdmin(), foreign, task_b.id)
         assert not foreign.session
         admission.assert_not_called()
 
         own = _Request(task_a.id, actor)
-        await action(AgentTaskAdmin(), own, task_a.id)
+        response = await action(AgentTaskAdmin(), own, task_a.id)
+        assert response.status_code == 303
+        assert current_tenant_id() == workspace_a.id and not is_bypass()
         assert own.session["admin_message"]["type"] == "error"
 
+    admission.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_the_owner_reads_the_task_across_workspaces(workspace, monkeypatch):
+    selected, other = workspace.tenants
+    task = await _task(other, "other-owner")
+    actor = _Actor()
+    actor.is_superuser = True
+    request = _Request(task.id, actor)
+    admission = AsyncMock()
+    monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
+    with tenant_scope(selected.id), permission_scope(actor):
+        response = await AgentTaskAdmin()._run_task_now(request, task.id)
+        assert current_tenant_id() == selected.id and not is_bypass()
+    assert response.status_code == 303 and request.session["admin_message"]["type"] == "error"
+    admission.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [True, False])
+async def test_an_absent_or_inactive_operator_is_denied(monkeypatch, missing):
+    actor = _Actor()
+    actor.is_active = False
+    request = _Request(7, None if missing else actor)
+    admission = AsyncMock()
+    monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
+    with observed_sql() as statements, pytest.raises(HTTPException) as exc:
+        await AgentTaskAdmin()._run_task_now(request, 7)
+    assert exc.value.status_code == 403
+    assert not statements and not request.session
     admission.assert_not_called()

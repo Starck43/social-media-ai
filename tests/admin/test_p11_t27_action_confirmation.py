@@ -110,24 +110,15 @@ def test_an_action_post_with_a_session_bound_token_passes():
 
 
 def test_retired_run_now_get_never_offers_or_dispatches_the_old_action(monkeypatch):
-    rendered: dict = {}
+    render = AsyncMock()
     admission = AsyncMock()
-
-    async def fake_get(**kwargs):
-        return SimpleNamespace(id=kwargs["id"], name="demo-task", tenant_id=3)
-
-    async def fake_render(view, request, **kwargs):
-        rendered.update(kwargs)
-        return SENTINEL
-
-    monkeypatch.setattr("app.models.AgentTask.objects.get", fake_get)
-    monkeypatch.setattr("app.admin.actions.render_action_confirmation", fake_render)
+    monkeypatch.setattr("app.admin.actions.render_action_confirmation", render)
     monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
 
     result = _run(_unwrap(AgentTaskAdmin.run_now_action)(AgentTaskAdmin(), _Request(pks="7", admin_user=_actor())))
 
     assert result.status_code == 303
-    assert not rendered
+    render.assert_not_called()
     admission.assert_not_called()
 
 

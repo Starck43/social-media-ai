@@ -350,3 +350,58 @@ async def test_native_mappers_do_not_traverse_schedules():
 
     for model in (AgentScenario, Source, BotAction):
         assert all(relation.mapper.class_ is not AgentTask for relation in model.__mapper__.relationships)
+
+
+async def test_registered_schedule_list_and_csv_through_contraction(detail_records):
+    import csv
+    import os
+    from io import StringIO
+
+    from bs4 import BeautifulSoup
+
+    from tests.shared.maintenance_storage import committed_contraction, observed_sql
+
+    if not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone for committed removal")
+    client, tenant, *_ = detail_records
+    base = "/admin/agent-task"
+
+    async def read(expected):
+        response = await client.get(base + "/list?sortBy=name&sort=asc&search=Rehearsal")
+        assert response.status_code == 200 and response.url.path == base + "/list"
+        table = BeautifulSoup(response.text, "html.parser").select_one(".admin-list-scroll table")
+        headers = [item.get_text(strip=True) for item in table.select("thead th")]
+        name, dry = headers.index("Название"), headers.index("Тестовый прогон (dry-run)")
+        cells = [[cell.get_text(strip=True) for cell in row.select("td")] for row in table.select("tbody tr")]
+        rows = [(row[name], row[dry]) for row in cells if len(row) == len(headers)]
+        assert rows == [(title, "Да" if flag else "Нет") for title, flag in expected]
+        response = await client.get(base + "/export/csv")
+        assert response.status_code == 200 and response.url.path == base + "/export/csv"
+        records = csv.DictReader(StringIO(response.text))
+        assert "dry_run" in records.fieldnames and "payload" not in records.fieldnames
+        assert sorted((row["name"], row["dry_run"]) for row in records) == [
+            (title, str(flag)) for title, flag in expected
+        ]
+        assert "hidden-payload" not in response.text and "hidden-payload" not in table.get_text()
+
+    await read([])
+    async with committed_contraction():
+        with observed_sql() as statements:
+            await read([])
+            assert (await client.get(base + "/details/71")).status_code == 404
+        assert not any("FROM t12_drill.agent_tasks" in sql for sql in statements)
+    expected = [("Rehearsal A", False), ("Rehearsal B", True)]
+    async with async_session_maker() as db, db.begin():
+        for title, flag in reversed(expected):
+            db.add(
+                AgentTask(
+                    tenant_id=tenant,
+                    name=title,
+                    job_type="collect",
+                    cron_expr="@once",
+                    dry_run=flag,
+                    is_active=False,
+                    payload={"private": "hidden-payload"},
+                )
+            )
+    await read(expected)

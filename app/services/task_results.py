@@ -11,6 +11,7 @@ from app.core.database import new_session
 from app.core.permissions import get_current_user, has_permission, require_permission
 from app.core.pii import PIIError, decrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.services.collection.source_deletion import schedule_selection_status, schedule_source_scope
 from app.services.planner.legacy_fingerprint import fingerprint
 from app.services.task_contracts import agent_task_url
@@ -362,10 +363,17 @@ def _retained_schedule(alias, task, identity, *, storage_sealed):
     )
 
 
+# Even a damaged archive owns the issued ID. A surviving name or timestamp
+# must not reopen the live payload if the rest of the receipt is missing.
+_RETAINED_FIELDS = frozenset({"retained_result", "retained_plan", "retained_dates", "retained_name"})
+
+
 async def _history_actor(db):
     from app.core.access_catalog import workspace_grants
     from app.services.planner.canonical_tasks import task_service
 
+    if not valid_job_key(current_tenant_id()):
+        return None
     try:
         identity = await task_service._actor(db, ActionType.VIEW, member_channel="web")
     except PermissionError:
@@ -401,10 +409,9 @@ async def schedule_write_transferred(task_id: int) -> bool | None:
     from app.models.planner import LegacyTaskId, Task
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
-    from app.tasks.schedule_storage import legacy_schedules_available
 
     tenant = current_tenant_id()
-    if not tenant or is_bypass() or type(task_id) is not int or not 0 < task_id <= 2_147_483_647:
+    if is_bypass() or not valid_job_key(tenant) or not valid_job_key(task_id):
         return None
     scope = and_(
         LegacyTaskId.tenant_id == tenant,
@@ -413,15 +420,14 @@ async def schedule_write_transferred(task_id: int) -> bool | None:
     )
     owner = LegacyTaskId.details["execution_owner"].as_string()
     async with new_session() as db:
-        if await legacy_schedules_available(db):
+        model = await JobManager._history_schedule(db, tenant)
+        if model is not None:
             # A live row blocks writes even before mapping or after a transferred card is deleted.
-            from app.models import AgentTask
-
             query = (
                 select(owner)
-                .select_from(AgentTask)
+                .select_from(model)
                 .outerjoin(LegacyTaskId, scope)
-                .where(AgentTask.id == task_id, AgentTask.tenant_id == tenant)
+                .where(model.id == task_id, model.tenant_id == tenant)
             )
         else:
             context = await _history_actor(db)
@@ -491,8 +497,7 @@ def _require_schedule_operator() -> None:
     if (
         state is None
         or {"id", "is_active", "role"} & state.unloaded
-        or type(actor.id) is not int
-        or actor.id <= 0
+        or not valid_job_key(actor.id)
         or not actor.is_active
         or not actor.is_platform_admin
     ):
@@ -503,22 +508,27 @@ async def operator_schedule_list():
     """The authenticated operator lists original schedules across workspaces."""
     from sqlalchemy import select
 
-    from app.tasks.schedule_storage import legacy_schedules_available
+    from app.models import Tenant
+    from app.tasks.schedule_storage import ScheduleRetired
 
     _require_schedule_operator()
     if not is_bypass() or current_tenant_id() is not None:
         raise PermissionError("Platform scope required")
     async with new_session() as db:
-        if not await legacy_schedules_available(db):
+        # This is the sole cross-workspace projection. Never broaden the
+        # member reader to accept platform bypass for this command.
+        try:
+            model = await JobManager._schedule_model(db)
+        except ScheduleRetired:
             return []
-        from app.models import AgentTask, Tenant
 
         return (
             await db.execute(
-                select(*_schedule_columns(AgentTask, "summary"), Tenant.slug)
-                .select_from(AgentTask)
-                .outerjoin(Tenant, Tenant.id == AgentTask.tenant_id)
-                .order_by(AgentTask.id)
+                select(*_schedule_columns(model, "summary"), Tenant.slug)
+                .select_from(model)
+                .outerjoin(Tenant, Tenant.id == model.tenant_id)
+                .where(model.id > 0)
+                .order_by(model.id)
             )
         ).all()
 
@@ -527,18 +537,15 @@ async def operator_schedule_hint(name: str) -> int | None:
     """Resolve only an issued name within the operator's explicitly selected workspace."""
     from sqlalchemy import select
 
-    from app.tasks.schedule_storage import legacy_schedules_available
-
     _require_schedule_operator()
     tenant = current_tenant_id()
-    if is_bypass() or type(tenant) is not int or tenant <= 0:
+    if is_bypass() or not valid_job_key(tenant):
         raise PermissionError("A concrete workspace is required")
     async with new_session() as db:
-        if not await legacy_schedules_available(db):
+        model = await JobManager._history_schedule(db, tenant)
+        if model is None:
             return None
-        from app.models import AgentTask
-
-        return await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == tenant, AgentTask.name == name))
+        return await db.scalar(select(model.id).where(model.tenant_id == tenant, model.name == name, model.id > 0))
 
 
 async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
@@ -549,7 +556,6 @@ async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
     from app.models.planner import LegacyTaskId, Task
     from app.models.planner.legacy import AGENT_NAMESPACE
     from app.services.planner.canonical_tasks import task_service
-    from app.tasks.schedule_storage import legacy_schedules_available
 
     async with new_session() as db:
         identity = await _history_actor(db)
@@ -558,17 +564,15 @@ async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
         tenant, actor, role = identity
         mapped = task_service.action_allowed(identity, ActionType.VIEW)
         scope = and_(LegacyTaskId.tenant_id == tenant, LegacyTaskId.legacy_namespace == AGENT_NAMESPACE)
-        live = await legacy_schedules_available(db)
-        if live:
-            from app.models import AgentTask
-
-            fields = _schedule_columns(AgentTask, "summary" if summary_only else "v1")
+        model = await JobManager._history_schedule(db, tenant)
+        if model is not None:
+            fields = _schedule_columns(model, "summary" if summary_only else "v1")
             query = (
                 select(LegacyTaskId, Task, Bundle("schedule", *fields))
-                .select_from(AgentTask)
-                .outerjoin(LegacyTaskId, and_(scope, LegacyTaskId.legacy_id == AgentTask.id))
-                .where(AgentTask.tenant_id == tenant, AgentTask.id > 0)
-                .order_by(AgentTask.id)
+                .select_from(model)
+                .outerjoin(LegacyTaskId, and_(scope, LegacyTaskId.legacy_id == model.id))
+                .where(model.tenant_id == tenant, model.id > 0)
+                .order_by(model.id)
             )
         else:
             if not mapped:
@@ -598,12 +602,12 @@ async def schedule_history(*, limit=None, offset=0, summary_only: bool = False):
                 candidates = []
                 for row in batch:
                     alias, target = row[:2]
-                    schedule = row[2] if live else None
+                    schedule = row[2] if model is not None else None
                     if alias is not None:
                         if target is None:
                             continue
-                        if not {"retained_result", "retained_plan"}.isdisjoint(alias.details or {}):
-                            schedule = _retained_schedule(alias, target, identity, storage_sealed=not live)
+                        if not _RETAINED_FIELDS.isdisjoint(alias.details or {}):
+                            schedule = _retained_schedule(alias, target, identity, storage_sealed=model is None)
                             if not schedule or schedule.created_at is None:
                                 continue
                     if schedule is not None:
@@ -637,7 +641,7 @@ async def _history_subject(db, task_id: int, *, view: Literal["v1", "configurati
     from app.services.planner.canonical_tasks import task_service
     from app.tasks.schedule_storage import legacy_schedules_available
 
-    if type(task_id) is not int or not 0 < task_id <= 2_147_483_647:
+    if not valid_job_key(task_id):
         return None
     context = await _history_actor(db)
     if not context:
@@ -665,7 +669,7 @@ async def _history_subject(db, task_id: int, *, view: Literal["v1", "configurati
         )
         if target is None:
             return None
-        if not {"retained_result", "retained_plan"}.isdisjoint(alias.details or {}):
+        if not _RETAINED_FIELDS.isdisjoint(alias.details or {}):
             sealed = alias.details.get("attached") is True and not await legacy_schedules_available(db)
             schedule = _retained_schedule(alias, target, context, storage_sealed=sealed)
             if schedule is None or not await _visible_schedules(db, tenant, [schedule]):
@@ -674,11 +678,11 @@ async def _history_subject(db, task_id: int, *, view: Literal["v1", "configurati
 
     # Unarchived plans, attached schedules and pre-mapping launches still depend
     # on the old reader. A missing alias is not proof of a visible one.
-    if not await legacy_schedules_available(db):
+    model = await JobManager._history_schedule(db, tenant)
+    if model is None:
         return None
-    from app.models import AgentTask
 
-    query = select(*_schedule_columns(AgentTask, view)).where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
+    query = select(*_schedule_columns(model, view)).where(model.tenant_id == tenant, model.id == task_id)
     if row is None:
         query = query.where(~select(LegacyTaskId.id).where(*identity).exists())
     return (await db.execute(query)).one_or_none()
@@ -734,7 +738,7 @@ async def task_configuration(task_id: int) -> dict | None:
     """Read task-editing inputs without returning raw payload/provider fields."""
     if type(task_id) is not int or task_id <= 0:
         raise ValueError("A persisted task ID is required")
-    if type(current_tenant_id()) is not int or is_bypass():
+    if not valid_job_key(current_tenant_id()) or is_bypass():
         raise PermissionError("A concrete workspace is required")
     async with new_session() as db:
         task = await _history_subject(db, task_id, view="configuration")
@@ -750,7 +754,7 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
         raise ValueError("Invalid job ID")
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError("Result limit must be between 1 and 10")
-    if type(current_tenant_id()) is not int or is_bypass():
+    if not valid_job_key(current_tenant_id()) or is_bypass():
         raise PermissionError("A concrete workspace is required")
     if job_id is not None and job_id > 2_147_483_647:
         return None

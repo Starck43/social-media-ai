@@ -1,15 +1,11 @@
 """The private removal command must not commit, authorize a switch or print fixture data."""
 
 import json
-import os
-import subprocess
-import sys
 
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
-from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.models.notifications.morning_brief import MorningBriefWriter
@@ -17,20 +13,10 @@ from app.models.planner import LegacyTaskId
 from app.tasks.maintenance import check_guards
 from scripts.inspect_legacy_tasks import storage_review
 from tests.jobs.test_p22_t12_system_schedules import NOW
-from tests.shared.maintenance_storage import contract_schedules, observed_sql
+from tests.shared.maintenance_storage import contract_schedules, observed_sql, run_removal_command
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
-
-
-def _command(*args, schema=None):
-    return subprocess.run(
-        [sys.executable, "-B", "-m", "scripts.rehearse_schedule_removal", *args],
-        env={**os.environ, "POSTGRES_URL": settings.POSTGRES_URL, "DB_SCHEMA": schema or settings.DB_SCHEMA},
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
 
 
 async def test_empty_rehearsal_proves_real_drop_and_restore(drill):
@@ -47,14 +33,19 @@ async def test_empty_rehearsal_proves_real_drop_and_restore(drill):
     ]
     assert any(q.startswith("ROLLBACK TO SAVEPOINT") for q in sql[sql.index(drops[-1]) + 1 :])
     assert await storage_review() == before
-    result = _command()
+    result = run_removal_command()
     assert result.returncode == 0
     assert json.loads(result.stdout) == {"outcome": "rolled_back", "reviewed_alias": False}
     assert await storage_review() == before
 
 
 async def test_command_rejects_other_targets_partial_pins_and_commit(drill):
-    for result in (_command(schema="not_a_drill"), _command("--tenant-id", "1"), _command("--commit")):
+    wrong_target = run_removal_command(schema="not_a_drill")
+    assert wrong_target.returncode == 1 and "rehearsal refused" in wrong_target.stderr
+    partial = run_removal_command("--tenant-id", "1")
+    commit = run_removal_command("--commit")
+    assert partial.returncode == commit.returncode == 2
+    for result in (wrong_target, partial, commit):
         assert result.returncode != 0 and not result.stdout
         assert "Traceback" not in result.stderr and "postgresql" not in result.stderr
     assert (await storage_review())["catalog_matches"]
@@ -92,12 +83,20 @@ async def test_non_fk_reference_in_another_workspace_stops_before_ddl(drill, wor
         )
     async with async_session_maker() as db, db.begin():
         db.add(row)
-    with workspace.scope(), observed_sql() as sql, pytest.raises(RuntimeError, match="unreviewed schedule references"):
-        await rehearse_removal()
-    assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
-    async with async_session_maker() as db:
-        assert await db.scalar(select(type(row).tenant_id).filter_by(tenant_id=other)) == other
-        assert await check_guards(db) is True
+    try:
+        with (
+            workspace.scope(),
+            observed_sql() as sql,
+            pytest.raises(RuntimeError, match="unreviewed schedule references"),
+        ):
+            await rehearse_removal()
+        assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
+        async with async_session_maker() as db:
+            assert await db.scalar(select(type(row).tenant_id).filter_by(tenant_id=other)) == other
+            assert await check_guards(db) is True
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.delete(row)
 
 
 async def test_scope_is_checked_before_touching_any_store(drill, workspace):
@@ -127,7 +126,7 @@ async def test_late_ddl_failure_rolls_back_seals_and_never_reports_success(drill
         assert error.value.orig.sqlstate == "42723"
         assert len([q for q in sql if q.startswith("ALTER TABLE")]) == 5
         assert not any(q.startswith("DROP TABLE") for q in sql)
-        result = _command()
+        result = run_removal_command()
         assert result.returncode == 1 and not result.stdout
         assert "t101_refuse_legacy" not in result.stderr and "Traceback" not in result.stderr
         assert await storage_review() == before

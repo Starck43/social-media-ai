@@ -1,6 +1,7 @@
 """T101 private maintenance rehearsal with real admission and synthetic outcomes."""
 
 import asyncio
+import json
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -29,6 +30,7 @@ from tests.shared.maintenance_storage import (
     observe_private_restart,
     observed_schedule_imports,
     observed_sql,
+    run_removal_command,
     without_schedules,
 )
 
@@ -596,8 +598,8 @@ async def _recover_committed_alias(workspace, monkeypatch, reviewed, cursor, job
 @pytest.mark.parametrize("drift", [None, "watermark", "occurrence", "definition", "extra_alias", "pending"])
 async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, workspace, drift, committed, monkeypatch):
     from app.tasks.cron import resolve_tz
+    from scripts.rehearse_schedule_removal import rehearse_removal
     from scripts.transfer_system_schedule import inspect_schedule
-    from tests.shared.maintenance_storage import rehearse_settled_alias
 
     if committed and not os.environ.get("T101_SETTLED_REHEARSAL"):
         pytest.skip("requires a separate opt-in for the populated disposable clone")
@@ -653,12 +655,16 @@ async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, worksp
                     async with committed_contraction(reviewed=(tenant, task, watermark)):
                         pytest.fail("unverified alias")
                 else:
-                    await rehearse_settled_alias(tenant, task, watermark)
+                    await rehearse_removal(reviewed=(tenant, task, watermark))
         elif committed:
             await _recover_committed_alias(workspace, monkeypatch, (tenant, task, watermark), cursor, job, before)
             return
         else:
-            assert await rehearse_settled_alias(tenant, task, watermark) == (cursor.id, job.id, due)
+            assert await rehearse_removal(reviewed=(tenant, task, watermark)) == (cursor.id, job.id, due)
+            result = run_removal_command("--tenant-id", str(tenant), "--task-id", str(task), "--watermark", watermark)
+            assert result.returncode == 0
+            assert json.loads(result.stdout) == {"outcome": "rolled_back", "reviewed_alias": True}
+            assert watermark not in result.stderr
         assert await admission_audit(tenant) == before
         async with async_session_maker() as db:
             assert await check_guards(db)

@@ -9,6 +9,13 @@ from sqlalchemy import event, text
 from app.core.database import async_engine, async_session_maker
 from app.tasks.maintenance import check_guards
 from scripts.inspect_legacy_tasks import SCHEDULE_FOREIGN_KEYS, storage_dependencies
+from scripts.rehearse_schedule_removal import (
+    _RETIRED_TRIGGERS,
+    _SEALS,
+    _contract,
+    _lock_store,
+    _require_synthetic_workspace,
+)
 from scripts.rehearse_task_fence import _check_target
 from scripts.transfer_system_schedule import inspect_schedule
 
@@ -141,134 +148,25 @@ async def without_schedules(
             await check_guards(db)
 
 
-# Drop only these reviewed constraints. Unexpected dependencies must abort RESTRICT.
-_SEALS = {
-    "jobs": "t101_jobs_without_schedules",
-    "sources": "t101_no_owner",
-    "bot_actions": "t101_no_action",
-    "digest_runs": "t101_no_run",
-    "digest_subscriptions": "t101_no_subscription",
-}
+def run_removal_command(*args, schema=None):
+    import os
+    import subprocess
+    import sys
 
+    from app.core.config import settings
 
-_RETIRED_TRIGGERS = (
-    ("sources", "INSERT OR UPDATE OF owner_task_id", "WHEN (NEW.owner_task_id IS NOT NULL)"),
-    ("task_billing_payers", "INSERT", ""),
-    ("llm_dispatch_receipts", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
-    ("personal_llm_dispatches", "INSERT", "WHEN (NEW.agent_task_id IS NOT NULL)"),
-)
+    return subprocess.run(
+        [sys.executable, "-B", "-m", "scripts.rehearse_schedule_removal", *args],
+        env={**os.environ, "POSTGRES_URL": settings.POSTGRES_URL, "DB_SCHEMA": schema or settings.DB_SCHEMA},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
 
 
 async def contract_schedules(db):
     """Physical removal inside a rollback-only private savepoint."""
     await _contract(db)
-
-
-async def rehearse_settled_alias(tenant, task, watermark):
-    """Observe one transferred synthetic receipt without exposing a committable session."""
-    from app.models import MaintenanceSchedule
-    from app.tasks.maintenance import previous_job
-
-    async with async_session_maker() as db:
-        point = await db.begin_nested()
-        try:
-            cursor_id = await _contract(db, reviewed=(tenant, task, watermark))
-            cursor = await db.get(MaintenanceSchedule, cursor_id, populate_existing=True)
-            job = await previous_job(db, cursor, full_history=True)
-            assert cursor.tenant_id == tenant and cursor.legacy_id == task and cursor.legacy_receipt
-            assert job is not None and job.status == "done" and job.run_at == cursor.last_run_at
-            return cursor.id, job.id, cursor.next_run_at
-        finally:
-            await point.rollback()
-
-
-async def _lock_store(db, reviewed, *, for_dump=False):
-    """Block writers during pg_dump and recheck before taking the exclusive DDL lock."""
-    if not db.in_nested_transaction():
-        raise RuntimeError("Expected private savepoint")
-    await _check_target(db)
-    await db.execute(text("SET LOCAL lock_timeout = '2s'"))
-    cursor_id = None
-    if reviewed is not None:
-        from app.models import Tenant
-        from scripts.inspect_legacy_tasks import _receipt
-        from scripts.transfer_system_schedule import _locked_snapshot
-
-        tenant, task, expected = reviewed
-        state, row, cursor, job = await _locked_snapshot(db, tenant, task, expected)
-        if (
-            not state["eligible"]
-            or state["system_name"] != "planner-events-daily"
-            or not state["enabled"]
-            or cursor is None
-            or not cursor.legacy_receipt
-            or row.last_error is not None
-            or _receipt(await db.get(Tenant, tenant), cursor, job) != "done"
-        ):
-            raise RuntimeError("Expected a settled planner alias with matching occurrence")
-        cursor_id = cursor.id
-    mode = "SHARE ROW EXCLUSIVE" if for_dump else "ACCESS EXCLUSIVE"
-    await db.execute(
-        text(
-            "LOCK TABLE t12_drill.agent_tasks, t12_drill.agent_task_sources, "
-            f"t12_drill.maintenance_schedules IN {mode} MODE"
-        )
-    )
-    if not await check_guards(db):
-        raise RuntimeError("Schedule storage dependencies changed")
-    expected_rows = int(cursor_id is not None)
-    for table in ("agent_tasks", "agent_task_sources", "maintenance_schedules"):
-        expected = 0 if table == "agent_task_sources" else expected_rows
-        if await db.scalar(text(f"SELECT count(*) FROM t12_drill.{table}")) != expected:
-            if reviewed is None:
-                if for_dump:
-                    raise RuntimeError("expected empty schedule store")
-                raise RuntimeError("Expected empty synthetic schedules and links")
-            raise RuntimeError("Unexpected schedules or links alongside reviewed alias")
-    if not (await storage_dependencies(db))["catalog_matches"]:
-        raise RuntimeError("Schedule storage dependencies changed")
-    return cursor_id
-
-
-async def _contract(db, *, reviewed=None):
-    cursor_id = await _lock_store(db, reviewed)
-    for table, seal in _SEALS.items():
-        column, fk, _ = SCHEDULE_FOREIGN_KEYS[table]
-        await db.execute(
-            text(f"ALTER TABLE t12_drill.{table} ADD CONSTRAINT {seal} CHECK ({column} IS NULL), DROP CONSTRAINT {fk}")
-        )
-
-    # BEFORE checks run before CHECK constraints. Reject stale requests before
-    # the existing validators would dereference a missing table (42P01).
-    await db.execute(text("""
-        CREATE FUNCTION t12_drill.t101_refuse_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            RAISE EXCEPTION 'Retired schedule reference' USING ERRCODE='23514';
-        END $$"""))
-    for table, events, condition in _RETIRED_TRIGGERS:
-        await db.execute(
-            text(
-                f"CREATE TRIGGER a_t101_retired BEFORE {events} ON t12_drill.{table} "
-                f"FOR EACH ROW {condition} EXECUTE FUNCTION t12_drill.t101_refuse_legacy()"
-            )
-        )
-    await db.execute(text("""
-        CREATE FUNCTION t12_drill.t101_check_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            IF EXISTS (SELECT FROM t12_drill.llm_dispatch_receipts
-                       WHERE dispatch_id = NEW.dispatch_id AND tenant_id = NEW.tenant_id
-                         AND agent_task_id IS NOT NULL) THEN
-                RAISE EXCEPTION 'Retired schedule receipt' USING ERRCODE='23514';
-            END IF;
-            RETURN NEW;
-        END $$"""))
-    await db.execute(text("""
-        CREATE TRIGGER b_t101_receipt BEFORE INSERT ON t12_drill.personal_llm_dispatches
-        FOR EACH ROW EXECUTE FUNCTION t12_drill.t101_check_receipt()"""))
-    await db.execute(text("DROP TABLE t12_drill.agent_task_sources RESTRICT"))
-    await db.execute(text("DROP TABLE t12_drill.agent_tasks RESTRICT"))
-    assert await check_guards(db) is False
-    return cursor_id
 
 
 async def observe_private_restart():
@@ -338,12 +236,7 @@ async def committed_contraction(*, reviewed=None):
             if os.environ.get("T101_SETTLED_REHEARSAL") != name:
                 raise RuntimeError("settled alias rehearsal requires separate opt-in")
             tenant, _, _ = reviewed
-            await db.execute(text("SET LOCAL lock_timeout = '2s'"))
-            slug = await db.scalar(text("SELECT slug FROM t12_drill.tenants WHERE id=:id FOR SHARE"), {"id": tenant})
-            if not re.fullmatch(r"plan-[a-f0-9]{32}-0", slug or ""):
-                raise RuntimeError("synthetic planner workspace required")
-        if await db.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")):
-            raise RuntimeError("unexpected parked schedule store")
+            await _require_synthetic_workspace(db, tenant)
         async with db.begin_nested():
             await _lock_store(db, reviewed, for_dump=True)
             # Preserve owned sequences, indexes and triggers. Jobs, audit and

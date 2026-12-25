@@ -249,3 +249,166 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
         expect(page.locator(BANNER)).to_have_count(0)
         assert not non_get and not errors, (non_get, errors)
         browser.close()
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "theme", "drawer", "active_run"),
+    [
+        (390, 844, "dark", False, False),
+        (390, 844, "light", True, False),
+        (844, 390, "dark", True, False),
+        (844, 390, "dark", True, True),
+        (844, 390, "light", False, False),
+        (1440, 1100, "light", False, False),
+    ],
+)
+def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, height, theme, drawer, active_run):
+    alpine = Path(environ.get("T151_ALPINE_JS", "/nonexistent/alpine.js"))
+    if not alpine.is_file():
+        pytest.skip("Set T151_ALPINE_JS to Alpine 3.14.1 as pinned in base.html")
+    tailwind = Path(environ.get("T151_TAILWIND_JS", "/nonexistent/tailwind.js"))
+    if not tailwind.is_file():
+        pytest.skip("Set T151_TAILWIND_JS to the Tailwind browser script used by base.html")
+    chats = {i: chat_page(i) for i in (EMPTY, EXISTING)}
+    non_get = []
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        query = parse_qs(url.query)
+        if route.request.method != "GET":
+            non_get.append(route.request.url)
+            route.abort()
+        elif "alpinejs@" in url.path:
+            route.fulfill(path=alpine, content_type="application/javascript")
+        elif url.netloc == "cdn.tailwindcss.com":
+            route.fulfill(path=tailwind, content_type="application/javascript")
+        elif url.netloc != "task.test":
+            route.fulfill(
+                content_type="application/javascript",
+                body="window.marked={setOptions(){},parse:s=>s};",
+            )
+        elif url.path.startswith("/static/"):
+            asset = ROOT / "app" / url.path.lstrip("/")
+            route.fulfill(path=asset) if asset.is_file() else route.fulfill(status=404)
+        elif url.path.endswith("/runs/44/status"):
+            assert active_run
+            route.fulfill(
+                json={"ok": True, "run_id": 44, "status": "running", "status_label": "Выполняется", "terminal": False}
+            )
+        elif url.path.startswith("/web/tasks/") and url.path.rsplit("/", 1)[-1].isdigit():
+            i = int(url.path.rsplit("/", 1)[-1])
+            embedded = "embedded" in query
+            html = render_task(
+                query={"embedded": "1"} if embedded else {"edit": "1"},
+                embedded=embedded,
+                active_run=active_run and embedded,
+            )
+            html = html.replace(f"task:{EMPTY}", f"task:{i}")
+            route.fulfill(content_type="text/html; charset=utf-8", body=html)
+        elif url.path == "/web/tasks":
+            task_id = query["id"][0]
+            launcher = f'<a href="/web/tasks/{task_id}" data-unified-task-editor>Открыть карточку</a>'
+            html = render_task().replace(
+                '<header class="shell-page-heading">', launcher + '<header class="shell-page-heading">'
+            )
+            # This fixture reuses the real editor dialog and its navigation script.
+            route.fulfill(content_type="text/html; charset=utf-8", body=html)
+        elif url.path == "/web/chat":
+            i = int(query["conversation"][0].split(":")[1])
+            assert query["embedded"] == ["1"]
+            route.fulfill(content_type="text/html; charset=utf-8", body=chats[i])
+        else:
+            route.fulfill(json={"preferences": {"popup": False}, "decisions": [], "runs": [], "materials": []})
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page(viewport={"width": width, "height": height}, has_touch=width < 1024, color_scheme=theme)
+        page.add_init_script(f"localStorage.setItem('theme','{theme}')")
+        page.route("**/*", serve)
+
+        for i in (EMPTY, EXISTING):
+            if drawer:
+                page.goto(f"https://task.test/web/tasks?id={i}")
+                page.get_by_role("link", name="Открыть карточку").click()
+                task = page.frame_locator("[data-unified-editor-dialog] > iframe")
+            else:
+                page.goto(f"https://task.test/web/tasks/{i}")
+                task = page
+            card = task.locator("[data-task-drawer-root]")
+            frame = task.frame_locator("[data-hub-agent-frame]")
+            task.get_by_role("tab", name="Чат с агентом").click()
+            history = frame.get_by_role("log")
+            expect(history).to_be_visible()
+            send = frame.get_by_role("button", name="Отправить сообщение")
+            expect(frame.locator("label[for='chat-message-input']")).to_have_css("position", "absolute")
+            if active_run:
+                footer = task.locator("[data-task-run-footer]")
+                expect(footer.get_by_text("Выполняется")).to_be_visible()
+                assert card.evaluate(
+                    """e => {
+                    const main = e.closest('main');
+                    main.scrollTop = main.scrollHeight;
+                    return main.scrollTop > 0;
+                }"""
+                )
+                expect(send).to_be_in_viewport(ratio=0.99)
+                send_bounds = send.bounding_box()
+                assert send_bounds["y"] + send_bounds["height"] <= footer.bounding_box()["y"]
+            else:
+                expect(send).to_be_in_viewport(ratio=0.99)
+                assert card.evaluate(
+                    """card => {
+                        const main = card.closest('main');
+                        const iframe = card.querySelector('[data-hub-agent-frame]');
+                        const lastLine = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom) -
+                            parseFloat(getComputedStyle(iframe.closest('.task-drawer-shell')).paddingBottom);
+                        return Math.abs(lastLine - iframe.getBoundingClientRect().bottom) < 2 &&
+                            main.scrollHeight <= main.clientHeight + 1 &&
+                            getComputedStyle(iframe).backgroundColor === 'rgba(0, 0, 0, 0)';
+                    }"""
+                )
+            if width > height and height < 480 and not drawer:
+                launcher = page.get_by_role("button", name="Спросить агента", exact=True)
+                expect(launcher).to_be_in_viewport()
+                pane_bounds = page.locator("[data-hub-agent-frame]").bounding_box()
+                assert pane_bounds["x"] + pane_bounds["width"] <= launcher.bounding_box()["x"]
+            assert send.evaluate(
+                """button => {
+                    const doc = button.ownerDocument;
+                    const r = button.getBoundingClientRect();
+                    const hint = doc.querySelector('#chat-input-hint');
+                    const visibleHint = getComputedStyle(hint).position !== 'absolute';
+                    const form = button.closest('form');
+                    const bottom = (visibleHint ? hint : form).getBoundingClientRect().bottom;
+                    const transparent = ['html','body','.shell-content','.chat-window'].every(
+                        s => getComputedStyle(doc.querySelector(s)).backgroundColor === 'rgba(0, 0, 0, 0)');
+                    return transparent && r.top >= 0 && r.bottom <= bottom &&
+                        Math.abs(bottom - doc.documentElement.clientHeight) < 6 &&
+                        doc.documentElement.scrollHeight <= doc.documentElement.clientHeight + 1 &&
+                        getComputedStyle(form).backgroundColor !== 'rgba(0, 0, 0, 0)';
+                }"""
+            )
+            if i == EMPTY:
+                if active_run:
+                    card.evaluate("e => e.closest('main').scrollTop = 0")
+                expect(frame.locator(BANNER)).to_be_in_viewport()
+                assert history.evaluate("e => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)'")
+            else:
+                expect(frame.locator(".chat-row-user")).to_have_count(39)
+                assert history.evaluate("e => getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)'")
+                before = send.bounding_box()
+                assert history.evaluate(
+                    """e => {
+                        e.scrollTop = 0;
+                        e.scrollTop = 300;
+                        return e.scrollTop > 0 && e.ownerDocument.scrollingElement.scrollTop === 0;
+                    }"""
+                )
+                assert send.bounding_box() == before
+
+            task.get_by_role("tab", name="Редактировать").click()
+            expect(task.locator("[data-hub-tab-pane='edit']")).to_be_visible()
+            expect(task.locator("[data-hub-agent-frame]")).to_be_hidden()
+            assert card.evaluate("e => getComputedStyle(e.closest('main')).overflowY !== 'hidden'")
+        assert non_get == []
+        browser.close()

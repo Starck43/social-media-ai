@@ -838,7 +838,7 @@
         {% set assist_handoff_prompt = _handoff_parts | join(' ') %}
         {% set agent_chat_href = '/web/chat?conversation=task:' ~ task.id ~ '&embedded=1' %}
         {# Setup and normal chat share one task-scoped conversation. #}
-        <div class="task-drawer-pane" data-hub-tab-pane="{{ 'agent' if can_delegate_setup or not can_open_dialog else 'chat' }}" {% if default_tab != 'agent' %}hidden{% endif %}>
+        <div class="task-drawer-pane task-drawer-chat" data-hub-tab-pane="{{ 'agent' if can_delegate_setup or not can_open_dialog else 'chat' }}" {% if default_tab != 'agent' %}hidden{% endif %}>
             <div class="task-drawer-agent-box">
                 <iframe class="task-drawer-agent-frame"
                         title="Разговор по задаче {{ task.title }}"

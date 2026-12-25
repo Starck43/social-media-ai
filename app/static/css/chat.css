@@ -220,12 +220,52 @@ body[data-shell-section="chat"] .shell-page-context:has(#chat-main-status) { mar
     overflow: visible;
 }
 .chat-messages--embedded {
+    padding: 8px;
+    scrollbar-gutter: auto;
+}
+.chat-messages--embedded.chat-messages--populated {
     border: 1px solid var(--color-border);
     border-radius: var(--ui-radius-card);
     background: var(--color-surface);
     padding: 14px 16px;
-    overflow: visible;
-    scrollbar-gutter: auto;
+}
+.chat-messages--embedded:not(.chat-messages--populated) {
+    display: flex;
+    flex-direction: column;
+}
+.ui-shell .chat-window .chat-messages--embedded .chat-task-intro { margin-top: 0; }
+.chat-messages--embedded .chat-empty-state {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    flex: 1;
+    height: auto;
+    min-height: min-content;
+    text-align: center;
+}
+/* The embedded viewport is the panel remainder, not the device height. */
+@media (max-height: 24rem) {
+    .chat-window:has(.chat-messages--embedded) .chat-composer {
+        gap: 4px;
+        margin-top: 4px;
+        padding: 6px 8px;
+    }
+    .chat-window:has(.chat-messages--embedded) .chat-hint { margin-block: 2px; }
+    .chat-window:has(.chat-messages--embedded) .chat-input {
+        max-height: max(48px, 25dvh);
+    }
+}
+/* Preserve the keyboard hint for assistive technology when there is only
+   enough vertical space for the controls and a few history lines. */
+@media (max-height: 12rem) {
+    .chat-window:has(.chat-messages--embedded) .chat-hint {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
 }
 .chat-row { display:flex; align-items:flex-start; gap:10px; }
 .chat-row-user { flex-direction:row-reverse; }

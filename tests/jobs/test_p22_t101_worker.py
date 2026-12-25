@@ -14,11 +14,10 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.claim_outcomes import JobClaim, JobClaimLostError, OutcomeAck
 from app.jobs.dispatcher import _execute_claimed
-from app.models import Job, PersonalBillingAccount, TaskBillingPayer, TenantUser
+from app.models import Job, TenantUser
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun, TaskTrigger
 from app.services import task_run_operations
-from app.services.billing.payer import configure_current_personal_account, consent_current_user_as_task_payer
 from app.services.social import telegram_runtime_access
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import SourceGrantSelection
@@ -82,10 +81,15 @@ async def test_worker_refuses_identity_drift_without_effect_or_requeue(workspace
             assert await JobManager().reap_stale(timeout_minutes=30) == 1
 
     if change == "mixed":
+        assert job is None
+        async with async_session_maker() as db:
+            pending = await db.get(Job, receipt.job_id)
+            assert pending.status == "pending" and pending.attempts == 0
+            assert (await db.get(TaskRun, receipt.run_id)).status == "pending"
+        provider.assert_not_called()
+        return
+    async with without_schedules(seal=True):
         await refuse()
-    else:
-        async with without_schedules(seal=True):
-            await refuse()
     async with async_session_maker() as db:
         run = await db.get(TaskRun, receipt.run_id)
         current = await db.get(Job, job.id)
@@ -251,91 +255,40 @@ async def test_telegram_taskless_collection_requires_initiator(workspace, provid
     provider.assert_not_called()
 
 
+@pytest.mark.parametrize("foreign", [False, True])
 @pytest.mark.parametrize("scheduled", [False, True])
-async def test_telegram_legacy_schedule_locked_once_per_check(drill, workspace, scheduled):
-    with workspace.scope():
+async def test_telegram_link_cannot_be_claimed_even_with_an_issued_schedule(drill, workspace, foreign, scheduled):
+    with workspace.scope(int(foreign)):
         schedule = await create_legacy_schedule(name="EN", cron_expr="@once", job_type="collect")
-        if scheduled:
-            account = await configure_current_personal_account("5")
-            consent = await consent_current_user_as_task_payer(schedule.id)
-        selection, claim = await _claimed_collection(workspace, schedule=schedule.id, scheduled=scheduled)
-        async with async_session_maker() as db:
-            pin = await _capture_execution(db, selection, claim)
-            if scheduled:
-                assert (pin.payer_consent_id, pin.payer_account_id) == (consent.id, account.id)
-            else:
-                assert pin.payer_consent_id is pin.payer_account_id is None
-            for lock in (False, True, True):
-                with observed_sql() as statements:
-                    await _check_execution(db, pin, lock=lock)
-                reads = [sql for sql in statements if "FROM t12_drill.agent_tasks" in sql]
-                assert len(reads) == 1
-                assert ("FOR SHARE" in reads[0]) is lock
-                if lock:
-                    tenant = next(sql for sql in statements if "FROM t12_drill.tenants" in sql)
-                    assert "FOR SHARE" in tenant and statements.index(tenant) < statements.index(reads[0])
-                    if scheduled:
-                        payer = next(sql for sql in statements if "FROM t12_drill.task_billing_payers" in sql)
-                        assert "FOR SHARE" in payer and statements.index(reads[0]) < statements.index(payer)
-
-
-async def test_telegram_legacy_collection_refuses_foreign_schedule(drill, workspace):
-    with workspace.scope(1):
-        foreign = await create_legacy_schedule(name="EN foreign", cron_expr="@once", job_type="collect")
     with workspace.scope():
-        selection, claim = await _claimed_collection(workspace, schedule=foreign.id)
+        selection, payload = _telegram_metadata(workspace)
+        async with async_session_maker() as db, db.begin():
+            job = Job(
+                tenant_id=selection.tenant_id,
+                initiated_by_user_id=None if scheduled else workspace.user.id,
+                agent_task_id=schedule.id,
+                job_type="collect",
+                run_at=datetime.now(timezone.utc),
+                payload=payload,
+            )
+            db.add(job)
+        with observed_sql() as sql:
+            assert await JobManager.claim_job(job.id) is None
+        assert not any("FROM t12_drill.agent_tasks" in q or "task_billing_payers" in q for q in sql)
         async with async_session_maker() as db:
-            with pytest.raises(AuthorizationUnavailable):
-                await _capture_execution(db, selection, claim)
-
-
-@pytest.mark.parametrize("change", ["inactive", "newer_unconfigured"])
-async def test_telegram_scheduled_pin_never_falls_back_to_old_consent(drill, workspace, change):
-    with workspace.scope():
-        schedule = await create_legacy_schedule(name="EN", cron_expr="@once", job_type="collect")
-        account = await configure_current_personal_account("5")
-        consent = await consent_current_user_as_task_payer(schedule.id)
-        selection, claim = await _claimed_collection(workspace, schedule=schedule.id, scheduled=True)
-        async with async_session_maker() as db:
-            pin = await _capture_execution(db, selection, claim)
-        # Roll back these synthetic changes after checking the write transaction.
-        async with async_session_maker() as db:
-            if change == "inactive":
-                (await db.get(PersonalBillingAccount, account.id)).is_active = False
-            else:
-                # The guard requires a configured account at consent time.
-                newer = PersonalBillingAccount(
-                    user_id=workspace.other_user.id,
-                    configured_at=account.configured_at,
-                    daily_limit_usd=account.daily_limit_usd,
-                    policy_version=account.policy_version,
-                )
-                db.add(newer)
-                await db.flush()
-                db.add(
-                    TaskBillingPayer(
-                        tenant_id=claim.tenant_id,
-                        agent_task_id=schedule.id,
-                        payer_user_id=newer.user_id,
-                        consented_by_user_id=newer.user_id,
-                        consent_version=consent.consent_version + 1,
-                    )
-                )
-                await db.flush()
-                newer.configured_at = newer.daily_limit_usd = newer.policy_version = None
-            await db.flush()
-            with pytest.raises(AuthorizationUnavailable):
-                await _check_execution(db, pin, lock=True)
+            row = await db.get(Job, job.id)
+            assert row.attempts == 0 and row.status == "pending" and row.started_at is None
 
 
 @pytest.mark.parametrize("change", ["none", "revoked", "payer", "started"])
 async def test_admitted_occurrence_crosses_storage_fence_once(workspace, provider, change):
     tenant = workspace.tenants[0].id
     task, revision, _ = await _publish(workspace, scheduled=True)
-    with workspace.scope():
-        trigger = await task_trigger_service.configure(
-            task.id, revision=revision.revision, expected_version=revision.task_version, enabled=True
-        )
+    async with without_schedules(seal=True):
+        with workspace.scope():
+            trigger = await task_trigger_service.configure(
+                task.id, revision=revision.revision, expected_version=revision.task_version, enabled=True
+            )
     due = trigger.next_due_at
     with tenant_scope(tenant):
         results = await asyncio.gather(*(task_trigger_service.tick(tenant, due) for _ in range(2)))
@@ -400,34 +353,6 @@ async def test_quarantine_never_projects_a_canonical_run_onto_a_legacy_schedule(
         assert (await db.get(TaskRun, receipt.run_id)).status == "unknown"
         untouched = await db.get(AgentTask, legacy.id)
         assert untouched.last_status is None and untouched.last_error is None and untouched.last_run_at is None
-    provider.assert_not_called()
-
-
-@pytest.mark.parametrize("path", ["terminal", "recovery"])
-@pytest.mark.parametrize("sealed", [True, False])
-async def test_linked_outcome_checks_storage_before_projection(workspace, provider, path, sealed):
-    from app.tasks.schedule_storage import ScheduleRetired
-
-    now = datetime.now(timezone.utc)
-    tenant = workspace.tenants[0].id
-    claim = JobClaim(77, tenant, "learn", 71, 1, now)
-    error, reason = (
-        (ScheduleRetired, "retired_schedule_reference") if sealed else (RuntimeError, "maintenance guard missing")
-    )
-    with workspace.scope():
-        async with without_schedules(seal=sealed, sources=sealed):
-            async with async_session_maker() as db, db.begin():
-                with observed_sql() as statements, observed_schedule_imports() as imports:
-                    with pytest.raises(error, match=reason):
-                        if path == "terminal":
-                            await JobManager._write_task_outcome(db, claim, status="ok", error=None, completed_at=now)
-                        else:
-                            await JobManager._write_stopped_task_outcome(
-                                db, tenant, 71, attempt_started_at=now, error="held", now=now
-                            )
-                    assert imports == []
-                    assert not any("t12_drill.agent_tasks " in sql for sql in statements)
-                assert await db.scalar(select(1)) == 1
     provider.assert_not_called()
 
 

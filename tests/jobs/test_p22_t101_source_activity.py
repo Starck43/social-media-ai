@@ -1,13 +1,13 @@
-"""Only unpinned queue entries need the old source links. Progress has its own inline hint."""
+"""Queue membership and progress derive from admitted inputs only."""
 
 from inspect import signature
 
 import pytest
 
 from app.core.database import async_session_maker
-from app.jobs.source_activity import job_source_ids
 from app.models import Job
 from app.models.managers.job_manager import JobManager
+from app.tasks.schedule_storage import ScheduleRetired
 from tests.jobs.test_p22_t12_system_schedules import NOW
 from tests.shared.legacy_source_links import seed_source_links
 from tests.shared.legacy_task_creation import create_legacy_schedule
@@ -44,7 +44,11 @@ async def test_plan_occupancy_never_loads_a_schedule_or_its_links(drill, workspa
     payload = {"task_plan": {"source_scope": scope, "source_ids": [source]}, "source_ids": [source]}
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
-            await _issued(db, "Pinned", links=[source], job=payload)
+            db.add(
+                Job(
+                    tenant_id=workspace.tenants[0].id, job_type="collect", status="pending", run_at=NOW, payload=payload
+                )
+            )
         with observed_sql() as statements, observed_schedule_imports() as imports:
             assert await Job.objects.source_activity(source) == {"collect": True, "analyze": False}
             assert not any((await Job.objects.source_activity(foreign)).values())
@@ -52,7 +56,6 @@ async def test_plan_occupancy_never_loads_a_schedule_or_its_links(drill, workspa
         assert not any(
             "FROM t12_drill.agent_tasks" in sql or "JOIN t12_drill.agent_task_sources" in sql for sql in statements
         )
-        assert any("pg_trigger" in sql for sql in statements)
 
 
 @pytest.mark.parametrize("pinned", [True, False])
@@ -79,83 +82,41 @@ async def test_native_admission_never_resolves_mutable_issued_links(drill, works
             await db.rollback()
 
 
-async def test_unpinned_readers_project_local_ids_and_refresh_links_without_hydration(drill, workspace, vk_sources):
+@pytest.mark.parametrize("scope", [None, "selected", [], {}])
+async def test_active_linked_job_refuses_occupancy_instead_of_inheriting_sources(drill, workspace, vk_sources, scope):
     local, foreign = vk_sources
-    tenant = workspace.tenants[0].id
     with workspace.scope():
         async with async_session_maker() as db:
-            linked, linked_job = await _issued(db, "Linked", links=[local], job={"source_ids": [foreign]})
-            empty, _ = await _issued(db, "All active", kind="analyze")
-            with workspace.scope(1):
-                other, _ = await _issued(db, "Only foreign", links=[foreign], kind="analyze")
-            snapshot = {"task_plan": {"source_scope": "selected"}, "source_ids": [local]}
-            pinned, _ = await _issued(db, "Frozen", links=[local], job=snapshot)
+            _, job_id = await _issued(
+                db, "Linked", links=[local], job={"task_plan": {"source_scope": scope}, "source_ids": [foreign]}
+            )
+            with observed_sql() as sql, observed_schedule_imports() as imports, pytest.raises(ScheduleRetired):
+                await JobManager._source_activity_context(db, workspace.tenants[0].id)
+            assert not imports and not any("agent_tasks" in q or "agent_task_sources" in q for q in sql)
+            (await db.get(Job, job_id)).status = "cancelled"
             await db.flush()
-            db.expunge_all()
-            with observed_schedule_imports() as imports, observed_sql() as statements:
-                jobs, readers, active = await JobManager._source_activity_context(db, tenant)
-            assert not imports
-            assert readers == {linked: {local}, empty: set()}
-            assert all(j.tenant_id == tenant and j.agent_task_id != other for j in jobs)
-            assert pinned not in readers and local in active and foreign not in active
-            assert job_source_ids({}, empty, readers, active) == active
-            assert job_source_ids(snapshot, pinned, readers, active) == {local}
-            assert next(j for j in jobs if j.id == linked_job).agent_task_id == linked
-            assert all(isinstance(row, Job) for row in db.identity_map.values())
-            reads = [sql for sql in statements if "FROM t12_drill.agent_tasks" in sql]
-            assert len(reads) == 1 and "agent_task_sources" in reads[0]
-            assert "payload" not in reads[0] and "trigger_config" not in reads[0]
-            await seed_source_links(db, empty, [local])
-            assert (await JobManager._source_activity_context(db, tenant))[1][empty] == {local}
+            jobs, links, active = await JobManager._source_activity_context(db, workspace.tenants[0].id)
+            assert jobs == [] and links == {} and local in active and foreign not in active
             await db.rollback()
 
 
-@pytest.mark.parametrize("malformed", [[], {}])
-async def test_invalid_plan_scope_does_not_mask_a_busy_source(drill, workspace, vk_sources, malformed):
-    source, foreign = vk_sources
-    with workspace.scope():
-        async with async_session_maker() as db, db.begin():
-            # Admission can stop on the first conflicting job. Parsing the
-            # whole queue up front must tolerate non-string JSON in later jobs.
-            await _issued(db, "First", links=[source])
-            await _issued(
-                db,
-                "Unrecognized",
-                kind="analyze",
-                links=[source],
-                job={"task_plan": {"source_scope": malformed}, "source_ids": [foreign]},
-            )
-        assert await Job.objects.source_activity(source) == {"collect": True, "analyze": True}
-        assert not any((await Job.objects.source_activity(foreign)).values())
-
-
-@pytest.mark.parametrize(
-    "stored,queued,expected",
-    [
-        ({}, True, True),
-        ({"analyze_inline": None}, True, False),
-        ({"analyze_inline": True}, False, True),
-        ({"analyze_inline": False}, True, False),
-    ],
-)
-async def test_progress_preserves_inline_precedence_without_worker_inputs(
-    drill, workspace, vk_sources, stored, queued, expected
-):
+@pytest.mark.parametrize("queued", [True, False, None])
+async def test_progress_reads_only_queued_inline_flag(drill, workspace, vk_sources, queued):
     source, _ = vk_sources
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
-            _, job_id = await _issued(
-                db,
-                "Progress",
-                payload=stored,
-                job={"task_plan": {"source_scope": "all"}, "source_ids": [source], "analyze_inline": queued},
+            job = Job(
+                tenant_id=workspace.tenants[0].id,
+                job_type="collect",
+                status="pending",
+                run_at=NOW,
+                payload={"task_plan": {"source_scope": "all"}, "source_ids": [source], "analyze_inline": queued},
             )
+            db.add(job)
         with observed_sql() as statements:
             rows = await Job.objects.source_progress_jobs(source)
-        assert [(row.id, row._analysis_inline) for row in rows] == [(job_id, expected)]
-        reads = [sql for sql in statements if "FROM t12_drill.agent_tasks" in sql]
-        assert len(reads) == 1 and "trigger_config" not in reads[0] and "agent_task_sources" not in reads[0]
-        assert "agent_tasks.payload ->" in reads[0]
+        assert [(row.id, row._analysis_inline) for row in rows] == [(job.id, queued is True)]
+        assert not any("agent_tasks" in q or "agent_task_sources" in q for q in statements)
 
 
 async def test_activity_through_parking_drop_and_handback(drill, workspace, vk_sources):
@@ -175,8 +136,9 @@ async def test_activity_through_parking_drop_and_handback(drill, workspace, vk_s
                 assert not jobs and links == {} and source in active
             assert not imports
             await savepoint.rollback()
-            task, _ = await _issued(db, "Restored", links=[source])
-            assert (await JobManager._source_activity_context(db, tenant))[1] == {task: {source}}
+            await _issued(db, "Restored", links=[source])
+            with pytest.raises(ScheduleRetired):
+                await JobManager._source_activity_context(db, tenant)
             await db.rollback()
 
 
@@ -197,9 +159,12 @@ async def test_staged_readers_share_one_guard_and_hold_detached_jobs(drill, work
 
     with workspace.scope():
         async with async_session_maker() as db:
-            with observed_schedule_imports() as imports:
-                assert not await held(db)
-            assert imports == ["app.models.scheduling.agent_task"]
+            with (
+                observed_schedule_imports() as imports,
+                pytest.raises(RuntimeError, match="Schedule retirement required"),
+            ):
+                await held(db)
+            assert not imports
             with tenant_scope(tenant, bypass=True), observed_sql() as sql:
                 assert await held(db) == {"sample"}
             assert not sql
@@ -219,24 +184,5 @@ async def test_staged_readers_share_one_guard_and_hold_detached_jobs(drill, work
             with pytest.raises(SourceDeleteScopeError):
                 await held(db)
             await point.rollback()
-            assert not await held(db)
-
-
-async def test_pinned_occupancy_respects_the_storage_fence(drill, workspace, vk_sources, monkeypatch):
-    from app.models.managers import job_manager
-    from app.tasks.schedule_storage import ScheduleRetired
-
-    async def sealed(session):
-        raise ScheduleRetired("retired_schedule_reference")
-
-    with workspace.scope(), monkeypatch.context() as patch:
-        async with async_session_maker() as db:
-            await _issued(db, "Guarded", job={"task_plan": {"source_scope": "selected"}, "source_ids": [vk_sources[0]]})
-            patch.setattr(job_manager, "require_schedule_storage", sealed)
-            with (
-                observed_schedule_imports() as imports,
-                pytest.raises(ScheduleRetired, match="retired_schedule_reference"),
-            ):
-                await JobManager._source_activity_context(db, workspace.tenants[0].id)
-            assert not imports
-            await db.rollback()
+            with pytest.raises(RuntimeError, match="Schedule retirement required"):
+                await held(db)

@@ -470,27 +470,17 @@ body[data-shell-section="tasks"][data-embedded="1"]:not(.has-task-run-footer):ha
     padding-bottom: max(.75rem, env(safe-area-inset-bottom));
 }
 
-/* On a short landscape task page, park the global launcher beside the
-   iframe instead of spending a whole row below the embedded composer. */
-@media (orientation: landscape) and (max-height: 30rem) {
-    body[data-shell-section="tasks"]:not([data-embedded="1"]):has(.task-drawer-chat:not([hidden])) .shell-content {
-        padding-bottom: max(.75rem, env(safe-area-inset-bottom));
-    }
+body[data-shell-section="tasks"]:has(.task-drawer-chat:not([hidden])) > .chat-dock-launcher {
+    display: none;
+}
 
-    body[data-shell-section="tasks"]:has(> .chat-dock-launcher):has(.task-drawer-chat:not([hidden])) {
-        --task-chat-dock-edge: max(20px, var(--shell-content-safe-right, var(--shell-safe-right)));
-    }
+body[data-shell-section="tasks"]:not([data-embedded="1"]):has(.task-drawer-chat:not([hidden])) .shell-content {
+    padding-bottom: max(.75rem, env(safe-area-inset-bottom));
+}
 
-    body[data-shell-section="tasks"]:has(> .chat-dock-launcher):has(.task-drawer-chat:not([hidden])) .shell-content {
-        padding-right: calc(var(--task-chat-dock-edge) + var(--ui-control-height-touch) + .5rem);
-    }
-
-    body[data-shell-section="tasks"]:has(.task-drawer-chat:not([hidden])) > .chat-dock-launcher {
-        right: calc(var(--work-mobile-rail-space, 0px) + var(--task-chat-dock-edge));
-    }
-
-    body[data-shell-section="tasks"]:has(.task-drawer-chat:not([hidden])) .chat-dock-toggle-label {
-        display: none;
+@media (max-width: 767px) and (orientation: portrait) {
+    body[data-shell-section="tasks"]:has(> .work-mobile-nav):has(.task-drawer-chat:not([hidden])) .shell-content {
+        padding-bottom: var(--work-chat-nav-clearance);
     }
 }
 
@@ -1829,6 +1819,22 @@ html:has(.task-instructions-layer:modal),
     overflow-wrap: anywhere;
 }
 
+/* Center the scenario setup affordance in the same tab context panel. */
+.task-methodology-panel.task-methodology-setup {
+    grid-template-rows: auto minmax(min-content, 1fr);
+    align-content: stretch;
+}
+.task-instructions-layer:modal > .task-methodology-setup { min-height: 100%; }
+.task-methodology-setup-content {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: .65rem;
+    text-align: center;
+    padding: 1rem .5rem;
+}
+.task-methodology-setup-content p { max-width: 34ch; }
+
 .task-methodology-head {
     position: sticky;
     top: 0;
@@ -2024,9 +2030,7 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-scope-opts {
     display: grid;
     gap: .55rem;
-    padding-left: .65rem;
-    border-left: 2px solid color-mix(in srgb, var(--ui-accent) 30%, transparent);
-    margin-top: .2rem;
+    margin-block-start: .4rem;
 }
 
 .task-methodology-subblock {
@@ -2460,12 +2464,33 @@ html:has(.task-instructions-layer:modal),
     justify-content: space-between;
     gap: .5rem;
 }
-.task-methodology-choices-compact > [data-methodology-choice]:not(:has(:checked)),
 .task-methodology-form [hidden] { display: none !important; }
-.task-methodology-pills > .task-methodology-subblock {
-    box-sizing: border-box;
-    flex: 0 0 calc(100% - 1.5rem);
-    margin-inline-start: 1.5rem;
+.task-methodology-choice-toggle { font-size: .75rem; text-align: end; }
+
+/* Align the branch guide with the centre of the shared compact check circle. */
+#tm-analysis-choices {
+    display: grid;
+    gap: .5rem;
+}
+.task-methodology-choice-row {
+    --choice-pill-inset: .65rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: .5rem;
+    row-gap: .3rem;
+}
+.task-methodology-choice-row > .task-methodology-pill-check {
+    justify-self: start;
+    max-width: 100%;
+    padding-inline: var(--choice-pill-inset);
+    white-space: normal;
+}
+.task-methodology-choice-row > .task-methodology-nested-toggle { grid-column: 2; }
+.task-methodology-choice-row > .task-methodology-subblock {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin-inline-start: calc(var(--choice-pill-inset) + .5rem);
     border-inline-start: 2px solid var(--color-border);
     padding-inline-start: .75rem;
 }

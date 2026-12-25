@@ -72,6 +72,7 @@ Reuse these templates before creating any new markup:
 | File | Exports / Purpose | When to use |
 | --- | --- | --- |
 | `web/_ui_components.html` | `status_chip(label, tone='accent', icon_name=none, title='', extra_class='', data_attrs=none)` | Theme-safe semantic status tags (`accent`, `success`, `warning`, `danger`, `muted`). |
+| `web/_ui_components.html` | `circular_chevron(extra_class='')` | Original 28px outlined chevron for collected content and analysis option disclosures. Keep a full-row summary or a transparent `.ui-circular-disclosure` button as the 38/44px target; the glyph is decorative. |
 | `web/_ui_components.html` | `disclosure(summary, open=false, data_attrs=none, extra_class='')` (`{% call %}`) | Quiet collapsible secondary options (e.g. boundary filters & source matrix on empty pages). |
 | `web/_ui_components.html` | `section_banner(title, subtitle='', badge_label='', badge_tone='accent', extra_class='')` | Standard top card header with title, muted hint, optional status chip, and optional `{% call %}` body. |
 | `web/_macros.html` | `icon`, `badge`, `control`, `choice_check`, `switch_toggle`, `empty_state_card` | Core inputs, badges, circular checks, switches, and empty-state welcome cards. |
@@ -226,9 +227,10 @@ wide layouts, both themes, disabled/read-only state, and form submission.
 - Task-specific chat must stay on the authorized task conversation and reuse the
   embedded chat workspace, never a second global navigation shell. Let the active
   tab fill the panel below the task tabs; size by remaining space, not a
-  viewport-height estimate. The iframe is transparent, history owns scrolling,
-  and the composer remains outside the scrollport. In a short landscape
-  card, keep the global launcher beside the chat. If a fixed live-run footer
+  viewport-height estimate. The iframe and transcript are transparent with no
+  outer frame; history owns scrolling. Keep the styled composer outside the
+  scrollport and hide the redundant global launcher while this tab is active,
+  reserving only mobile navigation and safe-area clearance. If a fixed live-run footer
   makes the remaining space too short, allow the card to scroll to the
   composer without hiding the run status.
 

@@ -217,7 +217,8 @@ def test_social_directions_keep_selected_sentiment_and_form_values_when_collapse
         assert nested.bounding_box()["x"] > sentiment.bounding_box()["x"]
         toggle.press("Enter")
         expect(topics).to_be_visible()
-        topics.click()
+        topics.locator("label").click()
+        topics.locator('[name="scope_custom_topics"]').fill("Рынок")
         toggle.press("Space")
         expect(toggle).to_have_attribute("aria-expanded", "false")
         expect(topics).to_be_visible()
@@ -230,11 +231,11 @@ def test_social_directions_keep_selected_sentiment_and_form_values_when_collapse
             )
             == [["sentiment", "topics"], ["positive"]]
         )
-        selected_input = sentiment.locator("input")
+        selected_input = sentiment.locator("[data-analysis-checkbox]")
         selected_input.focus()
         selected_input.press("Space")
         expect(sentiment).to_be_hidden()
         expect(toggle).to_be_focused()
         page.keyboard.press("Tab")
-        expect(topics.locator("input")).to_be_focused()
+        expect(topics.locator("[data-analysis-checkbox]")).to_be_focused()
         browser.close()

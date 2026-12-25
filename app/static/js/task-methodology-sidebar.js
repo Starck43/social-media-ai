@@ -279,6 +279,7 @@
         }
     });
     const history = sidebar.querySelector("[data-revision-switcher]");
+    if (!history) return;
     const comparison = grid.querySelector("[data-revision-dialog]");
     history.querySelectorAll("[data-revision-compare]").forEach(button => {
         button.addEventListener("click", () => {
@@ -378,14 +379,6 @@
         });
     }
 
-    // Toggle contextual scope subblocks when analysis direction checkboxes change
-    sidebar.querySelectorAll("[data-analysis-checkbox]").forEach((cb) => {
-        cb.addEventListener("change", () => {
-            const block = sidebar.querySelector(`[data-scope-block="${cb.dataset.analysisCheckbox}"]`);
-            if (block) block.hidden = !cb.checked;
-        });
-    });
-
     // Ownership radio cards: task_override vs update_scenario
     const otherTasksBox = sidebar.querySelector("[data-other-tasks-sync]");
     const modeRadios = sidebar.querySelectorAll("[data-save-mode-radio]");
@@ -407,32 +400,72 @@
 
     const form = sidebar.querySelector("[data-methodology-form]");
     if (!form) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     for (const block of form.querySelectorAll("[data-scope-block]")) {
-        form.querySelector(`[data-analysis-pill="${block.dataset.scopeBlock}"]`)?.after(block);
+        const row = form.querySelector(`[data-analysis-pill="${block.dataset.scopeBlock}"]`);
+        const toggle = row?.querySelector("[data-methodology-nested-toggle]");
+        const check = row?.querySelector("[data-analysis-checkbox]");
+        if (!toggle || !check) continue;
+        row.append(block);
+        let open = check.checked;
+        const sync = () => {
+            const restoreFocus = block.contains(document.activeElement);
+            block.hidden = !check.checked || !open;
+            toggle.hidden = !check.checked;
+            toggle.setAttribute("aria-expanded", String(!block.hidden));
+            if (block.hidden && restoreFocus) {
+                (check.checked ? toggle : check).focus({preventScroll: true});
+            }
+        };
+        toggle.addEventListener("click", () => { open = !open; sync(); });
+        check.addEventListener("change", () => {
+            if (check.checked) open = true;
+            sync();
+        });
+        sync();
     }
 
     for (const button of form.querySelectorAll("[data-methodology-choice-toggle]")) {
         const choices = document.getElementById(button.getAttribute("aria-controls"));
-        const options = choices.querySelectorAll("[data-methodology-choice]");
+        const options = [...choices.querySelectorAll(":scope > [data-methodology-choice]")];
         if (!options.length) continue;
-        const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+        const optionSelection = option => option.querySelector("[data-analysis-checkbox], [name=focus_options]");
+        const isCompactVisible = option => {
+            const check = optionSelection(option);
+            if (!check?.checked) return false;
+            const individual = option.querySelector("[data-methodology-compact-text]");
+            return !individual || Boolean(individual.value.trim());
+        };
         let animations = [];
+        let expanded = false;
         const frames = [{opacity: 0, transform: "translateY(-4px)"}, {opacity: 1, transform: "none"}];
+        const sync = (preserveFocus = false) => {
+            for (const option of options) {
+                const hasFocus = option.contains(document.activeElement);
+                const hidden = !expanded && !isCompactVisible(option) && !(preserveFocus && hasFocus);
+                if (hidden && hasFocus) button.focus({preventScroll: true});
+                option.hidden = hidden;
+            }
+        };
         const setExpanded = (open, animate = false) => {
             for (const item of animations) item.cancel();
             for (const option of options) option.inert = false;
             animations = [];
+            expanded = open;
             button.setAttribute("aria-expanded", String(open));
-            const action = open ? "Скрыть невыбранные" : "Показать все";
+            const action = open ? "Скрыть" : "Показать все";
             button.setAttribute("aria-label", `${action}: ${choices.getAttribute("aria-label").toLowerCase()}`);
-            const others = [...options].filter(option => !option.querySelector(":checked"));
+            const text = button.querySelector("[data-methodology-choice-toggle-text]");
+            if (text) text.textContent = action;
+            const others = options.filter(option => !isCompactVisible(option));
             if (!open && others.some(option => option.contains(document.activeElement))) button.focus();
             if (!animate || motion.matches || !others.length || !others[0].animate) {
-                choices.classList.toggle("task-methodology-choices-compact", !open);
+                sync();
                 return;
             }
-            if (open) choices.classList.remove("task-methodology-choices-compact");
+            if (open) sync();
             const running = others.map(option => {
+                option.hidden = false;
                 if (!open) option.inert = true;
                 return option.animate(open ? frames : [...frames].reverse(),
                     {duration: 180, easing: "ease-out", fill: "forwards"});
@@ -440,31 +473,25 @@
             animations = running;
             Promise.allSettled(running.map(item => item.finished)).then(() => {
                 if (animations !== running) return;
-                choices.classList.toggle("task-methodology-choices-compact", !open);
+                sync();
                 for (const item of running) item.cancel();
                 for (const option of others) option.inert = false;
                 animations = [];
             });
         };
-        let keyboardChoice = null;
-        choices.addEventListener("keydown", event => {
-            keyboardChoice = event.code === "Space" && event.target.matches('input[type="checkbox"]')
-                ? event.target : null;
-        });
-        choices.addEventListener("pointerdown", () => { keyboardChoice = null; });
-        choices.addEventListener("change", event => {
-            const field = event.target;
-            if (field.matches('input[type="checkbox"]') && !field.checked &&
-                choices.classList.contains("task-methodology-choices-compact") &&
-                (document.activeElement === field || keyboardChoice === field)) {
-                button.focus({ preventScroll: true });
-            }
-            keyboardChoice = null;
-        });
+        const refresh = event => {
+            if (animations.length) return;
+            sync(event.target.matches("[data-methodology-compact-text]"));
+        };
+        choices.addEventListener("change", refresh);
+        choices.addEventListener("input", refresh);
+        choices.addEventListener("focusout", () => queueMicrotask(() => {
+            if (!animations.length) sync(true);
+        }));
         button.hidden = false;
         setExpanded(false);
-        button.addEventListener("click", () => setExpanded(button.getAttribute("aria-expanded") !== "true", true));
-        motion.addEventListener("change", () => setExpanded(button.getAttribute("aria-expanded") === "true"));
+        button.addEventListener("click", () => setExpanded(!expanded, true));
+        motion.addEventListener("change", () => setExpanded(expanded));
     }
 
     const ignored = new Set(["_csrf", "_methodology_attempt", "expected_version", "embedded", "save_mode", "sync_task_ids"]);

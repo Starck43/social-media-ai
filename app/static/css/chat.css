@@ -223,12 +223,6 @@ body[data-shell-section="chat"] .shell-page-context:has(#chat-main-status) { mar
     padding: 8px;
     scrollbar-gutter: auto;
 }
-.chat-messages--embedded.chat-messages--populated {
-    border: 1px solid var(--color-border);
-    border-radius: var(--ui-radius-card);
-    background: var(--color-surface);
-    padding: 14px 16px;
-}
 .chat-messages--embedded:not(.chat-messages--populated) {
     display: flex;
     flex-direction: column;

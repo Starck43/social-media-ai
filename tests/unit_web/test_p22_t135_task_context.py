@@ -28,6 +28,9 @@ def render(
     contexts=False,
     task_version=3,
     methodology_overrides=None,
+    task_overrides=None,
+    methodology_state=None,
+    automation=None,
 ):
     env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
     env.globals.update(
@@ -56,6 +59,7 @@ def render(
         plan_values={} if draft else {"task_type": "web", "cron_expr": "@once"},
         editor_draft={"last_error": "Приватная диагностика"} if (editor and draft) else {},
     )
+    task.update(task_overrides or {})
     if contexts:
         task["trigger"] = {"enabled": True, "schedule_label": "Ежедневно", "next_due_at": "26.12.2026 09:00"}
     refs = (["edit"] if editor else []) + (["open_task_chat"] if chat else [])
@@ -73,6 +77,8 @@ def render(
         if editor and not draft
         else None
     )
+    if methodology_state is not None and methodology_state != "ready":
+        panel = None
     if panel is not None and methodology_overrides:
         panel.update(methodology_overrides)
     return env.get_template("web/task_hub_detail.html").render(
@@ -80,6 +86,8 @@ def render(
         embedded_editor=embedded,
         can_manage=editor,
         methodology_panel=panel,
+        methodology_state=methodology_state,
+        automation=automation if automation is not None else {},
         actions={
             "actions": [{"reference": ref} for ref in refs],
             "latest_run": {"status": "done", "run_id": 44},
@@ -349,7 +357,11 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
             context.get_by_role("button", name="Скрыть").click()
         expect(context).to_be_hidden()
         if not embedded:
-            page.locator("[data-chat-dock-toggle]").click()
+            launcher = page.locator("[data-chat-dock-toggle]")
+            expect(launcher).to_be_hidden()
+            card.get_by_role("tab", name="Управление").click()
+            expect(launcher).to_be_visible()
+            launcher.click()
             dock = page.locator("[data-chat-dock]")
             expect(dock.locator("[data-dock-suggestions] button")).to_have_text(labels)
             dock.locator("[data-dock-suggestions] button").first.click()

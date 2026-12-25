@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_ui_components.html" import circular_chevron %}
 {% from "web/_macros.html" import choice_check, switch_toggle %}
 {% from "web/_model_picker.html" import model_picker %}
 {% set mp = methodology_panel %}
@@ -154,16 +155,18 @@
         <div class="task-methodology-field">
             <div class="task-methodology-choice-heading">
                 <span class="task-methodology-label">Направления анализа</span>
-                <button type="button" class="ui-button ui-button-icon ui-button-quiet task-methodology-choice-toggle"
+                <button type="button" class="ui-circular-disclosure task-methodology-choice-toggle"
                         aria-controls="tm-analysis-choices" aria-expanded="true"
                         aria-label="Показать все: направления анализа" data-methodology-choice-toggle hidden>
-                    <span class="ui-disclosure-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                    <span data-methodology-choice-toggle-text>Показать все</span>
+                    {{ circular_chevron() }}
                 </button>
             </div>
             <div id="tm-analysis-choices" class="task-methodology-pills" role="group" aria-label="Направления анализа">
                 {% for grp in mp.social_catalog.get('groups', []) %}
                 {% for at in grp.get('items', []) %}
-                <label class="ui-pill-btn task-methodology-pill-check" data-methodology-choice data-analysis-pill="{{ at.value }}">
+                <div class="task-methodology-choice-row" data-methodology-choice data-analysis-pill="{{ at.value }}">
+                <label class="ui-pill-btn task-methodology-pill-check">
                     <input type="checkbox"
                            name="analysis_types"
                            value="{{ at.value }}"
@@ -171,12 +174,18 @@
                            data-analysis-checkbox="{{ at.value }}">{{ choice_check() }}
                     <span>{{ at.label }}</span>
                 </label>
+                {% if at.value in ('sentiment', 'topics', 'keywords', 'toxicity', 'intent') %}
+                <button type="button" class="ui-circular-disclosure task-methodology-nested-toggle"
+                        data-methodology-nested-toggle aria-expanded="false" aria-controls="tm-scope-{{ at.value }}"
+                        aria-label="Параметры: {{ at.label }}" hidden>{{ circular_chevron() }}</button>
+                {% endif %}
+                </div>
                 {% endfor %}
                 {% endfor %}
             </div>
 
             <div class="task-methodology-scope-opts" data-scope-opts>
-                <div class="task-methodology-subblock" data-scope-block="sentiment" {% if 'sentiment' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                <div class="task-methodology-subblock" id="tm-scope-sentiment" data-scope-block="sentiment" {% if 'sentiment' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <span class="task-methodology-sublabel">Тональность</span>
                     <div class="task-methodology-pills">
                         {% for s in _vmeta.sentiment %}
@@ -190,11 +199,11 @@
                     </div>
                 </div>
 
-                <div class="task-methodology-subblock" data-scope-block="topics" {% if 'topics' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                <div class="task-methodology-subblock" id="tm-scope-topics" data-scope-block="topics" {% if 'topics' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <span class="task-methodology-sublabel">Темы (до {{ _vs.max_topics }})</span>
                     <input type="hidden" name="scope_max_topics" value="{{ _vs.max_topics }}">
                     <input type="text"
-                           name="scope_custom_topics"
+                           name="scope_custom_topics" data-methodology-compact-text
                            value="{{ _vs.custom_topics }}"
                            class="ui-control w-full"
                            placeholder="Свои темы через запятую">
@@ -203,17 +212,17 @@
                     {% endfor %}
                 </div>
 
-                <div class="task-methodology-subblock" data-scope-block="keywords" {% if 'keywords' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                <div class="task-methodology-subblock" id="tm-scope-keywords" data-scope-block="keywords" {% if 'keywords' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <span class="task-methodology-sublabel">Ключевые слова (до {{ _vs.max_keywords }})</span>
                     <input type="hidden" name="scope_max_keywords" value="{{ _vs.max_keywords }}">
                     <input type="text"
-                           name="scope_custom_keywords"
+                           name="scope_custom_keywords" data-methodology-compact-text
                            value="{{ _vs.custom_keywords }}"
                            class="ui-control w-full"
                            placeholder="Слова через запятую">
                 </div>
 
-                <div class="task-methodology-subblock" data-scope-block="toxicity" {% if 'toxicity' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                <div class="task-methodology-subblock" id="tm-scope-toxicity" data-scope-block="toxicity" {% if 'toxicity' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <div class="task-methodology-slider-head">
                         <span class="task-methodology-sublabel">Токсичность</span>
                         <span class="sc-tone-badge" data-tox-badge data-tone="{{ _vs.toxicity_level }}">{{ _tox_labels.get(_vs.toxicity_level, 'Сбалансированный') }}</span>
@@ -225,7 +234,7 @@
                            aria-label="Чувствительность к токсичности">
                 </div>
 
-                <div class="task-methodology-subblock" data-scope-block="intent" {% if 'intent' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                <div class="task-methodology-subblock" id="tm-scope-intent" data-scope-block="intent" {% if 'intent' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <span class="task-methodology-sublabel">Намерения</span>
                     <div class="task-methodology-pills">
                         {% for item in _vmeta.intents %}
@@ -257,10 +266,11 @@
         <div class="task-methodology-field">
             <div class="task-methodology-choice-heading">
                 <span class="task-methodology-label">Фокус анализа</span>
-                <button type="button" class="ui-button ui-button-icon ui-button-quiet task-methodology-choice-toggle"
+                <button type="button" class="ui-circular-disclosure task-methodology-choice-toggle"
                         aria-controls="tm-focus-choices" aria-expanded="true"
                         aria-label="Показать все: фокус анализа" data-methodology-choice-toggle hidden>
-                    <span class="ui-disclosure-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                    <span data-methodology-choice-toggle-text>Показать все</span>
+                    {{ circular_chevron() }}
                 </button>
             </div>
             <div id="tm-focus-choices" class="task-methodology-pills" role="group" aria-label="Фокус анализа">

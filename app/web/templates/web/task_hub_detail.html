@@ -23,7 +23,8 @@
 {% set refs = actions.actions | map(attribute='reference') | list %}
 {% set editable = can_manage and 'edit' in refs %}
 {% set plan_values = task.get('plan_values') or {} %}
-{% set has_type_settings = editable and plan_values.get('task_type') == 'social' and not plan_values.get('plan_readonly') %}
+{% set social_instruction_action = editable and plan_values.get('task_type') == 'social' %}
+{% set has_type_settings = social_instruction_action and not plan_values.get('plan_readonly') %}
 {% set editor_draft = task.get('editor_draft') or {} %}
 {% set has_draft = editor_draft | length > 0 %}
 {% set draft_error = editor_draft.get('last_error', '') %}
@@ -86,7 +87,7 @@
 {% set task_completed = task.get('completed_at') if task.status == 'done' else none %}
 {% set context_runs = (receipts | default([]) | selectattr('status', 'equalto', 'done') | selectattr('run_id') | list) if not is_new_assist else [] %}
 {% set has_details_context = (not is_new_assist and (task_next_due or task_completed or context_runs)) or task_questions %}
-{% set has_tab_context = has_details_context or methodology_panel | default(none) or has_type_settings %}
+{% set has_tab_context = has_details_context or methodology_panel | default(none) or social_instruction_action %}
 {% set _emb_q = '?embedded=1' if embedded_editor else '' %}
 {% set _manage_return = '/web/tasks/' ~ task.id ~ ('?embedded=1&tab=manage' if embedded_editor else '?tab=manage') %}
 {% set _automation = automation | default({'platforms': {}, 'sources': [], 'scenarios': []}) %}
@@ -661,11 +662,19 @@
                             <span>{{ automation_type_label }}</span>
                             <span class="task-hub-pill task-hub-pill--scenario">Настроено</span>
                         </div>
-                        {% if has_type_settings %}
-                        <button type="button" class="task-methodology-toggle-btn" data-type-toggle hidden
-                                aria-expanded="false" aria-controls="task-type-sidebar">
-                            {{ icon('sliders') }}<span>Настройки сбора</span>
-                        </button>
+                        {% if social_instruction_action %}
+                        <div class="task-panel-actions">
+                            {% if has_type_settings %}
+                            <button type="button" class="task-methodology-toggle-btn" data-type-toggle hidden
+                                    aria-expanded="false" aria-controls="task-type-sidebar">
+                                {{ icon('sliders') }}<span>Настройки сбора</span>
+                            </button>
+                            {% endif %}
+                            <button type="button" class="task-methodology-toggle-btn" data-methodology-toggle
+                                    aria-expanded="false" aria-controls="task-methodology-sidebar">
+                                {{ icon('edit') }}<span>Настройки инструкции</span>
+                            </button>
+                        </div>
                         {% endif %}
                     </div>
 
@@ -674,7 +683,7 @@
                             <dt>Сценарий</dt>
                             <dd>
                                 <span class="task-editor-fact-scenario-name">{{ automation_scenario_label }}</span>
-                                {{ instructions_launcher(methodology_panel | default(none)) }}
+                                {% if not social_instruction_action %}{{ instructions_launcher(methodology_panel | default(none)) }}{% endif %}
                             </dd>
                         </div>
                         {% if task.get('platform_label') %}
@@ -870,6 +879,37 @@
     {% endif %}
     {% if methodology_panel | default(none) %}
         {% include "web/_task_methodology_sidebar.html" %}
+    {% elif social_instruction_action %}
+    <dialog class="task-instructions-layer" aria-labelledby="task-methodology-title">
+        <aside id="task-methodology-sidebar" class="task-methodology-panel task-methodology-setup ui-side-panel"
+               data-methodology-sidebar hidden>
+            <div class="task-methodology-head">
+                <h2 id="task-methodology-title">Настройки инструкции</h2>
+                <button type="button" class="ui-sidebar-close" data-methodology-close
+                        title="Скрыть" aria-label="Скрыть">{{ icon('close') }}</button>
+            </div>
+            <div class="task-methodology-setup-content">
+                {% if methodology_state | default('unavailable') == 'unconfigured' %}
+                    <strong>Инструкция ещё не настроена</strong>
+                    {% if has_type_settings and (_automation.get('scenarios') or _automation.get('can_create_scenario')) %}
+                        <p class="task-editor-meta">Выберите или создайте сценарий анализа в мастере настройки задачи. Он откроется в новой вкладке.</p>
+                        <a class="ui-button ui-button-soft"
+                           href="/web/tasks/{{ task.id }}/automation?step=scenario" target="_blank" rel="noopener">
+                            {{ icon('sliders') }}<span>Мастер настройки сценария</span>
+                        </a>
+                    {% elif has_type_settings %}
+                        <p class="task-editor-meta">Нет доступных сценариев анализа и права создать новый.</p>
+                    {% else %}
+                        <p class="task-editor-meta">Тип этой автоматизации нельзя изменить в карточке задачи.</p>
+                    {% endif %}
+                {% elif methodology_state | default('unavailable') == 'denied' %}
+                    <p class="task-editor-meta">У вас нет доступа к инструкциям сценария.</p>
+                {% else %}
+                    <p class="task-editor-meta" role="status">Не удалось загрузить инструкцию. Обновите страницу, чтобы повторить проверку.</p>
+                {% endif %}
+            </div>
+        </aside>
+    </dialog>
     {% endif %}
     </div>
 </div>

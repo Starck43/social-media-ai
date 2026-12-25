@@ -570,3 +570,29 @@ async def test_run_commands_preserve_disputed_job_and_receipt(workspace, provide
         current = await db.get(Job, receipt.job_id)
         assert current.status == expected and current.error is None
     provider.assert_not_called()
+
+
+@pytest.mark.parametrize("drift", ["initiator", "run"])
+async def test_claim_writes_stop_on_identity_drift_before_recovery(workspace, provider, drift):
+    manager = JobManager()
+    with workspace.scope():
+        if drift == "run":
+            receipt = await _manual(workspace)
+            job = await manager.claim_job(receipt.job_id)
+        else:
+            pending = await manager.enqueue("analyze", initiated_by_user_id=workspace.user.id)
+            job = await manager.claim_job(pending.id)
+        claim = JobClaim.capture(job)
+        async with async_session_maker() as db, db.begin():
+            current = await db.get(Job, job.id)
+            if drift == "initiator":
+                current.initiated_by_user_id = workspace.other_user.id
+            else:
+                current.task_run_id = None
+        renewed = await manager.renew_claim(claim, now=job.locked_at + timedelta(minutes=1))
+        reported = await manager.record_progress(claim, {"phase": "stale"})
+        saved = drift == "initiator" and await manager.record_pipeline_checkpoint(claim, {"stage": "stale"})
+        assert (renewed, reported, saved) == (False, False, False)
+        live = await manager.get(id=job.id)
+        assert (live.status, live.locked_at, live.result) == ("running", job.locked_at, job.result)
+        provider.assert_not_called()

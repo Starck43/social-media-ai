@@ -237,3 +237,30 @@ async def test_cohort_rejects_drift_in_second_workspace_before_ddl(drill, worksp
                         await rehearse_cohort(tenants)
             assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
             assert await check_guards(blocker)
+
+
+@pytest.mark.parametrize("drift", ["demote", "password", "membership"])
+async def test_cohort_pin_protects_platform_owner_outside_payer_role(drill, workspace, drift):
+    from app.models import PlatformRole, TenantUser, User
+    from scripts.rehearse_schedule_removal import rehearse_cohort
+
+    tenants = await _populate(workspace)
+    actor = workspace.other_user.id
+    async with async_session_maker() as db, db.begin():
+        owner = await db.get(User, actor)
+        previous = owner.role_id
+        owner.role_id = await db.scalar(select(PlatformRole.id).filter_by(codename="superuser"))
+    mark = await rehearse_cohort(tenants)
+    assert await rehearse_cohort(tenants, watermark=mark) == mark
+    async with async_session_maker() as db, db.begin():
+        owner = await db.get(User, actor)
+        if drift == "demote":
+            owner.role_id = previous
+        elif drift == "password":
+            owner.hashed_password = "changed-synthetic"
+        else:
+            membership = await db.scalar(select(TenantUser).filter_by(tenant_id=tenants[0], user_id=actor))
+            membership.is_active = False
+    with observed_sql() as sql, pytest.raises(ValueError, match="cohort changed"):
+        await rehearse_cohort(tenants, watermark=mark)
+    assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)

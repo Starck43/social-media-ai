@@ -50,3 +50,12 @@ def test_commands_never_acquire_an_orm_or_historical_write_surface():
     assert not issubclass(ScheduleCommands, BaseManager)
     for method in ("model", "get_queryset", "create", "update_by_id", "delete", "add_sources", "set_sources"):
         assert not hasattr(ScheduleCommands, method)
+
+
+def test_historical_setup_never_exposes_a_runtime_mirror_creator():
+    from app.services.planner.legacy_migration import LegacyCompatibilityWriter, compatibility_writer
+    from tests.shared import legacy_delivery, legacy_task_creation, legacy_task_launch
+
+    assert legacy_delivery and legacy_task_creation and legacy_task_launch
+    assert not hasattr(LegacyCompatibilityWriter, "agent")
+    assert not hasattr(compatibility_writer, "agent")

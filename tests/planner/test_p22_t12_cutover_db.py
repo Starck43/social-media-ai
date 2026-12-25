@@ -835,3 +835,36 @@ async def test_mirror_rechecks_cached_schedule_after_concurrent_edit(workspace, 
             assert mirror.title_encrypted == stale.name == "New title"
             assert mirror.version == 2 and alias.source_fingerprint == _agent_fingerprint(newer)
             await reader.rollback()
+
+
+async def test_second_attachment_keeps_execution_link_in_caller_transaction(workspace):
+    from app.models.planner import TaskLink
+    from tests.shared.legacy_task_creation import persist_task_create
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        card = await task_service.create(CreateTask(title="Human work"))
+        aliases = select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace="agent")
+        links = select(TaskLink).filter_by(tenant_id=tenant, to_task_id=card.id)
+        async with async_session_maker() as db:
+            await db.begin()
+            for name in ("First", "Second"):
+                await persist_task_create(
+                    db,
+                    task_values=dict(name=name, job_type="collect", cron_expr="@once", is_active=False),
+                    tenant_id=tenant,
+                    attach_to_task_id=card.id,
+                )
+            first, second = (await db.scalars(aliases.order_by(LegacyTaskId.legacy_id))).all()
+            assert first.task_id == card.id and first.details["attached"] is True
+            assert second.task_id != card.id and second.details["attached"] is False
+            separate = second.task_id
+            link = (await db.scalars(links)).one()
+            assert link.from_task_id == separate and link.relation == "execution_for"
+            assert link.legacy_id == second.legacy_id and link.legacy_namespace == "agent"
+            assert (await db.get(Task, separate)).title_encrypted == "Second"
+            await db.rollback()
+        async with async_session_maker() as db:
+            assert await db.scalar(aliases) is None and await db.scalar(links) is None
+            assert await db.get(Task, separate) is None
+            assert (await db.get(Task, card.id)).title_encrypted == "Human work"

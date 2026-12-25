@@ -220,6 +220,7 @@ async def test_mapped_legacy_job_and_action_keep_opaque_identity_on_replay(works
     from datetime import datetime, timezone
 
     from app.models import AgentTask, BotAction
+    from app.models.planner import LegacyTaskId
     from app.services.planner.legacy_migration import AGENT_NAMESPACE, compatibility_writer, resolve_legacy_task
 
     tenant = workspace.tenants[0].id
@@ -266,7 +267,15 @@ async def test_mapped_legacy_job_and_action_keep_opaque_identity_on_replay(works
         assert await resolve_legacy_task(session, **ref) is None
         # An initiator in a historical Job does not prove ownership.
         schedule = await session.get(AgentTask, old.id)
+        lookup = select(LegacyTaskId).filter_by(tenant_id=tenant, legacy_namespace=AGENT_NAMESPACE, legacy_id=old.id)
+        assert await compatibility_writer.refresh_agent(session, schedule) is None
+        assert await session.scalar(lookup) is None
         assert await compatibility_writer.agent(session, schedule, owner_user_id=None) is None
+        unresolved = (await session.scalars(lookup)).one()
+        assert unresolved.resolution_reason == "owner_unproven" and unresolved.task_id is None
+        assert await compatibility_writer.refresh_agent(session, schedule) is None
+        await session.refresh(unresolved)
+        assert unresolved.resolution == "unresolved" and unresolved.task_id is None
         assert await resolve_legacy_task(session, **ref) is None
         # This fixture separately establishes the owner and an explicit target.
         mapped = await compatibility_writer.agent(

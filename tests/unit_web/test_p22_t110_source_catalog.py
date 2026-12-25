@@ -88,35 +88,28 @@ def test_catalog_restores_filter_query_hash_and_can_reset_no_matches():
         browser.close()
 
 
-def test_count_once_across_owned_legacy_and_plan_links():
-    from app.models import Source
-    from app.services.collection.source_deletion import _reader_counts, _source_reader_keys
-    from app.services.planner.legacy_migration import AGENT_NAMESPACE
-    from tests.shared.legacy_schedules import AgentTask
+def test_count_once_across_owned_and_plan_links():
+    from sqlalchemy import select
 
-    # Exercise the same projection as the guarded intact-store reader on the synthetic schema.
+    from app.models import SocialSource as Source
+    from app.services.collection.source_deletion import _reader_counts, plan_source_readers
+
     def usage(ids):
-        return _reader_counts(_source_reader_keys(AgentTask, 7, ids, for_usage=True))
+        return _reader_counts(plan_source_readers(7, ids).subquery())
 
     engine = create_engine("sqlite://", execution_options={"schema_translate_map": {Source.__table__.schema: None}})
     with engine.begin() as db:
         run = db.exec_driver_sql
         run("CREATE TABLE social_sources(id, tenant_id, owner_task_id, owner_card_id)")
-        run("CREATE TABLE agent_task_sources(source_id, agent_task_id)")
-        run("CREATE TABLE agent_tasks(id, tenant_id)")
-        run("CREATE TABLE legacy_task_ids(tenant_id, legacy_namespace, legacy_id, resolution, task_id)")
         run("CREATE TABLE task_bindings(source_id, task_id, revision, tenant_id)")
         for name in ("task_triggers", "task_runs", "task_plan_revisions"):
             run(f"CREATE TABLE {name}(task_id, revision, tenant_id, status)")
         run("INSERT INTO social_sources VALUES(11,7,1,100),(12,7,NULL,NULL)")
-        run("INSERT INTO agent_tasks VALUES(1,7),(2,7),(3,8)")
-        run("INSERT INTO agent_task_sources VALUES(11,1),(11,2),(11,3)")
-        run("INSERT INTO legacy_task_ids VALUES(7,?,1,'mapped',100)", (AGENT_NAMESPACE,))
         run("INSERT INTO task_bindings VALUES(11,100,1,7),(11,101,1,7),(11,102,1,8),(12,101,1,7)")
         run("INSERT INTO task_plan_revisions VALUES(101,2,7,NULL)")
-        assert db.execute(usage([11, 12])).all() == [(11, 2)]
+        assert db.execute(usage([11, 12])).all() == [(11, 1)]
         run("INSERT INTO task_triggers VALUES(101,1,7,NULL)")
-        assert sorted(db.execute(usage([11, 12])).all()) == [(11, 3), (12, 1)]
+        assert sorted(db.execute(usage([11, 12])).all()) == [(11, 2), (12, 1)]
 
         from app.models.planner import Task, TaskParticipant
         from app.web.sources import _visible_source_tasks
@@ -125,16 +118,16 @@ def test_count_once_across_owned_legacy_and_plan_links():
         run(f"CREATE TABLE {TaskParticipant.__tablename__}(task_id,tenant_id,user_id,role)")
         run("INSERT INTO tasks VALUES(100,7,4,NULL,'private',NULL),(101,7,5,NULL,'private',NULL)")
         run("INSERT INTO task_bindings VALUES(11,100,2,7),(11,100,3,7)")
-        keys = _source_reader_keys(AgentTask, 7, [11], for_usage=True)
-        assert sorted(db.scalars(keys.select().with_only_columns(keys.c.reader_id))) == [-2, 100, 101]
+        plans = plan_source_readers(7, [11]).subquery()
+        keys = select(plans.c.source_id, plans.c.task_id.label("reader_id")).subquery()
+        assert sorted(db.scalars(keys.select().with_only_columns(keys.c.reader_id))) == [100, 101]
         for actor, expected in [(4, [100]), (5, [101]), (6, [])]:
             visible = _visible_source_tasks(keys, (7, actor, "member")).with_only_columns(Task.id)
             assert list(db.scalars(visible)) == expected
 
-        # Historical link rows have no tenant column. Check both endpoints,
-        # including missing targets, without disabling the live PostgreSQL guard.
+        # A deferred binding may still have a foreign or missing endpoint.
         run("INSERT INTO social_sources VALUES(13,8,NULL,NULL)")
-        run("INSERT INTO agent_task_sources VALUES(13,2),(14,2)")
+        run("INSERT INTO task_bindings VALUES(13,100,1,7),(14,100,1,7)")
         assert db.execute(usage([13, 14])).all() == []
 
 

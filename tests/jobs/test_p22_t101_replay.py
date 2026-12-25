@@ -11,7 +11,7 @@ from app.core.database import async_session_maker
 from app.jobs import progress
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.jobs.handlers import _resolve_sources
-from app.jobs.lifecycle import _history_policy, cleanup_terminal_job_history
+from app.jobs.lifecycle import cleanup_terminal_job_history
 from app.models import Job
 from app.models.managers.job_manager import JobManager
 from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
@@ -63,7 +63,7 @@ async def _resolve_and_finish(manager, child, expected):
 
 
 @pytest.mark.parametrize("status", ["done", "failed"])
-async def test_retention_preserves_original_private_owner_until_replay_finishes(drill, workspace, vk_sources, status):
+async def test_retention_refuses_legacy_private_claims_before_and_after_replay(drill, workspace, vk_sources, status):
     tenant = workspace.tenants[0].id
     manager = JobManager()
     with workspace.scope():
@@ -74,16 +74,17 @@ async def test_retention_preserves_original_private_owner_until_replay_finishes(
             ordinary = await _expired(db, tenant, vk_sources[0], status=status)
         replay = await manager.enqueue_replay(parent.id, initiated_by_user_id=workspace.user.id)
         assert replay.agent_task_id is None and replay.payload["retry_of_task_id"] == owner.id
-        assert await cleanup_terminal_job_history(tenant_id=tenant, batch_size=1) == 1
+        for phase in ("queued", "running", "finished"):
+            if phase == "running":
+                child = await manager.claim_job(replay.id)
+            elif phase == "finished":
+                await _resolve_and_finish(manager, child, lane)
+            with pytest.raises(RuntimeError, match="Schedule retirement required"):
+                await cleanup_terminal_job_history(tenant_id=tenant, batch_size=1)
+            async with async_session_maker() as db:
+                assert await db.get(Job, ordinary.id) is not None
+                assert (await db.get(Job, parent.id)).payload == parent.payload
         async with async_session_maker() as db:
-            assert await db.get(Job, ordinary.id) is None
-            assert (await db.get(Job, parent.id)).payload == parent.payload
-        child = await manager.claim_job(replay.id)
-        assert await cleanup_terminal_job_history(tenant_id=tenant) == 0
-        await _resolve_and_finish(manager, child, lane)
-        assert await cleanup_terminal_job_history(tenant_id=tenant) == 1
-        async with async_session_maker() as db:
-            assert await db.get(Job, parent.id) is None
             assert (await db.get(Job, replay.id)).result == {"synthetic": True}
 
 
@@ -136,7 +137,6 @@ async def test_retention_defaults_and_live_policy_after_committed_restore(drill,
         done, failed = await terminal_pair()
         async with committed_contraction():
             with observed_schedule_imports() as imports:
-                assert await _history_policy(tenant) is None
                 assert await cleanup_terminal_job_history(tenant_id=tenant, now=now) == 1
             assert imports == []
             assert await Job.objects.get(id=done) is None
@@ -151,12 +151,11 @@ async def test_retention_defaults_and_live_policy_after_committed_restore(drill,
                 is_active=active,
                 payload={"mode": "job_history", "success_hours": hours, "failure_hours": 12},
             )
-        assert await _history_policy(tenant) == (48, 12)
         new_done, new_failed = await terminal_pair()
-        assert await cleanup_terminal_job_history(tenant_id=tenant, now=now) == 2
-        assert await Job.objects.get(id=new_done) is not None
-        assert await Job.objects.get(id=failed) is None
-        assert await Job.objects.get(id=new_failed) is None
+        with pytest.raises(RuntimeError, match="Schedule retirement required"):
+            await cleanup_terminal_job_history(tenant_id=tenant, now=now)
+        for identity in (new_done, new_failed, failed):
+            assert await Job.objects.get(id=identity) is not None
 
 
 async def test_missing_seal_blocks_cleanup_before_deletion(drill, workspace, vk_sources):
@@ -183,15 +182,16 @@ async def test_retention_skips_locked_admission_and_ignores_foreign_retry(drill,
                     payload={"retry_of_job_id": ordinary.id},
                 )
             )
-        async with async_session_maker() as db, db.begin():
-            # Hold the same parent lock as enqueue_replay before its insert is visible.
-            await JobManager.lock_source_admission(db, tenant.id)
-            assert await db.scalar(select(Job.id).filter_by(id=parent.id).with_for_update()) == parent.id
-            deleted = await asyncio.wait_for(cleanup_terminal_job_history(tenant_id=tenant.id), timeout=5)
-            assert deleted == 1
-            assert await db.get(Job, ordinary.id) is None
-            assert await db.get(Job, parent.id) is not None
-        assert await cleanup_terminal_job_history(tenant_id=tenant.id) == 1
+        async with without_schedules(seal=True, sources=True):
+            async with async_session_maker() as db, db.begin():
+                # Hold the same parent lock as enqueue_replay before its insert is visible.
+                await JobManager.lock_source_admission(db, tenant.id)
+                assert await db.scalar(select(Job.id).filter_by(id=parent.id).with_for_update()) == parent.id
+                deleted = await asyncio.wait_for(cleanup_terminal_job_history(tenant_id=tenant.id), timeout=5)
+                assert deleted == 1
+                assert await db.get(Job, ordinary.id) is None
+                assert await db.get(Job, parent.id) is not None
+            assert await cleanup_terminal_job_history(tenant_id=tenant.id) == 1
 
 
 @pytest.mark.parametrize("queued", [False, True])
@@ -241,35 +241,15 @@ async def test_private_release_fences_replay_before_and_after_admission(drill, w
             assert ids == ({parent.id, replay.id} if queued else {parent.id})
 
 
-@pytest.mark.parametrize("case", ["foreign", "bypass", "overflow"])
+@pytest.mark.parametrize("case", ["foreign", "overflow"])
 async def test_retention_refuses_wrong_workspace_before_sql(drill, workspace, case):
-    from app.core.tenant_context import tenant_scope
     from tests.shared.maintenance_storage import observed_sql
 
-    tenant, foreign = (row.id for row in workspace.tenants)
-    scope = tenant_scope(tenant, bypass=True) if case == "bypass" else workspace.scope()
-    with scope, observed_schedule_imports() as imports, observed_sql() as statements:
+    with workspace.scope(), observed_schedule_imports() as imports, observed_sql() as statements:
         if case == "overflow":
             with pytest.raises(ValueError):
                 await cleanup_terminal_job_history(tenant_id=2**31)
         else:
-            with pytest.raises(PermissionError):
-                await _history_policy(foreign if case == "foreign" else tenant)
+            with pytest.raises(RuntimeError, match="cannot cross"):
+                await cleanup_terminal_job_history(tenant_id=workspace.tenants[1].id)
         assert not statements and not imports
-
-
-async def test_retention_only_reads_job_history_overrides(drill, workspace):
-    from tests.shared.maintenance_storage import observed_sql
-
-    with workspace.scope():
-        for mode in ("job_history", "data"):
-            await create_legacy_schedule(
-                name=mode,
-                job_type="prune",
-                cron_expr="0 9 * * *",
-                payload={"mode": mode, "success_hours": 3},
-            )
-        with observed_sql() as statements:
-            assert await _history_policy(workspace.tenants[0].id) == (3, 24)
-        reads = [q for q in statements if "FROM t12_drill.agent_tasks" in q]
-        assert len(reads) == 1 and "payload ->>" in reads[0]

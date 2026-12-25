@@ -13,7 +13,7 @@ from app.core.tenant_context import tenant_scope
 from app.models import AgentScenario, TaskPlanRevision, TenantUser
 from app.models.planner import Task, TaskTrigger
 from app.services.ai.scenario import (
-    _scenario_schedule_model,
+    _check_scenario_storage,
     active_scenario_schedules,
     linked_source_scenario,
     scenario_service,
@@ -25,7 +25,7 @@ from app.services.task_run_triggers import task_trigger_service
 from app.types import ActionType
 from app.web.perms import WebPerms
 from app.web.scenarios import _scenario_usage_map
-from tests.shared.legacy_schedules import AgentTask, schedule_rows
+from tests.shared.legacy_schedules import AgentTask
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import (
     contract_schedules,
@@ -73,9 +73,10 @@ async def linked(drill, workspace, vk_sources):
         )
         plan = plan.model_copy(update={"pay_with_own_account": True})
         ref = await execution_plan_service.publish(task.id, task.version, plan.model_dump_json())
-        await task_trigger_service.configure(
-            task_id=task.id, revision=ref.revision, expected_version=ref.task_version, enabled=True
-        )
+        async with without_schedules(seal=True, scenarios=True):
+            await task_trigger_service.configure(
+                task_id=task.id, revision=ref.revision, expected_version=ref.task_version, enabled=True
+            )
         return scenario.id, task.id
 
 
@@ -83,17 +84,18 @@ async def test_usage_retains_visible_task_and_rejects_stale_workspace(workspace,
     sid, tid = linked
     with workspace.scope():
         request = await _request(workspace)
-        before = await _scenario_usage_map(request)
-        (item,) = before[sid]
-        assert item["id"] == tid and item["href"] == f"/web/tasks/{tid}" and item["can_edit"]
         async with without_schedules(seal=True, scenarios=True):
-            assert await _scenario_usage_map(request) == before
+            before = await _scenario_usage_map(request)
+            (item,) = before[sid]
+            assert item["id"] == tid and item["href"] == f"/web/tasks/{tid}" and item["can_edit"]
             assert await _scenario_usage_map(request, only_scenario_id=sid) == before
             assert await _scenario_usage_map(request, only_scenario_id=sid + 1) == {}
-        assert await _scenario_usage_map(request) == before
-        assert await _scenario_usage_map(await _request(workspace, 1)) == {}
-    with workspace.scope(1):
-        assert await _scenario_usage_map(await _request(workspace, 1)) == {}
+            assert await _scenario_usage_map(await _request(workspace, 1)) == {}
+            legacy = await _request(workspace, grants=frozenset({("agenttask", ActionType.VIEW)}))
+            assert await _scenario_usage_map(legacy) == {}
+            planner = await _request(workspace, grants=frozenset({("plannertask", ActionType.VIEW)}))
+            assert (await _scenario_usage_map(planner))[sid] == [dict(item, can_edit=False)]
+            assert await _scenario_usage_map(await _request(workspace, grants=frozenset())) == {}
 
 
 async def test_unsealed_storage_never_looks_empty_or_allows_deletion(workspace, linked):
@@ -105,7 +107,8 @@ async def test_unsealed_storage_never_looks_empty_or_allows_deletion(workspace, 
                 await _scenario_usage_map(request)
             with pytest.raises(RuntimeError, match="maintenance guard missing"):
                 await scenario_service.delete_scenario_safely(sid, tenant_id=request.state.tenant_id)
-        assert (await _scenario_usage_map(request))[sid][0]["id"] == tid
+        async with without_schedules(seal=True, scenarios=True):
+            assert (await _scenario_usage_map(request))[sid][0]["id"] == tid
         async with async_session_maker() as db:
             assert (await db.get(Task, tid)).paused_at is None
             assert await db.scalar(select(TaskTrigger.enabled).where(TaskTrigger.task_id == tid))
@@ -123,44 +126,13 @@ async def test_delete_preserves_original_revision_and_pauses_after_contraction(w
             )
             assert result["deleted"] and result["paused_tasks"] == result["total_paused"] == 1
             assert result["detached_legacy_tasks"] == 0
-        assert await _scenario_usage_map(await _request(workspace)) == {}
+            assert await _scenario_usage_map(await _request(workspace)) == {}
         async with async_session_maker() as db:
             assert await db.get(AgentScenario, sid) is None
             assert (await db.get(Task, tid)).paused_at is not None
             assert (await db.get(TaskPlanRevision, (tenant, tid, 1))).definition_encrypted == original
             trigger = await db.scalar(select(TaskTrigger).where(TaskTrigger.task_id == tid))
             assert trigger.revision == 2 and not trigger.enabled and trigger.next_due_at is None
-
-
-async def test_mixed_usage_respects_grants_and_detaches_inactive_rows_too(workspace, linked):
-    sid, tid = linked
-    tenant = workspace.tenants[0].id
-    with workspace.scope():
-        rows = [
-            await create_legacy_schedule(
-                tenant_id=tenant,
-                name=name,
-                agent_scenario_id=sid,
-                job_type="analyze",
-                cron_expr="0 8 * * *",
-                is_active=active,
-            )
-            for name, active in (("Archived", False), ("Earlier", True))
-        ]
-        usage = await _scenario_usage_map(await _request(workspace))
-        assert [row["name"] for row in usage[sid]] == ["Current", "Earlier"]
-        assert usage[sid][0]["id"] == tid
-        legacy = await _request(workspace, grants=frozenset({("agenttask", ActionType.VIEW)}))
-        assert (await _scenario_usage_map(legacy, only_scenario_id=sid))[sid] == usage[sid][1:]
-        planner = await _request(workspace, grants=frozenset({("plannertask", ActionType.VIEW)}))
-        assert (await _scenario_usage_map(planner))[sid] == [dict(usage[sid][0], can_edit=False)]
-        assert await _scenario_usage_map(await _request(workspace, grants=frozenset())) == {}
-        result = await scenario_service.delete_scenario_safely(sid, tenant_id=tenant, actor_user_id=workspace.user.id)
-        assert result["paused_legacy_tasks"] == 1 and result["detached_legacy_tasks"] == 2
-        assert result["total_paused"] == 2
-        for row in rows:
-            stored = await schedule_rows.get(id=row.id)
-            assert stored.agent_scenario_id is None and not stored.is_active
 
 
 async def test_job_seal_alone_cannot_authorize_detaching_parked_links(workspace, linked):
@@ -170,7 +142,8 @@ async def test_job_seal_alone_cannot_authorize_detaching_parked_links(workspace,
         async with without_schedules(seal=True):
             with pytest.raises(RuntimeError, match="scenario guard missing"):
                 await scenario_service.delete_scenario_safely(sid, tenant_id=request.state.tenant_id)
-        assert sid in await _scenario_usage_map(request)
+        async with without_schedules(seal=True, scenarios=True):
+            assert sid in await _scenario_usage_map(request)
 
 
 async def test_usage_rejects_a_request_for_another_workspace(workspace, linked):
@@ -185,12 +158,13 @@ async def test_physical_contraction_allows_orm_delete_and_rollback(drill, worksp
         async with async_session_maker() as db:
             point = await db.begin_nested()
             await contract_schedules(db)
-            assert await _scenario_schedule_model(db) is None
+            assert await _check_scenario_storage(db) is None
             await db.delete(await db.get(AgentScenario, scenario.id))
             await db.flush()
             assert await db.get(AgentScenario, scenario.id) is None
             await point.rollback()
-            assert await _scenario_schedule_model(db) is AgentTask
+            with pytest.raises(RuntimeError, match="Schedule retirement required"):
+                await _check_scenario_storage(db)
             assert await db.get(AgentScenario, scenario.id) is not None
 
 
@@ -200,7 +174,7 @@ async def test_unrecognized_parking_schema_still_owns_scenario_fk(drill):
             point = await db.begin_nested()
             await db.execute(text("ALTER SCHEMA t101_hold RENAME TO t101_unrecognized"))
             with pytest.raises(RuntimeError, match="scenario guard missing"):
-                await _scenario_schedule_model(db)
+                await _check_scenario_storage(db)
             await point.rollback()
 
 
@@ -260,7 +234,8 @@ async def test_scenario_delete_api_form_uses_selected_workspace(workspace, linke
         assert (await db.get(Task, tid)).paused_at is None
         assert await db.get(TaskPlanRevision, (workspace.tenants[0].id, tid, 2)) is None
     with workspace.scope():
-        assert await scenario_service.delete_scenario(sid)
+        async with without_schedules(seal=True, scenarios=True):
+            assert await scenario_service.delete_scenario(sid)
 
 
 async def test_scenario_delete_refuses_foreign_schedule_detach(workspace, linked):
@@ -277,37 +252,14 @@ async def test_scenario_delete_refuses_foreign_schedule_detach(workspace, linked
         (await db.get(AgentTask, row.id)).agent_scenario_id = sid
         await db.flush()
         await db.execute(text("ALTER TABLE t12_drill.agent_tasks ENABLE TRIGGER guard_task_scenario_binding"))
-    with workspace.scope():
-        assert not await scenario_service.delete_scenario(sid)
+    with workspace.scope(), pytest.raises(RuntimeError, match="Schedule retirement required"):
+        await scenario_service.delete_scenario(sid)
     async with async_session_maker() as db:
         foreign = await db.get(AgentTask, row.id)
         assert foreign.agent_scenario_id == sid and foreign.is_active
         assert await db.get(AgentScenario, sid) is not None
         assert (await db.get(Task, tid)).paused_at is None
         assert await db.scalar(select(TaskTrigger.enabled).where(TaskTrigger.task_id == tid))
-
-
-async def test_historical_usage_reads_only_display_fields(workspace, linked):
-    sid, _ = linked
-    tenant = workspace.tenants[0].id
-    with workspace.scope():
-        rows = [
-            await create_legacy_schedule(
-                name=name, agent_scenario_id=sid, job_type="analyze", cron_expr="0 7 * * *", is_active=True
-            )
-            for name in ("Zulu", "Alpha", "current")
-        ]
-        with observed_sql() as queries:
-            visible = await active_scenario_schedules(tenant, sid)
-        assert [(r.id, r.name, r.agent_scenario_id) for r in visible] == [
-            (r.id, r.name, sid) for r in (rows[1], rows[0], rows[2])
-        ]
-        (read,) = [q for q in queries if "FROM t12_drill.agent_tasks" in q]
-        assert not any(column in read for column in ("payload", "cron_expr", "last_error"))
-        usage = await _scenario_usage_map(await _request(workspace))
-        assert [item["name"] for item in usage[sid]] == ["Alpha", "Current", "Zulu"]
-    with tenant_scope(tenant, bypass=True):
-        assert [r.id for r in await active_scenario_schedules(tenant, None)] == [r.id for r in visible]
 
 
 async def test_agent_delete_never_coerces_a_scenario_id(workspace, linked):
@@ -319,7 +271,8 @@ async def test_agent_delete_never_coerces_a_scenario_id(workspace, linked):
             for bad in (float(sid), str(sid), True, 2**31):
                 assert "не найден" in (await scenario_delete(bad))["error"]
             assert queries == []
-        result = await scenario_delete(sid)
+        async with without_schedules(seal=True, scenarios=True):
+            result = await scenario_delete(sid)
         assert result == {
             "status": "deleted",
             "id": sid,
@@ -356,28 +309,6 @@ async def test_web_delete_checks_workspace_and_argument_before_lookup(workspace,
         assert await AgentScenario.objects.get(id=sid) is not None
 
 
-async def test_pinned_source_refreshes_the_callers_cached_scenario(workspace, linked, vk_sources):
-    from sqlalchemy import update
-
-    from tests.shared.legacy_source_links import seed_source_links
-
-    sid, _ = linked
-    tenant = workspace.tenants[0].id
-    with workspace.scope():
-        task = await create_legacy_schedule(
-            name="Paused reader", job_type="analyze", cron_expr="@once", agent_scenario_id=sid, is_active=False
-        )
-        async with async_session_maker() as db, db.begin():
-            await seed_source_links(db, task.id, [vk_sources[0]])
-        async with async_session_maker() as db:
-            cached = await linked_source_scenario(vk_sources[0], tenant, session=db)
-            assert cached.base_prompt == "Synthetic analysis"
-            async with async_session_maker() as writer, writer.begin():
-                await writer.execute(update(AgentScenario).where(AgentScenario.id == sid).values(base_prompt="Current"))
-            current = await linked_source_scenario(vk_sources[0], tenant, session=db)
-            assert current.id == sid and current.base_prompt == "Current"
-
-
 async def test_renamed_parked_fk_cannot_authorize_scenario_detachment(drill):
     async with without_schedules(seal=True):
         async with async_session_maker() as db:
@@ -387,7 +318,7 @@ async def test_renamed_parked_fk_cannot_authorize_scenario_detachment(drill):
             )
             await db.execute(text("ALTER SCHEMA t101_hold RENAME TO t101_unrecognized"))
             with pytest.raises(RuntimeError, match="scenario guard missing"):
-                await _scenario_schedule_model(db)
+                await _check_scenario_storage(db)
             await point.rollback()
 
 
@@ -454,8 +385,10 @@ async def test_action_and_scenario_history_after_committed_removal_and_restore(d
             assert (await db.get(Task, tid)).paused_at is not None
             assert await db.get(AgentScenario, sid) is None
             await seed_source_links(db, task.id, [source])
-            assert (await linked_source_scenario(source, tenant, session=db)).id == restored.id
-            assert (await BotAction.objects.action_limits(task.id, session=db)).id == task.id
-            imported = await BotAction.objects.create(session=db, agent_task_id=task.id, source_id=source)
-            assert imported.agent_task_id == task.id and imported.tenant_id == tenant
+            with pytest.raises(RuntimeError, match="Schedule retirement required"):
+                await linked_source_scenario(source, tenant, session=db)
+            with pytest.raises(ScheduleRetired):
+                await BotAction.objects.action_limits(task.id, session=db)
+            with pytest.raises(ScheduleRetired):
+                await BotAction.objects.create(session=db, agent_task_id=task.id, source_id=source)
             await db.rollback()

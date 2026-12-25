@@ -929,12 +929,41 @@ body[data-shell-section="chat"] .chat-window {
 	padding-bottom: calc(88px + env(safe-area-inset-bottom));
 }
 
-.shell-attention-popup {
+.shell-attention-stack {
 	position: fixed;
 	right: max(1rem, var(--shell-safe-right));
 	bottom: calc(80px + env(safe-area-inset-bottom));
 	z-index: 35;
-	width: min(320px, calc(100vw - 2rem));
+	display: grid;
+	gap: .5rem;
+	width: min(320px, calc(100vw - max(1rem, var(--shell-safe-right)) - max(1rem, var(--shell-safe-left))));
+	max-height: calc(100dvh - 6rem);
+	overflow: auto;
+	pointer-events: none;
+}
+
+.shell-attention-stack > div { pointer-events: auto; }
+
+.shell-task-toast {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: start;
+	gap: .5rem;
+	padding: .75rem;
+	overflow-wrap: anywhere;
+	border-inline-start: 3px solid var(--toast-tone);
+}
+
+.shell-task-toast[data-toast-status="success"] { --toast-tone: var(--color-success); }
+.shell-task-toast[data-toast-status="warning"] { --toast-tone: var(--color-warning); }
+.shell-task-toast[data-toast-status="error"] { --toast-tone: var(--color-danger); }
+.shell-task-toast-status { color: var(--toast-tone); font-size: .875rem; font-weight: 650; }
+
+dialog.ui-notification-overlay[open] {
+	display: grid;
+	place-items: center;
+	padding: .75rem;
+	background: var(--ui-overlay, rgb(15 23 42 / .6));
 }
 
 .ui-notification-panel {

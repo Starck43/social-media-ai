@@ -664,13 +664,16 @@ function notificationPreferences(userId, csrf) {
     };
 }
 
-function notificationsBell(csrf, workspaceId, userId) {
+function notificationsBell(csrf, workspaceId, userId, toastMs) {
+    const toastTimers = new Map();
+    const toastEnabled = Number.isInteger(toastMs) && toastMs >= 1000 && toastMs <= 30000;
     return {
         openModal: false, loading: false, items: [], error: '', pending: false,
         hasMore: false, complete: false, contextChanged: false, generation: 0,
         preferences: AttentionPreferences.defaults(), preferencesReady: false,
         filter: 'all', expanded: new Set(), popupText: '', popupVisible: false, popupKeys: new Set(), primed: false,
         preferenceRequestId: 0,
+        taskToasts: [],
         init() {
             document.getElementById('source-connect-dialog')?.addEventListener('close', () => {
                 if (this.openModal) { this.load(); this.$refs.dialog?.focus(); }
@@ -681,6 +684,7 @@ function notificationsBell(csrf, workspaceId, userId) {
                 this.preferences = AttentionPreferences.upgrade(event.detail.value);
                 this.preferencesReady = true;
                 this.popupVisible = false;
+                this.clearTaskToasts();
             };
             window.addEventListener('app:attention-preferences', preferencesChanged);
             const refresh = async () => {
@@ -702,6 +706,7 @@ function notificationsBell(csrf, workspaceId, userId) {
                 this.preferenceRequestId++;
                 this.contextChanged = true;
                 this.items = [];
+                this.clearTaskToasts();
             }, { once: true });
         },
         headers() { return { Accept: 'application/json', 'X-App-Workspace': String(workspaceId), 'X-App-User': String(userId) }; },
@@ -721,16 +726,16 @@ function notificationsBell(csrf, workspaceId, userId) {
                 window.dispatchEvent(new CustomEvent('app:attention-sync', { detail: { userId, value: data.preferences } }));
                 const changed = JSON.stringify(this.preferences) !== JSON.stringify(data.preferences);
                 this.preferences = data.preferences;
-                if (changed) this.popupVisible = false;
+                if (changed) { this.popupVisible = false; this.clearTaskToasts(); }
             } catch (_) {
-                if (requestId === this.preferenceRequestId) { this.preferencesReady = false; this.popupVisible = false; }
+                if (requestId === this.preferenceRequestId) { this.preferencesReady = false; this.popupVisible = false; this.clearTaskToasts(); }
             }
         },
         matches(data) { return data?.context?.workspace_id === workspaceId && data?.context?.user_id === userId; },
         reset(message) {
             this.generation++; this.preferenceRequestId++; this.items = []; this.hasMore = false; this.complete = false;
             this.loading = false; this.pending = false; this.contextChanged = true; this.error = message;
-            this.popupVisible = false; this.popupKeys.clear();
+            this.popupVisible = false; this.popupKeys.clear(); this.clearTaskToasts();
             if (this.openModal) this.$nextTick(() => this.$refs.dialog?.focus());
         },
         validItem(item) {
@@ -797,16 +802,41 @@ function notificationsBell(csrf, workspaceId, userId) {
         showPopup() { return this.popupVisible && this.preferencesReady && !this.openModal && !this.error &&
             this.preferences.popup && !AttentionPreferences.quietNow(this.preferences) && this.visibleItems().length > 0; },
         badge() { const count = this.visibleItems().length; return this.error ? (count ? count + ' · ?' : '?') : String(count) + (this.hasMore && !this.filtered() ? '+' : ''); },
+        toastLabel(status) { return { success: 'Успех', error: 'Ошибка', warning: 'Предупреждение' }[status]; },
+        dismissTaskToast(key) {
+            clearTimeout(toastTimers.get(key));
+            toastTimers.delete(key);
+            this.taskToasts = this.taskToasts.filter(item => item.key !== key);
+        },
+        clearTaskToasts() {
+            for (const timer of toastTimers.values()) clearTimeout(timer);
+            toastTimers.clear();
+            this.taskToasts = [];
+        },
+        showTaskToast(item) {
+            if (toastTimers.has(item.key)) return;
+            if (this.taskToasts.length >= 3) this.dismissTaskToast(this.taskToasts[0].key);
+            this.taskToasts.push({ key: item.key, title: item.title, status: item.toast_status });
+            toastTimers.set(item.key, setTimeout(() => this.dismissTaskToast(item.key), toastMs));
+        },
         considerPopup() {
             // Do not re-announce an older item that simply moved into the bounded window after a read.
             const groups = new Set(this.items.map(n => this.group(n)));
             const fresh = this.visibleItems().filter(n => !this.popupKeys.has(this.group(n)) &&
                 (!n.id || n.id > (this.lastId || 0)) && AttentionPreferences.mode(n, this.preferences) === 'popup');
             this.lastId = Math.max(this.lastId || 0, ...this.items.map(n => n.id || 0));
-            this.popupVisible = this.primed && this.preferencesReady && this.complete && !this.openModal &&
-                fresh.length > 0 && this.preferences.popup && !AttentionPreferences.quietNow(this.preferences);
+            if (!this.complete || AttentionPreferences.quietNow(this.preferences)) this.clearTaskToasts();
+            const allowed = this.primed && this.preferencesReady && this.complete && !this.openModal &&
+                this.preferences.popup && !AttentionPreferences.quietNow(this.preferences);
+            const ordinary = [];
+            for (const item of fresh) {
+                if (toastEnabled && item.kind === 'notification' && this.toastLabel(item.toast_status)) {
+                    if (allowed) this.showTaskToast(item);
+                } else ordinary.push(item);
+            }
+            this.popupVisible = allowed && ordinary.length > 0;
             if (this.popupVisible) {
-                const item = fresh.find(n => this.needsAction(n)) || fresh[0];
+                const item = ordinary.find(n => this.needsAction(n)) || ordinary[0];
                 const labels = { errors: 'Проверьте ошибку выполнения', connections: 'Проверьте доступ к сервису',
                     delivery: 'Проверьте доставку дайджеста', reminders: 'Наступило время напоминания',
                     approvals: 'Нужно ваше решение', limits: 'Проверьте лимиты тарифа',
@@ -823,6 +853,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             if (this.openModal) return;
             this.filter = 'all';
             this.expanded.clear();
+            this.clearTaskToasts();
             this.popupVisible = false; this.openModal = true; this.savedOverflow = document.body.style.overflow;
             document.body.style.overflow = 'hidden';
             this.$nextTick(() => { this.$refs.dialog.showModal(); this.$refs.dialog.focus(); });
@@ -930,7 +961,7 @@ function notificationsBell(csrf, workspaceId, userId) {
                 this.reconcile(data);
                 this.error = data.complete ? '' : 'Часть уведомлений недоступна. Состояние не полностью известно.';
                 this.considerPopup();
-            } catch (_) { if (generation === this.generation) { this.complete = false; this.error = 'Не удалось обновить уведомления. Показаны ранее известные сообщения.'; } }
+            } catch (_) { if (generation === this.generation) { this.complete = false; this.clearTaskToasts(); this.error = 'Не удалось обновить уведомления. Показаны ранее известные сообщения.'; } }
             finally { if (generation === this.generation) this.loading = false; }
         }
     };

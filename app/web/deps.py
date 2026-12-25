@@ -310,6 +310,7 @@ def render(request: Request, name: str, status_code: int = 200, **extra: Any):
 
     context: dict[str, Any] = {
         "file_catalog_enabled": settings.FILE_CATALOG_UI_ENABLED,
+        "task_outcome_toast_ms": settings.TASK_OUTCOME_TOAST_SECONDS * 1000,
         "account_limits_enabled": settings.USER_SERVICE_PLANS_ENABLED or settings.PERSONAL_BILLING_ENABLED,
         "user": getattr(request.state, "web_user", None),
         "memberships": getattr(request.state, "memberships", []) or [],

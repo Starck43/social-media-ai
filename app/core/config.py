@@ -352,6 +352,7 @@ class Settings(BaseSettings):
 
     # --- Background jobs ---
     TASK_RUN_HISTORY_LIMIT: int = Field(default=10, ge=1, le=100)
+    TASK_OUTCOME_TOAST_SECONDS: int = Field(default=4, ge=1, le=30)
 
     JOB_MAX_ATTEMPTS: int = 3
     JOB_RETRY_BACKOFF_SECONDS: int = 300

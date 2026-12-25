@@ -310,6 +310,16 @@ class PersonalInbox:
             await NotificationReceipt.objects.mark_read(self.user.id, [e.event.id for e in entries]) if entries else 0
         )
 
+    @staticmethod
+    def _toast_status(event):
+        if not _is_run_outcome(event) or outcome_run_id(event.dedup_key) is None:
+            return None
+        return {
+            (NotificationType.API_ERROR, "action_required"): "error",
+            (NotificationType.REPORT_READY, "warning"): "warning",
+            (NotificationType.REPORT_READY, "info"): "success",
+        }.get((event.notification_type, event.severity))
+
     async def snapshot(self, workspace_id, limit=30):
         entries = await self.entries(is_read=False, limit=100)
         limit = max(1, min(limit, 100))
@@ -323,6 +333,7 @@ class PersonalInbox:
                 title=e.event.title,
                 message=e.event.message,
                 severity=e.event.severity,
+                toast_status=self._toast_status(e.event),
                 category=e.category,
                 group_key=e.group_key,
                 state="unread",

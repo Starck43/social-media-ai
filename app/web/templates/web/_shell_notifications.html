@@ -1,15 +1,29 @@
 {% from "web/_macros.html" import icon %}
-<div x-data="notificationsBell({{ csrf|tojson|forceescape }}, {{ tenant.id|default(none)|tojson|forceescape }}, {{ user.id|default(none)|tojson|forceescape }})" class="shell-notification-dock">
+<div x-data="notificationsBell({{ csrf|tojson|forceescape }}, {{ tenant.id|default(none)|tojson|forceescape }}, {{ user.id|default(none)|tojson|forceescape }}, {{ task_outcome_toast_ms|default(none)|tojson|forceescape }})" class="shell-notification-dock">
     <button type="button" @click="open()" x-ref="bell" aria-describedby="bell-count" class="shell-icon-button shell-bell" aria-label="Уведомления" title="Уведомления" aria-haspopup="dialog" :aria-expanded="openModal">
         {{ icon('bell') }}<span x-cloak x-show="error || visibleItems().length" id="bell-count" class="shell-bell-count" x-text="badge()"></span>
     </button>
-    <div x-show="showPopup()" x-cloak class="shell-attention-popup ui-card" role="status">
-        <p class="text-sm font-medium" x-text="popupText"></p>
-        <div class="flex gap-2 mt-2">
-            <button type="button" @click="open()" class="ui-button ui-button-soft">Посмотреть</button>
-            <button type="button" @click="popupVisible = false" class="ui-button ui-button-quiet">Закрыть</button>
+    <template x-teleport="body">
+        <div class="shell-attention-stack" x-cloak aria-label="Новые уведомления" aria-live="polite">
+            <div x-show="showPopup()" class="shell-attention-popup ui-card">
+                <p class="text-sm font-medium" x-text="popupText"></p>
+                <div class="flex gap-2 mt-2">
+                    <button type="button" @click="open()" class="ui-button ui-button-soft">Посмотреть</button>
+                    <button type="button" @click="popupVisible = false" class="ui-button ui-button-quiet">Закрыть</button>
+                </div>
+            </div>
+            <template x-for="toast in taskToasts" :key="toast.key">
+                <div class="shell-task-toast ui-card" :data-toast-status="toast.status">
+                    <div>
+                        <p class="shell-task-toast-status" x-text="toastLabel(toast.status)"></p>
+                        <p x-text="toast.title"></p>
+                    </div>
+                    <button type="button" class="shell-icon-button" aria-label="Закрыть уведомление"
+                            @click="dismissTaskToast(toast.key)">{{ icon('close') }}</button>
+                </div>
+            </template>
         </div>
-    </div>
+    </template>
     {% if not has_source_launcher|default(false) %}
     <template x-if="items.some(n => n.kind === 'connection')">
         <div hidden>
@@ -22,7 +36,7 @@
     <template x-teleport="body">
         <dialog x-show="openModal" @click.self="close()" @cancel.prevent.stop="close()" x-cloak
                 @keydown.tab="trapFocus($event)" aria-labelledby="notifications-title" tabindex="-1" x-ref="dialog"
-                class="ui-notification-overlay fixed inset-0 flex items-center justify-center bg-slate-950/60 p-3">
+                class="ui-notification-overlay">
             <div class="ui-notification-panel ui-card w-full max-w-lg">
                 <div class="shell-dialog-heading">
                     <h2 id="notifications-title">Уведомления</h2>

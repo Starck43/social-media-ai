@@ -111,6 +111,26 @@ async def test_out_of_range_alias_is_opaque_on_all_surfaces(workspace):
         await _unavailable("agent", 2**63)
 
 
+@pytest.mark.parametrize("lock", [False, True])
+async def test_resolution_rechecks_cached_owner_after_concurrent_edit(workspace, lock):
+    from app.services.planner.legacy_identity import resolve_legacy_task
+
+    with workspace.scope():
+        target = await task_service.create(CreateTask(title="Original owner"))
+        await _alias(workspace, "agent", 7, target)
+        key = dict(tenant_id=workspace.tenants[0].id, namespace="agent", legacy_id=7)
+        async with async_session_maker() as reader:
+            cached = await resolve_legacy_task(reader, **key)
+            assert cached.owner_user_id == workspace.user.id
+            async with async_session_maker() as other, other.begin():
+                current = await other.get(Task, target.id, with_for_update=True)
+                current.owner_user_id = workspace.other_user.id
+                current.version += 1
+            resolved = await resolve_legacy_task(reader, **key, lock=lock)
+            assert resolved is cached and resolved.owner_user_id == workspace.other_user.id
+            assert resolved.version == current.version
+
+
 async def test_locked_resolution_locks_only_the_selected_alias_until_rollback(workspace):
     from app.services.planner.legacy_migration import resolve_legacy_task
 

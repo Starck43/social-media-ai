@@ -162,7 +162,8 @@ async def test_review_stops_at_broken_guard_before_alias_resolution(lane):
             assert (await _inspect(db, lane, alias))[0].id == alias.id
 
 
-async def test_inactive_source_link_still_holds_protected_review(lane):
+@pytest.mark.parametrize("owner_only", [False, True])
+async def test_inactive_source_link_still_holds_protected_review(lane, owner_only):
     alias, _ = await _alias(lane)
     platform = await Platform.objects.get(platform_type=PlatformType.VK)
     with owner_scope(lane.world):
@@ -173,11 +174,13 @@ async def test_inactive_source_link_still_holds_protected_review(lane):
                 name="Inactive synthetic link",
                 source_type=SourceType.PUBLIC,
                 external_id=f"{lane.world.tag}-brief-disabled",
+                owner_task_id=alias.id if owner_only else None,
                 params={},
                 is_active=False,
             )
             db.add(source)
             await db.flush()
-            assert await type(alias).objects.add_sources(alias.id, [source.id], session=db) == 1
+            if not owner_only:
+                assert await type(alias).objects.add_sources(alias.id, [source.id], session=db) == 1
         with pytest.raises(protected.ProtectedBriefHeld):
             await _review(lane, alias)

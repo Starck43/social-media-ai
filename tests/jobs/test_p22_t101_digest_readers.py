@@ -572,3 +572,128 @@ async def test_damaged_guard_stops_before_restoration_lookup(workspace):
             assert imports == []
             await point.rollback()
             assert await check_guards(db)
+
+
+async def test_digest_review_holds_owner_without_links(workspace, custody, vk_sources, delivery):
+    from app.services.digest import protected_handoff
+    from tests.jobs.test_p22_t96_lane_lifetime_db import _lane
+    from tests.jobs.test_p22_t98_digest_custody_db import BEFORE
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            await _lane(db, workspace, vk_sources[0], owner_task_id=custody.schedule_id)
+            await db.flush()
+            with pytest.raises(PermissionError, match="digest_custody_non_pristine_alias"):
+                await protected_handoff._reviewable(db, custody.tenant, custody.sid, BEFORE)
+    delivery.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind", ["dry_run", "period", "payload", "link", "mixed_jobs", "mapping", "brief"])
+async def test_digest_stop_and_delete_preserve_other_history(workspace, vk_sources, kind):
+    from app.models.notifications.morning_brief import MorningBriefWriter
+    from app.models.planner.legacy import LegacyTaskId
+    from app.services.commands.task_deletion import task_deletion_service
+    from app.services.planner.canonical_tasks import CreateTask, task_service
+    from tests.jobs.test_p22_t56_digest_center_db import _existing_subscription
+    from tests.shared.legacy_source_links import seed_source_links
+
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Preserve existing schedule history"))
+        async with async_session_maker() as db:
+            sub = await _existing_subscription(db, workspace, task.id)
+            alias = await db.get(AgentTask, sub.schedule_id)
+            alias.next_run_at = DUE
+            if kind == "dry_run":
+                alias.dry_run = True
+            elif kind == "period":
+                alias.cron_expr = subscriptions.PRESETS["month"]
+            elif kind == "payload":
+                alias.payload = {"unrelated": True}
+            elif kind == "link":
+                await seed_source_links(db, alias.id, [vk_sources[0]])
+            elif kind == "mapping":
+                db.add(
+                    LegacyTaskId(
+                        tenant_id=sub.tenant_id, legacy_namespace="agent", legacy_id=alias.id, resolution="unresolved"
+                    )
+                )
+            elif kind == "brief":
+                db.add(
+                    MorningBriefWriter(
+                        tenant_id=sub.tenant_id,
+                        user_id=workspace.user.id,
+                        alias_id=alias.id,
+                        settings_id=1,
+                        settings_revision=1,
+                        definition_hash="0" * 64,
+                        original_due_at=DUE,
+                        writer="hold",
+                        generation=1,
+                    )
+                )
+            types = [subscriptions.JOB_TYPE]
+            if kind == "mixed_jobs":
+                types.append("collect")
+            jobs = [
+                Job(
+                    tenant_id=sub.tenant_id,
+                    agent_task_id=alias.id,
+                    job_type=name,
+                    status="pending",
+                    payload={},
+                    run_at=DUE,
+                )
+                for name in types
+            ]
+            db.add_all(jobs)
+            await db.flush()
+            aid, sid, ids = alias.id, sub.id, [job.id for job in jobs]
+            point = await db.begin_nested()
+            await subscriptions.configure(db, task.id, "no", timezone_name="UTC")
+            assert not sub.is_active
+            stopped = kind in {"link", "mixed_jobs"}
+            assert alias.is_active is not stopped and alias.next_run_at == (None if stopped else DUE)
+            await point.rollback()
+            preview = await task_deletion_service.preview(task.id, scope="occurrence", session=db)
+            await task_deletion_service.confirm(
+                task.id, scope="occurrence", confirmation=preview.confirmation, session=db
+            )
+            db.expire_all()
+            assert await db.get(DigestSubscription, sid) is None
+            retained = await db.get(AgentTask, aid)
+            assert retained is not None and retained.is_active is not stopped
+            assert retained.next_run_at == (None if stopped else DUE)
+            assert list(await db.scalars(select(Job.id).filter_by(agent_task_id=aid).order_by(Job.id))) == ids
+            if kind == "link":
+                assert await AgentTask.objects.get_sources(aid, session=db) == [vk_sources[0]]
+
+
+async def test_digest_stop_refreshes_alias_before_mutation(workspace, vk_sources, delivery):
+    prepared = await prepare(workspace, vk_sources)
+    with workspace.scope():
+        async with async_session_maker() as reader:
+            cached = await reader.get(AgentTask, prepared.schedule_id)
+            async with async_session_maker() as writer, writer.begin():
+                (await writer.get(AgentTask, cached.id)).dry_run = True
+            assert not cached.dry_run
+            sub = await subscriptions.configure(reader, prepared.task.id, "no", timezone_name="UTC")
+            assert not sub.is_active
+            await reader.refresh(cached)
+            assert cached.dry_run and cached.is_active
+    delivery.send.assert_not_awaited()
+
+
+async def test_digest_stop_rejects_invalid_scope_and_key_before_sql(workspace):
+    from app.services.planner.tasks import PlannerUnavailable
+    from tests.shared.maintenance_storage import observed_sql
+
+    with workspace.scope():
+        async with async_session_maker() as db:
+            with observed_sql() as queries:
+                for key in (True, 0, 2**31):
+                    with pytest.raises(PlannerUnavailable):
+                        await subscriptions.configure(db, key, "no", timezone_name="UTC")
+                for scope in (tenant_scope(bypass=True), tenant_scope(2**31)):
+                    with scope, pytest.raises(PermissionError, match="explicit_workspace_required"):
+                        await subscriptions.configure(db, 1, "no", timezone_name="UTC")
+            assert queries == []

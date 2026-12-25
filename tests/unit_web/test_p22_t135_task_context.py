@@ -15,7 +15,7 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def render(*, draft=False, editor=True, chat=True, query=None, embedded=False):
+def render(*, draft=False, editor=True, chat=True, query=None, embedded=False, active_run=False):
     env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
     env.globals.update(
         static_v=lambda path: f"/static/{path}",
@@ -64,7 +64,7 @@ def render(*, draft=False, editor=True, chat=True, query=None, embedded=False):
         can_manage=editor,
         methodology_panel=panel,
         actions={"actions": [{"reference": ref} for ref in refs], "latest_run": {"status": "done", "run_id": 44}},
-        receipts=[],
+        receipts=[{"live": True, "run_id": 44}] if active_run else [],
     )
 
 

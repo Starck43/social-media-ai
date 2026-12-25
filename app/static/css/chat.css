@@ -255,6 +255,18 @@ body[data-shell-section="chat"] .shell-page-context:has(#chat-main-status) { mar
         max-height: max(48px, 25dvh);
     }
 }
+/* Preserve the keyboard hint for assistive technology when there is only
+   enough vertical space for the controls and a few history lines. */
+@media (max-height: 12rem) {
+    .chat-window:has(.chat-messages--embedded) .chat-hint {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}
 .chat-row { display:flex; align-items:flex-start; gap:10px; }
 .chat-row-user { flex-direction:row-reverse; }
 .chat-message-body { max-width:85%; min-width:0; }

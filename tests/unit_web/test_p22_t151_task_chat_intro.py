@@ -252,10 +252,17 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
 
 
 @pytest.mark.parametrize(
-    ("width", "height", "theme", "drawer"),
-    [(390, 844, "dark", False), (390, 844, "light", True), (844, 390, "dark", True), (1440, 1100, "light", False)],
+    ("width", "height", "theme", "drawer", "active_run"),
+    [
+        (390, 844, "dark", False, False),
+        (390, 844, "light", True, False),
+        (844, 390, "dark", True, False),
+        (844, 390, "dark", True, True),
+        (844, 390, "light", False, False),
+        (1440, 1100, "light", False, False),
+    ],
 )
-def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, height, theme, drawer):
+def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, height, theme, drawer, active_run):
     alpine = Path(environ.get("T151_ALPINE_JS", "/nonexistent/alpine.js"))
     if not alpine.is_file():
         pytest.skip("Set T151_ALPINE_JS to Alpine 3.14.1 as pinned in base.html")
@@ -283,10 +290,19 @@ def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, heig
         elif url.path.startswith("/static/"):
             asset = ROOT / "app" / url.path.lstrip("/")
             route.fulfill(path=asset) if asset.is_file() else route.fulfill(status=404)
-        elif url.path.startswith("/web/tasks/"):
+        elif url.path.endswith("/runs/44/status"):
+            assert active_run
+            route.fulfill(
+                json={"ok": True, "run_id": 44, "status": "running", "status_label": "Выполняется", "terminal": False}
+            )
+        elif url.path.startswith("/web/tasks/") and url.path.rsplit("/", 1)[-1].isdigit():
             i = int(url.path.rsplit("/", 1)[-1])
             embedded = "embedded" in query
-            html = render_task(query={"embedded": "1"} if embedded else {"edit": "1"}, embedded=embedded)
+            html = render_task(
+                query={"embedded": "1"} if embedded else {"edit": "1"},
+                embedded=embedded,
+                active_run=active_run and embedded,
+            )
             html = html.replace(f"task:{EMPTY}", f"task:{i}")
             route.fulfill(content_type="text/html; charset=utf-8", body=html)
         elif url.path == "/web/tasks":
@@ -325,32 +341,56 @@ def test_task_tab_uses_the_available_height_and_scrolls_only_history(width, heig
             expect(history).to_be_visible()
             send = frame.get_by_role("button", name="Отправить сообщение")
             expect(frame.locator("label[for='chat-message-input']")).to_have_css("position", "absolute")
-            expect(send).to_be_in_viewport()
-            assert card.evaluate(
-                """card => {
-                    const main = card.closest('main');
-                    const iframe = card.querySelector('[data-hub-agent-frame]');
-                    const lastLine = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom) -
-                        parseFloat(getComputedStyle(iframe.closest('.task-drawer-shell')).paddingBottom);
-                    return Math.abs(lastLine - iframe.getBoundingClientRect().bottom) < 2 &&
-                        main.scrollHeight <= main.clientHeight + 1 &&
-                        getComputedStyle(iframe).backgroundColor === 'rgba(0, 0, 0, 0)';
+            if active_run:
+                footer = task.locator("[data-task-run-footer]")
+                expect(footer.get_by_text("Выполняется")).to_be_visible()
+                assert card.evaluate(
+                    """e => {
+                    const main = e.closest('main');
+                    main.scrollTop = main.scrollHeight;
+                    return main.scrollTop > 0;
                 }"""
-            )
+                )
+                expect(send).to_be_in_viewport(ratio=0.99)
+                send_bounds = send.bounding_box()
+                assert send_bounds["y"] + send_bounds["height"] <= footer.bounding_box()["y"]
+            else:
+                expect(send).to_be_in_viewport(ratio=0.99)
+                assert card.evaluate(
+                    """card => {
+                        const main = card.closest('main');
+                        const iframe = card.querySelector('[data-hub-agent-frame]');
+                        const lastLine = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom) -
+                            parseFloat(getComputedStyle(iframe.closest('.task-drawer-shell')).paddingBottom);
+                        return Math.abs(lastLine - iframe.getBoundingClientRect().bottom) < 2 &&
+                            main.scrollHeight <= main.clientHeight + 1 &&
+                            getComputedStyle(iframe).backgroundColor === 'rgba(0, 0, 0, 0)';
+                    }"""
+                )
+            if width > height and height < 480 and not drawer:
+                launcher = page.get_by_role("button", name="Спросить агента", exact=True)
+                expect(launcher).to_be_in_viewport()
+                pane_bounds = page.locator("[data-hub-agent-frame]").bounding_box()
+                assert pane_bounds["x"] + pane_bounds["width"] <= launcher.bounding_box()["x"]
             assert send.evaluate(
                 """button => {
                     const doc = button.ownerDocument;
                     const r = button.getBoundingClientRect();
-                    const hint = doc.querySelector('#chat-input-hint').getBoundingClientRect();
+                    const hint = doc.querySelector('#chat-input-hint');
+                    const visibleHint = getComputedStyle(hint).position !== 'absolute';
+                    const form = button.closest('form');
+                    const bottom = (visibleHint ? hint : form).getBoundingClientRect().bottom;
                     const transparent = ['html','body','.shell-content','.chat-window'].every(
                         s => getComputedStyle(doc.querySelector(s)).backgroundColor === 'rgba(0, 0, 0, 0)');
-                    return transparent && r.top >= 0 && r.bottom <= hint.top + 1 &&
-                        Math.abs(hint.bottom - doc.documentElement.clientHeight) < 6 &&
+                    return transparent && r.top >= 0 && r.bottom <= bottom &&
+                        Math.abs(bottom - doc.documentElement.clientHeight) < 6 &&
                         doc.documentElement.scrollHeight <= doc.documentElement.clientHeight + 1 &&
-                        getComputedStyle(button.closest('form')).backgroundColor !== 'rgba(0, 0, 0, 0)';
+                        getComputedStyle(form).backgroundColor !== 'rgba(0, 0, 0, 0)';
                 }"""
             )
             if i == EMPTY:
+                if active_run:
+                    card.evaluate("e => e.closest('main').scrollTop = 0")
                 expect(frame.locator(BANNER)).to_be_in_viewport()
                 assert history.evaluate("e => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)'")
             else:

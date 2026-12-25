@@ -469,6 +469,30 @@ body[data-shell-section="tasks"][data-embedded="1"]:not(.has-task-run-footer):ha
     padding-bottom: max(.75rem, env(safe-area-inset-bottom));
 }
 
+/* On a short landscape task page, park the global launcher beside the
+   iframe instead of spending a whole row below the embedded composer. */
+@media (orientation: landscape) and (max-height: 30rem) {
+    body[data-shell-section="tasks"]:not([data-embedded="1"]):has(.task-drawer-chat:not([hidden])) .shell-content {
+        padding-bottom: max(.75rem, env(safe-area-inset-bottom));
+    }
+
+    body[data-shell-section="tasks"]:has(> .chat-dock-launcher):has(.task-drawer-chat:not([hidden])) {
+        --task-chat-dock-edge: max(20px, var(--shell-content-safe-right, var(--shell-safe-right)));
+    }
+
+    body[data-shell-section="tasks"]:has(> .chat-dock-launcher):has(.task-drawer-chat:not([hidden])) .shell-content {
+        padding-right: calc(var(--task-chat-dock-edge) + var(--ui-control-height-touch) + .5rem);
+    }
+
+    body[data-shell-section="tasks"]:has(.task-drawer-chat:not([hidden])) > .chat-dock-launcher {
+        right: calc(var(--work-mobile-rail-space, 0px) + var(--task-chat-dock-edge));
+    }
+
+    body[data-shell-section="tasks"]:has(.task-drawer-chat:not([hidden])) .chat-dock-toggle-label {
+        display: none;
+    }
+}
+
 .task-editor--detail:has(.task-drawer-chat:not([hidden])),
 .task-workspace-grid:has(.task-drawer-chat:not([hidden])),
 .task-drawer-shell:has(> .task-drawer-chat:not([hidden])),
@@ -498,6 +522,21 @@ body[data-shell-section="tasks"][data-embedded="1"]:not(.has-task-run-footer):ha
     height: 100%;
     border: 0;
     background: transparent;
+}
+
+/* When a live run reserves the fixed footer in a very short drawer,
+   allow the task scrollport to reach the composer instead of clipping it.
+   The chat floor reserves a history row, suggestions, input, actions and hint. */
+@media (max-height: 30rem) {
+    body[data-embedded="1"].has-task-run-footer:has(.task-drawer-chat:not([hidden])) .shell-content {
+        overflow-y: auto;
+    }
+    .has-task-run-footer .task-editor--detail:has(.task-drawer-chat:not([hidden])) {
+        flex: 1 0 auto;
+    }
+    .has-task-run-footer .task-drawer-chat {
+        min-height: calc(5 * var(--ui-control-height-touch));
+    }
 }
 
 .task-drawer-agent-blocked {

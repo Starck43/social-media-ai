@@ -50,6 +50,9 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
+- [P22-T153](docs/tasks/p22-t153.md) Task detail tab context, instruction editing and dirty controls — **IN_PROGRESS** · Astra · `Sentinel_dad0e16cf14481919e6c0ee916bbdfa5` · `P2` · `C3`
+- [P22-T154](docs/tasks/p22-t154.md) Task notes chronology after T101 — **TODO** · unassigned · `Sentinel_dad0e16cf14481919e6c0ee916bbdfa5` · `P2` · `C3`
+
 ## Deferred by explicit owner decision
 
 - [P22-T84](docs/tasks/p22-t84.md) Personal VK history after method access and consent — **DEFERRED** · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`

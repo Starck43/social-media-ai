@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, inspect, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant_context import current_tenant_id, is_bypass
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.models.planner import (
     LegacyTaskId,
     PlannerTask,
@@ -18,6 +20,7 @@ from app.models.planner import (
     TaskLink,
 )
 from app.models.planner.legacy import AGENT_NAMESPACE, PLANNER_NAMESPACE
+from app.services.collection.source_deletion import schedule_source_evidence, valid_source_row_id
 from app.services.planner import legacy_fingerprint, legacy_identity
 from app.services.planner.legacy_identity import (
     LegacyIdentityError,
@@ -125,18 +128,47 @@ def _timestamp(value: datetime | None) -> str | None:
     return value.astimezone(timezone.utc).isoformat() if value is not None else None
 
 
-async def _agent_source_ids(session: AsyncSession, row: AgentTask) -> list[int]:
-    # Rehearsal and receipt readers can call this outside the writer's lock.
-    await require_schedule_storage(session)
-    from app.models.scheduling.agent_task import agent_task_sources
+def _require_agent_workspace(tenant_id: int) -> None:
+    # Offline backfill can name its workspace explicitly, but cannot override a selection.
+    selected = current_tenant_id()
+    if (
+        is_bypass()
+        or not valid_job_key(tenant_id)
+        or (selected is not None and (not valid_job_key(selected) or selected != tenant_id))
+    ):
+        raise LegacyIdentityError("invalid_workspace")
 
-    return list(
-        await session.scalars(
-            select(agent_task_sources.c.source_id)
-            .where(agent_task_sources.c.agent_task_id == row.id)
-            .order_by(agent_task_sources.c.source_id)
+
+def _agent_reference(row: AgentTask) -> LegacyReference:
+    _require_agent_workspace(row.tenant_id)
+    if not valid_job_key(row.id):
+        raise LegacyIdentityError("invalid_legacy_id")
+    return LegacyReference(row.tenant_id, AGENT_NAMESPACE, row.id)
+
+
+async def _source_ids(session: AsyncSession, schedule, reference: LegacyReference, *, lock: bool) -> list[int]:
+    query = schedule_source_evidence(schedule, reference.tenant_id, reference.legacy_id, lock=lock)
+    ids = []
+    for source_id, available_id in await session.execute(query):
+        if available_id is None or not valid_source_row_id(source_id):
+            raise LegacyMappingConflict("schedule_source_unavailable")
+        ids.append(source_id)
+    return ids
+
+
+async def _agent_source_ids(session: AsyncSession, row: AgentTask, *, for_write: bool = False) -> list[int]:
+    reference = _agent_reference(row)
+    schedule = await JobManager._schedule_model(session)
+    if for_write:
+        current = await session.scalar(
+            select(schedule)
+            .where(schedule.tenant_id == reference.tenant_id, schedule.id == reference.legacy_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-    )
+        if current is not row:
+            raise LegacyMappingConflict("schedule_unavailable")
+    return await _source_ids(session, schedule, reference, lock=for_write)
 
 
 def _canonical_values_from_planner(row: PlannerTask) -> dict[str, Any]:
@@ -244,7 +276,7 @@ class LegacyCompatibilityWriter:
     async def require_agent_writer(self, session: AsyncSession, row: AgentTask) -> None:
         """After the workspace and schedule locks, before any caller-owned mutation."""
         if self._database_session(session):
-            await self._mapping(session, _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id))
+            await self._mapping(session, _agent_reference(row))
 
     async def _alias(
         self,
@@ -336,16 +368,43 @@ class LegacyCompatibilityWriter:
     ) -> Task | None:
         if not self._database_session(session):
             return None
-        reference = _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id)
+        source_ids = await _agent_source_ids(session, row, for_write=True)
+        reference = _agent_reference(row)
+        mapping = await self._mapping(session, reference)
         if owner_user_id is None:
             await self._alias_unresolved(
                 session,
                 row=row,
+                mapping=mapping,
+                source_ids=source_ids,
                 reason="owner_unproven",
                 details={"source_table": "agent_tasks", "job_type": row.job_type},
             )
             return None
-        mapping = await self._mapping(session, reference)
+        return await self._write_agent(
+            session,
+            row,
+            reference,
+            mapping,
+            source_ids,
+            owner_user_id=owner_user_id,
+            attach_to_task_id=attach_to_task_id,
+            execution_for_task_id=execution_for_task_id,
+        )
+
+    async def _write_agent(
+        self,
+        session: AsyncSession,
+        row: AgentTask,
+        reference: LegacyReference,
+        mapping: LegacyTaskId | None,
+        source_ids: list[int],
+        *,
+        owner_user_id: int,
+        attach_to_task_id: int | None = None,
+        execution_for_task_id: int | None = None,
+    ) -> Task:
+        """The schedule, its links and the alias have already been checked under lock."""
         task = None
         if attach_to_task_id is not None:
             task = await session.scalar(self._mirror_query(row.tenant_id, attach_to_task_id).with_for_update())
@@ -397,9 +456,8 @@ class LegacyCompatibilityWriter:
             "agent_scenario_id": row.agent_scenario_id,
             "payload_keys": sorted((row.payload or {}).keys()),
             "attached": attached,
+            "source_ids": source_ids,
         }
-        source_ids = await _agent_source_ids(session, row)
-        details["source_ids"] = source_ids
         await self._alias(
             session,
             reference=reference,
@@ -436,16 +494,20 @@ class LegacyCompatibilityWriter:
         if not self._database_session(session):
             return None
 
-        reference = _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id)
+        source_ids = await _agent_source_ids(session, row, for_write=True)
+        reference = _agent_reference(row)
         mapping = await self._mapping(session, reference)
         if mapping is None or mapping.task_id is None:
             return None
         task = await session.scalar(self._mirror_query(row.tenant_id, mapping.task_id))
         if task is None:
             raise LegacyMappingConflict("canonical_task_missing")
-        return await self.agent(
+        return await self._write_agent(
             session,
             row,
+            reference,
+            mapping,
+            source_ids,
             owner_user_id=task.owner_user_id,
             attach_to_task_id=task.id if (mapping.details or {}).get("attached") else None,
         )
@@ -489,9 +551,16 @@ class LegacyCompatibilityWriter:
         await self.require_agent_writer(session, row)
         raise ScheduleRetired("retired_schedule_delete")
 
-    async def _alias_unresolved(self, session, *, row: AgentTask, reason: str, details: dict):
-        reference = _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id)
-        mapping = await self._mapping(session, reference)
+    async def _alias_unresolved(
+        self,
+        session,
+        *,
+        row: AgentTask,
+        mapping: LegacyTaskId | None,
+        source_ids: list[int],
+        reason: str,
+        details: dict,
+    ):
         if mapping is not None and mapping.resolution == "mapped":
             return mapping
         if mapping is None:
@@ -506,7 +575,7 @@ class LegacyCompatibilityWriter:
         mapping.resolution = "unresolved"
         mapping.resolution_reason = reason
         mapping.source_fingerprint = _agent_fingerprint(row)
-        mapping.access_fingerprint = _agent_access_fingerprint(row, None, await _agent_source_ids(session, row))
+        mapping.access_fingerprint = _agent_access_fingerprint(row, None, source_ids)
         mapping.source_updated_at = await self._source_updated_at(session, row)
         mapping.details = details
         await session.flush()
@@ -645,8 +714,7 @@ class LegacyBackfillService:
     """Bounded, idempotent workspace copy with cursors and reconciliation rows."""
 
     async def start(self, session: AsyncSession, *, tenant_id: int, watermark: datetime | None = None):
-        if type(tenant_id) is not int or tenant_id <= 0:
-            raise LegacyIdentityError("invalid_workspace")
+        _require_agent_workspace(tenant_id)
         from app.models import Tenant
 
         await require_schedule_storage(session)
@@ -678,7 +746,7 @@ class LegacyBackfillService:
             raise LegacyIdentityError("invalid_backfill_limit")
         if run.status not in {"running", "paused"}:
             raise LegacyIdentityError("backfill_not_resumable")
-        from app.models.managers.job_manager import JobManager
+        _require_agent_workspace(run.tenant_id)
 
         # Verify the store before touching either cursor, including planner-only batches.
         schedule = await JobManager._schedule_model(session)
@@ -864,7 +932,7 @@ class LegacyBackfillService:
             attach_to = None
             execution_for = None
             reason = None
-            reference = _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id)
+            reference = _agent_reference(row)
             mapping = await compatibility_writer._mapping(session, reference)
             mapped = await resolve_legacy_task(
                 session, tenant_id=row.tenant_id, namespace=AGENT_NAMESPACE, legacy_id=row.id
@@ -908,12 +976,16 @@ class LegacyBackfillService:
                             owner = owner or planner_task.owner_user_id
             elif owner is None:
                 reason = "owner_unproven"
-            source_ids = await _agent_source_ids(session, row)
+            # _locked_batch already selected and refreshed the schedule FOR UPDATE.
+            source_ids = await _source_ids(session, schedule, reference, lock=True)
             task = None
             if reason is None:
-                task = await compatibility_writer.agent(
+                task = await compatibility_writer._write_agent(
                     session,
                     row,
+                    reference,
+                    mapping,
+                    source_ids,
                     owner_user_id=owner,
                     attach_to_task_id=attach_to,
                     execution_for_task_id=execution_for,
@@ -937,6 +1009,8 @@ class LegacyBackfillService:
                 await compatibility_writer._alias_unresolved(
                     session,
                     row=row,
+                    mapping=mapping,
+                    source_ids=source_ids,
                     reason=reason,
                     details={"source_table": "agent_tasks", "planner_id": planner_id},
                 )

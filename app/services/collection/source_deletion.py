@@ -385,6 +385,38 @@ def schedule_source_scope(tenant_id: int, task_id: int, *, source=None):
     )
 
 
+def schedule_source_evidence(schedule, tenant_id: int, task_id: int, *, lock: bool):
+    """Keep every issued link visible, even when its endpoint can no longer be used."""
+    from app.models import Source
+
+    table = schedule_link_table(schedule)
+    links = table.c
+    issued = (
+        select(links.source_id)
+        .join(schedule, schedule.id == links.agent_task_id)
+        .where(schedule.tenant_id == tenant_id, schedule.id == task_id)
+        .order_by(links.source_id)
+    )
+    if lock:
+        issued = issued.with_for_update(read=True, of=table)
+    selected = issued.cte("selected_sources")
+    # Lock the eligible rows before the outer join. PostgreSQL cannot lock its nullable side.
+    eligible = (
+        select(Source.id)
+        .join(selected, selected.c.source_id == Source.id)
+        .where(schedule_source_scope(tenant_id, task_id))
+        .order_by(Source.id)
+    )
+    if lock:
+        eligible = eligible.with_for_update(read=True, of=Source)
+    available = eligible.cte("available_sources")
+    return (
+        select(selected.c.source_id, available.c.id)
+        .outerjoin(available, available.c.id == selected.c.source_id)
+        .order_by(selected.c.source_id)
+    )
+
+
 def schedule_source_dependency(schedule, task_id):
     """Anonymous refusal only. Private ownership can predate the first explicit link."""
     from app.models import Source

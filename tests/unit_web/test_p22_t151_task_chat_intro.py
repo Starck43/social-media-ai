@@ -239,8 +239,9 @@ def test_task_card_opens_chat_and_remembers_dismissal_without_sending(width, the
         expect(turn_input).to_have_value("Синтетическая реплика")
         turn_input.fill("/stop")
         turn.get_by_role("button", name="Отправить сообщение").click()
-        expect(turn.locator(BANNER)).to_be_hidden()
         expect(turn.locator(".chat-row-user")).to_have_count(0)
+        expect(turn.get_by_role("button", name="Отправить сообщение")).to_be_enabled()
+        expect(turn.locator(BANNER)).to_be_hidden()
         assert turn_requests == [["Синтетическая реплика"], ["/stop"]]
         expect(open_task(TURN).get_by_role("log")).to_be_visible()
         expect(turn.locator(BANNER)).to_have_count(0)

@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_ui_components.html" import circular_chevron %}
 {% from "web/_macros.html" import choice_check, switch_toggle %}
 {% from "web/_model_picker.html" import model_picker %}
 {% set mp = methodology_panel %}
@@ -157,7 +158,7 @@
                 <button type="button" class="ui-button ui-button-icon ui-button-quiet task-methodology-choice-toggle"
                         aria-controls="tm-analysis-choices" aria-expanded="true"
                         aria-label="Показать все: направления анализа" data-methodology-choice-toggle hidden>
-                    <span class="ui-disclosure-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                    {{ circular_chevron() }}
                 </button>
             </div>
             <div id="tm-analysis-choices" class="task-methodology-pills" role="group" aria-label="Направления анализа">
@@ -260,7 +261,7 @@
                 <button type="button" class="ui-button ui-button-icon ui-button-quiet task-methodology-choice-toggle"
                         aria-controls="tm-focus-choices" aria-expanded="true"
                         aria-label="Показать все: фокус анализа" data-methodology-choice-toggle hidden>
-                    <span class="ui-disclosure-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                    {{ circular_chevron() }}
                 </button>
             </div>
             <div id="tm-focus-choices" class="task-methodology-pills" role="group" aria-label="Фокус анализа">

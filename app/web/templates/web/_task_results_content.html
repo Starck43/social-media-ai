@@ -1,4 +1,5 @@
 {% from "web/_macros.html" import card, sentiment_badge, incomplete_analysis_badge %}
+{% from "web/_ui_components.html" import circular_chevron %}
 {% macro metric(value, decimals=0) -%}{% if value is none %}—{% elif decimals %}{{ "%.1f"|format(value) }}{% else %}{{ "%.0f"|format(value) }}{% endif %}{%- endmacro %}
 {% from "web/_icons.html" import icon, platform_icon %}
 {% set _plat_key_map = {'vk': 'vk', 'vkontakte': 'vk', 'вконтакте': 'vk', 'telegram': 'telegram', 'телеграм': 'telegram', 'max': 'max', 'slack': 'slack', 'email': 'email', 'почта': 'email', 'mail': 'email', 'yandex_disk': 'yandex_disk', 'яндекс диск': 'yandex_disk', 'яндекс.диск': 'yandex_disk', 'mailru_cloud': 'mailru_cloud', 'onec': 'onec', '1с': 'onec', 'bitrix24': 'bitrix24', 'битрикс24': 'bitrix24', 'google_calendar': 'google_calendar', 'yandex_calendar': 'yandex_calendar', 'local_gateway': 'local_gateway'} %}
@@ -202,7 +203,7 @@
                         <summary class="task-result-raw-summary">
                             <span>Смотреть собранный контент</span>
                             <span class="ui-count">{{ c.raw_posts_count }}</span>
-                            <span class="ui-disclosure-chevron task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                            {{ circular_chevron('task-result-raw-chevron') }}
                         </summary>
                         <div class="task-result-raw-body">
                             {% if c.raw_posts %}
@@ -248,7 +249,7 @@
                         <summary class="task-result-raw-summary">
                             <span>Публикации за период</span>
                             <span class="ui-count">{{ d.raw_posts_count }}</span>
-                            <span class="ui-disclosure-chevron task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                            {{ circular_chevron('task-result-raw-chevron') }}
                         </summary>
                         <div class="task-result-raw-body">
                             {% set posts = d.raw_posts %}
@@ -272,7 +273,7 @@
                 <summary class="task-result-raw-summary">
                     <span>Собранные публикации без вывода агента</span>
                     <span class="ui-count">{{ unanalyzed_items|length }}</span>
-                    <span class="ui-disclosure-chevron task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                    {{ circular_chevron('task-result-raw-chevron') }}
                 </summary>
                 <div class="task-result-raw-body">
                     {% set posts = unanalyzed_items %}
@@ -308,7 +309,7 @@
                 <summary class="task-result-raw-summary">
                     <span>Сохранённые выводы предыдущих запусков</span>
                     <span class="ui-count">{{ conclusions|length }}</span>
-                    <span class="ui-disclosure-chevron task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+                    {{ circular_chevron('task-result-raw-chevron') }}
                 </summary>
                 <div class="task-result-raw-body">
                     <div class="task-results-conclusions">

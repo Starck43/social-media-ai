@@ -16,17 +16,139 @@ from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
 from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
 from app.tasks.cron import next_run_at
-from app.tasks.maintenance import check_guards, previous_job, tick_maintenance
+from app.tasks.maintenance import check_guards, definition_hash, previous_job, tick_maintenance
 from scripts.inspect_legacy_tasks import admission_audit
 from tests.jobs.test_p22_t12_system_schedules import NOW, ZONE, _move, _seed, _transferred
 from tests.shared.legacy_admission import LegacyAdmission
 from tests.shared.legacy_enqueue import get_due, tick_tenant
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.legacy_task_deletion import delete_legacy_schedule
-from tests.shared.maintenance_storage import committed_contraction, observe_private_restart, without_schedules
+from tests.shared.maintenance_storage import (
+    committed_contraction,
+    observe_private_restart,
+    observed_schedule_imports,
+    observed_sql,
+    without_schedules,
+)
 
 pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@pytest.mark.parametrize(
+    "event,condition",
+    [
+        ("INSERT OR UPDATE OF status", ""),
+        ("INSERT OR UPDATE OF agent_task_id, status", "WHEN (false)"),
+    ],
+    ids=["missing-column", "never-fires"],
+)
+async def test_partial_admission_fence_holds_bootstrap_and_dispatch(drill, workspace, event, condition):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        async with async_session_maker() as db, db.begin():
+            original = await db.scalar(text("""
+                SELECT pg_get_triggerdef(oid) FROM pg_trigger
+                WHERE tgrelid = 't12_drill.jobs'::regclass AND tgname = 'maintenance_admission_fence'
+            """))
+            await db.execute(text(f"""
+                CREATE OR REPLACE TRIGGER maintenance_admission_fence BEFORE {event} ON t12_drill.jobs
+                FOR EACH ROW {condition} EXECUTE FUNCTION t12_drill.fence_maintenance_schedule()
+            """))
+        try:
+            with observed_schedule_imports() as imports:
+                stats = await tick_maintenance(tenant, NOW, ZONE)
+                with pytest.raises(RuntimeError, match="maintenance guard missing"):
+                    await ensure_default_tasks(tenant)
+            assert not imports and stats == {"due": 1, "enqueued": 0, "failed": 1}
+            async with async_session_maker() as db:
+                assert (await _transferred(db, task)).next_run_at == NOW
+                assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None
+        finally:
+            async with async_session_maker() as db, db.begin():
+                await db.execute(text("DROP TRIGGER maintenance_admission_fence ON t12_drill.jobs"))
+                await db.execute(text(original))
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+
+
+@pytest.mark.parametrize(
+    "drift",
+    ["foreign", "active", "due", "job", "cron", "payload", "dry_run", "trigger", "hash"],
+)
+async def test_unverified_transfer_cannot_provision_or_dispatch(drill, workspace, drift):
+    tenant, other = (item.id for item in workspace.tenants)
+    name = "planner-events-daily"
+    changes = {
+        "job": {"job_type": "calendar.sync"},
+        "cron": {"cron_expr": "0 2 * * *"},
+        "payload": {"payload": {"period": "week"}},
+        "dry_run": {"dry_run": True},
+        "trigger": {"trigger_config": {"threshold": 1}},
+    }
+    with workspace.scope():
+        task = await _seed(
+            other if drift == "foreign" else tenant,
+            name,
+            is_active=drift == "active",
+            next_run_at=NOW if drift == "due" else None,
+            **changes.get(drift, {}),
+        )
+        async with async_session_maker() as db, db.begin():
+            db.add(
+                MaintenanceSchedule(
+                    tenant_id=tenant,
+                    name=name,
+                    legacy_id=task,
+                    definition_hash="0" * 64 if drift == "hash" else definition_hash(name),
+                    enabled=True,
+                    next_run_at=NOW,
+                )
+            )
+        stats = await tick_maintenance(tenant, NOW, ZONE)
+        with pytest.raises(RuntimeError, match="Maintenance identity conflict"):
+            await ensure_default_tasks(tenant)
+        assert stats == {"due": 1, "failed": 1, "enqueued": 0}
+        async with async_session_maker() as db:
+            cursor = (await db.scalars(select(MaintenanceSchedule).filter_by(tenant_id=tenant))).one()
+            assert cursor.next_run_at == NOW and cursor.last_job_id is None and cursor.last_checked_at is None
+            assert await db.scalar(select(Job.id).where(Job.tenant_id == tenant)) is None
+            assert await db.scalar(select(ActionAuditEvent.id).where(ActionAuditEvent.tenant_id == tenant)) is None
+
+
+async def test_native_bootstrap_races_dispatch_through_committed_removal(drill, workspace):
+    if not os.environ.get("T101_COMMIT_REHEARSAL"):
+        pytest.skip("requires a named disposable clone for committed removal")
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with committed_contraction():
+            with observed_schedule_imports(managers=True) as imports, observed_sql() as sql:
+                created = await asyncio.gather(ensure_default_tasks(tenant), ensure_default_tasks(tenant))
+                assert sorted(created) == [0, len(DEFAULT_TASKS)]
+                async with async_session_maker() as db, db.begin():
+                    cursor = await db.scalar(
+                        select(MaintenanceSchedule).filter_by(tenant_id=tenant, name="planner-events-daily")
+                    )
+                    cursor.next_run_at = NOW
+                created, first, second = await asyncio.gather(
+                    ensure_default_tasks(tenant),
+                    tick_maintenance(tenant, NOW, ZONE),
+                    tick_maintenance(tenant, NOW, ZONE),
+                )
+                assert created == 0 and first["failed"] == second["failed"] == 0
+                assert first["enqueued"] + second["enqueued"] == 1
+            assert not imports and all("FROM t12_drill.agent_tasks" not in statement for statement in sql)
+        assert await ensure_default_tasks(tenant) == 0
+        async with async_session_maker() as db:
+            current = await db.get(MaintenanceSchedule, cursor.id)
+            job = (await db.scalars(select(Job).filter_by(tenant_id=tenant))).one()
+            assert current.legacy_id is None and job.agent_task_id is None and current.last_job_id == job.id
+            assert (await previous_job(db, current)).id == job.id
+            due = current.next_run_at
+        with observed_schedule_imports(managers=True) as imports:
+            assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == 0
+        assert not imports
 
 
 async def test_native_bootstrap_after_exclusive_switch(drill, workspace):

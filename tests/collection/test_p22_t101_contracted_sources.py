@@ -130,7 +130,7 @@ async def test_renaming_the_relations_is_not_a_physical_contraction(drill, works
             await db.execute(text("CREATE SCHEMA t101_renamed"))
             await db.execute(text("ALTER TABLE t12_drill.agent_task_sources SET SCHEMA t101_renamed"))
             await db.execute(text("ALTER TABLE t12_drill.agent_tasks SET SCHEMA t101_renamed"))
-            with pytest.raises(SourceDeleteScopeError):
+            with workspace.scope(), pytest.raises(SourceDeleteScopeError):
                 await current_source_reader_keys(db, workspace.tenants[0].id, [vk_sources[0]])
         await point.rollback()
 

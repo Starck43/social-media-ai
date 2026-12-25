@@ -70,9 +70,13 @@ def test_catalog_restores_filter_query_hash_and_can_reset_no_matches():
 
 
 def test_count_once_across_owned_legacy_and_plan_links():
-    from app.models import Source
-    from app.services.collection.source_deletion import source_usage_statement
+    from app.models import AgentTask, Source
+    from app.services.collection.source_deletion import _reader_counts, _source_reader_keys
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
+
+    # Exercise the same projection as the guarded intact-store reader on the synthetic schema.
+    def usage(ids):
+        return _reader_counts(_source_reader_keys(AgentTask, 7, ids))
 
     engine = create_engine("sqlite://", execution_options={"schema_translate_map": {Source.__table__.schema: None}})
     with engine.begin() as db:
@@ -90,19 +94,18 @@ def test_count_once_across_owned_legacy_and_plan_links():
         run("INSERT INTO legacy_task_ids VALUES(7,?,1,'mapped',100)", (AGENT_NAMESPACE,))
         run("INSERT INTO task_bindings VALUES(11,100,1,7),(11,101,1,7),(11,102,1,8),(12,101,1,7)")
         run("INSERT INTO task_plan_revisions VALUES(101,2,7,NULL)")
-        assert db.execute(source_usage_statement(7, [11, 12])).all() == [(11, 2)]
+        assert db.execute(usage([11, 12])).all() == [(11, 2)]
         run("INSERT INTO task_triggers VALUES(101,1,7,NULL)")
-        assert sorted(db.execute(source_usage_statement(7, [11, 12])).all()) == [(11, 3), (12, 1)]
+        assert sorted(db.execute(usage([11, 12])).all()) == [(11, 3), (12, 1)]
 
         from app.models.planner import Task, TaskParticipant
-        from app.services.collection.source_deletion import source_reader_keys
         from app.web.sources import _visible_source_tasks
 
         run("CREATE TABLE tasks(id,tenant_id,owner_user_id,assignee_id,visibility,deleted_at)")
         run(f"CREATE TABLE {TaskParticipant.__tablename__}(task_id,tenant_id,user_id,role)")
         run("INSERT INTO tasks VALUES(100,7,4,NULL,'private',NULL),(101,7,5,NULL,'private',NULL)")
         run("INSERT INTO task_bindings VALUES(11,100,2,7),(11,100,3,7)")
-        keys = source_reader_keys(7, [11])
+        keys = _source_reader_keys(AgentTask, 7, [11])
         assert sorted(db.scalars(keys.select().with_only_columns(keys.c.reader_id))) == [-2, 100, 101]
         for actor, expected in [(4, [100]), (5, [101]), (6, [])]:
             visible = _visible_source_tasks(keys, (7, actor, "member")).with_only_columns(Task.id)
@@ -112,7 +115,7 @@ def test_count_once_across_owned_legacy_and_plan_links():
         # including missing targets, without disabling the live PostgreSQL guard.
         run("INSERT INTO sources VALUES(13,8,NULL,NULL)")
         run("INSERT INTO agent_task_sources VALUES(13,2),(14,2)")
-        assert db.execute(source_usage_statement(7, [13, 14])).all() == []
+        assert db.execute(usage([13, 14])).all() == []
 
 
 @pytest.mark.parametrize("width", [390, 1440])

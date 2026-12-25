@@ -13,7 +13,7 @@ the scope is visible, and the receipt names the tasks standing in the way. The
 same holds for the last explicitly linked source of an *inactive* task: a
 resume would otherwise silently widen the task, so the delete waits until the
 operator rebinds that task or removes it. An inactive task that keeps at least
-one linked source never blocks a delete. Canonical plans, pinned schedules
+one accessible local link never blocks a delete. Canonical plans, pinned schedules
 and unfinished runs are checked separately without exposing task IDs.
 
 The caller owns the transaction and the permission check.
@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.managers.job_manager import JobManager
+from app.tasks.schedule_storage import ScheduleRetired
 
 
 @dataclass(frozen=True)
@@ -188,16 +191,22 @@ async def verified_source_contraction(session: AsyncSession):
 
 
 async def legacy_source_storage(session: AsyncSession, *, staged: bool = False) -> bool:
-    """Require verified removal or the private drill’s sealed source links."""
+    """A staged cleanup must also rule out unlinked, workspace-wide readers."""
+    return await _source_schedule(session, staged=staged) is not None
+
+
+async def _source_schedule(session: AsyncSession, *, staged: bool = False):
+    """Resolve the model only for an intact store. Retirement requires both source seals."""
     from sqlalchemy import text
 
     from app.core.config import settings
-    from app.tasks.schedule_storage import legacy_schedules_available
 
-    if await legacy_schedules_available(session):
-        return True
-    if settings.DB_SCHEMA != "t12_drill":
-        return False
+    try:
+        return await JobManager._schedule_model(session)
+    except ScheduleRetired:
+        if settings.DB_SCHEMA != "t12_drill":
+            return None
+
     # The physical rehearsal must have witnessed the link seal before DROP.
     # The parked rehearsal instead holds the original relation through deletion.
     await session.execute(text("LOCK TABLE t12_drill.sources IN ACCESS SHARE MODE"))
@@ -218,7 +227,7 @@ async def legacy_source_storage(session: AsyncSession, *, staged: bool = False) 
             {"tasks": tasks, "links": links},
         ):
             raise SourceDeleteScopeError()
-        return False
+        return None
     if not await session.scalar(text("SELECT to_regclass('t101_hold.agent_task_sources') IS NOT NULL")):
         raise SourceDeleteScopeError()
     await session.execute(text("LOCK TABLE t101_hold.agent_task_sources IN ACCESS SHARE MODE"))
@@ -234,7 +243,7 @@ async def legacy_source_storage(session: AsyncSession, *, staged: bool = False) 
         await session.execute(text("LOCK TABLE t101_hold.agent_tasks IN SHARE MODE"))
         if await session.scalar(text("SELECT EXISTS (SELECT FROM t101_hold.agent_tasks)")):
             raise RuntimeError("staged_schedule_guard_missing")
-    return False
+    return None
 
 
 async def shared_result_sources(
@@ -263,27 +272,44 @@ async def shared_result_sources(
             )
         )
     )
-    if await legacy_source_storage(session):
-        links = _historical_source_links(tenant_id, list(source_ids))
+    schedule = await _source_schedule(session)
+    if schedule is not None:
+        links = _historical_source_links(schedule, tenant_id, list(source_ids))
         shared.update(await session.scalars(select(links.c.source_id)))
     return shared
 
 
+def _require_reader_scope(tenant_id: int, source_ids: list[int]) -> None:
+    from app.core.tenant_context import current_tenant_id, is_bypass
+
+    selected = current_tenant_id()
+    if (
+        is_bypass()
+        or not valid_source_row_id(selected)
+        or not valid_source_row_id(tenant_id)
+        or selected != tenant_id
+        or not all(map(valid_source_row_id, source_ids))
+    ):
+        raise SourceDeleteScopeError()
+
+
+def schedule_link_table(schedule):
+    """Use the guarded mapper's actual association table, including unresolved endpoints."""
+    return schedule.sources.property.secondary
+
+
 async def current_source_reader_keys(session: AsyncSession, tenant_id: int, source_ids: list[int]):
-    if await legacy_source_storage(session):
-        return source_reader_keys(tenant_id, source_ids)
-    plans = plan_source_readers(tenant_id, source_ids).subquery()
-    return select(plans.c.source_id, plans.c.task_id.label("reader_id")).subquery()
+    _require_reader_scope(tenant_id, source_ids)
+    return _source_reader_keys(await _source_schedule(session), tenant_id, source_ids)
 
 
-def _historical_source_links(tenant_id: int, source_ids: list[int]):
+def _historical_source_links(schedule, tenant_id: int, source_ids: list[int]):
     """Explicit links and lane ownership have different effects on a paused task."""
     from sqlalchemy import literal
 
     from app.models import Source
-    from app.models.scheduling.agent_task import agent_task_sources
 
-    links = agent_task_sources.c
+    links = schedule_link_table(schedule).c
     explicit = (
         select(links.source_id, links.agent_task_id, literal(False).label("owned"))
         .join(Source, Source.id == links.source_id)
@@ -296,61 +322,69 @@ def _historical_source_links(tenant_id: int, source_ids: list[int]):
 
 
 def _other_local_sources(links, tenant_id, source_id):
-    """Only another explicit source in the same workspace preserves the task's scope."""
+    """A detached private link cannot stand in for the last usable source."""
     from app.models import Source
 
     return (
         select(links.agent_task_id)
         .join(Source, Source.id == links.source_id)
-        .where(links.source_id != source_id, Source.tenant_id == tenant_id)
+        .where(links.source_id != source_id, schedule_source_scope(tenant_id, links.agent_task_id))
     )
 
 
-async def source_delete_readers(session: AsyncSession, tenant_id: int, source_ids: list[int]):
-    """Return owner labels and blocking links, or None on verified retirement.
-
-    Keep missing and foreign readers as anonymous holds. Do not fetch payloads
-    or construct partially populated schedule models for the catalog.
-    """
-    if not await legacy_source_storage(session):
-        return None
+async def source_delete_readers(session: AsyncSession, tenant_id: int, source_ids: list[int], *, count_usage=False):
+    """Read blockers, plan counts and optional usage under the same storage check."""
     from sqlalchemy import and_
 
-    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+    _require_reader_scope(tenant_id, source_ids)
+    schedule = await _source_schedule(session)
+    in_plan = await plan_source_counts(session, tenant_id, source_ids)
+    if schedule is None:
+        return None, in_plan, in_plan if count_usage else {}
 
-    refs = _historical_source_links(tenant_id, source_ids)
-    links = agent_task_sources.c
+    refs = _historical_source_links(schedule, tenant_id, source_ids)
+    links = schedule_link_table(schedule).c
     sibling = (
         _other_local_sources(links, tenant_id, refs.c.source_id)
         .where(links.agent_task_id == refs.c.agent_task_id)
         .exists()
     )
-    return (
+    # Unresolved or malformed readers remain anonymous holds.
+    rows = (
         await session.execute(
-            select(refs.c.source_id, refs.c.owned, AgentTask.id, AgentTask.name, AgentTask.is_active)
+            select(refs.c.source_id, refs.c.owned, schedule.id, schedule.name, schedule.is_active)
             .select_from(refs)
-            .outerjoin(AgentTask, and_(AgentTask.id == refs.c.agent_task_id, AgentTask.tenant_id == tenant_id))
-            .where(or_(refs.c.owned, AgentTask.id.is_(None), AgentTask.is_active, ~sibling))
-            .order_by(refs.c.source_id, AgentTask.id)
+            .outerjoin(
+                schedule, and_(schedule.id == refs.c.agent_task_id, schedule.id > 0, schedule.tenant_id == tenant_id)
+            )
+            .where(or_(refs.c.owned, schedule.id.is_(None), schedule.is_active, ~sibling))
+            .order_by(refs.c.source_id, schedule.id)
         )
     ).all()
 
+    usage = {}
+    if count_usage:
+        counts = _reader_counts(_source_reader_keys(schedule, tenant_id, source_ids))
+        usage = dict((await session.execute(counts)).all())
+    return rows, in_plan, usage
 
-def schedule_source_scope(tenant_id: int, task_id: int):
+
+def schedule_source_scope(tenant_id: int, task_id: int, *, source=None):
     """Keep inactive shared history. A private lane needs its exact schedule owner."""
-    from app.models import Source
+    if source is None:
+        from app.models import Source
 
-    return (Source.tenant_id == tenant_id) & or_(
-        Source.lane_private.is_(False) & Source.owner_task_id.is_(None), Source.owner_task_id == task_id
+        source = Source
+    return (source.tenant_id == tenant_id) & or_(
+        source.lane_private.is_(False) & source.owner_task_id.is_(None), source.owner_task_id == task_id
     )
 
 
-def schedule_source_dependency(task_id):
+def schedule_source_dependency(schedule, task_id):
     """Anonymous refusal only. Private ownership can predate the first explicit link."""
     from app.models import Source
-    from app.models.scheduling.agent_task import agent_task_sources
 
-    links = agent_task_sources.c
+    links = schedule_link_table(schedule).c
     return (
         select(links.source_id).where(links.agent_task_id == task_id).exists()
         | select(Source.id).where(Source.owner_task_id == task_id).exists()
@@ -360,7 +394,6 @@ def schedule_source_dependency(task_id):
 async def schedule_has_sources(session: AsyncSession, schedule) -> bool:
     """Check both relationships after locking the exact schedule, including inactive sources."""
     from app.core.tenant_context import current_tenant_id, is_bypass
-    from app.tasks.schedule_storage import require_schedule_storage
 
     tenant = current_tenant_id()
     if (
@@ -370,34 +403,33 @@ async def schedule_has_sources(session: AsyncSession, schedule) -> bool:
         or not valid_source_row_id(schedule.id)
     ):
         raise SourceDeleteScopeError()
-    await require_schedule_storage(session)
-    return await session.scalar(select(schedule_source_dependency(schedule.id)))
+    model = await JobManager._schedule_model(session)
+    return await session.scalar(select(schedule_source_dependency(model, schedule.id)))
 
 
 async def schedule_selection_status(session: AsyncSession, task_id: int, expected: tuple[int, ...]) -> str:
     """Check a live selection and all its readable endpoints in the same statement."""
     from app.core.tenant_context import current_tenant_id, is_bypass
-    from app.tasks.schedule_storage import require_schedule_storage
+    from app.models import Source
 
     tenant = current_tenant_id()
     if is_bypass() or not valid_source_row_id(tenant) or not valid_source_row_id(task_id):
         raise SourceDeleteScopeError()
-    await require_schedule_storage(session)
-    from app.models import Source
-    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
 
-    links = agent_task_sources.c
+    schedule = await JobManager._schedule_model(session)
+    table = schedule_link_table(schedule)
+    links = table.c
     # A missing, inactive or foreign source must not disappear from the comparison.
     rows = (
         await session.execute(
             select(links.source_id, Source.id.label("available_id"))
-            .select_from(AgentTask)
-            .join(agent_task_sources, AgentTask.id == links.agent_task_id)
+            .select_from(schedule)
+            .join(table, schedule.id == links.agent_task_id)
             .outerjoin(
                 Source,
                 (Source.id == links.source_id) & Source.is_active.is_(True) & schedule_source_scope(tenant, task_id),
             )
-            .where(AgentTask.tenant_id == tenant, AgentTask.id == task_id)
+            .where(schedule.tenant_id == tenant, schedule.id == task_id)
             .order_by(links.source_id)
             .limit(len(expected) + 1)
         )
@@ -429,7 +461,6 @@ async def operator_lane_preview(
     from app.core.database import new_session
     from app.core.permissions import require_operator_scope
     from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-    from app.tasks.schedule_storage import require_schedule_storage
 
     require_operator_scope()
     if not is_bypass() or current_tenant_id() is not None:
@@ -438,22 +469,21 @@ async def operator_lane_preview(
     if not valid_source_row_id(task_id):
         raise missing
     async with new_session() as db:
-        await require_schedule_storage(db)
         from app.models import Platform, Source
-        from app.models.scheduling.agent_task import AgentTask, agent_task_sources
 
-        workspace = await db.scalar(select(AgentTask.tenant_id).where(AgentTask.id == task_id))
-        if workspace is None:
+        schedule = await JobManager._schedule_model(db)
+        workspace = await db.scalar(select(schedule.tenant_id).where(schedule.id == task_id))
+        if not valid_source_row_id(workspace):
             raise missing
         if tenant_id is not None and (not valid_source_row_id(tenant_id) or tenant_id != workspace):
             raise ValueError(f"Task {task_id} lives in another workspace")
 
         with tenant_scope(workspace):
-            query = select(AgentTask.name, AgentTask.job_type).where(
-                AgentTask.id == task_id, AgentTask.tenant_id == workspace
+            query = select(schedule.name, schedule.job_type).where(
+                schedule.id == task_id, schedule.tenant_id == workspace
             )
             if import_platform is None:
-                query = query.add_columns(AgentTask.payload["collection"].label("collection"))
+                query = query.add_columns(schedule.payload["collection"].label("collection"))
             row = (await db.execute(query)).one_or_none()
             if row is None:
                 raise missing
@@ -466,15 +496,16 @@ async def operator_lane_preview(
                 Source.lane_private,
                 Platform.platform_type.label("platform"),
             )
-            links = agent_task_sources.c
+            table = schedule_link_table(schedule)
+            links = table.c
             # Keep broken links in the result so a bad sibling cannot turn into an empty selection.
             linked = await db.execute(
                 select(*fields, Source.name)
-                .select_from(AgentTask)
-                .join(agent_task_sources, AgentTask.id == links.agent_task_id)
+                .select_from(schedule)
+                .join(table, schedule.id == links.agent_task_id)
                 .outerjoin(Source, (Source.id == links.source_id) & schedule_source_scope(workspace, task_id))
                 .outerjoin(Platform, Platform.id == Source.platform_id)
-                .where(AgentTask.id == task_id, AgentTask.tenant_id == workspace)
+                .where(schedule.id == task_id, schedule.tenant_id == workspace)
                 .order_by(links.source_id)
             )
             sources = tuple(linked)
@@ -520,11 +551,9 @@ async def source_schedule_readers(
     session: AsyncSession, tenant_id: int, source_id: int, *, source_is_active: bool, with_readiness: bool = False
 ):
     """Read historical labels for analytics, or schedules for detail, within the caller's transaction."""
-    from app.core.tenant_context import current_tenant_id
-
-    if not valid_source_row_id(tenant_id) or current_tenant_id() != tenant_id or not valid_source_row_id(source_id):
-        raise SourceDeleteScopeError()
-    if not await legacy_source_storage(session):
+    _require_reader_scope(tenant_id, [source_id])
+    schedule = await _source_schedule(session)
+    if schedule is None:
         return []
 
     from sqlalchemy import case
@@ -532,26 +561,26 @@ async def source_schedule_readers(
 
     from app.models import AgentScenario, Source
     from app.models.managers.task_inputs import SOURCE_BASED_JOB_TYPES, has_discovery_inputs
-    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
 
-    links = agent_task_sources.c
-    selection = select(links.source_id).where(links.agent_task_id == AgentTask.id)
+    links = schedule_link_table(schedule).c
+    selection = select(links.source_id).where(links.agent_task_id == schedule.id)
     linked = selection.where(links.source_id == source_id).exists()
     applies = linked
     if source_is_active:
         # Any explicit link, even one whose target is no longer visible, rules out the default.
         applies = or_(linked, Source.available_for_task_binding(tenant_id) & ~selection.exists())
     query = (
-        select(AgentTask.id, AgentTask.name, linked.label("linked"))
-        .select_from(AgentTask)
+        select(schedule.id, schedule.name, linked.label("linked"))
+        .select_from(schedule)
         .join(Source, Source.id == source_id)
         .where(
-            Source.tenant_id == tenant_id,
-            AgentTask.tenant_id == tenant_id,
-            AgentTask.job_type.in_(SOURCE_BASED_JOB_TYPES),
+            schedule_source_scope(tenant_id, schedule.id),
+            schedule.tenant_id == tenant_id,
+            schedule.id > 0,
+            schedule.job_type.in_(SOURCE_BASED_JOB_TYPES),
             applies,
         )
-        .order_by(AgentTask.created_at.desc(), AgentTask.id.desc())
+        .order_by(schedule.created_at.desc(), schedule.id.desc())
     )
     if not with_readiness:
         return (await session.execute(query)).all()
@@ -559,7 +588,7 @@ async def source_schedule_readers(
     scenario_active = (
         select(AgentScenario.id)
         .where(
-            AgentScenario.id == AgentTask.agent_scenario_id,
+            AgentScenario.id == schedule.agent_scenario_id,
             AgentScenario.tenant_id == tenant_id,
             AgentScenario.is_active.is_(True),
         )
@@ -568,15 +597,15 @@ async def source_schedule_readers(
     sibling = aliased(Source)
     active_selection = (
         selection.join(sibling, sibling.id == links.source_id)
-        .where(sibling.tenant_id == tenant_id, sibling.is_active.is_(True))
+        .where(schedule_source_scope(tenant_id, schedule.id, source=sibling), sibling.is_active.is_(True))
         .exists()
     )
-    plan = AgentTask.payload["task_plan"]
+    plan = schedule.payload["task_plan"]
     query = query.add_columns(
-        AgentTask.is_active,
-        AgentTask.cron_expr,
-        AgentTask.next_run_at,
-        or_(AgentTask.agent_scenario_id.is_(None), scenario_active).label("scenario_ready"),
+        schedule.is_active,
+        schedule.cron_expr,
+        schedule.next_run_at,
+        or_(schedule.agent_scenario_id.is_(None), scenario_active).label("scenario_ready"),
         active_selection.label("active_selection"),
         case((plan["source_scope"].as_string() == "discovery", plan["collection"])).label("discovery"),
     )
@@ -597,41 +626,43 @@ async def source_schedule_readers(
     ]
 
 
-def source_reader_keys(tenant_id: int, source_ids: list[int]):
+def _source_reader_keys(schedule, tenant_id: int, source_ids: list[int]):
     """Internal reader keys, before task visibility checks. Deduplicate across plans, legacy task aliases and owned lanes."""
     from sqlalchemy import and_, union
 
-    from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
-    from app.models.scheduling.agent_task import AgentTask
+    plans = plan_source_readers(tenant_id, source_ids).subquery()
+    canonical = select(plans.c.source_id, plans.c.task_id.label("reader_id"))
+    if schedule is None:
+        return canonical.subquery()
 
-    legacy = _historical_source_links(tenant_id, source_ids)
+    from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
+
+    legacy = _historical_source_links(schedule, tenant_id, source_ids)
     # Unmapped positive legacy IDs live in a separate (negative) key space.
     readers = (
         select(legacy.c.source_id, func.coalesce(LegacyTaskId.task_id, -legacy.c.agent_task_id).label("reader_id"))
-        .join(AgentTask, AgentTask.id == legacy.c.agent_task_id)
+        .join(schedule, schedule.id == legacy.c.agent_task_id)
         .outerjoin(
             LegacyTaskId,
             and_(
                 LegacyTaskId.tenant_id == tenant_id,
                 LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
-                LegacyTaskId.legacy_id == AgentTask.id,
+                LegacyTaskId.legacy_id == schedule.id,
                 LegacyTaskId.resolution == "mapped",
             ),
         )
-        .where(AgentTask.tenant_id == tenant_id)
+        .where(schedule.tenant_id == tenant_id, schedule.id > 0)
     )
-    plans = plan_source_readers(tenant_id, source_ids).subquery()
-    return union(readers, select(plans.c.source_id, plans.c.task_id)).subquery()
+    return union(readers, canonical).subquery()
 
 
-def source_usage_statement(tenant_id: int, source_ids: list[int]):
-    combined = source_reader_keys(tenant_id, source_ids)
-    return select(combined.c.source_id, func.count()).group_by(combined.c.source_id)
+def _reader_counts(readers):
+    return select(readers.c.source_id, func.count()).group_by(readers.c.source_id)
 
 
 async def plan_source_counts(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> dict[int, int]:
     readers = plan_source_readers(tenant_id, source_ids).subquery()
-    return dict((await session.execute(select(readers.c.source_id, func.count()).group_by(readers.c.source_id))).all())
+    return dict((await session.execute(_reader_counts(readers))).all())
 
 
 async def plan_source_ids(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> set[int]:
@@ -662,8 +693,6 @@ def valid_source_row_id(value: object) -> bool:
 
 
 async def _admit(session: AsyncSession, source_id: int, tenant_id: int):
-    from app.models.managers.job_manager import JobManager
-
     if not valid_source_row_id(source_id) or not valid_source_row_id(tenant_id):
         raise ValueError("source_scope_invalid")
     # Keep the plan holder and workspace ahead of any membership, source or task locks.
@@ -674,14 +703,13 @@ async def _locked_source_links(
     session: AsyncSession, source: Source
 ) -> tuple[tuple[int, int | None], ...] | SourceDeleteBlocked:
     """Check historical readers only while their store exists, under the source lock."""
-    if not await legacy_source_storage(session):
+    schedule = await _source_schedule(session)
+    if schedule is None:
         if source.owner_task_id is not None:
             raise SourceDeleteScopeError()
         return ()
 
-    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
-
-    links = agent_task_sources.c
+    links = schedule_link_table(schedule).c
     linked_ids = set(await session.scalars(select(links.agent_task_id).where(links.source_id == source.id)))
     # An owner may already read a private lane before its first explicit link.
     task_ids = linked_ids.copy()
@@ -689,12 +717,14 @@ async def _locked_source_links(
         task_ids.add(source.owner_task_id)
     if not task_ids:
         return ()
+    if not all(map(valid_source_row_id, task_ids)):
+        raise SourceDeleteScopeError()
 
     readers = (
         await session.execute(
-            select(AgentTask.id, AgentTask.name, AgentTask.is_active)
-            .where(AgentTask.tenant_id == source.tenant_id, AgentTask.id.in_(task_ids))
-            .order_by(AgentTask.id)
+            select(schedule.id, schedule.name, schedule.is_active)
+            .where(schedule.tenant_id == source.tenant_id, schedule.id.in_(task_ids))
+            .order_by(schedule.id)
             .with_for_update()
         )
     ).all()
@@ -744,7 +774,6 @@ async def _inspect_source(
 ) -> _Candidate | SourceDeleteBlocked | None:
     """Under the admission gate, lock the source and its linked readers in that order. Never write here."""
     from app.models import Source
-    from app.models.managers.job_manager import JobManager
 
     source = (
         await session.execute(

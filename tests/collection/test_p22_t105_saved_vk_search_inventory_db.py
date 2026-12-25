@@ -10,7 +10,7 @@ from app.core.database import async_session_maker
 from app.models import AgentTask, CollectedItem, Platform, Source
 from app.models.planner import Task, TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.collection.planner import query_source_spec
-from app.services.collection.source_deletion import plan_source_counts, source_reader_keys
+from app.services.collection.source_deletion import current_source_reader_keys, plan_source_counts
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.types import PlatformType, SourceType
 
@@ -122,7 +122,7 @@ async def _assert_inventory(tenant_id, source_ids, *, reader_pairs, plan_counts)
     before = await _snapshot(tenant_id)
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION READ ONLY"))
-        readers = source_reader_keys(tenant_id, source_ids)
+        readers = await current_source_reader_keys(db, tenant_id, source_ids)
         actual = (await db.execute(select(readers.c.source_id, readers.c.reader_id))).all()
         assert sorted(actual) == sorted(reader_pairs)
         assert await plan_source_counts(db, tenant_id, source_ids) == plan_counts

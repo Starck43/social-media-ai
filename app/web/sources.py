@@ -272,9 +272,7 @@ async def _source_hints(session, sources, *, can_view_legacy, identity, count_us
     from app.core.tenant_context import current_tenant_id
     from app.services.collection.source_deletion import (
         SourceDeleteScopeError,
-        plan_source_counts,
         source_delete_readers,
-        source_usage_statement,
         valid_source_row_id,
     )
 
@@ -286,13 +284,10 @@ async def _source_hints(session, sources, *, can_view_legacy, identity, count_us
     ):
         raise SourceDeleteScopeError()
     ids = [source.id for source in sources]
-    rows = await source_delete_readers(session, tenant_id, ids)
+    rows, in_plan, usage = await source_delete_readers(
+        session, tenant_id, ids, count_usage=count_usage and can_view_legacy and identity is not None
+    )
     legacy = rows is not None
-    in_plan = await plan_source_counts(session, tenant_id, ids)
-    usage = {}
-    if count_usage and can_view_legacy and identity is not None:
-        usage = dict((await session.execute(source_usage_statement(tenant_id, ids))).all()) if legacy else in_plan
-
     rows = rows or ()
     task_ids = {row.id for row in rows if row.id is not None}
     hidden = await _hidden_schedule_ids(session, tenant_id, task_ids, identity) if can_view_legacy else task_ids

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
 from app.services.collection.source_deletion import (
+    schedule_link_table,
     schedule_source_dependency,
     schedule_source_scope,
     valid_source_row_id,
@@ -62,7 +63,7 @@ def recurring_user_schedule_count(tenant_id: int):
         AgentTask.cooldown_seconds.is_(None),
         AgentTask.rate_limit_per_hour.is_(None),
         or_(AgentTask.trigger_config.is_(None), AgentTask.trigger_config.cast(JSONB).in_([{}, JSONB.NULL])),
-        ~schedule_source_dependency(AgentTask.id),
+        ~schedule_source_dependency(AgentTask, AgentTask.id),
         ~AgentTask.dry_run,
     )
     return (
@@ -330,12 +331,11 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
                 from app.services.planner.legacy_migration import compatibility_writer
 
-                from ..scheduling.agent_task import agent_task_sources
                 from .job_manager import JobManager
 
                 await JobManager().delete_pending_for_task(db, tenant_id=task.tenant_id, task_id=task_id)
                 await db.execute(
-                    pg_insert(agent_task_sources)
+                    pg_insert(schedule_link_table(self.model))
                     .values([{"agent_task_id": task_id, "source_id": source_id} for source_id in added])
                     .on_conflict_do_nothing()
                 )
@@ -351,12 +351,12 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
     async def _source_ids(self, session: AsyncSession, task_id: int) -> list[int]:
         """After admission, check every sibling without losing inactive history."""
         from ..collection.source import Source
-        from ..scheduling.agent_task import agent_task_sources
 
-        links = agent_task_sources.c
+        table = schedule_link_table(self.model)
+        links = table.c
         rows = await (
             self.filter(session=session, id=task_id)
-            .join(agent_task_sources, self.model.id == links.agent_task_id)
+            .join(table, self.model.id == links.agent_task_id)
             .outerjoin(Source, (Source.id == links.source_id) & schedule_source_scope(self.model.tenant_id, task_id))
             .values(self.model.id, Source.id.label("available_id"))
             .order_by(links.source_id)

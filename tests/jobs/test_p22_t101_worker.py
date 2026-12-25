@@ -514,3 +514,24 @@ async def test_telegram_rejects_out_of_range_claim_before_job_lookup(drill, work
             with observed_sql() as statements, pytest.raises(AuthorizationUnavailable):
                 await _capture_execution(db, selection, replace(claim, agent_task_id=2**31))
             assert not statements
+
+
+async def test_direct_replay_cannot_detach_a_canonical_run(workspace, provider):
+    receipt = await _manual(workspace)
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, receipt.job_id)
+        # A drifted discriminator must not turn a canonical receipt into
+        # an ordinary, independently executable replay.
+        job.job_type = "learn"
+        job.status = "done"
+        job.result = {}
+        job.payload = {}
+        tenant = job.tenant_id
+    with workspace.scope(), observed_schedule_imports() as imports:
+        with pytest.raises(ValueError, match="из Jobs"):
+            await JobManager().enqueue_replay(receipt.job_id, initiated_by_user_id=workspace.user.id)
+    assert not imports
+    async with async_session_maker() as db:
+        assert list(await db.scalars(select(Job.id).filter_by(tenant_id=tenant))) == [receipt.job_id]
+        assert (await db.get(TaskRun, receipt.run_id)).job_id == receipt.job_id
+    provider.assert_not_called()

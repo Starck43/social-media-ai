@@ -8,6 +8,7 @@ scripts.transfer_system_schedule inspect. No result authorizes a switch.
 import argparse
 import asyncio
 import json
+import logging
 import re
 
 from sqlalchemy import text
@@ -236,4 +237,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # Keep SQLAlchemy echo and bound identifiers out of both CLI streams, even with DEBUG enabled.
+    logging.disable(logging.CRITICAL)
     main()

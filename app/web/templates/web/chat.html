@@ -183,7 +183,7 @@
                 </article>
             </template>
         </div>
-        <!-- Messages area: scrolls with the whole page container -->
+        <!-- Embedded history scrolls independently; full chat uses the page scrollport. -->
         <div
             class="chat-messages min-h-0 flex-1 space-y-4{% if is_embedded %} chat-messages--embedded{% endif %}" role="log" aria-live="polite"
             {% if is_embedded %}:class="{ 'chat-messages--populated': messages.length || sending }"{% endif %}
@@ -192,7 +192,7 @@
         >
             <button type="button" class="ui-control" x-cloak x-show="older" :disabled="paging || pending"
                     @click="loadOlder('messages')">Предыдущие сообщения</button>
-                {% if is_embedded and task_chat_intro_empty | default(false) and user and tenant %}
+            {% if is_embedded and task_chat_intro_empty | default(false) and user and tenant %}
             <aside class="chat-task-intro ui-surface-subtle" data-task-chat-intro x-ref="taskIntro"
                    data-dismiss-key="chat:task-intro:{{ user.id }}:{{ tenant.id }}:{{ conversation.task_id }}"
                    x-show="taskIntroVisible && !conversationLoading && !pending" x-cloak>
@@ -204,7 +204,7 @@
                         aria-label="Скрыть подсказку «Помощник по задаче»" title="Скрыть подсказку">{{ icon('close') }}</button>
             </aside>
             {% endif %}
-        <!-- Empty state -->
+            <!-- Empty state -->
             <div x-show="messages.length === 0 && !conversationLoading"
                  class="chat-empty-state flex h-full min-h-48 flex-col items-center justify-center text-center">
                 <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-cyan-500/10">

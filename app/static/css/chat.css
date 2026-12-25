@@ -233,6 +233,7 @@ body[data-shell-section="chat"] .shell-page-context:has(#chat-main-status) { mar
     display: flex;
     flex-direction: column;
 }
+.ui-shell .chat-window .chat-messages--embedded .chat-task-intro { margin-top: 0; }
 .chat-messages--embedded .chat-empty-state {
     display: grid;
     justify-items: center;

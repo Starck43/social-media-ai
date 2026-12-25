@@ -441,7 +441,7 @@
                 dock.classList.add('is-open');
             }
             toggleBtn.setAttribute('aria-expanded', 'true');
-            if (inputEl && !sendBtn?.disabled) {
+            if (inputEl && !sendBtn?.disabled && !window.matchMedia?.('(pointer: coarse)').matches) {
                 inputEl.focus();
             } else {
                 dock.querySelector('[data-chat-dock-close]')?.focus();

@@ -583,7 +583,9 @@ dialog.shell-right-panel {
 
 dialog.chat-dock-drawer {
 	box-sizing: border-box;
-	padding: 16px;
+	/* A top-layer drawer is outside the shell's safe-area gutters. */
+	padding: max(1rem, env(safe-area-inset-top)) max(1rem, var(--shell-safe-right))
+		max(1rem, env(safe-area-inset-bottom)) max(1rem, var(--shell-safe-left));
 	border-radius: var(--ui-radius-card) 0 0 var(--ui-radius-card);
 	box-shadow: -12px 0 40px rgb(2 6 23 / .45);
 	overflow: hidden;
@@ -620,6 +622,7 @@ dialog.chat-dock-drawer[open] {
 }
 
 .chat-dock-body {
+	overflow-y: auto;
 	flex: 1 1 0;
 	min-height: 0;
 	display: flex;
@@ -639,6 +642,18 @@ dialog.chat-dock-drawer[open] {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
+}
+
+.chat-dock-messages:has([data-dock-placeholder]) {
+	flex: none;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+}
+
+.chat-dock-body:has([data-dock-placeholder]) .chat-dock-input {
+	min-height: clamp(4.5rem, 14dvh, 8rem);
 }
 
 .chat-dock-composer {
@@ -680,15 +695,6 @@ dialog.chat-dock-drawer[open] {
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-}
-
-.ui-shell .chat-dock-send {
-	min-height: 36px;
-	height: 36px;
-	padding: 0 12px;
-	border-radius: var(--ui-radius-control);
-	font-size: 12px;
-	font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {

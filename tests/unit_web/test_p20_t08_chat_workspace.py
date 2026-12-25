@@ -318,8 +318,8 @@ def test_chat_template_renders_boundary_badge_chips_quick_actions_and_four_tabs(
         'href="/web/settings?tab=connections"'
         in rendered.split('id="chat-workspace-panel"', 1)[1].split("</dialog>", 1)[0]
     )
-    assert "data-chat-model" in rendered
-    assert "Модель: ZRO/deepseek-v4.1-flash (автовыбор)" in rendered
+    assert "data-chat-model " not in rendered
+    assert 'class="chat-model-trigger-label">ZRO/deepseek-v4.1-flash</span>' in rendered
     # No routing jargon in the heading: only a restricted route is labelled, in plain words.
     assert "data-chat-boundary-badge" not in rendered
     assert "Контур:" not in rendered
@@ -376,9 +376,9 @@ def test_object_page_renders_ask_agent_dock_with_boundary_refusal_and_escape():
     assert "initChatDock" in js_src
     assert "event.key === 'Escape'" in js_src
     assert "boundary !== 'cloud'" in js_src
-    # The dock hands focus into the dock itself on open: the chat input when
-    # sending is enabled, otherwise the close button as the first stop.
-    assert "if (inputEl && !sendBtn?.disabled)" in js_src
+    # Opening on a coarse pointer must not activate the software keyboard.
+    # T152 checks the actual focused elements on desktop and phone.
+    assert "!sendBtn?.disabled" in js_src and "(pointer: coarse)" in js_src
     assert "inputEl.focus()" in js_src
     assert "dock.querySelector('[data-chat-dock-close]')?.focus()" in js_src
 

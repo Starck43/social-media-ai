@@ -53,29 +53,26 @@
 {% endblock %}
 
 {% block page_heading %}Чат с агентом{% endblock %}
-{% block page_context %}
-{% set cm = chat_model if chat_model is defined and chat_model else none %}
-{% set model_prefix = 'Модель: ' %}
-{% set model_auto_suffix = ' (автовыбор)' %}
-<span id="chat-main-status"></span><span class="chat-model-line" data-chat-model data-label-prefix="{{ model_prefix }}" data-auto-suffix="{{ model_auto_suffix }}">{% if cm and cm.label %}{{ model_prefix ~ cm.label ~ (model_auto_suffix if cm.is_auto else '') }}{% else %}Модель не выбрана{% endif %}</span>
-{% endblock %}
+{% block page_context %}<span id="chat-main-status"></span>{% endblock %}
 {% block content %}
 {% set is_embedded = request.query_params.get('embedded') == '1' %}
 <div class="chat-page flex flex-col" x-data="chatApp()">
-    {# The shell page heading owns the title; only the workspace controls move into
-       its action row, so there is one heading text and one line of controls. #}
+    {# Same actions, one visible placement: header on desktop, composer on compact screens. #}
+    {% macro chat_utilities() %}
+        {% if can_select_chat_model | default(false) %}
+        <button type="button" class="ui-button ui-button-quiet ui-button-icon" @click="$refs.chatParameters.showModal()"
+                aria-label="Параметры чата" title="Параметры чата">{{ icon('sliders') }}</button>
+        {% endif %}
+        <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')"
+                aria-label="Очистить чат" title="Очистить чат">{{ icon('broom') }}</button>
+    {% endmacro %}
     {% if not is_embedded %}
     <template x-teleport="#chat-main-status">
-        <span class="ui-badge mr-2" x-show="isGeneralChat()" x-cloak>Основной чат</span>
+        <span class="ui-badge" x-show="isGeneralChat()" x-cloak>Основной чат</span>
     </template>
     <template x-teleport="#page-actions">
         <div class="chat-header-actions" data-chat-header-actions>
-            {% if can_select_chat_model | default(false) %}
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon" @click="$refs.chatParameters.showModal()"
-                    aria-label="Параметры чата" title="Параметры чата">{{ icon('sliders') }}</button>
-            {% endif %}
-            <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')"
-                    aria-label="Очистить чат" title="Очистить чат">{{ icon('broom') }}</button>
+            {{ chat_utilities() }}
             <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel($event.currentTarget)"
                     aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
                     :aria-label="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'"
@@ -200,7 +197,7 @@
         </div>
         <!-- Messages area: scrolls with the whole page container -->
         <div
-            class="chat-messages min-h-0 flex-1 space-y-4 p-4 md:p-5" role="log" aria-live="polite"
+            class="chat-messages min-h-0 flex-1 space-y-4{% if is_embedded %} chat-messages--embedded{% endif %}" role="log" aria-live="polite"
             :aria-busy="pending"
             x-ref="messages" {% if is_embedded %}tabindex="0" aria-label="История сообщений"{% endif %}
         >
@@ -471,6 +468,7 @@
                 <button type="button" class="ui-button ui-button-quiet" x-show="isGeneralChat()" x-cloak
                         aria-controls="chat-quick-commands" :aria-expanded="commandsOpen"
                         @click="commandsOpen = !commandsOpen">{{ icon('list') }} Команды</button>
+                <div class="chat-composer-utilities">{{ chat_utilities() }}</div>
             </div>
             <div id="chat-quick-commands" class="chat-suggestions" data-chat-quick-actions x-show="isGeneralChat() && (!compactContext || commandsOpen)" x-cloak role="group" aria-label="Быстрые команды">
                 <button type="button" class="ui-button" data-quick-action="prepare-task" @click="draftAction(starters[2].text)" :disabled="pending || awaitingConfirmation">
@@ -508,7 +506,7 @@
                 x-ref="input"
                 @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); sendMessage(); }"
                 @input="resizeInput()" :disabled="pending" aria-describedby="chat-input-hint"
-                class="chat-input"
+                class="chat-input ui-composer-input"
             ></textarea>
             <div class="chat-composer-bar">
                 <div class="chat-composer-tools">
@@ -531,7 +529,7 @@
                             :aria-label="attachmentEnabled() ? 'Прикрепить фото или документ' : 'Прикрепить файл — о доступности'"
                             title="Фото и документы">{{ icon('clip') }}</button>
                 </div>
-                <button type="button" class="ui-button ui-button-icon chat-send" :class="sending ? 'chat-send-stop' : 'ui-button-primary'"
+                <button type="button" class="ui-button ui-button-icon ui-composer-send chat-send" :class="sending ? 'chat-send-stop' : 'ui-button-primary'"
                         @click="sending ? stopGeneration() : sendMessage()"
                         :disabled="(pending && !sending) || (!sending && (modelSaving || modelUnsynced || attachmentModelIssue())) || conversationLoading || isLocalOnlyBlocked() || conversationBlocked()"
                         :aria-label="sending ? 'Остановить генерацию' : 'Отправить сообщение'"

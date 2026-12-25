@@ -106,7 +106,7 @@
                 data-dock-input
                 aria-label="Вопрос агенту по объекту"
                 placeholder="Спросите агента по текущему контексту…"
-                class="chat-dock-input"
+                class="chat-dock-input ui-composer-input"
             ></textarea>
             <div class="chat-dock-composer-bar">
                 <a
@@ -117,8 +117,9 @@
                 <button
                     type="submit"
                     data-dock-send
-                    class="ui-button ui-button-primary chat-dock-send"
-                >Отправить в чат</button>
+                    class="ui-button ui-button-primary ui-button-icon ui-composer-send"
+                    aria-label="Отправить в чат" title="Отправить в чат"
+                >{{ icon('send') }}</button>
             </div>
         </form>
     </div>

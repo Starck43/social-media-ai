@@ -405,3 +405,77 @@ async def test_registered_schedule_list_and_csv_through_contraction(detail_recor
                 )
             )
     await read(expected)
+
+
+@pytest.mark.parametrize("change", ["user", "workspace", "membership", "role", "platform"])
+async def test_operator_approval_cannot_outlive_active_grants(change):
+    from app.models import PlatformRole, Tenant, TenantUser, WorkspaceRole
+
+    async with console() as (_, user, tenant):
+        actor = await _operator(user)
+        job = await seed(user, tenant, "done")
+        stamp = operator_stamp(job)
+        with tenant_scope(tenant), permission_scope(actor, is_owner=True):
+            async with async_session_maker() as db, db.begin():
+                assert await available_operations(db, job) == ("replay", "delete")
+                if change == "workspace":
+                    row = await db.get(Tenant, tenant)
+                elif change in ("role", "membership"):
+                    row = await db.scalar(
+                        select(TenantUser).filter_by(user_id=user.id, tenant_id=tenant, channel="web")
+                    )
+                else:
+                    row = await db.get(User, user.id)
+                if change in ("role", "platform"):
+                    original = row.role_id
+                    model, name = (WorkspaceRole, "viewer") if change == "role" else (PlatformRole, "user")
+                    row.role_id = await db.scalar(select(model.id).filter_by(codename=name))
+                else:
+                    row.is_active = False
+            try:
+                assert not await Job.objects.delete_manual_receipt(job.id, expected_operator_state=stamp)
+                assert (await reload_job(job)).status == "done"
+            finally:
+                async with async_session_maker() as db, db.begin():
+                    target = await db.get(type(row), row.id)
+                    if change in ("role", "platform"):
+                        target.role_id = original
+                    else:
+                        target.is_active = True
+
+
+async def test_operator_does_not_offer_actions_on_stale_or_missing_row():
+    from sqlalchemy import delete
+
+    async with console() as (_, user, tenant):
+        job = await seed(user, tenant, "done")
+        with tenant_scope(tenant), permission_scope(await _operator(user), is_owner=True):
+            async with async_session_maker() as db:
+                cached = await db.get(Job, job.id)
+                async with async_session_maker() as writer, writer.begin():
+                    await writer.execute(update(Job).filter_by(id=job.id).values(payload={"changed": True}))
+                assert await available_operations(db, cached) == ()
+                current = await reload_job(job)
+                assert await available_operations(db, current) == ("replay", "delete")
+                async with async_session_maker() as writer, writer.begin():
+                    await writer.execute(delete(Job).filter_by(id=job.id))
+                assert await available_operations(db, current) == ()
+
+
+async def test_invalid_operator_ids_are_refused_before_sql():
+    from types import SimpleNamespace
+
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    async with console() as (_, user, tenant):
+        job = await seed(user, tenant, "done")
+        with tenant_scope(tenant), permission_scope(await _operator(user), is_owner=True):
+            async with async_session_maker() as db:
+                with observed_schedule_imports() as imports, observed_sql() as statements:
+                    for key in (True, 0, -1, 2**31):
+                        snapshot = SimpleNamespace(**(vars(job) | {"id": key}))
+                        assert await available_operations(db, snapshot) == ()
+                        assert not await Job.objects.delete_manual_receipt(
+                            key, expected_operator_state=operator_stamp(job)
+                        )
+                    assert not statements and not imports

@@ -167,3 +167,55 @@ async def test_signed_brief_cannot_borrow_a_native_identity(personal_world):
         async with without_schedules(seal=True):
             assert await _rights(old, owner) is None
             assert await _rights(native, owner) is None
+
+
+@pytest.mark.parametrize("change", ["foreign", "actor", "revoked", "bypass", "role"])
+async def test_issued_link_cannot_reuse_a_previous_identity(personal_world, change):
+    from app.services.notifications.attention import schedule_destinations
+    from app.types import ActionType
+
+    world = personal_world
+    tenant, other = world.tenants
+    owner, alternate = world.users[:2]
+    with tenant_scope(tenant.id), permission_scope(owner, member_grants=workspace_grants("owner")):
+        target = await task_service.create(CreateTask(title="Private", visibility="private"))
+        async with async_session_maker() as db, db.begin():
+            identity = await task_service.action_actor(db, ActionType.VIEW, member_channel="web")
+            db.add(LegacyTaskId(tenant_id=tenant.id, legacy_namespace="agent", legacy_id=17, task_id=target.id))
+        if change in ("revoked", "role"):
+            async with async_session_maker() as db, db.begin():
+                member = await db.get(TenantUser, world.memberships[0].id)
+                if change == "revoked":
+                    member.is_active = False
+                else:
+                    member.role_id = world.roles["viewer"].id
+        scope = other.id if change == "foreign" else tenant.id
+        actor = alternate if change == "actor" else owner
+        with (
+            tenant_scope(scope, bypass=change == "bypass"),
+            permission_scope(actor, member_grants=workspace_grants("owner")),
+        ):
+            async with async_session_maker() as db:
+                assert await schedule_destinations(db, identity, {17}) == {}
+
+
+async def test_schedule_numbers_stay_within_the_issued_namespace(personal_world):
+    from app.services.notifications.attention import schedule_destinations
+    from app.types import ActionType
+    from tests.shared.maintenance_storage import observed_schedule_imports, observed_sql
+
+    tenant, actor = personal_world.tenants[0], personal_world.users[0]
+    with tenant_scope(tenant.id), permission_scope(actor, member_grants=workspace_grants("owner")):
+        target = await task_service.create(CreateTask(title="Exact alias"))
+        async with async_session_maker() as db:
+            identity = await task_service.action_actor(db, ActionType.VIEW, member_channel="web")
+            db.add_all(
+                LegacyTaskId(tenant_id=tenant.id, legacy_namespace="agent", legacy_id=key, task_id=target.id)
+                for key in (13, 2**31)
+            )
+            await db.flush()
+            with observed_schedule_imports() as imports, observed_sql() as statements:
+                assert await schedule_destinations(db, identity, {2**31}) == {}
+                assert await schedule_destinations(db, identity, {True, 0, -1, "1", 2**64}) == {}
+                assert not statements and not imports
+            assert await schedule_destinations(db, identity, {13, 2**31}) == {13: f"/web/tasks/{target.id}"}

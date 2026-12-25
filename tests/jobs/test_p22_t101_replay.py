@@ -241,3 +241,37 @@ async def test_private_release_fences_replay_before_and_after_admission(drill, w
             assert (await db.get(Job, parent.id)).payload == parent.payload
             ids = set(await db.scalars(select(Job.id).filter_by(tenant_id=tenant)))
             assert ids == ({parent.id, replay.id} if queued else {parent.id})
+
+
+@pytest.mark.parametrize("case", ["foreign", "bypass", "overflow"])
+async def test_retention_refuses_wrong_workspace_before_sql(drill, workspace, case):
+    from app.core.tenant_context import tenant_scope
+    from tests.shared.maintenance_storage import observed_sql
+
+    tenant, foreign = (row.id for row in workspace.tenants)
+    scope = tenant_scope(tenant, bypass=True) if case == "bypass" else workspace.scope()
+    with scope, observed_schedule_imports() as imports, observed_sql() as statements:
+        if case == "overflow":
+            with pytest.raises(ValueError):
+                await cleanup_terminal_job_history(tenant_id=2**31)
+        else:
+            with pytest.raises(PermissionError):
+                await _history_policy(foreign if case == "foreign" else tenant)
+        assert not statements and not imports
+
+
+async def test_retention_only_reads_job_history_overrides(drill, workspace):
+    from tests.shared.maintenance_storage import observed_sql
+
+    with workspace.scope():
+        for mode in ("job_history", "data"):
+            await create_legacy_schedule(
+                name=mode,
+                job_type="prune",
+                cron_expr="0 9 * * *",
+                payload={"mode": mode, "success_hours": 3},
+            )
+        with observed_sql() as statements:
+            assert await _history_policy(workspace.tenants[0].id) == (3, 24)
+        reads = [q for q in statements if "FROM t12_drill.agent_tasks" in q]
+        assert len(reads) == 1 and "payload ->>" in reads[0]

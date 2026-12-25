@@ -3,6 +3,7 @@
 import pytest
 from sqlalchemy import select, text
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import Job, MorningBriefSettings, NotificationReceipt, Platform, Source, Tenant, TenantUser
 from app.models.billing.billing import PersonalBillingAccount
@@ -21,6 +22,12 @@ from tests.social.test_p22_t98_protected_brief_db import protected_target as pro
 
 __all__ = ["brief_world", "lane", "personal_world", "protected_target"]
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@pytest.fixture(autouse=True)
+def named_protected_schema():
+    if settings.DB_SCHEMA != "t98_protected_drill":
+        pytest.skip("requires the named private protected rehearsal")
 
 
 async def _inspect(db, case, alias):

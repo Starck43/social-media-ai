@@ -5,7 +5,7 @@ from hmac import compare_digest, digest
 from json import dumps
 
 from itsdangerous import BadData, URLSafeTimedSerializer
-from sqlalchemy import literal_column, select
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
@@ -90,13 +90,16 @@ def valid_definition(task, selected, proof):
 
 async def authority(db, task, schedule, *, recipient=None):
     """Resolve exact current first-cohort owner, membership, payer and plan under the workspace lock."""
-    from app.models.scheduling.agent_task import agent_task_sources
+    from app.services.collection.source_deletion import schedule_selection_status
     from app.services.social.native_morning_brief import _recipient
 
     enabled()
     if recipient is None:
         recipient = await db.scalar(
-            select(User).filter_by(id=schedule.user_id, is_active=True).with_for_update(read=True, nowait=True)
+            select(User)
+            .filter_by(id=schedule.user_id, is_active=True)
+            .with_for_update(read=True, nowait=True)
+            .execution_options(populate_existing=True)
         )
     workspace, member, role, grants = await _recipient(db, schedule, recipient, nowait=True)
     require(
@@ -113,11 +116,13 @@ async def authority(db, task, schedule, *, recipient=None):
         .order_by(TaskBillingPayer.consent_version.desc())
         .limit(1)
         .with_for_update(read=True, nowait=True)
+        .execution_options(populate_existing=True)
     )
     account = await db.scalar(
         select(PersonalBillingAccount)
         .filter_by(user_id=schedule.user_id, is_active=True, policy_version=POLICY_VERSION)
         .with_for_update(read=True, nowait=True)
+        .execution_options(populate_existing=True)
     )
     require(
         consent is not None
@@ -131,7 +136,9 @@ async def authority(db, task, schedule, *, recipient=None):
     except (PermissionError, PersonalBillingUnavailable):
         raise ProtectedBriefHeld(HOLD) from None
     require(payer.id == account.id and payer.user_id == schedule.user_id)
-    require(await db.scalar(select(agent_task_sources.c.source_id).filter_by(agent_task_id=task.id).limit(1)) is None)
+    # The exact alias is locked in this workspace. No source link, including
+    # a dangling or inactive one, may be silently excluded from the check.
+    require(await schedule_selection_status(db, task.id, ()) == "available")
     return (
         member.id,
         _utc(member.updated_at),
@@ -185,15 +192,12 @@ async def _reviewable(db, tenant, user_id, alias_id, expected_due, now):
     recipient = await _admission_fence(db, tenant, user_id, protected=True)
     require(await brief_writer.get_writer(db, tenant, user_id, alias_id=alias_id) is None)
     require(not await brief_writer._slots(db, tenant, user_id))
-    task, schedule, prior = await brief_writer._enrollment_alias(db, tenant, user_id, expected_due, protected=True)
+    task, schedule, prior, version = await brief_writer._enrollment_alias(
+        db, tenant, user_id, expected_due, protected=True
+    )
     require(task.id == alias_id)
     proof = await authority(db, task, schedule, recipient=recipient)
     await brief_writer._switch_history(db, task, schedule, prior, expected_due, expected_due, now, protected=True)
-    from app.models import AgentTask
-
-    version = await db.scalar(
-        select(literal_column("agent_tasks.xmin::text")).select_from(AgentTask).filter_by(tenant_id=tenant, id=alias_id)
-    )
     require(isinstance(version, str))
     return task, schedule, prior, proof, _confirmation_stamp(task, schedule, expected_due, prior, proof, version)
 

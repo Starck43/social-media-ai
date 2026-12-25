@@ -3,11 +3,12 @@
 from datetime import datetime, timedelta
 from hashlib import sha256
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import literal_column, or_, select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
+from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.progress import current_claim
 from app.models import (
     ActionAuditEvent,
@@ -19,6 +20,7 @@ from app.models import (
     NotificationReceipt,
     User,
 )
+from app.models.managers.job_manager import valid_job_key
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_schedule as legacy
 from app.services.social.brief_history import _message_token
@@ -85,6 +87,7 @@ async def get_writer(db, tenant_id, user_id, *, alias_id=None, settings_id=None,
             .where(or_(*keys))
             .limit(2)
             .with_for_update(nowait=nowait)
+            .execution_options(populate_existing=True)
         )
     )
     _require(len(matches) <= 1 and (not matches or matches[0].user_id == user_id), "brief_writer_identity_changed")
@@ -115,19 +118,59 @@ def _plain_alias(task):
     )
 
 
-async def _locked_alias(db, tenant, *, read, nowait):
-    """A transfer or enrolled writer always requires the original schedule."""
-    from app.tasks.schedule_storage import legacy_schedules_available
+async def _alias_model(db, tenant_id, *, allow_parked):
+    """Check the caller's workspace and storage before touching the old model."""
+    from app.tasks.maintenance import check_guards
 
-    _require(await legacy_schedules_available(db), "brief_writer_alias_unproven")
+    selected = current_tenant_id()
+    _require(
+        not is_bypass() and valid_job_key(selected) and valid_job_key(tenant_id) and selected == tenant_id,
+        "brief_writer_alias_unproven",
+    )
+    if not await check_guards(db, allow_parked=allow_parked):
+        return None
     from app.models import AgentTask
 
+    return AgentTask
+
+
+async def active_name_conflict(db, tenant_id, user_id):
+    """Even a repurposed active namesake hides the saved Inbox time."""
+    model = await _alias_model(db, tenant_id, allow_parked=True)
+    if model is None:
+        return False
+    namesake = select(model.id).filter_by(tenant_id=tenant_id, name=f"Morning social brief [{user_id}]", is_active=True)
+    return await db.scalar(select(namesake.exists()))
+
+
+async def require_no_legacy_owner(db, tenant_id, user_id):
+    """Check signed ownership even on inactive rows. Parking cannot authorize a new writer."""
+    model = await _alias_model(db, tenant_id, allow_parked=False)
+    if model is None:
+        return
+    # Project current signed inputs without reusing a cached mutable schedule.
+    query = select(model.id, model.tenant_id, model.job_type, model.payload, model.cron_expr).filter_by(
+        tenant_id=tenant_id, job_type=_LEGACY_JOB
+    )
+    for alias in await db.execute(query):
+        try:
+            caller = legacy.schedule_for_task(alias)
+        except ValueError:
+            raise PermissionError("native_brief_legacy_history_unresolved") from None
+        _require(caller.user_id != user_id, "native_brief_legacy_owner_present")
+
+
+async def _locked_alias(db, tenant, *, read, nowait):
+    """Lock the sole writer and read its confirmation version from the same row."""
+    model = await _alias_model(db, tenant, allow_parked=True)
+    _require(model is not None, "brief_writer_alias_unproven")
     aliases = (
-        await db.scalars(
-            select(AgentTask)
+        await db.execute(
+            select(model, literal_column(f"{model.__tablename__}.xmin::text"))
             .filter_by(tenant_id=tenant, job_type=_LEGACY_JOB)
             .limit(2)
             .with_for_update(read=read, nowait=nowait)
+            .execution_options(populate_existing=True)
         )
     ).all()
     _require(len(aliases) == 1, "brief_writer_alias_unproven")
@@ -139,13 +182,14 @@ async def _pair(db, selected, *, writer):
     from app.services.social.native_morning_brief import _definition, _recipient
 
     is_protected = protected.bound(selected.definition_hash)
-    task = await _locked_alias(db, selected.tenant_id, read=True, nowait=is_protected)
+    task, _ = await _locked_alias(db, selected.tenant_id, read=True, nowait=is_protected)
     _require(task.id == selected.alias_id, "brief_writer_alias_unproven")
     schedule = _signed(task)
     row = await db.scalar(
         select(MorningBriefSettings)
         .filter_by(id=selected.settings_id, tenant_id=selected.tenant_id, user_id=selected.user_id)
         .with_for_update(nowait=is_protected)
+        .execution_options(populate_existing=True)
     )
     _require(
         row is not None
@@ -182,7 +226,12 @@ async def _pair(db, selected, *, writer):
     else:
         _require(_hash(task) == selected.definition_hash, "brief_writer_pair_changed")
         await _private(db)
-        user = await db.scalar(select(User).filter_by(id=schedule.user_id, is_active=True).with_for_update(read=True))
+        user = await db.scalar(
+            select(User)
+            .filter_by(id=schedule.user_id, is_active=True)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
         await _recipient(db, schedule, user)
     return task, row, schedule
 
@@ -299,6 +348,7 @@ async def _receipt(db, schedule, job, origin, due, *, nowait=False):
             notification_type=NotificationType.SYSTEM_UPDATE,
         )
         .with_for_update(read=True, nowait=nowait)
+        .execution_options(populate_existing=True)
     )
     rows = list(
         await db.scalars(
@@ -306,6 +356,7 @@ async def _receipt(db, schedule, job, origin, due, *, nowait=False):
             .filter_by(notification_id=notification_id)
             .limit(2)
             .with_for_update(read=True, nowait=nowait)
+            .execution_options(populate_existing=True)
         )
     )
     start, end = local_window(due, schedule.timezone, schedule.days)
@@ -381,6 +432,7 @@ async def _slots(db, tenant_id, user_id):
             .order_by(MorningBriefOccurrence.due_at)
             .limit(_NATIVE_WINDOWS + 1)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
 
@@ -493,13 +545,18 @@ async def _no_external(db, tenant_id, user_id, allowed_events, *, protected=Fals
 
 
 async def _job(db, tenant, job_id, *, nowait=False):
-    job = await db.scalar(select(Job).filter_by(tenant_id=tenant, id=job_id).with_for_update(read=True, nowait=nowait))
+    job = await db.scalar(
+        select(Job)
+        .filter_by(tenant_id=tenant, id=job_id)
+        .with_for_update(read=True, nowait=nowait)
+        .execution_options(populate_existing=True)
+    )
     _require(job is not None, "brief_writer_old_authority_unproven")
     return job
 
 
 async def _enrollment_alias(db, tenant, user_id, expected_due, *, protected=False):
-    task = await _locked_alias(db, tenant, read=False, nowait=protected)
+    task, version = await _locked_alias(db, tenant, read=False, nowait=protected)
     schedule = _signed(task)
     _require(
         schedule.user_id == user_id
@@ -523,12 +580,13 @@ async def _enrollment_alias(db, tenant, user_id, expected_due, *, protected=Fals
             .filter_by(tenant_id=tenant, agent_task_id=task.id)
             .limit(2)
             .with_for_update(read=True, nowait=protected)
+            .execution_options(populate_existing=True)
         )
     )
     _require(len(predecessors) <= 1, "brief_writer_old_authority_unproven")
     previous = predecessors[0] if predecessors else None
     _require(previous is not None or task.last_run_at is None, "brief_writer_old_authority_unproven")
-    return task, schedule, previous
+    return task, schedule, previous, version
 
 
 async def _enroll(db, task, schedule, previous, expected_due, *, proof=None):
@@ -699,7 +757,7 @@ async def move_writer(user_id, *, expected_due, now, reverse=False):
             _require(not bound(selected.definition_hash), "brief_writer_transition_unavailable")
             return await _reverse(db, selected, slots, expected_due, now)
         _require(not slots, "brief_writer_alias_unproven")
-        task, schedule, previous = await _enrollment_alias(db, tenant, user_id, expected_due)
+        task, schedule, previous, _ = await _enrollment_alias(db, tenant, user_id, expected_due)
         await _recipient(db, schedule, recipient)
         await _switch_history(db, task, schedule, previous, expected_due, expected_due, now)
         row = await _enroll(db, task, schedule, previous, expected_due)

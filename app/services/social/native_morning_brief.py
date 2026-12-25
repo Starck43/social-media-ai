@@ -31,7 +31,6 @@ from app.services.social.brief_schedule import (
     delivery_window,
     idempotency_key,
     require_configuring_actor,
-    schedule_for_task,
 )
 from app.services.social.morning_brief import local_window
 from app.services.social.native_brief_intent import (
@@ -98,17 +97,23 @@ async def _admission_fence(db, tenant_id, user_id, *, protected=False):
 
 
 async def _recipient(db, schedule, user, *, nowait=False):
-    tenant = await db.get(Tenant, schedule.tenant_id)
+    tenant = await db.get(Tenant, schedule.tenant_id, populate_existing=True)
     # Refuse ambiguous web memberships; do not choose a favorable grant.
     member = (
         await db.scalars(
             select(TenantUser)
             .filter_by(tenant_id=schedule.tenant_id, user_id=schedule.user_id, channel="web", is_active=True)
             .with_for_update(read=True, nowait=nowait)
+            .execution_options(populate_existing=True)
         )
     ).all()
     role = (
-        await db.scalar(select(WorkspaceRole).filter_by(id=member[0].role_id).with_for_update(read=True, nowait=nowait))
+        await db.scalar(
+            select(WorkspaceRole)
+            .filter_by(id=member[0].role_id)
+            .with_for_update(read=True, nowait=nowait)
+            .execution_options(populate_existing=True)
+        )
         if len(member) == 1
         else None
     )
@@ -128,19 +133,7 @@ async def _recipient(db, schedule, user, *, nowait=False):
 
 
 async def _require_no_legacy(db, tenant_id, user_id, *, inspect_history=False):
-    from app.tasks.maintenance import check_guards
-
-    if await check_guards(db, allow_parked=False):
-        from app.models import AgentTask
-
-        # An unresolved or inactive matching alias is not an invitation to publish
-        # the same occurrence with another identity. The cutover lane owns this.
-        for alias in await db.scalars(select(AgentTask).filter_by(tenant_id=tenant_id, job_type="social.brief")):
-            try:
-                caller = schedule_for_task(alias)
-            except ValueError:
-                raise PermissionError("native_brief_legacy_history_unresolved") from None
-            _require(caller.user_id != user_id, "native_brief_legacy_owner_present")
+    await brief_writer.require_no_legacy_owner(db, tenant_id, user_id)
     if inspect_history:
         old = await db.scalar(
             select(Notification.id)
@@ -180,7 +173,10 @@ async def _stop_protected_settings(db, schedule, expected_revision):
         )
         require(locked == tenant_id)
         recipient = await db.scalar(
-            select(User).filter_by(id=schedule.user_id, is_active=True).with_for_update(read=True, nowait=True)
+            select(User)
+            .filter_by(id=schedule.user_id, is_active=True)
+            .with_for_update(read=True, nowait=True)
+            .execution_options(populate_existing=True)
         )
         _, _, role, _ = await _recipient(db, schedule, recipient, nowait=True)
         require(str(role.codename) == "owner")
@@ -195,6 +191,7 @@ async def _stop_protected_settings(db, schedule, expected_revision):
             select(MorningBriefSettings)
             .filter_by(id=selected.settings_id, tenant_id=tenant_id, user_id=schedule.user_id)
             .with_for_update(nowait=True)
+            .execution_options(populate_existing=True)
         )
         _require(
             row is not None and row.revision == selected.settings_revision == expected_revision,
@@ -299,6 +296,7 @@ async def save_settings(
             select(MorningBriefSettings)
             .filter_by(tenant_id=tenant_id, user_id=user_id)
             .with_for_update(nowait=protected)
+            .execution_options(populate_existing=True)
         )
         _require((row.revision if row is not None else 0) == expected_revision, "native_brief_revision_changed")
         await brief_writer.configuration(db, tenant_id, user_id, revoke_native=not enabled, requested=schedule)
@@ -349,6 +347,7 @@ async def admit_due(
             select(MorningBriefSettings)
             .filter_by(tenant_id=tenant_id, id=settings_id, user_id=recipient_id, enabled=True, inbox_consent=True)
             .with_for_update(nowait=protected)
+            .execution_options(populate_existing=True)
         )
         if row is None or row.next_due_at != observed_due or row.next_due_at > now:
             return None
@@ -417,12 +416,14 @@ async def handle_native_brief(_payload):
             .filter_by(status="running", task_run_id=None, initiated_by_user_id=None)
             .where(*JobManager._claim_predicates(Job, claim))
             .with_for_update(nowait=protected)
+            .execution_options(populate_existing=True)
         )
         _require(job is not None, "native_brief_claim_lost")
         slot = await db.scalar(
             select(MorningBriefOccurrence)
             .filter_by(tenant_id=tenant_id, job_id=job.id, user_id=recipient_id)
             .with_for_update(nowait=protected)
+            .execution_options(populate_existing=True)
         )
         _require(slot is not None, "native_brief_occurrence_unavailable")
         row = await db.scalar(
@@ -436,6 +437,7 @@ async def handle_native_brief(_payload):
                 inbox_consent=True,
             )
             .with_for_update(nowait=protected)
+            .execution_options(populate_existing=True)
         )
         if row is None:
             return {"status": "skipped", "reason": "native_brief_revision_changed"}

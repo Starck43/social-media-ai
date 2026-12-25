@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.models import MorningBriefSettings, NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
+from app.services.social import brief_writer
 from app.services.social.brief_history import delivered_window
 from app.services.social.brief_schedule import configure
 from app.services.social.morning_brief import require_actor
@@ -71,17 +72,11 @@ async def inbox_status(tenant_id, user_id):
         native = await session.scalar(select(MorningBriefSettings).filter_by(tenant_id=tenant_id, user_id=user_id))
         # Keep the storage seal and conflict fence until contraction. A
         # retired alias cannot supply a timetable or authorize delivery.
-        conflict = False
-        if await legacy_schedules_available(session) and native is not None:
-            from app.models import AgentTask
-
-            conflict = await session.scalar(
-                select(
-                    select(AgentTask.id)
-                    .filter_by(tenant_id=tenant_id, name=f"Morning social brief [{user_id}]", is_active=True)
-                    .exists()
-                )
-            )
+        if native is None:
+            await legacy_schedules_available(session)
+            conflict = False
+        else:
+            conflict = await brief_writer.active_name_conflict(session, tenant_id, user_id)
     state, next_at, saved_at = _timing(tenant_id, user_id, native, conflict=conflict)
     last_at = None
     receipts = await NotificationReceipt.objects.list_for_user(

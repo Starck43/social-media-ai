@@ -840,15 +840,6 @@
         {# Setup and normal chat share one task-scoped conversation. #}
         <div class="task-drawer-pane" data-hub-tab-pane="{{ 'agent' if can_delegate_setup or not can_open_dialog else 'chat' }}" {% if default_tab != 'agent' %}hidden{% endif %}>
             <div class="task-drawer-agent-box">
-                {% if can_delegate_setup %}
-                <div class="task-drawer-agent-banner">
-                    {{ icon('sparkles') }}
-                    <div>
-                        <strong>Помощник по задаче</strong>
-                        <p>Агент видит название, описание, черновик настроек, ошибки сохранения и всю историю переписки по этой задаче.</p>
-                    </div>
-                </div>
-                {% endif %}
                 <iframe class="task-drawer-agent-frame"
                         title="Разговор по задаче {{ task.title }}"
                         data-hub-agent-frame

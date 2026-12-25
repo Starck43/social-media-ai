@@ -43,6 +43,7 @@ function chatApp() {
             taskSuggestions: [],
             conversationRequest: 0,
             conversationLoading: false,
+            taskIntroVisible: false,
             savedTask: window.__chatSavedTask || null,
             isEmbedded: new URLSearchParams(window.location.search).get('embedded') === '1' || window.parent !== window,
             sendToken: 0,
@@ -180,8 +181,19 @@ function chatApp() {
                 }
                 // Initialize messages from server-rendered data
                 this.messages = this.visibleMessages(window.__chatMessages || [])
+                const intro = this.$refs.taskIntro;
+                if (intro) {
+                    this.taskIntroVisible = true;
+                    try { this.taskIntroVisible = localStorage.getItem(intro.dataset.dismissKey) !== '1'; } catch (_) {}
+                }
                 // Scroll to bottom on page load
                 this.$nextTick(() => { this.scrollToBottom(); this.onScroll(); })
+            },
+
+            dismissTaskIntro() {
+                this.taskIntroVisible = false;
+                try { localStorage.setItem(this.$refs.taskIntro.dataset.dismissKey, '1'); } catch (_) {}
+                this.$nextTick(() => this.$refs.messages?.focus({preventScroll: true}));
             },
 
             destroy() {

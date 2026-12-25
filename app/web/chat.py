@@ -603,6 +603,7 @@ async def chat_page(
         section="chat",
         older=_older(request, scope.session_id, messages),
         messages=enriched,
+        task_chat_intro_empty=scope.is_task and not messages,
         is_owner=_is_owner(request),
         awaiting_confirmation=await _confirmation_pending(scope.session_id),
         attachment_policy=policy_dict,

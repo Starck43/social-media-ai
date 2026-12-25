@@ -456,31 +456,6 @@
     min-width: 0;
 }
 
-.task-drawer-agent-banner {
-    display: flex;
-    align-items: flex-start;
-    gap: .65rem;
-    padding: .8rem 1rem;
-    border-radius: var(--ui-radius-card);
-    border: 1px solid color-mix(in srgb, var(--ui-accent) 32%, var(--color-border));
-    background: color-mix(in srgb, var(--ui-accent-soft) 65%, var(--color-surface));
-    font-size: .8125rem;
-    color: var(--color-text);
-}
-
-.task-drawer-agent-banner .ui-icon {
-    width: 1.1rem;
-    height: 1.1rem;
-    flex-shrink: 0;
-    margin-top: .1rem;
-    color: var(--ui-accent);
-}
-
-.task-drawer-agent-banner p {
-    margin: .2rem 0 0;
-    color: var(--color-text-secondary);
-}
-
 .task-drawer-agent-frame {
     width: 100%;
     height: clamp(24rem, calc(100dvh - 15rem), 46rem);

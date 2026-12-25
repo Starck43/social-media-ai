@@ -352,6 +352,18 @@ body[data-shell-section="chat"] .shell-page-heading:has(~ .chat-page) {
 
 /* Owner-reviewed chat workspace refinements. */
 .ui-shell textarea.chat-input:is(:focus, :focus-visible) { outline:none; border:0; box-shadow:none; }
+.chat-task-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    flex: none;
+    gap: .5rem;
+    padding: .5rem;
+    border-radius: var(--ui-radius-card);
+    font-size: .875rem;
+}
+.chat-task-intro > div { padding: .5rem; overflow-wrap: anywhere; }
+.chat-task-intro p { margin: .25rem 0 0; color: var(--color-text-secondary); }
 .chat-workspace-grid { position:relative; }
 .chat-workspace-grid > .chat-window { grid-column:1; grid-row:1; }
 .chat-scroll-bottom { transition:opacity 150ms ease; }

@@ -312,11 +312,36 @@ async def test_manual_rerun_does_not_replace_automatic_request_receipt(workspace
     assert refreshed.launch_job_id == first["job_id"]
 
 
-async def test_missing_personal_payer_keeps_an_inactive_draft_without_a_job(workspace):
+async def test_owner_mode_keeps_the_initiator_without_personal_consent(workspace, monkeypatch):
+    from app.core.database import async_session_maker
+    from app.services.planner.legacy_identity import resolve_legacy_task
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    scenario = await workspace.scenario()
+    source = await workspace.source()
+    with workspace.actor_scope():
+        assert await PersonalBillingAccount.objects.self_account() is None
+        receipt = await launch_social_task(_plan(scenario.id, source.id), request_id="request-owner-mode-01")
+        assert receipt["status"] == "queued"
+        workspace.task_ids.append(receipt["task_id"])
+        job = await Job.objects.get(id=receipt["job_id"])
+        assert job.agent_task_id == receipt["task_id"] and job.initiated_by_user_id == workspace.user.id
+        async with async_session_maker() as db:
+            mirror = await resolve_legacy_task(
+                db, tenant_id=workspace.tenant.id, namespace="agent", legacy_id=receipt["task_id"]
+            )
+            assert mirror is not None and mirror.owner_user_id == workspace.user.id
+        assert await PersonalBillingAccount.objects.self_account() is None
+        assert await TaskBillingPayer.objects.filter(tenant_id=workspace.tenant.id).count() == 0
+
+
+async def test_missing_personal_payer_keeps_an_inactive_draft_without_a_job(workspace, monkeypatch):
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
     scenario = await workspace.scenario()
     source = await workspace.source()
     with workspace.actor_scope():
         plan = _plan(scenario.id, source.id)
+        assert await PersonalBillingAccount.objects.self_account() is None
         with pytest.raises(PersonalBillingUnavailable):
             await launch_social_task(plan, request_id="request-no-payer-01")
 

@@ -5,14 +5,17 @@
             <p class="task-results-modal-kicker">Результаты задачи</p>
             <h2 id="task-results-modal-title" data-task-results-modal-title>Загрузка…</h2>
         </div>
-        <button type="button" class="task-results-modal-close" data-results-modal-close aria-label="Закрыть результаты" title="Закрыть">{{ icon('arrow-left') }}</button>
         <div class="task-results-modal-actions">
-            <a class="ui-button" href="/web/tasks" data-results-modal-edit hidden>
-                {{ icon('edit') }}<span>Изменить задачу</span>
+            <a class="ui-button ui-button-quiet ui-button-icon task-results-modal-mini" href="/web/tasks" data-results-modal-edit hidden aria-label="Изменить задачу" title="Изменить задачу">
+                {{ icon('edit') }}<span class="sr-only">Изменить задачу</span>
             </a>
-            <a class="ui-control" href="/web/tasks" data-results-modal-card>
-                {{ icon('sliders') }}<span>Управление</span>
+            <a class="ui-button ui-button-quiet ui-button-icon task-results-modal-mini" href="/web/tasks" data-results-modal-card aria-label="Управление" title="Управление">
+                {{ icon('sliders') }}<span class="sr-only">Управление</span>
             </a>
+            <button type="button" class="task-results-modal-close" data-results-modal-close aria-label="Закрыть результаты" title="Закрыть">
+                <span class="task-results-close-icon" aria-hidden="true">×</span>
+                <span class="task-results-back-icon" aria-hidden="true">{{ icon('arrow-left') }}</span>
+            </button>
         </div>
     </header>
     <div class="task-results-modal-body" data-task-results-modal-body>

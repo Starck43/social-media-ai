@@ -19,7 +19,7 @@ for the operation, not all parents/related/history links.
 | Claim, READY, audit, synchronization, cleanup | [COLLABORATION](process/COLLABORATION.md#quick-router) (read only needed anchor) |
 | Code, runtime, transaction & mock rules | [ENGINEERING](process/ENGINEERING.md) |
 | Chat tools / sessions / memory | [AGENT](agent/AGENT.md) |
-| Jobs / schedules / typed task plans & worker queue | [AGENT_TASKS_PLAN](agent/AGENT_TASKS_PLAN.md), [AGENT_TASKS_QUEUE](agent/AGENT_TASKS_QUEUE.md) (legacy storage retiring under P22-T101) |
+| Jobs / schedules / typed task plans & worker queue | [AGENT_TASKS_PLAN](agent/AGENT_TASKS_PLAN.md), [AGENT_TASKS_QUEUE](agent/AGENT_TASKS_QUEUE.md) |
 | Collection / selection / VK & connector configuration | [COLLECTION](connectors/COLLECTION.md), [VK application](connectors/VK_STANDALONE_APP.md), [VK methods](connectors/VK_METHODS.md), [CONNECTOR_CONFIGURATION](connectors/CONNECTOR_CONFIGURATION.md), [CONNECTOR_ACCOUNT_REUSE](connectors/CONNECTOR_ACCOUNT_REUSE.md), [CONNECTOR_JOB_EXTENSION_SPEC](connectors/CONNECTOR_JOB_EXTENSION_SPEC.md) |
 | Telegram session security & local connector protocol | [TELEGRAM_SESSION_SECURITY](connectors/TELEGRAM_SESSION_SECURITY.md), [LOCAL_CONNECTOR_PROTOCOL](connectors/LOCAL_CONNECTOR_PROTOCOL.md), [LOCAL_CONNECTOR](LOCAL_CONNECTOR.md) |
 | Structured analysis / LLM dispatch & prompt contracts | [AI pipeline](agent/AI_PIPELINE_AND_PROMPTS.md), [LLM_DISPATCH_CONTRACT](platform/LLM_DISPATCH_CONTRACT.md) |

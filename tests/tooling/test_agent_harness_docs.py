@@ -42,7 +42,7 @@ def test_lazy_discovery_routers_and_anchors_resolve() -> None:
     assert "## Quick Router" in collab
     for required_index_ref in (
         "product/TASK_AUTOMATION.md#target-storage",
-        "product/TASK_AUTOMATION.md#post-t101-documentation-retirement",
+        "archive/p22-t101-storage.md#post-t101-documentation-retirement",
         "product/UI_STYLE_GUIDE.md#quick-router",
         "process/COLLABORATION.md#quick-router",
         "process/ENGINEERING.md",

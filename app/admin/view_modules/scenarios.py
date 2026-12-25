@@ -485,6 +485,7 @@ class ScenarioTemplateAdmin(BaseAdmin, model=ScenarioTemplate):
     category = "ИИ и аналитика"
     category_icon = "fa fa-robot"
 
+    inline_columns = ["id", "slug", "name", "task_type", "is_active", "sort_order"]
     column_list = ["id", "slug", "name", "task_type", "thinking_effort", "include_media", "is_active", "sort_order"]
     column_searchable_list = ["slug", "name", "description"]
     column_sortable_list = ["id", "slug", "name", "task_type", "is_active", "sort_order"]

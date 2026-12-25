@@ -1,6 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon, brand_icon %}
-{% from "web/_macros.html" import choice_check %}
+{% from "web/_macros.html" import choice_check, switch_toggle %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% from "web/_pickers.html" import popover_select, member_picker %}
 {% macro instructions_launcher(panel) %}
@@ -113,7 +113,7 @@
 <link rel="stylesheet" href="{{ static_v('css/model-picker.css') }}">
 <script defer src="{{ static_v('js/model-picker.js') }}"></script>
 {% endif %}
-{% if has_tab_context or methodology_panel | default(none) or has_type_settings %}
+{% if not is_new_assist or has_tab_context or methodology_panel | default(none) or has_type_settings %}
 <script defer src="{{ static_v('js/task-methodology-sidebar.js') }}"></script>
 {% endif %}
 
@@ -511,10 +511,11 @@
                 {% endif %}
             </div>
 
-            <!-- Pause comments stay in this task block until the separate notes feature. -->
             <div class="task-drawer-messaging-card" aria-labelledby="task-messaging-card" data-task-messaging-placeholder>
                 <div class="task-drawer-messaging-head">
-                    <h3 id="task-messaging-card" class="task-drawer-section-label">Комментарии и переписка по задаче</h3>
+                    <h3 id="task-messaging-card" class="task-drawer-section-label">Заметки</h3>
+                    <button type="button" class="ui-button ui-button-quiet" data-notes-open
+                            aria-controls="task-notes" aria-expanded="false">{{ icon('panel-right') }} История</button>
                 </div>
                 {% if task.get('paused_at') or task.get('pause_comment') %}
                 <div class="task-drawer-pause-entry" data-pause-entry>
@@ -527,9 +528,21 @@
                     <p class="task-drawer-pause-comment">{{ task.pause_comment }}</p>
                     <p class="task-editor-meta">«Возобновить задачу» снимет паузу и включит доступное расписание.</p>
                 </div>
-                {% else %}
-                <p class="task-editor-meta">Комментариев по задаче пока нет.</p>
                 {% endif %}
+                <form method="post" action="/web/tasks/{{ task.id }}/notes" class="task-note-form" data-note-form>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <textarea name="body" class="ui-control" rows="3" maxlength="4000" required
+                              aria-label="Новая заметка" placeholder="Добавьте заметку по задаче"></textarea>
+                    <div class="task-drawer-messaging-head">
+                        {% if editable and task.visibility in ('shared', 'workspace') %}
+                        {{ switch_toggle("team", "Всем, кто видит задачу") }}
+                        {% else %}
+                        <span class="task-editor-meta">Только для меня</span>
+                        {% endif %}
+                        <button type="submit" class="ui-button ui-button-soft">Сохранить заметку</button>
+                    </div>
+                    <p class="task-editor-error" role="alert" hidden></p>
+                </form>
             </div>
 
             <div class="task-drawer-section" id="task-management-runs" aria-labelledby="task-results-card" data-task-run-history="/web/tasks/{{ task.id }}/run-history">
@@ -859,7 +872,7 @@
         </div>
         {% endif %}
     </section>
-    {% if has_details_context %}
+    {% if has_details_context or not is_new_assist %}
     {% include "web/_task_tab_context.html" %}
     {% endif %}
     {% if has_type_settings %}

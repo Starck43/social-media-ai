@@ -619,17 +619,25 @@ async def may_edit_plan(session, row, identity) -> bool:
     )
 
 
+async def authorized_card_row(session, task_id, *, member_channel=None, edit=False):
+    """Resolve current task access for the card and its private subresources."""
+    identity = await task_service.action_actor(
+        session, ActionType.UPDATE if edit else ActionType.VIEW, member_channel=member_channel
+    )
+    if edit and not task_service.action_allowed(identity, ActionType.VIEW):
+        raise PermissionError("task_view_denied")
+    row = await task_service._task(session, task_id, identity, lock=edit)
+    if row.recurrence_source == "legacy_agent" and not has_permission(get_current_user(), "agenttask", ActionType.VIEW):
+        raise PermissionError("task_view_denied")
+    return identity, row
+
+
 async def card(task_id, *, perms=None, boundary="cloud"):
     """Card projection: the task summary, its receipts and its authorized actions."""
     from app.services.workspace.task_surface import canonical_task_actions
 
     async with async_session_maker() as session, session.begin():
-        identity = await task_service.action_actor(session, ActionType.VIEW)
-        row = await task_service._task(session, task_id, identity)
-        if row.recurrence_source == "legacy_agent" and not has_permission(
-            get_current_user(), "agenttask", ActionType.VIEW
-        ):
-            raise PermissionError("task_view_denied")
+        identity, row = await authorized_card_row(session, task_id)
         (item,) = await task_service.project_for_actor([row], session, identity, authoritative=True)
         trigger = await session.scalar(
             select(TaskTrigger)

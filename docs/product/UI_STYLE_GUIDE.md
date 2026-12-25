@@ -111,6 +111,7 @@ Keep visual weight restrained — **at most one solid primary button per screen*
 ## 2. Compact Status Pills & Filter Pills
 
 - **Read-only status & metadata badges:** use `.task-hub-pill` (`app/static/css/task-list.css`) or `.ui-badge` (`app/static/css/ui.css`) — compact height (`<= 26px`), muted surface tint, optional semantic tone (`task-hub-status--in_progress`, `task-hub-status--cancelled`, `ui-positive`, `ui-neutral`, `ui-negative`).
+- **Chat composer (page drawer and full chat):** use `.ui-button.ui-button-icon.ui-composer-send` with the existing send glyph and an accessible name. It follows `--ui-control-height` (38px) or `--ui-control-height-touch` (44px on touch). Compact command labels use the pill scale (12px type, 16px icons), while their actual targets retain at least 44px. `.ui-composer-input` removes the nested focus outline only inside a composer with a visible `:focus-within` border; individual buttons retain keyboard focus indication.
 - **Interactive filter / capability pills:** use `.ui-pill-btn` (`app/static/css/ui.css`), which explicitly enforces `min-height: 28px`, `border-radius: 999px`, `0.75rem` font size, and `aria-pressed="true"` accent-soft active styling (overriding the global `.ui-shell button { min-height: 40px }` rule).
 - Never render tall `40px` filter chips for compact toggle bars such as social network filters (`Все сети / ВКонтакте / Telegram / MAX`).
 

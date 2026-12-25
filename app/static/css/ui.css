@@ -146,6 +146,18 @@ html.dark .ui-button-danger-quiet:hover {
 .ui-button-quiet { border-color: transparent; background: transparent; color: var(--color-text-secondary); }
 .ui-button-quiet:hover { border-color: var(--color-border); background: var(--color-surface-secondary); color: var(--color-text); }
 .ui-button-icon { width: 40px; min-width: 40px; padding: .5rem; }
+/* Full chat and the page-agent drawer share one compact send control.
+   The enclosing composer supplies the input's visible focus indicator. */
+.ui-shell .ui-button.ui-composer-send {
+    --composer-action-size: var(--ui-control-height);
+    inline-size:var(--composer-action-size); min-inline-size:var(--composer-action-size);
+    block-size:var(--composer-action-size); min-block-size:var(--composer-action-size);
+    flex:none; padding:0; border-radius:var(--ui-radius-control);
+}
+@media (pointer:coarse), (max-width:767px) {
+    .ui-shell .ui-button.ui-composer-send { --composer-action-size:var(--ui-control-height-touch); }
+}
+.ui-shell textarea.ui-composer-input:is(:focus, :focus-visible) { outline:none; border:0; box-shadow:none; }
 .ui-button-icon svg { width: 1.125rem; height: 1.125rem; }
 .ui-shell button.ui-sidebar-close,
 .ui-sidebar-close {

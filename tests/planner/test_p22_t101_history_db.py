@@ -1452,3 +1452,68 @@ async def test_schedule_result_rechecks_nested_source_references(history, worksp
         assert entry["original_links"] == ["https://vk.com/wall-1_1"]
         assert [item["source_id"] for item in entry["post_evidence"]] == [shared]
         assert "wall-9" not in str(result)
+
+
+@pytest.mark.parametrize("surface", ["configuration", "result"])
+async def test_selected_plan_holds_one_transaction_through_projection(
+    chat_plan, workspace, history, vk_sources, surface
+):
+    from sqlalchemy import event
+
+    from app.core.database import async_engine
+    from app.models import AIAnalytics
+    from app.services.task_results import task_result
+
+    source = vk_sources[0]
+    old, _, (_, latest, _) = history
+    if surface == "result":
+        async with async_session_maker() as db, db.begin():
+            analysis = AIAnalytics(tenant_id=old.tenant_id, source_id=source, summary_data={"analysis_title": "Local"})
+            db.add(analysis)
+            await db.flush()
+            job = await db.get(Job, latest.id)
+            job.result = {
+                "per_source": [{"source_id": source, "analytics_ids": [analysis.id]}],
+                "progress": {
+                    "attempt": job.attempts,
+                    "total": 1,
+                    "completed": 1,
+                    "items": [{"source_id": source, "name": "Allowed", "state": "done"}],
+                },
+                "pipeline": {"stages": {"digest": {"state": "completed", "result": {"generated": True}}}},
+                "task_digest_delivery": {"run_id": 2147483647, "generation": "synthetic"},
+            }
+
+    observations = []
+
+    def observe(connection, _cursor, sql, *_args):
+        observations.append((connection.get_transaction(), sql))
+
+    engine = async_engine.sync_engine
+    with workspace.scope(), observed_schedule_imports(managers=True) as imports:
+        event.listen(engine, "before_cursor_execute", observe)
+        try:
+            if surface == "configuration":
+                definition = await task_configuration(chat_plan)
+            else:
+                result = await task_result(chat_plan, job_id=latest.id)
+                definition = result["task"]
+                assert [row["id"] for row in result["analyses"]] == [analysis.id]
+                assert [item["source_id"] for item in result["progress"]["items"]] == [source]
+                assert result["pipeline"]["stages"]["digest"]["delivery"] == {"status": "unavailable"}
+        finally:
+            event.remove(engine, "before_cursor_execute", observe)
+
+    assert definition["plan_status"] == "available" and definition["plan"]["source_ids"] == [source]
+    assert "SENTINEL" not in str(definition)
+    sql = [statement for _, statement in observations]
+    assert any("legacy_task_ids" in q and "FOR SHARE" in q for q in sql)
+    assert any("maintenance_legacy_fence" in q for q in sql)
+    assert any("JOIN t12_drill.agent_task_sources" in q for q in sql)
+    if surface == "result":
+        assert any("t12_drill.digest_runs" in q for q in sql)
+    transactions = {transaction for transaction, _ in observations}
+    assert None not in transactions and len(transactions) == 1
+    assert "app.models.managers.agent_task_manager" not in imports
+    (selection,) = [q for q in sql if "JOIN t12_drill.agent_task_sources" in q]
+    assert "t12_drill.sources" in selection and "payload" not in selection and "sources.params" not in selection

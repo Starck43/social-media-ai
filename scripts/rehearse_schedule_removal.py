@@ -116,7 +116,7 @@ async def _platform_access(db):
     """
     await db.execute(text("""
         LOCK TABLE t12_drill.users, t12_drill.roles, t12_drill.tenant_users,
-                   t12_drill.workspace_roles, t12_drill.tenants IN SHARE MODE NOWAIT
+                   t12_drill.workspace_roles, t12_drill.tenants, t12_drill.user_credentials IN SHARE MODE NOWAIT
     """))
     rows = await db.execute(text("""
         SELECT u.id, u.xmin::text, u.ctid::text, u.is_active, u.role_id,
@@ -129,7 +129,16 @@ async def _platform_access(db):
          WHERE r.codename = 'superuser'
          ORDER BY u.id, m.id
     """))
-    return [tuple(row) for row in rows]
+    # Token rotation between inspection and handoff is expected. Pin the
+    # credential identity and owner without selecting secrets or OAuth metadata.
+    credentials = await db.execute(text("""
+        SELECT c.id, c.user_id, c.platform, c.kind, c.is_active
+          FROM t12_drill.user_credentials c JOIN t12_drill.users u ON u.id = c.user_id
+          JOIN t12_drill.roles r ON r.id = u.role_id
+         WHERE r.codename = 'superuser'
+         ORDER BY c.id
+    """))
+    return [tuple(row) for row in rows], [tuple(row) for row in credentials]
 
 
 async def _contract(db, *, reviewed=None, cohort=None):

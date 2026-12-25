@@ -6,9 +6,10 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import require_permission
-from app.models.managers.agent_task_manager import AgentTaskManager, lock_source_owner
+from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager
 from app.models.scheduling.agent_task import agent_task_sources
+from app.services.collection.schedule_sources import lock_link_sources, lock_source_owner
 from app.services.planner.legacy_migration import compatibility_writer
 from app.types import ActionType
 
@@ -35,7 +36,7 @@ class LegacySourceLinks(AgentTaskManager):
             if task is None:
                 return 0
             if values:
-                await self._lock_link_sources(db, task, values)
+                await lock_link_sources(db, task, values)
             if values != await self.get_sources(task_id, session=db):
                 await JobManager().delete_pending_for_task(db, tenant_id=task.tenant_id, task_id=task_id)
                 await db.execute(delete(agent_task_sources).where(agent_task_sources.c.agent_task_id == task_id))

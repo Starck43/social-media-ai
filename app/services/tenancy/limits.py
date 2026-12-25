@@ -178,15 +178,56 @@ def _require_schedule_workspace(tenant_id: int) -> None:
         raise TenantContextError("Schedule usage requires the owning workspace")
 
 
+def _recurring_user_schedule_count(schedule, tenant_id: int):
+    """Build the intact-store count for the same statement snapshot as native slots."""
+    from sqlalchemy import and_, func, or_, select
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from app.services.collection.source_deletion import schedule_source_dependency
+    from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
+
+    # A user-provided name alone cannot exempt a custom schedule.
+    default = or_(
+        *(
+            and_(
+                schedule.name == name,
+                schedule.job_type == job,
+                schedule.cron_expr == cron,
+                schedule.payload.cast(JSONB) == payload,
+            )
+            for name, (cron, job, payload) in (DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS).items()
+        )
+    )
+    system = and_(
+        default,
+        schedule.agent_scenario_id.is_(None),
+        schedule.trigger_type.is_(None),
+        schedule.action_type.is_(None),
+        schedule.launch_key.is_(None),
+        schedule.launch_job_id.is_(None),
+        schedule.launch_fingerprint.is_(None),
+        schedule.cooldown_seconds.is_(None),
+        schedule.rate_limit_per_hour.is_(None),
+        or_(schedule.trigger_config.is_(None), schedule.trigger_config.cast(JSONB).in_([{}, JSONB.NULL])),
+        ~schedule_source_dependency(schedule, schedule.id),
+        ~schedule.dry_run,
+    )
+    return (
+        select(func.count(schedule.id))
+        .where(schedule.tenant_id == tenant_id, schedule.is_active, schedule.cron_expr != "@once", ~system)
+        .scalar_subquery()
+    )
+
+
 async def enabled_schedule_count(tenant_id: int, *, session=None) -> int:
     """Count enabled user schedules, including subscriptions on either side of handoff."""
     from sqlalchemy import func, select
 
     from app.core.database import async_session_maker
+    from app.models.managers.job_manager import JobManager
     from app.models.notifications.digest_subscription import DigestSubscription
     from app.models.notifications.morning_brief import MorningBriefSettings
     from app.models.planner import TaskTrigger
-    from app.tasks.schedule_storage import legacy_schedules_available
 
     _require_schedule_workspace(tenant_id)
     if session is None:
@@ -205,10 +246,9 @@ async def enabled_schedule_count(tenant_id: int, *, session=None) -> int:
         + count(MorningBriefSettings, MorningBriefSettings.enabled)
         + count(DigestSubscription, DigestSubscription.is_active, DigestSubscription.native_epoch.is_not(None))
     )
-    if await legacy_schedules_available(session):
-        from app.models.managers.agent_task_manager import recurring_user_schedule_count
-
-        total += recurring_user_schedule_count(tenant_id)
+    schedule = await JobManager._history_schedule(session, tenant_id)
+    if schedule is not None:
+        total += _recurring_user_schedule_count(schedule, tenant_id)
     return await session.scalar(select(total))
 
 

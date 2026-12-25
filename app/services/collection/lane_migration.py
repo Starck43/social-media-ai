@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import DBAPIError
@@ -22,13 +22,13 @@ from app.services.collection.intent import (
     collection_error_message,
 )
 from app.services.collection.planner import QuerySourceSpec, SourceRef, query_source_spec
+from app.services.collection.schedule_sources import (
+    add_schedule_sources,
+    get_schedule_sources,
+    lock_source_owner,
+    schedule_workspace,
+)
 from app.services.collection.source_deletion import valid_source_row_id
-
-
-class _SourceLinks(Protocol):
-    async def get_sources(self, task_id: int, *, session: AsyncSession) -> list[int]: ...
-    async def add_sources(self, task_id: int, source_ids: list[int], *, session: AsyncSession) -> int: ...
-
 
 # The `sources.source_type` value of a workspace-level search source — the only
 # kind of source a lane may replace.
@@ -181,9 +181,7 @@ def plan_lane_migration(
 
 
 @asynccontextmanager
-async def _lane_session(
-    task_id: int, tenant_id: int, *, dry_run: bool = False
-) -> AsyncIterator[tuple[AsyncSession, _SourceLinks | None]]:
+async def _lane_session(task_id: int, tenant_id: int, *, dry_run: bool = False) -> AsyncIterator[AsyncSession]:
     """Lock before matching so a competing import observes the committed links."""
     from app.core.database import async_session_maker
 
@@ -194,17 +192,11 @@ async def _lane_session(
             if dry_run:
                 from app.tasks.schedule_storage import require_schedule_storage
 
+                schedule_workspace(task_id, tenant_id)
                 await require_schedule_storage(db)
-                yield db, None
-            else:
-                from app.models.managers.agent_task_manager import lock_source_owner
-
-                task = await lock_source_owner(db, task_id)
-                if task is None:
-                    raise LaneMigrationError(f"task {task_id} not found in this workspace")
-                if task.tenant_id != tenant_id:
-                    raise LaneMigrationError(f"task {task_id} is not in workspace {tenant_id}")
-                yield db, type(task).objects
+            elif await lock_source_owner(db, task_id, tenant_id=tenant_id) is None:
+                raise LaneMigrationError(f"task {task_id} not found in this workspace")
+            yield db
     except DBAPIError as error:
         if "owner_task_id" in str(error):
             raise LaneMigrationError(SCHEMA_HINT) from error
@@ -292,7 +284,7 @@ async def ensure_query_lanes(
     from app.models import Platform, Source
     from app.types import SourceType
 
-    async with _lane_session(task_id, task.tenant_id, dry_run=dry_run) as (db, links):
+    async with _lane_session(task_id, task.tenant_id, dry_run=dry_run) as db:
         platform_row = await Platform.objects.filter(session=db, platform_type=platform_key).first()
         if platform_row is None:
             raise LaneMigrationError(f"platform '{platform_key}' is not configured")
@@ -308,10 +300,8 @@ async def ensure_query_lanes(
                 external_id__in=external_ids,
             )
         by_external = {row.external_id: row for row in rows}
-        # `add_sources` keeps the links that already exist; only lanes new to
-        # the task need a write, which is what keeps a steady-state run
-        # read-only.
-        linked = set() if links is None else set(await links.get_sources(task_id, session=db))
+        # Steady-state runs do not require link-write permission.
+        linked = set() if dry_run else set(await get_schedule_sources(task_id, session=db))
 
         outcomes: list[QueryLaneOutcome] = []
         created: list[int] = []
@@ -367,8 +357,7 @@ async def ensure_query_lanes(
             outcomes.append(QueryLaneOutcome(**common, action="created", source_id=int(lane.id)))
 
         if to_link:
-            assert links is not None
-            await links.add_sources(task_id, to_link, session=db)
+            await add_schedule_sources(task_id, to_link, session=db)
 
         return QueryLanesResult(
             outcomes=tuple(outcomes),

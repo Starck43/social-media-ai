@@ -4,11 +4,10 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from app.core.database import with_db_session
 from app.core.permissions import require_permission
-from app.services.collection.source_deletion import (
-    schedule_link_table,
-    schedule_source_dependency,
-    schedule_source_scope,
-    valid_source_row_id,
+from app.services.collection.schedule_sources import (
+    add_schedule_sources,
+    get_schedule_sources,
+    lock_schedule_for_mutation,
 )
 from app.tasks.schedule_storage import (
     ScheduleRetired,
@@ -24,75 +23,6 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from ..scheduling.agent_task import AgentTask
-
-
-def _validate_task_id(task_id: int) -> None:
-    if not valid_source_row_id(task_id):
-        raise ValueError("Invalid task ID")
-
-
-def recurring_user_schedule_count(tenant_id: int):
-    """Build the intact-store count for the same statement snapshot as native slots."""
-    from sqlalchemy import and_, func, or_, select
-    from sqlalchemy.dialects.postgresql import JSONB
-
-    from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
-
-    from ..scheduling.agent_task import AgentTask
-
-    # A user-provided name alone cannot exempt a custom schedule.
-    default = or_(
-        *(
-            and_(
-                AgentTask.name == name,
-                AgentTask.job_type == job,
-                AgentTask.cron_expr == cron,
-                AgentTask.payload.cast(JSONB) == payload,
-            )
-            for name, (cron, job, payload) in (DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS).items()
-        )
-    )
-    system = and_(
-        default,
-        AgentTask.agent_scenario_id.is_(None),
-        AgentTask.trigger_type.is_(None),
-        AgentTask.action_type.is_(None),
-        AgentTask.launch_key.is_(None),
-        AgentTask.launch_job_id.is_(None),
-        AgentTask.launch_fingerprint.is_(None),
-        AgentTask.cooldown_seconds.is_(None),
-        AgentTask.rate_limit_per_hour.is_(None),
-        or_(AgentTask.trigger_config.is_(None), AgentTask.trigger_config.cast(JSONB).in_([{}, JSONB.NULL])),
-        ~schedule_source_dependency(AgentTask, AgentTask.id),
-        ~AgentTask.dry_run,
-    )
-    return (
-        select(func.count(AgentTask.id))
-        .where(AgentTask.tenant_id == tenant_id, AgentTask.is_active, AgentTask.cron_expr != "@once", ~system)
-        .scalar_subquery()
-    )
-
-
-async def lock_source_owner(session: AsyncSession, task_id: int) -> AgentTask | None:
-    """Resolve the registered schedule manager only inside a verified transaction."""
-    from sqlalchemy import select
-
-    from app.tasks.maintenance import has_maintenance_schedules
-
-    _validate_task_id(task_id)
-    await require_schedule_storage(session)
-    from ..scheduling.agent_task import AgentTask
-    from ..scheduling.maintenance import MaintenanceSchedule
-
-    task = await AgentTask.objects._lock_current_task(session, task_id)
-    if task is not None and await has_maintenance_schedules(session):
-        if await session.scalar(
-            select(MaintenanceSchedule.legacy_id).where(
-                MaintenanceSchedule.tenant_id == task.tenant_id, MaintenanceSchedule.legacy_id == task_id
-            )
-        ):
-            raise ValueError("A maintenance schedule cannot own or link sources")
-    return task
 
 
 class AgentTaskManager(TaskInputsMixin, BaseManager):
@@ -144,33 +74,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
 
     async def _lock_task_for_mutation(self, session: "AsyncSession", task_id: int):
         """Take the admission gate before a task row lock and refresh identity state."""
-        await require_schedule_storage(session)
-        return await self._lock_current_task(session, task_id)
-
-    async def _lock_current_task(self, session: AsyncSession, task_id: int):
-        from sqlalchemy import select
-
-        from .job_manager import JobManager
-
-        tenant_id = await session.scalar(
-            select(self.model.tenant_id).where(self.model.id == task_id, *self._tenant_criterion())
-        )
-        if tenant_id is None:
-            return None
-        await JobManager.lock_source_admission(session, tenant_id)
-        row = (
-            await session.execute(
-                select(self.model)
-                .where(self.model.id == task_id, self.model.tenant_id == tenant_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        if row is not None:
-            from app.services.planner.legacy_migration import compatibility_writer
-
-            await compatibility_writer.require_agent_writer(session, row)
-        return row
+        return await lock_schedule_for_mutation(session, task_id)
 
     async def _lock_and_validate_update(
         self, session: "AsyncSession", instance_id: int, kwargs: dict[str, Any]
@@ -282,86 +186,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if identity is None:
             raise ValueError("Scenario is unavailable in this workspace")
 
-    @staticmethod
-    async def _lock_link_sources(db: "AsyncSession", task: "AgentTask", values: list[int]) -> None:
-        """Validate the requested sources in ID order under the admission and task locks."""
-        from sqlalchemy import select
-
-        from ..collection.source import Source
-
-        # Read the locked columns directly. A caller may have loaded the source before a custody change.
-        sources = (
-            await db.execute(
-                select(Source.id, Source.owner_task_id, Source.lane_private)
-                .where(Source.tenant_id == task.tenant_id, Source.id.in_(values))
-                .order_by(Source.id)
-                .with_for_update()
-            )
-        ).all()
-        if {source.id for source in sources} != set(values):
-            raise ValueError("Task sources must belong to the same workspace")
-        if any(
-            (source.owner_task_id is not None or source.lane_private) and source.owner_task_id != task.id
-            for source in sources
-        ):
-            raise ValueError("A task-owned source cannot be linked to another task")
-
-    @require_permission("agenttask", ActionType.UPDATE)
-    async def add_sources(self, task_id: int, source_ids: list[int], session: "AsyncSession | None" = None) -> int:
-        """Link sources to the task, keeping the links that already exist."""
-        _validate_task_id(task_id)
-        unique_ids = set()
-        for value in source_ids:
-            if not valid_source_row_id(value):
-                raise ValueError("Invalid source IDs")
-            unique_ids.add(value)
-        values = sorted(unique_ids)
-        if not values:
-            return 0
-        async with self._get_owned_session(session) as db:
-            task = await lock_source_owner(db, task_id)
-            if task is None:
-                return 0
-            existing = await self._source_ids(db, task_id)
-            # A sibling can lose its owner while we wait for a requested source.
-            await self._lock_link_sources(db, task, sorted(set(values).union(existing)))
-            added = sorted(set(values).difference(existing))
-            if added:
-                from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-                from app.services.planner.legacy_migration import compatibility_writer
-
-                from .job_manager import JobManager
-
-                await JobManager().delete_pending_for_task(db, tenant_id=task.tenant_id, task_id=task_id)
-                await db.execute(
-                    pg_insert(schedule_link_table(self.model))
-                    .values([{"agent_task_id": task_id, "source_id": source_id} for source_id in added])
-                    .on_conflict_do_nothing()
-                )
-                await compatibility_writer.refresh_agent(db, task)
-            return len(values)
-
-    @with_db_session
-    async def get_sources(self, task_id: int, *, session: AsyncSession) -> list[int]:
-        _validate_task_id(task_id)
-        await require_schedule_storage(session)
-        return await self._source_ids(session, task_id)
-
-    async def _source_ids(self, session: AsyncSession, task_id: int) -> list[int]:
-        """After admission, check every sibling without losing inactive history."""
-        from ..collection.source import Source
-
-        table = schedule_link_table(self.model)
-        links = table.c
-        rows = await (
-            self.filter(session=session, id=task_id)
-            .join(table, self.model.id == links.agent_task_id)
-            .outerjoin(Source, (Source.id == links.source_id) & schedule_source_scope(self.model.tenant_id, task_id))
-            .values(self.model.id, Source.id.label("available_id"))
-            .order_by(links.source_id)
-            .rows()
-        )
-        if any(source_id is None for _, source_id in rows):
-            raise ValueError("A linked source is unavailable to this task")
-        return [source_id for _, source_id in rows]
+    # Old callers keep the same entry points until the schedule model retires.
+    add_sources = staticmethod(add_schedule_sources)
+    get_sources = staticmethod(get_schedule_sources)

@@ -20,7 +20,7 @@ from app.models.planner import (
     TaskLink,
 )
 from app.models.planner.legacy import AGENT_NAMESPACE, PLANNER_NAMESPACE
-from app.services.collection.source_deletion import schedule_source_evidence, valid_source_row_id
+from app.services.collection.source_deletion import schedule_source_evidence
 from app.services.planner import legacy_fingerprint, legacy_identity
 from app.services.planner.legacy_identity import (
     LegacyIdentityError,
@@ -147,12 +147,9 @@ def _agent_reference(row: AgentTask) -> LegacyReference:
 
 
 async def _source_ids(session: AsyncSession, schedule, reference: LegacyReference, *, lock: bool) -> list[int]:
-    query = schedule_source_evidence(schedule, reference.tenant_id, reference.legacy_id, lock=lock)
-    ids = []
-    for source_id, available_id in await session.execute(query):
-        if available_id is None or not valid_source_row_id(source_id):
-            raise LegacyMappingConflict("schedule_source_unavailable")
-        ids.append(source_id)
+    ids = await schedule_source_evidence(session, schedule, reference.tenant_id, reference.legacy_id, lock=lock)
+    if ids is None:
+        raise LegacyMappingConflict("schedule_source_unavailable")
     return ids
 
 

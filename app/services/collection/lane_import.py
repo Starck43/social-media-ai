@@ -13,7 +13,7 @@ The module keeps the lane-migration split:
 * `plan_lane_import` is pure: it matches the resolved targets against the
   sources the workspace already has and returns the decisions;
 * `apply_lane_import` is the only writer: it creates the missing task-owned
-  lane rows and links the task through the shared manager.
+  lane rows and links the task in the same admission transaction.
 
 Nothing is ever deleted and another task's lane is never touched: a source
 owned by another task is refused and reported, never relinked or edited.
@@ -35,6 +35,7 @@ from app.services.collection.lane_migration import (
     _reuse_refusal,
 )
 from app.services.collection.planner import SourceRef
+from app.services.collection.schedule_sources import add_schedule_sources, get_schedule_sources
 
 KIND_COMMUNITY = "community"
 KIND_PERSON = "person"
@@ -342,8 +343,7 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
     from app.models import Platform, Source
     from app.types import SourceType
 
-    async with _lane_session(plan.task_id, plan.tenant_id) as (db, links):
-        assert links is not None
+    async with _lane_session(plan.task_id, plan.tenant_id) as db:
         platform = await Platform.objects.filter(session=db, platform_type=plan.platform).first()
         if platform is None:
             raise LaneMigrationError(f"platform '{plan.platform}' is not configured")
@@ -401,8 +401,8 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
             lane_ids.append(row.id)
 
         # Keep the permission check and both writes in the same transaction.
-        await links.add_sources(plan.task_id, lane_ids, session=db)
-        linked = await links.get_sources(plan.task_id, session=db)
+        await add_schedule_sources(plan.task_id, lane_ids, session=db)
+        linked = await get_schedule_sources(plan.task_id, session=db)
 
         return LaneImportResult(
             task_id=plan.task_id,

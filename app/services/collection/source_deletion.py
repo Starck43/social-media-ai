@@ -385,8 +385,10 @@ def schedule_source_scope(tenant_id: int, task_id: int, *, source=None):
     )
 
 
-def schedule_source_evidence(schedule, tenant_id: int, task_id: int, *, lock: bool):
-    """Keep every issued link visible, even when its endpoint can no longer be used."""
+async def schedule_source_evidence(
+    session: AsyncSession, schedule, tenant_id: int, task_id: int, *, lock: bool
+) -> list[int] | None:
+    """After admission, distinguish an empty selection from an unavailable endpoint."""
     from app.models import Source
 
     table = schedule_link_table(schedule)
@@ -410,11 +412,17 @@ def schedule_source_evidence(schedule, tenant_id: int, task_id: int, *, lock: bo
     if lock:
         eligible = eligible.with_for_update(read=True, of=Source)
     available = eligible.cte("available_sources")
-    return (
+    query = (
         select(selected.c.source_id, available.c.id)
         .outerjoin(available, available.c.id == selected.c.source_id)
         .order_by(selected.c.source_id)
     )
+    ids = []
+    for source_id, available_id in await session.execute(query):
+        if available_id is None or not valid_source_row_id(source_id):
+            return None
+        ids.append(source_id)
+    return ids
 
 
 def schedule_source_dependency(schedule, task_id):

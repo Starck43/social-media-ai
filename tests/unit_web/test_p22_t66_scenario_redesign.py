@@ -312,7 +312,7 @@ def test_saved_scenario_offers_task_prefill_only_when_allowed_and_active(active,
         assert not links
     hint = actions.select_one(".scenario-hint")
     if task_create and not active:
-        assert hint is not None and hint.get_text(strip=True) == "Активируйте сценарий для создания задачи"
+        assert hint is not None and hint.string == "Активируйте сценарий для создания задачи"
     else:
         assert hint is None
 

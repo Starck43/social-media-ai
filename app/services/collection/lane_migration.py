@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import DBAPIError
@@ -22,6 +22,13 @@ from app.services.collection.intent import (
     collection_error_message,
 )
 from app.services.collection.planner import QuerySourceSpec, SourceRef, query_source_spec
+from app.services.collection.source_deletion import valid_source_row_id
+
+
+class _SourceLinks(Protocol):
+    async def get_sources(self, task_id: int, *, session: AsyncSession) -> list[int]: ...
+    async def add_sources(self, task_id: int, source_ids: list[int], *, session: AsyncSession) -> int: ...
+
 
 # The `sources.source_type` value of a workspace-level search source — the only
 # kind of source a lane may replace.
@@ -47,7 +54,7 @@ def _reuse_refusal(source: Any, task_id: int) -> str | None:
     if _held_lane(source):
         return "private source unavailable"
     owner = getattr(source, "owner_task_id", None)
-    if owner is not None and int(owner) != task_id:
+    if owner is not None and (not valid_source_row_id(owner) or owner != task_id):
         return f"source {source.id} belongs to task {owner}"
     return None
 
@@ -174,24 +181,30 @@ def plan_lane_migration(
 
 
 @asynccontextmanager
-async def _lane_session(task_id: int, tenant_id: int, *, dry_run: bool = False) -> AsyncIterator[AsyncSession]:
+async def _lane_session(
+    task_id: int, tenant_id: int, *, dry_run: bool = False
+) -> AsyncIterator[tuple[AsyncSession, _SourceLinks | None]]:
     """Lock before matching so a competing import observes the committed links."""
     from app.core.database import async_session_maker
-    from app.models.managers.agent_task_manager import AgentTaskManager
 
+    if not valid_source_row_id(task_id) or not valid_source_row_id(tenant_id):
+        raise ValueError("Invalid task or workspace ID")
     try:
         async with async_session_maker.begin() as db:
             if dry_run:
                 from app.tasks.schedule_storage import require_schedule_storage
 
                 await require_schedule_storage(db)
+                yield db, None
             else:
-                task = await AgentTaskManager().lock_source_target(db, task_id)
+                from app.models.managers.agent_task_manager import lock_source_owner
+
+                task = await lock_source_owner(db, task_id)
                 if task is None:
                     raise LaneMigrationError(f"task {task_id} not found in this workspace")
                 if task.tenant_id != tenant_id:
                     raise LaneMigrationError(f"task {task_id} is not in workspace {tenant_id}")
-            yield db
+                yield db, type(task).objects
     except DBAPIError as error:
         if "owner_task_id" in str(error):
             raise LaneMigrationError(SCHEMA_HINT) from error
@@ -271,16 +284,15 @@ async def ensure_query_lanes(
     the lane is service-credential only. It is never defaulted to the workspace
     owner.
     """
-    task_id = int(task.id)
+    task_id = task.id
     platform_key = " ".join(str(platform or "").split()).lower()
     if not platform_key:
         raise LaneMigrationError("no platform given: a query lane needs one")
 
     from app.models import Platform, Source
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.types import SourceType
 
-    async with _lane_session(task_id, task.tenant_id, dry_run=dry_run) as db:
+    async with _lane_session(task_id, task.tenant_id, dry_run=dry_run) as (db, links):
         platform_row = await Platform.objects.filter(session=db, platform_type=platform_key).first()
         if platform_row is None:
             raise LaneMigrationError(f"platform '{platform_key}' is not configured")
@@ -299,7 +311,7 @@ async def ensure_query_lanes(
         # `add_sources` keeps the links that already exist; only lanes new to
         # the task need a write, which is what keeps a steady-state run
         # read-only.
-        linked = set() if dry_run else set(await AgentTaskManager().get_sources(task_id, session=db))
+        linked = set() if links is None else set(await links.get_sources(task_id, session=db))
 
         outcomes: list[QueryLaneOutcome] = []
         created: list[int] = []
@@ -309,7 +321,11 @@ async def ensure_query_lanes(
         to_link: list[int] = []
         for spec in specs:
             common = {"external_id": spec.external_id, "query": spec.query}
-            if spec.owner_task_id != task_id or spec.platform != platform_key:
+            if (
+                not valid_source_row_id(spec.owner_task_id)
+                or spec.owner_task_id != task_id
+                or spec.platform != platform_key
+            ):
                 reason = f"{_brief(spec.query)}: spec belongs to another task or platform"
                 refused.append(reason)
                 outcomes.append(QueryLaneOutcome(**common, action="refused", reason=reason))
@@ -351,7 +367,8 @@ async def ensure_query_lanes(
             outcomes.append(QueryLaneOutcome(**common, action="created", source_id=int(lane.id)))
 
         if to_link:
-            await AgentTaskManager().add_sources(task_id, to_link, session=db)
+            assert links is not None
+            await links.add_sources(task_id, to_link, session=db)
 
         return QueryLanesResult(
             outcomes=tuple(outcomes),

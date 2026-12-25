@@ -6,7 +6,7 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import require_permission
-from app.models.managers.agent_task_manager import AgentTaskManager
+from app.models.managers.agent_task_manager import AgentTaskManager, lock_source_owner
 from app.models.managers.job_manager import JobManager
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.legacy_migration import compatibility_writer
@@ -31,7 +31,7 @@ class LegacySourceLinks(AgentTaskManager):
             raise ValueError("Invalid source IDs")
         values = sorted(set(source_ids))
         async with self._get_owned_session(session) as db:
-            task = await self.lock_source_target(db, task_id)
+            task = await lock_source_owner(db, task_id)
             if task is None:
                 return 0
             if values:

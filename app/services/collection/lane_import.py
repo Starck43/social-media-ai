@@ -319,9 +319,9 @@ def plan_lane_import(
 
     reused = {decision.source_id for decision in decisions if decision.action == REUSE and decision.source_id}
     return LaneImportPlan(
-        task_id=int(task.id),
+        task_id=task.id,
         task_name=str(getattr(task, "name", "") or ""),
-        tenant_id=int(task.tenant_id),
+        tenant_id=task.tenant_id,
         platform=platform_key,
         decisions=decisions,
         linked_source_ids=sorted(linked | reused),
@@ -340,10 +340,10 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
     half a lane.
     """
     from app.models import Platform, Source
-    from app.models.managers.agent_task_manager import AgentTaskManager
     from app.types import SourceType
 
-    async with _lane_session(plan.task_id, plan.tenant_id) as db:
+    async with _lane_session(plan.task_id, plan.tenant_id) as (db, links):
+        assert links is not None
         platform = await Platform.objects.filter(session=db, platform_type=plan.platform).first()
         if platform is None:
             raise LaneMigrationError(f"platform '{plan.platform}' is not configured")
@@ -401,8 +401,8 @@ async def apply_lane_import(plan: LaneImportPlan) -> LaneImportResult:
             lane_ids.append(row.id)
 
         # Keep the permission check and both writes in the same transaction.
-        await AgentTaskManager().add_sources(plan.task_id, list(dict.fromkeys(lane_ids)), session=db)
-        linked = await AgentTaskManager().get_sources(plan.task_id, session=db)
+        await links.add_sources(plan.task_id, lane_ids, session=db)
+        linked = await links.get_sources(plan.task_id, session=db)
 
         return LaneImportResult(
             task_id=plan.task_id,

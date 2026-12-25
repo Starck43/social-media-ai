@@ -75,11 +75,11 @@ class SourceManager(BaseManager["Source"]):
         if type(kwargs.get("params")) is dict and "telegram_authorization" in kwargs["params"]:
             raise PermissionError("telegram_source_picker_required")
         if kwargs.get("owner_task_id") is not None:
-            from .agent_task_manager import AgentTaskManager
+            from .agent_task_manager import lock_source_owner
 
             async with self._get_owned_session(session) as db:
                 stamped = await self._apply_tenant(db, dict(kwargs))
-                owner = await AgentTaskManager().lock_source_target(db, stamped["owner_task_id"])
+                owner = await lock_source_owner(db, stamped["owner_task_id"])
                 if owner is None or owner.tenant_id != stamped["tenant_id"]:
                     raise ValueError("Source owner is unavailable in this workspace")
                 return await self._create_row(*args, session=db, **stamped)
@@ -96,10 +96,10 @@ class SourceManager(BaseManager["Source"]):
             raise PermissionError("source_lane_ownership_reserved")
         owner = None
         if kwargs.get("owner_task_id") is not None:
-            from .agent_task_manager import AgentTaskManager
+            from .agent_task_manager import lock_source_owner
 
             # Follow admission lock order: workspace, task, then source.
-            owner = await AgentTaskManager().lock_source_target(session, kwargs["owner_task_id"])
+            owner = await lock_source_owner(session, kwargs["owner_task_id"])
             if owner is None:
                 raise ValueError("Source owner is unavailable in this workspace")
         # Lock the fresh scoped row, not a form's stale JSON copy. The dedicated

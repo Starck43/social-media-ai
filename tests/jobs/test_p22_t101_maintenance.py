@@ -661,10 +661,17 @@ async def test_physical_reversal_keeps_the_reviewed_legacy_receipt(drill, worksp
             return
         else:
             assert await rehearse_removal(reviewed=(tenant, task, watermark)) == (cursor.id, job.id, due)
-            result = run_removal_command("--tenant-id", str(tenant), "--task-id", str(task), "--watermark", watermark)
+            args = ("--tenant-id", str(tenant), "--task-id", str(task), "--watermark", watermark)
+            result = run_removal_command(*args)
             assert result.returncode == 0
             assert json.loads(result.stdout) == {"outcome": "rolled_back", "reviewed_alias": True}
-            assert watermark not in result.stderr
+            assert not result.stderr
+            with monkeypatch.context() as debug:
+                debug.setenv("DEBUG", "true")
+                traced = run_removal_command(*args)
+            assert traced.returncode == 0
+            if traced.stdout != result.stdout or traced.stderr:
+                pytest.fail("debug mode polluted the private rehearsal report")
         assert await admission_audit(tenant) == before
         async with async_session_maker() as db:
             assert await check_guards(db)

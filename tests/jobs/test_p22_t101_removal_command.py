@@ -51,6 +51,19 @@ async def test_command_rejects_other_targets_partial_pins_and_commit(drill):
     assert (await storage_review())["catalog_matches"]
 
 
+async def test_debug_rejection_prints_no_sql_or_identity(drill, workspace, monkeypatch):
+    monkeypatch.setenv("DEBUG", "true")
+    result = run_removal_command(
+        "--tenant-id", str(workspace.tenants[0].id), "--task-id", "2147483001", "--watermark", "a" * 64
+    )
+    assert result.returncode == 1
+    if (
+        result.stdout
+        or result.stderr != "Schedule removal rehearsal refused. Check the private target and dependencies.\n"
+    ):
+        pytest.fail("debug mode disclosed private refusal details")
+
+
 async def test_old_parking_schema_refuses_even_empty_physical_removal(drill):
     async with async_session_maker() as db:
         point = await db.begin_nested()

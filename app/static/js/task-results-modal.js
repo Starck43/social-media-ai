@@ -1,5 +1,6 @@
 (() => {
     // Delegated: partial results may be replaced after the modal opens.
+    const copyFeedbackTimers = new WeakMap();
     document.addEventListener("click", async event => {
         const button = event.target.closest("[data-answer-copy]");
         if (!button) return;
@@ -12,6 +13,12 @@
         } catch {
             feedback.textContent = "Буфер обмена недоступен. Выделите текст ответа и скопируйте вручную.";
         }
+        const prevTimer = copyFeedbackTimers.get(feedback);
+        if (prevTimer) clearTimeout(prevTimer);
+        copyFeedbackTimers.set(feedback, window.setTimeout(() => {
+            feedback.textContent = "";
+            copyFeedbackTimers.delete(feedback);
+        }, 3000));
     });
     const modal = document.querySelector("[data-task-results-modal]");
     const modalBody = modal ? modal.querySelector("[data-task-results-modal-body]") : null;

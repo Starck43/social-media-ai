@@ -203,11 +203,41 @@ def _fingerprint(values):
     return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
 
 
+async def _cohort_owner(db, workspace):
+    # DROP locks the referenced tenants table. The ordinary payer resolver opens
+    # a second session that would wait on our own DDL. This fixture has exactly
+    # one active web owner, who must also hold the plan.
+    from app.core.config import settings
+    from app.models import TenantUser, User, WorkspaceRole
+
+    owners = (
+        await db.execute(
+            select(TenantUser.id, TenantUser.user_id, User.is_active)
+            .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
+            .join(User, User.id == TenantUser.user_id)
+            .where(
+                TenantUser.tenant_id == workspace.id,
+                TenantUser.is_active.is_(True),
+                TenantUser.channel == "web",
+                WorkspaceRole.codename == "owner",
+            )
+            .limit(2)
+        )
+    ).all()
+    if (
+        settings.PERSONAL_BILLING_ENABLED
+        or len(owners) != 1
+        or not owners[0].is_active
+        or owners[0].user_id != workspace.plan_holder_user_id
+    ):
+        raise RuntimeError("unverified workspace payer")
+    return owners[0].id, owners[0].user_id
+
+
 async def _cohort_receipts(db, tenants):
     """Verify independent receipts and owners even while the alias tables are absent."""
     from app.models import Job, Tenant
     from app.models.audit.action_audit_event import ActionAuditEvent
-    from app.services.billing.payer import resolve_scheduled_workspace_owner
     from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, settled
     from scripts.inspect_legacy_tasks import _receipt
 
@@ -222,10 +252,7 @@ async def _cohort_receipts(db, tenants):
                 prefix = workspace.slug[:-1]
             if workspace.slug != prefix + str(index):
                 raise RuntimeError("unmatched synthetic workspace pair")
-            owner = await resolve_scheduled_workspace_owner(tenant_id=tenant)
-            if owner is None or owner.payer_user_id != workspace.plan_holder_user_id:
-                raise RuntimeError("unverified workspace payer")
-            owners.append((tenant, workspace.slug, workspace.timezone, owner.payer_user_id))
+            owners.append((tenant, workspace.slug, workspace.timezone, await _cohort_owner(db, workspace)))
             cursors = (
                 await db.scalars(
                     select(MaintenanceSchedule).filter_by(tenant_id=tenant).execution_options(populate_existing=True)
@@ -270,7 +297,7 @@ async def _cohort_receipts(db, tenants):
 async def _lock_cohort(db, tenants):
     """Hold both admission gates, transfer tables and the operator's full disposition."""
     from app.models import Tenant
-    from app.models.managers.job_manager import JobManager
+    from app.models.managers.job_manager import JobManager, valid_job_key
     from app.tasks.bootstrap import RETIRED_SOURCE_DEFAULTS
     from app.tasks.cron import next_run_at, resolve_tz
     from app.tasks.maintenance import SYSTEM_NAMES
@@ -281,7 +308,7 @@ async def _lock_cohort(db, tenants):
         or current_tenant_id() is not None
         or not isinstance(tenants, tuple)
         or len(tenants) != 2
-        or any(type(t) is not int or not 0 < t <= 2147483647 for t in tenants)
+        or not all(map(valid_job_key, tenants))
         or tenants[0] == tenants[1]
     ):
         raise ValueError("invalid scope")

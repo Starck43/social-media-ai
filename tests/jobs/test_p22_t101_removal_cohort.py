@@ -1,5 +1,6 @@
 """Two synthetic workspaces must agree on one complete, reversible removal."""
 
+import asyncio
 import json
 import re
 from datetime import timedelta
@@ -106,18 +107,27 @@ async def test_cohort_command_pins_every_workspace_and_reports_no_identifiers(dr
     assert await _evidence(workspace) == before
 
 
-async def test_cohort_drops_both_stores_under_locks_then_restores_every_receipt(drill, workspace):
+async def test_cohort_drops_both_stores_under_locks_then_restores_every_receipt(drill, workspace, monkeypatch):
+    from app.core.config import settings
+    from app.services.billing.payer import resolve_scheduled_workspace_owner
     from scripts.rehearse_schedule_removal import rehearse_cohort, rehearse_removal
 
     tenants = await _populate(workspace)
     before = await _evidence(workspace)
+    for index, tenant in enumerate(tenants):
+        with workspace.scope(index):
+            assert (await resolve_scheduled_workspace_owner(tenant_id=tenant)).payer_user_id == workspace.user.id
     with observed_sql() as sql:
         mark = await rehearse_cohort(tenants)
+        with monkeypatch.context() as personal:
+            personal.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
+            with pytest.raises(RuntimeError, match="unverified workspace payer"):
+                await rehearse_cohort(tenants, watermark=mark)
         with pytest.raises(RuntimeError, match="Expected empty"):
             await rehearse_removal()
     assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
     with observed_sql() as sql:
-        assert await rehearse_cohort(tenants, watermark=mark) == mark
+        assert await asyncio.wait_for(rehearse_cohort(tenants, watermark=mark), timeout=20) == mark
     drops = [q for q in sql if q.startswith("DROP TABLE")]
     assert drops == ["DROP TABLE t12_drill.agent_task_sources RESTRICT", "DROP TABLE t12_drill.agent_tasks RESTRICT"]
     ddl = next(i for i, q in enumerate(sql) if q.startswith("ALTER TABLE"))

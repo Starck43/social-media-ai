@@ -1020,7 +1020,7 @@ def _visible_source_tasks(keys, identity):
     return (
         select(Task)
         .join(keys, keys.c.reader_id == Task.id)
-        .where(Task.tenant_id == tenant_id, task_service.visibility(actor_id, role))
+        .where(Task.tenant_id == tenant_id, Task.id > 0, task_service.visibility(actor_id, role))
         .order_by(Task.id.desc())
     )
 

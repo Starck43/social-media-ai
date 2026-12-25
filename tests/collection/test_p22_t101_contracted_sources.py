@@ -567,5 +567,8 @@ async def test_source_detail_does_not_revive_a_stale_schedule_mapping(drill, wor
             hints = await _source_hints(db, [row], can_view_legacy=True, identity=identity, count_usage=True)
             assert lane in hints.blockers and hints.usage == {lane: 1}
             assert task.name not in hints.blockers[lane]
+            if change == "released":
+                with pytest.raises(SourceDeleteScopeError):
+                    await reviewed_source_delete(db, source_id=lane, tenant_id=tenant)
             await point.rollback()
             assert await visible() == [card.id]

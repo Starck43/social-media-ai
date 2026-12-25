@@ -300,18 +300,23 @@ def schedule_link_table(schedule):
 
 async def current_source_reader_keys(session: AsyncSession, tenant_id: int, source_ids: list[int]):
     _require_reader_scope(tenant_id, source_ids)
-    return _source_reader_keys(await _source_schedule(session), tenant_id, source_ids)
+    return _source_reader_keys(await _source_schedule(session), tenant_id, source_ids, for_usage=False)
 
 
-def _historical_source_links(schedule, tenant_id: int, source_ids: list[int]):
+def _historical_source_links(schedule, tenant_id: int, source_ids: list[int], *, for_usage=False):
     """Explicit links and lane ownership have different effects on a paused task."""
-    from sqlalchemy import literal
+    from sqlalchemy import case, literal
 
     from app.models import Source
 
     links = schedule_link_table(schedule).c
+    # Keep the source as a dependency if its link has lost custody. Only
+    # aggregate usage needs the original identity to avoid double counting.
+    reader = links.agent_task_id
+    if not for_usage:
+        reader = case((schedule_source_scope(tenant_id, reader), reader)).label("agent_task_id")
     explicit = (
-        select(links.source_id, links.agent_task_id, literal(False).label("owned"))
+        select(links.source_id, reader, literal(False).label("owned"))
         .join(Source, Source.id == links.source_id)
         .where(Source.tenant_id == tenant_id, links.source_id.in_(source_ids))
     )
@@ -364,7 +369,7 @@ async def source_delete_readers(session: AsyncSession, tenant_id: int, source_id
 
     usage = {}
     if count_usage:
-        counts = _reader_counts(_source_reader_keys(schedule, tenant_id, source_ids))
+        counts = _reader_counts(_source_reader_keys(schedule, tenant_id, source_ids, for_usage=True))
         usage = dict((await session.execute(counts)).all())
     return rows, in_plan, usage
 
@@ -626,7 +631,7 @@ async def source_schedule_readers(
     ]
 
 
-def _source_reader_keys(schedule, tenant_id: int, source_ids: list[int]):
+def _source_reader_keys(schedule, tenant_id: int, source_ids: list[int], *, for_usage: bool):
     """Internal reader keys, before task visibility checks. Deduplicate across plans, legacy task aliases and owned lanes."""
     from sqlalchemy import and_, union
 
@@ -637,7 +642,7 @@ def _source_reader_keys(schedule, tenant_id: int, source_ids: list[int]):
 
     from app.models.planner.legacy import AGENT_NAMESPACE, LegacyTaskId
 
-    legacy = _historical_source_links(schedule, tenant_id, source_ids)
+    legacy = _historical_source_links(schedule, tenant_id, source_ids, for_usage=for_usage)
     # Unmapped positive legacy IDs live in a separate (negative) key space.
     readers = (
         select(legacy.c.source_id, func.coalesce(LegacyTaskId.task_id, -legacy.c.agent_task_id).label("reader_id"))
@@ -653,6 +658,10 @@ def _source_reader_keys(schedule, tenant_id: int, source_ids: list[int]):
         )
         .where(schedule.tenant_id == tenant_id, schedule.id > 0)
     )
+    if not for_usage:
+        # An unreadable mirror must never create a link to a card. The
+        # independent plan or owner branch can still prove a current reader.
+        readers = readers.where(or_(LegacyTaskId.legacy_id.is_(None), LegacyTaskId.readable_mapping()))
     return union(readers, canonical).subquery()
 
 
@@ -711,6 +720,8 @@ async def _locked_source_links(
 
     links = schedule_link_table(schedule).c
     linked_ids = set(await session.scalars(select(links.agent_task_id).where(links.source_id == source.id)))
+    if source.lane_private and any(reader != source.owner_task_id for reader in linked_ids):
+        raise SourceDeleteScopeError()
     # An owner may already read a private lane before its first explicit link.
     task_ids = linked_ids.copy()
     if source.owner_task_id is not None:

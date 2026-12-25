@@ -76,7 +76,7 @@ def test_count_once_across_owned_legacy_and_plan_links():
 
     # Exercise the same projection as the guarded intact-store reader on the synthetic schema.
     def usage(ids):
-        return _reader_counts(_source_reader_keys(AgentTask, 7, ids))
+        return _reader_counts(_source_reader_keys(AgentTask, 7, ids, for_usage=True))
 
     engine = create_engine("sqlite://", execution_options={"schema_translate_map": {Source.__table__.schema: None}})
     with engine.begin() as db:
@@ -105,7 +105,7 @@ def test_count_once_across_owned_legacy_and_plan_links():
         run(f"CREATE TABLE {TaskParticipant.__tablename__}(task_id,tenant_id,user_id,role)")
         run("INSERT INTO tasks VALUES(100,7,4,NULL,'private',NULL),(101,7,5,NULL,'private',NULL)")
         run("INSERT INTO task_bindings VALUES(11,100,2,7),(11,100,3,7)")
-        keys = _source_reader_keys(AgentTask, 7, [11])
+        keys = _source_reader_keys(AgentTask, 7, [11], for_usage=True)
         assert sorted(db.scalars(keys.select().with_only_columns(keys.c.reader_id))) == [-2, 100, 101]
         for actor, expected in [(4, [100]), (5, [101]), (6, [])]:
             visible = _visible_source_tasks(keys, (7, actor, "member")).with_only_columns(Task.id)

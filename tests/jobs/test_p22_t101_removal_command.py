@@ -1,0 +1,136 @@
+"""The private removal command must not commit, authorize a switch or print fixture data."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.core.tenant_context import tenant_scope
+from app.models.notifications.morning_brief import MorningBriefWriter
+from app.models.planner import LegacyTaskId
+from app.tasks.maintenance import check_guards
+from scripts.inspect_legacy_tasks import storage_review
+from tests.jobs.test_p22_t12_system_schedules import NOW
+from tests.shared.maintenance_storage import contract_schedules, observed_sql
+
+pytest_plugins = ("tests.jobs.test_p22_t12_system_schedules",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+def _command(*args, schema=None):
+    return subprocess.run(
+        [sys.executable, "-B", "-m", "scripts.rehearse_schedule_removal", *args],
+        env={**os.environ, "POSTGRES_URL": settings.POSTGRES_URL, "DB_SCHEMA": schema or settings.DB_SCHEMA},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+
+
+async def test_empty_rehearsal_proves_real_drop_and_restore(drill):
+    from scripts.rehearse_schedule_removal import rehearse_removal
+
+    before = await storage_review()
+    assert before["catalog_matches"]
+    with observed_sql() as sql:
+        assert await rehearse_removal() is None
+    drops = [q for q in sql if q.startswith("DROP TABLE")]
+    assert drops == [
+        "DROP TABLE t12_drill.agent_task_sources RESTRICT",
+        "DROP TABLE t12_drill.agent_tasks RESTRICT",
+    ]
+    assert any(q.startswith("ROLLBACK TO SAVEPOINT") for q in sql[sql.index(drops[-1]) + 1 :])
+    assert await storage_review() == before
+    result = _command()
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {"outcome": "rolled_back", "reviewed_alias": False}
+    assert await storage_review() == before
+
+
+async def test_command_rejects_other_targets_partial_pins_and_commit(drill):
+    for result in (_command(schema="not_a_drill"), _command("--tenant-id", "1"), _command("--commit")):
+        assert result.returncode != 0 and not result.stdout
+        assert "Traceback" not in result.stderr and "postgresql" not in result.stderr
+    assert (await storage_review())["catalog_matches"]
+
+
+async def test_old_parking_schema_refuses_even_empty_physical_removal(drill):
+    async with async_session_maker() as db:
+        point = await db.begin_nested()
+        await db.execute(text("CREATE SCHEMA t101_hold"))
+        with observed_sql() as sql, pytest.raises(RuntimeError, match="unexpected parked schedule store"):
+            await contract_schedules(db)
+        assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
+        assert await check_guards(db) is True
+        await point.rollback()
+
+
+@pytest.mark.parametrize("reference", ["alias", "brief"])
+async def test_non_fk_reference_in_another_workspace_stops_before_ddl(drill, workspace, reference):
+    from scripts.rehearse_schedule_removal import rehearse_removal
+
+    other = workspace.tenants[1].id
+    if reference == "alias":
+        row = LegacyTaskId(tenant_id=other, legacy_namespace="agent", legacy_id=37, resolution="unresolved")
+    else:
+        row = MorningBriefWriter(
+            tenant_id=other,
+            user_id=workspace.user.id,
+            alias_id=37,
+            settings_id=8,
+            settings_revision=1,
+            definition_hash="a" * 64,
+            original_due_at=NOW,
+            writer="hold",
+            generation=1,
+        )
+    async with async_session_maker() as db, db.begin():
+        db.add(row)
+    with workspace.scope(), observed_sql() as sql, pytest.raises(RuntimeError, match="unreviewed schedule references"):
+        await rehearse_removal()
+    assert not any(q.startswith(("ALTER TABLE", "DROP TABLE")) for q in sql)
+    async with async_session_maker() as db:
+        assert await db.scalar(select(type(row).tenant_id).filter_by(tenant_id=other)) == other
+        assert await check_guards(db) is True
+
+
+async def test_scope_is_checked_before_touching_any_store(drill, workspace):
+    from scripts.rehearse_schedule_removal import rehearse_removal
+
+    pins = (workspace.tenants[0].id, 1, "1" * 64)
+    for scope in (workspace.scope(1), tenant_scope(bypass=True)):
+        with scope, observed_sql() as sql, pytest.raises(ValueError, match="invalid scope"):
+            await rehearse_removal(reviewed=pins)
+        assert not sql
+
+
+async def test_late_ddl_failure_rolls_back_seals_and_never_reports_success(drill):
+    from scripts.rehearse_schedule_removal import rehearse_removal
+
+    # A preexisting function collides only after the five FK replacements.
+    async with async_session_maker() as db, db.begin():
+        await db.execute(text("""
+            CREATE FUNCTION t12_drill.t101_refuse_legacy() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RETURN NEW; END $$
+        """))
+    try:
+        before = await storage_review()
+        assert before["catalog_matches"]
+        with observed_sql() as sql, pytest.raises(DBAPIError) as error:
+            await rehearse_removal()
+        assert error.value.orig.sqlstate == "42723"
+        assert len([q for q in sql if q.startswith("ALTER TABLE")]) == 5
+        assert not any(q.startswith("DROP TABLE") for q in sql)
+        result = _command()
+        assert result.returncode == 1 and not result.stdout
+        assert "t101_refuse_legacy" not in result.stderr and "Traceback" not in result.stderr
+        assert await storage_review() == before
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.execute(text("DROP FUNCTION t12_drill.t101_refuse_legacy() RESTRICT"))

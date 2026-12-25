@@ -1,0 +1,43 @@
+"""The historical mapper may provide FK targets, never an implicit schedule writer."""
+
+import importlib.util
+import sys
+
+import pytest
+from sqlalchemy.orm import configure_mappers
+
+
+def test_historical_manager_module_has_no_runtime_entry_point():
+    from app.models import managers
+
+    assert "AgentTaskManager" not in managers.__all__
+    assert not hasattr(managers, "AgentTaskManager")
+    assert importlib.util.find_spec("app.models.managers.agent_task_manager") is None
+    assert "app.models.managers.agent_task_manager" not in sys.modules
+
+
+def test_mapper_keeps_issued_identity_without_an_implicit_manager():
+    from app.models import AgentTask, Base, Job
+    from app.models.scheduling import AgentTask as exported
+    from app.models.scheduling import agent_task_sources
+
+    configure_mappers()
+    assert exported is AgentTask
+    assert AgentTask.__table__ is Base.metadata.tables[AgentTask.__table__.fullname]
+    assert next(iter(Job.agent_task_id.foreign_keys)).column is AgentTask.__table__.c.id
+    assert AgentTask.sources.property.secondary is agent_task_sources
+    assert AgentTask.sources.property.viewonly
+    assert AgentTask.__allow_direct_write__ is False
+    assert "objects" not in vars(AgentTask)
+    assert AgentTask.objects is None and AgentTask().objects is None
+
+
+@pytest.mark.parametrize("module", ["legacy_admission", "legacy_source_links", "legacy_task_creation"])
+def test_historical_fixtures_do_not_register_schedule_operations(module):
+    from importlib import import_module
+
+    from app.models import AgentTask
+
+    import_module("tests.shared." + module)
+    assert "objects" not in vars(AgentTask)
+    assert "app.models.managers.agent_task_manager" not in sys.modules

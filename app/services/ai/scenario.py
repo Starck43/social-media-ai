@@ -270,12 +270,16 @@ async def _legacy_scenario_storage(session) -> bool:
                 AND contype = 'c' AND convalidated AND pg_get_expr(conbin, conrelid) = '(agent_scenario_id IS NULL)')
         """)):
             raise RuntimeError("scenario guard missing")
-    elif await session.scalar(text("""
-        SELECT EXISTS (SELECT FROM pg_constraint
-          WHERE confrelid = 't12_drill.agent_scenarios'::regclass AND conname = 'fk_agent_tasks_agent_scenario')
-    """)):
-        # A renamed parking schema is not evidence of physical removal.
-        raise RuntimeError("scenario guard missing")
+    else:
+        # Foreign keys survive a rename of both their schema and constraint.
+        # Require the full physical removal proof outside the known parking area.
+        from app.tasks.maintenance import check_guards
+
+        try:
+            if await check_guards(session, allow_parked=False):
+                raise RuntimeError("unexpected schedule storage")
+        except RuntimeError as exc:
+            raise RuntimeError("scenario guard missing") from exc
     return False
 
 
@@ -317,9 +321,13 @@ async def linked_source_scenario(source_id: int, tenant_id: int, *, session=None
             .join(schedule.sources)
             .where(schedule.tenant_id == tenant_id, Source.tenant_id == tenant_id, Source.id == source_id)
         )
-        scenarios = await AgentScenario.objects.filter(
-            AgentScenario.id.in_(pins), session=db, tenant_id=tenant_id, is_active=True
-        ).limit(2)
+        query = (
+            AgentScenario.objects.filter(AgentScenario.id.in_(pins), session=db, tenant_id=tenant_id, is_active=True)
+            .limit(2)
+            .to_select()
+            .execution_options(populate_existing=True)
+        )
+        scenarios = (await db.scalars(query)).all()
         return scenarios[0] if len(scenarios) == 1 else None
 
 

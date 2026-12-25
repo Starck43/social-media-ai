@@ -164,19 +164,31 @@ async def check_member_limit(tenant: Any) -> Optional[str]:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+def _require_schedule_workspace(tenant_id: int) -> None:
+    from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
+
+    selected = current_tenant_id()
+    if (
+        type(tenant_id) is not int
+        or not 0 < tenant_id <= 2_147_483_647
+        or type(selected) is not int
+        or selected != tenant_id
+        or is_bypass()
+    ):
+        raise TenantContextError("Schedule usage requires the owning workspace")
+
+
 async def enabled_schedule_count(tenant_id: int, *, session=None) -> int:
     """Count enabled user schedules, including subscriptions on either side of handoff."""
     from sqlalchemy import func, select
 
     from app.core.database import async_session_maker
-    from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
     from app.models.notifications.digest_subscription import DigestSubscription
     from app.models.notifications.morning_brief import MorningBriefSettings
     from app.models.planner import TaskTrigger
     from app.tasks.schedule_storage import legacy_schedules_available
 
-    if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
-        raise TenantContextError("Schedule usage requires the owning workspace")
+    _require_schedule_workspace(tenant_id)
     if session is None:
         async with async_session_maker() as db:
             return await enabled_schedule_count(tenant_id, session=db)
@@ -193,56 +205,18 @@ async def enabled_schedule_count(tenant_id: int, *, session=None) -> int:
         + count(MorningBriefSettings, MorningBriefSettings.enabled)
         + count(DigestSubscription, DigestSubscription.is_active, DigestSubscription.native_epoch.is_not(None))
     )
-    if not await legacy_schedules_available(session):
-        return await session.scalar(select(total))
-    return await session.scalar(select(total + _legacy_schedule_count(tenant_id)))
+    if await legacy_schedules_available(session):
+        from app.models.managers.agent_task_manager import recurring_user_schedule_count
 
-
-def _legacy_schedule_count(tenant_id):
-    """Compatibility reader until all recurring user writers transfer."""
-    from sqlalchemy import and_, func, or_, select
-    from sqlalchemy.dialects.postgresql import JSONB
-
-    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
-    from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
-
-    # A user-provided name alone cannot exempt a custom schedule.
-    default = or_(
-        *(
-            and_(
-                AgentTask.name == name,
-                AgentTask.job_type == job,
-                AgentTask.cron_expr == cron,
-                AgentTask.payload.cast(JSONB) == payload,
-            )
-            for name, (cron, job, payload) in (DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS).items()
-        )
-    )
-    system = and_(
-        default,
-        AgentTask.agent_scenario_id.is_(None),
-        AgentTask.trigger_type.is_(None),
-        AgentTask.action_type.is_(None),
-        AgentTask.launch_key.is_(None),
-        AgentTask.launch_job_id.is_(None),
-        AgentTask.launch_fingerprint.is_(None),
-        AgentTask.cooldown_seconds.is_(None),
-        AgentTask.rate_limit_per_hour.is_(None),
-        or_(AgentTask.trigger_config.is_(None), AgentTask.trigger_config.cast(JSONB).in_([{}, JSONB.NULL])),
-        ~select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == AgentTask.id).exists(),
-        ~AgentTask.dry_run,
-    )
-    return (
-        select(func.count(AgentTask.id))
-        .where(AgentTask.tenant_id == tenant_id, AgentTask.is_active, AgentTask.cron_expr != "@once", ~system)
-        .scalar_subquery()
-    )
+        total += recurring_user_schedule_count(tenant_id)
+    return await session.scalar(select(total))
 
 
 async def require_schedule_capacity(session, tenant_id: int) -> None:
     """Called only for a net new activation under the existing workspace write lock."""
     from app.services.execution_plan_contracts import ExecutionPlanError
 
+    _require_schedule_workspace(tenant_id)
     if settings.USER_SERVICE_PLANS_ENABLED:
         from app.services.tenancy.service_plan_policy import load_workspace_policy
 

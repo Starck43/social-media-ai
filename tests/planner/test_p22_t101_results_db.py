@@ -6,9 +6,8 @@ from sqlalchemy import text
 from app.api.v2 import tasks as api
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, CollectedItem, Job
+from app.models import CollectedItem, Job
 from app.models.planner import TaskRun
-from app.models.scheduling.agent_task import agent_task_sources
 from app.services.collection.source_deletion import SourceDeleteScopeError, verified_source_contraction
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.workspace import task_hub, task_surface
@@ -77,17 +76,20 @@ async def test_job_seal_alone_cannot_authorize_erasure(workspace, owned_result):
 async def test_another_source_binding_preserves_owned_content(workspace, vk_sources, owned_result, legacy):
     task_id, _, raw_id = owned_result
     if legacy:
-        async with async_session_maker() as db, db.begin():
-            schedule = AgentTask(
-                tenant_id=workspace.tenants[0].id,
-                name="Historical reader",
-                job_type="collect",
-                cron_expr="@once",
-                is_active=False,
-            )
-            db.add(schedule)
-            await db.flush()
-            await db.execute(agent_task_sources.insert().values(agent_task_id=schedule.id, source_id=vk_sources[0]))
+        from tests.shared.legacy_source_links import seed_source_links
+        from tests.shared.legacy_task_creation import create_legacy_schedule
+
+        with workspace.scope():
+            async with async_session_maker() as db, db.begin():
+                schedule = await create_legacy_schedule(
+                    tenant_id=workspace.tenants[0].id,
+                    name="Historical reader",
+                    job_type="collect",
+                    cron_expr="@once",
+                    is_active=False,
+                    session=db,
+                )
+                await seed_source_links(db, schedule.id, [vk_sources[0]])
     else:
         await _task(workspace, vk_sources[0])
 

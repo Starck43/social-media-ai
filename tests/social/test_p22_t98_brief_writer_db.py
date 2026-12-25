@@ -26,6 +26,7 @@ from app.services.social.brief_history import _message_token, delivered_window
 from app.services.social.brief_schedule import schedule_for_task
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import admit_due, save_settings
+from app.services.tenancy.limits import enabled_schedule_count
 from scripts.inspect_legacy_tasks import brief_writer_audit
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.legacy_admission import LegacyAdmission
@@ -166,9 +167,11 @@ async def test_reverse_unused_restores_identical_due_and_publishes_once_on_old_p
     world, tenant, user = pilot
     with owner_scope(world):
         alias = await _configure(tenant, user)
+        assert await enabled_schedule_count(tenant) == 1
         sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
         data = await _state(tenant, user)
         assert (data.writer, data.generation, data.next_due_at) == ("native", 1, DUE)
+        assert await enabled_schedule_count(tenant) == 1
         assert await _legacy_tick(alias.id, DUE, LATE) is None
         with pytest.raises(PermissionError, match="configuration_held"):
             await _configure(tenant, user)
@@ -180,6 +183,7 @@ async def test_reverse_unused_restores_identical_due_and_publishes_once_on_old_p
         await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE, reverse=True)
         data = await _state(tenant, user)
         assert (data.writer, data.generation, data.next_due_at) == ("legacy", 2, DUE)
+        assert await enabled_schedule_count(tenant) == 1
         assert await brief_writer_audit(tenant) == dict(references=1, legacy=1, native=0, hold=0, claimed=0)
         assert await admit_due(sid, DUE, now=LATE) is None
         admitted = await _legacy_tick(alias.id, DUE, LATE)

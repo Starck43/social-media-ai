@@ -237,6 +237,38 @@ async def legacy_source_storage(session: AsyncSession, *, staged: bool = False) 
     return False
 
 
+async def shared_result_sources(
+    session: AsyncSession, tenant_id: int, source_ids: set[int], task_ids: set[int]
+) -> set[int]:
+    """Retain private history, unverifiable sources and bindings outside the deleting tasks."""
+    from app.models import Source
+    from app.models.planner import TaskPlanBinding
+
+    # The source FK locks serialize publication of new bindings. Keep the
+    # following reads on a fresh statement snapshot after any waiting writer.
+    locked = await session.execute(
+        select(Source.id, Source.lane_private)
+        .where(Source.tenant_id == tenant_id, Source.id.in_(source_ids))
+        .order_by(Source.id)
+        .with_for_update()
+    )
+    shared = source_ids - {row.id for row in locked if not row.lane_private}
+    # Check every revision, including old runs whose references were compacted.
+    shared.update(
+        await session.scalars(
+            select(TaskPlanBinding.source_id).where(
+                TaskPlanBinding.tenant_id == tenant_id,
+                TaskPlanBinding.task_id.not_in(task_ids),
+                TaskPlanBinding.source_id.in_(source_ids),
+            )
+        )
+    )
+    if await legacy_source_storage(session):
+        links = _historical_source_links(tenant_id, list(source_ids))
+        shared.update(await session.scalars(select(links.c.source_id)))
+    return shared
+
+
 async def current_source_reader_keys(session: AsyncSession, tenant_id: int, source_ids: list[int]):
     if await legacy_source_storage(session):
         return source_reader_keys(tenant_id, source_ids)

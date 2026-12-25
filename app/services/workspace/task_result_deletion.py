@@ -5,12 +5,11 @@ from __future__ import annotations
 from sqlalchemy import delete, or_, select
 
 from app.core.database import async_session_maker
-from app.models import AIAnalytics, BotAction, CollectedItem, Source
+from app.models import AIAnalytics, BotAction, CollectedItem
 from app.models.notifications.digest_subscription import DigestSubscriptionBatch
 from app.models.planner import TaskRun
-from app.models.planner.execution_plan import TaskPlanBinding
 from app.services.ai.analysis_render import render_analysis
-from app.services.collection.source_deletion import legacy_source_storage
+from app.services.collection.source_deletion import shared_result_sources
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.workspace.task_hub import may_edit_plan
@@ -62,35 +61,7 @@ async def _collect_shared_consumers(
         if ref.get("kind") == kind and ref["id"] in targets
     }
     source_ids = {row.source_id for row in stored}
-    if source_ids:
-        # Source FK locks serialize against concurrent publication of new
-        # canonical/legacy source bindings while checking shared consumers.
-        await session.scalars(
-            select(Source.id)
-            .where(Source.tenant_id == tenant_id, Source.id.in_(source_ids))
-            .order_by(Source.id)
-            .with_for_update()
-        )
-        shared_sources = set(
-            await session.scalars(
-                select(TaskPlanBinding.source_id).where(
-                    TaskPlanBinding.tenant_id == tenant_id,
-                    TaskPlanBinding.task_id.not_in(task_ids),
-                    TaskPlanBinding.source_id.in_(source_ids),
-                )
-            )
-        )
-        # A missing table alone never proves that legacy consumers are absent.
-        if await legacy_source_storage(session):
-            from app.models.scheduling.agent_task import agent_task_sources
-
-            shared_sources.update(
-                await session.scalars(
-                    select(agent_task_sources.c.source_id).where(agent_task_sources.c.source_id.in_(source_ids))
-                )
-            )
-    else:
-        shared_sources = set()
+    shared_sources = await shared_result_sources(session, tenant_id, source_ids, task_ids) if source_ids else set()
 
     job_ids = {run.job_id for run in own_runs if type(run.job_id) is int}
     for row in stored:
@@ -133,6 +104,18 @@ async def _collect_shared_consumers(
     return shared
 
 
+async def _locked_results(session, model, tenant_id, targets):
+    """The producer and source that authorize erasure must still match under lock."""
+    query = (
+        select(model)
+        .where(model.tenant_id == tenant_id, model.id.in_(targets))
+        .order_by(model.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list(await session.scalars(query))
+
+
 async def reclaim_task_artifacts(
     session,
     tenant_id: int,
@@ -152,11 +135,7 @@ async def reclaim_task_artifacts(
             )
         if not targets:
             continue
-        stored = list(
-            await session.scalars(
-                select(model).where(model.tenant_id == tenant_id, model.id.in_(targets)).with_for_update()
-            )
-        )
+        stored = await _locked_results(session, model, tenant_id, targets)
         if not stored:
             continue
         shared = await _collect_shared_consumers(
@@ -291,11 +270,7 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
             if not targets:
                 continue
             model = AIAnalytics if sub_kind == "analysis" else CollectedItem
-            kind_stored = list(
-                await session.scalars(
-                    select(model).where(model.tenant_id == identity[0], model.id.in_(targets)).with_for_update()
-                )
-            )
+            kind_stored = await _locked_results(session, model, identity[0], targets)
             if any(row.source_id not in sources_by_kind[sub_kind][row.id] for row in kind_stored):
                 raise PermissionError("result_source_denied")
             if sub_kind == "collected":
@@ -314,9 +289,7 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
             disposable = {row.id for row in kind_stored} - shared
             if disposable:
                 if sub_kind == "analysis":
-                    await session.execute(
-                        delete(model).where(model.tenant_id == identity[0], model.id.in_(disposable))
-                    )
+                    await session.execute(delete(model).where(model.tenant_id == identity[0], model.id.in_(disposable)))
                 else:
                     # Tombstone, not a physical delete: keep only the identity
                     # and content hash so dedup (hashes_for_source) still

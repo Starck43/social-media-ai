@@ -27,6 +27,7 @@ from app.models.planner import TaskRun
 from app.services.digest import subscriptions
 from app.services.digest.native_custody import move_digest_custody
 from app.services.digest.native_subscriptions import admit_due_subscription
+from app.services.tenancy.limits import enabled_schedule_count
 from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
@@ -139,12 +140,15 @@ def native_receipt(row):
 async def test_no_run_handoff_reverse_restores_identical_due_and_one_old_writer(custody, workspace, delivery):
     original = await _state(custody)
     with workspace.scope():
+        assert await enabled_schedule_count(custody.tenant) == 1
         assert await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE) == DUE
         staged = await _state(custody)
         assert staged["identity"] == original["identity"]
         assert staged["alias"] == (False, None) and staged["cursor"][1:] == (DUE, ZONE, None)
+        assert await enabled_schedule_count(custody.tenant) == 1
         assert await _legacy_tick(custody, DUE) is None
         assert await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE, reverse=True) == DUE
+        assert await enabled_schedule_count(custody.tenant) == 1
         assert await _state(custody) == original
         with pytest.raises(PermissionError, match="native_cursor_changed"):
             await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE, reverse=True)

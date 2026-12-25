@@ -26,6 +26,51 @@ def _validate_task_id(task_id: int) -> None:
         raise ValueError("Invalid task ID")
 
 
+def recurring_user_schedule_count(tenant_id: int):
+    """Build the intact-store count for the same statement snapshot as native slots."""
+    from sqlalchemy import and_, func, or_, select
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
+
+    from ..collection.source import Source
+    from ..scheduling.agent_task import AgentTask, agent_task_sources
+
+    # A user-provided name alone cannot exempt a custom schedule.
+    default = or_(
+        *(
+            and_(
+                AgentTask.name == name,
+                AgentTask.job_type == job,
+                AgentTask.cron_expr == cron,
+                AgentTask.payload.cast(JSONB) == payload,
+            )
+            for name, (cron, job, payload) in (DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS).items()
+        )
+    )
+    system = and_(
+        default,
+        AgentTask.agent_scenario_id.is_(None),
+        AgentTask.trigger_type.is_(None),
+        AgentTask.action_type.is_(None),
+        AgentTask.launch_key.is_(None),
+        AgentTask.launch_job_id.is_(None),
+        AgentTask.launch_fingerprint.is_(None),
+        AgentTask.cooldown_seconds.is_(None),
+        AgentTask.rate_limit_per_hour.is_(None),
+        or_(AgentTask.trigger_config.is_(None), AgentTask.trigger_config.cast(JSONB).in_([{}, JSONB.NULL])),
+        ~select(agent_task_sources.c.source_id).where(agent_task_sources.c.agent_task_id == AgentTask.id).exists(),
+        # A private lane can exist before the first explicit selection.
+        ~select(Source.id).where(Source.owner_task_id == AgentTask.id).exists(),
+        ~AgentTask.dry_run,
+    )
+    return (
+        select(func.count(AgentTask.id))
+        .where(AgentTask.tenant_id == tenant_id, AgentTask.is_active, AgentTask.cron_expr != "@once", ~system)
+        .scalar_subquery()
+    )
+
+
 async def lock_source_owner(session: AsyncSession, task_id: int) -> AgentTask | None:
     """Resolve the registered schedule manager only inside a verified transaction."""
     from sqlalchemy import select

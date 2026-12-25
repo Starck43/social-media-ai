@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.database import async_session_maker
 from app.models import PlannerTask
@@ -83,6 +84,8 @@ async def test_refresh_never_restores_an_unreadable_target(workspace, fault):
                 alias.details = ["ambiguous"]
             elif fault == "attachment":
                 alias.details = {**alias.details, "attached": 0}
+                # Python compares False and 0 as equal. Persist the malformed JSON number.
+                flag_modified(alias, "details")
             else:
                 alias.details = {**alias.details, "deleted": True if fault == "tombstone" else "false"}
             row.name = "Must not be published"

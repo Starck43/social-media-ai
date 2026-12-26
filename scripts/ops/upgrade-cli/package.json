@@ -1,0 +1,6 @@
+{
+  "name": "social-db-upgrade",
+  "version": "1.0.0",
+  "private": true,
+  "bin": "./upgrade.cjs"
+}

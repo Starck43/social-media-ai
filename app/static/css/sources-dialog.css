@@ -11,13 +11,42 @@ dialog.sources-dialog {
     overflow: hidden;
 }
 
+dialog.sources-dialog--detail {
+    width: min(calc(100vw - 2rem), 62rem);
+}
+
 dialog[open].sources-dialog {
     display: flex;
     flex-direction: column;
 }
 
 .sources-dialog .shell-dialog-heading {
-    padding: 1rem 1.25rem .5rem;
+    flex-shrink: 0;
+    padding: .875rem 1.25rem;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-surface);
+}
+
+.sources-dialog-title-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .4rem .625rem;
+    min-width: 0;
+}
+
+.sources-dialog-title-group h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.sources-dialog-status {
+    font-size: .75rem;
+    padding-block: .1875rem;
+}
+
+.sources-dialog-status[hidden] {
+    display: none;
 }
 
 .sources-dialog form {
@@ -28,11 +57,19 @@ dialog[open].sources-dialog {
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
-    padding: 0 1.25rem 1.25rem;
+    padding: 1rem 1.25rem 1.25rem;
 }
 
 .sources-dialog--detail .sources-dialog-body {
-    padding-top: 0.25rem;
+    padding: 0;
+}
+
+.sources-dialog--detail .sources-dialog-body > .sources-dialog-loading {
+    margin: 1.25rem;
+}
+
+.sources-dialog--detail .sources-dialog-body > #source-detail-body:not(.sources-detail) {
+    padding: 1.25rem;
 }
 
 .sources-dialog-loading,
@@ -217,14 +254,22 @@ dialog[open].sources-dialog {
 }
 
 @media (max-width: 640px) {
-    dialog.sources-dialog {
+    dialog.sources-dialog,
+    dialog.sources-dialog--detail {
         width: calc(100vw - 1rem);
         max-height: calc(100dvh - 1rem);
     }
 
+    .sources-dialog .shell-dialog-heading {
+        padding: .75rem 1rem;
+    }
+
     .sources-dialog-body {
-        max-height: calc(100dvh - 6rem);
-        padding: 0 0.75rem 0.75rem;
+        padding: .875rem 1rem 1rem;
+    }
+
+    .sources-dialog--detail .sources-dialog-body {
+        padding: 0;
     }
 
     .sources-table th,

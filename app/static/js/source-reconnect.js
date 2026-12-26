@@ -69,6 +69,7 @@
         const newNote = fragment.querySelector('.source-note');
         if (newNote) note?.replaceWith(newNote);
         else note?.remove();
+        updated.hidden = false;
         block.replaceWith(updated);
         const result = updated.querySelector('[data-vk-result]');
         result.hidden = false;

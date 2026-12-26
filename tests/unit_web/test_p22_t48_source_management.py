@@ -331,7 +331,7 @@ def test_detail_offers_vk_authorization_when_the_key_needs_action(env: Environme
     )
     sidebar = page.split('<aside class="source-detail-sidebar"', 1)[1].split("</aside>", 1)[0]
     assert "Внешние источники" in sidebar
-    assert "Режим сбора" in sidebar and "Личное подключение" in sidebar
+    assert "Режим сбора" in sidebar and "Личное подключение" not in sidebar
     assert 'href="/connections/vk/authorize?next=/web/sources/5"' in sidebar
     assert "Войти в VK заново" in sidebar
 

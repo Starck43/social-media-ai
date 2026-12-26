@@ -7,6 +7,8 @@
     const listBody = listDialog.querySelector('[data-sources-dialog-content]');
     const detailBody = detailDialog.querySelector('[data-source-detail-content]');
     const detailTitle = detailDialog.querySelector('#source-detail-dialog-title');
+    const detailStatus = detailDialog.querySelector('[data-source-dialog-status]');
+    const detailStatusLabel = detailDialog.querySelector('[data-source-dialog-status-label]');
 
     const open = dialog => {
         if (dialog.open) return;
@@ -23,6 +25,14 @@
         const bodyRoot = detailBody.querySelector('#source-detail-body');
         const name = bodyRoot?.dataset?.sourceTitle?.trim();
         detailTitle.textContent = name || 'Источник';
+        if (detailStatus && detailStatusLabel) {
+            const label = bodyRoot?.dataset?.sourceStatusLabel?.trim() || '';
+            const active = bodyRoot?.dataset?.sourceActive === '1';
+            detailStatus.hidden = !label;
+            detailStatusLabel.textContent = label;
+            detailStatus.classList.toggle('ui-positive', active);
+            detailStatus.classList.toggle('ui-muted', !active);
+        }
     };
 
     // The editor arrives after the shell's initial scan and is replaced on save.

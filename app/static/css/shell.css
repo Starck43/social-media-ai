@@ -526,7 +526,7 @@ dialog.shell-dialog, dialog.shell-drawer, dialog.shell-right-panel {
 }
 
 dialog::backdrop {
-	background: color-mix(in srgb, var(--color-text) 60%, transparent);
+	background: var(--color-backdrop, rgb(15 23 42 / 45%));
 }
 
 dialog.shell-dialog {

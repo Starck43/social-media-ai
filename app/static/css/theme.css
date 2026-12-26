@@ -52,6 +52,7 @@
     --color-warning-bg: #fef3c7;
     --color-info: #0284c7;
     --color-info-bg: #e0f2fe;
+    --color-backdrop: rgb(15 23 42 / 45%);
 }
 
 /* ── Dark theme overrides ───────────────────────────────────────────────
@@ -80,6 +81,7 @@ html.dark,
     --color-warning-bg: rgba(245, 158, 11, 0.15);
     --color-info: #38bdf8;
     --color-info-bg: rgba(56, 189, 248, 0.15);
+    --color-backdrop: rgb(2 6 23 / 72%);
 }
 
 /* ── Tabler CSS variable bridge ─────────────────────────────────────────

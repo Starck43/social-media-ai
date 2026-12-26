@@ -15,7 +15,9 @@
 <div id="source-detail-body"
      class="sources-detail{{ ' sources-detail--dialog' if dialog_view else ' sources-detail--page' }}"
      data-catalog-service="{{ platform_key if source.is_active else '' }}"
-     data-source-title="{{ source.name|e }}">
+     data-source-title="{{ source.name|e }}"
+     data-source-active="{{ '1' if source.is_active else '0' }}"
+     data-source-status-label="{{ 'Включён' if source.is_active else 'Выключен' }}">
     <div class="source-workspace-grid">
         <div class="source-detail-main">
             {% if dialog_view and flashes %}
@@ -37,9 +39,11 @@
                             {% if source.source_type.db_value != 'search' %}<div class="ui-muted">Внешний ID <code>{{ source.external_id }}</code></div>{% endif %}
                         </div>
                     </div>
+                    {% if not dialog_view %}
                     <span class="ui-badge {{ 'ui-positive' if source.is_active else 'ui-muted' }}">
                         <span class="ui-dot" aria-hidden="true"></span>{{ 'Включён' if source.is_active else 'Выключен' }}
                     </span>
+                    {% endif %}
                     <span class="source-check ui-muted">{{ icon('clock') }} Последняя проверка <strong>{{ last_checked_label }}</strong></span>
                 </div>
                 {% if not is_ready and readiness_hint %}
@@ -154,7 +158,7 @@
                         <p class="source-caption">Участник, чьё подключение было указано, больше недоступен. Сохранение не изменит привязку.</p>
                         {% endif %}
                         <div class="source-line source-divider source-settings-actions">
-                            <button type="submit" class="ui-button ui-button-primary">{{ icon('check') }} Сохранить настройки</button>
+                            <button type="submit" class="ui-button ui-button-primary">{{ icon('check') }} Сохранить</button>
                         </div>
                     </form>
                 {% else %}
@@ -218,41 +222,33 @@
                     <strong>{{ mode.label }}</strong>
                 </div>
                 <p class="source-caption ui-muted">{{ mode.hint }}</p>
-                {% if not mode.is_push %}
-                    <div class="source-line source-divider">
-                        <span class="ui-muted">Личное подключение</span>
-                        <strong>{{ 'Не назначено' if source_owner_id is none else owner_label }}</strong>
-                    </div>
-                    {% if owner_connection %}
-                        {% set key_owner_id = source_owner_id | default(none) %}
-                        {% set owns_key = key_owner_id is not none and key_owner_id == (viewer_id | default(none)) %}
-                        <div data-source-connection="{{ source.id }}"
-                             data-vk-owner="{{ key_owner_id if owns_key and owner_connection.platform == 'vk' else '' }}"
-                             data-connection-state="{{ owner_connection.state }}">
-                            {% set _auto_renewable = owner_connection.platform == 'vk' and owner_connection.state in ('renewable', 'renewal_unverified') and not owner_connection.needs_action %}
-                            <div class="source-line">
-                                {{ connection_badge(owner_connection) }}
-                                {% if _auto_renewable %}
-                                    <span class="source-caption ui-muted">Автоматическое продление активно</span>
-                                {% elif owner_connection.detail and owner_connection.detail|lower not in readiness_hint|default('')|lower %}
-                                    <span class="source-caption ui-muted">{{ owner_connection.detail }}</span>
-                                {% endif %}
-                            </div>
-                            {% if owner_connection.platform == 'vk' and owner_connection.can_connect and owner_connection.needs_action %}
-                                {% if owns_key %}
-                                    <a class="ui-button ui-button-soft sources-connect-vk" data-vk-reconnect
-                                       href="/connections/vk/authorize?next=/web/sources/{{ source.id }}" target="_blank" rel="noopener">
-                                        {% if owner_connection.state == 'reauth' %}Войти в VK заново{% else %}Подключить VK{% endif %}
-                                    </a>
-                                {% elif key_owner_id is not none %}
-                                    <p class="source-caption">Ключ принадлежит {{ source_owner.username if (source_owner | default(none)) else 'участнику #' ~ key_owner_id }} — попросите владельца войти в VK заново.</p>
-                                {% else %}
-                                    <p class="source-caption">Для личного доступа проверьте подключение в разделе «Мои подключения».</p>
-                                {% endif %}
+                {% if not mode.is_push and owner_connection %}
+                    {% set key_owner_id = source_owner_id | default(none) %}
+                    {% set owns_key = key_owner_id is not none and key_owner_id == (viewer_id | default(none)) %}
+                    <div class="source-divider"
+                         data-source-connection="{{ source.id }}"
+                         data-vk-owner="{{ key_owner_id if owns_key and owner_connection.platform == 'vk' else '' }}"
+                         data-connection-state="{{ owner_connection.state }}"{% if not owner_connection.needs_action %} hidden{% endif %}>
+                        <div class="source-line">
+                            {{ connection_badge(owner_connection) }}
+                            {% if owner_connection.detail and owner_connection.detail|lower not in readiness_hint|default('')|lower %}
+                                <span class="source-caption ui-muted">{{ owner_connection.detail }}</span>
                             {% endif %}
-                            <p class="source-caption" role="status" data-vk-result tabindex="-1" hidden></p>
                         </div>
-                    {% endif %}
+                        {% if owner_connection.platform == 'vk' and owner_connection.can_connect and owner_connection.needs_action %}
+                            {% if owns_key %}
+                                <a class="ui-button ui-button-soft sources-connect-vk" data-vk-reconnect
+                                   href="/connections/vk/authorize?next=/web/sources/{{ source.id }}" target="_blank" rel="noopener">
+                                    {% if owner_connection.state == 'reauth' %}Войти в VK заново{% else %}Подключить VK{% endif %}
+                                </a>
+                            {% elif key_owner_id is not none %}
+                                <p class="source-caption">Ключ принадлежит {{ source_owner.username if (source_owner | default(none)) else 'участнику #' ~ key_owner_id }} — попросите владельца войти в VK заново.</p>
+                            {% else %}
+                                <p class="source-caption">Для личного доступа проверьте подключение в разделе «Мои подключения».</p>
+                            {% endif %}
+                        {% endif %}
+                        <p class="source-caption" role="status" data-vk-result tabindex="-1" hidden></p>
+                    </div>
                 {% endif %}
                 {% if platform_key == 'telegram' and not mode.is_push %}
                     <a class="ui-button ui-button-soft" href="/web/settings/telegram-accounts/workspace/sources/{{ source.id }}"{% if dialog_view %} target="_blank" rel="noopener"{% endif %}>Настроить доступ Telegram</a>

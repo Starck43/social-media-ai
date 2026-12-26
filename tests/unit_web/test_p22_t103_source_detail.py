@@ -63,7 +63,7 @@ def test_blocker_is_visible_text_and_orphan_is_not_silently_reassigned():
     doc = BeautifulSoup(page, "html.parser")
     assert "Сохранение не изменит привязку." in doc.select_one(".source-settings-form").get_text()
     assert not doc.select('[name="token_owner"], [name="mode"], [data-vk-reconnect]')
-    assert "Не назначено" in doc.select_one(".source-detail-sidebar").get_text()
+    assert "Личное подключение" not in doc.select_one(".source-detail-sidebar").get_text()
     assert doc.select_one('.source-deletion button[disabled][title="Занят"]')
     assert ">Занят</p>" in page and "data-source-review" not in page
 
@@ -93,7 +93,13 @@ def test_editor_preserves_values_and_dialog_boundary(dialog):
     doc = BeautifulSoup(page, "html.parser")
     assert doc.select_one('.source-settings-form input[name="tenant_id"][value="7"]')
     assert not doc.select('[name="token_owner"], [name="mode"]')
-    assert "Иван" in doc.select_one(".source-detail-sidebar").get_text()
+    assert "Личное подключение" not in doc.select_one(".source-detail-sidebar").get_text()
+    assert doc.select_one("#source-detail-body")["data-source-status-label"] == "Включён"
+    assert doc.select_one(".source-settings-actions button").get_text(strip=True) == "Сохранить"
+    if dialog:
+        assert "Включён" not in doc.select_one(".source-overview").get_text()
+    else:
+        assert "Включён" in doc.select_one(".source-overview").get_text()
     assert page.count("ui-button-primary") == 1
     assert ('hx-target="#source-detail-body"' in page) is dialog
     assert ('name="dialog_view" value="1"' in page) is dialog
@@ -124,10 +130,12 @@ def test_source_values_and_automatic_owner(dialog):
     assert all("disabled" not in field for field in inputs)
     assert "checked" in next(field for field in inputs if field["name"] == "is_active")
     assert "font-mono" in next(field for field in inputs if field["name"] == "external_id")["class"].split()
-    assert "Не назначено" in BeautifulSoup(page, "html.parser").select_one(".source-detail-sidebar").get_text()
+    assert (
+        "Личное подключение" not in BeautifulSoup(page, "html.parser").select_one(".source-detail-sidebar").get_text()
+    )
     pinned = render(template, dialog_view=dialog, source_owner_id=4, owner_label="Иван", token_owner=NS(id=4))
     doc = BeautifulSoup(pinned, "html.parser")
-    assert "Иван" in doc.select_one(".source-detail-sidebar").get_text()
+    assert "Личное подключение" not in doc.select_one(".source-detail-sidebar").get_text()
     assert not doc.select('[name="token_owner"], [name="mode"]')
 
 

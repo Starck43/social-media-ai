@@ -1,8 +1,9 @@
+{% from "web/_icons.html" import icon %}
 {# Source dialogs: a compact platform-filtered list and the edit view it opens. #}
 <dialog id="sources-dialog" class="shell-dialog sources-dialog" aria-labelledby="sources-dialog-title">
     <div class="shell-dialog-heading">
         <h2 id="sources-dialog-title">Источники социальных сетей</h2>
-        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть источники">&times;</button>
+        <button type="button" class="ui-sidebar-close" data-dialog-close aria-label="Закрыть источники">{{ icon('close') }}</button>
     </div>
     <div class="sources-dialog-body" data-sources-dialog-content>
         <p class="sources-dialog-loading">Загрузка источников…</p>
@@ -11,8 +12,13 @@
 
 <dialog id="source-detail-dialog" class="shell-dialog sources-dialog sources-dialog--detail" aria-labelledby="source-detail-dialog-title">
     <div class="shell-dialog-heading">
-        <h2 id="source-detail-dialog-title">Источник</h2>
-        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть источник">&times;</button>
+        <div class="sources-dialog-title-group">
+            <h2 id="source-detail-dialog-title">Источник</h2>
+            <span class="ui-badge sources-dialog-status" data-source-dialog-status hidden>
+                <span class="ui-dot" aria-hidden="true"></span><span data-source-dialog-status-label></span>
+            </span>
+        </div>
+        <button type="button" class="ui-sidebar-close" data-dialog-close aria-label="Закрыть источник">{{ icon('close') }}</button>
     </div>
     <div class="sources-dialog-body" data-source-detail-content>
         <p class="sources-dialog-loading">Загрузка источника…</p>

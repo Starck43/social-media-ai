@@ -76,7 +76,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
-* [P22-T154](docs/audit/p22/p22-t154.md) — Before using notes on a public schema still at 0189, apply 0190 through the authorized deployment workflow.
 * [P22-T101](docs/audit/p22/p22-t101.md#final-review-and-verified-integration) — Earlier broad analysis model checks have six baseline failures. [T157](docs/tasks/p22-t157.md) tracks historical tests and shared test schema planning.
 
 

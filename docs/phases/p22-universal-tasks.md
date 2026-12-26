@@ -202,5 +202,6 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 153. [P22-T153 — Task detail tab context and instruction editing](../audit/p22/p22-t153.md). **DONE** (2026-12-25; accepted `63d9bca8`, merged `ceae6580`, [#762](https://github.com/Starck43/social-media-ai/pull/762)). [Archived card](../archive/tasks/p22-t153.md).
 154. [P22-T154 — Task notes chronology](../audit/p22/p22-t154.md) — DONE 2026-12-26. Encrypted personal and team notes with desktop and mobile history at `9850faf9f`, migration 0190.
+155. [P22-T155 — Platform-neutral search labels and structured source list](../audit/p22/p22-t155.md). **DONE** (2026-12-26; migration 0191, merged `cc8cfa15`, [#765](https://github.com/Starck43/social-media-ai/pull/765)). [Archived card](../archive/tasks/p22-t155.md).
 156. [P22-T156 — Shared disclosures, monitoring instructions and task chat](../audit/p22/p22-t156.md). **DONE** (2026-12-25; accepted `1901cd08`, merged `b43f691b`, [#763](https://github.com/Starck43/social-media-ai/pull/763)). [Archived card](../archive/tasks/p22-t156.md).
 157. [P22-T157 — Finish AgentTask cleanup](../tasks/p22-t157.md). Remove obsolete runtime and test paths and verify residual schema dependencies after T101.

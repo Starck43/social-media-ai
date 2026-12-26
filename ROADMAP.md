@@ -49,7 +49,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
-- [P22-T155](docs/tasks/p22-t155.md) Platform-neutral search source labels and structured source list after T101 — **IN_PROGRESS** · Astra · `Sentinel_ac80e418cf98819182ee97fd0d60a8a1` · `P2` · `C2`
 
 
 ## Deferred by explicit owner decision
@@ -98,6 +97,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 * [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — add bootstrap DB tests and prove clean first install on authorized staging.
 
 ### Owner or provider gates
+
+* [P22-T155](docs/audit/p22/p22-t155.md#rollout-boundary) — Before applying 0191 to working data, independently inventory skipped labels and verify a pre-upgrade backup and restore. Populated downgrade deliberately refuses; working-schema application requires separate owner approval.
 
 * [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review under T85.
 * [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — separate owner approval before a real schedule switch; verify 0185 before startup, one eligible schedule and coordinated drain. Keep flags OFF until approved.

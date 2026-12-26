@@ -27,11 +27,12 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 @pytest.fixture
 async def transferred(drill, workspace, vk_sources):
     """Seed an issued transfer. Creating fresh consent for the retired payer is forbidden."""
+    from app.services.execution_plan_contracts import Binding, map_social_plan
     from app.services.planner.canonical_tasks import CreateTask, task_service
     from app.services.task_creation import prepare_task_plan_create
     from app.services.task_execution_plans import execution_plan_service
     from app.services.task_run_triggers import task_trigger_service
-    from scripts.rehearse_collect_handoff import _plan
+    from tests.shared.maintenance_storage import without_schedules
 
     sources = [vk_sources[0]]
     cron = "0 9 * * *"
@@ -46,7 +47,22 @@ async def transferred(drill, workspace, vk_sources):
         },
         job_type="collect",
     )
+    plan = map_social_plan(
+        prepared.payload,
+        job_type="collect",
+        bindings=(Binding(name="vk", capability="vk.posts.read", resource_id=sources[0], vk_access={"mode": "api"}),),
+    )
     with workspace.scope():
+        # Authorize the canonical trigger only under sealed storage. Reintroduce the
+        # historic alias afterwards to exercise the old commands across a reversal.
+        async with without_schedules(seal=True):
+            task = await task_service.create(CreateTask(title="Edited collection"))
+            revision = await execution_plan_service.publish(
+                task.id, task.version, plan.model_dump_json(), require_runnable=True
+            )
+            armed = await task_trigger_service.configure(
+                task.id, revision=revision.revision, expected_version=revision.task_version, enabled=True
+            )
         async with async_session_maker() as db, db.begin():
             row = await persist_task_create(
                 db,
@@ -59,6 +75,7 @@ async def transferred(drill, workspace, vk_sources):
                 ),
                 source_ids=sources,
                 tenant_id=workspace.tenants[0].id,
+                attach_to_task_id=task.id,
             )
             alias = (
                 await db.scalars(
@@ -67,17 +84,7 @@ async def transferred(drill, workspace, vk_sources):
                     )
                 )
             ).one()
-            task = await db.get(Task, alias.task_id)
-            projection = await task_service.get(task.id, session=db)
-            template = CreateTask.model_validate(projection.model_dump(include=set(CreateTask.model_fields)))
-            task.recurrence_source, task.series_template_encrypted = "planner", template.model_dump_json()
-            await db.flush()
-            revision = await execution_plan_service.publish(
-                task.id, task.version, _plan(row, sources).model_dump_json(), session=db, require_runnable=True
-            )
-            armed = await task_trigger_service.configure(
-                task.id, revision=revision.revision, expected_version=revision.task_version, enabled=True, session=db
-            )
+            assert alias.task_id == armed.task_id and not row.is_active
             alias.details = {
                 **alias.details,
                 "execution_owner": "task_trigger",

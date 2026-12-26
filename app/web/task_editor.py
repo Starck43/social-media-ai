@@ -1859,7 +1859,7 @@ async def discovery_plan(session, identity, form):
                 tenant_id=identity[0],
                 source_type=SourceType.SEARCH,
                 external_id=external_id,
-                name=f"Поиск VK: {queries[0][:180]}",
+                name=f"Поиск по фразам: {queries[0][:180]}",
                 params={"query": queries[0], "mode": "auto"},
                 owner_user_id=identity[1],
                 is_active=True,
@@ -1897,7 +1897,7 @@ async def discovery_plan(session, identity, form):
                 tenant_id=identity[0],
                 source_type=SourceType.SEARCH,
                 external_id=external_id,
-                name=f"Поиск Telegram: {queries[0][:180]}",
+                name=f"Поиск по фразам: {queries[0][:180]}",
                 params={
                     "query": queries[0],
                     "mode": "user",

@@ -96,6 +96,22 @@
     });
 
     document.addEventListener("click", (event) => {
+        const resultLink = event.target.closest("a[data-task-run-view-result]");
+        if (resultLink) {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+            const resultsTab = document.querySelector('[data-hub-tab-btn="results"]');
+            const panel = document.querySelector("[data-task-results-panel]");
+            if (resultsTab && panel) {
+                event.preventDefault();
+                const runId = resultLink.dataset.taskRunViewResult || "";
+                resultsTab.click();
+                panel.dispatchEvent(new CustomEvent("task-results:load", {
+                    bubbles: true,
+                    detail: { runId },
+                }));
+            }
+            return;
+        }
         const toggle = event.target.closest("[data-run-history-toggle]");
         if (!toggle) return;
         const root = toggle.closest("[data-task-run-history]");

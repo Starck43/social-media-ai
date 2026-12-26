@@ -48,23 +48,23 @@
 {% endif %}
 {% if not is_new_assist %}
 <dialog id="task-notes" class="task-instructions-layer" aria-labelledby="task-notes-title">
-    <aside class="task-methodology-panel ui-side-panel" data-notes-panel hidden>
+    <aside class="task-methodology-panel ui-side-panel task-notes-panel" data-notes-panel hidden>
         <div class="task-methodology-head">
-            <h2 id="task-notes-title">История заметок</h2>
+            <h2 id="task-notes-title">Переписка по задаче</h2>
             <button type="button" class="ui-sidebar-close" data-task-context-close
-                    aria-label="Скрыть историю заметок">{{ icon('close') }}</button>
+                    aria-label="Скрыть переписку">{{ icon('close') }}</button>
         </div>
         <button type="button" class="ui-button" data-notes-latest hidden>К последним заметкам</button>
         <button type="button" class="ui-button" data-notes-older hidden>Показать предыдущие</button>
-        <p role="status" class="task-editor-meta" data-notes-status></p>
-        <div data-notes-list></div>
+        <p role="status" class="task-editor-meta task-notes-status" data-notes-status></p>
+        <div class="task-notes-list" data-notes-list></div>
         <template data-note-template>
-            <article class="task-note ui-divider-t" tabindex="-1">
-                <div class="task-drawer-pause-meta">
+            <article class="task-note" tabindex="-1">
+                <div class="task-note-meta">
                     <strong></strong>
                     <a aria-label="Ссылка на заметку"></a>
                 </div>
-                <p class="task-drawer-pause-comment"></p>
+                <p class="task-note-body"></p>
             </article>
         </template>
     </aside>

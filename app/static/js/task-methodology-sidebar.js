@@ -299,6 +299,7 @@
             let target;
             for (const item of page.items) {
                 const entry = template.content.firstElementChild.cloneNode(true);
+                entry.dataset.own = item.own ? "true" : "false";
                 entry.querySelector("strong").textContent = item.team
                     ? (item.own ? "Вы · Для команды" : "Участник · Для команды") : "Только для меня";
                 const link = entry.querySelector("a");

@@ -1,3 +1,4 @@
+{% from "web/_icons.html" import icon %}
 {% from "web/_run_progress.html" import canonical_phases %}
 {% set _task_id = task_id | default(task.id if task is defined else none) %}
 {% set _csrf = csrf | default('') %}
@@ -5,22 +6,53 @@
 {% if receipts %}
 <ul class="task-run-history" data-live="{{ 'true' if receipts|selectattr('live')|list else 'false' }}">
     {% for receipt in receipts %}
+    {% set _run_task_id = _task_id or receipt.get('task_id') %}
+    {% set _is_partial = receipt.status == 'done' and receipt.status_label == 'Выполнено частично' %}
+    {% set _ns = namespace(no_new=false, has_new=false, zero_new_received=false, covered_zero=false) %}
+    {% for phase in receipt.phases %}
+        {% if 'новых результатов нет' in (phase.reason_text | default('')) %}
+            {% set _ns.no_new = true %}
+        {% endif %}
+        {% if phase.new_received is defined and phase.new_received is number %}
+            {% if phase.new_received > 0 %}{% set _ns.has_new = true %}{% elif phase.new_received == 0 %}{% set _ns.zero_new_received = true %}{% endif %}
+        {% endif %}
+        {% if phase.covered is defined and phase.covered == 0 %}
+            {% set _ns.covered_zero = true %}
+        {% endif %}
+    {% endfor %}
+    {% set _no_new_data = _is_partial and (_ns.no_new or (_ns.zero_new_received and _ns.covered_zero and not _ns.has_new)) %}
+    {% set _pill_label = 'Новых данных нет' if _no_new_data else receipt.status_label %}
+    {% set _pill_class = 'task-run-pill--warning' if _is_partial else ('ui-positive' if receipt.status == 'done' else ('ui-negative' if receipt.status == 'failed' else ('task-run-pill--warning' if receipt.status == 'unknown' else 'ui-neutral'))) %}
     <li id="run-{{ receipt.run_id }}" class="task-run-card" data-run-state="{{ receipt.status }}"{% if loop.index > 3 %} data-run-history-extra hidden{% endif %}>
         <div class="task-run-card-head-row">
             <div class="task-run-card-heading">
-                <strong>{{ receipt.status_label }}</strong>
-                <time>{{ receipt.effective_at|human_dt(tz=_tz|default('UTC')) }}</time>
+                <strong>Запуск №{{ receipt.run_id }}</strong>
+                <span class="task-run-card-trigger">{{ 'По расписанию' if receipt.scheduled else 'Ручной запуск' }}</span>
             </div>
-            {% set _run_task_id = _task_id or receipt.get('task_id') %}
-            {% if receipt.live and _run_task_id and receipt.get('can_cancel', editable | default(false)) %}
-            <form method="post" action="/web/tasks/{{ _run_task_id }}/runs/{{ receipt.run_id }}/cancel"
-                  class="task-run-cancel-form" data-task-run-cancel-form data-run-id="{{ receipt.run_id }}" data-task-id="{{ _run_task_id }}">
-                <input type="hidden" name="_csrf" value="{{ _csrf }}">
-                <button type="submit" class="ui-control task-run-cancel-btn">Прервать работу</button>
-            </form>
-            {% endif %}
+            <time class="task-run-card-time">{{ receipt.effective_at|human_dt(tz=_tz|default('UTC')) }}</time>
         </div>
-        <p class="task-editor-meta">{{ 'По расписанию' if receipt.scheduled else 'Ручной запуск' }}</p>
+        <div class="task-run-card-meta-row">
+            <span class="ui-badge task-run-pill {{ _pill_class }}"{% if _no_new_data %} title="{{ receipt.status_label }}"{% endif %}>
+                <span class="ui-dot" aria-hidden="true"></span>{{ _pill_label }}
+            </span>
+            <div class="task-run-card-actions">
+                {% if receipt.status == 'done' and _run_task_id %}
+                <a href="/web/tasks/{{ _run_task_id }}/results?run_id={{ receipt.run_id }}"
+                   class="task-methodology-toggle-btn task-run-result-btn"
+                   data-task-run-view-result="{{ receipt.run_id }}"
+                   data-task-id="{{ _run_task_id }}">
+                    {{ icon('chart') }}<span>Смотреть результат</span>
+                </a>
+                {% endif %}
+                {% if receipt.live and _run_task_id and receipt.get('can_cancel', editable | default(false)) %}
+                <form method="post" action="/web/tasks/{{ _run_task_id }}/runs/{{ receipt.run_id }}/cancel"
+                      class="task-run-cancel-form" data-task-run-cancel-form data-run-id="{{ receipt.run_id }}" data-task-id="{{ _run_task_id }}">
+                    <input type="hidden" name="_csrf" value="{{ _csrf }}">
+                    <button type="submit" class="ui-control task-run-cancel-btn">Прервать работу</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
         {% if receipt.get("effect_decision") %}<p class="task-editor-meta">{{ receipt.effect_decision }}</p>{% endif %}
         {% if receipt.waiting_reason|default('') %}<p class="task-editor-meta">{{ receipt.waiting_reason }}</p>{% endif %}
         {% set _outcome = receipt.get('outcome') or {} %}

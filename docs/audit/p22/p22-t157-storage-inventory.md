@@ -2,7 +2,7 @@
 
 Source inventory at the T157 claim `2871134501d231c636b5584691b07e3a2eab74b7`.
 No database/catalog was opened, and this does not authorize DDL, cleanup,
-restart, delivery or replay. See [T157](../../tasks/p22-t157.md) and the
+restart, delivery or replay. See [T157](p22-t157.md) and the
 [T101 closeout](p22-t101.md).
 
 ## Distinguish revision from physical schema

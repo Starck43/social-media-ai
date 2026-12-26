@@ -23,7 +23,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
-- [P22-T157](docs/tasks/p22-t157.md) Finish AgentTask runtime, test and schema cleanup after T101 — **IN_PROGRESS** · Astra · `Sentinel_32d6787c0fe0819187a6e2a858ab757b` · [handoff](codex://threads/01a2acaf-2bac-76a2-a1fc-71da43a59af9) · `P1` · `C4`
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
 
 
@@ -76,7 +75,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
-* [P22-T101](docs/audit/p22/p22-t101.md#final-review-and-verified-integration) — Earlier broad analysis model checks have six baseline failures. [T157](docs/tasks/p22-t157.md) tracks historical tests and shared test schema planning.
+* [P22-T157](docs/audit/p22/p22-t157.md) — Reconcile the four historical digest expectations under [T98-F7](docs/tasks/p22-t98-f7.md) before delivery review. Keep shared historical fixtures until a verified separate reconciliation. Other T100 cases using fresh retired consent need fixture migration before running that historical suite.
+* [P22-T101](docs/audit/p22/p22-t101.md#final-review-and-verified-integration) — Earlier broad analysis model checks have six baseline failures. See [T157](docs/audit/p22/p22-t157.md) for historical fixtures and shared schema reconciliation.
 
 
 * [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — Owner and task-coauthor digest delivery needs a separate recipient/source authorization design and verification. Existing delivery and activation are unchanged.

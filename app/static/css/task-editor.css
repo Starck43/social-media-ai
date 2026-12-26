@@ -2269,7 +2269,7 @@ html:has(.task-instructions-layer:modal),
     border: 0;
 }
 .task-methodology-panel .task-editor-legend {
-    margin: 0;
+    margin: 0 0 .45rem;
     font-size: .84rem;
     font-weight: 600;
     line-height: 1.35;

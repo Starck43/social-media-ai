@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,6 +19,8 @@ from rich.console import Console
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.pool import NullPool
+
+from scripts.ops.preflight_db_upgrade import PUBLIC_FENCES
 
 ROOT = Path(__file__).resolve().parents[2]
 console = Console(highlight=False, markup=False)
@@ -145,7 +148,8 @@ def inventory(c):
     require(
         len(tables) == 147
         and {"task_notes", "social_sources", "tasks", "alembic_version"} <= tables
-        and not {"agent_tasks", "agent_task_sources"} & tables
+        and not {"agent_tasks", "agent_task_sources", "sources"} & tables
+        and c.scalar(text(PUBLIC_FENCES))
         and not c.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")),
         "Ожидается завершённый переход T101 и 147 таблиц public.",
     )
@@ -258,7 +262,7 @@ def execute(args):
         if current == HEAD:
             console.print("✓ Уже установлена 0191. Изменений нет.", style="green")
             return
-        if not args.rehearse and not args.apply:
+        if not args.rehearse and not args.apply and not args.interactive_apply:
             console.print("План: 0190 → 0191. Проверка без записи. Для прогона на копии добавьте --rehearse.")
             return
         step(2, "Резервная копия и контрольные суммы")
@@ -300,7 +304,13 @@ def execute(args):
             total = c.scalar(text("SELECT count(*) FROM public.social_sources WHERE source_type='SEARCH'"))
             console.print(f"       SEARCH: {total} · переименовано {changed} · без изменений {total-changed}")
         require(schema(copy) == restored_ddl, "После репетиции изменилась структура или права.")
-    if not args.apply:
+    if args.interactive_apply:
+        console.print("Для обновления введите адрес БД целиком. Enter отменяет запись.")
+        console.print(target, soft_wrap=True)
+        if input("Адрес: ").strip() != target:
+            console.print("Запись отменена.")
+            return
+    elif not args.apply:
         console.print("✓ Проверено на копии. Для применения:", style="green")
         console.print(f"python -m scripts.ops.upgrade_existing --apply {target}", soft_wrap=True)
         return
@@ -328,9 +338,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rehearse", action="store_true", help="test a private restore only")
+    mode.add_argument("--interactive-apply", action="store_true", help="confirm the target after rehearsal")
     mode.add_argument("--apply", metavar="TARGET", help="repeat rehearsal, then apply to the exact printed target")
     parser.add_argument("--backups", default="~/.social-manager/backups")
     args = parser.parse_args()
+    if args.interactive_apply and not sys.stdin.isatty():
+        parser.error("Interactive apply requires a terminal")
     try:
         execute(args)
     except Refusal as e:

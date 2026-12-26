@@ -264,7 +264,7 @@ class BuildCertificateTest(TestCase):
 
     def test_rejects_inside_checkout_or_noncertificate_entries(self):
         with TemporaryDirectory() as directory:
-            root = Path(directory) / "checkout"
+            root = Path(directory).resolve() / "checkout"
             root.mkdir()
             inside = root / "certificate.pem"
             inside.write_text("synthetic")

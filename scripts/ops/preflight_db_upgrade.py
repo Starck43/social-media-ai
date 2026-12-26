@@ -35,58 +35,7 @@ _TLS_FIELDS = {
 }
 _ALLOWED_SERVICE_FIELDS = {"host", "port", "dbname", "user"} | _TLS_FIELDS.keys()
 _TABLES = ("sources", "social_sources", "agent_tasks", "agent_task_sources", "tasks", "task_notes")
-_SQL = r"""
-BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
-SET LOCAL statement_timeout = '3500ms';
-SET LOCAL lock_timeout = '500ms';
-SET LOCAL idle_in_transaction_session_timeout = '5000ms';
-SET LOCAL search_path = pg_catalog;
-SET LOCAL row_security = off;
-SELECT current_database() = :'expected_database' AS target_matches \gset
-\if :target_matches
-WITH objects AS (
-    SELECT c.*
-    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = :'target_schema'
-)
-SELECT
-    EXISTS (SELECT FROM objects c JOIN pg_attribute a ON a.attrelid = c.oid
-            WHERE c.relname = 'alembic_version' AND c.relkind = 'r' AND c.relpersistence = 'p'
-              AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
-              AND a.attname = 'version_num' AND NOT a.attisdropped AND a.attnum > 0
-              AND a.atttypid = 'pg_catalog.varchar'::regtype AND a.atttypmod = 36
-              AND has_table_privilege(c.oid, 'SELECT')) AS marker_readable,
-    EXISTS (SELECT FROM objects c JOIN pg_attribute a ON a.attrelid = c.oid
-            WHERE c.relname = 'agent_tasks' AND c.relkind = 'r' AND NOT c.relrowsecurity
-              AND NOT c.relforcerowsecurity AND a.attname = 'is_active'
-              AND NOT a.attisdropped AND a.attnum > 0 AND a.atttypid = 'pg_catalog.bool'::regtype
-              AND has_table_privilege(c.oid, 'SELECT')) AS schedules_readable,
-    EXISTS (SELECT FROM objects c
-            WHERE c.relname = 'agent_task_sources' AND c.relkind = 'r' AND NOT c.relrowsecurity
-              AND NOT c.relforcerowsecurity AND has_table_privilege(c.oid, 'SELECT')) AS links_readable
-\gset
-\set marker_rows '[]'
-\set legacy_rows 'null'
-\set active_legacy_rows 'null'
-\set legacy_links 'null'
-\if :marker_readable
-SELECT coalesce(jsonb_agg(version_num), '[]'::jsonb) AS marker_rows
-FROM (SELECT version_num FROM ONLY :"target_schema".alembic_version LIMIT 2) AS selected \gset
-\endif
-\if :schedules_readable
-SELECT count(*) AS legacy_rows, count(*) FILTER (WHERE is_active IS TRUE) AS active_legacy_rows
-FROM (SELECT is_active FROM ONLY :"target_schema".agent_tasks LIMIT 21) AS selected \gset
-\endif
-\if :links_readable
-SELECT EXISTS (
-    SELECT FROM ONLY :"target_schema".agent_task_sources
-)::text AS legacy_links \gset
-\endif
-WITH objects AS (
-    SELECT c.relname, c.relkind
-    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = :'target_schema'
-), fences AS (
+_FENCES = r"""fences AS (
 SELECT CASE WHEN count(*) = 6 AND
     to_regclass(format('%I.agent_task_sources', CAST(:'target_schema' AS text))) IS NULL
     THEN 0 ELSE count(*) END
@@ -150,7 +99,67 @@ SELECT NOT EXISTS (SELECT FROM local_tables WHERE relname IN ('agent_tasks','age
         ('personal_llm_dispatches','a_t101_retired','t101_refuse_legacy',7,'((new.agent_task_id IS NOT NULL))'),
         ('personal_llm_dispatches','b_t101_receipt','t101_check_receipt',7,''))
   )
-), present AS (
+)"""
+PUBLIC_FENCES = (
+    "WITH "
+    + _FENCES.replace(":'target_schema'", "'public'")
+    + " SELECT (SELECT * FROM fences) = 4 AND (SELECT * FROM contraction)"
+)
+_SQL = (
+    r"""
+BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '3500ms';
+SET LOCAL lock_timeout = '500ms';
+SET LOCAL idle_in_transaction_session_timeout = '5000ms';
+SET LOCAL search_path = pg_catalog;
+SET LOCAL row_security = off;
+SELECT current_database() = :'expected_database' AS target_matches \gset
+\if :target_matches
+WITH objects AS (
+    SELECT c.*
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = :'target_schema'
+)
+SELECT
+    EXISTS (SELECT FROM objects c JOIN pg_attribute a ON a.attrelid = c.oid
+            WHERE c.relname = 'alembic_version' AND c.relkind = 'r' AND c.relpersistence = 'p'
+              AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
+              AND a.attname = 'version_num' AND NOT a.attisdropped AND a.attnum > 0
+              AND a.atttypid = 'pg_catalog.varchar'::regtype AND a.atttypmod = 36
+              AND has_table_privilege(c.oid, 'SELECT')) AS marker_readable,
+    EXISTS (SELECT FROM objects c JOIN pg_attribute a ON a.attrelid = c.oid
+            WHERE c.relname = 'agent_tasks' AND c.relkind = 'r' AND NOT c.relrowsecurity
+              AND NOT c.relforcerowsecurity AND a.attname = 'is_active'
+              AND NOT a.attisdropped AND a.attnum > 0 AND a.atttypid = 'pg_catalog.bool'::regtype
+              AND has_table_privilege(c.oid, 'SELECT')) AS schedules_readable,
+    EXISTS (SELECT FROM objects c
+            WHERE c.relname = 'agent_task_sources' AND c.relkind = 'r' AND NOT c.relrowsecurity
+              AND NOT c.relforcerowsecurity AND has_table_privilege(c.oid, 'SELECT')) AS links_readable
+\gset
+\set marker_rows '[]'
+\set legacy_rows 'null'
+\set active_legacy_rows 'null'
+\set legacy_links 'null'
+\if :marker_readable
+SELECT coalesce(jsonb_agg(version_num), '[]'::jsonb) AS marker_rows
+FROM (SELECT version_num FROM ONLY :"target_schema".alembic_version LIMIT 2) AS selected \gset
+\endif
+\if :schedules_readable
+SELECT count(*) AS legacy_rows, count(*) FILTER (WHERE is_active IS TRUE) AS active_legacy_rows
+FROM (SELECT is_active FROM ONLY :"target_schema".agent_tasks LIMIT 21) AS selected \gset
+\endif
+\if :links_readable
+SELECT EXISTS (
+    SELECT FROM ONLY :"target_schema".agent_task_sources
+)::text AS legacy_links \gset
+\endif
+WITH objects AS (
+    SELECT c.relname, c.relkind
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = :'target_schema'
+), """
+    + _FENCES
+    + r""", present AS (
     SELECT coalesce(jsonb_object_agg(relname, TRUE), '{}'::jsonb) AS tables
     FROM objects
     WHERE relkind IN ('r', 'p')
@@ -179,6 +188,7 @@ SELECT jsonb_build_object('target_matches', FALSE);
 \endif
 ROLLBACK;
 """
+)
 
 
 class DiagnosticError(Exception):
@@ -370,8 +380,10 @@ def classify(result: dict, *, schema: str, deployed_ref: str | None, known: set[
     if any(type(result.get(name)) is not bool for name in flags):
         raise DiagnosticError("unrecognized_probe_result")
     marker_rows = result.get("marker_rows")
-    if not isinstance(marker_rows, list) or len(marker_rows) > 2 or any(
-        not isinstance(row, (str, type(None))) for row in marker_rows
+    if (
+        not isinstance(marker_rows, list)
+        or len(marker_rows) > 2
+        or any(not isinstance(row, (str, type(None))) for row in marker_rows)
     ):
         raise DiagnosticError("unrecognized_probe_result")
     raw = marker_rows[0] if len(marker_rows) == 1 and isinstance(marker_rows[0], str) else None
@@ -457,8 +469,12 @@ def classify(result: dict, *, schema: str, deployed_ref: str | None, known: set[
         expected_sources = "sources" if raw == "0188" else "social_sources"
         other_sources = "social_sources" if raw == "0188" else "sources"
         if (
-            parked or present["task_notes"] or not (present["agent_tasks"] and present["agent_task_sources"])
-            or not present[expected_sources] or present[other_sources] or not present["tasks"]
+            parked
+            or present["task_notes"]
+            or not (present["agent_tasks"] and present["agent_task_sources"])
+            or not present[expected_sources]
+            or present[other_sources]
+            or not present["tasks"]
         ):
             return finish("HOLD_MIXED_CONTRACT", None, "Historical marker and observed storage do not agree.")
         if legacy_rows is None or active_rows is None or linked is None:
@@ -468,7 +484,8 @@ def classify(result: dict, *, schema: str, deployed_ref: str | None, known: set[
                 "HOLD_UNREVIEWED_MAPPING", None, "This schedule footprint cannot match the reviewed retirement path."
             )
         return finish(
-            "REHEARSE_T101_RETIREMENT", "HISTORICAL",
+            "REHEARSE_T101_RETIREMENT",
+            "HISTORICAL",
             "Only the capped footprint matches. Owner, execution history and exact dispositions remain unverified.",
             hold=False,
         )

@@ -21,6 +21,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
+- [P7-T10](docs/tasks/p7-t10.md) Fresh PostgreSQL baseline and lossless dev transition — **IN_PROGRESS** · Dot · `Sentinel_589f685d6f60819183e5aeadbbe911d5` · `P1` · `C5`
+
 
 
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`

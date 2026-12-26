@@ -10,6 +10,8 @@
 - P7-T08 — Deploy the application to the staging (test) environment — **DESCOPED 2026-12-05** by the owner: env contract, isolated Compose and first-install chain delivered on `dev`, live staging install handed to ops with image `sha256:62694d6c…`; no acceptance audit ([note](../audit/p7/p7-t08.md))
 - P7-T07 — Clarify local development versus server staging/production startup commands — **ACCEPTED 2026-10-31** (notion-ai; merged in `dev` via [`c3f57bc`](https://github.com/Starck43/social-media-ai/commit/c3f57bcfcdde65abe7e6d14b1f22ba62427506b2) and [`98a356d`](https://github.com/Starck43/social-media-ai/commit/98a356dcff44316238e9affd9f4eec27721449fa), [PR #287](https://github.com/Starck43/social-media-ai/pull/287) merged as `db1e5dd3`; [audit](../audit/p7/p7-t07.md) accepted after two corrected findings)
 
+- [P7-T10](../tasks/p7-t10.md) — Fresh PostgreSQL baseline and lossless dev transition
+
 **Accepted history:**
 
 - [P7-T03](../audit/history/phase-p7-history.md#p7-t03) — use canonical domain model imports and direct manager registration

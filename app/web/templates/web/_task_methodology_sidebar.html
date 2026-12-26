@@ -126,13 +126,12 @@
 
             <div class="task-methodology-scope-opts" data-scope-opts>
                 <div class="task-methodology-subblock" id="tm-scope-sentiment" data-scope-block="sentiment" {% if 'sentiment' not in (_draft.analysis_types or []) %}hidden{% endif %}>
-                    <span class="task-methodology-sublabel">Тональность</span>
-                    <div class="task-methodology-pills">
+                    <div class="task-methodology-pills" role="group" aria-label="Тональность">
                         {% for s in _vmeta.sentiment %}
-                        <label class="ui-choice-control">
+                        <label class="ui-choice-control task-methodology-tone task-methodology-tone--{{ s.tone }}" data-scope-option>
                             <input type="checkbox" name="scope_sentiment_categories" value="{{ s.value }}"
-                                   {% if s.value in _vs.sentiment_categories %}checked{% endif %}>{{ choice_check() }}
-                            <span class="sc-tone-dot sc-tone-dot--{{ s.tone }}"></span>
+                                   {% if s.value in _vs.sentiment_categories %}checked{% endif %}>
+                            <span class="sc-tone-dot sc-tone-dot--{{ s.tone }}" aria-hidden="true"></span>
                             <span>{{ s.label }}</span>
                         </label>
                         {% endfor %}
@@ -162,7 +161,6 @@
 
                 <div class="task-methodology-subblock" id="tm-scope-toxicity" data-scope-block="toxicity" {% if 'toxicity' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <div class="task-methodology-slider-head">
-                        <span class="task-methodology-sublabel">Токсичность</span>
                         <span class="sc-tone-badge" data-tox-badge data-tone="{{ _vs.toxicity_level }}">{{ _tox_labels.get(_vs.toxicity_level, 'Сбалансированный') }}</span>
                     </div>
                     <input type="hidden" name="scope_toxicity_level" value="{{ _vs.toxicity_level }}" data-tox-input>
@@ -173,10 +171,9 @@
                 </div>
 
                 <div class="task-methodology-subblock" id="tm-scope-intent" data-scope-block="intent" {% if 'intent' not in (_draft.analysis_types or []) %}hidden{% endif %}>
-                    <span class="task-methodology-sublabel">Намерения</span>
-                    <div class="task-methodology-pills">
+                    <div class="task-methodology-pills" role="group" aria-label="Намерения">
                         {% for item in _vmeta.intents %}
-                        <label class="ui-choice-control">
+                        <label class="ui-choice-control" data-scope-option>
                             <input type="checkbox" name="scope_intent_categories" value="{{ item.value }}"
                                    {% if item.value in _vs.intent_categories %}checked{% endif %}>{{ choice_check() }}
                             <span>{{ item.label }}</span>

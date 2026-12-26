@@ -2029,6 +2029,7 @@ html:has(.task-instructions-layer:modal),
 }
 
 .task-methodology-pills {
+    align-items: flex-start;
     display: flex;
     flex-wrap: wrap;
     gap: .35rem;
@@ -2056,6 +2057,14 @@ html:has(.task-instructions-layer:modal),
     gap: .45rem;
     font-size: .79rem;
     cursor: pointer;
+}
+.task-methodology-flag .sc-choice-circle {
+    width: 1rem;
+    height: 1rem;
+}
+.task-methodology-flag .sc-choice-circle svg {
+    width: .625rem;
+    height: .625rem;
 }
 
 .task-methodology-slider-head {
@@ -2294,8 +2303,8 @@ html:has(.task-instructions-layer:modal),
     border-color: var(--ui-accent);
     box-shadow: none;
 }
-.ui-shell .task-methodology-panel label:has(input[type="checkbox"]:focus-visible),
-.ui-shell .task-methodology-panel .ui-choice-control:has(input:focus-visible) {
+.ui-shell [data-type-sidebar] label:has(input[type="checkbox"]:focus-visible),
+.ui-shell [data-type-sidebar] .ui-choice-control:has(input:focus-visible) {
     outline: none;
     border-color: var(--ui-accent);
 }
@@ -2651,31 +2660,63 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-choice-toggle { font-size: .75rem; text-align: end; }
 
 /* Align the branch guide with the centre of the shared check circle. */
-#tm-analysis-choices {
-    display: grid;
-    gap: .5rem;
+.task-methodology-pills .ui-choice-control {
+    --ui-choice-height: 2rem;
+    gap: .375rem;
+    padding: .18rem .55rem;
+    font-size: .78rem;
+    line-height: 1.25;
+}
+.task-methodology-pills .sc-choice-circle {
+    width: 1rem;
+    height: 1rem;
+}
+.task-methodology-pills .sc-choice-circle svg {
+    width: .625rem;
+    height: .625rem;
+}
+@media (pointer: coarse), (max-width: 767px) {
+    .task-methodology-pills .ui-choice-control {
+        --ui-choice-height: 1.875rem;
+        font-size: .75rem;
+    }
+    .task-methodology-pills .ui-choice-control:not(.task-methodology-direction-pill) {
+        padding: .15rem .5rem;
+        gap: .32rem;
+    }
 }
 .task-methodology-choice-row {
-    --choice-pill-inset: .65rem;
+    --choice-pill-inset: .5rem;
+    --choice-circle-size: 1rem;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    flex: 0 1 auto;
+    max-inline-size: 100%;
     gap: .3rem;
+}
+.task-methodology-choice-row:has([data-scope-inline]) {
+    flex: 1 0 100%;
     container-type: inline-size;
 }
+.task-methodology-choice-row:has(> .task-methodology-subblock:not([hidden])) {
+    flex: 1 0 100%;
+}
 .ui-choice-control.task-methodology-direction-pill {
+    justify-self: start;
+    max-inline-size: 100%;
     align-items: stretch;
     gap: 0;
     padding: 0;
 }
 .task-methodology-direction-pill > label {
     display: flex;
-    flex: 1 1 auto;
+    flex: none;
     box-sizing: border-box;
     align-items: center;
-    gap: .5rem;
+    gap: .375rem;
     min-inline-size: 0;
     max-inline-size: 100%;
-    padding: .25rem var(--choice-pill-inset);
+    padding: .18rem var(--choice-pill-inset);
     overflow-wrap: anywhere;
     cursor: pointer;
 }
@@ -2687,10 +2728,13 @@ html:has(.task-instructions-layer:modal),
 }
 .task-methodology-direction-pill:has(> button:not([hidden])) > label {
     max-inline-size: calc(100% - var(--ui-choice-height));
-    padding-inline-end: 0;
+    padding-inline-end: .15rem;
 }
-.task-methodology-direction-pill:has(> [data-scope-inline][data-open]) > label { max-inline-size: 58%; }
-.task-methodology-direction-pill:focus-within {
+.task-methodology-direction-pill:has(> [data-scope-inline][data-open]) > label {
+    max-inline-size: 58cqi;
+    padding-inline-end: .45rem;
+}
+.ui-shell .task-methodology-panel .ui-choice-control.task-methodology-direction-pill:focus-within {
     outline: 2px solid var(--ui-accent);
     outline-offset: 2px;
 }
@@ -2699,6 +2743,7 @@ html:has(.task-instructions-layer:modal),
     flex: none;
     place-items: center;
     inline-size: var(--ui-choice-height);
+    min-inline-size: var(--ui-choice-height);
     min-block-size: 0;
     border-radius: var(--ui-radius-control);
     padding: 0;
@@ -2711,6 +2756,7 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-nested-toggle[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
 .task-methodology-direction-pill > .task-methodology-inline {
     display: flex;
+    flex: 0 1 auto;
     align-items: stretch;
     inline-size: 0;
     min-inline-size: 0;
@@ -2727,7 +2773,7 @@ html:has(.task-instructions-layer:modal),
     box-sizing: border-box;
     inline-size: 100%;
     min-inline-size: 0;
-    padding-inline: .5rem;
+    padding-inline: .45rem;
     border: 0;
     border-radius: 0;
     outline: none;
@@ -2742,9 +2788,49 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-choice-row > .task-methodology-subblock {
     grid-column: 1 / -1;
     min-width: 0;
-    margin-inline-start: calc(var(--choice-pill-inset) + .625rem);
+    margin-inline-start: calc(var(--choice-pill-inset) + var(--choice-circle-size) / 2);
     border-inline-start: 2px solid var(--color-border);
-    padding-inline-start: .75rem;
+    padding-inline-start: .65rem;
+}
+.ui-choice-control.task-methodology-tone {
+    position: relative;
+    color: var(--color-text-secondary);
+    background: transparent;
+}
+.task-methodology-tone > input[type="checkbox"] {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    pointer-events: none;
+}
+.task-methodology-tone .sc-tone-dot {
+    flex: none;
+    opacity: .6;
+    transition: opacity 140ms ease;
+}
+.ui-choice-control.task-methodology-tone:has(> input:checked) {
+    color: var(--color-text);
+}
+.ui-choice-control.task-methodology-tone:has(> input:checked) .sc-tone-dot {
+    opacity: 1;
+}
+.ui-choice-control.task-methodology-tone--negative:has(> input:checked) {
+    border-color: color-mix(in srgb, #e11d48 55%, var(--color-border));
+    background: color-mix(in srgb, #e11d48 14%, var(--color-surface));
+}
+.ui-choice-control.task-methodology-tone--neutral:has(> input:checked) {
+    border-color: color-mix(in srgb, #d97706 55%, var(--color-border));
+    background: color-mix(in srgb, #d97706 14%, var(--color-surface));
+}
+.ui-choice-control.task-methodology-tone--positive:has(> input:checked) {
+    border-color: color-mix(in srgb, #10b981 55%, var(--color-border));
+    background: color-mix(in srgb, #10b981 14%, var(--color-surface));
+}
+.ui-choice-control.task-methodology-tone--mixed:has(> input:checked) {
+    border-color: color-mix(in srgb, #8b5cf6 55%, var(--color-border));
+    background: color-mix(in srgb, #8b5cf6 14%, var(--color-surface));
 }
 
 .task-note-form {

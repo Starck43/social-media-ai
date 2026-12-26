@@ -647,21 +647,51 @@
             const inline = block.hasAttribute("data-scope-inline");
             if (inline) toggle.before(block);
             else row.append(block);
-            let open = check.checked;
+            const childOptions = [...block.querySelectorAll("[data-scope-option]")];
+            const slider = block.querySelector("[data-tox-slider]");
+            const inlineInput = inline ? block.querySelector("[data-methodology-compact-text]") : null;
+            // Start nested selectors collapsed, revealing only selected child values until expanded.
+            let open = inline ? Boolean(check.checked && inlineInput?.value.trim()) : false;
             const sync = () => {
                 const expanded = check.checked && open;
-                if (!expanded && block.contains(document.activeElement)) {
-                    (check.checked ? toggle : check).focus({preventScroll: true});
-                }
                 if (inline) {
+                    if (!expanded && block.contains(document.activeElement)) {
+                        (check.checked ? toggle : check).focus({preventScroll: true});
+                    }
                     block.hidden = false;
                     block.inert = !expanded; // Keep successful controls in the form when collapsed.
                     block.toggleAttribute("data-open", expanded);
-                } else block.hidden = !expanded;
+                } else if (childOptions.length) {
+                    let visibleCount = 0;
+                    for (const opt of childOptions) {
+                        const selected = Boolean(opt.querySelector('input[type="checkbox"]')?.checked);
+                        const hideOpt = !check.checked || (!expanded && !selected);
+                        if (hideOpt && opt.contains(document.activeElement)) {
+                            (check.checked ? toggle : check).focus({preventScroll: true});
+                        }
+                        opt.hidden = hideOpt;
+                        if (!hideOpt) visibleCount++;
+                    }
+                    block.hidden = !check.checked || (!expanded && visibleCount === 0);
+                } else if (slider) {
+                    if (!expanded && slider.contains(document.activeElement)) {
+                        (check.checked ? toggle : check).focus({preventScroll: true});
+                    }
+                    slider.hidden = !expanded;
+                    block.hidden = !check.checked;
+                } else {
+                    if (!expanded && block.contains(document.activeElement)) {
+                        (check.checked ? toggle : check).focus({preventScroll: true});
+                    }
+                    block.hidden = !expanded;
+                }
                 toggle.hidden = !check.checked;
                 toggle.setAttribute("aria-expanded", String(expanded));
             };
             toggle.addEventListener("click", () => { open = !open; sync(); });
+            if (childOptions.length) {
+                block.addEventListener("change", () => sync());
+            }
             if (inline) block.addEventListener("keydown", event => {
                 if (event.key !== "Escape" || event.isComposing || !open || !check.checked) return;
                 event.preventDefault();
@@ -669,7 +699,7 @@
                 sync();
             });
             check.addEventListener("change", () => {
-                if (check.checked) open = true;
+                open = check.checked;
                 sync();
             });
             sync();

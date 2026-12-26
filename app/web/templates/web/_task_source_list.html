@@ -1,0 +1,10 @@
+{% macro task_source_list(sources) %}
+<ul class="task-source-list" role="list">
+    {% for source in sources %}
+    <li>
+        <span class="task-source-list-marker" aria-hidden="true">—</span>
+        <span>{{ source.source_type_label }}: {{ source.name }}</span>
+    </li>
+    {% endfor %}
+</ul>
+{% endmacro %}

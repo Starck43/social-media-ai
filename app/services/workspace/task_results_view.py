@@ -31,6 +31,7 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.task_chat import _latest_definition, _may_view_scenario
 from app.services.task_execution_plans import _permits, admitted_selection
 from app.services.task_run_results import may_read_web_artifact
+from app.services.task_source_eligibility import source_summary
 from app.services.workspace.task_hub import _labels, may_edit_plan
 from app.types import ActionType
 from app.utils.date_parsing import universal_date_parser
@@ -557,7 +558,7 @@ async def build_task_results_payload(
             plat = platforms_by_id.get(src.platform_id)
             plat_type = str(get_enum_value(plat.platform_type)).casefold() if plat is not None else ""
             source_meta[src.id] = {
-                "name": src.name,
+                **source_summary(src.name, getattr(src, "source_type", None)),
                 "platform_label": _platform_label(plat.platform_type if plat is not None else None)
                 or (plat.name if plat is not None else None),
                 "vk_reactions": plat_type in ("vk", "vkontakte"),
@@ -855,7 +856,8 @@ async def build_task_results_payload(
     platform_entries: list[dict[str, str]] = []
     seen_platform_entries: set[tuple[str, str]] = set()
     source_names: list[str] = []
-    for meta in source_meta.values():
+    sources: list[dict[str, str]] = []
+    for source_id, meta in source_meta.items():
         p_lbl = meta.get("platform_label")
         p_key = meta.get("platform_key") or ""
         s_name = meta.get("name")
@@ -866,6 +868,8 @@ async def build_task_results_payload(
             platform_entries.append({"key": p_key, "label": p_lbl or p_key})
         if s_name and s_name not in source_names:
             source_names.append(s_name)
+        if can_view_source and source_id in allowed_all_sources and s_name:
+            sources.append({key: meta[key] for key in ("name", "source_type", "source_type_label")})
 
     # Attach details only to posts already admitted by the task/source checks above.
     surfaces = [(entry["run_id"], post) for entry in conclusions + digests for post in entry["raw_posts"]]
@@ -996,6 +1000,7 @@ async def build_task_results_payload(
             "platform_label": ", ".join(platform_labels),
             "platforms": platform_entries,
             "source_names": source_names,
+            "sources": sources,
             "can_edit": bool(can_edit),
         },
         "can_delete_analysis": can_delete_analysis,

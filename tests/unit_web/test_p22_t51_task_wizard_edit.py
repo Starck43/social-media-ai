@@ -254,15 +254,32 @@ async def test_req1_read_editor_plan_derives_exact_bound_source_type():
             "trigger": {"type": "once"},
         }
     )
-    fake_sources = [{"id": 10, "name": "Анна Стрижова", "platform": "vk", "source_type": "user"}]
+    fake_sources = [
+        {
+            "id": 10,
+            "name": "Анна Стрижова",
+            "platform": "vk",
+            "source_type": "user",
+            "external_id": "not-projected",
+            "pin": {"secret": "not-projected"},
+        }
+    ]
     with (
         patch.object(task_editor.execution_plan_service, "_revision", AsyncMock(return_value=stored)),
-        patch.object(task_editor, "_sources", AsyncMock(return_value=fake_sources)),
+        patch.object(task_editor, "_sources", AsyncMock(return_value=fake_sources)) as source_reader,
     ):
-        values, names = await task_editor.read_editor_plan(
-            object(), SimpleNamespace(id=2), identity=(1, 1, "admin"), detail=True
-        )
-    assert names == ["Анна Стрижова"]
+        task = SimpleNamespace(id=2)
+        values, sources = await task_editor.read_editor_plan(object(), task, identity=(1, 1, "admin"), detail=True)
+        assert sources == [{"name": "Анна Стрижова", "source_type": "user", "source_type_label": "Пользователь"}]
+        source_reader.assert_awaited_once()
+        readonly, denied = await task_editor.read_editor_plan(object(), task, identity=(1, 2, "viewer"))
+        assert readonly["plan_readonly"] == "yes" and denied == []
+        assert "queries" not in readonly
+        source_reader.assert_awaited_once()
+        source_reader.return_value = []
+        readonly, denied = await task_editor.read_editor_plan(object(), task, identity=(1, 2, "admin"), detail=True)
+        assert readonly["plan_readonly"] == "yes" and denied == []
+        assert "queries" not in readonly
     assert values["source_types"] == ["user"]
     assert values["window_type"] == "since"
     assert values["start_date"] == "2026-04-01"
@@ -731,10 +748,13 @@ async def test_req8_multi_platform_social_plan_and_decode_roundtrip():
         patch.object(task_editor, "_allowed", return_value=True),
         patch("app.services.task_chat._may_view_scenario", return_value=True),
     ):
-        decoded_detail, source_names = await task_editor.read_editor_plan(
+        decoded_detail, sources = await task_editor.read_editor_plan(
             object(), SimpleNamespace(id=2), identity=(1, 1, "admin"), detail=True
         )
-    assert source_names == ["Анна Стрижова", "Канал новостей TG"]
+    assert sources == [
+        {"name": "Анна Стрижова", "source_type": "user", "source_type_label": "Пользователь"},
+        {"name": "Канал новостей TG", "source_type": "channel", "source_type_label": "Канал"},
+    ]
     assert decoded_detail["platforms"] == ["vk", "telegram"]
     assert decoded_detail["source_types"] == ["user", "channel"]
 
@@ -1056,3 +1076,50 @@ console.log("JS_OK");
     proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Node check failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
     assert "JS_OK" in proc.stdout
+
+
+@pytest.mark.asyncio
+async def test_t155_generates_neutral_search_names_without_changing_anchor_identity(monkeypatch):
+    from hashlib import sha256
+
+    from app.types import SourceType
+
+    query = "д" * 199
+    form = FormData([("platforms", "vk"), ("platforms", "telegram"), ("queries", query)])
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[SimpleNamespace(id=11), None, SimpleNamespace(id=12), None]),
+        flush=AsyncMock(),
+    )
+    create = AsyncMock(side_effect=[SimpleNamespace(id=81), SimpleNamespace(id=82)])
+    connector = AsyncMock(return_value={"connections": [{"state": "connected"}]})
+    grant = {"owner_user_id": 7, "grant_id": 13, "authorization_revision": 3}
+    capture_plan = AsyncMock(return_value="validated plan")
+    monkeypatch.setattr(task_editor, "_allowed", lambda *_args: True)
+    monkeypatch.setattr(task_editor, "connection_catalog", connector)
+    monkeypatch.setattr(task_editor, "_active_actor_telegram_grant", AsyncMock(return_value=grant))
+    monkeypatch.setattr(task_editor.Source.objects, "create", create)
+    monkeypatch.setattr(task_editor, "social_plan", capture_plan)
+    identity = (4, 7, "owner")
+    assert await task_editor.discovery_plan(session, identity, form) == "validated plan"
+    connector.assert_awaited_once_with(tenant_id=4, actor_id=7, canonical_read=True)
+    vk, tg = [call.kwargs for call in create.await_args_list]
+    for platform_id, record in ((11, vk), (12, tg)):
+        assert record["platform_id"] == platform_id and record["tenant_id"] == 4
+        assert record["source_type"] is SourceType.SEARCH and record["owner_user_id"] == 7
+        assert record["name"] == "Поиск по фразам: " + query[:180]
+        assert record["is_active"] is True and record["session"] is session
+    identity_digest = sha256(query.encode()).hexdigest()[:32]
+    assert vk["external_id"] == f"search:7:{identity_digest}"
+    assert tg["external_id"] == f"tg_search:7:{identity_digest}"
+    assert vk["params"] == {"query": query, "mode": "auto"}
+    assert tg["params"] == {
+        "query": query,
+        "mode": "user",
+        "token_owner": 7,
+        "telegram_authorization": {"grant_id": 13, "authorization_revision": 3},
+    }
+    assert session.flush.await_count == 2
+    plan_session, plan_identity, plan_form = capture_plan.await_args.args
+    assert plan_session is session and plan_identity == identity
+    assert plan_form.getlist("source_ids") == ["81", "82"]
+    assert capture_plan.await_args.kwargs == {"global_search": True}

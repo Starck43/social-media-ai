@@ -1373,8 +1373,8 @@ def _decode_editor_plan(stored) -> dict:
     }
 
 
-async def read_editor_plan(session, task, *, identity=None, detail=False) -> tuple[dict, list[str]]:
-    """Read-only projection of a task's execution plan and bound source names for card rendering.
+async def read_editor_plan(session, task, *, identity=None, detail=False) -> tuple[dict, list[dict[str, str]]]:
+    """Read-only projection of a task's execution plan and bound source summaries for the card.
 
     ``detail`` is granted only to an actor who may edit the plan and view sources
     (see ``task_hub.may_edit_plan``). Everyone else, and any editor who cannot see
@@ -1411,7 +1411,9 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
         derived_types = _derive_source_types(sources)
         if derived_types:
             values = {**values, "source_types": derived_types}
-    return values, [source["name"] for source in sources]
+    from app.services.task_source_eligibility import source_summary
+
+    return values, [source_summary(source["name"], source.get("source_type")) for source in sources]
 
 
 async def load_editor_task(task_id, *, session=None):

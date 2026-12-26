@@ -656,10 +656,10 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         sc_info = scenarios.get(item.id, {})
         from app.web.task_editor import PLATFORMS, read_editor_plan
 
-        # Plan values, source names and the scenario reference follow the same
+        # Plan values, source summaries and the scenario reference follow the same
         # actor rights as the editor: only an editor who may view sources sees
         # the detail; everyone else gets the coarse automation kind.
-        plan_values, source_names = await read_editor_plan(
+        plan_values, sources = await read_editor_plan(
             session, row, identity=identity, detail=await may_edit_plan(session, row, identity)
         )
         paused_by_username = None
@@ -705,7 +705,8 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "paused_by_username": paused_by_username or "",
             "plan_values": plan_values,
             "editor_draft": editor_draft,
-            "source_names": source_names,
+            "source_names": [source["name"] for source in sources],
+            "sources": sources,
             "task_type_label": task_type_labels.get(task_type, "Расширенный план" if plan_values else ""),
             "platforms": platforms_list,
             "platform_label": platform_label,

@@ -2265,11 +2265,21 @@ html:has(.task-instructions-layer:modal),
     margin: 0;
     line-height: 1.4;
 }
-.task-methodology-panel :is(input.ui-control, textarea.ui-control, select.ui-control, [data-popover-select] [data-popover-trigger]),
+.task-methodology-panel :is(input.ui-control:not([data-picker-filter]), textarea.ui-control, select.ui-control, [data-popover-select] [data-popover-trigger]),
 .task-methodology-panel .ui-choice-with-input > .ui-control:disabled {
     background: transparent;
     border-color: var(--color-border);
     color: var(--color-text);
+}
+.ui-shell .task-methodology-panel .ui-search-picker [data-picker-filter] {
+    background: var(--color-surface);
+    border: 0;
+    border-bottom: 1px solid var(--color-border);
+}
+.ui-shell .task-methodology-panel .ui-search-picker [data-picker-filter]:is(:focus, :focus-visible) {
+    outline: none;
+    border-bottom-color: var(--ui-accent);
+    box-shadow: none;
 }
 .task-methodology-panel .ui-choice-with-input > .ui-control:disabled {
     color: var(--color-text-secondary);

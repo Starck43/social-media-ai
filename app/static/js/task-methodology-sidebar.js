@@ -639,28 +639,41 @@
         syncOwnershipCards();
 
         const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+        const scopeClosers = [];
+        const parseTokens = raw => String(raw || "").split(",").map(part => part.trim()).filter(Boolean);
         for (const block of form.querySelectorAll("[data-scope-block]")) {
             const row = form.querySelector(`[data-analysis-pill="${block.dataset.scopeBlock}"]`);
             const toggle = row?.querySelector("[data-methodology-nested-toggle]");
             const check = row?.querySelector("[data-analysis-checkbox]");
             if (!toggle || !check) continue;
-            const inline = block.hasAttribute("data-scope-inline");
-            if (inline) toggle.before(block);
-            else row.append(block);
+            row.append(block);
             const childOptions = [...block.querySelectorAll("[data-scope-option]")];
             const slider = block.querySelector("[data-tox-slider]");
-            const inlineInput = inline ? block.querySelector("[data-methodology-compact-text]") : null;
+            const textInput = block.querySelector("[data-methodology-compact-text]");
+            const tokensList = block.querySelector("[data-scope-tokens]");
             // Start nested selectors collapsed, revealing only selected child values until expanded.
-            let open = inline ? Boolean(check.checked && inlineInput?.value.trim()) : false;
+            let open = false;
+            const renderTokens = () => {
+                if (!tokensList || !textInput) return 0;
+                const tokens = parseTokens(textInput.value);
+                tokensList.replaceChildren(...tokens.map(word => {
+                    const chip = document.createElement("span");
+                    chip.className = "task-methodology-token-chip";
+                    chip.textContent = word;
+                    return chip;
+                }));
+                return tokens.length;
+            };
             const sync = () => {
                 const expanded = check.checked && open;
-                if (inline) {
-                    if (!expanded && block.contains(document.activeElement)) {
+                if (textInput && tokensList) {
+                    const count = renderTokens();
+                    if (!expanded && textInput.contains(document.activeElement)) {
                         (check.checked ? toggle : check).focus({preventScroll: true});
                     }
-                    block.hidden = false;
-                    block.inert = !expanded; // Keep successful controls in the form when collapsed.
-                    block.toggleAttribute("data-open", expanded);
+                    textInput.hidden = !expanded;
+                    tokensList.hidden = !check.checked || expanded || count === 0;
+                    block.hidden = !check.checked || (!expanded && count === 0);
                 } else if (childOptions.length) {
                     let visibleCount = 0;
                     for (const opt of childOptions) {
@@ -688,16 +701,29 @@
                 toggle.hidden = !check.checked;
                 toggle.setAttribute("aria-expanded", String(expanded));
             };
-            toggle.addEventListener("click", () => { open = !open; sync(); });
+            scopeClosers.push(() => {
+                if (open) {
+                    open = false;
+                    sync();
+                }
+            });
+            toggle.addEventListener("click", () => {
+                open = !open;
+                sync();
+                if (open && textInput && !textInput.hidden) textInput.focus({preventScroll: true});
+            });
             if (childOptions.length) {
                 block.addEventListener("change", () => sync());
             }
-            if (inline) block.addEventListener("keydown", event => {
-                if (event.key !== "Escape" || event.isComposing || !open || !check.checked) return;
-                event.preventDefault();
-                open = false;
-                sync();
-            });
+            if (textInput) {
+                textInput.addEventListener("input", () => renderTokens());
+                textInput.addEventListener("keydown", event => {
+                    if (event.key !== "Escape" || event.isComposing || !open || !check.checked) return;
+                    event.preventDefault();
+                    open = false;
+                    sync();
+                });
+            }
             check.addEventListener("change", () => {
                 open = check.checked;
                 sync();
@@ -714,7 +740,7 @@
                 const check = optionSelection(option);
                 if (!check?.checked) return false;
                 const individual = option.querySelector("[data-methodology-compact-text]");
-                return !individual || Boolean(individual.value.trim());
+                return !individual || parseTokens(individual.value).length > 0;
             };
             let animations = [];
             let expanded = false;
@@ -732,6 +758,9 @@
                 for (const option of options) option.inert = false;
                 animations = [];
                 expanded = open;
+                if (!open && choices.id === "tm-analysis-choices") {
+                    for (const collapseNested of scopeClosers) collapseNested();
+                }
                 button.setAttribute("aria-expanded", String(open));
                 const action = open ? "Скрыть" : "Показать все";
                 button.setAttribute("aria-label", `${action}: ${choices.getAttribute("aria-label").toLowerCase()}`);

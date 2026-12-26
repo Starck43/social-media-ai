@@ -138,9 +138,11 @@
                     </div>
                 </div>
 
-                <div class="task-methodology-inline" id="tm-scope-topics" data-scope-block="topics" data-scope-inline {% if 'topics' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                <div class="task-methodology-subblock" id="tm-scope-topics" data-scope-block="topics" data-scope-tokens-block {% if 'topics' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <input type="hidden" name="scope_max_topics" value="{{ _vs.max_topics }}">
+                    <div class="task-methodology-pills task-methodology-token-list" data-scope-tokens hidden></div>
                     <input type="text"
+                           class="ui-control task-methodology-subinput"
                            name="scope_custom_topics" data-methodology-compact-text
                            value="{{ _vs.custom_topics }}"
                            aria-label="Темы (до {{ _vs.max_topics }})"
@@ -150,18 +152,20 @@
                     {% endfor %}
                 </div>
 
-                <div class="task-methodology-inline" id="tm-scope-keywords" data-scope-block="keywords" data-scope-inline {% if 'keywords' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                <div class="task-methodology-subblock" id="tm-scope-keywords" data-scope-block="keywords" data-scope-tokens-block {% if 'keywords' not in (_draft.analysis_types or []) %}hidden{% endif %}>
                     <input type="hidden" name="scope_max_keywords" value="{{ _vs.max_keywords }}">
+                    <div class="task-methodology-pills task-methodology-token-list" data-scope-tokens hidden></div>
                     <input type="text"
+                           class="ui-control task-methodology-subinput"
                            name="scope_custom_keywords" data-methodology-compact-text
                            value="{{ _vs.custom_keywords }}"
                            aria-label="Ключевые слова (до {{ _vs.max_keywords }})"
                            placeholder="Слова через запятую">
                 </div>
 
-                <div class="task-methodology-subblock" id="tm-scope-toxicity" data-scope-block="toxicity" {% if 'toxicity' not in (_draft.analysis_types or []) %}hidden{% endif %}>
-                    <div class="task-methodology-slider-head">
-                        <span class="sc-tone-badge" data-tox-badge data-tone="{{ _vs.toxicity_level }}">{{ _tox_labels.get(_vs.toxicity_level, 'Сбалансированный') }}</span>
+                <div class="task-methodology-subblock task-methodology-subblock--toxicity" id="tm-scope-toxicity" data-scope-block="toxicity" {% if 'toxicity' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                    <div class="task-methodology-slider-head task-methodology-tox-head">
+                        <span class="task-methodology-tox-label" data-tox-badge data-tone="{{ _vs.toxicity_level }}">{{ _tox_labels.get(_vs.toxicity_level, 'Сбалансированный') }}</span>
                     </div>
                     <input type="hidden" name="scope_toxicity_level" value="{{ _vs.toxicity_level }}" data-tox-input>
                     <input type="range" min="0" max="2" step="1" value="{{ _tox_index }}"

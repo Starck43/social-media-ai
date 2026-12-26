@@ -20,7 +20,7 @@ _SIGNATURES = {
 
 
 def _positive_int(value):
-    return type(value) is int and value > 0
+    return type(value) is int and 0 < value <= 2_147_483_647
 
 
 def _legacy_prefix(row):
@@ -74,17 +74,18 @@ def _locked_tables():
     # contention instead of waiting for an active source writer to drain.
     conn.execute(sa.text(f"LOCK TABLE {platforms} IN SHARE MODE NOWAIT"))
     conn.execute(sa.text(f"LOCK TABLE {sources} IN SHARE ROW EXCLUSIVE MODE NOWAIT"))
-    return conn, sources, platforms
+    return conn, schema, sources, platforms
 
 
 def upgrade():
-    conn, sources, platforms = _locked_tables()
+    conn, schema, sources, platforms = _locked_tables()
     candidates = conn.execute(
         sa.text(
             f"""
             SELECT s.id, s.tenant_id, s.name, s.params, s.owner_user_id, s.external_id, p.platform_type::text AS platform
             FROM {sources} AS s JOIN {platforms} AS p ON p.id = s.platform_id
             WHERE s.source_type = 'SEARCH' AND NOT s.lane_private
+              AND s.is_active IS TRUE AND p.is_active IS TRUE
               AND s.owner_task_id IS NULL AND s.owner_card_id IS NULL
               AND ((p.platform_type = 'vk' AND starts_with(s.name, :vk))
                 OR (p.platform_type = 'telegram' AND starts_with(s.name, :telegram)))
@@ -92,6 +93,34 @@ def upgrade():
         ),
         {platform: signature[0] for platform, signature in _SIGNATURES.items()},
     ).mappings()
+    # Row locks match the verified source's concrete member and (for
+    # Telegram) exact grant. Refuse contention rather than rename against
+    # concurrently revoked metadata or lock unrelated workspace accounts.
+    active_member = sa.text(
+        f"""
+        SELECT 1 FROM {schema}.tenant_users AS m
+        JOIN {schema}.tenants AS t ON t.id = m.tenant_id
+        JOIN {schema}.users AS u ON u.id = m.user_id
+        WHERE m.tenant_id = :tenant_id AND m.user_id = :owner
+          AND m.channel = 'web' AND m.is_active IS TRUE
+          AND t.is_active IS TRUE AND u.is_active IS TRUE
+        LIMIT 1 FOR SHARE OF m, t, u NOWAIT
+    """
+    )
+    # No envelope is projected/decrypted. A boolean comparison refuses an
+    # empty one, as at the actual Telegram grant-selection boundary.
+    telegram_grant = sa.text(
+        f"""
+        SELECT 1 FROM {schema}.workspace_authorization_grants AS g
+        JOIN {schema}.personal_connector_authorizations AS a
+          ON a.id = g.authorization_id AND a.owner_user_id = g.owner_user_id
+        WHERE g.id = :grant_id AND g.tenant_id = :tenant_id AND g.owner_user_id = :owner
+          AND g.is_active IS TRUE AND g.authorization_revision = :revision
+          AND a.provider_id = 'telegram' AND a.auth_method = 'mtproto'
+          AND a.state = 'active' AND a.revision = :revision AND a.secret_encrypted <> ''
+        FOR SHARE OF g, a NOWAIT
+    """
+    )
     update = sa.text(
         f"""
         UPDATE {sources}
@@ -101,19 +130,34 @@ def upgrade():
     )
     for row in candidates:
         prefix = _legacy_prefix(row)
-        if prefix is not None:
-            # The suffix is already verified; keep it inside the database
-            # rather than placing query/customer text in SQL parameters.
-            result = conn.execute(
-                update,
-                {"new_prefix": _NEW_PREFIX, "offset": len(prefix) + 1, "id": row["id"], "tenant_id": row["tenant_id"]},
-            )
-            if result.rowcount != 1:
-                raise RuntimeError("Search label candidate disappeared under the migration lock")
+        if prefix is None:
+            continue
+        owner = {"tenant_id": row["tenant_id"], "owner": row["owner_user_id"]}
+        if not conn.scalar(active_member, owner):
+            continue
+        if row["platform"] == "telegram":
+            binding = row["params"]["telegram_authorization"]
+            if not conn.scalar(
+                telegram_grant,
+                {
+                    "grant_id": binding["grant_id"],
+                    **owner,
+                    "revision": binding["authorization_revision"],
+                },
+            ):
+                continue
+        # The suffix is already verified; keep it inside the database
+        # rather than placing query/customer text in SQL parameters.
+        result = conn.execute(
+            update,
+            {"new_prefix": _NEW_PREFIX, "offset": len(prefix) + 1, "id": row["id"], "tenant_id": row["tenant_id"]},
+        )
+        if result.rowcount != 1:
+            raise RuntimeError("Search label candidate disappeared under the migration lock")
 
 
 def downgrade():
-    conn, sources, platforms = _locked_tables()
+    conn, _, sources, platforms = _locked_tables()
     # Names and params can be edited; SEARCH platform/type/external_id are
     # immutable through the source editor. The namespace catches even a
     # custom label written after upgrade. Ordinary populated rows outside

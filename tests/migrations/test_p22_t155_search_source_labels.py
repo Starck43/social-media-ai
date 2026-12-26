@@ -184,8 +184,57 @@ def test_actual_parent_upgrade_and_safe_downgrade_guards():
                     ),
                     {"tag": f"{tag}-{i}", "owner": owner},
                 )
-                for i in range(2)
+                for i in range(3)
             ]
+
+            for tenant in (tenants[0], tenants[2]):
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO t155_drill.tenant_users
+                          (tenant_id,user_id,channel,external_user_id,is_active)
+                        VALUES (:tenant,:owner,'web',:external,true)
+                    """
+                    ),
+                    {"tenant": tenant, "owner": owner, "external": str(owner)},
+                )
+
+            def grant(*, state="active", grant_rev=3, auth_rev=3, tenant=tenants[0], active=True):
+                authorization = conn.scalar(
+                    text(
+                        """
+                        INSERT INTO t155_drill.personal_connector_authorizations
+                          (owner_user_id,provider_id,auth_method,subject_key,state,revision,secret_encrypted)
+                        VALUES (:owner,'telegram','mtproto',:subject,:state,:revision,'fixture-only')
+                        RETURNING id
+                    """
+                    ),
+                    {"owner": owner, "subject": uuid4().hex, "state": state, "revision": auth_rev},
+                )
+                return conn.scalar(
+                    text(
+                        """
+                        INSERT INTO t155_drill.workspace_authorization_grants
+                          (tenant_id,owner_user_id,authorization_id,authorization_revision,is_active)
+                        VALUES (:tenant,:owner,:authorization,:revision,:active)
+                        RETURNING id
+                    """
+                    ),
+                    {
+                        "tenant": tenant,
+                        "owner": owner,
+                        "authorization": authorization,
+                        "revision": grant_rev,
+                        "active": active,
+                    },
+                )
+
+            pinned_grant = grant()
+
+            def telegram(query, grant_id=pinned_grant, revision=3):
+                row = _source("telegram", owner, query)
+                row["params"]["telegram_authorization"] = {"grant_id": grant_id, "authorization_revision": revision}
+                return row
 
             def insert(row, tenant, *, source_type="SEARCH", lane_private=False, active=True):
                 return conn.scalar(
@@ -230,12 +279,24 @@ def test_actual_parent_upgrade_and_safe_downgrade_guards():
             query = "Ё🧵" * 95
             expected = {
                 insert(_source("vk", owner, query), tenants[0]): "Поиск по фразам: " + query[:180],
-                insert(_source("telegram", owner, "одна фраза"), tenants[0]): "Поиск по фразам: одна фраза",
+                insert(telegram("одна фраза"), tenants[0]): "Поиск по фразам: одна фраза",
             }
             original_vk = _source("vk", owner, "первая версия")
             del original_vk["params"]["mode"]
-            expected[insert(original_vk, tenants[1])] = "Поиск по фразам: первая версия"
-            insert(_source("vk", owner, query) | {"name": "Поиск VK: Отредактировано"}, tenants[1])
+            expected[insert(original_vk, tenants[2])] = "Поиск по фразам: первая версия"
+            # Same exact old generator shape, but this workspace does not
+            # contain the owner as an active web member.
+            insert(_source("vk", owner, "чужой участник"), tenants[1])
+            # The owner has membership in both workspaces; only the first
+            # has this exact grant. The other cannot inherit it.
+            insert(telegram("чужой грант"), tenants[2])
+            insert(telegram("неизвестный грант", grant_id=2_147_483_647), tenants[0])
+            insert(telegram("устаревший пин", revision=2), tenants[0])
+            insert(telegram("ревизия сменилась", grant_id=grant(auth_rev=4)), tenants[0])
+            insert(telegram("отозванная авторизация", grant_id=grant(state="revoked")), tenants[0])
+            insert(telegram("отозванный грант", grant_id=grant(active=False)), tenants[0])
+            insert(_source("vk", owner, "архив"), tenants[0], active=False)
+            insert(_source("vk", owner, query) | {"name": "Поиск VK: Отредактировано"}, tenants[2])
             insert(
                 _source("telegram", owner, "уже канонический") | {"name": "Поиск по фразам: уже канонический"},
                 tenants[1],

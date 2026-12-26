@@ -3,7 +3,8 @@
 This is a verification helper, not an installer or an adoption command. Call
 with two already-open, read-only REPEATABLE READ transactions on disposable
 PostgreSQL clusters. It never reads application rows, executes DDL, or stamps
-a database. A matching result does not prove data preservation on adoption.
+a database. It checks the five named T101 null seals but is not a substitute
+for runtime fence validation or before/after adoption evidence.
 """
 
 from __future__ import annotations
@@ -24,6 +25,15 @@ _REVISIONS = {"legacy": LEGACY_REVISION, "initial": INITIAL_REVISION}
 _CLUSTER = re.compile(r"p7-?t10(?:[_-][a-z0-9_-]+)?")
 _REQUIRED = {"tasks", "social_sources", "task_notes"}
 _RETIRED = {"agent_tasks", "agent_task_sources", "sources"}
+# These names are part of the runtime check in app/tasks/maintenance.py,
+# not cosmetic labels. The name and validated expression must both survive.
+_REQUIRED_SEALS = {
+    ("jobs", "t101_jobs_without_schedules"): "(agent_task_id IS NULL)",
+    ("social_sources", "t101_no_owner"): "(owner_task_id IS NULL)",
+    ("bot_actions", "t101_no_action"): "(agent_task_id IS NULL)",
+    ("digest_runs", "t101_no_run"): "(agent_task_id IS NULL)",
+    ("digest_subscriptions", "t101_no_subscription"): "(schedule_id IS NULL)",
+}
 
 _TARGET = """
 SELECT current_database() AS name,
@@ -38,6 +48,18 @@ SELECT current_database() AS name,
 # triggers. Compare additional metadata it did not need, including raw ACLs
 # (NULL, empty and explicit grants remain distinct), RLS, and view definitions.
 _SECURITY = {
+    "named_constraints": """
+        SELECT c.relname AS relation, d.typname AS domain, k.conname AS name, k.contype AS kind,
+               k.convalidated AS validated, k.condeferrable, k.condeferred, k.connoinherit,
+               pg_get_constraintdef(k.oid) AS definition,
+               CASE WHEN k.contype = 'c' AND k.conrelid <> 0
+                    THEN pg_get_expr(k.conbin, k.conrelid) END AS check_expression
+        FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace
+        LEFT JOIN pg_class c ON c.oid = k.conrelid
+        LEFT JOIN pg_type d ON d.oid = k.contypid
+        WHERE n.nspname = 'public'
+        ORDER BY c.relname, d.typname, k.conname, k.contype
+    """,
     "schema_access": """
         SELECT pg_get_userbyid(nspowner) AS owner, nspacl::text AS acl
         FROM pg_namespace WHERE nspname = 'public'
@@ -129,7 +151,15 @@ def capture_fixture(connection, kind: str) -> FixtureCatalog:
     tables = set(contract["tables"])
     if _RETIRED & tables or not _REQUIRED <= tables:
         raise ValueError("Expected physically retired storage and canonical task tables")
-    contract.update({name: _rows(connection, sql) for name, sql in _SECURITY.items()})
+    supplemental = {name: _rows(connection, sql) for name, sql in _SECURITY.items()}
+    validated_checks = {
+        (row["relation"], row["name"]): row["check_expression"]
+        for row in supplemental["named_constraints"]
+        if row["kind"] == "c" and row["validated"]
+    }
+    if any(validated_checks.get(seal) != expr for seal, expr in _REQUIRED_SEALS.items()):
+        raise ValueError("Missing or changed named T101 schedule retirement check")
+    contract.update(supplemental)
     return FixtureCatalog(kind, target["server_version"], contract)
 
 

@@ -7,7 +7,9 @@ import pytest
 from scripts.migrations import p7_t10_catalog as catalog
 
 
-def fake_fixture(monkeypatch, *, kind="legacy", marker=None, parked=False, tables=None, **overrides):
+def fake_fixture(
+    monkeypatch, *, kind="legacy", marker=None, parked=False, tables=None, change_seal=None, **overrides
+):
     calls = []
     target = {
         "name": "p7t10_legacy" if kind == "legacy" else "p7t10_initial",
@@ -28,6 +30,20 @@ def fake_fixture(monkeypatch, *, kind="legacy", marker=None, parked=False, table
             return [{"version_num": value} for value in ([default] if marker is None else marker)]
         if "to_regnamespace" in sql:
             return [{"parked": parked}]
+        if sql == catalog._SECURITY["named_constraints"]:
+            seals = [
+                {
+                    "relation": table,
+                    "name": name,
+                    "kind": "c",
+                    "validated": True,
+                    "check_expression": expression,
+                }
+                for (table, name), expression in catalog._REQUIRED_SEALS.items()
+            ]
+            if change_seal is not None:
+                seals[0].update(change_seal)
+            return seals
         assert sql in catalog._SECURITY.values()
         return [{"synthetic": True}]
 
@@ -90,7 +106,16 @@ def test_parked_or_intact_legacy_storage_is_not_a_reference(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "category", ["constraints", "row_policies", "relation_access", "routine_access", "extensions", "column_access"]
+    "category",
+    [
+        "constraints",
+        "named_constraints",
+        "row_policies",
+        "relation_access",
+        "routine_access",
+        "extensions",
+        "column_access",
+    ],
 )
 def test_detects_drift_without_returning_catalog_values(monkeypatch, category):
     fake_fixture(monkeypatch)
@@ -99,6 +124,17 @@ def test_detects_drift_without_returning_catalog_values(monkeypatch, category):
     changed[category] = "different"
     target = catalog.FixtureCatalog("initial", source.server_version, changed)
     assert catalog.differing_categories(source, target) == (category,)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"name": "renamed_equivalent_check"}, {"validated": False}, {"check_expression": "(agent_task_id IS NOT NULL)"}],
+)
+@pytest.mark.parametrize("kind", ["legacy", "initial"])
+def test_named_retirement_seal_is_required_independently_of_semantic_parity(monkeypatch, kind, change):
+    fake_fixture(monkeypatch, kind=kind, change_seal=change)
+    with pytest.raises(ValueError, match="named T101 schedule retirement check"):
+        catalog.capture_fixture(object(), kind)
 
 
 def test_comparison_rejects_different_postgresql_versions():

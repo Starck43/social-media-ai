@@ -655,12 +655,7 @@
                     {% if edit_source_ids_raw is string %}{% set edit_source_ids = [edit_source_ids_raw] %}{% else %}{% set edit_source_ids = edit_source_ids_raw | map('string') | list %}{% endif %}
                     {% set edit_window_raw = values.get('window_type', plan_values.get('window_type', '')) %}
                     {% set edit_window_type = 'fixed' if edit_window_raw == 'fixed' else 'since' %}
-                    {% set edit_scenario_id = '' if values.get('scenario_id', plan_values.get('scenario_id', '')) is none else values.get('scenario_id', plan_values.get('scenario_id', ''))|string %}
-                    {% set edit_scenario_descriptions = _automation.get('scenario_descriptions') or {} %}
-                    {% set edit_scenario_ns = namespace(options=[('', 'Только собрать публикации', 'Сбор публикаций без анализа агентом')]) %}
-                    {% for sid, sname in _automation.get('scenarios', []) %}
-                        {% set edit_scenario_ns.options = edit_scenario_ns.options + [(sid|string, sname, edit_scenario_descriptions.get(sid|string, ''))] %}
-                    {% endfor %}
+                    {% set edit_scenario_id = (plan_values.get('scenario_id') or '')|string %}
                     {% set edit_platforms_catalog = _automation.get('platforms') or {'vk': 'ВКонтакте', 'telegram': 'Telegram', 'max': 'MAX'} %}
                     {% import "web/_social_fields.html" as social %}
                     <input type="hidden" name="has_inline_plan" value="{{ '0' if plan_values.get('plan_readonly') else '1' }}">
@@ -715,10 +710,7 @@
 
                     {% if not plan_values.get('plan_readonly') and plan_values.get('task_type') == 'social' %}
                     <div class="task-inline-search-fields" data-inline-social-fields data-inline-plan-editor>
-                        <div class="task-editor-label">
-                            <span>Сценарий анализа</span>
-                            {{ popover_select('scenario_id', 'edit-task-scenario', edit_scenario_ns.options, edit_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа', searchable=true) }}
-                        </div>
+                        <input type="hidden" name="scenario_id" value="{{ edit_scenario_id }}">
                         {{ social.engagement(_automation, edit_scenario_id, values, plan_values) }}
                         {{ social.platforms(edit_platforms_catalog, edit_platforms) }}
                         {{ social.sources(_automation.get('sources', []), edit_platforms_catalog, edit_platforms, edit_source_ids, values, plan_values) }}
@@ -885,7 +877,6 @@
                         title="Вернуться к задаче" aria-label="Вернуться к задаче">{{ icon('close') }}</button>
             </div>
             <div data-type-fields></div>
-            <button class="ui-button ui-button-soft" type="button" data-type-close>К редактированию задачи</button>
             <p class="task-editor-meta">Сохраните изменения вместе с задачей.</p>
         </aside>
     </dialog>
@@ -901,11 +892,14 @@
                 <button type="button" class="ui-sidebar-close" data-methodology-close
                         title="Скрыть" aria-label="Скрыть">{{ icon('close') }}</button>
             </div>
-            <div class="task-methodology-setup-content">
+            {% if methodology_state | default('') == 'unconfigured' %}
+                {% include "web/_instruction_picker.html" %}
+            {% endif %}
+            <div class="task-methodology-setup-content" data-instruction-empty>
                 {% if methodology_state | default('unavailable') == 'unconfigured' %}
                     <strong>Инструкция ещё не настроена</strong>
                     {% if has_type_settings and (_automation.get('scenarios') or _automation.get('can_create_scenario')) %}
-                        <p class="task-editor-meta">Выберите или создайте сценарий анализа в мастере настройки задачи. Он откроется в новой вкладке.</p>
+                        <p class="task-editor-meta">Выберите шаблон выше или создайте новый сценарий в мастере.</p>
                         <a class="ui-button ui-button-soft"
                            href="/web/tasks/{{ task.id }}/automation?step=scenario" target="_blank" rel="noopener">
                             {{ icon('sliders') }}<span>Мастер настройки сценария</span>

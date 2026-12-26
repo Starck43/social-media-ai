@@ -192,6 +192,45 @@ def sync_scenario_cmd(
     _run(lambda: tool._call(execution_plan_service.sync_task_scenario(task_id, expected_version=expected_version)))
 
 
+def _check_template_choice(scenario_id: int | None, collection_only: bool) -> None:
+    if (scenario_id is not None) == collection_only:
+        raise typer.BadParameter("Choose --scenario-id or --collection-only")
+
+
+@app.command("instruction-template-preview")
+def instruction_template_preview_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    scenario_id: int | None = typer.Option(None, "--scenario-id", min=1),
+    collection_only: bool = typer.Option(False, "--collection-only"),
+):
+    """Preview the instructions before switching templates."""
+    from app.agent.toolset import work_tasks as tool
+
+    _check_template_choice(scenario_id, collection_only)
+    _run(lambda: tool.work_task_instruction_template_preview(task_id, scenario_id))
+
+
+@app.command("instruction-template-apply")
+def instruction_template_apply_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    expected_version: int = typer.Option(..., "--version", min=1),
+    scenario_id: int | None = typer.Option(None, "--scenario-id", min=1),
+    collection_only: bool = typer.Option(False, "--collection-only"),
+    expected_template_signature: str | None = typer.Option(None, "--template-signature"),
+):
+    """Save the reviewed template as a new task revision."""
+    from app.agent.toolset import work_tasks as tool
+
+    _check_template_choice(scenario_id, collection_only)
+    if bool(expected_template_signature) == collection_only:
+        raise typer.BadParameter("Pass the preview's --template-signature with --scenario-id")
+    _run(
+        lambda: tool.work_task_instruction_template_apply(
+            task_id, scenario_id, expected_version, expected_template_signature
+        )
+    )
+
+
 @app.command("rollback-revision")
 def rollback_revision_cmd(
     task_id: int = typer.Argument(..., min=1),

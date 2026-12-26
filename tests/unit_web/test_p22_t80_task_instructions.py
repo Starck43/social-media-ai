@@ -11,7 +11,7 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _pages(editable=True, *, embedded=True, source_count=12, team=False, chat=False):
+def _pages(editable=True, *, embedded=True, source_count=12, team=False, chat=False, preview=False):
     env = Environment(
         loader=FileSystemLoader(ROOT / "app/web/templates"), extensions=["jinja2.ext.do"], autoescape=True
     )
@@ -72,6 +72,9 @@ def _pages(editable=True, *, embedded=True, source_count=12, team=False, chat=Fa
             dict(revision=3, is_current=False, origin_label="правка в задаче", diff_tags=["модель"]),
         ],
     )
+    if preview:
+        panel.update(scenario_id=7, template_signature="a" * 64)
+        panel["draft"].update(base_prompt="Новая инструкция", thinking_effort="high", include_media=True)
     rendered = env.get_template("web/task_hub_detail.html").render(
         task=task,
         actions={
@@ -331,17 +334,18 @@ def test_task_shared_controls_dirty_state_and_lazy_chat():
         expect(members.locator("[data-member-summary]")).to_have_text("Коллега 34")
         page.keyboard.press("Escape")
         page.locator("[data-type-toggle]").click()
-        picker = page.locator("#edit-task-scenario-popover")
-        page.locator("#edit-task-scenario-trigger").click()
-        picker.locator("[data-picker-filter]").fill("новост")
-        expect(picker.locator("[role=option]:visible")).to_have_count(1)
-        page.keyboard.press("ArrowDown")
-        page.keyboard.press("Enter")
-        expect(page.locator("input[name=collection_content_types][value=comments]")).to_be_checked()
+        expect(page.locator("#edit-task-scenario-trigger")).to_have_count(0)
+        address = page.locator("[data-source-address-row] input[name=usernames]")
+        expect(address).to_be_disabled()
+        page.locator("[data-source-address-row] label").click()
+        expect(address).to_be_enabled()
+        address.fill("vk.com/club123")
+        page.locator("[data-source-address-row] label").click()
+        expect(address).to_be_disabled()
         page.locator("[data-type-close]").first.click()
         assert page.locator("#task-edit").evaluate(
             """el => ['scenario_id', 'collaborator_ids'].map(name => new FormData(el).getAll(name))"""
-        ) == [["7"], ["34"]]
+        ) == [["5"], ["34"]]
         frame = page.locator("[data-hub-agent-frame]")
         assert frame.get_attribute("src") is None
         page.locator('[data-hub-tab-btn="chat"]').click()
@@ -350,4 +354,48 @@ def test_task_shared_controls_dirty_state_and_lazy_chat():
         page.locator('[data-hub-tab-btn="edit"]').click()
         expect(save).to_be_enabled()
         expect(members.locator("[data-member-summary]")).to_have_text("Коллега 34")
+        browser.close()
+
+
+def test_instruction_template_draft_discard():
+    _, child = _pages(embedded=False)
+    _, preview = _pages(embedded=False, preview=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chromium", executable_path=os.getenv("CHROMIUM_BIN"))
+        page = browser.new_page(reduced_motion="reduce")
+        page.set_default_timeout(4000)
+        page.route(
+            "**/*",
+            lambda route: (
+                route.fulfill(
+                    content_type="text/html; charset=utf-8",
+                    body=preview if "instruction-template" in route.request.url else child,
+                )
+                if route.request.resource_type in {"document", "fetch"}
+                else route.abort()
+            ),
+        )
+        page.goto("https://tasks.invalid/web/tasks/80?edit=1")
+        for width, theme in ((1200, "light"), (375, "dark")):
+            page.set_viewport_size({"width": width, "height": 800})
+            page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+            toggle = page.locator("[data-methodology-toggle]").first
+            toggle.click()
+            panel = page.locator("[data-methodology-sidebar]")
+            prompt = panel.locator("[name=base_prompt]")
+            expect(prompt).to_have_value("Проверь публикации")
+            panel.locator("#instruction-template-trigger").click()
+            panel.locator('[data-popover-option="7"]').click()
+            expect(prompt).to_have_value("Новая инструкция")
+            expect(panel.locator("[data-effort-input]")).to_have_value("high")
+            expect(panel.locator("[name=include_media]")).to_be_checked()
+            expect(panel.locator("[data-methodology-save-btn]")).to_be_visible()
+            prompt.fill("Изменено")
+            panel.locator("[data-methodology-close]").click()
+            expect(panel).to_be_hidden()
+            toggle.click()
+            expect(prompt).to_have_value("Проверь публикации")
+            expect(panel.locator("[data-methodology-save-btn]")).to_be_hidden()
+            panel.locator("[data-methodology-close]").click()
+            expect(panel).to_be_hidden()
         browser.close()

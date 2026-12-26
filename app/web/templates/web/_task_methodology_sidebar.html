@@ -121,6 +121,7 @@
     {% endif %}
 
     {% if editable %}
+    {% include "web/_instruction_picker.html" %}
     <form method="post"
           action="/web/tasks/{{ task.id }}/methodology{{ _emb_q }}"
           class="task-methodology-form"
@@ -130,6 +131,11 @@
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="expected_version" value="{{ task.version }}">
         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+        {% if mp.template_signature is defined %}
+        <input type="hidden" name="template_scenario_id" value="{{ mp.scenario_id or '' }}">
+        <input type="hidden" name="template_signature" value="{{ mp.template_signature or '' }}">
+        {% endif %}
+        {% if mp.scenario_id or mp.template_signature is undefined %}
         <input type="hidden" name="name" value="{{ mp.scenario_name or ('Методика задачи #' ~ task.id) }}">
         <input type="hidden" name="is_active" value="on">
         <input type="hidden" name="include_media_present" value="1">
@@ -166,8 +172,8 @@
                 {% for grp in mp.social_catalog.get('groups', []) %}
                 {% for at in grp.get('items', []) %}
                 <div class="task-methodology-choice-row" data-methodology-choice data-analysis-pill="{{ at.value }}">
-                    <div class="ui-pill-btn task-methodology-direction-pill">
-                        <label class="task-methodology-pill-check">
+                    <div class="ui-choice-control task-methodology-direction-pill">
+                        <label>
                             <input type="checkbox"
                                    name="analysis_types"
                                    value="{{ at.value }}"
@@ -191,7 +197,7 @@
                     <span class="task-methodology-sublabel">Тональность</span>
                     <div class="task-methodology-pills">
                         {% for s in _vmeta.sentiment %}
-                        <label class="sc-tone-chip task-methodology-tone">
+                        <label class="ui-choice-control">
                             <input type="checkbox" name="scope_sentiment_categories" value="{{ s.value }}"
                                    {% if s.value in _vs.sentiment_categories %}checked{% endif %}>{{ choice_check() }}
                             <span class="sc-tone-dot sc-tone-dot--{{ s.tone }}"></span>
@@ -238,7 +244,7 @@
                     <span class="task-methodology-sublabel">Намерения</span>
                     <div class="task-methodology-pills">
                         {% for item in _vmeta.intents %}
-                        <label class="ui-pill-btn task-methodology-pill-check">
+                        <label class="ui-choice-control">
                             <input type="checkbox" name="scope_intent_categories" value="{{ item.value }}"
                                    {% if item.value in _vs.intent_categories %}checked{% endif %}>{{ choice_check() }}
                             <span>{{ item.label }}</span>
@@ -275,7 +281,7 @@
             </div>
             <div id="tm-focus-choices" class="task-methodology-pills" role="group" aria-label="Фокус анализа">
                 {% for item in _focus_items %}
-                <label class="ui-pill-btn task-methodology-pill-check" data-methodology-choice>
+                <label class="ui-choice-control" data-methodology-choice>
                     <input type="checkbox" name="focus_options" value="{{ item.value }}"
                            {% if item.value in (_draft.focus_options or []) %}checked{% endif %}>{{ choice_check() }}
                     <span>{{ item.label }}</span>
@@ -358,6 +364,7 @@
             {% endif %}
         </div>
 
+        {% endif %}
         <div class="task-methodology-footer" data-methodology-dirty-only>
             <button type="submit" class="ui-button ui-button-soft w-full" data-methodology-save-btn>
                 {{ icon('check') }}<span>Сохранить инструкцию</span>

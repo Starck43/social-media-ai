@@ -195,6 +195,30 @@ async def work_task_sync_scenario(task_id: int, expected_version: int | None = N
     )
 
 
+async def work_task_instruction_template_preview(task_id: int, scenario_id: int | None) -> dict:
+    from app.services.task_execution_plans import execution_plan_service
+
+    return await _call(execution_plan_service.preview_instruction_template(task_id, scenario_id=scenario_id))
+
+
+async def work_task_instruction_template_apply(
+    task_id: int,
+    scenario_id: int | None,
+    expected_version: int,
+    expected_template_signature: str | None,
+) -> dict:
+    from app.services.task_execution_plans import execution_plan_service
+
+    return await _call(
+        execution_plan_service.apply_instruction_template(
+            task_id,
+            scenario_id=scenario_id,
+            expected_version=expected_version,
+            expected_template_signature=expected_template_signature,
+        )
+    )
+
+
 async def work_task_rollback_revision(task_id: int, target_revision: int, expected_version: int | None = None) -> dict:
     from app.services.task_execution_plans import execution_plan_service
 
@@ -425,6 +449,7 @@ def register_work_task_tools() -> None:
 
     string = {"type": "string"}
     integer = {"type": "integer", "minimum": 1}
+    nullable_id = {"type": ["integer", "null"], "minimum": 1}
     execution_plan_schema = {
         "type": "object",
         "description": (
@@ -580,6 +605,33 @@ def register_work_task_tools() -> None:
             True,
             {"task_id": integer, "expected_version": integer},
             ["task_id", "expected_version"],
+        ),
+        (
+            "work_task_instruction_template_preview",
+            work_task_instruction_template_preview,
+            "Посмотреть черновик инструкции по активному социальному сценарию из scenario_list. "
+            "Передайте scenario_id=null для сбора без анализа. Возвращает промпт и параметры шаблона, "
+            "текущую версию задачи и подпись шаблона. Ничего не сохраняет.",
+            WRITE,
+            False,
+            {"task_id": integer, "scenario_id": nullable_id},
+            ["task_id", "scenario_id"],
+        ),
+        (
+            "work_task_instruction_template_apply",
+            work_task_instruction_template_apply,
+            "Сохранить рассмотренный шаблон инструкции отдельной ревизией задачи. "
+            "Возьмите версию задачи и подпись шаблона из предпросмотра. "
+            "Сохраняет весь промпт и параметры выбранного сценария. При scenario_id=null отключает анализ.",
+            WRITE,
+            True,
+            {
+                "task_id": integer,
+                "scenario_id": nullable_id,
+                "expected_version": integer,
+                "expected_template_signature": {"type": ["string", "null"]},
+            },
+            ["task_id", "scenario_id", "expected_version", "expected_template_signature"],
         ),
         (
             "work_task_rollback_revision",

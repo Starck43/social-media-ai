@@ -75,7 +75,7 @@ def task_command_refusal(session: Any, spec: Any, args: dict) -> str | None:
         return None
     if spec.name == "work_task_create":
         return "В чате карточки можно изменить или запустить только эту задачу. Для другой откройте основной чат."
-    if spec.confirm and spec.name.startswith("work_task_"):
+    if spec.name == "work_task_instruction_template_preview" or (spec.confirm and spec.name.startswith("work_task_")):
         target = args.get("task_id")
         if type(target) is not int or target < 1 or str(target) != task_id:
             return "Откройте чат нужной карточки и подготовьте действие заново."

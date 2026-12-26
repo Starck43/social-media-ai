@@ -7,7 +7,7 @@
     <legend class="task-editor-legend">Платформы</legend>
     <div class="task-editor-type-chips" role="group" aria-label="Платформы">
         {% for provider, label in catalog.items() %}
-        <label class="task-editor-type-chip">
+        <label class="ui-choice-control task-editor-type-chip">
             <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider in selected %}checked{% endif %}>{{ choice_check() }}
             <span>{{ label }}</span>
         </label>
@@ -20,7 +20,7 @@
 
 {% macro source_choice(src, catalog, selected, chosen, wizard) %}
         {% set inactive = src.platform not in selected %}
-        <label class="task-editor-choice task-editor-source-item" data-source-platform="{{ src.platform }}" {% if src.platform == 'max' %}data-chat-address="{{ src.get('external_id','') }}"{% endif %} {% if inactive %}hidden{% endif %}>
+        <label class="ui-choice-control task-editor-source-item" data-source-platform="{{ src.platform }}" {% if src.platform == 'max' %}data-chat-address="{{ src.get('external_id','') }}"{% endif %} {% if inactive %}hidden{% endif %}>
             <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in chosen %}checked{% endif %} {% if inactive %}disabled{% endif %}>{{ choice_check() }}
             <span class="task-editor-source-name">{{ src.name }}</span>
             {{ brand_icon(src.platform, catalog.get(src.platform, src.platform)) }}
@@ -44,6 +44,19 @@
 {% endfor %}
 <fieldset class="task-editor-block" data-sources-fieldset>
     <legend class="task-editor-legend">Источники социальных сетей</legend>
+    {% if not wizard %}
+    {% set new_addresses = values.get('usernames', '')|default('', true)|replace('\n', ' ')|replace('\r', ' ')|trim %}
+    {% set addresses_available = 'vk' in selected or 'telegram' in selected or 'max' not in selected %}
+    <div class="ui-choice-control ui-choice-with-input" data-source-address-row {% if not addresses_available %}hidden{% endif %}>
+        <label class="ui-choice-with-input-check">
+            <input type="checkbox" aria-label="Добавить источники по ссылке" data-source-address-toggle
+                   {% if new_addresses %}checked{% endif %}>{{ choice_check() }}
+        </label>
+        <input type="text" class="ui-control" name="usernames" maxlength="2000" value="{{ new_addresses }}"
+               aria-label="Имена или ссылки VK и Telegram" placeholder="Например, vk.com/club123 или @channel"
+               {% if not (new_addresses and addresses_available) %}disabled{% endif %}>
+    </div>
+    {% endif %}
     {% if rows.items|length > 6 %}
     <input type="search" class="ui-control task-editor-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или тип">
     <span class="task-editor-meta" data-source-count aria-live="polite"></span>
@@ -64,10 +77,10 @@
         <p class="task-editor-meta">MAX собирает тексты из выбранных чатов и каналов без комментариев и реакций. Бот должен быть администратором.</p>
         <button type="button" class="ui-button ui-button-quiet" data-dialog-open="source-connect-dialog" data-source-connect="max" data-connect-title="MAX">Подключить чат или канал MAX</button>
     </div>
-    <label class="task-editor-label">Имена или ссылки VK и Telegram
+    {% if wizard %}
+    <label class="task-editor-label" data-source-address-row>Имена или ссылки VK и Telegram
         <textarea class="ui-control task-editor-input" name="usernames" rows="1" maxlength="2000" placeholder="Например, vk.com/club123 или @channel">{{ values.get('usernames', '') }}</textarea>
     </label>
-    {% if wizard %}
     <button type="button" class="ui-button ui-button-quiet" data-sources-dialog-open
             data-sources-dialog-url="/web/sources/dialog?platform={{ (selected|first|default(''))|urlencode }}">Управление источниками</button>
     {% endif %}
@@ -104,7 +117,7 @@
         {% set field = 'collection_content_types' if key == 'comments' else 'collection_engagement_types' %}
         {% set selected = fields.getlist(field) if fields.getlist is defined else (fields.get(field) or []) %}
         {% set checked = (key == selected if selected is string else key in selected) if explicit else preset.get(key) %}
-        <label class="task-editor-type-chip">
+        <label class="ui-choice-control task-editor-type-chip">
             <input type="checkbox" name="{{ field }}" value="{{ key }}" {% if checked %}checked{% endif %}>{{ choice_check() }}
             <span>{{ label }}</span>
         </label>

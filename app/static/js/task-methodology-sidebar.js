@@ -62,6 +62,9 @@
             }
         }
         previous?.classList.remove("ui-panel-away");
+        if (previous && previous === sidebar && previous !== next) {
+            sidebar.dispatchEvent(new Event("instruction:discard"));
+        }
         active = next;
         grid.classList.toggle("has-open-sidebar", !!active);
         for (const [panel, toggle] of panels) {
@@ -421,7 +424,7 @@
         }
     });
     const history = sidebar.querySelector("[data-revision-switcher]");
-    if (!history) return;
+    if (history) {
     const comparison = grid.querySelector("[data-revision-dialog]");
     history.querySelectorAll("[data-revision-compare]").forEach(button => {
         button.addEventListener("click", () => {
@@ -478,12 +481,82 @@
     });
     syncHistory(false);
 
+    }
+    const picker = sidebar.querySelector("[data-instruction-picker]");
+    const selection = picker?.querySelector("[data-popover-value]");
+    const status = picker?.querySelector("[data-template-status]");
+    const empty = sidebar.querySelector("[data-instruction-empty]");
+    const override = sidebar.querySelector("[data-task-override-badge]");
+    const original = sidebar.querySelector("[data-methodology-form]")?.cloneNode(true);
+    let pending;
+    let listeners = new AbortController();
+    function mount(form, preview = false) {
+        listeners?.abort();
+        listeners = new AbortController();
+        sidebar.querySelector("[data-methodology-form]")?.remove();
+        if (empty) empty.hidden = preview;
+        if (override) override.hidden = preview;
+        if (form) {
+            sidebar.append(form);
+            bindForm(form, preview, listeners.signal);
+        }
+    }
+    function restore() {
+        pending?.abort();
+        if (selection) {
+            selection.value = "saved";
+            for (const option of picker.querySelectorAll("[data-popover-option]")) {
+                const saved = option.dataset.popoverOption === "saved";
+                option.setAttribute("aria-selected", String(saved));
+                if (saved) picker.querySelector("[data-popover-label]").textContent =
+                    option.querySelector("[data-popover-option-label]").textContent;
+            }
+            status.textContent = "";
+        }
+        mount(original?.cloneNode(true));
+    }
+    sidebar.addEventListener("instruction:discard", restore);
+    selection?.addEventListener("change", async () => {
+        pending?.abort();
+        if (selection.value === "saved") {
+            restore();
+            return;
+        }
+        const controller = pending = new AbortController();
+        const url = new URL(picker.dataset.previewUrl, location.origin);
+        if (selection.value !== "off") url.searchParams.set("scenario_id", selection.value);
+        mount(null, true);
+        status.textContent = "Загрузка шаблона…";
+        try {
+            const response = await fetch(url, {signal: controller.signal, cache: "no-store"});
+            if (!response.ok) throw new Error();
+            const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+            if (controller.signal.aborted) return;
+            const form = doc.querySelector("[data-methodology-form]");
+            if (!form || form.elements.expected_version.value !== picker.dataset.version ||
+                form.elements.template_scenario_id.value !== (selection.value === "off" ? "" : selection.value)) {
+                throw new Error();
+            }
+            mount(document.importNode(form, true), true);
+            status.textContent = "Черновик · после сохранения появится версия v" +
+                (Number(form.dataset.methodologyRevision) + 1) +
+                (selection.value === "off" ? ". Анализ будет отключён." :
+                    ". Анализ может расходовать баланс при запуске, в том числе по расписанию.");
+        } catch {
+            if (controller.signal.aborted) return;
+            status.textContent = "Не удалось загрузить шаблон. Выберите другой или обновите страницу.";
+        }
+    });
+    bindForm(sidebar.querySelector("[data-methodology-form]"), false, listeners.signal);
+
+    function bindForm(form, preview, signal) {
+        if (!form) return;
     // 3-stop thinking effort slider
     const effortValues = ["low", "medium", "high"];
     const effortLabels = { low: "Быстрый", medium: "Сбалансированный", high: "Глубокий" };
-    const effortSlider = sidebar.querySelector("[data-effort-slider]");
-    const effortInput = sidebar.querySelector("[data-effort-input]");
-    const effortBadge = sidebar.querySelector("[data-effort-badge]");
+    const effortSlider = form.querySelector("[data-effort-slider]");
+    const effortInput = form.querySelector("[data-effort-input]");
+    const effortBadge = form.querySelector("[data-effort-badge]");
 
     function applyEffortIndex(idx) {
         const clamped = Math.max(0, Math.min(2, Number(idx) || 0));
@@ -498,16 +571,16 @@
 
     if (effortSlider) {
         effortSlider.addEventListener("input", () => applyEffortIndex(effortSlider.value));
-        sidebar.querySelectorAll("[data-effort-stop]").forEach((btn) => {
+        form.querySelectorAll("[data-effort-stop]").forEach((btn) => {
             btn.addEventListener("click", () => applyEffortIndex(btn.dataset.effortStop));
         });
     }
 
     // 3-stop toxicity slider
     const toxLabels = { low: "Чувствительный", medium: "Сбалансированный", high: "Только критичная" };
-    const toxSlider = sidebar.querySelector("[data-tox-slider]");
-    const toxInput = sidebar.querySelector("[data-tox-input]");
-    const toxBadge = sidebar.querySelector("[data-tox-badge]");
+    const toxSlider = form.querySelector("[data-tox-slider]");
+    const toxInput = form.querySelector("[data-tox-input]");
+    const toxBadge = form.querySelector("[data-tox-badge]");
 
     if (toxSlider) {
         toxSlider.addEventListener("input", () => {
@@ -522,8 +595,8 @@
     }
 
     // Ownership radio cards: task_override vs update_scenario
-    const otherTasksBox = sidebar.querySelector("[data-other-tasks-sync]");
-    const modeRadios = sidebar.querySelectorAll("[data-save-mode-radio]");
+    const otherTasksBox = form.querySelector("[data-other-tasks-sync]");
+    const modeRadios = form.querySelectorAll("[data-save-mode-radio]");
     function syncOwnershipCards() {
         let selectedMode = "task_override";
         modeRadios.forEach((radio) => {
@@ -540,8 +613,6 @@
     });
     syncOwnershipCards();
 
-    const form = sidebar.querySelector("[data-methodology-form]");
-    if (!form) return;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     for (const block of form.querySelectorAll("[data-scope-block]")) {
         const row = form.querySelector(`[data-analysis-pill="${block.dataset.scopeBlock}"]`);
@@ -645,7 +716,7 @@
         button.hidden = false;
         setExpanded(false);
         button.addEventListener("click", () => setExpanded(!expanded, true));
-        motion.addEventListener("change", () => setExpanded(expanded));
+        motion.addEventListener("change", () => setExpanded(expanded), {signal});
     }
 
     const ignored = new Set(["_csrf", "_methodology_attempt", "expected_version", "embedded", "save_mode", "sync_task_ids"]);
@@ -654,15 +725,15 @@
         .map(([name, value]) => [name, String(value).trim()]));
     const baseline = snapshot();
     const syncDirty = () => {
-        const dirty = snapshot() !== baseline;
+        const dirty = preview || snapshot() !== baseline;
         for (const region of form.querySelectorAll("[data-methodology-dirty-only]")) region.hidden = !dirty;
         return dirty;
     };
     form.addEventListener("input", syncDirty);
     form.addEventListener("change", syncDirty);
-    sidebar.addEventListener("click", () => queueMicrotask(syncDirty));
-    window.addEventListener("pageshow", syncDirty);
-    const scope = history.dataset.historyScope;
+    form.addEventListener("click", () => queueMicrotask(syncDirty));
+    window.addEventListener("pageshow", syncDirty, {signal});
+    const scope = history?.dataset.historyScope;
     const attemptVersions = [form.elements.namedItem("expected_version")?.value,
         form.dataset.methodologyRevision, form.dataset.methodologyScenarioStamp];
     const attemptBase = attemptVersions.every(Boolean) ? JSON.stringify(attemptVersions) : null;
@@ -704,6 +775,16 @@
             event.preventDefault();
             return;
         }
+        if (preview) {
+            if (snapshot() !== baseline) {
+                const marker = document.createElement("input");
+                marker.type = "hidden";
+                marker.name = "template_edited";
+                marker.value = "1";
+                form.appendChild(marker);
+            }
+            return;
+        }
         if (!attemptKey || !attemptBase || !window.crypto?.randomUUID) return;
         const data = new FormData(form);
         const fields = Object.fromEntries(editable().map(field => [field.name, data.getAll(field.name)]));
@@ -721,4 +802,5 @@
         } catch (_) { /* Do not block submission. */ }
     });
     syncDirty();
+    }
 })();

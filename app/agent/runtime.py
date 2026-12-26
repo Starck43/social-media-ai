@@ -249,6 +249,7 @@ _WORK_TASK_RECEIPTS = {
     "work_task_create": "задача создана",
     "work_task_edit": "задача обновлена",
     "work_task_editor_draft": "черновик настроек сохранён",
+    "work_task_instruction_template_apply": "инструкция обновлена",
     "work_task_publish": "план выполнения сохранён",
     "work_task_complete": "работа по задаче завершена",
     "work_task_close": "задача закрыта",
@@ -277,6 +278,8 @@ _WORK_TASK_ACTIONS = {
     "work_task_create": "создать задачу",
     "work_task_edit": "обновить задачу",
     "work_task_editor_draft": "сохранить черновик настроек",
+    "work_task_instruction_template_preview": "посмотреть черновик инструкции",
+    "work_task_instruction_template_apply": "сохранить инструкцию",
     "work_task_publish": "сохранить план выполнения",
     "work_task_complete": "завершить задачу",
     "work_task_close": "закрыть задачу",
@@ -520,6 +523,17 @@ def _human_work_task_publish(args: dict) -> str:
     return action
 
 
+def _human_instruction_template_apply(args: dict) -> str:
+    task_id = args.get("task_id")
+    scenario_id = args.get("scenario_id")
+    if scenario_id is None:
+        return f"отключить анализ в задаче №{task_id} и сохранить новую ревизию"
+    return (
+        f"сохранить промпт и настройки сценария №{scenario_id} в новой ревизии задачи №{task_id} "
+        "с оплатой анализа при запуске"
+    )
+
+
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
     from app.services.collection.source_delete_review import review_message
@@ -528,6 +542,7 @@ def _human_confirmation(name: str, args: dict) -> str:
         "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
         "work_task_edit": lambda a: _human_work_task_edit(a),
         "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
+        "work_task_instruction_template_apply": _human_instruction_template_apply,
         "work_task_publish": _human_work_task_publish,
         "work_task_schedule": lambda a: (
             f"{'включить' if a.get('enabled') is True else 'отключить'} расписание задачи №{a.get('task_id')} "

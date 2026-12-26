@@ -41,10 +41,10 @@ The process uses the existing PostgreSQL and Redis services; it does not start
 them. It also does not start the separate scheduler/worker/messenger runtime.
 When that runtime is needed, start exactly one owner with `python -m app.runtime`.
 
-On API startup, `init_db()` calls SQLAlchemy `create_all`: it can create missing
-tables, but it does **not** apply Alembic migrations, and it does not seed the
-platform/workspace role and permission catalogs. Use this entry point only with a
-local development database, never a shared, staging or production DB.
+On API startup, `init_db()` validates the configured PostgreSQL schema and
+required runtime guards without creating tables, applying migrations, or seeding
+catalogs. Prepare the schema with the migration profile supported by the selected
+image before starting Uvicorn.
 
 On a fresh local database, seed the catalogs and create the first owner once,
 before opening `/register`:
@@ -448,12 +448,13 @@ SSH/VPN access path; public ingress/TLS and host provisioning are separate work.
 
 ### First installation on an empty database
 
-The normal sequence below requires an image that can create the already-retired
-canonical task schema from empty. The historical chain through `0191` cannot do
-this with `alembic upgrade head` alone: it leaves the old schedule store intact,
-which the API refuses. See [P7-T10](../tasks/p7-t10.md) for the new initial revision
-and the separate, verified existing-database transition. Do not downgrade or
-blindly re-stamp a populated database to follow the empty-install instructions.
+The [opt-in Initial profile](./INITIAL_BASELINE.md) creates the canonical schema
+on a new, empty PostgreSQL 16 database. Its explicit CLI instructions are for an
+isolated database; ordinary self-host and staging deploy scripts do not select
+that profile. The historical `alembic upgrade head` through `0191` does not retire
+the old schedule store on its own. Do not apply the empty-install procedure to
+an existing database. See [P7-T10](../tasks/p7-t10.md) for the separately scoped
+existing-database transition.
 
 A clean install has no platform/workspace roles, no permission catalog and no
 owner. The deploy runs `python -m scripts.setup.first_install` after the single
@@ -833,11 +834,16 @@ alembic check
 
 **Multiple migration heads / unexpected revision: stop and escalate.**
 Do not choose a revision by its number or mark an unexecuted revision as applied.
-After Q-14, fresh schemas upgrade from the single `baseline_0118` revision. Existing
-databases that still record historical revisions need the reviewed transition below;
-`alembic upgrade head` cannot replay the removed history.
+The existing database must match the migration graph selected for the deployed
+image. If the revision is unexpected, multiple, or inconsistent, do not switch
+profiles or rerun first-install commands as recovery. The P7-T10 existing-dev
+procedure is separate from the opt-in Initial profile and is not performed by
+a normal deploy, owner bootstrap, or generic Alembic stamp.
 
 ### Existing local public schema after Q-14
+
+**Historical reference only.** The Q-14 sequence below is not a recipe for
+P7-T10 or for a current routine deployment.
 
 The bridge applies the former 0118 forward delta (the empty `action_audit_events`
 table, guards and catalog registrations), aligns the task-action FK deletion rule and
@@ -1160,8 +1166,9 @@ staging/fault/restore exercises require their own approval and evidence.
 
 ## Update Procedure — separately authorized change, not incident triage
 
-The following historical sketch is not an automatic recovery action. Verify
-target/revision, migration plan, process ownership and in-flight deliveries; obtain
+The following historical sketch assumes the existing and deployed migration
+graphs match. It is not an automatic recovery action or a way to switch graphs.
+Verify target/revision, migration plan, process ownership and in-flight deliveries; obtain
 owner approval before executing installation/migration/restart commands. The
 supported staging/production Compose profiles run migrations only through the
 explicit deployment step; the older development Compose sketch still embeds a

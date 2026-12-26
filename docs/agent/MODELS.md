@@ -53,21 +53,24 @@ activation and whole-gate acceptance are distinct states.
 
 ### Table inventory
 
-At the pinned review revision, the source defined **53 mapped tables and 3 association tables**:
+Following P22 canonical tasks, business modules, and P22-T101 schedule/source
+cleanup, `app/models/` defines **140 mapped tables and 5 association tables**.
+Core domains and key tables (see `app/models/` packages for the full list):
 
-| Domain | Mapped tables | Association tables |
+| Domain | Representative mapped tables | Association tables |
 | --- | --- | --- |
 | Identity | `users`, `roles`, `permissions`, `model_types`, `user_credentials`, `login_attempts` | `role_permission` |
-| Tenancy | `tenants`, `tenant_users`, `tenant_invites`, `tenant_channels`, `workspace_roles`, `entitlement_usage` | `workspace_role_permission` |
+| Tenancy & plans | `tenants`, `tenant_users`, `tenant_invites`, `tenant_channels`, `workspace_roles`, `entitlement_usage`, `service_plan_policies`, `user_service_plans`, `service_plan_backfill_resolutions` | `workspace_role_permission` |
 | Collection | `platforms`, `social_sources`, `collected_items`, `collection_seen`, `collection_candidates`, `collection_lane_runs` | — |
-| Analysis | `agent_scenarios`, `ai_analytics`, `analyzed_content_receipts` | — |
-| LLM | `llm_providers`, `llm_models`, `llm_attempts`, `llm_dispatch_receipts`, `llm_outcome_events`, `llm_budget_days`, `llm_budget_reservations` | — |
+| Analysis | `agent_scenarios`, `scenario_templates`, `ai_analytics`, `analyzed_content_receipts` | — |
+| LLM | `llm_providers`, `llm_models`, `llm_attempts`, `llm_dispatch_receipts`, `llm_outcome_events`, `llm_budget_days`, `llm_budget_reservations`, `plan_model_grants`, `llm_token_allowance_cycles` | — |
 | Billing | `personal_billing_accounts`, `task_billing_payers`, `personal_llm_dispatches`, `personal_billing_cutovers`, `personal_legacy_attribution_consents`, `personal_legacy_attributions`, `personal_llm_billing_incidents`, `personal_llm_bound_policies`, `personal_llm_budget_days`, `personal_llm_ledger_entries`, `personal_llm_reservation_states`, `personal_llm_reservations` | — |
-| Scheduling | `tasks`, `task_plan_revisions`, `task_triggers`, `task_runs`, `jobs`, `maintenance_schedules` | `task_bindings` |
-| Actions | `bot_actions` (public AgentAction / legacy BotAction, one mapper) | — |
+| Tasks & scheduling | `tasks`, `task_participants`, `task_plan_revisions`, `task_bindings`, `task_triggers`, `task_runs`, `task_decisions`, `task_decision_links`, `task_effect_receipts`, `legacy_task_ids`, `task_source_links`, `planner_tasks`, `planner_reminders`, `jobs`, `maintenance_schedules` | `task_notes`, `today_result_reads`, `today_task_dispositions` |
+| Business modules | `contacts`, `contact_identities`, `crm_entities`, `greeting_history`, `message_threads`, `unified_messages`, `outbox_messages`, `calendar_events`, `knowledge_documents`, `document_revisions`, `document_approvals`, `file_catalog_objects`, `local_connectors`, `onec_query_history` | — |
+| Actions | `bot_actions` (public AgentAction / legacy BotAction, one mapper), `business_commands`, `business_command_targets` | — |
 | Audit | `action_audit_events`, `workspace_offboarding_events` | — |
-| Notifications | `notifications`, `digest_runs`, `notification_preferences`, `notification_receipts` | — |
-| Agent | `agent_sessions`, `agent_messages`, `agent_memory`, `agent_feedback` | — |
+| Notifications | `notifications`, `digest_runs`, `digest_subscriptions`, `digest_subscription_batches`, `digest_subscription_occurrences`, `morning_brief_settings`, `notification_preferences`, `notification_receipts` | — |
+| Agent | `agent_sessions`, `agent_messages`, `agent_memory`, `agent_feedback`, `task_chat_bindings` | — |
 
 Personal billing tables remain separate from workspace membership; task payer
 changes require explicit consent. Reviewed daily baselines, bound policies,
@@ -102,18 +105,15 @@ are stated in their own section.
 [Source](../../app/models/collection/platform.py). Global catalog, never user- or
 tenant-owned. Fields: `id` PK; `name` String(50), unique/non-null (display name);
 `platform_type` native enum, globally unique (`uq_platforms_type`); `base_url`
-String(255), non-null (public site URL, not API configuration); `params` mutable
-JSON object, non-null; `is_active` nullable Boolean, default true. No rate-limit
-columns, `created_at` or `updated_at` are declared. Reverse relationship: `social_sources`.
+String(255), non-null (public site URL, not API configuration); `is_active`
+nullable Boolean, default true. No rate-limit columns, `created_at` or
+`updated_at` are declared. Relationship: `sources` (`SocialSource` / `social_sources`,
+`cascade="all, delete-orphan"`).
 
-`params` owns API endpoints/version, VK OAuth URLs and arbitrary non-secret provider parameters.
-Creation materializes defaults once; existing reads never overlay environment
-values. Top-level JSON edits are tracked; replace a nested object to persist
-nested edits. Migration 0120 consolidates compatible type variants, preserves
-source IDs and records inert rollback evidence in reserved `_migration_0120`.
-Conflicting config/public URLs or colliding source identities abort transactionally;
-no user's value silently wins. Historical rollback evidence is not a runtime
-configuration source. See [migration safeguards](../platform/CONFIGURATION.md#shared-platform-configuration).
+Migration 0120 consolidated compatible type variants while preserving source IDs,
+and migration 0165 dropped `Platform.params`, moving VK/Telegram API endpoints
+and defaults into the code-owned catalog (`app/integrations/catalog/`).
+See [migration safeguards](../platform/CONFIGURATION.md#shared-platform-configuration).
 
 ### `roles`
 
@@ -240,13 +240,15 @@ evidence/budget tables have the separate timestamp and deletion rules below.
 
 [Source](../../app/models/collection/source.py). Fields: `id`; non-null `platform_id` FK CASCADE; `name` String(255); native `source_type` enum; `external_id` String(100); `params` JSON; `is_active`; nullable `last_checked` timezone-aware DateTime, `last_item_id` String(100), sealed `owner_task_id` and nullable `owner_card_id`, and `owner_user_id` Integer FK → `users` with `ON DELETE SET NULL` (0123).
 
-Unique **(`tenant_id`, `platform_id`, `external_id`)**. There is no column named `user_id` and no scenario FK. `owner_user_id` records the member who added the source. An explicit `params.token_owner`, when present, is authoritative and is revalidated against active workspace membership; an invalid or stale override does not fall through to `owner_user_id`. If no override is present, the recorded owner is revalidated. There is no workspace-owner fallback; without a valid personal owner, collection uses the deployment credential only. The public Source API does not expose `owner_user_id`. Relationships: platform, tenant, analytics; tasks through association table. Task selects scenario, with workspace default for taskless runs.
+Unique **(`tenant_id`, `platform_id`, `external_id`)**. There is no column named `user_id` and no scenario FK. `owner_user_id` records the member who added the source. An explicit `params.token_owner`, when present, is authoritative and is revalidated against active workspace membership; an invalid or stale override does not fall through to `owner_user_id`. If no override is present, the recorded owner is revalidated. There is no workspace-owner fallback; without a valid personal owner, collection uses the deployment credential only. The public Source API does not expose `owner_user_id`. Relationships: `platform`, `tenant`, `analytics` (P22-T101 retired the historical schedule-source association table;
+canonical task plans reference sources through `task_bindings` / `TaskPlanBinding`).
 
-`owner_task_id` was added by 0108 for task-scoped query lanes. The web source
-list identifies the owner. The all-active fallback excludes these lanes.
-[Removing the owning task](MODEL_DELETION.md#important-consequences-and-findings)
-through the manager releases the source with collection disabled. See
-[collection plan](../audit/history/collection-plan-history.md).
+`owner_task_id` is a sealed historical query-lane reference, while `owner_card_id`
+references `tasks` (`fk_source_owner_card`, `ON DELETE SET NULL`). Both are guarded
+by `ck_source_lane_lifetime`. The all-active fallback excludes private query lanes.
+[Deleting the owning card](MODEL_DELETION.md#important-consequences-and-findings)
+through the task service deactivates orphan private lanes while keeping shared
+sources intact. See [collection plan](../audit/history/collection-plan-history.md).
 
 ### `collected_items`
 
@@ -321,7 +323,7 @@ Cost unit is **USD cents**, unlike USD Float columns elsewhere. NULL cost does n
 [manager](../../app/models/managers/analyzed_content_receipt_manager.py),
 [migration 0104](../../migrations/versions/baseline_0118.py) (from Git history before the Q-14 squash).
 
-Fields: `id` PK; non-null `source_id` FK → sources CASCADE; non-null
+Fields: `id` PK; non-null `source_id` FK → `social_sources` CASCADE; non-null
 `content_hash` String(64) and `analysis_fingerprint` String(64); nullable
 `scenario_id` FK → agent_scenarios SET NULL and `analytics_id` FK →
 ai_analytics SET NULL; non-null timezone-aware `analyzed_at` server default
@@ -488,7 +490,7 @@ drives system work. Delivery evidence lives in `digest_subscriptions`,
 
 ### `jobs`
 
-[Source](../../app/models/scheduling/job.py). Fields: `id`; nullable `task_run_id` scoped to the workspace; non-null `job_type` String(20), `payload` JSON, **`status` String(20)** (not enum); non-null `run_at` timezone-aware DateTime; nullable `locked_at`, **`started_at`, `finished_at`** timezone-aware DateTime; non-null `attempts` Integer(default 0), `max_attempts` Integer(settings default, server default 3); nullable `result` JSON, `error` Text, `llm_cost` Float **USD**. Indexes: tenant, (status, run_at), agent_task_id. NULL cost is none/unknown, not guaranteed zero. Queue claims do not establish distributed connector leases.
+[Source](../../app/models/scheduling/job.py). Fields: `id`; nullable `task_run_id` scoped to the workspace; non-null `job_type` String(64), `payload` JSON, **`status` String(20)** (not enum); non-null `run_at` timezone-aware DateTime; nullable `locked_at`, **`started_at`, `finished_at`** timezone-aware DateTime; non-null `attempts` Integer(default 0), `max_attempts` Integer(settings default, server default 3); nullable `result` JSON, `error` Text, `llm_cost` Float **USD**. Indexes: tenant, (status, run_at), agent_task_id. NULL cost is none/unknown, not guaranteed zero. Queue claims do not establish distributed connector leases.
 
 ### `digest_runs`
 
@@ -688,12 +690,12 @@ erDiagram
 
 ```mermaid
 erDiagram
-    tenants ||--o{ sources : tenant_id
-    platforms ||--o{ sources : platform_id
-    sources ||--o{ ai_analytics : source_id
+    tenants ||--o{ social_sources : tenant_id
+    platforms ||--o{ social_sources : platform_id
+    social_sources ||--o{ ai_analytics : source_id
     ai_analytics o|--o{ ai_analytics : parent_analysis_id
     tenants ||--o{ analyzed_content_receipts : tenant_id
-    sources ||--o{ analyzed_content_receipts : source_id
+    social_sources ||--o{ analyzed_content_receipts : source_id
     agent_scenarios o|--o{ analyzed_content_receipts : scenario_id
     ai_analytics o|--o{ analyzed_content_receipts : analytics_id
     llm_providers ||--o{ llm_models : provider_id
@@ -701,7 +703,7 @@ erDiagram
     llm_models o|--o{ agent_scenarios : image_model_id
     llm_models o|--o{ agent_scenarios : video_model_id
     agent_scenarios o|--o{ bot_actions : agent_scenario_id
-    sources o|--o{ bot_actions : source_id
+    social_sources o|--o{ bot_actions : source_id
     ai_analytics o|--o{ bot_actions : analytics_id
     tenant_users o|--o{ bot_actions : confirmed_by
 ```
@@ -801,10 +803,16 @@ Selected milestones, not a complete replay audit:
 | **0107** | Add model price units, nullable cache tariffs and usage evidence; preserve legacy pricing snapshots |
 
 At the original Q-15 review revision the graph had one root, `baseline_0118`,
-and one follow-up, `0119`; later source revisions added `0120` through `0136`.
-The current checked-in chain is `baseline_0118` → `0119` → `0120` → `0121` →
-`0122` → `0123` → `0124` → `0125` → `0126` → `0127` → `0128` → `0129` →
-`0130` → `0131` → `0132` → `0133` → `0134` → `0135` → `0136`. Q-14 replaced the earlier numbered history with the frozen
+and one follow-up, `0119`; later source revisions extended the chain through
+`0136` (P13–P14), `0138`–`0157` (P14–P21 business modules, planner, billing
+quotas and credentials), `0158`–`0188` (P22 canonical tasks, `Platform.params`
+removal in `0165`, scenario templates/cleaning, maintenance/digest/brief
+subscriptions, effect receipts and Today read markers), `0189` (`0189_p22t101_social_sources.py`:
+renames `sources` → `social_sources` and drops the retired schedule tables),
+`0190` (`p22t154_task_notes.py`: encrypted personal/team task notes), and
+`0191` (`0191_p22t155_search_source_labels.py`: normalizes discovery-created
+search source labels to platform-neutral labels).
+Q-14 replaced the earlier numbered history with the frozen
 baseline; the table above retains selected historical milestones. This is
 static source structure, not `alembic current`, an `alembic check`, a replay
 rehearsal or acceptance of any arbitrary target schema. Q-14 verified the

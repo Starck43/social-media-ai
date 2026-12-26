@@ -28,7 +28,7 @@ messenger message
 | `app/agent/tools.py` | Реестр, схемы, проверка объявленного права и одноразового подтверждения |
 | `app/agent/identity.py` | Активная identity в разрешённом tenant; загрузка User/roles/permissions, повторная проверка |
 | `app/agent/confirmation.py` | Привязанные к actor/session intents и одноразовый in-process approval |
-| `app/agent/toolset/` | Реализации тулов: `system`, `collect`, `sources`, `tasks`, `reports`, `actions`, `scenarios` |
+| `app/agent/toolset/` | Реализации тулов: `work_tasks`, `planner`, `documents`, `document_entries`, `document_convert`, `document_merge`, `communications`, `llm`, `onec`, `social_brief`, `web_research`, `system`, `collect`, `sources`, `tasks`, `reports`, `actions`, `scenarios` |
 | `app/models/agent_session.py` | Одна строка на (tenant, channel, chat_id); volatile `state` |
 | `app/models/agent_message.py` | Транскрипт диалога (user/assistant/tool) + токены/стоимость |
 | `app/models/agent_feedback.py` | Оценки `/good`,`/bad` (vote, note, сообщение-основание) |
@@ -44,14 +44,15 @@ OpenAI function calling.
 
 The tools mirror `/api/v2/tasks` and the `worktasks` CLI one-to-one; the
 parity test fails when a surface gains an operation the others lack. Reads:
-`work_task_list`, `work_task_get`, `work_task_plan_get`, `work_task_runs`,
-`work_task_results`, `work_task_read_results`, `work_task_run_window`,
-`work_task_actions`, `work_task_delete_preview`, `work_task_preview`,
-`work_task_close_preview`, `work_task_reopen_preview`, `work_task_decision_preview`,
-`work_task_resolve_legacy`. Confirmed writes: `work_task_create`, `work_task_edit`
+`work_task_sources`, `work_task_list`, `work_task_get`, `work_task_plan_get`,
+`work_task_revisions`, `work_task_runs`, `work_task_results`, `work_task_read_results`,
+`work_task_run_window`, `work_task_actions`, `work_task_delete_preview`,
+`work_task_preview`, `work_task_close_preview`, `work_task_reopen_preview`,
+`work_task_decision_preview`, `work_task_resolve_legacy`. Confirmed writes: `work_task_create`, `work_task_edit`
 (full `UpdateTask` + `TaskReschedule` fields), `work_task_editor_draft`,
 `work_task_publish` (`ExecutionPlan` v1; optional `launch_request_key`
-saves and immediately launches in one confirmed action), `work_task_pause`, `work_task_schedule`,
+saves and immediately launches in one confirmed action), `work_task_sync_scenario`,
+`work_task_rollback_revision`, `work_task_pause`, `work_task_schedule`,
 `work_task_complete`, `work_task_close`, `work_task_reopen`, `work_task_delete`,
 `work_task_delete_results`, `work_task_run`, `work_task_cancel_run`, `work_task_decide`.
 Each is gated on `planner.task.view|create|update|delete` (and `aianalytics` /
@@ -444,10 +445,13 @@ accessible for source, scenario, task, schedule and digest management. Current
 chat task tools edit the same configuration as those pages; the permitted
 collect/analyze journey is accepted in [P8-T39](../audit/p8/p8-t39.md). Bounded plan
 previews and one-off research keep recurring-task and digest-send confirmation
-gates intact. Chat can collect without analysis via
-`task_execute_once(job_type="collect")`, reopen a saved plan via `task_get`, and
-request bounded progress/results via `task_result`; see the
-[field mapping and lifecycle](AGENT_TASKS_PLAN.md#chat-task-journey-p8-t39).
+gates intact. Chat creates, previews, publishes and launches canonical tasks (including
+collection-only plans without a scenario) via `work_task_create`,
+`work_task_preview`, `work_task_publish` and `work_task_run`, reopens a saved
+card via `work_task_get`, and reads bounded results via `work_task_read_results`.
+`task_list`, `task_get`, `task_result`, `task_plan` and `task_digest_send` remain
+read/preview/historical-receipt helpers (`task_execute_once` was retired in
+P22-T101); see the [field mapping and lifecycle](AGENT_TASKS_PLAN.md#chat-task-journey-p8-t39).
 The integrated foundation and its evidence are in
 [P8-T29](../audit/p8/p8-t29.md).
 

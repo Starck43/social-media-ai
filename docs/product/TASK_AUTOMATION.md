@@ -15,7 +15,7 @@ The following storage contract applies after the exclusive switch. [T85](../task
 | Operations | maintenance_schedules | [T97](../audit/p22/p22-t97.md) replaces schedule aliases with scoped IDs and verified payer authority. Bound idle work and expose last check and next due in admin. |
 | Delivery | digest_subscriptions, digest_subscription_batches, morning_brief_settings | [T98](../audit/p22/p22-t98.md) owns next due and delivery evidence separately from task execution. Enforce one batch per period and one signed brief per recipient and occurrence. |
 | Effects and costs | action, delivery, audit and billing ledgers | [T99](../audit/p22/p22-t99.md) verifies principal, explicit consent, stable guard keys and immutable receipts across retries in isolation. T85 gates operational transfer. |
-| Entry points | canonical commands and read models | [T100](../audit/p22/p22-t100.md) verifies equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../audit/p22/p22-t101.md) removes obsolete writers and storage after verified migration. |
+| Entry points | canonical commands and read models | [T100](../audit/p22/p22-t100.md) verifies equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../audit/p22/p22-t101.md) removed the historical schedule tables and obsolete writers and renamed `sources` to `social_sources`; [T157](../audit/p22/p22-t157.md) retired remaining obsolete schedule readers and verified canonical job settlement. |
 
 ## Resources and execution
 
@@ -66,7 +66,7 @@ Plain definitions, because the same words mean different things elsewhere in the
 
 | Entity | Owns | Must not become |
 | --- | --- | --- |
-| `Platform` (`app/models/collection/platform.py`) | Shared social identity and operator-managed non-secret transport defaults: `base_url`, `params`, `platform_type`. `PlatformType` already enumerates `EMAIL`, `BITRIX24`, `ONEC`, `YANDEX_DISK`, `MAILRU_CLOUD`, `LOCAL_GATEWAY`. | A connector registry. A new provider does not need a row; a row teaches the code nothing (T23). |
+| `Platform` (`app/models/collection/platform.py`) | Shared social identity and availability: `name`, `platform_type`, `base_url`, `is_active` (migration 0165 dropped `Platform.params` after moving defaults into `app/integrations/catalog/`). `PlatformType` already enumerates `EMAIL`, `BITRIX24`, `ONEC`, `YANDEX_DISK`, `MAILRU_CLOUD`, `LOCAL_GATEWAY`. | A connector registry. A new provider does not need a row; a row teaches the code nothing (T23). |
 | `SocialSource` (`app/models/collection/source.py`) | One collectable social object: `platform_id` + `external_id` + `source_type` + per-platform search `params` + Telegram push watermark + task-scoped query lane. | The universal resource. Mail, disk, portal and local files are not `SocialSource` rows. |
 | `WorkspaceConnection` (`app/models/integrations/connection.py`) | The universal connected account: `provider_id`, `auth_method`, `account_key`, encrypted secret, `state`, `schema_version`. | A holder of per-source search fields. |
 | Canonical `Task` (`app/models/planner/canonical_task.py`) | Identity, ownership, participation, deadline, recurrence, visibility, priority, status, `version`. | A copy of the plan. |
@@ -338,7 +338,7 @@ For this local transition the restored database must be named `t101cloneN`
 Supply its snapshot privately via `--apply` on the isolated restore, verify
 startup and compare retained records. Then select the stopped local
 `social_manager.public` and use the same snapshot with `--database social_manager`.
-A new installation also needs this step after `alembic upgrade head` at 0189,
+A new installation also needs this step after `alembic upgrade head` at 0189 or later,
 before seeding or starting producers. The operator refuses other network
 destinations. A revision number alone does not prove physical retirement.
 

@@ -33,52 +33,26 @@ cannot widen the selection. Active runs use their admitted inputs. Shared
 sources remain available after task deletion and private lanes stay private.
 Taskless collection and analysis use `JobManager.admit_source_job`.
 
-### Clearing the queue (`/app/jobs`)
+<a id="clearing-the-queue-appjobs"></a>
+<a id="queue-health-signals-appjobs"></a>
 
-The page shows 50 rows per page and can delete one row
-(`POST /app/jobs/{id}/delete`) or clear safe terminal history
-(`POST /app/jobs/clear`).
-Both are gated on `agenttask.delete` — the same right as the task delete on
-`/app/tasks`, since the rows are the tasks' run history — plus CSRF and a
-shared in-app confirmation dialog (no native browser `confirm()`).
-The same component confirms queue cancellation and source/task deletion.
-`web/base.html` includes `web/_confirm.html` once; `js/ui-confirm.js` intercepts
-forms or submit buttons marked `data-confirm`, with optional
-`data-confirm-title` and `data-confirm-label`. It resumes via `requestSubmit`
-only after acceptance, preserving CSRF, workspace fields, validation and the
-original submit button (including `formaction`/`formnovalidate`). Cancel, Escape
-and backdrop dismissal do not submit; the dialog restores focus and scroll.
+### Operator job queue (`JobAdmin` in SQLAdmin)
 
-Bulk clear only removes ordinary terminal rows. Pending/running rows and
-unresolved or review-required outcomes stay for explicit operator action. A
-review-required row can be individually deleted after a stronger warning.
-The clear flash says how many rows were kept.
-- **One workspace at a time.** A superuser without a workspace selected is
-  refused, rather than offered a "delete every job of every workspace" button.
+[P22-T82](../audit/p22/p22-t82.md) retired the workspace `/app/jobs` queue UI
+and moved redacted job inspection and confirmed lifecycle controls to SQLAdmin
+(`JobAdmin` at `/admin/job/list` and `/admin/job/operate/{operation}`; see
+[ADMIN job queue ownership](../platform/ADMIN.md#job-queue-ownership-p22-t82)).
 
-Both handlers filter on `tenant_id` explicitly instead of relying on the
-manager's tenant guard alone — the guard is what keeps the *page* honest, and a
-mutation that trusted it alone would be one refactor away from deleting another
-workspace's row.
-
-### Queue health signals (`/app/jobs`)
-
-Above the history the page shows an amber banner when the queue, in the page's
-current scope and across all its rows (not only the last 50), has:
-
-- **overdue pending** jobs — due (`run_at`) more than 15 minutes ago and still
-  unclaimed, with the age of the oldest: the worker loop is stopped or busy with
-  one long job;
-- **stale running** jobs — `locked_at` older than 30 minutes, the
-  `JobManager.reap_stale` default cutoff. Worker and web maintenance loops
-  quarantine stale claims, so a row still `running` means maintenance is not
-  reaching it; check the worker and web process health;
-- **unconfirmed failures** — `failed` rows whose external outcome is unknown
-  (`app/jobs/recovery_policy.py`); inspect them before any retry.
-
-The signals are counts and whole minutes only; no payload, error text or
-recipient is shown. They are read-only: nothing is requeued, reaped or alerted,
-and there is no external notification yet.
+- **Workspace users** inspect run status and cancel active canonical runs
+  through `/web/tasks/{id}/run-history`, `/api/v2/tasks/{id}/runs`, `worktasks`,
+  and `work_task_*` tools — not raw `jobs` rows.
+- **In-app confirmation** for canonical task, run and source actions uses the
+  shared `web/_confirm.html` / `js/ui-confirm.js` dialog (`data-confirm`,
+  `requestSubmit`, no native browser `confirm()`).
+- **Queue health signals** in `JobAdmin` summarize overdue pending jobs (`run_at`
+  > 15 min ago), stale running claims (`locked_at` > 30 min, matching
+  `JobManager.reap_stale`), and unconfirmed failures (`app/jobs/recovery_policy.py`)
+  using redacted counts and whole minutes only.
 
 <a id="the-reaction-when-to-look-and-what-to-do"></a>
 
@@ -132,9 +106,9 @@ A user must explicitly configure source work.
 
 ### Job history and one-time runs
 
-`/app/jobs` is available to workspace admins and owners. It shows active and
-failed work plus completed runs needing attention by default, with a separate
-history view for completed runs without attention markers and an all-jobs view.
+Operator job inspection lives in SQLAdmin (`JobAdmin` at `/admin/job/list`),
+where redacted list/detail views separate active/failed/review-required work
+from completed history (the former `/app/jobs` page was retired in P22-T82).
 Ordinary terminal Jobs are removed automatically after 24 hours based on
 `finished_at`; no `daily-prune` schedule or runtime process is required for this
 retention. Run history, analysis, billing and audit evidence have their own

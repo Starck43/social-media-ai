@@ -65,7 +65,9 @@ resolved settings object, with no second environment reader. See
 [configuration precedence and safe diagnostics](docs/platform/CONFIGURATION.md#configuration-precedence).
 
 
-VK/Telegram API endpoints, VK API version and VK OAuth URLs are now read exclusively from the
-shared `Platform.params` JSON. Legacy endpoint/version environment keys are
-one-time migration inputs, not runtime overrides; see
+Migration 0165 removed `Platform.params`: VK/Telegram API endpoints and defaults
+live in the code-owned connector catalog (`app/integrations/catalog`), while
+`platforms` rows control platform availability and public `base_url`. Legacy
+endpoint/version environment keys are one-time migration inputs, not runtime
+overrides (only `VK_REDIRECT_URI` remains a runtime override); see
 [shared platform configuration](docs/platform/CONFIGURATION.md#shared-platform-configuration).

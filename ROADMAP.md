@@ -21,7 +21,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P22-T158](docs/tasks/p22-t158.md) Social collection by platform, source and phrase — **READY** · Codex · `codex resume 01a2b39c-5f9e-7821-9e72-2727ba7bdf9b` · `P1` · `C4`
 
 - [P7-T10](docs/tasks/p7-t10.md) Fresh PostgreSQL baseline and lossless dev transition — **IN_PROGRESS** · Dot · `Sentinel_589f685d6f60819183e5aeadbbe911d5` · `P1` · `C5`
 
@@ -78,6 +77,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 [Claim separately](docs/process/COLLABORATION.md#acceptance) before resuming. Remove only when resolved or tracked by an open item.
 
 ### Maintenance and coverage
+
+* [P22-T158](docs/audit/p22/p22-t158.md#limitations) — verify live VK and Telegram discovery and MAX administrator history with authorized test accounts before provider rollout.
 
 * [P22-T157](docs/audit/p22/p22-t157.md) — Reconcile the four historical digest expectations under [T98-F7](docs/tasks/p22-t98-f7.md) before delivery review. Keep shared historical fixtures until a verified separate reconciliation. Other T100 cases using fresh retired consent need fixture migration before running that historical suite.
 * [P22-T101](docs/audit/p22/p22-t101.md#final-review-and-verified-integration) — Earlier broad analysis model checks have six baseline failures. See [T157](docs/audit/p22/p22-t157.md) for historical fixtures and shared schema reconciliation.

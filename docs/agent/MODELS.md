@@ -808,7 +808,8 @@ and one follow-up, `0119`; later source revisions extended the chain through
 quotas and credentials), `0158`–`0188` (P22 canonical tasks, `Platform.params`
 removal in `0165`, scenario templates/cleaning, maintenance/digest/brief
 subscriptions, effect receipts and Today read markers), `0189` (`0189_p22t101_social_sources.py`:
-renames `sources` → `social_sources` and drops the retired schedule tables),
+renames `sources` → `social_sources`; it does not remove the retired schedule
+tables. The historical chain uses a separate [offline retirement operation](../product/TASK_AUTOMATION.md#target-storage)),
 `0190` (`p22t154_task_notes.py`: encrypted personal/team task notes), and
 `0191` (`0191_p22t155_search_source_labels.py`: normalizes discovery-created
 search source labels to platform-neutral labels).

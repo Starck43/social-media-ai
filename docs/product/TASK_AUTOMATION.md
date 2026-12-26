@@ -338,9 +338,12 @@ For this local transition the restored database must be named `t101cloneN`
 Supply its snapshot privately via `--apply` on the isolated restore, verify
 startup and compare retained records. Then select the stopped local
 `social_manager.public` and use the same snapshot with `--database social_manager`.
-A new installation also needs this step after `alembic upgrade head` at 0189 or later,
-before seeding or starting producers. The operator refuses other network
-destinations. A revision number alone does not prove physical retirement.
+In the historical migration chain, run the retirement step only at `0188` or
+`0189` and only on a target that satisfies the offline operator's checks. Do not
+run a fresh database straight to the historical `head` before physical retirement;
+the operator refuses `0190` and later. For the new baseline work and separate
+existing-database transition, see [P7-T10](../tasks/p7-t10.md). A revision number
+alone does not prove physical retirement.
 
 ## What stays untouched
 

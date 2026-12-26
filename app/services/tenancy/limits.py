@@ -83,7 +83,7 @@ async def check_source_limit(tenant: Any) -> Optional[str]:
     """
     from app.models.collection.source import Source
 
-    total = await Source.objects.count()
+    total = await Source.objects.filter(Source.in_directory()).count()
     reason = _over_limit(tenant, "max_sources", total)
     if reason is not None:
         logger.info("Source blocked for tenant %s on plan %s", getattr(tenant, "id", "?"), tenant.plan)
@@ -291,7 +291,7 @@ async def plan_overage(tenant_id: int, plan: str) -> list[str]:
     # active scope's numbers reported against the target.
     with tenant_scope(tenant_id):
         counts = {
-            "max_sources": await Source.objects.count(),
+            "max_sources": await Source.objects.filter(Source.in_directory()).count(),
             "max_channels": await TenantChannelManager().count(),
             "max_scenarios": await AgentScenario.objects.count(),
             "max_team_members": len(await TenantUserManager().web_memberships_for_tenant(tenant_id)),

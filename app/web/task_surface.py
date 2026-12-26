@@ -1635,10 +1635,13 @@ def _apply_sandbox_prefill(values: dict, selected: list, options: dict, params) 
                 selected.append(matched_id)
         elif token not in unmatched_candidates:
             unmatched_candidates.append(token)
-    if platform == "telegram" and unmatched_candidates and not values.get("usernames"):
+    if unmatched_candidates and not values.get("usernames"):
+        if platform == "vk":
+            unmatched_candidates = [
+                f"club{token[1:]}" if re.fullmatch(r"-\d+", token) else f"id{token}" if token.isdigit() else token
+                for token in unmatched_candidates
+            ]
         values["usernames"] = "\n".join(unmatched_candidates)[:2000]
-    if params.get("search_everywhere") == "yes" or (values.get("queries") and (values.get("city_id") or not selected)):
-        values["search_everywhere"] = "yes"
     return has_payload, unmatched_candidates
 
 
@@ -1743,9 +1746,9 @@ async def _render_create(
         if prefilled and notice is None:
             if unmatched_candidates:
                 notice = (
-                    "Параметры поиска перенесены из песочницы. Новые кандидаты ещё не подключены в «Источники»: "
+                    "Проверьте новые источники перед сохранением задачи — "
                     + ", ".join(unmatched_candidates[:10])
-                    + " — задача сохранит поиск по фразам и городу."
+                    + ". Фразы будут фильтровать их публикации."
                 )
             else:
                 notice = (
@@ -1996,6 +1999,7 @@ def _editor_error_step(error, form) -> str:
         "max_sources_unavailable",
         "task_plan_platform_unsupported",
         "username_source_missing",
+        "ambiguous_source_platform",
         "discovery_needs_phrases",
         "telegram_grant_required",
         "invalid_queries",
@@ -2024,6 +2028,7 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",
         "crm_connector_required": "Подключите и подтвердите CRM (Битрикс24) в настройках, чтобы создать CRM-задачу.",
         "crm_read_not_released": "Чтение данных из CRM отключено в текущей конфигурации развёртывания.",
+        "ambiguous_source_platform": "Укажите ссылку vk.com или t.me для каждой платформы.",
         "username_source_missing": "Добавьте указанный username в источники или поручите подключение агенту.",
         "invalid_editor_draft": "Слишком много данных для передачи агенту. Сократите запрос.",
         "select_resource": "Выберите хотя бы один источник.",
@@ -2034,7 +2039,7 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "task_plan_platform_unsupported": "Выбранная платформа пока не поддерживается для сбора.",
         "invalid_read_window": "Укажите корректную дату начала (и дату окончания для диапазона).",
         "resource_unavailable": "Выбранный источник недоступен. Проверьте подключение и выберите источник снова.",
-        "discovery_needs_phrases": "Укажите хотя бы одну поисковую фразу (для поиска без выбранных источников или по городу).",
+        "discovery_needs_phrases": "На каждой платформе выберите источники или укажите фразы для поиска.",
         "population_city_ambiguous": "Найдено несколько городов с таким названием. Выберите нужный город из списка.",
         "population_city_invalid": "Выберите город из результатов текущего поиска.",
         "population_city_unknown": "Город не найден. Проверьте название.",

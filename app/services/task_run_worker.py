@@ -272,6 +272,10 @@ async def _authorize_step(session, run, plan, step, outputs):
                 # authorization, the local cache read and claimed checkpoint.
                 await lock_effect_preview_source(session, run.tenant_id, plan.bindings[0].resource_id)
             resources = await _resolve_bindings(session, run, plan, step, outputs)
+            if step.operation in {"social.collect", "social.cached"}:
+                from app.services.task_execution_plans import validate_social_scope
+
+                await validate_social_scope(session, identity, run.task_id, plan, step)
             if step.operation == "social.collect":
                 from app.services.social.vk_connections import check_canonical_read_access
                 from app.services.task_execution_plans import _step_vk_required_methods
@@ -309,7 +313,12 @@ async def _authorize_step(session, run, plan, step, outputs):
             )
             payload = {"task_plan": plan.social_plan} if plan.social_plan else {}
             if step.operation == "social.collect" and step.parameters is not None:
-                payload["collection"] = step.parameters.get("collection")
+                from app.services.collection.intent import platform_collection
+
+                payload["collection"] = platform_collection(step.parameters, "vk")
+                if "search_platforms" in step.parameters and "vk" not in step.parameters["search_platforms"]:
+                    # A local text filter has no VK search entitlement.
+                    payload["collection"] = {**payload["collection"], "queries": []}
             required = await required_capabilities(session, payload, sources=sources)
         from app.services.social.vk_connections import fence_run_vk_renewal, run_vk_recheck_needed
 

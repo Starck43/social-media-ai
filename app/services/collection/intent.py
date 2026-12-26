@@ -232,6 +232,23 @@ def parse_collection_intent(payload: Mapping[str, Any] | None) -> CollectionInte
     )
 
 
+def platform_collection(parameters, platform):
+    """Expand a single phrase list only for providers without concrete selections."""
+    collection = parameters.get("collection") or {}
+    if "search_platforms" not in parameters:
+        return collection
+    if platform not in parameters["search_platforms"]:
+        return {**collection, "discovery": {}}
+    return {
+        **collection,
+        "discovery": {
+            **collection["discovery"],
+            "queries": collection["queries"],
+            "queries_match": collection["queries_match"],
+        },
+    }
+
+
 def collection_block(intent: CollectionIntent) -> dict[str, Any]:
     """The canonical block stored in `payload["collection"]`.
 

@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models import Source
 from app.services.collection.context import platform_name
-from app.services.collection.intent import parse_collection_intent
+from app.services.collection.intent import parse_collection_intent, platform_collection
 from app.services.collection.population import PopulationError, preview_population
 from app.services.social.vk_task_access import vk_task_access_scope
 from app.services.task_run_operations import StepOutput
@@ -37,7 +37,7 @@ def _public_feed(source, external_id, source_type, *, pin, query=None):
 
 def _collection_intent(context, step):
     if step.parameters is not None:
-        return parse_collection_intent({"collection": step.parameters.get("collection")})
+        return parse_collection_intent({"collection": platform_collection(step.parameters, "vk")})
     if context.plan.social_plan is not None:
         return parse_collection_intent({"collection": context.plan.social_plan.get("collection")})
     return parse_collection_intent({})

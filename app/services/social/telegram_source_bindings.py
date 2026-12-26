@@ -18,7 +18,7 @@ from app.models import WorkspaceRole
 from app.models.managers.workspace_connection_manager import _authorize
 from app.services.social.connector_authorizations import AuthorizationUnavailable, _account, _check_reusable, _positive
 from app.services.social.telegram_grant_access import _read_source_grant, source_grant_selection
-from app.types import ActionType, PlatformType
+from app.types import ActionType, PlatformType, SourceType
 
 
 class SourceBindingUnconfirmed(RuntimeError):
@@ -46,6 +46,44 @@ async def _rights(session, tenant_id, actor_id, *, write=False):
     if write and not can_edit:
         raise AuthorizationUnavailable()
     return can_edit
+
+
+async def create_telegram_for_actor(
+    *, session, tenant_id, actor_id, platform_id, source_type, external_id, name, grant
+):
+    """Create and pin a new source in one transaction. Never accept a grant from a form."""
+    from app.services.social.telegram_grant_access import owned_actor_grants
+
+    await _rights(session, tenant_id, actor_id)
+    authorized = await session.scalar(
+        owned_actor_grants(tenant_id, actor_id, Grant.id)
+        .where(Grant.id == grant["grant_id"], Grant.authorization_revision == grant["authorization_revision"])
+        .with_for_update(read=True, of=(Authorization, Grant))
+    )
+    if authorized is None or grant["owner_user_id"] != actor_id:
+        raise ValueError("telegram_grant_required")
+    row = await Source.objects.create(
+        session=session,
+        tenant_id=tenant_id,
+        platform_id=platform_id,
+        owner_user_id=actor_id,
+        source_type=source_type,
+        external_id=external_id,
+        name=name,
+        params={"mode": "user"},
+        is_active=True,
+    )
+    row.params = {
+        "mode": "user",
+        "token_owner": actor_id,
+        "telegram_authorization": {
+            "grant_id": authorized,
+            "authorization_revision": grant["authorization_revision"],
+        },
+    }
+    await session.flush()
+    await _read_source_grant(session, source_grant_selection(row), lock_owner_rights=True)
+    return row
 
 
 def _binding_token(source):
@@ -103,6 +141,7 @@ def _source_query(tenant_id):
         .join(Platform, Platform.id == Source.platform_id)
         .where(
             Source.tenant_id == _positive(tenant_id),
+            Source.source_type != SourceType.SEARCH,
             Source.is_active.is_(True),
             Platform.is_active.is_(True),
             Platform.platform_type == PlatformType.TELEGRAM,

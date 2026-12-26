@@ -33,7 +33,7 @@ def draft_payload(content) -> dict:
 
 FIELDS = frozenset(
     """
-    search_everywhere source_types task_type platform platforms source_ids queries queries_match city city_id
+    source_types task_type platform platforms source_ids queries queries_match city city_id
     window_type rolling_days start_date end_date scenario_name scenario_prompt scenario_id
     collection_details_present collection_content_types collection_engagement_types
     web_mode web_query web_urls web_max_results web_fetch_top_n web_max_bytes

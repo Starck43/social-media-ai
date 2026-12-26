@@ -447,6 +447,10 @@ class ContentCollector:
                     logger.error(f"Invalid source type: {source.source_type}")
                     return None
 
+            if (source.source_type == SourceType.SEARCH and str(source.external_id).startswith("discovery:")
+                    and not derived_feed):
+                # A task search target is not itself a provider query.
+                return None
             platform_id = source.platform_id
             try:
                 platform_obj = source.platform

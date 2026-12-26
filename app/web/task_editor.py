@@ -16,6 +16,7 @@ from app.integrations.catalog.task_capabilities import TaskKind, dynamic_social_
 from app.models import AgentScenario, Platform, Source
 from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
+from app.services.social.telegram_source_bindings import create_telegram_for_actor
 from app.services.social.vk_access import parse_vk_selection
 from app.services.social.vk_connections import VKConnectionDenied, connection_catalog
 from app.services.task_execution_plans import execution_plan_service
@@ -125,6 +126,21 @@ def discovery_kinds_from_source_types(selected_types: list[str]) -> list[str] | 
     if people and communities:
         return None
     return [kind for kind, enabled in (("person", people), ("community", communities)) if enabled]
+
+
+def _address_platform(raw, platforms):
+    token = raw.casefold()
+    if token.startswith(("@", "-100")) or re.match(r"^(?:https?://)?t\.me/", token):
+        provider = "telegram"
+    elif re.match(r"^(?:https?://)?(?:m\.)?vk\.com/|^(?:club|public|event|id)\d+$", token):
+        provider = "vk"
+    elif len(platforms) == 1:
+        provider = platforms[0]
+    else:
+        raise ValueError("ambiguous_source_platform")
+    if provider not in platforms:
+        raise ValueError("username_source_missing")
+    return provider
 
 
 def _normalize_username(raw: str) -> str:
@@ -461,6 +477,7 @@ def _collection(
     match,
     *,
     discover=False,
+    inferred=False,
     city=None,
     people=True,
     communities=True,
@@ -482,8 +499,7 @@ def _collection(
         raw["engagement_types"] = [item for item in ("likes", "reposts") if item in normalized_et]
     if discover and queries:
         raw["discovery"] = {
-            "queries": queries,
-            "queries_match": match,
+            **({} if inferred else {"queries": queries, "queries_match": match}),
             "people": bool(people),
             "communities": bool(communities),
         }
@@ -686,12 +702,10 @@ async def editor_discovery(
     return {**result, "cities": choices, "city_id": selected, "city_ambiguous": bool(choices and not selected)}
 
 
-async def social_plan(session, identity, form, *, global_search=False):
+async def social_plan(session, identity, form, *, task_id=None):
     platforms = _selected_platforms(form)
-    has_vk = "vk" in platforms
-    has_telegram = "telegram" in platforms
     ids = [int(value) for value in form.getlist("source_ids")]
-    selected_types = _selected_source_types(form, platforms)
+    selected_types = []  # Entity types follow the address, never the search filter.
     usernames = form.get("usernames", "").replace(",", " ").split()
     if usernames:
         available = await _sources(session, identity)
@@ -703,25 +717,20 @@ async def social_plan(session, identity, form, *, global_search=False):
             raw_token = username.strip()
             name = _normalize_username(raw_token)
             if not name:
-                continue
+                raise ValueError("username_source_missing")
+            provider = _address_platform(raw_token, platforms)
             source = next(
                 (
                     source
                     for source in available
-                    if source["platform"] in platforms and str(source["external_id"]).casefold() == name.casefold()
+                    if source["platform"] == provider and str(source["external_id"]).casefold() == name.casefold()
                 ),
                 None,
             )
             if source is not None:
                 matched.append(source["id"])
                 continue
-            looks_tg = has_telegram and (
-                not has_vk
-                or "t.me/" in raw_token.casefold()
-                or raw_token.startswith("@")
-                or raw_token.startswith("-100")
-            )
-            if looks_tg and _allowed("source", ActionType.CREATE):
+            if provider == "telegram" and _allowed("source", ActionType.CREATE):
                 if tg_grant is None:
                     tg_grant = await _active_actor_telegram_grant(session, identity)
                     if tg_grant is None:
@@ -748,27 +757,18 @@ async def social_plan(session, identity, form, *, global_search=False):
                 if existing_row is not None:
                     matched.append(await _reuse_named_source(session, existing_row, identity[1], grant=tg_grant))
                 else:
-                    created_source = await Source.objects.create(
+                    created_source = await create_telegram_for_actor(
+                        session=session,
                         platform_id=tg_platform.id,
                         tenant_id=identity[0],
+                        actor_id=identity[1],
                         source_type=_infer_telegram_source_type(name, selected_types),
                         external_id=name,
                         name=f"@{name}" if not name.lstrip("-").isdigit() else name,
-                        params={
-                            "mode": "user",
-                            "token_owner": tg_grant["owner_user_id"],
-                            "telegram_authorization": {
-                                "grant_id": tg_grant["grant_id"],
-                                "authorization_revision": tg_grant["authorization_revision"],
-                            },
-                        },
-                        owner_user_id=identity[1],
-                        is_active=True,
-                        session=session,
+                        grant=tg_grant,
                     )
-                    await session.flush()
                     matched.append(created_source.id)
-            elif has_vk and _allowed("source", ActionType.CREATE):
+            elif provider == "vk" and _allowed("source", ActionType.CREATE):
                 if vk_platform is None:
                     catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
                     if not any(
@@ -814,33 +814,26 @@ async def social_plan(session, identity, form, *, global_search=False):
             else:
                 raise ValueError("username_source_missing")
         ids = sorted(set(ids + matched))
-    if not ids and "max" in platforms:
-        raise ValueError("max_sources_unavailable")
-    if not ids and (has_vk or has_telegram):
-        return await discovery_plan(session, identity, form)
-    if not ids or len(ids) > 100 or len(set(ids)) != len(ids) or not platforms:
+    if len(ids) > 100 or len(ids) != len(set(ids)) or not platforms:
         raise ValueError("select_resource")
-    sources = await _sources(session, identity, ids)
-    if "max" in platforms and not any(source["platform"] == "max" for source in sources):
-        raise ValueError("max_sources_unavailable")
-    if len(sources) != len(ids) or any(source["platform"] not in platforms for source in sources):
+    sources = await _sources(session, identity, ids) if ids else []
+    if {s["id"] for s in sources} != set(ids) or any(
+        s["platform"] not in platforms or s["query_anchor"] for s in sources
+    ):
         raise ValueError("resource_unavailable")
-    has_anchor = any(source["query_anchor"] for source in sources)
+    search_platforms = [key for key in platforms if not any(s["platform"] == key for s in sources)]
     match = form.get("queries_match", "any")
     queries = _phrases(form.get("queries", ""), match)
-    has_discovery_platform = has_vk or has_telegram
-    discover = bool(
-        has_discovery_platform
-        and queries
-        and (
-            global_search
-            or has_anchor
-            or form.get("search_everywhere") == "yes"
-            or SourceType.SEARCH.db_value in selected_types
-        )
-    )
+    if "max" in search_platforms:
+        raise ValueError("max_sources_unavailable")
+    if search_platforms and not queries:
+        raise ValueError("discovery_needs_phrases")
+    for provider in search_platforms:
+        sources.append(await _search_resource(session, identity, task_id, provider))
+    if len(sources) > 100:
+        raise ValueError("select_resource")
     city = None
-    if has_vk and queries and (form.get("city", "").strip() or form.get("city_id")):
+    if "vk" in search_platforms and (form.get("city", "").strip() or form.get("city_id")):
         from app.services.collection.population import PopulationError
 
         name = form.get("city", "").strip()
@@ -853,27 +846,6 @@ async def social_plan(session, identity, form, *, global_search=False):
         if not selected:
             raise ValueError("population_city_ambiguous")
         city = {"name": name, "id": selected}
-        # Specifying phrases + a resolved VK city enables city-scoped discovery automatically.
-        discover = True
-    elif (
-        has_discovery_platform
-        and not queries
-        and (global_search or has_anchor or form.get("search_everywhere") == "yes")
-    ):
-        # Search-anchor tasks without concrete wall sources still require at least one phrase.
-        raise ValueError("discovery_needs_phrases")
-    people, communities = _discovery_flags(selected_types)
-    if discover and not any(source["platform"] in ("vk", "telegram") for source in sources):
-        raise ValueError("select_resource")
-    if discover and (people or communities):
-        # People/community search is personal-token only (users/groups.search);
-        # never silently pin the service credential for a discovery task.
-        for source in sources:
-            if source["platform"] != "vk":
-                continue
-            mode = ((source.get("pin") or {}).get("selection") or {}).get("mode")
-            if mode != "user":
-                raise ValueError("population_auth_required")
     scenario_id = str(form.get("scenario_id", "") or "").strip()
     scenario_defaults = await _scenario_defaults_for_id(session, identity[0], scenario_id)
     content_types, engagement_types = _selected_collection_details(form, scenario_defaults=scenario_defaults)
@@ -881,14 +853,14 @@ async def social_plan(session, identity, form, *, global_search=False):
         "collection": _collection(
             queries,
             match,
-            discover=discover,
+            discover=bool(search_platforms),
             city=city,
-            people=people,
-            communities=communities,
+            inferred=True,
             content_types=content_types,
             engagement_types=engagement_types,
         )
     }
+    parameters["search_platforms"] = search_platforms
     window = (form.get("window_type") or "").strip()
     if window == "since":
         start_date = (form.get("start_date") or "").strip()
@@ -1028,7 +1000,7 @@ def editor_kind(form, *, default: TaskKind) -> TaskKind:
     return kind
 
 
-async def editor_plan(session, identity, form):
+async def editor_plan(session, identity, form, *, task_id=None):
     kind = editor_kind(form, default=TaskKind.SOCIAL)
     if kind == TaskKind.WEB:
         return await web_plan(session, identity, form)
@@ -1039,7 +1011,7 @@ async def editor_plan(session, identity, form):
     if kind == TaskKind.WORK:
         return await work_plan(session, identity, form)
     if kind == TaskKind.SOCIAL:
-        return await social_plan(session, identity, form)
+        return await social_plan(session, identity, form, task_id=task_id)
     raise ValueError("invalid_task_kind")
 
 
@@ -1053,7 +1025,7 @@ def _claims(identity, task, raw):
 
 async def prepare_plan(session, task, form, *, confirmation=None, direct_publish=False):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
-    plan, sources = await editor_plan(session, identity, form)
+    plan, sources = await editor_plan(session, identity, form, task_id=task.id)
     raw = json.dumps(plan, sort_keys=True)
     claims = [*_claims(identity, task, raw), form.get("digest_period", "no")]
     if direct_publish or confirmation is not None:
@@ -1319,7 +1291,9 @@ def _decode_editor_plan(stored) -> dict:
     collection = parameters.get("collection", {})
     discovery = collection.get("discovery", {})
     city = discovery.get("city") or {}
-    has_discovery = bool(set(platforms) & {"vk", "telegram"}) and bool(discovery.get("queries"))
+    inferred = "search_platforms" in parameters
+    search_platforms = parameters.get("search_platforms") or []
+    has_discovery = bool(search_platforms or discovery.get("queries"))
     disc_people = bool(discovery.get("people", True)) if has_discovery else True
     disc_communities = bool(discovery.get("communities", True)) if has_discovery else True
     ct = list(collection.get("content_types") or ["posts"])
@@ -1328,13 +1302,14 @@ def _decode_editor_plan(stored) -> dict:
         collection.get("queries", []),
         collection.get("queries_match", "any"),
         discover=has_discovery,
+        inferred=inferred,
         city=city,
         people=disc_people,
         communities=disc_communities,
         content_types=ct,
         engagement_types=et,
     )
-    if set(parameters) - {"collection", "window"} or collection != supported:
+    if set(parameters) - {"collection", "window", "search_platforms"} or collection != supported:
         raise ValueError("unsupported_editor_plan")
     sorted_platforms = sorted(
         platforms,
@@ -1355,11 +1330,13 @@ def _decode_editor_plan(stored) -> dict:
         "platforms": sorted_platforms,
         "city": city.get("name", ""),
         "city_id": city.get("id", ""),
-        "source_ids": [binding.resource_id for binding in plan.bindings],
+        "source_ids": [
+            binding.resource_id for binding in plan.bindings if catalog[binding.capability] not in search_platforms
+        ],
         "source_types": decoded_types,
         "queries": "\n".join(collection["queries"]),
         "queries_match": collection["queries_match"],
-        "search_everywhere": "yes" if discovery.get("queries") else "",
+        "search_platforms": search_platforms,
         "window_type": window.get("type", ""),
         "rolling_days": window.get("days", 7),
         "start_date": window.get("start", ""),
@@ -1407,7 +1384,9 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     sources = await _sources(session, identity, source_ids) if source_ids else []
     if {source["id"] for source in sources} != set(source_ids):
         return coarse, []
-    if values.get("task_type") == "social" and sources and not values.get("search_everywhere"):
+    if values.get("task_type") == "social" and sources:
+        sources = [source for source in sources if not source.get("query_anchor")]
+        values["source_ids"] = [source["id"] for source in sources]
         derived_types = _derive_source_types(sources)
         if derived_types:
             values = {**values, "source_types": derived_types}
@@ -1435,8 +1414,12 @@ async def load_editor_task(task_id, *, session=None):
     values = _decode_editor_plan(stored)
     if values.get("task_type") == "social":
         source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
-        if source_ids and not values.get("search_everywhere"):
+        if source_ids:
             sources = await _sources(session, identity, source_ids)
+            if {s["id"] for s in sources} != set(source_ids):
+                raise ValueError("resource_unavailable")
+            sources = [source for source in sources if not source.get("query_anchor")]
+            values["source_ids"] = [source["id"] for source in sources]
             derived_types = _derive_source_types(sources)
             if derived_types:
                 values = {**values, "source_types": derived_types}
@@ -1482,7 +1465,7 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
     await save_subscription(session, task.id, form)
     old_def = json.loads(decrypt_pii(stored.definition_encrypted))
     current_raw = json.dumps(old_def["plan"], sort_keys=True)
-    plan, _ = await editor_plan(session, identity, form)
+    plan, _ = await editor_plan(session, identity, form, task_id=task.id)
     new_raw = json.dumps(plan, sort_keys=True)
     old_parsed = parse_execution_plan(current_raw)
     new_parsed = parse_execution_plan(new_raw)
@@ -1814,116 +1797,67 @@ async def crm_plan(session, identity, form):
     return plan_payload, [{"name": row.label or row.account_key} for row in selected]
 
 
-async def discovery_plan(session, identity, form):
-    """Use real authorized SEARCH resources as global VK / Telegram query anchors.
-
-    Source params are immutable for this query identity; task-specific phrases,
-    dates and discovery options belong to the versioned execution plan.
-    """
-    from starlette.datastructures import FormData
-
-    from app.types import SourceType
-
-    queries = _phrases(form.get("queries", ""), form.get("queries_match", "any"))
-    if not queries:
-        raise ValueError("discovery_needs_phrases")
+async def _search_resource(session, identity, task_id, provider):
+    """Keep stable storage and authorization for a task without persisting search text."""
     if not _allowed("source", ActionType.CREATE):
         raise PermissionError("source_create_required")
-
-    platforms = _selected_platforms(form)
-    anchor_ids: list[int] = []
-    fingerprint = hashlib.sha256(queries[0].encode()).hexdigest()[:32]
-
-    if "vk" in platforms:
-        catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
-        if not any(row["state"] in ("connected", "renewal_unverified") for row in catalog.get("connections", [])):
-            raise ValueError("resource_unavailable")
-        platform_type = dynamic_social_capabilities()["vk"][1].platform_type
-        vk_platform = await session.scalar(
-            select(Platform)
-            .where(Platform.platform_type == platform_type, Platform.is_active.is_(True))
-            .order_by(Platform.id)
-            .limit(1)
-        )
-        if vk_platform is None:
-            raise ValueError("resource_unavailable")
-        external_id = f"search:{identity[1]}:{fingerprint}"
-        source = await session.scalar(
-            select(Source).where(
-                Source.tenant_id == identity[0],
-                Source.platform_id == vk_platform.id,
-                Source.external_id == external_id,
-            )
-        )
-        if source is None:
-            source = await Source.objects.create(
-                platform_id=vk_platform.id,
-                tenant_id=identity[0],
-                source_type=SourceType.SEARCH,
-                external_id=external_id,
-                name=f"Поиск по фразам: {queries[0][:180]}",
-                params={"query": queries[0], "mode": "auto"},
-                owner_user_id=identity[1],
-                is_active=True,
-                session=session,
-            )
-            await session.flush()
-        anchor_ids.append(source.id)
-
-    if "telegram" in platforms:
-        tg_grant = await _active_actor_telegram_grant(session, identity)
-        if tg_grant is None:
-            raise ValueError("telegram_grant_required")
-        tg_platform_type = dynamic_social_capabilities()["telegram"][1].platform_type
-        tg_platform = await session.scalar(
-            select(Platform)
-            .where(Platform.platform_type == tg_platform_type, Platform.is_active.is_(True))
-            .order_by(Platform.id)
-            .limit(1)
-        )
-        if tg_platform is None:
-            raise ValueError("resource_unavailable")
-        external_id = f"tg_search:{identity[1]}:{fingerprint}"
-        source = await session.scalar(
-            select(Source)
-            .where(
-                Source.tenant_id == identity[0],
-                Source.platform_id == tg_platform.id,
-                Source.external_id == external_id,
-            )
-            .with_for_update()
-        )
-        if source is None:
-            source = await Source.objects.create(
-                platform_id=tg_platform.id,
-                tenant_id=identity[0],
-                source_type=SourceType.SEARCH,
-                external_id=external_id,
-                name=f"Поиск по фразам: {queries[0][:180]}",
-                params={
-                    "query": queries[0],
-                    "mode": "user",
-                    "token_owner": tg_grant["owner_user_id"],
-                    "telegram_authorization": {
-                        "grant_id": tg_grant["grant_id"],
-                        "authorization_revision": tg_grant["authorization_revision"],
-                    },
-                },
-                owner_user_id=identity[1],
-                is_active=True,
-                session=session,
-            )
-            await session.flush()
-        else:
-            await _reuse_named_source(session, source, identity[1], grant=tg_grant)
-        anchor_ids.append(source.id)
-
-    if not anchor_ids:
+    if type(task_id) is not int or task_id <= 0:
         raise ValueError("select_resource")
-    items = [(key, value) for key, value in form.multi_items() if key != "source_ids"]
-    for aid in anchor_ids:
-        items.append(("source_ids", str(aid)))
-    return await social_plan(session, identity, FormData(items), global_search=True)
+    tenant_id, actor_id = identity[:2]
+    platform = await session.scalar(
+        select(Platform)
+        .where(
+            Platform.platform_type == dynamic_social_capabilities()[provider][1].platform_type,
+            Platform.is_active.is_(True),
+        )
+        .order_by(Platform.id)
+        .limit(1)
+    )
+    if platform is None:
+        raise ValueError("resource_unavailable")
+    external_id = f"discovery:{actor_id}:{task_id}"
+    grant = None
+    if provider == "telegram":
+        grant = await _active_actor_telegram_grant(session, identity)
+        if grant is None:
+            raise ValueError("telegram_grant_required")
+        external_id += f":{grant['grant_id']}:{grant['authorization_revision']}"
+    row = await session.scalar(
+        select(Source)
+        .where(Source.tenant_id == tenant_id, Source.platform_id == platform.id, Source.external_id == external_id)
+        .with_for_update()
+    )
+    if row is None:
+        fields = dict(
+            session=session,
+            platform_id=platform.id,
+            tenant_id=tenant_id,
+            source_type=SourceType.SEARCH,
+            external_id=external_id,
+            name=f"Поиск · {PLATFORMS[provider]}",
+        )
+        if grant:
+            row = await create_telegram_for_actor(**fields, actor_id=actor_id, grant=grant)
+        else:
+            row = await Source.objects.create(**fields, params={"mode": "auto"}, owner_user_id=actor_id, is_active=True)
+    elif (
+        row.source_type != SourceType.SEARCH
+        or row.owner_user_id != actor_id
+        or not row.is_active
+        or row.lane_private
+        or row.owner_card_id is not None
+        or row.owner_task_id is not None
+        or (row.params or {}).get("query")
+    ):
+        raise ValueError("resource_unavailable")
+    if grant:
+        await _reuse_named_source(session, row, actor_id, grant=grant)
+    choices = await _sources(session, identity, [row.id])
+    if len(choices) != 1 or not choices[0]["query_anchor"] or choices[0]["platform"] != provider:
+        raise ValueError("resource_unavailable")
+    if provider == "vk" and choices[0]["pin"]["selection"]["mode"] != "user":
+        raise ValueError("population_auth_required")
+    return choices[0]
 
 
 async def save_subscription(session, task_id, form):

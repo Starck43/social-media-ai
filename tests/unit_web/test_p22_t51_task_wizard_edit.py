@@ -1079,47 +1079,64 @@ console.log("JS_OK");
 
 
 @pytest.mark.asyncio
-async def test_t155_generates_neutral_search_names_without_changing_anchor_identity(monkeypatch):
-    from hashlib import sha256
-
+async def test_search_scope_and_phrases_roundtrip_without_persisting_query_on_source(monkeypatch):
+    from app.services.collection.intent import platform_collection
+    from app.services.task_execution_plans import _step_vk_required_methods
     from app.types import SourceType
 
-    query = "д" * 199
-    form = FormData([("platforms", "vk"), ("platforms", "telegram"), ("queries", query)])
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[SimpleNamespace(id=11), None, SimpleNamespace(id=12), None]),
-        flush=AsyncMock(),
+        scalar=AsyncMock(side_effect=[SimpleNamespace(id=11), None, SimpleNamespace(id=12), None])
     )
-    create = AsyncMock(side_effect=[SimpleNamespace(id=81), SimpleNamespace(id=82)])
-    connector = AsyncMock(return_value={"connections": [{"state": "connected"}]})
+    create = AsyncMock(return_value=SimpleNamespace(id=81))
     grant = {"owner_user_id": 7, "grant_id": 13, "authorization_revision": 3}
-    capture_plan = AsyncMock(return_value="validated plan")
+    tg = AsyncMock(
+        return_value=SimpleNamespace(
+            id=82,
+            owner_user_id=7,
+            owner_task_id=None,
+            owner_card_id=None,
+            lane_private=False,
+            is_active=True,
+            params={
+                "mode": "user",
+                "token_owner": 7,
+                "telegram_authorization": {"grant_id": 13, "authorization_revision": 3},
+            },
+        )
+    )
     monkeypatch.setattr(task_editor, "_allowed", lambda *_args: True)
-    monkeypatch.setattr(task_editor, "connection_catalog", connector)
     monkeypatch.setattr(task_editor, "_active_actor_telegram_grant", AsyncMock(return_value=grant))
     monkeypatch.setattr(task_editor.Source.objects, "create", create)
-    monkeypatch.setattr(task_editor, "social_plan", capture_plan)
-    identity = (4, 7, "owner")
-    assert await task_editor.discovery_plan(session, identity, form) == "validated plan"
-    connector.assert_awaited_once_with(tenant_id=4, actor_id=7, canonical_read=True)
-    vk, tg = [call.kwargs for call in create.await_args_list]
-    for platform_id, record in ((11, vk), (12, tg)):
-        assert record["platform_id"] == platform_id and record["tenant_id"] == 4
-        assert record["source_type"] is SourceType.SEARCH and record["owner_user_id"] == 7
-        assert record["name"] == "Поиск по фразам: " + query[:180]
-        assert record["is_active"] is True and record["session"] is session
-    identity_digest = sha256(query.encode()).hexdigest()[:32]
-    assert vk["external_id"] == f"search:7:{identity_digest}"
-    assert tg["external_id"] == f"tg_search:7:{identity_digest}"
-    assert vk["params"] == {"query": query, "mode": "auto"}
-    assert tg["params"] == {
-        "query": query,
-        "mode": "user",
-        "token_owner": 7,
-        "telegram_authorization": {"grant_id": 13, "authorization_revision": 3},
-    }
-    assert session.flush.await_count == 2
-    plan_session, plan_identity, plan_form = capture_plan.await_args.args
-    assert plan_session is session and plan_identity == identity
-    assert plan_form.getlist("source_ids") == ["81", "82"]
-    assert capture_plan.await_args.kwargs == {"global_search": True}
+    monkeypatch.setattr(task_editor, "create_telegram_for_actor", tg)
+    vk = dict(
+        id=81,
+        platform="vk",
+        query_anchor=True,
+        capability="vk.posts.read",
+        pin={"kind": "vk_credential", "selection": {"mode": "user", "credential_id": 5}},
+    )
+    telegram = dict(
+        id=82,
+        platform="telegram",
+        query_anchor=True,
+        capability="telegram.session.read",
+        pin={"kind": "grant", "grant_id": 13, "authorization_revision": 3},
+    )
+    monkeypatch.setattr(task_editor, "_sources", AsyncMock(side_effect=[[vk], [telegram]]))
+    fields = [("platforms", "vk"), ("platforms", "telegram"), ("queries", "Киров\nремонт"), ("queries_match", "all")]
+    plan, _ = await task_editor.social_plan(session, (4, 7, "owner"), FormData(fields), task_id=91)
+    for call, expected in ((create, "discovery:7:91"), (tg, "discovery:7:91:13:3")):
+        record = call.await_args.kwargs
+        assert record["source_type"] is SourceType.SEARCH and record["external_id"] == expected
+        assert "Киров" not in str(record) and "query" not in record.get("params", {})
+        assert record["session"] is session and record["tenant_id"] == 4
+    assert tg.await_args.kwargs["grant"] == grant
+    params = plan["steps"][0]["parameters"]
+    assert params["search_platforms"] == ["vk", "telegram"]
+    assert params["collection"]["discovery"]["queries"] == []
+    assert "users.search" in _step_vk_required_methods(SimpleNamespace(parameters=params))
+    decoded = task_editor._decode_editor_plan(_stored_plan_revision(plan))
+    assert decoded["source_ids"] == [] and decoded["queries"] == "Киров\nремонт"
+    for provider in ("vk", "telegram"):
+        assert platform_collection(params, provider)["discovery"]["queries_match"] == "all"
+        assert platform_collection(params, provider)["discovery"]["queries"] == ["Киров", "ремонт"]

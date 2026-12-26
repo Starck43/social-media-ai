@@ -392,13 +392,13 @@ async def test_sandbox_handoff_populates_canonical_task_new_entry_and_builds_soc
     assert 'name="city" maxlength="120" value="Киров"' in res.text
     assert 'name="city_id" value="66"' in res.text
     assert 'name="source_ids" value="12" checked' in res.text
-    assert re.search(r'<textarea[^>]*name="usernames"[^>]*></textarea>', res.text)
-    assert "Новые кандидаты ещё не подключены в «Источники»: 7" in res.text
-    assert re.search(r'name="search_everywhere"[^>]*value="yes"[^>]*checked', res.text)
+    assert re.search(r'<textarea[^>]*name="usernames"[^>]*>id7</textarea>', res.text)
+    assert "Проверьте новые источники перед сохранением задачи — id7" in res.text
+    assert 'name="search_everywhere"' not in res.text
     assert 'name="source_types" value="search"' not in res.text
     assert "assist=1" not in res.text
 
-    # Verify the form produced for matched source + unmatched person candidate builds a valid plan via social_plan.
+    # A stale expansion flag or city must not expand a concrete selection.
     fake_vk = FakeClient(cities=KIROV_10, users=[], groups=[])
     session = _patch_vk_env(monkeypatch, fake_vk, own_sources=own_sources)
     produced = FormData(
@@ -419,9 +419,9 @@ async def test_sandbox_handoff_populates_canonical_task_new_entry_and_builds_soc
     plan, selected = await task_editor.social_plan(session, (1, 8, "owner"), produced)
     assert selected == own_sources
     discovery = plan["steps"][0]["parameters"]["collection"]["discovery"]
-    assert discovery["queries"] == ["дизайн интерьера", "ремонт"]
-    assert discovery["queries_match"] == "all"
-    assert discovery["city"] == {"name": "Киров", "id": 66}
+    assert not discovery["queries"] and "city" not in discovery
+    collection = plan["steps"][0]["parameters"]["collection"]
+    assert collection["queries"] == ["дизайн интерьера", "ремонт"] and collection["queries_match"] == "all"
 
 
 def test_sandbox_links_present_in_sources_and_omitted_from_wizard():

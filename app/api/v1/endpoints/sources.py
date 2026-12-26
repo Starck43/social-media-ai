@@ -17,7 +17,7 @@ async def list_sources(
     _user=Depends(require_model_perm("source", ActionType.VIEW)),
 ):
     """List all sources in the current workspace."""
-    sources = await Source.objects.filter().order_by(Source.id).limit(limit).offset(offset)
+    sources = await Source.objects.filter(Source.in_directory()).order_by(Source.id).limit(limit).offset(offset)
     return [
         SourceResponse(
             id=s.id,
@@ -80,6 +80,8 @@ async def create_source(
     # unknown string through to PostgreSQL, so without this check a typo is a
     # 500 at flush instead of a named client error.
     source_type = SourceType.get_by_name(request.source_type.strip().upper() if request.source_type else "")
+    if source_type == SourceType.SEARCH or "query" in (request.params or {}):
+        raise HTTPException(status_code=422, detail="Настройте поиск по фразам в задаче.")
     if source_type is None:
         raise HTTPException(status_code=422, detail=f"Неизвестный source_type: {request.source_type}")
 
@@ -121,6 +123,8 @@ async def update_source(
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")
 
+    if source.source_type == SourceType.SEARCH or "query" in (request.params or {}):
+        raise HTTPException(status_code=422, detail="Настройте поиск по фразам в задаче.")
     updates = request.model_dump(exclude_unset=True)
     # An explicit `null` is a provided field, and every column here is
     # non-nullable: writing it is an integrity error at flush, stripping it is

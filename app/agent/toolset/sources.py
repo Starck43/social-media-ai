@@ -15,7 +15,6 @@ _TYPE_ALIASES = {
     "page": "PAGE",
     "public": "PUBLIC",
     "chat": "CHAT",
-    "search": "SEARCH",
 }
 
 # Friendly names → Platform.platform_type db value. Platform rows are named per
@@ -54,7 +53,7 @@ async def sources_list(only_active: bool = True, limit: int = 20) -> list[dict[s
         if only_active
         else Source.objects.select_related("platform")
     )
-    rows = await qs.limit(min(int(limit), 100))
+    rows = await qs.filter(Source.in_directory()).limit(min(int(limit), 100))
     return [_compact(s) for s in rows]
 
 
@@ -287,16 +286,10 @@ async def sources_search(
             "platform": {"type": "string", "description": "vk | telegram"},
             "source_type": {
                 "type": "string",
-                "description": "user | group | channel | page | public | chat | search",
+                "description": "user | group | channel | page | public | chat",
             },
             "external_id": {"type": "string", "description": "ID или username источника в платформе"},
             "name": {"type": "string", "description": "Отображаемое имя"},
-            "query": {"type": "string", "description": "Для source_type=search: поисковая фраза"},
-            "owner_ids": {
-                "type": "array",
-                "items": {"type": "integer"},
-                "description": "Для source_type=search: оставить только эти стены (id сообществ отрицательные)",
-            },
             "mode": {
                 "type": "string",
                 "enum": ["auto", "api", "user"],
@@ -344,8 +337,8 @@ async def source_add(
     except KeyError:
         return {"error": f"Unknown source_type: {source_type}. Use one of: {', '.join(_TYPE_ALIASES)}"}
 
-    if st == SourceType.SEARCH and not (query or external_id).strip():
-        return {"error": "Для поискового источника нужна фраза (query)"}
+    if st == SourceType.SEARCH or query is not None or owner_ids is not None:
+        return {"error": "Настройте поиск по фразам в задаче.", "code": "use_task_search"}
     if mode not in {"auto", "api", "user"}:
         return {"error": "Способ доступа должен быть auto, api или user", "code": "mode_invalid"}
     params: dict[str, Any] = {"mode": mode} if mode != "auto" else {}
@@ -372,20 +365,6 @@ async def source_add(
                 "code": "token_owner_forbidden",
             }
         params["token_owner"] = token_owner
-    if st == SourceType.SEARCH:
-        params["query"] = (query or external_id).strip()
-        if owner_ids is not None:
-            if len(owner_ids) > 1_000 or any(
-                isinstance(value, bool) or not isinstance(value, int) or value == 0 for value in owner_ids
-            ):
-                return {
-                    "error": "owner_ids должны содержать не более 1000 ненулевых целых ID VK",
-                    "code": "owner_ids_invalid",
-                }
-            params["owner_ids"] = owner_ids
-    elif owner_ids is not None:
-        return {"error": "owner_ids допустимы только для поискового источника", "code": "owner_ids_invalid"}
-
     clean_external_id = external_id.strip()
     if platform_key == "telegram":
         low_ext = clean_external_id.casefold()

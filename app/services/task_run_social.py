@@ -165,7 +165,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 payload.get("collection") or (payload.get("task_plan") or {}).get("collection") or {}
             )
             if parameters is not None:
-                payload["collection"] = parameters.collection.model_dump(exclude_none=True)
+                from app.services.collection.intent import platform_collection
+
+                payload["collection"] = dict(platform_collection(step.parameters, platform_name(source)))
             payload["collection"].setdefault("limit", step.max_items or 100)
             if window is not None:
                 start, end = date_window(window, context.effective_at)
@@ -639,7 +641,14 @@ async def read_posts(session, context, step, inputs, resources):
         return await _read_sources(session, context, step, inputs, resources)
 
     output, references, coverage = [], [], []
+    search = (step.parameters or {}).get("search_platforms") if step.operation == "social.collect" else None
     for resource in resources:
+        if search is not None:
+            selection = resource.selection
+            provider = "vk" if selection.vk_access is not None else "telegram" if selection.telegram_grant else "max"
+            if provider in search:
+                # The authorized anchor carries no feed or phrase. Discovery reads it once per phrase.
+                continue
         try:
             result = await _read_sources(session, context, step, inputs, (resource,))
         except TaskStepUnavailable:
@@ -664,13 +673,13 @@ async def read_posts(session, context, step, inputs, resources):
         vk_resources = tuple(resource for resource in resources if resource.selection.vk_access is not None)
         tg_resources = tuple(resource for resource in resources if resource.selection.telegram_grant is not None)
         discovery_batches = []
-        if vk_resources or not tg_resources:
+        if (vk_resources or not tg_resources) and (search is None or "vk" in search):
             discovery_batches.append(
                 await collect_vk_discovery(
                     session, context, step, inputs, vk_resources or resources, read=_read_sources
                 )
             )
-        if tg_resources:
+        if tg_resources and (search is None or "telegram" in search):
             discovery_batches.append(
                 await collect_telegram_discovery(session, context, step, inputs, tg_resources, read=_read_sources)
             )

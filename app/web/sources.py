@@ -375,13 +375,13 @@ async def _sources_overview(
         # Task-owned lanes are listed too: hiding them made the page show fewer
         # sources than a task actually reads.
         with tenant_scope(bypass=True):
-            query = Source.objects.select_related("platform", "tenant")
+            query = Source.objects.filter(Source.in_directory()).select_related("platform", "tenant")
             if filter_tenant_id is not None:
                 query = query.filter(tenant_id=filter_tenant_id)
             sources = await query.order_by(Source.created_at.desc())
     else:
         sources = await (
-            Source.objects.filter(tenant_id=request.state.tenant_id)
+            Source.objects.filter(Source.in_directory(), tenant_id=request.state.tenant_id)
             .select_related("platform")
             .order_by(Source.created_at.desc())
         )

@@ -130,6 +130,11 @@ class SocialSource(Base, TenantScopedMixin, TimestampMixin):
         return cls.lane_private.is_(False)
 
     @classmethod
+    def in_directory(cls):
+        """Only concrete resources count toward the user's source limit."""
+        return cls.source_type != SourceType.SEARCH
+
+    @classmethod
     def available_for_task_binding(cls, tenant_id: int):
         """Base SQL scope for canonical reads. Actor, grant and platform checks still apply."""
         return (

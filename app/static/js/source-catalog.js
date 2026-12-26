@@ -10,6 +10,15 @@
             for (const option of types.options) option.hidden = option.disabled = !allowed.includes(option.value);
             if (!allowed.includes(types.value)) types.value = allowed[0] || '';
         };
+        const preset = new URLSearchParams(location.search);
+        const provider = preset.get("platform");
+        const kind = preset.get("source_type");
+        const address = preset.get("external_id") || "";
+        if (rules[provider]?.source_types?.includes(kind) && /^[a-zA-Z0-9_-]{1,100}$/.test(address)) {
+            platform.value = provider;
+            types.value = kind;
+            createForm.elements.namedItem("external_id").value = address;
+        }
         platform.addEventListener('change', syncTypes);
         syncTypes();
     }

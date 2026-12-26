@@ -23,6 +23,10 @@
                 {% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %} (прямая ссылка недоступна)
             </span>
             {% endif %}
+            {% if item.add_source_url|default(none) %}
+            <a href="{{ item.add_source_url }}" target="_blank" rel="noopener noreferrer"
+               class="ui-button ui-button-quiet">Добавить в источники</a>
+            {% endif %}
             {% if item.parent_permalink %}
             <a href="{{ item.parent_permalink }}" target="_blank" rel="noopener noreferrer"
                class="text-xs text-slate-500 hover:underline dark:text-slate-400">Исходный пост ↗</a>

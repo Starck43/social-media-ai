@@ -71,6 +71,8 @@ async def social_sources(session, identity, ids=None, *, limit=None):
     )
     if ids is not None:
         query = query.where(Source.id.in_(ids))
+    else:
+        query = query.where(Source.in_directory())
     if limit is not None:
         query = query.limit(limit)
     rows = (await session.execute(query)).all()

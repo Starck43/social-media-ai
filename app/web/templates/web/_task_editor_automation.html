@@ -55,7 +55,7 @@
             <input type="radio" name="task_type" value="social" {% if task_type == "social" %}checked{% endif %}>
             <span class="task-editor-choice-body">
                 <span class="task-editor-choice-title">Мониторинг соцсетей</span>
-                <span class="task-editor-choice-desc">Сбор публикаций из ВКонтакте, Telegram и MAX по источникам, фразам и сценарию анализа.</span>
+                <span class="task-editor-choice-desc">Сбор публикаций из выбранных источников или поиск по фразам в соцсетях.</span>
             </span>
         </label>
         <label class="task-editor-choice task-editor-choice-card">
@@ -410,7 +410,7 @@
 <section data-task-step="sources" class="task-editor-step">
     <header class="task-editor-step-head">
         <h2 tabindex="-1" data-sources-heading>Источники и параметры сбора</h2>
-        <p class="task-editor-step-subtitle">Выберите источники или задайте фразы для поиска по ВКонтакте и Telegram.</p>
+        <p class="task-editor-step-subtitle">Без источников поиск идёт по всей доступной части платформы. В выбранных источниках фразы работают как фильтр.</p>
     </header>
     {{ social.sources(automation.sources, automation.platforms, selected_platforms, selected_sources, values, wizard=true) }}
 
@@ -431,7 +431,7 @@
         <div class="task-editor-discovery-inline" data-vk-discovery>
             <button type="button" class="ui-button ui-button-soft" data-discovery-check>Проверить совпадения в VK</button>
             {{ connector_launcher("vk", "ВКонтакте", "Подключить или обновить доступ к VK") }}
-            <div data-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
+            <div data-discovery-result {% if perms and perms.can('source', 'create') %}data-save-community{% endif %} data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
             <p class="task-editor-meta">Поиск людей и сообществ идёт от имени личного аккаунта VK. Доступ проверяется в диалоге подключения. Черновик задачи останется на месте.</p>
         </div>
     </fieldset>
@@ -444,7 +444,7 @@
         <div class="task-editor-discovery-inline">
             <button type="button" class="ui-button ui-button-soft" data-telegram-discovery-check>Проверить совпадения в Telegram</button>
             {{ connector_launcher("telegram", "Telegram", "Подключить или настроить Telegram") }}
-            <div data-telegram-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
+            <div data-telegram-discovery-result {% if perms and perms.can('source', 'create') %}data-save-community{% endif %} data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
             <p class="task-editor-meta">Доступ проверяется в диалоге подключения. Черновик задачи останется на месте.</p>
         </div>
     </fieldset>

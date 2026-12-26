@@ -557,7 +557,10 @@ async def _plan_usage(tenant: Any, perms: Any) -> dict[str, str]:
         ("max_scenarios", AgentScenario, "agentscenario"),
     ):
         if perms.can(model_name, "view"):
-            counts[key] = await model.objects.filter(tenant_id=tenant.id).count()
+            query = model.objects.filter(tenant_id=tenant.id)
+            if model is Source:
+                query = query.filter(Source.in_directory())
+            counts[key] = await query.count()
     if perms.can("agenttask", "view") and perms.can("plannertask", "view"):
         counts["max_tasks"] = await enabled_schedule_count(tenant.id)
     # Workspace capability includes team and delivery administration, not global rights.

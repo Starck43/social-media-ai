@@ -334,16 +334,17 @@
         const rows = [...fields.querySelectorAll("[data-source-platform]")];
         const search = fields.querySelector("[data-source-search]");
         const more = fields.querySelector("[data-source-more]");
-        const scope = section.querySelector("[data-vk-expand]");
-        const expand = scope?.querySelector("input");
+        const phrases = section.querySelector('[name="queries"]');
+        const addresses = fields.querySelector('[name="usernames"]');
         const city = fields.querySelector("[data-vk-city-box], [data-inline-vk-city]");
         const tgDiscovery = fields.querySelector("[data-telegram-discovery]");
         const pageSize = 6;
         let limit = pageSize;
         function syncSources() {
-            const active = new Set([...fields.querySelectorAll('input[name="platforms"]:checked')].map(el => el.value));
+            const active = new Set([...fields.querySelectorAll('input[name="platforms"]:checked:enabled')].map(el => el.value));
             const query = search?.value.trim().toLocaleLowerCase() || "";
-            let visible = 0, matches = 0, selected = 0, anchor = false;
+            let visible = 0, matches = 0, selected = 0;
+            const local = new Set();
             for (const row of rows) {
                 const input = row.querySelector("input");
                 row.hidden = !active.has(row.dataset.sourcePlatform);
@@ -359,7 +360,7 @@
                 row.classList.toggle("is-filtered", !match || matches > limit);
                 if (input.checked) {
                     selected++;
-                    if (row.dataset.queryAnchor === "yes") anchor = true;
+                    local.add(row.dataset.sourcePlatform);
                 }
             }
             fields.querySelector("[data-sources-empty]").hidden = visible > 0 || !active.size;
@@ -368,49 +369,36 @@
                     "Показано " + Math.min(matches, limit) + " из " + matches + " · Выбрано " + selected;
                 more.hidden = matches <= limit;
             }
-            const vk = active.has("vk");
-            const tg = active.has("telegram");
-            const hasDiscovery = vk || tg;
-            const implicit = !selected && !fields.querySelector('input[type="hidden"][name="source_ids"]') &&
-                !fields.querySelector('[name="usernames"]').value.trim();
-            if (expand) {
-                scope.hidden = !hasDiscovery || implicit || anchor;
-                expand.disabled = scope.hidden;
-                if (!hasDiscovery || anchor) expand.checked = false;
-                const toggleLabel = scope.querySelector(".ui-toggle-label, label > span:not([aria-hidden])");
-                if (toggleLabel) {
-                    toggleLabel.textContent = tg && !vk
-                        ? "Также искать за пределами выбранных каналов и групп Telegram"
-                        : vk && !tg
-                          ? "Также искать за пределами выбранных страниц VK"
-                          : "Также искать за пределами выбранных источников";
-                }
+            const labels = {vk: "ВКонтакте", telegram: "Telegram", max: "MAX"};
+            let invalidAddress = false;
+            for (const address of addresses.value.trim().toLowerCase().split(/[,\s]+/).filter(Boolean)) {
+                const provider = /^(?:@|-100|(?:https?:\/\/)?t\.me\/)/.test(address) ? "telegram"
+                    : /^(?:(?:https?:\/\/)?(?:m\.)?vk\.com\/|(?:club|public|event|id)\d+$)/.test(address) ? "vk"
+                    : active.size === 1 ? [...active][0] : "";
+                if (!active.has(provider)) invalidAddress = true;
+                else local.add(provider);
             }
-            const broad = hasDiscovery && (anchor || implicit || expand?.checked);
-            const broadVk = vk && (anchor || implicit || expand?.checked);
+            const global = [...active].filter(key => !local.has(key));
+            const hasPhrases = !!phrases.value.trim();
             if (city) {
-                city.hidden = !broadVk;
-                for (const el of city.querySelectorAll("input")) el.disabled = !broadVk;
+                city.hidden = !global.includes("vk");
+                for (const el of city.querySelectorAll("input")) el.disabled = city.hidden;
             }
-            if (tgDiscovery) {
-                tgDiscovery.hidden = !tg;
-            }
-            const kinds = [...section.querySelectorAll('[name="source_types"]')];
-            for (const el of kinds) el.disabled = !broad;
-            let hint = "Фразы отбирают публикации выбранных источников. Без фраз собираются все доступные публикации.";
-            if (broad) {
-                if (tg && !vk) {
-                    hint = "Введите фразы для поиска по открытым каналам, группам и сообщениям Telegram. Нужен подключённый аккаунт Telegram в пространстве.";
-                } else if (vk && tg) {
-                    hint = "Введите фразы для поиска по доступным публикациям ВКонтакте и Telegram. Нужны подключённые аккаунты в пространстве.";
-                } else {
-                    hint = "Введите фразы для поиска по доступным публикациям ВКонтакте. Нужен личный доступ VK.";
-                }
-                if ((selected && !anchor) || selected > 1) hint += " В выбранных источниках те же фразы служат фильтром.";
-                if (kinds.length && kinds.every(el => el.value === "user")) hint += " Поиск профилей ограничен людьми.";
-                if (kinds.length && kinds.every(el => el.value !== "user")) hint += " Поиск профилей ограничен сообществами и каналами.";
-            }
-            section.querySelector("[data-scope-hint]").textContent = hint;
+            if (tgDiscovery) tgDiscovery.hidden = !global.includes("telegram");
+            const addressHint = "Укажите ссылку vk.com или t.me для выбранной платформы.";
+            const missing = global.map(key => labels[key]).join(", ");
+            const hint = [...active].map(key => {
+                const action = local.has(key)
+                    ? (hasPhrases ? "поиск в выбранных источниках" : "все публикации выбранных источников")
+                    : (hasPhrases ? "поиск по доступным публикациям" : "выберите источники или введите фразы");
+                return labels[key] + " — " + action + ".";
+            });
+            section.querySelector("[data-scope-hint]").textContent = invalidAddress ? addressHint
+                : hint.join(" ") || "Выберите платформу.";
+            section.dataset.scopeError = invalidAddress ? addressHint
+                : (missing && !hasPhrases ? "Выберите источники или введите фразы для поиска (" + missing + ")." : "");
+            phrases.setCustomValidity("");
+            addresses.setCustomValidity("");
         }
         more?.addEventListener("click", () => {
             const previous = rows.filter(row => !row.hidden && !row.classList.contains("is-filtered"));
@@ -424,13 +412,14 @@
         });
         fields.addEventListener("input", event => {
             if (event.target === search) limit = pageSize;
-            if (event.target === search || event.target.name === "usernames") syncSources();
+            if ([search, addresses, phrases].includes(event.target)) syncSources();
             if (event.target.name === "city") fields.querySelector('[name="city_id"]').value = "";
         });
         fields.addEventListener("change", event => {
             if (event.target.name === "platforms") limit = pageSize;
             syncSources();
         });
+        fields.addEventListener("task-editor:scope", syncSources);
         syncSources();
     }
 

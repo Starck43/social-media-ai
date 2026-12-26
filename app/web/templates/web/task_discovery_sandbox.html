@@ -147,7 +147,6 @@
             {% if not is_tg and city %}<input type="hidden" name="city" value="{{ city }}">{% endif %}
             {% if not is_tg and result.city_id %}<input type="hidden" name="city_id" value="{{ result.city_id }}">{% endif %}
             {% if source_id %}<input type="hidden" name="source_id" value="{{ source_id }}">{% endif %}
-            <input type="hidden" name="search_everywhere" value="yes">
 
             {% if result.entities %}
             <p class="task-editor-meta">Найдено кандидатов: {{ result.entities|length }}{% if result.limited %} (показаны первые {{ limit }}){% endif %}. Отметьте нужные для переноса в задачу:</p>

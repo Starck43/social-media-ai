@@ -255,9 +255,9 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(required, auto_tpl)
         self.assertIn("bindVkCityLookup", js)
         self.assertIn("/web/tasks/vk-cities", js)
-        # Phrase preview must use the same «Типы источников» scope as the task.
-        self.assertIn('input[name="source_types"]', js)
-        self.assertIn('params.append("source_types", input.value)', js)
+        # The wizard derives search scope from the selected entities.
+        self.assertNotIn('input[name="source_types"]', js)
+        self.assertNotIn('params.append("source_types", input.value)', js)
         # Missing access is fixed at the point of need, not only in settings.
         self.assertIn('connector_launcher("vk",', auto_tpl)
         self.assertNotIn('name="digest_period"', auto_tpl)
@@ -272,7 +272,7 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         js = (ROOT / "app/static/js/task-editor.js").read_text(encoding="utf-8")
 
         sources_section = (ROOT / "app/web/templates/web/_social_fields.html").read_text()
-        self.assertIn("switch_toggle('search_everywhere'", sources_section)
+        self.assertNotIn("search_everywhere", sources_section)
         self.assertIn('name="source_ids"', sources_section)
         self.assertIn('name="usernames"', sources_section)
         self.assertNotIn('type="checkbox" name="source_types"', sources_section)
@@ -373,12 +373,9 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scope["_discovery_flags"]([]), (True, True))
 
         # Verify social_plan code allows selected sources with empty queries even when city is present
-        self.assertIn('if has_vk and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src)
-        self.assertIn("has_discovery_platform = has_vk or has_telegram", te_src)
-        self.assertIn(
-            'has_discovery_platform and not queries and (global_search or has_anchor or form.get("search_everywhere") == "yes")',
-            " ".join(te_src.split()),
-        )
+        self.assertIn('if "vk" in search_platforms and (form.get("city", "").strip() or form.get("city_id")):', te_src)
+        self.assertIn("if search_platforms and not queries:", te_src)
+        self.assertNotIn("search_everywhere", te_src)
 
     def test_draft_persistence_and_repeated_source_types_wiring(self):
         drafts_path = ROOT / "app/services/task_editor_drafts.py"

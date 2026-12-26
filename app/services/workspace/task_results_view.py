@@ -130,6 +130,21 @@ def _utc_sort_dt(value: Any) -> datetime:
     return datetime.min.replace(tzinfo=timezone.utc)
 
 
+def _discovered_source_link(platform, post):
+    """Only offer public communities with a concrete address, never the author of a repost."""
+    if post.get("content_type") == "comment":
+        return None
+    if platform == "vk":
+        match = re.fullmatch(r"-([1-9]\d*)_\d+", str(post.get("external_id") or ""))
+        if match:
+            return f"/web/sources/new?platform=vk&source_type=group&external_id=club{match[1]}"
+    if platform == "telegram":
+        match = re.fullmatch(r"https://t\.me/([A-Za-z][A-Za-z0-9_]{3,31})/\d+", str(post.get("permalink") or ""))
+        if match:
+            return f"/web/sources/new?platform=telegram&source_type=channel&external_id={match[1]}"
+    return None
+
+
 def _evidence_dedup_keys(ev: dict[str, Any]) -> list[tuple[Any, ...]]:
     sid = ev.get("source_id")
     keys: list[tuple[Any, ...]] = []
@@ -866,6 +881,8 @@ async def build_task_results_payload(
         if (p_key or p_lbl) and (p_key, p_lbl or "") not in seen_platform_entries:
             seen_platform_entries.add((p_key, p_lbl or ""))
             platform_entries.append({"key": p_key, "label": p_lbl or p_key})
+        if meta.get("source_type") == "search":
+            continue
         if s_name and s_name not in source_names:
             source_names.append(s_name)
         if can_view_source and source_id in allowed_all_sources and s_name:
@@ -952,6 +969,13 @@ async def build_task_results_payload(
         post["reaction_people"] = merged_people
         post["saved_comments"] = comments_by_post.get((material_run_id, *key), [])
         platform_key = source_meta.get(post.get("source_id"), {}).get("platform_key")
+        if (
+            can_view_source
+            and post.get("source_id") in allowed_all_sources
+            and source_meta.get(post["source_id"], {}).get("source_type") == "search"
+            and _permits(identity, "source", ActionType.CREATE)
+        ):
+            post["add_source_url"] = _discovered_source_link(platform_key, post)
         is_vk_post = bool(
             can_view_source
             and platform_key == "vk"

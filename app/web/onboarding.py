@@ -21,7 +21,7 @@ async def onboarding(request: Request):
         has_task = bool((await task_service.list(limit=1))["items"])
     except PermissionError:
         has_task = False
-    sources_count = await Source.objects.filter(is_active=True).values(func.count(Source.id)).scalar(0)
+    sources_count = await Source.objects.filter(Source.in_directory(), is_active=True).values(func.count(Source.id)).scalar(0)
 
     from app.models.collection.platform import Platform
     from app.types import SourceType

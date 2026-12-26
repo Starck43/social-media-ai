@@ -28,11 +28,10 @@ async def test_phrases_filter_bound_sources(platform):
         fields.append(("search_everywhere", "yes"))
         plan, _ = await task_editor.social_plan(object(), (1, 1, "admin"), FormData(fields))
         discovery = plan["steps"][0]["parameters"]["collection"].get("discovery", {})
-        assert bool(discovery.get("queries")) == (platform == "vk")
-        if platform == "vk":
-            assert discovery["people"] and discovery["communities"]
-            with pytest.raises(ValueError, match="discovery_needs_phrases"):
-                await task_editor.social_plan(object(), (1, 1, "admin"), FormData(fields[:2] + fields[-1:]))
+        assert not discovery.get("queries")
+        assert plan["steps"][0]["parameters"]["search_platforms"] == []
+        unfiltered, _ = await task_editor.social_plan(object(), (1, 1, "admin"), FormData(fields[:2]))
+        assert unfiltered["steps"][0]["parameters"]["collection"]["queries"] == []
 
 
 def test_picker_submission_in_both_surfaces():
@@ -44,8 +43,8 @@ def test_picker_submission_in_both_surfaces():
     ]
     rows.append(dict(id=11, platform="vk", name="old-query", source_type="search", query_anchor=True))
     bound = macro.sources(rows, catalog, ["vk"], [11], {}, {"search_everywhere": "yes", "source_types": ["group"]})
-    assert 'name="source_ids" value="11" checked' in bound and "Сохранённый поиск" in bound
-    assert 'name="source_types" value="group"' in bound
+    assert 'name="source_ids" value="11"' not in bound and "old-query" not in bound
+    assert 'name="source_types"' not in bound
     css = "".join((ROOT / f"app/static/css/{name}.css").read_text() for name in ("ui", "shell", "task-editor"))
     scripts = "".join(
         f"<script>{(ROOT / f'app/static/js/{name}.js').read_text()}</script>"
@@ -76,13 +75,15 @@ def test_picker_submission_in_both_surfaces():
             assert page.locator("input[name=source_ids]:checked").input_value() == "7"
             page.locator("[data-source-search]").fill("Группа 1")
             assert page.locator("[data-source-platform]:visible").count() == 2
-            page.locator("[data-vk-expand] label").click()
+            page.locator('[name="queries"]').fill("Киров")
+            assert "выбран" in page.locator("[data-scope-hint]").inner_text()
             page.locator("#social-match-trigger").click()
             page.locator('[data-popover-option="all"]').click()
             data = page.evaluate("Array.from(new FormData(document.querySelector('form')))")
             assert (
                 ["source_ids", "7"] in data
-                and ["search_everywhere", "yes"] in data
+                and ["queries", "Киров"] in data
+                and all(key != "search_everywhere" for key, _ in data)
                 and ["queries_match", "all"] in data
             )
             page.locator("input[value=vk]").press("Space")

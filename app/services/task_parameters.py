@@ -171,8 +171,28 @@ class SocialReadParameters(ParameterBlock):
     """
 
     collection: CollectionParameters
+    # Absent in older plans which used an independent discovery phrase list.
+    search_platforms: list[Literal["vk", "telegram"]] | None = None
     window: ReadWindow | None = None
+
     goal: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def check_search(self):
+        platforms = self.search_platforms
+        if platforms is None and "search_platforms" in self.model_fields_set:
+            raise ValueError("invalid_search_scope")
+        if platforms is not None:
+            discovery = self.collection.discovery
+            if (
+                len(platforms) != len(set(platforms))
+                or (platforms and not self.collection.queries)
+                or discovery.get("queries")
+                or ("vk" not in platforms and discovery.get("city"))
+                or (platforms and not (discovery.get("people") and discovery.get("communities")))
+            ):
+                raise ValueError("invalid_search_scope")
+        return self
 
 
 class MailReadParameters(ParameterBlock):

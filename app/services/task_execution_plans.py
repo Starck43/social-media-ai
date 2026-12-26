@@ -55,7 +55,7 @@ from app.services.task_parameters import (
     social_read_parameters,
 )
 from app.services.task_plans import parse_task_plan
-from app.types import ActionType
+from app.types import ActionType, SourceType
 
 SCENARIO_FIELDS = (
     "id",
@@ -647,6 +647,7 @@ async def _dynamic_sources(session, identity, social):
         .join(Platform)
         .where(
             Source.available_for_task_binding(identity[0]),
+            Source.source_type != SourceType.SEARCH,
             or_(Source.owner_user_id == identity[1], Source.owner_user_id.is_(None)),
             Platform.platform_type.in_(platforms),
             Platform.is_active.is_(True),
@@ -684,9 +685,14 @@ async def _dynamic_sources(session, identity, social):
 
 def _step_vk_required_methods(step) -> frozenset[str]:
     """VK methods one authored collect step will call, from its collection intent."""
+    from app.services.collection.intent import platform_collection
+
     parameters = step.parameters or {}
     try:
-        intent = parse_collection_intent({"collection": parameters.get("collection")})
+        block = platform_collection(parameters, "vk")
+        if "search_platforms" in parameters and "vk" not in parameters["search_platforms"]:
+            block = {**block, "queries": []}
+        intent = parse_collection_intent({"collection": block})
     except CollectionIntentError as error:
         code = str(error)
         raise ExecutionPlanError(code if code in COLLECTION_ERROR_TEXT else "invalid_execution_plan") from None
@@ -705,12 +711,56 @@ def _binding_vk_required_methods(plan) -> dict[str, frozenset[str]]:
     return {name: frozenset(methods) for name, methods in required.items()}
 
 
-async def _validate_resources(session, identity, plan):
+async def validate_social_scope(session, identity, task_id, plan, step):
+    """Verify inferred provider scope against authorized rows, including on scheduled replay."""
+    params = step.parameters or {}
+    if step.operation not in {"social.collect", "social.cached"} or not step.bindings:
+        return
+    requested = params.get("search_platforms")
+    bindings = [b for b in plan.bindings if b.name in step.bindings]
+    rows = {
+        s.id: s
+        for s in await session.scalars(
+            select(Source).where(Source.tenant_id == identity[0], Source.id.in_([b.resource_id for b in bindings]))
+        )
+    }
+    found = set()
+    for binding in bindings:
+        source = rows.get(binding.resource_id)
+        if source is None:
+            raise ExecutionPlanError("resource_unavailable")
+        provider = task_capabilities.CAPABILITIES[binding.capability].provider
+        technical = source.source_type == SourceType.SEARCH and source.external_id.startswith("discovery:")
+        if technical:
+            expected = f"discovery:{identity[1]}:{task_id}"
+            grant = binding.selection().telegram_grant
+            if grant:
+                expected += f":{grant.grant_id}:{grant.authorization_revision}"
+            if (
+                step.operation != "social.collect"
+                or source.external_id != expected
+                or source.owner_user_id != identity[1]
+                or provider not in (requested or ())
+                or provider in found
+                or (source.params or {}).get("query")
+            ):
+                raise ExecutionPlanError("resource_unavailable")
+            found.add(provider)
+        elif requested is not None and (source.source_type == SourceType.SEARCH or provider in requested):
+            raise ExecutionPlanError("invalid_step_parameters")
+    if set(requested or ()) != found:
+        raise ExecutionPlanError("invalid_step_parameters")
+
+
+async def _validate_resources(session, identity, plan, *, task_id=None):
     from app.services.task_run_effect_preview import effect_preview_resources
 
     # Shared by draft preview, publication, admission and revision restore.
     with effect_preview_resources(plan):
-        return await _validate_plan_resources(session, identity, plan)
+        resources = await _validate_plan_resources(session, identity, plan)
+        for step in plan.steps:
+            await validate_social_scope(session, identity, task_id, plan, step)
+        return resources
 
 
 async def _validate_plan_resources(session, identity, plan):
@@ -995,7 +1045,7 @@ class ExecutionPlanService:
         plan, expanded = await _parse_preview_plan_for_actor(session, identity, raw_json)
         validate_authored_parameters(plan)
         rows = await _active_scenarios(session, identity, plan, validate_types=True)
-        await _validate_resources(session, identity, plan)
+        await _validate_resources(session, identity, plan, task_id=task_id)
         _revision_definition(plan, rows)
         from app.services.task_run_operations import OPERATIONS as runtime_operations
 
@@ -1061,7 +1111,7 @@ class ExecutionPlanService:
 
             await web_research_service.check_plan_access(session, identity, plan)
         rows = await _active_scenarios(session, identity, plan, validate_types=True)
-        await _validate_resources(session, identity, plan)
+        await _validate_resources(session, identity, plan, task_id=task_id)
         previous = await self._revision(session, task)
         revision = 1 if previous is None else previous.revision + 1
         definition = json.loads(_revision_definition(plan, rows, methodology_overrides=methodology_overrides))
@@ -1237,7 +1287,7 @@ class ExecutionPlanService:
         if actual != {binding.name: _binding_values(binding) for binding in plan.bindings}:
             raise ExecutionPlanError("resource_unavailable")
         await _active_scenarios(session, identity, plan)
-        resources = await _validate_resources(session, identity, plan)
+        resources = await _validate_resources(session, identity, plan, task_id=task_id)
         return AdmissionPlan(
             PlanReference(task.id, stored.revision, task.version),
             plan,
@@ -2020,7 +2070,7 @@ class ExecutionPlanService:
         target_plan = parse_execution_plan(_encode(target_def["plan"]))
 
         await _active_scenarios(session, identity, target_plan)
-        await _validate_resources(session, identity, target_plan)
+        await _validate_resources(session, identity, target_plan, task_id=task_id)
 
         payer_id = target_def.get("payer_user_id")
         if any(OPERATIONS[step.operation].llm for step in target_plan.steps) and not target_plan.dry_run:

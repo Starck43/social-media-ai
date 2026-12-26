@@ -24,8 +24,8 @@
             "web_max_bytes", "web_timeout_seconds", "web_save_evidence",
             "web_data_boundary", "web_scenario_id", "web_target_brands", "web_target_competitors", "web_target_hashtags", "web_target_influencer_names", "web_target_keywords_list", "web_target_topic_list", "web_result_hint",
             "work_scope", "work_status", "work_query", "work_max_items",
-            "task_type", "platform", "platforms", "source_ids", "source_types", "usernames",
-            "queries", "queries_match", "city", "city_id", "search_everywhere",
+            "task_type", "platform", "platforms", "source_ids", "usernames",
+            "queries", "queries_match", "city", "city_id",
             "window_type", "start_date", "end_date",
             "scenario_id", "collection_details_present", "collection_content_types", "collection_engagement_types",
             "schedule_type", "schedule_time", "schedule_cron",
@@ -33,7 +33,7 @@
         ];
 
         function selectedPlatforms() {
-            const boxes = Array.from(form.querySelectorAll('input[name="platforms"]:checked'));
+            const boxes = Array.from(form.querySelectorAll('input[name="platforms"]:checked:enabled'));
             if (boxes.length) return boxes.map((input) => input.value);
             const radio = form.querySelector('input[name="platform"]:checked');
             return radio ? [radio.value] : [];
@@ -56,7 +56,6 @@
             for (const key of DRAFT_FIELDS) {
                 if (
                     key === "source_ids" ||
-                    key === "source_types" ||
                     key === "platforms" ||
                     key === "collection_content_types" ||
                     key === "collection_engagement_types"
@@ -111,7 +110,6 @@
                 const val = parsed[key];
                 if (
                     key === "source_ids" ||
-                    key === "source_types" ||
                     key === "platforms" ||
                     key === "collection_content_types" ||
                     key === "collection_engagement_types"
@@ -130,10 +128,6 @@
                     continue;
                 }
                 const ctrl = field(key);
-                if (key === "search_everywhere" && ctrl) {
-                    ctrl.checked = val === "yes";
-                    continue;
-                }
                 if (ctrl && typeof val === "string" && "value" in ctrl) {
                     ctrl.value = val;
                     const picker = ctrl.closest?.("[data-popover-select]");
@@ -287,10 +281,7 @@
                     sourcesHeading.textContent = "Источники и параметры сбора";
                 }
             }
-            const tgBox = form.querySelector("[data-telegram-discovery]");
-            if (tgBox) {
-                tgBox.hidden = !platforms.includes("telegram");
-            }
+            form.dispatchEvent(new CustomEvent("task-editor:scope"));
             const windowType = value("window_type") || "since";
             const windowFields = form.querySelector("[data-window-fields]");
             if (windowFields) windowFields.hidden = false;
@@ -396,39 +387,11 @@
                 return false;
             }
             if (active === "sources") {
-                const visibleSourceInputs = sourceChoices
-                    .map((choice) => choice.querySelector("input"))
-                    .filter((input) => input && !input.disabled);
-                const hasSelectedSource = visibleSourceInputs.some((input) => input.checked);
-                const hasUsernames = Boolean(value("usernames").trim());
-                const hasQueries = Boolean(value("queries").trim());
-                const hasDiscoveryPlatform = platforms.includes("vk") || platforms.includes("telegram");
-                if (hasDiscoveryPlatform) {
-                    if (!hasQueries && (form.querySelector('[name="search_everywhere"]:checked:enabled') ||
-                        form.querySelector('[data-query-anchor="yes"] input:checked:enabled'))) {
-                        const phrases = field("queries");
-                        phrases.setCustomValidity(
-                            platforms.includes("telegram") && !platforms.includes("vk")
-                                ? "Введите фразу для поиска в Telegram."
-                                : "Введите фразу для поиска ВКонтакте."
-                        );
-                        phrases.reportValidity();
-                        return false;
-                    }
-                    if (!hasSelectedSource && !hasUsernames && !hasQueries) {
-                        const anchor = visibleSourceInputs[0] || field("usernames") || field("queries");
-                        if (anchor) {
-                            anchor.setCustomValidity("Выберите хотя бы один источник, укажите username или введите поисковые фразы.");
-                            anchor.reportValidity();
-                        }
-                        return false;
-                    }
-                } else if (!hasSelectedSource && !hasUsernames) {
-                    const anchor = visibleSourceInputs[0] || field("usernames");
-                    if (anchor) {
-                        anchor.setCustomValidity("Выберите хотя бы один источник или укажите username.");
-                        anchor.reportValidity();
-                    }
+                const error = form.querySelector("[data-social-search]")?.dataset.scopeError;
+                if (error) {
+                    const input = field("queries");
+                    input.setCustomValidity(error);
+                    input.reportValidity();
                     return false;
                 }
             }
@@ -498,7 +461,7 @@
             if (name === "task_type") {
                 for (const choice of sourceChoices) choice.querySelector("input").checked = false;
             }
-            for (const input of form.querySelectorAll('input[name="platforms"], input[name="platform"], input[name="source_ids"], input[name="source_types"], textarea[name="usernames"], textarea[name="queries"], input[name="start_date"], input[name="end_date"]')) {
+            for (const input of form.querySelectorAll('input[name="platforms"], input[name="platform"], input[name="source_ids"],  textarea[name="usernames"], textarea[name="queries"], input[name="start_date"], input[name="end_date"]')) {
                 input.setCustomValidity("");
             }
             updateChoices();
@@ -770,9 +733,6 @@ function bindDiscovery(form) {
             if (platform === "vk" && field("city")) {
                 params.set("city", field("city").value);
             }
-            for (const input of form.querySelectorAll('input[name="source_types"]')) {
-                if (!input.disabled) params.append("source_types", input.value);
-            }
             if (source) params.set("source_id", source.value);
             if (platform === "vk" && field("city_id")?.value) params.set("city_id", field("city_id").value);
             try {
@@ -844,6 +804,20 @@ function bindDiscovery(form) {
                         const span = document.createElement("span");
                         span.textContent = labelText;
                         li.append(span);
+                    }
+                    if (item.kind === "community" && output.hasAttribute("data-save-community")) {
+                        const address = platform === "vk" ? "club" + Math.abs(item.numeric_id) : item.screen_name;
+                        if (platform === "vk" ? /^club[1-9]\d*$/.test(address) : /^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(address || "")) {
+                            const add = document.createElement("a");
+                            add.href = "/web/sources/new?" + new URLSearchParams({
+                                platform, source_type: platform === "vk" ? "group" : "channel", external_id: address,
+                            });
+                            add.target = "_blank";
+                            add.rel = "noopener noreferrer";
+                            add.className = "ui-button ui-button-quiet";
+                            add.textContent = "Добавить в источники";
+                            li.append(add);
+                        }
                     }
                     list.append(li);
                 }

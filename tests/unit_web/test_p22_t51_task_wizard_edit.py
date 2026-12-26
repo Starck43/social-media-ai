@@ -497,12 +497,8 @@ def test_req3_req4_req5_custom_listbox_collect_only_direct_save_and_full_edit_fo
     assert "Мастер настройки" not in edit_pane
     assert "Поручить агенту" not in edit_pane
     assert "Только собрать публикации" in edit_pane
-    # Req 3: Scenario picker uses custom listbox (popover_select), NOT native <select name="scenario_id">
-    assert 'role="listbox"' in edit_pane
-    assert "<select" not in edit_pane.split('id="edit-task-scenario-popover"', 1)[0].split("Сценарий анализа", 1)[1]
+    assert "edit-task-scenario" not in edit_pane
     assert 'name="scenario_id" value=""' in edit_pane
-    assert 'data-popover-option="5"' in edit_pane
-
     # Req 5: All fields manually editable on Edit tab
     assert 'name="platforms" value="vk"' in edit_pane
     assert 'name="platforms" value="telegram"' in edit_pane

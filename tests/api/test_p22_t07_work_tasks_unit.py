@@ -39,6 +39,8 @@ EXPECTED = {
     ("GET", "/tasks/{task_id}/plan"),
     ("GET", "/tasks/{task_id}/plan/revisions"),
     ("POST", "/tasks/{task_id}/plan/sync-scenario"),
+    ("POST", "/tasks/{task_id}/plan/instruction-template/preview"),
+    ("POST", "/tasks/{task_id}/plan/instruction-template"),
     ("POST", "/tasks/{task_id}/plan/rollback"),
     ("GET", "/tasks/runs/{run_id}/results"),
     ("GET", "/tasks/{task_id}/results"),

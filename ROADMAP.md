@@ -16,7 +16,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 ### Priority P0
 
 
-- [P22-T159](docs/tasks/p22-t159.md) Instruction templates and unified task controls — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b39c-5f9e-7821-9e72-2727ba7bdf9b) · `P1` · `C4`
+- [P22-T159](docs/tasks/p22-t159.md) Instruction templates and unified task controls — **READY** · Codex · [dialogue](codex://threads/01a2b39c-5f9e-7821-9e72-2727ba7bdf9b) · `P1` · `C4`
 - [P22-T85](docs/tasks/p22-t85.md) Retire AgentTask after T98–101 and private custody proof — **IN_PROGRESS** · Astra · `Sentinel_578510a59f648191bb49cec0eaae261a` · `P0` · `C5`
 - [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Astra · `Sentinel_9385f3090ec081919a038cc2bbfd8f51` · `P0` · `C5`
 

@@ -1,0 +1,20 @@
+{% from "web/_pickers.html" import popover_select %}
+{% if has_type_settings | default(false) %}
+    {% set templates = namespace(options=[('saved', 'Сохранённая версия · ' ~ (task.get('scenario_name') or 'Только сбор'), 'Отменить изменения')]) %}
+    {% if methodology_panel %}
+        {% set templates.options = templates.options + [('off', 'Только собрать публикации', 'Отключить анализ')] %}
+    {% endif %}
+    {% for sid, title in _automation.get('scenarios', []) %}
+        {% if (_automation.get('scenario_task_types') or {}).get(sid|string, 'social') == 'social' %}
+            {% set templates.options = templates.options + [(sid|string, title, (_automation.get('scenario_descriptions') or {}).get(sid|string, ''))] %}
+        {% endif %}
+    {% endfor %}
+    {% if templates.options|length > 1 %}
+    <div class="task-methodology-field" data-instruction-picker data-version="{{ task.version }}"
+         data-preview-url="/web/tasks/{{ task.id }}/instruction-template{{ _emb_q }}">
+        <span class="task-methodology-label">Шаблон инструкции</span>
+        {{ popover_select('', 'instruction-template', templates.options, 'saved', allow_empty=false, label='Шаблон инструкции', searchable=true, work=true) }}
+        <p class="task-editor-meta" role="status" data-template-status></p>
+    </div>
+    {% endif %}
+{% endif %}

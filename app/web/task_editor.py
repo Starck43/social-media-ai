@@ -1503,6 +1503,9 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
         "actor_user_id": identity[1],
         "actor_username": actor_username,
     }
+    social = form.get("task_type") == "social"
+    if social and old_sids != new_sids:
+        raise ValueError("invalid_scenario")
     if old_meta.get("is_task_override") and old_sids and old_sids == new_sids:
         old_scenarios = (old_def.get("methodology") or {}).get("scenarios") or {}
         sid = int(old_sids[-1])

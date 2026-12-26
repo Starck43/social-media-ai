@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent import runtime
-from app.agent.confirmation import make_pending_intent, pending_rejection
+from app.agent.confirmation import make_pending_intent, pending_rejection, task_command_refusal
 from app.agent.identity import RuntimeIdentity
 from app.agent.tools import TOOL_REGISTRY, call_tool, tool_specs
 
@@ -38,6 +38,15 @@ def _chat(chat_id="task:17:10"):
         ("work_task_create", {"task": {"title": "copy"}}),
         ("work_task_publish", {"task_id": 18, "expected_version": 3, "plan": {}, "launch_request_key": "manual-1"}),
         ("work_task_edit", {"task_id": 18, "changes": {"title": "other"}}),
+        (
+            "work_task_instruction_template_apply",
+            {
+                "task_id": 18,
+                "scenario_id": 2,
+                "expected_version": 3,
+                "expected_template_signature": "reviewed",
+            },
+        ),
         ("work_task_run", {"task_id": 18, "request_key": "other", "expected_revision": 2}),
         ("work_task_run", {"task_id": 17, "request_key": "unpinned"}),
         ("work_task_run", {"task_id": 17, "request_key": "boolean", "expected_revision": True}),
@@ -64,6 +73,10 @@ def test_card_rejects_staging_and_previous_intents_but_main_keeps_card_commands(
         ),
         ("work_task_run", {"expected_revision": 2, "request_key": "reviewed"}),
         ("work_task_schedule", {"expected_version": 3, "revision": 2, "enabled": True}),
+        (
+            "work_task_instruction_template_apply",
+            {"scenario_id": None, "expected_version": 3, "expected_template_signature": None},
+        ),
     ],
 )
 def test_current_card_retains_its_one_actor_bound_confirmation(name, args):
@@ -111,9 +124,26 @@ async def test_card_filters_creation_and_requires_reviewed_revision():
     assert {"work_task_publish", "work_task_run", "work_task_schedule", "task_vk_connections"} <= card.keys()
     assert "expected_revision" in card["work_task_run"]["parameters"]["required"]
     assert "expected_revision" not in main["work_task_run"]["parameters"]["required"]
+    assert {"work_task_instruction_template_preview", "work_task_instruction_template_apply"} <= card.keys()
     for name in RETIRED | {"work_task_create"}:
         reply, stop = await runtime._dispatch_or_stage(_chat(), name, {}, "call", ACTOR)
         assert stop and "карточк" in reply
+
+
+def test_instruction_draft_preview_belongs_to_the_open_card():
+    tool = TOOL_REGISTRY["work_task_instruction_template_preview"]
+    assert not tool.confirm
+    assert task_command_refusal(_chat(), tool, {"task_id": 17, "scenario_id": 2}) is None
+    assert task_command_refusal(_chat(), tool, {"task_id": 18, "scenario_id": 2})
+
+
+def test_confirmation_names_the_instruction_template_action():
+    name = "work_task_instruction_template_apply"
+    switch = runtime._human_confirmation(name, {"task_id": 17, "scenario_id": 2})
+    assert "сценария №2" in switch and "ревизии задачи №17" in switch
+    assert "с оплатой анализа при запуске" in switch
+    disable = runtime._human_confirmation(name, {"task_id": 17, "scenario_id": None})
+    assert "отключить анализ" in disable and "задаче №17" in disable
 
 
 @pytest.mark.asyncio

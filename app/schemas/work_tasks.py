@@ -398,6 +398,33 @@ class PlanRestored(BusinessSchema):
     rolled_back_from: StrictInt = Field(gt=0)
 
 
+class InstructionTemplateSelection(BusinessSchema):
+    scenario_id: StrictInt | None = Field(gt=0)
+
+
+class InstructionTemplateApply(TaskVersion):
+    scenario_id: StrictInt | None = Field(gt=0)
+    expected_template_signature: str | None = Field(min_length=1, max_length=128)
+
+
+class InstructionTemplatePreview(BusinessSchema):
+    task_id: StrictInt = Field(gt=0)
+    task_version: StrictInt = Field(gt=0)
+    revision: StrictInt = Field(gt=0)
+    scenario_id: StrictInt | None = Field(gt=0)
+    template_signature: str | None
+    methodology: dict | None
+
+
+class InstructionTemplateSaved(BusinessSchema):
+    task_id: StrictInt = Field(gt=0)
+    task_version: StrictInt = Field(gt=0)
+    revision: StrictInt = Field(gt=0)
+    scenario_id: StrictInt | None = Field(gt=0)
+    is_task_override: bool
+    diff_tags: list[str]
+
+
 class ScenarioSync(BusinessSchema):
     status: Literal["synced", "unchanged"]
     task_id: StrictInt = Field(gt=0)

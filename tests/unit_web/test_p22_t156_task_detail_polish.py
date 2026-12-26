@@ -158,18 +158,16 @@ def test_social_instruction_action_keeps_existing_permissions_and_real_setup_ent
                 expect(panel.get_by_text("Версия v3 · используется в задаче")).to_be_visible()
             if state == "unconfigured":
                 expect(wizard).to_be_visible()
-                assert wizard.evaluate(
-                    """a => {
+                assert wizard.evaluate("""a => {
                         const p = a.closest('aside').getBoundingClientRect();
                         const c = a.closest('.task-methodology-setup-content').getBoundingClientRect();
                         return Math.abs((p.left + p.right - c.left - c.right) / 2) < 2 &&
                             getComputedStyle(a.closest('.task-methodology-setup-content')).alignContent === 'center';
-                    }"""
-                )
+                    }""")
                 with page.expect_popup() as popup:
                     wizard.click()
                 step = popup.value.locator('[data-task-step="scenario"]')
-                expect(step.get_by_role("heading", name="Сценарий анализа")).to_be_visible()
+                expect(step.get_by_role("heading", name="Инструкция для агента")).to_be_visible()
                 expect(step.get_by_text("Синтетический сценарий", exact=True)).to_have_count(1)
                 expect(step.get_by_text("Создать и выбрать", exact=True)).to_have_count(0)
                 popup.value.close()

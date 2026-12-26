@@ -10,6 +10,32 @@
         const assignee = field("assignee_id");
         const sourceChoices = () => Array.from(form.querySelectorAll("[data-source-platform]"));
 
+        const instruction = form.querySelector("[data-wizard-instruction]");
+        async function previewInstruction() {
+            if (!instruction) return;
+            const id = value("scenario_id");
+            instruction.hidden = !id;
+            const output = instruction.querySelector("[data-wizard-preview]");
+            if (output.dataset.scenario === id) return;
+            output.replaceChildren();
+            output.dataset.scenario = "";
+            if (!instruction.open || !id) return;
+            output.dataset.scenario = id;
+            output.textContent = "Загрузка инструкции…";
+            try {
+                const response = await fetch("/web/scenarios/" + encodeURIComponent(id) + "/preview", {cache: "no-store"});
+                if (!response.ok || response.redirected) throw new Error();
+                const html = await response.text();
+                if (output.dataset.scenario !== id) return;
+                const doc = new DOMParser().parseFromString(html, "text/html");
+                output.replaceChildren(...doc.body.childNodes);
+            } catch {
+                if (output.dataset.scenario !== id) return;
+                output.dataset.scenario = "";
+                output.textContent = "Не удалось загрузить инструкцию.";
+            }
+        }
+        instruction?.addEventListener("toggle", previewInstruction);
         const stepper = form.querySelector("[data-wizard-stepper]");
         const mainHint = form.querySelector("[data-main-hint]");
         const draftStatus = form.closest(".task-editor")?.querySelector("[data-draft-status]");
@@ -319,6 +345,7 @@
             for (const box of form.querySelectorAll("[data-web-query]")) box.hidden = webMode === "urls";
             for (const box of form.querySelectorAll("[data-web-urls]")) box.hidden = ["global", "query","exa"].includes(webMode);
             const scenario = Boolean(value("scenario_id"));
+            previewInstruction();
             const noScenarioNote = form.querySelector("[data-no-scenario-note]");
             if (noScenarioNote) noScenarioNote.hidden = scenario;
             const payer = form.querySelector("[data-analysis-only]");

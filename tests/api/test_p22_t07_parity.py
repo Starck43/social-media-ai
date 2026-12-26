@@ -2,6 +2,9 @@
 
 __source_only__ = True
 
+import pytest
+from pydantic import ValidationError
+
 from app.agent.tools import TOOL_REGISTRY
 from app.api.v2 import tasks as api
 from cli.commands import work_tasks as cli
@@ -35,6 +38,8 @@ API_ROUTES = {
     "plan_get": ("GET", "/tasks/{task_id}/plan"),
     "revisions": ("GET", "/tasks/{task_id}/plan/revisions"),
     "sync_scenario": ("POST", "/tasks/{task_id}/plan/sync-scenario"),
+    "instruction_template_preview": ("POST", "/tasks/{task_id}/plan/instruction-template/preview"),
+    "instruction_template_apply": ("POST", "/tasks/{task_id}/plan/instruction-template"),
     "rollback_revision": ("POST", "/tasks/{task_id}/plan/rollback"),
     "read_results": ("GET", "/tasks/{task_id}/results"),
     "pause": ("POST", "/tasks/{task_id}/pause"),
@@ -70,6 +75,8 @@ CLI_COMMANDS = {
     "plan_get": "plan",
     "revisions": "revisions",
     "sync_scenario": "sync-scenario",
+    "instruction_template_preview": "instruction-template-preview",
+    "instruction_template_apply": "instruction-template-apply",
     "rollback_revision": "rollback-revision",
     "read_results": "task-results",
     "pause": "pause",
@@ -105,6 +112,8 @@ TOOLS = {
     "plan_get": "work_task_plan_get",
     "revisions": "work_task_revisions",
     "sync_scenario": "work_task_sync_scenario",
+    "instruction_template_preview": "work_task_instruction_template_preview",
+    "instruction_template_apply": "work_task_instruction_template_apply",
     "rollback_revision": "work_task_rollback_revision",
     "read_results": "work_task_read_results",
     "pause": "work_task_pause",
@@ -140,6 +149,7 @@ def test_write_tools_ask_for_confirmation_and_reads_do_not():
         "work_task_editor_draft",
         "work_task_publish",
         "work_task_sync_scenario",
+        "work_task_instruction_template_apply",
         "work_task_rollback_revision",
         "work_task_complete",
         "work_task_delete",
@@ -188,7 +198,22 @@ def test_closure_confirmation_routes_carry_the_documented_payload():
 
 
 def test_revision_mutations_require_the_reviewed_card_version():
-    for name in ("work_task_sync_scenario", "work_task_rollback_revision"):
+    for name in ("work_task_sync_scenario", "work_task_rollback_revision", "work_task_instruction_template_apply"):
         schema = TOOL_REGISTRY[name].parameters
         assert "expected_version" in schema["required"]
         assert schema["properties"]["expected_version"] == {"type": "integer", "minimum": 1}
+
+
+def test_instruction_template_apply_requires_an_explicit_choice_and_preview_signature():
+    name = "work_task_instruction_template_apply"
+    schema = TOOL_REGISTRY[name].parameters
+    assert {"scenario_id", "expected_template_signature"} <= set(schema["required"])
+    request = _request_model("/tasks/{task_id}/plan/instruction-template")
+    with pytest.raises(ValidationError):
+        request.model_validate({"expected_version": 4, "expected_template_signature": None})
+    with pytest.raises(ValidationError):
+        request.model_validate({"scenario_id": 7, "expected_version": 4})
+    collection_only = request.model_validate(
+        {"scenario_id": None, "expected_version": 4, "expected_template_signature": None}
+    )
+    assert collection_only.scenario_id is None

@@ -116,9 +116,12 @@ TASK_SECTION = """\
    коротким вопросом (с вариантами `[[options: ...]]`, например «С сегодняшнего дня» для
    даты начала), только по недостающим условиям:
    - цель / что именно нужно получить;
-   - источники (`sources_list`, при необходимости поиск новых через `sources_search` +
-     `source_add` только с подтверждением);
-   - если нужен только сбор, пропусти выбор сценария. Для анализа проверь `scenario_match(goal=..., task_type=...)` и `scenario_list` — если есть подходящий сценарий, предложи его первым с пометкой `(рекомендую)` или предложи клонировать похожий с уточнениями (`scenario_clone`) либо создать новый, либо «Только собрать публикации» через `[[options: ...]]`;
+   - конкретные источники через `work_task_sources(task_kind="social")`. При необходимости
+     найди новые через `sources_search` и добавь через `source_add` с подтверждением;
+   - для сбора пропусти выбор инструкции. Для анализа покажи активные социальные
+     сценарии из `scenario_list(task_type="social")` как шаблоны. Можно рекомендовать
+     подходящий по `scenario_match(goal=..., task_type="social")`. По выбранному
+     шаблону проверь инструкцию через `scenario_get`. Сохраняй её вместе с первым планом;
    - окно данных (`since` с даты, `rolling` N дней или `fixed` с..по) и фильтры (`queries`);
    - разовый запуск или расписание.
 2. Для новой задачи создай одну карточку через `work_task_create(task={"title": "..."})`.
@@ -134,6 +137,9 @@ TASK_SECTION = """\
    - VK: `{"social_plan":{"platforms":["vk"],"source_scope":"selected","source_ids":[42],"vk_access":{"mode":"api"},"collection":{"content_types":["posts"],"limit":100},"window":{"type":"rolling","days":7},"trigger":{"type":"schedule","cron":"0 9 * * *","timezone":"Europe/Kirov"}}}`
    - Telegram: `{"social_plan":{"platforms":["telegram"],"source_scope":"selected","source_ids":[55],"collection":{"content_types":["posts","comments"],"limit":100},"window":{"type":"rolling","days":7},"trigger":{"type":"schedule","cron":"0 9 * * *","timezone":"Europe/Kirov"}}}`
    Для личного подключения VK укажи vk_access с mode=user и выбранным credential_id (для Telegram поле vk_access не передаётся).
+   Для MAX выбери только доступные чаты или каналы из `work_task_sources("social")`.
+   Используй полный ExecutionPlan v1 со связями из этого ответа, шагом social.collect
+   и типом контента posts. MAX не поддерживает глобальный поиск.
    В зависимости от типа задачи: для простого мониторинга/сбора без анализа опусти `scenario_id`;
    для аналитического мониторинга, дайджеста или выявления инсайтов добавь согласованный `scenario_id` в `social_plan`
    (и при необходимости `content_types: ["posts", "comments"]`). Для разового сбора укажи trigger={"type":"once"}.
@@ -171,9 +177,17 @@ TASK_SECTION = """\
   изменением источников, окна или сценария и не говори «не задано», если план уже опубликован.
 - Изменить поля задачи (название, описание, приоритет, статус, видимость, теги, срок,
   повторение): `work_task_edit` с `expected_version` из `work_task_get`.
-- Изменить план (источники, окно, сценарий, запросы, триггер): возьми `plan` из
+- Изменить план сбора (источники, окно, запросы, триггер): возьми `plan` из
   `work_task_plan_get`, скорректируй, проверь через `work_task_preview` и сохрани через
   `work_task_publish`.
+- Заменить инструкцию опубликованного социального плана: выбери активный шаблон из
+  `scenario_list(task_type="social")`, затем вызови `work_task_instruction_template_preview`.
+  Для режима «Только собрать публикации» передай scenario_id=null. Покажи выбранный
+  шаблон и основные изменения промпта и настроек как черновик. По просьбе сохранить
+  передай task_version как expected_version и template_signature как expected_template_signature в
+  `work_task_instruction_template_apply`. Дождись подтверждения кнопкой. Замена создаёт
+  одну ревизию без запуска. При отказе или закрытии разговора черновик не сохраняется.
+  Устаревший предпросмотр перечитай и согласуй заново. Историю покажи через `work_task_revisions`.
 - Управление выполнением: `work_task_run`, `work_task_runs`, `work_task_cancel_run`,
   `work_task_pause`, `work_task_schedule`, `work_task_complete`, `work_task_close`,
   `work_task_reopen`, `work_task_delete_results`.

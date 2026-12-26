@@ -336,6 +336,8 @@
         const more = fields.querySelector("[data-source-more]");
         const phrases = section.querySelector('[name="queries"]');
         const addresses = fields.querySelector('[name="usernames"]');
+        const addressRow = fields.querySelector("[data-source-address-row]");
+        const addressToggle = addressRow.querySelector("[data-source-address-toggle]");
         const city = fields.querySelector("[data-vk-city-box], [data-inline-vk-city]");
         const tgDiscovery = fields.querySelector("[data-telegram-discovery]");
         const pageSize = 6;
@@ -372,11 +374,13 @@
             const labels = {vk: "ВКонтакте", telegram: "Telegram", max: "MAX"};
             const onlyMax = active.size === 1 && active.has("max");
             fields.querySelector("[data-max-setup]").hidden = !active.has("max");
-            addresses.closest("label").hidden = addresses.disabled = onlyMax;
+            addressRow.hidden = onlyMax;
+            if (addressToggle) addressToggle.disabled = onlyMax;
+            addresses.disabled = onlyMax || Boolean(addressToggle && !addressToggle.checked);
             const engagement = fields.querySelector("[data-collection-details-box]");
             if (engagement) engagement.hidden = engagement.disabled = onlyMax;
             let invalidAddress = false;
-            for (const address of (onlyMax ? "" : addresses.value).trim().toLowerCase().split(/[,\s]+/).filter(Boolean)) {
+            for (const address of (addresses.disabled ? "" : addresses.value).trim().toLowerCase().split(/[,\s]+/).filter(Boolean)) {
                 const provider = /^(?:@|-100|(?:https?:\/\/)?t\.me\/)/.test(address) ? "telegram"
                     : /^(?:(?:https?:\/\/)?(?:m\.)?vk\.com\/|(?:club|public|event|id)\d+$)/.test(address) ? "vk"
                     : active.size === 1 ? [...active][0] : "";
@@ -462,39 +466,10 @@
 
     }
 
-    function syncCollectionDetailsFromScenario(container, scenarioId) {
-        const box = container?.querySelector("[data-collection-details-box]");
-        if (!box) return;
-        let defaultsMap = {};
-        try {
-            defaultsMap = JSON.parse(box.dataset.scenarioDefaults || "{}");
-        } catch (_) {
-            defaultsMap = {};
-        }
-        const defaults = defaultsMap[String(scenarioId || "")] || {};
-        const commentsBox = box.querySelector('input[name="collection_content_types"][value="comments"]');
-        const likesBox = box.querySelector('input[name="collection_engagement_types"][value="likes"]');
-        const repostsBox = box.querySelector('input[name="collection_engagement_types"][value="reposts"]');
-        if (commentsBox) commentsBox.checked = Boolean(defaults.comments);
-        if (likesBox) likesBox.checked = Boolean(defaults.likes);
-        if (repostsBox) repostsBox.checked = Boolean(defaults.reposts);
-    }
-
     const inlinePlanBox = document.querySelector("[data-inline-plan-editor]");
     if (inlinePlanBox) {
         syncInlinePlanEditor(inlinePlanBox);
-        inlinePlanBox.addEventListener("change", (event) => {
-            if (event.target?.name === "scenario_id") {
-                syncCollectionDetailsFromScenario(inlinePlanBox, event.target.value);
-            }
-            syncInlinePlanEditor(inlinePlanBox);
-        });
-        inlinePlanBox.addEventListener("input", (event) => {
-            if (event.target?.name === "scenario_id") {
-                syncCollectionDetailsFromScenario(inlinePlanBox, event.target.value);
-                syncInlinePlanEditor(inlinePlanBox);
-            }
-        });
+        inlinePlanBox.addEventListener("change", () => syncInlinePlanEditor(inlinePlanBox));
     }
 
     const drawerRoot = document.querySelector("[data-task-drawer-root]");

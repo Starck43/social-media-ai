@@ -321,15 +321,10 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         return None, "denied"
     from sqlalchemy import select
 
-    from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
     from app.core.database import async_session_maker
     from app.core.pii import PIIError, decrypt_pii
     from app.models import AgentScenario, TaskPlanRevision
     from app.models.planner import Task
-    from app.services.ai.grant_metadata_cache import call_health
-    from app.services.ai.scenario_builder import ScenarioBuilder
-    from app.services.ai.scenario_capabilities import social_analysis_catalog, task_type_focus_catalog
-    from app.services.ai.scenario_models import select_models_for_scenario
     from app.services.planner.canonical_tasks import task_service as canonical_tasks
     from app.services.task_execution_plans import (
         _primary_scenario_id_from_plan_dict,
@@ -337,14 +332,7 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         execution_plan_service,
     )
     from app.services.workspace.task_hub import OPEN_STATUSES, STATUS_LABELS
-    from app.types import ActionType, ScenarioTaskType, ThinkingEffort
-    from app.web.scenarios import (
-        INTENT_PRESETS,
-        SENTIMENT_PRESETS,
-        TOXICITY_LEVELS,
-        _extract_visual_scope,
-        _load_models_for_request,
-    )
+    from app.types import ActionType
 
     async with async_session_maker() as session:
         identity = await canonical_tasks.action_actor(session, ActionType.VIEW)
@@ -366,6 +354,18 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         scenario_id = _primary_scenario_id_from_plan_dict(plan)
         if not scenario_id or scenario_id < 0:
             has_scenario_ref = any(step.get("scenario_id") is not None for step in steps)
+            if (
+                not has_scenario_ref
+                and int(stored.revision) > 1
+                and any(step.get("operation") == "social.collect" for step in steps)
+            ):
+                data["instruction_history"] = {
+                    "current_revision": int(stored.revision),
+                    "history_scope": f"{identity[0]}:{identity[1]}:{task_id}",
+                    "revisions": await execution_plan_service.list_revisions(
+                        task_id, limit=20, include_comparison=True
+                    ),
+                }
             return None, "unavailable" if has_scenario_ref else "unconfigured"
         methodology = raw_def.get("methodology")
         snapshots = methodology.get("scenarios") if isinstance(methodology, dict) else None
@@ -446,6 +446,47 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
                             }
                         )
 
+    revisions = await execution_plan_service.list_revisions(task_id, limit=20, include_comparison=True)
+    scenario_updated_at = getattr(live_scenario, "updated_at", None)
+    scenario_edit_stamp = "missing" if live_scenario is None else ""
+    if scenario_updated_at is not None:
+        live_fingerprint = (drift or {}).get("live_fingerprint", "") or "inactive"
+        scenario_edit_stamp = f"{scenario_id}:{scenario_updated_at}:{live_fingerprint}"
+
+    return {
+        "scenario_id": scenario_id,
+        "scenario_name": str(pinned_snap.get("name") or (live_scenario.name if live_scenario else "") or ""),
+        "scenario_exists": live_scenario is not None,
+        "scenario_is_active": bool(live_scenario and live_scenario.is_active),
+        "current_revision": int(stored.revision),
+        "history_scope": f"{identity[0]}:{identity[1]}:{task_id}",
+        "scenario_edit_stamp": scenario_edit_stamp,
+        "is_task_override": bool(drift and drift.get("is_task_override")),
+        "drift": drift,
+        **await _instruction_fields(request, pinned_snap),
+        "revisions": revisions,
+        "can_update_scenario": can_update_scenario and bool(live_scenario and live_scenario.is_active),
+        "can_create_scenario": perms_can(request, "agentscenario", "create"),
+        "other_linked_tasks": other_linked_tasks,
+    }, "ready"
+
+
+async def _instruction_fields(request, pinned_snap):
+    from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
+    from app.models import AgentScenario
+    from app.services.ai.grant_metadata_cache import call_health
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.services.ai.scenario_capabilities import social_analysis_catalog, task_type_focus_catalog
+    from app.services.ai.scenario_models import select_models_for_scenario
+    from app.types import ScenarioTaskType, ThinkingEffort
+    from app.web.scenarios import (
+        INTENT_PRESETS,
+        SENTIMENT_PRESETS,
+        TOXICITY_LEVELS,
+        _extract_visual_scope,
+        _load_models_for_request,
+    )
+
     transient_sc = AgentScenario(
         name=str(pinned_snap.get("name") or ""),
         task_type=ScenarioTaskType.normalize(pinned_snap.get("task_type")),
@@ -472,22 +513,7 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         selected_model_id=draft.llm_model_id,
     )
     thinking_efforts = [{"value": eff.value, "label": eff.label, "hint": eff.hint} for eff in ThinkingEffort.ordered()]
-    revisions = await execution_plan_service.list_revisions(task_id, limit=20, include_comparison=True)
-    scenario_updated_at = getattr(live_scenario, "updated_at", None)
-    scenario_edit_stamp = "missing" if live_scenario is None else ""
-    if scenario_updated_at is not None:
-        live_fingerprint = (drift or {}).get("live_fingerprint", "") or "inactive"
-        scenario_edit_stamp = f"{scenario_id}:{scenario_updated_at}:{live_fingerprint}"
-
     return {
-        "scenario_id": scenario_id,
-        "scenario_name": str(pinned_snap.get("name") or (live_scenario.name if live_scenario else "") or ""),
-        "scenario_exists": live_scenario is not None,
-        "scenario_is_active": bool(live_scenario and live_scenario.is_active),
-        "current_revision": int(stored.revision),
-        "scenario_edit_stamp": scenario_edit_stamp,
-        "is_task_override": bool(drift and drift.get("is_task_override")),
-        "drift": drift,
         "draft": draft,
         "selected_model_id": draft.llm_model_id,
         "models": [
@@ -498,7 +524,6 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
             }
             for model in model_selection["models"]
         ],
-        "history_scope": f"{identity[0]}:{identity[1]}:{task_id}",
         "model_limitation_note": model_selection.get("limitation_note") or "",
         "thinking_efforts": thinking_efforts,
         "social_catalog": social_analysis_catalog(),
@@ -510,11 +535,47 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
             "toxicityLevels": list(TOXICITY_LEVELS),
             "intents": list(INTENT_PRESETS),
         },
-        "revisions": revisions,
-        "can_update_scenario": can_update_scenario and bool(live_scenario and live_scenario.is_active),
-        "can_create_scenario": perms_can(request, "agentscenario", "create"),
-        "other_linked_tasks": other_linked_tasks,
-    }, "ready"
+    }
+
+
+@router.get("/tasks/{task_id:int}/instruction-template")
+async def instruction_template(
+    request: Request, task_id: int = Path(gt=0), scenario_id: int | None = Query(None, gt=0)
+):
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_execution_plans import execution_plan_service
+
+    if not perms_can(request, "agentscenario", "view") or not perms_can(request, "plannertask", "update"):
+        raise HTTPException(403, "Task update denied")
+    try:
+        preview = await execution_plan_service.preview_instruction_template(task_id, scenario_id=scenario_id)
+    except (PermissionError, PlannerUnavailable, PlannerConflict, ValueError, ExecutionPlanError):
+        raise HTTPException(409, "Template unavailable") from None
+    snapshot = preview["methodology"] or {}
+    panel = {
+        **(
+            await _instruction_fields(request, snapshot)
+            if snapshot
+            else {"draft": {}, "visual_scope": {}, "visual_scope_meta": {}}
+        ),
+        "scenario_id": scenario_id,
+        "scenario_name": snapshot.get("name", ""),
+        "current_revision": preview["revision"],
+        "template_signature": preview["template_signature"],
+        "revisions": [],
+    }
+    embedded = request.query_params.get("embedded") == "1"
+    response = render(
+        request,
+        "web/_task_methodology_sidebar.html",
+        methodology_panel=panel,
+        task={"id": task_id, "version": preview["task_version"]},
+        editable=True,
+        embedded_editor=embedded,
+        _emb_q="?embedded=1" if embedded else "",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 async def _render_card(request, task_id, *, form=None, error=None, step=None, status=200):
@@ -2507,68 +2568,110 @@ async def task_hub_save_methodology(request: Request, task_id: int = Path(gt=0))
 
     raw_ver = (form.get("expected_version") or "").strip()
     expected_version = int(raw_ver) if raw_ver.isdigit() else None
+    template_selected = "template_scenario_id" in form
+    scenario_id = None
+    template_signature = None
+    template_edited = False
+    if template_selected:
+        if save_mode != "task_override" or expected_version is None:
+            raise HTTPException(422, "Invalid template change")
+        raw_id = str(form.get("template_scenario_id") or "").strip()
+        if raw_id and (not re.fullmatch(r"[1-9][0-9]{0,17}", raw_id)):
+            raise HTTPException(422, "Invalid template id")
+        scenario_id = int(raw_id) if raw_id else None
+        template_signature = (str(form.get("template_signature") or "") or None) if scenario_id is not None else None
+        if scenario_id is not None and not re.fullmatch(r"[a-f0-9]{64}", template_signature or ""):
+            raise HTTPException(422, "Invalid template signature")
+        template_edited = scenario_id is not None and form.get("template_edited") == "1"
 
-    async with async_session_maker() as session:
-        identity = await canonical_tasks.action_actor(session, ActionType.VIEW)
-        task_row = await canonical_tasks._task(session, task_id, identity)
-        stored = await execution_plan_service._revision(session, task_row)
-        if stored is None:
-            raise HTTPException(404, "Task plan unavailable")
-        try:
-            raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
-        except (PIIError, ValueError, TypeError):
-            raise HTTPException(422, "Task plan unreadable") from None
-        sid = _primary_scenario_id_from_plan_dict(raw_def.get("plan"))
-        if sid is None:
-            raise HTTPException(422, "Task has no attached scenario")
-        pinned_snap = ((raw_def.get("methodology") or {}).get("scenarios") or {}).get(str(sid)) or {}
-        locked_tt = ScenarioTaskType.normalize(pinned_snap.get("task_type"))
+    async def read_draft(snapshot):
         wired_model_id = (
-            pinned_snap.get("text_llm_model_id")
-            or pinned_snap.get("image_llm_model_id")
-            or pinned_snap.get("video_llm_model_id")
+            snapshot.get("text_llm_model_id")
+            or snapshot.get("image_llm_model_id")
+            or snapshot.get("video_llm_model_id")
         )
-
-    eligible_models = await _load_models_for_request(request, wired_model_id=wired_model_id)
-    try:
-        draft, model_note = _draft_from_form(
+        eligible_models = await _load_models_for_request(request, wired_model_id=wired_model_id)
+        return _draft_from_form(
             form,
             eligible_models=eligible_models,
-            forced_task_type=locked_tt,
+            forced_task_type=ScenarioTaskType.normalize(snapshot.get("task_type")),
         )
-    except ValueError as err:
-        add_flash(request, "error", str(err))
-        return failed_save()
 
-    sync_raw_ids = form.getlist("sync_task_ids") if hasattr(form, "getlist") else []
-    sync_task_ids = [int(str(v).strip()) for v in sync_raw_ids if str(v).strip().isdigit() and int(str(v).strip()) > 0]
-
+    model_note = None
     try:
-        res = await execution_plan_service.save_task_methodology(
-            task_id,
-            draft=draft,
-            save_mode=save_mode,
-            expected_version=expected_version,
-            sync_task_ids=sync_task_ids,
-        )
+        if template_selected:
+            draft = None
+            if template_edited:
+                preview = await execution_plan_service.preview_instruction_template(task_id, scenario_id=scenario_id)
+                draft, model_note = await read_draft(preview["methodology"])
+            res = await execution_plan_service.apply_instruction_template(
+                task_id,
+                scenario_id=scenario_id,
+                expected_version=expected_version,
+                expected_template_signature=template_signature,
+                draft=draft,
+            )
+        else:
+            async with async_session_maker() as session:
+                identity = await canonical_tasks.action_actor(session, ActionType.VIEW)
+                task_row = await canonical_tasks._task(session, task_id, identity)
+                stored = await execution_plan_service._revision(session, task_row)
+                if stored is None:
+                    raise HTTPException(404, "Task plan unavailable")
+                try:
+                    raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
+                except (PIIError, ValueError, TypeError):
+                    raise HTTPException(422, "Task plan unreadable") from None
+                sid = _primary_scenario_id_from_plan_dict(raw_def.get("plan"))
+                if sid is None:
+                    raise HTTPException(422, "Task has no attached scenario")
+                pinned_snap = ((raw_def.get("methodology") or {}).get("scenarios") or {}).get(str(sid)) or {}
+            draft, model_note = await read_draft(pinned_snap)
+            sync_task_ids = [
+                int(str(value).strip())
+                for value in form.getlist("sync_task_ids")
+                if str(value).strip().isdigit() and int(str(value).strip()) > 0
+            ]
+            res = await execution_plan_service.save_task_methodology(
+                task_id,
+                draft=draft,
+                save_mode=save_mode,
+                expected_version=expected_version,
+                sync_task_ids=sync_task_ids,
+            )
     except PermissionError:
         raise HTTPException(403, "Update denied") from None
     except PlannerUnavailable:
         raise HTTPException(404, "Task unavailable") from None
-    except PlannerConflict:
-        add_flash(request, "warning", "Задача уже изменилась. Показана свежая версия; предыдущие правки не применены.")
+    except PlannerConflict as err:
+        message = (
+            "Шаблон изменился. Выберите его снова, чтобы увидеть актуальные настройки."
+            if str(err) == "instruction_template_changed"
+            else "Задача уже изменилась. Показана свежая версия; предыдущие правки не применены."
+        )
+        add_flash(request, "warning", message)
         return _task_redirect(task_id, embedded=embedded, edit=True)
     except (ExecutionPlanError, PlanLimitError, ScenarioSchemaError) as err:
         code = str(err)
         if code in {"model_not_accessible_to_payer", "model_not_in_plan", "model_unavailable"}:
             add_flash(request, "error", "Выбранная модель недоступна плательщику задачи.")
+        elif code == "payer_consent_required":
+            add_flash(request, "error", "Добавить анализ должен участник, от имени которого работает расписание.")
+        elif code == "instruction_requires_analysis":
+            add_flash(request, "error", "Эта задача анализирует ранее собранные публикации. Выберите шаблон анализа.")
         else:
             add_flash(request, "error", f"Не удалось сохранить методику: {code}")
+        return failed_save()
+    except ValueError as err:
+        add_flash(request, "error", str(err))
         return failed_save()
 
     if model_note:
         add_flash(request, "info", model_note)
-    if save_mode == "update_scenario":
+    if template_selected:
+        action = "Анализ отключён" if scenario_id is None else "Сценарий задачи изменён"
+        add_flash(request, "success", f"{action} (версия v{res['revision']}).")
+    elif save_mode == "update_scenario":
         add_flash(request, "success", f"✓ Исходный сценарий и задача обновлены (версия v{res['revision']}).")
         other_sync = res.get("other_sync") or {}
         if other_sync.get("synced"):

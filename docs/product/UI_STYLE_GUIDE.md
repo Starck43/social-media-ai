@@ -36,7 +36,7 @@ order. Pages extending this base inherit the shared layers. Standalone readers l
    `.ui-pill-btn`, `.ui-badge`, `.ui-status-chip*`, `.ui-section-banner-head`,
    `.ui-divider-t`, `.ui-surface-subtle`, `.ui-preset-card*`, `.ui-callout*`,
    `.ui-disclosure*`, `.ui-welcome-card*`, `.ui-source-availability-*`,
-   `.sc-choice-circle`, and dialog/panel motion helpers.
+   `.ui-choice-control` / `.sc-choice-circle`, and dialog/panel motion helpers.
 3. **`app/static/css/ui-connectors.css`** — single source of truth for
    `.empty-services-*` right-hand collapsible sidebars, `.source-services` /
    `.source-connector` rows, `.source-service-state` indicators,
@@ -133,9 +133,12 @@ omit the model details pane, not the shared option row.
 
 ## 4. Circular Radios, Checkboxes & Progressive Choices
 
-For AI-assisted creation flows and multi-option selection (inspired by Notion / Slack / Coder):
+Use these controls in forms for tasks, collection, and scenario instructions.
 
-- **Circular check indicator (`.sc-choice-circle`):** `20px` circular ring (`border-radius: 999px`) that fills with `--ui-accent` and a crisp white/dark `✓` when selected. Used consistently for both single-choice radio cards (`.sc-radio-card`) and multi-select option cards (`.sc-check-card`, `.sc-preset-item`).
+- Render the indicator with `choice_check()` immediately after the native input. It has a fixed `20px` outer diameter with a compact `16px` variant inside filter pills, sentiment chips, and preset choices. Both states use the same diameter, line height, padding, and border width.
+- Use `.ui-choice-control` for a checkbox row or an option in a settings group. It uses the control radius and 38/44px minimum height shared by fields and buttons. A selected option changes its border and fill. A secondary button can live beside the checkbox label and fit within the same row height.
+- Use `.ui-choice-with-input` when a checkbox enables an adjacent field. Keep the text field outside the checkbox label so each control can receive focus independently. In a list of saved choices, put the row for custom input above the list. Synchronize the field's disabled state with the checkbox so the form includes the field only while selected.
+- Use `.ui-control` for text fields. The existing border changes to `--ui-accent` on focus without a width change. The keyboard focus indicator remains visible.
 - **Progressive step collapse:** during creation, vertical radio cards collapse after selection into a compact one-line summary with a `popover_select` chevron trigger so the user can still change the choice before saving. Once saved, immutable fields (such as scenario `task_type`) render as a locked read-only badge (`.sc-readonly-type`).
 - **Vertical-line option trees (`.sc-var-tree`):** expandable advanced option lists use a `2px` accent-tinted left border with circular checkboxes and plain Russian titles + hints — never raw `{variable}` template syntax or JSON textareas in end-user views.
 
@@ -144,6 +147,35 @@ For AI-assisted creation flows and multi-option selection (inspired by Notion / 
   name, focus ring, expanded state and touch target. Reuse it for task
   methodology choices and raw result sections; its rotation respects
   reduced motion.
+
+### Shared choice examples
+
+```jinja
+{% from "web/_macros.html" import choice_check %}
+
+<label class="ui-choice-control">
+    <input type="checkbox" name="collection_content_types" value="comments">
+    {{ choice_check() }}
+    <span>Комментарии</span>
+</label>
+
+<div class="ui-choice-control ui-choice-with-input" data-source-address-row>
+    <label class="ui-choice-with-input-check">
+        <input type="checkbox" aria-label="Добавить источники по ссылке"
+               data-source-address-toggle>
+        {{ choice_check() }}
+    </label>
+    <input class="ui-control" type="text" name="usernames" disabled
+           aria-label="Имена или ссылки VK и Telegram"
+           placeholder="Например, vk.com/club123 или @channel">
+</div>
+
+<button class="ui-button ui-button-primary" type="submit">Сохранить</button>
+```
+
+The source picker implements the checkbox binding in `app/static/js/task-editor-dialog.js`.
+The source choices and analysis directions use the same shared control styles in
+`web/_social_fields.html` and `web/_task_methodology_sidebar.html`.
 
 ## 5. Color-Coded Range Sliders & Semantic Scales
 
@@ -215,6 +247,9 @@ wide layouts, both themes, disabled/read-only state, and form submission.
 - A selectable item has one native input and one visible tick in an accent-filled
   circle, not a dot or a second visible checkbox. Use `switch_toggle` from
   `web/_macros.html` for a standalone on/off setting, with an explicit label.
+- Check that selecting an option or revealing its secondary button leaves the
+  indicator and row height stable. For a checkbox with a text field, check each
+  tab stop, accent border on field focus, and omission of disabled input from submission.
 - A docked panel shares its parent's background and scroll; its divider meets the
   header and extends to the bottom. Only overlays need a separate background.
   Respect reduced motion, keep one heading, and restore focus on close.

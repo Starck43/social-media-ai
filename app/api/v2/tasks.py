@@ -28,6 +28,10 @@ from app.schemas.work_tasks import (
     DeleteScope,
     EditorDraft,
     EditorDraftSaved,
+    InstructionTemplateApply,
+    InstructionTemplatePreview,
+    InstructionTemplateSaved,
+    InstructionTemplateSelection,
     LegacyTarget,
     PlanDraft,
     PlanHistory,
@@ -230,6 +234,31 @@ async def plan_revisions(task_id: int = Path(gt=0), limit: int = Query(20, ge=1,
 )
 async def sync_scenario(request: WorkTaskVersion, task_id: int = Path(gt=0)):
     return await invoke(execution_plan_service.sync_task_scenario(task_id, expected_version=request.expected_version))
+
+
+@router.post(
+    "/{task_id}/plan/instruction-template/preview",
+    response_model=InstructionTemplatePreview,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def preview_instruction_template(request: InstructionTemplateSelection, task_id: int = Path(gt=0)):
+    return await invoke(execution_plan_service.preview_instruction_template(task_id, scenario_id=request.scenario_id))
+
+
+@router.post(
+    "/{task_id}/plan/instruction-template",
+    response_model=InstructionTemplateSaved,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def apply_instruction_template(request: InstructionTemplateApply, task_id: int = Path(gt=0)):
+    return await invoke(
+        execution_plan_service.apply_instruction_template(
+            task_id,
+            scenario_id=request.scenario_id,
+            expected_version=request.expected_version,
+            expected_template_signature=request.expected_template_signature,
+        )
+    )
 
 
 @router.post(

@@ -95,11 +95,11 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         expect(sentiment).to_be_visible()
         expect(topics).to_be_hidden()
         expect(nested).to_be_visible()
-        sentiment_toggle = sentiment.locator(".ui-pill-btn > [data-methodology-nested-toggle]")
+        sentiment_toggle = sentiment.locator(".ui-choice-control > [data-methodology-nested-toggle]")
         expect(sentiment_toggle).to_have_css("border-top-width", "0px")
         expect(sentiment_toggle).to_have_css("background-color", "rgba(0, 0, 0, 0)")
         expect(sentiment_toggle.locator(".ui-circular-chevron")).to_have_count(0)
-        label = sentiment.locator(".ui-pill-btn > label").bounding_box()
+        label = sentiment.locator(".ui-choice-control > label").bounding_box()
         assert abs(sentiment_toggle.bounding_box()["x"] - label["x"] - label["width"]) < 1
         sentiment_toggle.press("Enter")
         expect(sentiment.get_by_role("checkbox", name="Анализ тональности")).to_be_checked()
@@ -118,13 +118,11 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         topic_field = topics.get_by_role("textbox", name="Темы (до 5)")
         expect(topic_field).to_be_visible()
         # Controls are siblings inside one surface, not nested inside each other.
-        assert topics.evaluate(
-            """row => {
-            const pill = row.querySelector('.ui-pill-btn');
+        assert topics.evaluate("""row => {
+            const pill = row.querySelector('.ui-choice-control');
             return [...pill.children].map(el => el.tagName).join(',') === 'LABEL,DIV,BUTTON' &&
                 !pill.querySelector('label').contains(pill.querySelector('[name=scope_custom_topics]'));
-        }"""
-        )
+        }""")
         expect(topic_field).to_have_css("border-top-width", "0px")
         topic_toggle.press("Space")
         expect(topic_field).to_be_hidden()
@@ -134,23 +132,17 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         expect(topic_field).to_have_value("  ")
         toggle.press("Space")
         expect(topics).to_be_hidden()
-        assert (
-            panel.locator("form[data-methodology-form]").evaluate(
-                """form => {
+        assert panel.locator("form[data-methodology-form]").evaluate("""form => {
               const fields = new FormData(form);
               return [fields.getAll('analysis_types'), fields.get('scope_custom_topics'),
                       fields.getAll('scope_sentiment_categories')];
-            }"""
-            )
-            == [["sentiment", "topics"], "  ", ["positive"]]
-        )
+            }""") == [["sentiment", "topics"], "  ", ["positive"]]
         toggle.press("Enter")
         long_text = "Рынок, предметы интерьера, методы анализа " * 4
         topic_field.fill(long_text)
         topic_field.evaluate("e => Promise.allSettled(e.parentElement.getAnimations().map(a => a.finished))")
-        geometry = topics.evaluate(
-            """row => {
-            const pill = row.querySelector('.ui-pill-btn');
+        geometry = topics.evaluate("""row => {
+            const pill = row.querySelector('.ui-choice-control');
             const field = pill.querySelector('[name=scope_custom_topics]');
             const slot = field.parentElement;
             const b = pill.getBoundingClientRect();
@@ -161,8 +153,7 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
                 tinted: getComputedStyle(slot).backgroundColor !== getComputedStyle(pill).backgroundColor,
                 scroll: pill.scrollWidth, client: pill.clientWidth,
             };
-        }"""
-        )
+        }""")
         assert abs(geometry["row"] - geometry["pill"]) < 1, geometry
         assert abs(geometry["inputHeight"] + 2 - geometry["pillHeight"]) < 1, geometry
         assert geometry["input"] > 44 and geometry["tinted"] and geometry["outline"] == "solid", geometry
@@ -183,7 +174,12 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         topic_toggle.press("Enter")
         expect(topic_field).to_have_value(long_text)
         keyword = panel.locator("[data-analysis-pill='keywords']")
+        pill = keyword.locator(".ui-choice-control")
+        before_height = pill.bounding_box()["height"]
         keyword.get_by_role("checkbox").press("Space")
+        pill.evaluate("el => Promise.allSettled(el.getAnimations({subtree: true}).map(a => a.finished))")
+        assert abs(pill.bounding_box()["height"] - before_height) < 1
+        expect(keyword.get_by_role("checkbox")).to_have_accessible_name("Ключевые слова для анализа публикаций")
         keyword_input = keyword.get_by_role("textbox", name="Ключевые слова (до 10)")
         expect(keyword_input).to_be_visible()
         keyword_input.fill("архитектура")

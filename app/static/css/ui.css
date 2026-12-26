@@ -336,20 +336,65 @@ html.dark .ui-tone { background:transparent; }
     letter-spacing: -.01em;
 }
 
+/* Choice controls share their geometry across checked and unchecked states. */
+.ui-choice-control {
+    --ui-choice-height: var(--ui-control-height);
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-block-size: var(--ui-choice-height);
+    min-inline-size: 0;
+    gap: .5rem;
+    padding: .25rem .65rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-control);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: .8125rem;
+    line-height: 1.3;
+}
+label.ui-choice-control { cursor: pointer; }
+.ui-choice-control[hidden] { display: none; }
+.ui-choice-control:has(> input:checked, > label > input:checked) {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+}
+.ui-choice-control:has(> input:focus-visible, > label > input:focus-visible) {
+    border-color: var(--ui-accent);
+}
+.ui-choice-with-input { display: flex; padding: .25rem; gap: .25rem; }
+.ui-choice-with-input-check {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    inline-size: var(--ui-choice-height);
+    min-block-size: var(--ui-choice-height);
+    cursor: pointer;
+}
+.ui-choice-with-input > .ui-control { flex: 1; min-inline-size: 0; min-block-size: var(--ui-choice-height); }
+.ui-choice-with-input > .ui-control:disabled {
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
+}
+:is(input, textarea).ui-control:focus { border-color: var(--ui-accent); }
+@media (pointer: coarse), (max-width: 767px) {
+    .ui-choice-control { --ui-choice-height: var(--ui-control-height-touch); }
+}
+
 /* Native controls remain focusable and successful form controls. */
 .sc-choice-circle {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    box-sizing: border-box;
     width: 1.25rem;
     height: 1.25rem;
-    flex-shrink: 0;
-    margin-top: 0.1rem;
+    flex: none;
     border-radius: 999px;
     border: 1.5px solid var(--color-border-strong);
     background: var(--color-surface);
     color: transparent;
-    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, transform 140ms ease;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
 .sc-choice-circle svg {

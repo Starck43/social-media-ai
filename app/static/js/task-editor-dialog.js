@@ -416,7 +416,17 @@
             }
             lookup();
         }).observe(panel, {attributes: true, attributeFilter: ["hidden"]});
-        search.addEventListener("input", () => queueMicrotask(lookup));
+        search.addEventListener("input", () => {
+            cancel();
+            queueMicrotask(lookup);
+        });
+        search.addEventListener("keydown", event => {
+            if (event.key !== "Enter" || event.isComposing) return;
+            event.preventDefault();
+            const matches = panel.querySelectorAll("[data-title]");
+            if (matches.length === 1) matches[0].click();
+            else matches[0]?.focus();
+        });
     }
 
     // Keep the same controls and listeners when the edit pane docks outside its form.

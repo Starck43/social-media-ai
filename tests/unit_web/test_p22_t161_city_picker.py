@@ -30,6 +30,10 @@ def test_city_submission(wizard, width, theme):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("""window.fetch = async url => {
             const q = new URL(url).searchParams.get("q");
+            if (q === "ст") {
+                await new Promise(resolve => setTimeout(resolve, 500));
+                return {ok:true,json:async()=>({cities:[{id:2,title:"Устаревший"}]})};
+            }
             const cities = q ? [{id:66,title:"Киров",region:"Кировская область"},
                 {id:67,title:"Киров",region:"Калужская область"}] : [{id:1,title:"Москва"}];
             return {ok:true,json:async()=>({cities})};
@@ -39,7 +43,7 @@ def test_city_submission(wizard, width, theme):
             lambda r: r.fulfill(
                 content_type="text/html",
                 body=(
-                    f'<html class="{theme}" data-theme="{theme}"><style>{css}</style><body class="ui-shell">'
+                    f'<html class="{theme}" data-theme="{theme}"><meta charset="utf-8"><style>{css}</style><body class="ui-shell">'
                     f"<form {scope}>{content}<div {block}>{picker}</div></form>{js}</body></html>"
                 ),
             ),
@@ -51,8 +55,12 @@ def test_city_submission(wizard, width, theme):
         trigger.click()
         root.locator('[data-title="Москва"]').wait_for()
         search = root.locator("input[type=search]")
+        search.fill("ст")
+        page.wait_for_timeout(300)
         search.fill("кир")
         root.get_by_text("Калужская область").wait_for()
+        page.wait_for_timeout(300)
+        assert not root.locator('[data-title="Устаревший"]').count()
         search.press("ArrowDown")
         page.keyboard.press("ArrowDown")
         page.keyboard.press("Enter")

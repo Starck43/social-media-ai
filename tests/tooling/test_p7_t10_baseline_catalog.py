@@ -39,6 +39,7 @@ def fake_fixture(
                     "kind": "c",
                     "validated": True,
                     "check_expression": expression,
+                    "definition": f"CHECK ({expression})",
                 }
                 for (table, name), expression in catalog._REQUIRED_SEALS.items()
             ]
@@ -53,7 +54,8 @@ def fake_fixture(
         calls.append("semantic catalog")
         return {
             "tables": dict.fromkeys(catalog._REQUIRED if tables is None else tables, "r"),
-            "constraints": {"tasks": ["synthetic"]},
+            "constraints": {"tasks": [{"kind": "c", "expression": "CHECK (true)"}]},
+            "indexes": {},
         }
 
     monkeypatch.setattr(catalog, "_rows", rows)
@@ -150,3 +152,55 @@ def test_missing_category_is_drift_even_when_the_record_is_null():
     source = catalog.FixtureCatalog("legacy", 160002, {"relation_access": None})
     target = catalog.FixtureCatalog("initial", 160002, {})
     assert catalog.differing_categories(source, target) == ("relation_access",)
+
+
+def _predicate(operator, values, *, restored=False, field="status"):
+    suffix = "::text" if restored else ""
+    literals = ", ".join(f"'{value}'::character varying{suffix}" for value in values)
+    array_cast = "" if restored else "::text[]"
+    return f"{field}::text {operator} (ARRAY[{literals}]{array_cast})"
+
+
+@pytest.mark.parametrize(("relation", "name", "values"), [(t, n, v) for (t, n), v in catalog._CHECK_ALL.items()])
+def test_reviewed_not_in_pair_keeps_constraint_identity_and_other_terms(relation, name, values):
+    def state(expression, *, validated=True):
+        contract = {"constraints": {relation: [{"expression": expression}]}, "indexes": {}}
+        named = [
+            {
+                "kind": "c",
+                "name": name,
+                "relation": relation,
+                "validated": validated,
+                "definition": expression,
+                "check_expression": expression,
+            }
+        ]
+        catalog._canonicalize_expressions(contract, named)
+        return contract, named
+
+    before = f"CHECK ({_predicate('<> ALL', values, field='state')} OR attempts = 1)"
+    restored = f"CHECK ({_predicate('<> ALL', values, restored=True, field='state')} OR attempts = 1)"
+    assert state(before) == state(restored)
+    assert state(before) != state(restored.replace("<> ALL", "= ALL"))
+    assert state(before) != state(restored.replace("attempts = 1", "attempts = 2"))
+    assert state(before) != state(restored, validated=False)
+
+
+@pytest.mark.parametrize(("relation", "name", "values"), [(t, n, v) for (t, n), v in catalog._INDEX_ANY.items()])
+def test_only_reviewed_partial_index_cast_is_equivalent(relation, name, values):
+    def state(predicate, *, index_name=name):
+        contract = {
+            "constraints": {},
+            "indexes": {relation: [{"name": index_name, "predicate": predicate, "valid": True}]},
+        }
+        catalog._canonicalize_expressions(contract, [])
+        return contract
+
+    source = _predicate("= ANY", values)
+    target = _predicate("= ANY", values, restored=True)
+    assert state(source) == state(target)
+    assert state(source) != state(target.replace("status::text", 'status::text COLLATE "C"'))
+    assert state(source) != state(target.replace("status::text", "state::text"))
+    assert state(source) != state(target.replace("character varying", "character varying(24)"))
+    assert state(source) != state(target.replace(values[0], "other"))
+    assert state(source, index_name="unknown") != state(target, index_name="unknown")

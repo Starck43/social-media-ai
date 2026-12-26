@@ -10,11 +10,12 @@ for runtime fence validation or before/after adoption evidence.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
 
-from scripts.migrations.q14_compare_schemas import _catalog, _rows
+from scripts.migrations.q14_compare_schemas import _catalog, _norm_check, _rows
 
 LEGACY_REVISION = "0191"
 INITIAL_REVISION = "baseline_0191"
@@ -36,6 +37,23 @@ _REQUIRED_SEALS = {
     ("digest_subscriptions", "t101_no_subscription"): "(schedule_id IS NULL)",
 }
 
+# PostgreSQL 16.2 deparses these independently checked restore pairs with
+# the unbounded varchar[] -> text[] cast either on the array or each literal.
+# Keep the list, comparison, operand, suffix and object identity unchanged.
+_CHECK_ALL = {
+    ("outbox_messages", "ck_outbox_message_approval"): ("approved", "claimed", "sent", "uncertain_delivery"),
+    ("outbox_targets", "ck_outbox_attempt_state"): ("claimed", "sent", "uncertain_delivery"),
+}
+_INDEX_ANY = {
+    ("llm_dispatch_reservation_states", "ix_llm_dispatch_reservation_states_reconcile"): (
+        "reserved",
+        "dispatched",
+        "unresolved",
+    ),
+    ("task_runs", "uq_task_run_active"): ("pending", "running"),
+    ("telegram_login_attempts", "uq_telegram_login_pending_owner"): ("processing", "code", "password"),
+}
+
 _TARGET = """
 SELECT pg_catalog.current_database() AS name,
        pg_catalog.inet_server_addr() IS NULL AND pg_catalog.current_setting('listen_addresses') = '' AS socket_only,
@@ -53,7 +71,7 @@ _SECURITY = {
     "named_constraints": """
         SELECT c.relname AS relation, d.typname AS domain, k.conname AS name, k.contype AS kind,
                k.convalidated AS validated, k.condeferrable, k.condeferred, k.connoinherit,
-               pg_get_constraintdef(k.oid) AS definition,
+               pg_get_constraintdef(k.oid, true) AS definition,
                CASE WHEN k.contype = 'c' AND k.conrelid <> 0
                     THEN pg_get_expr(k.conbin, k.conrelid) END AS check_expression
         FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace
@@ -123,6 +141,42 @@ _SECURITY = {
 }
 
 
+def _reviewed_array(sql: str, operator: str, values: tuple[str, ...]) -> str:
+    """Normalize the exact audited cast movement, not arbitrary arrays or operators."""
+    literals = [f"'{value}'" for value in values]
+    members = [re.escape(literal) + r"::character varying" for literal in literals]
+    outer = r"ARRAY\[" + r"\s*,\s*".join(members) + r"\]::text\[\]"
+    inner = r"ARRAY\[" + r"\s*,\s*".join(member + r"::text" for member in members) + r"\]"
+    pattern = re.compile(r"(" + re.escape(operator) + r"\s*\(\s*)(?:" + outer + "|" + inner + r")(?=\s*\))")
+    canonical = "ARRAY[" + ",".join(literal + "::text" for literal in literals) + "]"
+    return pattern.sub(lambda match: match[1] + canonical, sql)
+
+
+def _canonicalize_expressions(contract: dict[str, Any], named: list[dict[str, Any]]) -> None:
+    """Retain exact catalog metadata; canonically deparse only proven casts."""
+    for table, constraints in contract["constraints"].items():
+        for constraint in constraints:
+            for (relation, _name), literals in _CHECK_ALL.items():
+                if table == relation and constraint.get("expression") is not None:
+                    constraint["expression"] = _reviewed_array(constraint["expression"], "<> ALL", literals)
+        # Q-14 enumerates these by PostgreSQL OID within each type; creation
+        # order is immaterial, and the separately checked names remain exact.
+        constraints.sort(key=lambda item: json.dumps(item, sort_keys=True))
+    for table, indexes in contract["indexes"].items():
+        for index in indexes:
+            literals = _INDEX_ANY.get((table, index["name"]))
+            if literals and index["predicate"] is not None:
+                index["predicate"] = _reviewed_array(index["predicate"], "= ANY", literals)
+    for row in named:
+        if row["kind"] == "c":
+            definition = _norm_check(row["definition"], "public")
+            literals = _CHECK_ALL.get((row["relation"], row["name"]))
+            row["definition"] = _reviewed_array(definition, "<> ALL", literals) if literals else definition
+        # The authoritative pretty definition above includes the expression.
+        # The raw expression is used only to verify the T101 seals separately.
+        row.pop("check_expression")
+
+
 @dataclass(frozen=True)
 class FixtureCatalog:
     kind: str
@@ -162,6 +216,7 @@ def capture_fixture(connection, kind: str) -> FixtureCatalog:
     }
     if any(validated_checks.get(seal) != expr for seal, expr in _REQUIRED_SEALS.items()):
         raise ValueError("Missing or changed named T101 schedule retirement check")
+    _canonicalize_expressions(contract, supplemental["named_constraints"])
     contract.update(supplemental)
     return FixtureCatalog(kind, target["server_version"], contract)
 

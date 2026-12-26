@@ -300,8 +300,13 @@
             for (const item of page.items) {
                 const entry = template.content.firstElementChild.cloneNode(true);
                 entry.dataset.own = item.own ? "true" : "false";
-                entry.querySelector("strong").textContent = item.team
-                    ? (item.own ? "Вы · Для команды" : "Участник · Для команды") : "Только для меня";
+                const authorEl = entry.querySelector("strong");
+                if (item.own) {
+                    authorEl.textContent = item.team ? "Я · Для команды" : "Я · личная заметка";
+                } else {
+                    authorEl.textContent = item.author_username || "Участник";
+                    authorEl.classList.add("task-note-author-peer");
+                }
                 const link = entry.querySelector("a");
                 link.textContent = item.created_at;
                 link.href = "?tab=manage&note=" + encodeURIComponent(item.id);

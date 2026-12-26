@@ -219,7 +219,7 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     html_saved = env.get_template("web/task_hub_detail.html").render(**ctx_saved)
     assert "Вернуться к редактированию" in html_saved
     assert "Закрыть" in html_saved
-    assert "Запустить" in html_saved
+    assert "Выполнить" in html_saved
 
     # 4. New task keeps Поручить агенту, Дата завершения, Workspace Owner default & co-assignees
     create_html = env.get_template("web/task_quick_create.html").render(

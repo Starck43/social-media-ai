@@ -47,7 +47,7 @@
 
     function humanizeCron(cron) {
         const value = String(cron || "").trim();
-        if (!value || value === "@once") return "Разово (по кнопке «Запустить»)";
+        if (!value || value === "@once") return "Разово (по кнопке «Выполнить»)";
         const parts = value.split(/\s+/);
         if (parts.length !== 5) return value;
         const [minute, hour, day, month, weekday] = parts;

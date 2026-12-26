@@ -36,6 +36,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
+- [P22-T160](docs/tasks/p22-t160.md) Threaded replies, edit and delete for task notes — **TODO** · unassigned · — · `P2` · `C3`
+
 
 
 

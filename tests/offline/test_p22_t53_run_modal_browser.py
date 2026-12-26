@@ -368,7 +368,7 @@ def test_terminal_admission_is_not_presented_as_running_when_the_status_poll_fai
     submit(page, 1)
     page.wait_for_function("document.querySelector('.task-run-modal-network') !== null")
     assert "Выполняется" not in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
-    assert "Запустить" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
+    assert "Выполнить" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
 
 
 def test_non_structured_server_error_shows_http_code_and_recovery_hint(page):
@@ -424,7 +424,7 @@ def test_running_task_offers_stop_instead_of_open_and_cancels_run(page):
     assert page.evaluate("calls.some(c => c.post && c.url.includes('/runs/10/cancel'))") is True
     assert footer.get_by_role("button", name="Закрыть").is_visible()
     assert not footer.locator("[data-task-run-note]").is_visible()
-    assert "Запустить" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
+    assert "Выполнить" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
 
 
 def test_embedded_drawer_uses_minimalist_footer_instead_of_nested_modal(browser):

@@ -2695,6 +2695,10 @@ html:has(.task-instructions-layer:modal),
     font-weight: 600;
     color: var(--color-text-secondary);
 }
+.task-note-meta strong.task-note-author-peer {
+    color: var(--color-warning);
+    font-weight: 650;
+}
 .task-note-meta a {
     font-size: .7rem;
     color: var(--color-text-secondary);

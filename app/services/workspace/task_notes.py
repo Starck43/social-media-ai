@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import and_, or_, select, tuple_
 
 from app.core.database import async_session_maker
+from app.models.identity.user import User
 from app.models.planner.canonical_task import task_notes
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.workspace.task_hub import authorized_card_row
@@ -46,7 +47,11 @@ async def _history(session, task, actor_id, *, focus=None, before=None):
         c.task_id == task.id,
         or_(and_(~c.team, c.author_id == actor_id), and_(c.team, task.visibility != "private")),
     )
-    query = select(task_notes).where(visible)
+    query = (
+        select(task_notes, User.username.label("author_username"))
+        .outerjoin(User, User.id == c.author_id)
+        .where(visible)
+    )
     anchor = focus or before
     if anchor:
         key = (await session.execute(select(c.created_at, c.id).where(visible, c.id == anchor))).one_or_none()
@@ -60,6 +65,7 @@ async def _history(session, task, actor_id, *, focus=None, before=None):
             {
                 "id": str(row.id),
                 "own": row.author_id == actor_id,
+                "author_username": row.author_username or f"Пользователь #{row.author_id}",
                 "team": row.team,
                 "body": row.body_encrypted,
                 "created_at": row.created_at,

@@ -142,8 +142,8 @@
                                 <button type="submit"
                                         class="ui-button ui-button-icon today-run-icon-btn"
                                         data-today-run="{{ item.id }}"
-                                        aria-label="Запустить задачу: {{ item.title }}"
-                                        title="Запустить задачу">{{ icon('zap') }}</button>
+                                        aria-label="Выполнить задачу: {{ item.title }}"
+                                        title="Выполнить задачу">{{ icon('zap') }}</button>
                             </form>
                             {% else %}
                             <a class="ui-button ui-button-icon today-run-icon-btn"
@@ -151,8 +151,8 @@
                                data-unified-task-editor
                                data-unified-task-title="{{ item.title }}"
                                data-today-run="{{ item.id }}"
-                               aria-label="Запустить задачу: {{ item.title }}"
-                               title="Запустить задачу">{{ icon('zap') }}</a>
+                               aria-label="Выполнить задачу: {{ item.title }}"
+                               title="Выполнить задачу">{{ icon('zap') }}</a>
                             {% endif %}
                         {% endif %}
 

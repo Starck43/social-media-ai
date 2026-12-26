@@ -32,11 +32,6 @@
                     {{ icon('chat') }}<span>Договорённость</span>
                 </span>
                 {% endif %}
-                {% if _run_failed %}
-                <span class="task-hub-pill task-hub-pill--run-failed" data-task-run-failed title="{{ _run_hint }}">
-                    {{ icon('alert') }}<span>Последний запуск не выполнен</span>
-                </span>
-                {% endif %}
                 {% if item.get('scenario_name') or item.get('has_scenario') %}
                 <span class="task-hub-pill task-hub-pill--scenario">
                     {{ icon('sparkles') }}<span>{{ item.get('scenario_name') or 'Сценарий подключён' }}</span>
@@ -54,6 +49,25 @@
                 {% elif item.due_date %}
                 <span class="task-hub-pill task-hub-pill--due">
                     {{ icon('calendar') }}<span>Срок: <time datetime="{{ item.due_date }}">{{ item.due_date }}</time></span>
+                </span>
+                {% endif %}
+                {% if _run_failed %}
+                <span class="task-hub-run-failed-group">
+                    <span class="task-hub-pill task-hub-pill--run-failed" data-task-run-failed title="{{ _run_hint }}">
+                        {{ icon('alert') }}<span>Последний запуск не выполнен</span>
+                    </span>
+                    {% if item.get('run_revision') and item.status in ('todo', 'in_progress') and not item.get('active_run') %}
+                    <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form
+                          data-task-run-title="#{{ item.id }}: {{ item.title }}" data-task-run-task-url="{{ item.href }}">
+                        <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                        <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
+                        <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-retry-' ~ item.id }}">
+                        <button class="ui-button task-hub-restart-btn" type="submit"
+                                data-task-restart aria-label="Перезапустить задачу" title="Перезапустить задачу: последний запуск не выполнен">
+                            {{ icon('refresh') }}
+                        </button>
+                    </form>
+                    {% endif %}
                 </span>
                 {% endif %}
             </div>
@@ -91,26 +105,14 @@
                     <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                     <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
                     <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-' ~ item.id }}">
-                    <button class="ui-button ui-button-soft task-hub-run-btn" type="submit" title="Запустить задачу по подключённому сценарию">
-                        {{ icon('zap') }}<span>Запустить</span>
+                    <button class="ui-button ui-button-soft task-hub-run-btn" type="submit" title="Выполнить задачу по подключённому сценарию">
+                        {{ icon('zap') }}<span>Выполнить</span>
                     </button>
                 </form>
-                {% if _run_failed %}
-                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form
-                      data-task-run-title="#{{ item.id }}: {{ item.title }}" data-task-run-task-url="{{ item.href }}">
-                    <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
-                    <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
-                    <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-retry-' ~ item.id }}">
-                    <button class="ui-button ui-button-soft task-hub-restart-btn" type="submit"
-                            data-task-restart aria-label="Перезапустить задачу" title="Перезапустить задачу: последний запуск не выполнен">
-                        {{ icon('refresh') }}
-                    </button>
-                </form>
-                {% endif %}
                 {% else %}
                 <a class="ui-button ui-button-soft task-hub-run-btn" href="{{ item.href }}#task-editor-automation" data-task-run-editor
-                   data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}" title="Запустить задачу по подключённому сценарию">
-                    {{ icon('zap') }}<span>Запустить</span>
+                   data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}" title="Выполнить задачу по подключённому сценарию">
+                    {{ icon('zap') }}<span>Выполнить</span>
                 </a>
                 {% endif %}
             {% endif %}

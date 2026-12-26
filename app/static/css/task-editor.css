@@ -2257,28 +2257,84 @@ html:has(.task-instructions-layer:modal),
     max-width: 100%;
     grid-template-columns: minmax(0, 1fr);
 }
+.task-methodology-panel .task-inline-search-fields {
+    gap: 1.125rem;
+    margin-top: 0;
+}
 .task-methodology-panel .task-editor-block {
-    margin-top: .5rem;
+    display: grid;
+    gap: .5rem;
+    margin: 0;
     padding: 0;
     border: 0;
+}
+.task-methodology-panel .task-editor-legend {
+    margin: 0;
+    font-size: .84rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-text);
+}
+.task-methodology-panel .task-editor-type-chips {
+    margin-top: 0;
+    gap: .45rem;
 }
 .task-methodology-panel .task-editor-label {
     display: flex;
     flex-direction: column;
-    gap: .375rem;
+    gap: .45rem;
     width: 100%;
     min-width: 0;
+    font-size: .84rem;
+    font-weight: 600;
+    line-height: 1.35;
+}
+.task-methodology-panel .task-editor-input {
+    min-width: 0;
+    max-width: 100%;
+    margin-top: 0;
+}
+.task-methodology-panel .task-editor-meta {
+    margin: 0;
+    line-height: 1.4;
+}
+.task-methodology-panel :is(input.ui-control, textarea.ui-control, select.ui-control, [data-popover-select] [data-popover-trigger]),
+.task-methodology-panel .ui-choice-with-input > .ui-control:disabled {
+    background: transparent;
+    border-color: var(--color-border);
+    color: var(--color-text);
+}
+.task-methodology-panel .ui-choice-with-input > .ui-control:disabled {
+    color: var(--color-text-secondary);
 }
 .task-methodology-panel [data-popover-select],
 .task-methodology-panel [data-popover-select] [data-popover-trigger] {
     width: 100%;
     min-width: 0;
-    background: var(--color-surface);
-    border-color: var(--color-border);
-    color: var(--color-text);
+}
+.ui-shell .task-methodology-panel :is(input.ui-control, textarea.ui-control, select.ui-control, [data-popover-trigger]):is(:focus, :focus-visible) {
+    outline: none;
+    border-color: var(--ui-accent);
+    box-shadow: none;
+}
+.ui-shell .task-methodology-panel label:has(input[type="checkbox"]:focus-visible),
+.ui-shell .task-methodology-panel .ui-choice-control:has(input:focus-visible) {
+    outline: none;
+    border-color: var(--ui-accent);
+}
+.ui-shell .task-methodology-panel [data-sources-fieldset] .task-editor-source-item:has(input:focus-visible) {
+    outline: none;
+    box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+.ui-shell .task-methodology-panel [data-sources-fieldset] .ui-choice-with-input-check:has(input:focus-visible) .sc-choice-circle {
+    border-color: var(--ui-accent);
+}
+.ui-shell .task-methodology-panel input[type="checkbox"]:focus-visible {
+    outline: none;
 }
 .task-methodology-panel .task-editor-city-row {
     margin-top: 0;
+    gap: .5rem;
 }
 [data-type-fields] {
     min-width: 0;
@@ -2286,9 +2342,8 @@ html:has(.task-instructions-layer:modal),
 }
 .task-methodology-panel .task-editor-fields {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    gap: .75rem;
 }
-.task-methodology-panel .task-inline-search-fields { margin-top: 0; }
-.task-methodology-panel .task-editor-input { min-width: 0; max-width: 100%; }
 .task-methodology-panel .picker-task .chat-model-trigger { width: 100%; }
 .task-methodology-panel .picker-task .chat-model-trigger-label {
     flex: 1;
@@ -2319,10 +2374,10 @@ html:has(.task-instructions-layer:modal),
 [data-sources-fieldset] .task-sources-group {
     display: grid;
     gap: .45rem;
-    padding: .65rem .75rem;
+    padding: .65rem;
     border: 1px solid var(--color-border);
     border-radius: var(--ui-radius-card);
-    background: var(--color-surface);
+    background: transparent;
     min-width: 0;
 }
 [data-sources-fieldset] .task-inline-source-list {
@@ -2412,8 +2467,12 @@ html:has(.task-instructions-layer:modal),
     .task-drawer-automation-head--configured {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
-        align-items: center;
+        align-items: start;
         gap: .5rem .75rem;
+    }
+    .task-drawer-automation-head--configured .task-drawer-automation-title {
+        align-self: start;
+        padding-top: .2rem;
     }
     .task-drawer-automation-head--configured .task-panel-actions {
         flex-direction: column;

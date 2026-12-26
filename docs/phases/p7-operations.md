@@ -14,6 +14,8 @@
 
 **Accepted history:**
 
+- [P7-T11](../audit/p7/p7-t11.md) — Verified offline historical database runner, ACCEPTED 2026-12-27.
+
 - [P7-T03](../audit/history/phase-p7-history.md#p7-t03) — use canonical domain model imports and direct manager registration
 - [P7-T04](../audit/history/phase-p7-history.md#p7-t04) — document routine OpenCode routing and separate pytest route
 - [P7-T01](../audit/p7/p7-t01.md) — loopback-only database binding before production release · 2026-10-25 · `526cfd2`

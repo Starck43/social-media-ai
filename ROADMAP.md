@@ -23,7 +23,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P7-T10](docs/tasks/p7-t10.md) Fresh PostgreSQL baseline and lossless dev transition — **IN_PROGRESS** · Dot · `Sentinel_589f685d6f60819183e5aeadbbe911d5` · `P1` · `C5`
-- [P7-T11](docs/tasks/p7-t11.md) Offline existing database upgrade runner — **READY** · Codex · `01a2b39c-5f9e-7821-9e72-2727ba7bdf9b` · `P1` · `C4`
 
 
 

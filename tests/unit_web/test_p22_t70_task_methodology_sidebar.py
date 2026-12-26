@@ -284,13 +284,9 @@ def test_task_methodology_sidebar_interactions_in_chromium():
         expect(effort_badge).to_have_text("Глубокий")
         assert page.locator("[data-effort-input]").input_value() == "high"
 
-        # 3. Ownership radio cards toggle other_linked_tasks list
-        other_sync = page.locator("[data-other-tasks-sync]")
-        expect(other_sync).to_be_hidden()
-        page.locator("[data-save-mode-card='update_scenario']").click()
-        expect(other_sync).to_be_visible()
-        page.locator("[data-save-mode-card='task_override']").click()
-        expect(other_sync).to_be_hidden()
+        # 3. Task instructions always save as task_override (template picker hidden in task card)
+        expect(page.locator("[data-save-mode-group]")).to_have_count(0)
+        expect(page.locator('input[name="save_mode"]')).to_have_value("task_override")
 
         # 4. Analysis direction checkbox reveals/hides contextual subblock
         topics_block = page.locator("[data-scope-block='topics']")

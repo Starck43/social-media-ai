@@ -680,7 +680,7 @@
                             {% endif %}
                             <button type="button" class="task-methodology-toggle-btn" data-methodology-toggle
                                     aria-expanded="false" aria-controls="task-methodology-sidebar">
-                                {{ icon('edit') }}<span>Настройки инструкции</span>
+                                {{ icon('bot') }}<span>Настройки инструкции</span>
                             </button>
                         </div>
                         {% endif %}
@@ -711,10 +711,10 @@
                     {% if not plan_values.get('plan_readonly') and plan_values.get('task_type') == 'social' %}
                     <div class="task-inline-search-fields" data-inline-social-fields data-inline-plan-editor>
                         <input type="hidden" name="scenario_id" value="{{ edit_scenario_id }}">
-                        {{ social.engagement(_automation, edit_scenario_id, values, plan_values) }}
                         {{ social.platforms(edit_platforms_catalog, edit_platforms) }}
+                        {{ social.engagement(_automation, edit_scenario_id, values, plan_values) }}
                         {{ social.sources(_automation.get('sources', []), edit_platforms_catalog, edit_platforms, edit_source_ids, values, plan_values) }}
-                        <label class="task-editor-label" data-inline-vk-city>Город поиска (VK)
+                        <label class="task-editor-label" data-inline-vk-city>Искать по городу
                             <input type="hidden" name="city_id" value="{{ values.get('city_id', plan_values.get('city_id', '')) }}">
                             <input class="ui-control task-editor-input" name="city" maxlength="120"
                                    value="{{ values.get('city', plan_values.get('city', '')) }}" placeholder="Необязательно">
@@ -877,7 +877,11 @@
                         title="Вернуться к задаче" aria-label="Вернуться к задаче">{{ icon('close') }}</button>
             </div>
             <div data-type-fields></div>
-            <p class="task-editor-meta">Сохраните изменения вместе с задачей.</p>
+            <div class="task-methodology-footer" data-type-footer>
+                <button type="submit" form="task-edit" class="ui-button ui-button-primary w-full" data-type-save-btn disabled>
+                    {{ icon('check') }}<span>Сохранить</span>
+                </button>
+            </div>
         </aside>
     </dialog>
     {% endif %}

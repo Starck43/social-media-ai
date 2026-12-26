@@ -18,7 +18,8 @@ def test_task_instruction_panel_keeps_own_revision_without_template_link():
     assert panel.select_one("[data-revision-switcher]")
     assert "Общий сценарий:" not in panel.get_text()
     assert panel.select_one('label[for="tm-base-prompt"]').get_text(strip=True) == "Инструкция для агента"
-    assert len(panel.select("[data-methodology-dirty-only]")) == 2
+    assert not panel.select("[data-save-mode-group]")
+    assert len(panel.select("[data-methodology-dirty-only]")) == 1
 
 
 def test_task_instruction_destination_tracks_real_edits_and_reverts():
@@ -45,18 +46,20 @@ def test_task_instruction_destination_tracks_real_edits_and_reverts():
             page.locator("[data-methodology-toggle]").click()
         prompt = editor.get_by_label("Инструкция для агента")
         original = prompt.input_value()
-        destination = editor.locator("[data-save-mode-group]")
-        expect(destination).to_be_hidden()
+        save_btn = editor.locator("[data-methodology-save-btn]")
+        expect(editor.locator("[data-save-mode-group]")).to_have_count(0)
+        expect(editor.locator('input[name="save_mode"]')).to_have_value("task_override")
+        expect(save_btn).to_be_hidden()
         prompt.fill("   " + original + "   ")
-        expect(destination).to_be_hidden()
+        expect(save_btn).to_be_hidden()
         prompt.fill(original + "Проверить выводы.")
-        expect(destination).to_be_visible()
+        expect(save_btn).to_be_visible()
         prompt.fill(original)
-        expect(destination).to_be_hidden()
+        expect(save_btn).to_be_hidden()
         editor.locator("[data-effort-stop='2']").click()
-        expect(destination).to_be_visible()
+        expect(save_btn).to_be_visible()
         editor.locator("[data-effort-stop='1']").click()
-        expect(destination).to_be_hidden()
+        expect(save_btn).to_be_hidden()
         browser.close()
 
 
@@ -111,13 +114,11 @@ def test_only_matching_methodology_failure_restores_form_in_current_scope(outcom
         original = prompt.input_value()
         page.locator("[data-methodology-toggle]").click()
         prompt.fill("Несохранённые инструкции")
-        editor.locator("[data-save-mode-card='update_scenario']").click()
-        editor.get_by_text("Другая задача").click()
         with page.expect_navigation():
             editor.locator("[data-methodology-save-btn]").click()
         assert len(posted) == 1
-        assert posted[0]["save_mode"] == ["update_scenario"]
-        assert posted[0]["sync_task_ids"] == ["42"]
+        assert posted[0]["save_mode"] == ["task_override"]
+        assert "sync_task_ids" not in posted[0]
         assert posted[0]["llm_model_id"] == ["11"]
         nonce = posted[0]["_methodology_attempt"][0]
         if outcome == "wrong_attempt":
@@ -131,8 +132,7 @@ def test_only_matching_methodology_failure_restores_form_in_current_scope(outcom
             landing = "?edit=1&methodology_failed=" + nonce
         page.goto("https://task.test/web/tasks/135" + landing)
         expect(prompt).to_have_value("Несохранённые инструкции" if outcome == "failure" else original)
-        expect(editor.locator("input[name=save_mode][value=task_override]")).to_be_checked()
-        expect(editor.locator("input[name=sync_task_ids][value='42']")).not_to_be_checked()
+        expect(editor.locator("input[name=save_mode]")).to_have_value("task_override")
         if outcome == "failure":
             page.locator("[data-methodology-toggle]").click()
             expect(editor.locator("[data-methodology-save-btn]")).to_be_visible()
@@ -222,15 +222,10 @@ def test_social_directions_keep_selected_sentiment_and_form_values_when_collapse
         toggle.press("Space")
         expect(toggle).to_have_attribute("aria-expanded", "false")
         expect(topics).to_be_visible()
-        assert (
-            panel.locator("form[data-methodology-form]").evaluate(
-                """form => {
+        assert panel.locator("form[data-methodology-form]").evaluate("""form => {
               const fields = new FormData(form);
               return [fields.getAll('analysis_types'), fields.getAll('scope_sentiment_categories')];
-            }"""
-            )
-            == [["sentiment", "topics"], ["positive"]]
-        )
+            }""") == [["sentiment", "topics"], ["positive"]]
         selected_input = sentiment.locator("[data-analysis-checkbox]")
         selected_input.focus()
         selected_input.press("Space")

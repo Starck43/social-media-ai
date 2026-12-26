@@ -153,6 +153,27 @@
         });
         settings.querySelector("[data-type-fields]").append(fields);
         form.dispatchEvent(new Event("task-fields-docked"));
+        const typeSaveBtn = settings.querySelector("[data-type-save-btn]");
+        if (typeSaveBtn) {
+            const fieldNames = () => new Set(
+                [...fields.querySelectorAll("[name]")].map(el => el.getAttribute("name")).filter(Boolean)
+            );
+            const typeSnapshot = () => {
+                const names = fieldNames();
+                return JSON.stringify([...new FormData(form)]
+                    .filter(([name]) => names.has(name))
+                    .map(([name, value]) => [name, String(value).trim()]));
+            };
+            const typeBaseline = typeSnapshot();
+            const syncTypeDirty = () => {
+                typeSaveBtn.disabled = typeSnapshot() === typeBaseline;
+            };
+            fields.addEventListener("input", syncTypeDirty);
+            fields.addEventListener("change", syncTypeDirty);
+            fields.addEventListener("click", () => queueMicrotask(syncTypeDirty));
+            window.addEventListener("pageshow", syncTypeDirty);
+            syncTypeDirty();
+        }
         register(settings, grid.querySelector("[data-type-toggle]"));
         fields.addEventListener("invalid", () => {
             if (active !== settings) showPanel(settings);

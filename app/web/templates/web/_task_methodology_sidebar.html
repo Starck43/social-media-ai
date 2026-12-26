@@ -258,43 +258,7 @@
             </div>
         </div>
 
-        <div class="task-methodology-field" data-save-mode-group data-methodology-dirty-only>
-            <span class="task-methodology-label">Куда сохранить изменения</span>
-            <div class="task-methodology-ownership" role="radiogroup" aria-label="Куда сохранить инструкции">
-                <label class="sc-radio-card sc-radio-card--compact is-selected" data-save-mode-card="task_override">
-                    <input type="radio" name="save_mode" value="task_override" checked data-save-mode-radio>
-                    {{ choice_check() }}
-                    <span class="sc-radio-card-body">
-                        <span class="sc-radio-card-title">Применить только к этой задаче</span>
-                        <span class="sc-radio-card-desc">Создаст версию v{{ mp.current_revision + 1 }} только для задачи #{{ task.id }}</span>
-                    </span>
-                </label>
-                {% if mp.can_update_scenario %}
-                <label class="sc-radio-card sc-radio-card--compact" data-save-mode-card="update_scenario">
-                    <input type="radio" name="save_mode" value="update_scenario" data-save-mode-radio>
-                    {{ choice_check() }}
-                    <span class="sc-radio-card-body">
-                        <span class="sc-radio-card-title">Обновить исходный сценарий</span>
-                        <span class="sc-radio-card-desc">Изменит шаблон «{{ mp.scenario_name }}» и обновит эту задачу</span>
-                    </span>
-                </label>
-                {% endif %}
-            </div>
-
-            {% if mp.can_update_scenario and mp.other_linked_tasks %}
-            <div class="task-methodology-other-tasks" data-other-tasks-sync hidden>
-                <span class="task-methodology-sublabel">Также обновить другие задачи ({{ mp.other_linked_tasks | length }}):</span>
-                <div class="task-methodology-other-list">
-                    {% for ot in mp.other_linked_tasks %}
-                    <label class="task-methodology-flag">
-                        <input type="checkbox" name="sync_task_ids" value="{{ ot.id }}">{{ choice_check() }}
-                        <span>#{{ ot.id }} · {{ ot.title }}</span>
-                    </label>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
-        </div>
+        <input type="hidden" name="save_mode" value="task_override">
 
         {% endif %}
         <div class="task-methodology-footer" data-methodology-dirty-only>

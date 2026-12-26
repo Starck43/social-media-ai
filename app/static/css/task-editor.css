@@ -2486,6 +2486,12 @@ html:has(.task-instructions-layer:modal),
     overflow-wrap: anywhere;
     cursor: pointer;
 }
+.task-methodology-direction-pill > label > .task-direction-name {
+    min-inline-size: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
 .task-methodology-direction-pill:has(> button:not([hidden])) > label {
     max-inline-size: calc(100% - var(--ui-choice-height));
     padding-inline-end: 0;

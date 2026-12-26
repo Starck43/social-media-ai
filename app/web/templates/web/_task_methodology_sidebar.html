@@ -111,7 +111,7 @@
                                    value="{{ at.value }}"
                                    {% if at.value in (_draft.analysis_types or []) %}checked{% endif %}
                                    data-analysis-checkbox="{{ at.value }}">{{ choice_check() }}
-                            <span>{{ at.label }}</span>
+                            <span class="task-direction-name" title="{{ at.label }}">{{ at.label }}</span>
                         </label>
                         {% if at.value in ('sentiment', 'topics', 'keywords', 'toxicity', 'intent') %}
                         <button type="button" class="task-methodology-nested-toggle"

@@ -177,7 +177,9 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         pill = keyword.locator(".ui-choice-control")
         before_height = pill.bounding_box()["height"]
         keyword.get_by_role("checkbox").press("Space")
+        pill.evaluate("el => Promise.allSettled(el.getAnimations({subtree: true}).map(a => a.finished))")
         assert abs(pill.bounding_box()["height"] - before_height) < 1
+        expect(keyword.get_by_role("checkbox")).to_have_accessible_name("Ключевые слова для анализа публикаций")
         keyword_input = keyword.get_by_role("textbox", name="Ключевые слова (до 10)")
         expect(keyword_input).to_be_visible()
         keyword_input.fill("архитектура")

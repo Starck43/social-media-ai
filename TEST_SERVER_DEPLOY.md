@@ -19,8 +19,31 @@ instance private and the background runtime, scheduler and providers disabled.
 The explicit [Initial profile](docs/platform/INITIAL_BASELINE.md) has been tested
 in an isolated Docker build, including first owner setup, login through HTTPS and
 restart. The ordinary VPS installer still selects the historical migration path.
-Until the test-server entry point is available and verified, do not substitute
-the ordinary staging or production deploy command for the Initial profile.
+
+**New test-only installer (draft; validate on an operator-owned Docker host
+before using it on the test server).** Run from the exact reviewed checkout
+with Python 3.10+, local Docker Engine 28+, Compose 2.20+, Buildx and a TTY.
+Start with the same command and `--dry-run` to see the plan without creating
+anything:
+
+```bash
+python3 scripts/ops/install_test_vps.py --public-url https://test.example.com --dry-run
+```
+
+Replace the HTTPS URL. Add `--rootless` when using your own rootless Docker.
+Once the entry point has been verified on its intended host, omit `--dry-run`
+for the isolated install. The default bind is `127.0.0.1:18080`; use `--port`
+to choose a different unused loopback port. The URL is configuration, not a DNS,
+TLS or proxy setup command. Verify restricted HTTPS and login separately.
+
+To resume an interruption after the database target was recorded, repeat the
+same command with `--resume`, using the same checkout, Docker mode, URL, port
+and state directory. If a local trusted build CA is required, supply it once
+with `--build-ca /path/to/approved-ca.pem` and omit it on resume. Preserve the
+private state directory printed by the installer; do not copy it to another
+host or use it as a backup. A target mismatch or incomplete proof stops rather
+than reusing/resetting an existing database. Do not substitute the ordinary
+staging or production deploy command.
 
 ## Existing database: inspect, do not update
 

@@ -19,7 +19,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Dependencies first for better layer caching
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# An operator can supply a trusted build-only PEM for private certificate authorities.
+RUN --mount=type=secret,id=test_vps_build_ca,required=false \
+    if [ -s /run/secrets/test_vps_build_ca ]; then \
+        PIP_CERT=/run/secrets/test_vps_build_ca pip install --no-cache-dir -r requirements.txt; \
+    else \
+        pip install --no-cache-dir -r requirements.txt; \
+    fi
 
 # Application code (migrations and alembic.ini are required for `alembic upgrade head`)
 COPY alembic.ini ./

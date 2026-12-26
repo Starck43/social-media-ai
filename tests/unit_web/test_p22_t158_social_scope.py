@@ -87,7 +87,9 @@ def test_max_dialog_preserves_the_draft_and_selects_verified_chat():
     content = macro.platforms(catalog, ["max"]) + macro.sources(
         [], catalog, ["max"], [], {"queries": "Смета"}, wizard=True
     )
-    dialog = templates.env.get_template("web/_source_connect_dialog.html").render()
+    dialog = templates.env.get_template("web/_source_connect_dialog.html").render(
+        icon=templates.env.get_template("web/_icons.html").module.icon
+    )
     card = templates.env.get_template("web/_source_connect_card.html")
 
     def response(selected=None):

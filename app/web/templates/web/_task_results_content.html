@@ -1,5 +1,6 @@
 {% from "web/_macros.html" import card, sentiment_badge, incomplete_analysis_badge %}
 {% from "web/_ui_components.html" import circular_chevron %}
+{% from "web/_task_source_list.html" import task_source_list %}
 {% macro metric(value, decimals=0) -%}{% if value is none %}—{% elif decimals %}{{ "%.1f"|format(value) }}{% else %}{{ "%.0f"|format(value) }}{% endif %}{%- endmacro %}
 {% from "web/_icons.html" import icon, platform_icon %}
 {% set _plat_key_map = {'vk': 'vk', 'vkontakte': 'vk', 'вконтакте': 'vk', 'telegram': 'telegram', 'телеграм': 'telegram', 'max': 'max', 'slack': 'slack', 'email': 'email', 'почта': 'email', 'mail': 'email', 'yandex_disk': 'yandex_disk', 'яндекс диск': 'yandex_disk', 'яндекс.диск': 'yandex_disk', 'mailru_cloud': 'mailru_cloud', 'onec': 'onec', '1с': 'onec', 'bitrix24': 'bitrix24', 'битрикс24': 'bitrix24', 'google_calendar': 'google_calendar', 'yandex_calendar': 'yandex_calendar', 'local_gateway': 'local_gateway'} %}
@@ -50,8 +51,11 @@
             </div>
             {% include "web/_task_digest_link.html" %}
             <div class="task-results-meta">
-                {% if task.source_names %}
-                <span>Источники: {{ task.source_names|join(', ') }}</span>
+                {% if task.sources | default([]) %}
+                <div class="task-results-sources">
+                    <span>Источники:</span>
+                    {{ task_source_list(task.sources) }}
+                </div>
                 {% endif %}
                 <span>Запусков: {{ run_count }}</span>
                 {% if last_run_at %}

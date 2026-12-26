@@ -453,7 +453,14 @@ async def test_task_results_payload_filters_unauthorized_sources(monkeypatch):
         id=101, source_id=10, analysis_date=date(2026, 4, 1), created_at=None, summary_data={"analysis_summary": "OK"}
     )
     c11 = _make_item(id=11, source_id=10, external_id="ok11", content_hash="h11")
-    src = NS(id=10, name="Разрешённый", platform_id=1)
+    src = NS(
+        id=10,
+        name="Разрешённый",
+        platform_id=1,
+        source_type="group",
+        external_id="private-selector",
+        params={"query": "query-that-is-not-a-display-name", "grant_id": 81},
+    )
     plat = NS(id=1, name="VK", platform_type="vk")
     task_row = NS(id=9, tenant_id=1, title="Проверка прав", description="", status="in_progress", priority="high")
 
@@ -465,6 +472,10 @@ async def test_task_results_payload_filters_unauthorized_sources(monkeypatch):
     assert payload["has_denied_artifacts"] is True
     assert [c["id"] for c in payload["conclusions"]] == [101]
     assert [p["external_id"] for p in payload["collected_items"]] == ["ok11"]
+    assert payload["task"]["source_names"] == ["Разрешённый"]
+    assert payload["task"]["sources"] == [
+        {"name": "Разрешённый", "source_type": "group", "source_type_label": "Группа"}
+    ]
 
 
 @pytest.mark.asyncio

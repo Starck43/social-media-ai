@@ -2,6 +2,7 @@
 {% from "web/_icons.html" import icon, brand_icon %}
 {% from "web/_macros.html" import choice_check, switch_toggle %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
+{% from "web/_task_source_list.html" import task_source_list %}
 {% from "web/_pickers.html" import popover_select, member_picker %}
 {% macro instructions_launcher(panel) %}
 {% if panel %}
@@ -704,10 +705,10 @@
                             <dd>{{ task.get('platform_label') }}</dd>
                         </div>
                         {% endif %}
-                        {% if task.get('source_names') %}
+                        {% if task.get('sources') %}
                         <div>
-                            <dt>Источники</dt>
-                            <dd>{{ task.get('source_names') | join(', ') }}</dd>
+                            <dt>Источники:</dt>
+                            <dd>{{ task_source_list(task.sources) }}</dd>
                         </div>
                         {% endif %}
                     </dl>

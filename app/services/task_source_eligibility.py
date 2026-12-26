@@ -37,6 +37,17 @@ from app.types import ActionType, SourceType
 MAX_CHOICES = 100
 
 
+def source_summary(name: str, source_type: SourceType | str | None) -> dict[str, str]:
+    """Project an already authorized name and its localized type, never its search or grant metadata."""
+    if not isinstance(source_type, SourceType):
+        source_type = next((kind for kind in SourceType if kind.db_value == source_type), None)
+    return {
+        "name": name,
+        "source_type": source_type.db_value if source_type is not None else "",
+        "source_type_label": source_type.display_name if source_type is not None else "Источник",
+    }
+
+
 def _binding_pin(pin: VKCredentialPin | TelegramGrantPin) -> dict:
     """The compact VK preview rejects even a null credential_id in service mode."""
     if isinstance(pin, VKCredentialPin):
@@ -100,9 +111,7 @@ async def social_sources(session, identity, ids=None, *, limit=None):
                         "id": source.id,
                         "external_id": source.external_id,
                         "query_anchor": source.source_type == SourceType.SEARCH,
-                        "source_type": source.source_type.db_value,
-                        "source_type_label": source.source_type.display_name,
-                        "name": source.name,
+                        **source_summary(source.name, source.source_type),
                         "platform": provider,
                         "platform_label": platform_type.display_name,
                         "capability": capability,

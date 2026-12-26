@@ -148,6 +148,8 @@ def on_version_apply(
         "0189",
         # Task notes inherit card access and never add generic grants.
         "0190",
+        # Source display labels never reconcile the access catalog.
+        "0191",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

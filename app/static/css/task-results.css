@@ -271,6 +271,33 @@ dialog.task-results-modal::backdrop {
     color: var(--color-text-secondary);
 }
 
+.task-results-sources {
+    flex: 1 0 100%;
+    min-width: 0;
+}
+
+.task-source-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.task-source-list li {
+    display: flex;
+    align-items: baseline;
+    gap: .35rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.task-source-list li + li {
+    margin-block-start: .2rem;
+}
+
+.task-source-list-marker {
+    flex: none;
+}
+
 .task-digest-toggle-form {
     display: inline;
 }

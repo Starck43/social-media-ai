@@ -685,28 +685,20 @@ def test_canonical_registered_views_compile_without_database_connections(monkeyp
     )
     request.state.admin_user = actor()
     views = [view for view in admin._views if getattr(view, "model", None)]
-    # The archive is bound only for an intact read. Include its real mapper
-    # in the offline FK inventory without binding the registered view.
-    from app.core.access_catalog import resource_for
-    from app.models import Base as AppBase
-    from app.models import SocialSource
-    from tests.shared.legacy_schedules import schedule_rows
+    from app.models import Job, SocialSource
 
+    # The issued bookmark still resolves but never registers an ORM projection.
     archive = admin._find_model_view("agent-task")
-    assert archive.model is None
-    (historical,) = (
-        m.class_
-        for m in AppBase.registry.mappers
-        if m.local_table.name == resource_for(archive.permission_model).table_name
-    )
-    assert historical is schedule_rows.model
-    views.append(archive.display_view(historical()))
+    assert archive.model is None and archive not in views
+    assert not archive.is_visible(request)
     source = admin._find_model_view("source")
     assert source.model is SocialSource
     assert source._identity_for_object(SocialSource()) == "source"
     assert source._identity_for_object(admin._find_model_view("platform").model()) == "platform"
     tables = {view.model.__table__ for view in views}
-    assert len(tables) == len(views) == 18
+    assert len(tables) == len(views) == 17
+    assert "agent_tasks" not in {table.name for table in tables}
+    assert not Job.__table__.c.agent_task_id.foreign_keys
     # Compare each registered relationship to SQLAlchemy metadata, including
     # composite keys and multiple links to the same table.
     expected = [
@@ -715,7 +707,7 @@ def test_canonical_registered_views_compile_without_database_connections(monkeyp
         for fk in table.foreign_key_constraints
         if fk.referred_table in tables
     ]
-    assert ("agent_tasks", "jobs", "agent_task_id") in expected
+    assert ("users", "jobs", "initiated_by_user_id") in expected
     referenced = {fk.column for table in tables for fk in table.foreign_keys}
     actual = []
     with tenant_scope(bypass=True):

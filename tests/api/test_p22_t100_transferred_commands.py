@@ -17,6 +17,7 @@ from app.models.planner import LegacyTaskId, Task, TaskParticipant, TaskTrigger
 from cli.commands.tasks import EXIT_TARGET_UNRESOLVED, task_app
 from cli.commands.work_tasks import app as worktasks
 from tests.shared.collect_handoff import drill as drill
+from tests.shared.collect_handoff import switch_collection
 from tests.shared.legacy_schedules import AgentTask, schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule, persist_task_create
 
@@ -26,6 +27,12 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 @pytest.fixture
 async def transferred(drill, workspace, vk_sources):
+    with workspace.scope():
+        return await switch_collection(workspace, vk_sources[0])
+
+
+@pytest.fixture
+async def reversed_transfer(drill, workspace, vk_sources):
     """Seed an issued transfer. Creating fresh consent for the retired payer is forbidden."""
     from app.services.execution_plan_contracts import Binding, map_social_plan
     from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -311,13 +318,13 @@ async def test_member_revision_history_sync_and_append_only_rollback(client, wor
     assert (await cli("revisions")).exit_code == 1
 
 
-async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, transferred, operator):
+async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, reversed_transfer, operator):
     from types import SimpleNamespace
 
     from app.admin.views import AgentTaskAdmin
     from tests.shared import legacy_agent_writers as tasks
 
-    schedule_id, armed = transferred
+    schedule_id, armed = reversed_transfer
     with workspace.scope():
         for operation, params in (
             (tasks.task_pause, {"pause": False}),

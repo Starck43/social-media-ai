@@ -47,6 +47,8 @@ class RoutingTest(TestCase):
             proxy = args[-1] == PROXY_CONTAINER
             if "com.docker.compose.project" in tail:
                 return f"{PROJECT} proxy {PROXY_IMAGE}" if proxy else f"{PROJECT} api {IMAGE}"
+            if ".State.Health" in tail:
+                return "healthy"
             if tail == "{{json .NetworkSettings.Networks}}":
                 networks = [PROJECT + "_default"] + ([PROJECT + "_edge"] if proxy else [])
                 return json.dumps(dict.fromkeys(networks))
@@ -186,6 +188,41 @@ class RoutingTest(TestCase):
             self.assertEqual(instance.config.read_bytes(), before)
             for key in ("PII_ENCRYPTION_KEYS", "PII_INDEX_KEY"):
                 self.assertNotIn(env[key], instance.journal.read_text())
+
+    def test_compose_zero_exit_does_not_accept_a_nonhealthy_http_container(self):
+        original = self.cmd.docker.side_effect
+        for container, service, status in (
+            (CONTAINER, "api", "starting"),
+            (PROXY_CONTAINER, "proxy", "unhealthy"),
+            (PROXY_CONTAINER, "proxy", "missing"),
+        ):
+            with self.subTest(service=service, status=status):
+                def docker(*args):
+                    if args[-1] == container and ".State.Health" in args[-2]:
+                        return status
+                    return original(*args)
+
+                self.cmd.docker.side_effect = docker
+                self.instance.compose.reset_mock()
+                with patch.object(installer.http.client, "HTTPConnection") as conn:
+                    with self.assertRaisesRegex(installer.Refusal, f"The {service} container did not become healthy"):
+                        self.instance.apply(self.state)
+                    conn.assert_not_called()
+                self.assertNotIn("complete", self.state)
+                starts = [call for call in self.instance.compose.call_args_list if call.args[1] == "up"]
+                self.assertEqual([call.args[-1] for call in starts], ["api"] if service == "api" else ["api", "proxy"])
+                for call in starts:
+                    self.assertIn(str(installer.HEALTH_WAIT_SECONDS), call.args)
+                    self.assertEqual(call.kwargs["timeout"], installer.COMPOSE_PROCESS_TIMEOUT_SECONDS)
+
+    def test_local_healthchecks_are_bounded_and_ignore_ambient_proxy_settings(self):
+        spec = installer.compose_spec(PROJECT + ":local", PROJECT + ":proxy", 18080, URL)
+        api = spec["services"]["api"]["healthcheck"]["test"]
+        relay = spec["services"]["proxy"]["healthcheck"]["test"]
+        self.assertIn("HTTPConnection('127.0.0.1', 8000, timeout=3)", api[-1])
+        self.assertIn("status != 200", api[-1])
+        self.assertEqual(relay[2:6], ["-Y", "off", "-T", "3"])
+        self.assertEqual(relay[-1], "http://127.0.0.1:8080/readyz")
 
     def test_proxy_missing_loopback_binding_refuses_before_any_host_request(self):
         original = self.cmd.docker.side_effect

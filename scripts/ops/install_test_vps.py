@@ -42,6 +42,8 @@ SELECT pg_catalog.json_build_object('revisions',
 COMMIT;
 """
 INITIAL = ("alembic", "--name", "initial", "upgrade", "head")
+HEALTH_WAIT_SECONDS = 120
+COMPOSE_PROCESS_TIMEOUT_SECONDS = 135
 IMAGE_ID = re.compile(r"sha256:[a-f0-9]{64}")
 PROJECT = re.compile(r"social-ai-test-[a-f0-9]{16}")
 HEAD = re.compile(r"[a-f0-9]{40}")
@@ -132,13 +134,15 @@ class Commands:
         self.env = {k: os.environ[k] for k in ("HOME", "PATH", "TERM") if k in os.environ}
         self.env["GIT_NO_REPLACE_OBJECTS"] = "1"
 
-    def run(self, argv, *, quiet=True, fd=None):
+    def run(self, argv, *, quiet=True, fd=None, timeout=None):
         try:
             return subprocess.run(
                 argv, check=True, cwd=ROOT, env=self.env, stdin=fd,
                 stdout=subprocess.PIPE if quiet else None, stderr=subprocess.PIPE if quiet else None,
-                text=True,
+                text=True, timeout=timeout,
             ).stdout
+        except subprocess.TimeoutExpired as exc:
+            raise Refusal("The bounded startup command timed out; inspect the private test stack before resuming.") from exc
         except (OSError, subprocess.CalledProcessError) as exc:
             raise Refusal(f"Command failed: {argv[0]} {argv[1]} (details not printed).") from exc
 
@@ -234,7 +238,8 @@ def compose_spec(tag, proxy_tag, port, url):
                 },
                 "healthcheck": {
                     "test": ["CMD", "python", "-c",
-                             "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/readyz', timeout=3)"],
+                             "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.1', 8000, timeout=3); "
+                             "c.request('GET', '/readyz'); raise SystemExit(c.getresponse().status != 200)"],
                     "interval": "5s", "timeout": "4s", "retries": 24,
                 },
             },
@@ -248,7 +253,8 @@ def compose_spec(tag, proxy_tag, port, url):
                 "cap_drop": ["ALL"],
                 "security_opt": ["no-new-privileges:true"],
                 "healthcheck": {
-                    "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"],
+                    "test": ["CMD", "wget", "-Y", "off", "-T", "3", "-q", "-O", "/dev/null",
+                             "http://127.0.0.1:8080/readyz"],
                     "interval": "5s", "timeout": "4s", "retries": 24,
                 },
             },
@@ -367,7 +373,7 @@ class Install:
                  "port": self.cli.port, "target": None, "complete": False}
         put_json(self.journal, state)
         self.compose(state, "config", "--quiet")
-        self.compose(state, "up", "-d", "--wait", "--wait-timeout", "120", "db", "redis")
+        self.start_services(state, "db", "redis")
         pin, metadata = self.target(state)
         if metadata["marker"] or metadata["tables"]:
             raise Refusal("The new PostgreSQL volume was not empty.")
@@ -390,6 +396,11 @@ class Install:
             raise Refusal("Cannot resume: incomplete proof, changed inputs, or installation already completed.")
         return state
 
+    def start_services(self, state, *services, isolated=False):
+        options = ("--no-deps", "--no-recreate") if isolated else ()
+        self.compose(state, "up", "-d", *options, "--wait", "--wait-timeout", str(HEALTH_WAIT_SECONDS), *services,
+                     timeout=COMPOSE_PROCESS_TIMEOUT_SECONDS)
+
     def http_container(self, state, service):
         project = state["project"]
         identifier = self.compose(state, "ps", "--no-trunc", "-q", service).strip()
@@ -409,6 +420,10 @@ class Install:
         else:
             expected_networks = {project + "_default", project + "_edge"}
             expected_ports = {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(self.cli.port)}]}
+        status_format = "{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}"
+        health = self.cmd.docker(*prefix, status_format, identifier).strip()
+        if health != "healthy":
+            raise Refusal(f"The {service} container did not become healthy within the startup bound.")
         if (
             identity != f"{project} {service} {expected_image}"
             or networks.keys() != expected_networks
@@ -438,9 +453,9 @@ class Install:
             pin, _ = self.target(state)
             if self.owner_state(pin) != "present":
                 raise Refusal("The first owner was not verified.")
-        self.compose(state, "up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout", "120", "api")
+        self.start_services(state, "api", isolated=True)
         self.http_container(state, "api")
-        self.compose(state, "up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout", "120", "proxy")
+        self.start_services(state, "proxy", isolated=True)
         self.http_container(state, "proxy")
         client = http.client.HTTPConnection("127.0.0.1", self.cli.port, timeout=5)
         try:

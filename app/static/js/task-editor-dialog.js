@@ -429,7 +429,33 @@
         fields.addEventListener("change", event => {
             if (event.target.name === "platforms") limit = pageSize;
             syncSources();
+            if (event.target === addressToggle && addressToggle.checked && !addresses.disabled) {
+                addresses.focus();
+            }
         });
+        if (addressRow && addressToggle && addresses) {
+            addressRow.addEventListener("pointerdown", event => {
+                if (addressToggle.disabled || event.target.closest(".ui-choice-with-input-check")) return;
+                if (!addressToggle.checked) {
+                    event.preventDefault();
+                    addressToggle.checked = true;
+                    syncSources();
+                    addresses.focus();
+                }
+            });
+            addresses.addEventListener("focus", () => {
+                if (!addressToggle.disabled && !addressToggle.checked) {
+                    addressToggle.checked = true;
+                    syncSources();
+                }
+            });
+            addresses.addEventListener("blur", () => {
+                if (addressToggle.checked && !addresses.value.trim()) {
+                    addressToggle.checked = false;
+                    syncSources();
+                }
+            });
+        }
         fields.addEventListener("max:connection", event => {
             const row = event.detail.row;
             if (!row) {

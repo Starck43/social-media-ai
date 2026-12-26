@@ -86,8 +86,7 @@
     {% endif %}
 </fieldset>
 
-<fieldset class="task-editor-block" data-social-search>
-    <legend class="task-editor-legend">Что искать</legend>
+<fieldset class="task-editor-block" data-social-search aria-label="Поисковые фразы и совпадение">
     <label class="task-editor-label">Поисковые фразы
         <textarea class="ui-control task-editor-input" name="queries" id="task-queries" rows="2" maxlength="10050" placeholder="Одна фраза на строку">{{ values.get('queries', plan.get('queries', '')) }}</textarea>
     </label>

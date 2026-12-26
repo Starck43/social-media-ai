@@ -206,3 +206,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 156. [P22-T156 — Shared disclosures, monitoring instructions and task chat](../audit/p22/p22-t156.md). **DONE** (2026-12-25; accepted `1901cd08`, merged `b43f691b`, [#763](https://github.com/Starck43/social-media-ai/pull/763)). [Archived card](../archive/tasks/p22-t156.md).
 157. [P22-T157](../audit/p22/p22-t157.md) — DONE 2026-12-26. Retired obsolete schedule readers and verified canonical job settlement at `6121b3d1b`.
 158. [P22-T158](../audit/p22/p22-t158.md) — DONE 2026-12-26. Per-platform social collection, entity-only catalog and explicit MAX bot chats at `f2886d324`.
+162. [P22-T162](../tasks/p22-t162.md) — Adapt collection settings to selected social platforms in the wizard and task sidebar.

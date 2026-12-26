@@ -17,6 +17,7 @@ def fake_fixture(
         "cluster": "p7t10_contract",
         "read_only": True,
         "repeatable": True,
+        "catalog_search_path": True,
         "server_version": 160002,
     }
     target.update(overrides)
@@ -77,6 +78,7 @@ def test_matching_reference_ignores_the_two_distinct_expected_revision_markers(m
         ("cluster", "shared"),
         ("read_only", False),
         ("repeatable", False),
+        ("catalog_search_path", False),
     ],
 )
 def test_target_refusal_precedes_revision_or_catalog_access(monkeypatch, field, bad):

@@ -2,6 +2,7 @@
 
 There is deliberately no writer here. Repeatable read stabilizes table rows,
 not sequence values, and a momentary session check does not block new clients.
+Use SET LOCAL search_path TO pg_catalog, public before inspecting either fixture.
 Run on offline disposable PostgreSQL only; a match is not adoption authority.
 """
 
@@ -59,6 +60,7 @@ def _fixture_target(connection):
         or not _CLUSTER.fullmatch(target["cluster"])
         or not target["read_only"]
         or not target["repeatable"]
+        or not target["catalog_search_path"]
     ):
         raise ValueError("Expected the private socket-only legacy fixture in a read-only snapshot")
     return target
@@ -135,7 +137,13 @@ def preflight_fixture_adoption(legacy_connection, initial_connection) -> Retaine
 
 
 def changed_sections(before: RetainedState, after: RetainedState) -> tuple[str, ...]:
-    """Compare marker-only adoption evidence without disclosing object values."""
+    """Compare only logical row multisets and sequence state without exposing values.
+
+    This is not a byte-for-byte physical comparison. It does not attest to
+    server identity or unchanged schema/security. Rehearsal must separately
+    pin the actual cluster, compare canonical catalogs, and check typed values
+    whose representation must survive the restore.
+    """
     if (
         before.database != after.database
         or before.cluster != after.cluster

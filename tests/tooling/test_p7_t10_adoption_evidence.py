@@ -16,6 +16,7 @@ def fake_fixture(monkeypatch, *, revision=LEGACY_REVISION, alone=True, row_secur
         "cluster": "p7t10_contract",
         "read_only": True,
         "repeatable": True,
+        "catalog_search_path": True,
         "server_version": 160002,
     }
     target.update(overrides)
@@ -88,7 +89,7 @@ def test_fixture_must_have_no_other_clients_and_no_silent_rls_filter(monkeypatch
     calls = fake_fixture(monkeypatch, **change)
     with pytest.raises(ValueError, match="offline fixture"):
         evidence.capture_retained_state(object(), revision=LEGACY_REVISION)
-    assert calls == [evidence._TARGET, evidence._GUARD_SQL]
+    assert calls == [evidence._TARGET, evidence._CLEAR_STATS, evidence._GUARD_SQL]
 
 
 def test_0190_cannot_produce_adoption_evidence(monkeypatch):
@@ -112,5 +113,6 @@ def test_records_sequence_and_row_changes_independently(monkeypatch):
     assert evidence.changed_sections(before, after) == ()
     assert evidence.changed_sections(before, replace(after, tables=())) == ("tables",)
     assert evidence.changed_sections(before, replace(after, sequences=())) == ("sequences",)
+    assert "synthetic" not in repr(before)
     with pytest.raises(ValueError, match="same fixture"):
         evidence.changed_sections(before, replace(after, cluster="different"))

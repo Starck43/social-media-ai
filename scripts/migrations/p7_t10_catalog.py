@@ -3,7 +3,8 @@
 This is a verification helper, not an installer or an adoption command. Call
 with two already-open, read-only REPEATABLE READ transactions on disposable
 PostgreSQL clusters. It never reads application rows, executes DDL, or stamps
-a database. It checks the five named T101 null seals but is not a substitute
+a database. Set the local search path to pg_catalog, public on both snapshots.
+It checks the five named T101 null seals but is not a substitute
 for runtime fence validation or before/after adoption evidence.
 """
 
@@ -36,12 +37,13 @@ _REQUIRED_SEALS = {
 }
 
 _TARGET = """
-SELECT current_database() AS name,
-       inet_server_addr() IS NULL AND current_setting('listen_addresses') = '' AS socket_only,
-       current_setting('cluster_name') AS cluster,
-       current_setting('transaction_read_only') = 'on' AS read_only,
-       current_setting('transaction_isolation') = 'repeatable read' AS repeatable,
-       current_setting('server_version_num')::integer AS server_version
+SELECT pg_catalog.current_database() AS name,
+       pg_catalog.inet_server_addr() IS NULL AND pg_catalog.current_setting('listen_addresses') = '' AS socket_only,
+       pg_catalog.current_setting('cluster_name') AS cluster,
+       pg_catalog.current_setting('transaction_read_only') = 'on' AS read_only,
+       pg_catalog.current_setting('transaction_isolation') = 'repeatable read' AS repeatable,
+       pg_catalog.current_setting('server_version_num')::integer AS server_version,
+       pg_catalog.current_schemas(true) = ARRAY['pg_catalog', 'public']::pg_catalog.name[] AS catalog_search_path
 """
 
 # Q-14 covers semantic constraints, indexes, enums, sequences, functions and
@@ -139,6 +141,7 @@ def capture_fixture(connection, kind: str) -> FixtureCatalog:
         or not _CLUSTER.fullmatch(target["cluster"])
         or not target["read_only"]
         or not target["repeatable"]
+        or not target["catalog_search_path"]
     ):
         raise ValueError("Expected a named private socket-only P7-T10 fixture in a read-only snapshot")
     revisions = _rows(connection, "SELECT version_num FROM public.alembic_version ORDER BY version_num")

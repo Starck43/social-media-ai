@@ -17,9 +17,8 @@ from app.models.planner import LegacyTaskId, Task, TaskParticipant, TaskTrigger
 from cli.commands.tasks import EXIT_TARGET_UNRESOLVED, task_app
 from cli.commands.work_tasks import app as worktasks
 from tests.shared.collect_handoff import drill as drill
-from tests.shared.collect_handoff import switch_collection
 from tests.shared.legacy_schedules import AgentTask, schedule_rows
-from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_creation import create_legacy_schedule, persist_task_create
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -27,8 +26,65 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 @pytest.fixture
 async def transferred(drill, workspace, vk_sources):
+    """Seed an issued transfer. Creating fresh consent for the retired payer is forbidden."""
+    from app.services.planner.canonical_tasks import CreateTask, task_service
+    from app.services.task_creation import prepare_task_plan_create
+    from app.services.task_execution_plans import execution_plan_service
+    from app.services.task_run_triggers import task_trigger_service
+    from scripts.rehearse_collect_handoff import _plan
+
+    sources = [vk_sources[0]]
+    cron = "0 9 * * *"
+    prepared = prepare_task_plan_create(
+        {},
+        {
+            "source_scope": "selected",
+            "source_ids": sources,
+            "window": {"type": "rolling", "days": 3},
+            "vk_access": {"mode": "api"},
+            "trigger": {"type": "schedule", "cron": cron, "timezone": "Europe/Kirov"},
+        },
+        job_type="collect",
+    )
     with workspace.scope():
-        return await switch_collection(workspace, vk_sources[0])
+        async with async_session_maker() as db, db.begin():
+            row = await persist_task_create(
+                db,
+                task_values=dict(
+                    name="Edited collection",
+                    job_type="collect",
+                    cron_expr=cron,
+                    payload=prepared.payload,
+                    is_active=False,
+                ),
+                source_ids=sources,
+                tenant_id=workspace.tenants[0].id,
+            )
+            alias = (
+                await db.scalars(
+                    select(LegacyTaskId).filter_by(
+                        tenant_id=row.tenant_id, legacy_namespace="agent", legacy_id=row.id, resolution="mapped"
+                    )
+                )
+            ).one()
+            task = await db.get(Task, alias.task_id)
+            projection = await task_service.get(task.id, session=db)
+            template = CreateTask.model_validate(projection.model_dump(include=set(CreateTask.model_fields)))
+            task.recurrence_source, task.series_template_encrypted = "planner", template.model_dump_json()
+            await db.flush()
+            revision = await execution_plan_service.publish(
+                task.id, task.version, _plan(row, sources).model_dump_json(), session=db, require_runnable=True
+            )
+            armed = await task_trigger_service.configure(
+                task.id, revision=revision.revision, expected_version=revision.task_version, enabled=True, session=db
+            )
+            alias.details = {
+                **alias.details,
+                "execution_owner": "task_trigger",
+                "handoff_version": armed.task_version,
+                "first_due": armed.next_due_at.isoformat(),
+            }
+            return row.id, armed
 
 
 @pytest.fixture

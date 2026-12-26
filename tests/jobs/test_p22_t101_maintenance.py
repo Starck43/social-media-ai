@@ -74,7 +74,10 @@ async def test_partial_admission_fence_holds_bootstrap_and_dispatch(drill, works
             async with async_session_maker() as db, db.begin():
                 await db.execute(text("DROP TRIGGER maintenance_admission_fence ON t12_drill.jobs"))
                 await db.execute(text(original))
-        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+        # Restoring the trigger alone does not retire the old writer.
+        assert await tick_maintenance(tenant, NOW, ZONE) == {"due": 1, "failed": 1, "enqueued": 0}
+        async with without_schedules(alias=(tenant, task), seal=True):
+            assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
 
 
 @pytest.mark.parametrize(
@@ -111,7 +114,7 @@ async def test_unverified_transfer_cannot_provision_or_dispatch(drill, workspace
                 )
             )
         stats = await tick_maintenance(tenant, NOW, ZONE)
-        with pytest.raises(RuntimeError, match="Maintenance identity conflict"):
+        with pytest.raises(RuntimeError, match="Schedule retirement required"):
             await ensure_default_tasks(tenant)
         assert stats == {"due": 1, "failed": 1, "enqueued": 0}
         async with async_session_maker() as db:
@@ -143,7 +146,9 @@ async def test_native_bootstrap_races_dispatch_through_committed_removal(drill, 
                 assert created == 0 and first["failed"] == second["failed"] == 0
                 assert first["enqueued"] + second["enqueued"] == 1
             assert not imports and all("FROM t12_drill.agent_tasks" not in statement for statement in sql)
-        assert await ensure_default_tasks(tenant) == 0
+            assert await ensure_default_tasks(tenant) == 0
+        with pytest.raises(RuntimeError, match="Schedule retirement required"):
+            await ensure_default_tasks(tenant)
         async with async_session_maker() as db:
             current = await db.get(MaintenanceSchedule, cursor.id)
             job = (await db.scalars(select(Job).filter_by(tenant_id=tenant))).one()
@@ -180,9 +185,23 @@ async def test_native_bootstrap_after_exclusive_switch(drill, workspace):
                             run_at=NOW,
                         )
                     )
-        assert await ensure_default_tasks(tenant) == 0
+            assert await ensure_default_tasks(tenant) == 0
+        with pytest.raises(RuntimeError, match="Schedule retirement required"):
+            await ensure_default_tasks(tenant)
         async with async_session_maker() as db:
             assert await db.scalar(select(AgentTask.id).where(AgentTask.tenant_id == tenant)) is None
+
+
+async def test_retired_bootstrap_rechecks_native_definition(drill, workspace):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        async with without_schedules(seal=True):
+            assert await ensure_default_tasks(tenant) == len(DEFAULT_TASKS)
+            async with async_session_maker() as db, db.begin():
+                cursor = await db.scalar(select(MaintenanceSchedule).filter_by(tenant_id=tenant))
+                cursor.definition_hash = "0" * 64
+            with pytest.raises(RuntimeError, match="Maintenance identity conflict"):
+                await ensure_default_tasks(tenant)
 
 
 @pytest.mark.parametrize("bad_check", ["CHECK (agent_task_id IS NULL) NOT VALID", "CHECK (true)"])
@@ -247,8 +266,10 @@ async def test_legacy_receipt_and_next_occurrence_survive_reversal(drill, worksp
             manager = JobManager()
             claimed = await manager.claim_job(new.id, now=NOW)
             await manager.mark_done(new.id, {"synthetic": True}, claim=JobClaim.capture(claimed))
+            assert await ensure_default_tasks(tenant) == 0
         assert await admission_audit(tenant) == {**prior, "legacy_cursor_reference": 0}
-        assert await ensure_default_tasks(tenant) == 0
+        with pytest.raises(RuntimeError, match="Schedule retirement required"):
+            await ensure_default_tasks(tenant)
         assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 0
         async with async_session_maker() as db:
             current = await _transferred(db, task)
@@ -449,7 +470,8 @@ async def test_system_review_keeps_native_cursors_visible_without_aliases(drill,
 
     tenant = workspace.tenants[0].id
     with workspace.scope():
-        await ensure_default_tasks(tenant)
+        async with without_schedules(seal=True):
+            await ensure_default_tasks(tenant)
         before = await schedule_review(tenant)
         assert before["missing"] == [] and len(before["schedules"]) == len(DEFAULT_TASKS)
         assert all(row["legacy_id"] is None and row["decision"] == "maintenance" for row in before["schedules"])
@@ -698,7 +720,6 @@ async def test_claimed_retry_rejects_late_outcomes_and_keeps_cost(drill, workspa
         async with async_session_maker() as db, db.begin():
             job = Job(
                 tenant_id=tenant,
-                agent_task_id=task,
                 job_type="planner.events.daily",
                 payload={},
                 status="pending",
@@ -739,19 +760,18 @@ async def test_claimed_retry_rejects_late_outcomes_and_keeps_cost(drill, workspa
             stored = await db.get(Job, job.id)
             summary = await db.get(AgentTask, task)
             assert (stored.status, stored.result, stored.llm_cost) == ("failed", metadata, cost)
-            assert stored.finished_at is not None and stored.finished_at == summary.last_run_at
-            assert summary.is_active and summary.last_status == "failed"
-            assert stored.error == summary.last_error == metadata["error"]
+            assert stored.finished_at is not None and stored.error == metadata["error"]
+            assert summary.is_active and summary.next_run_at == NOW
+            assert (summary.last_status, summary.last_error, summary.last_run_at) == (None, None, None)
 
 
-async def test_claimed_trial_stops_only_after_owned_success(drill, workspace):
+async def test_native_completion_cannot_claim_or_deactivate_a_historical_trial(drill, workspace):
     tenant = workspace.tenants[0].id
     with workspace.scope():
         task = await _seed(tenant, payload={"deactivate_after_success": True})
         async with async_session_maker() as db, db.begin():
             job = Job(
                 tenant_id=tenant,
-                agent_task_id=task,
                 job_type="planner.events.daily",
                 payload={},
                 status="pending",
@@ -759,7 +779,13 @@ async def test_claimed_trial_stops_only_after_owned_success(drill, workspace):
             )
             db.add(job)
             await db.flush()
+            linked = Job(
+                tenant_id=tenant, agent_task_id=task, job_type=job.job_type, payload={}, status="pending", run_at=NOW
+            )
+            db.add(linked)
+            await db.flush()
         manager = JobManager()
+        assert await manager.claim_job(linked.id, now=NOW) is None
         first, other = await asyncio.gather(*(manager.claim_job(job.id, now=NOW) for _ in range(2)))
         assert (first is None) != (other is None)
         claim = JobClaim.capture(first or other)
@@ -769,13 +795,14 @@ async def test_claimed_trial_stops_only_after_owned_success(drill, workspace):
             stored = await db.get(Job, job.id)
             summary = await db.get(AgentTask, task)
             assert stored.status == "done" and stored.result == {"ok": True}
-            assert summary.last_status == "ok" and summary.last_run_at == stored.finished_at
-            assert not summary.is_active and summary.next_run_at is None
+            assert stored.finished_at is not None and (await db.get(Job, linked.id)).attempts == 0
+            assert summary.last_status is None and summary.last_run_at is None
+            assert summary.is_active and summary.next_run_at == NOW
             await db.delete(stored)
         missing = await manager.mark_failed(job.id, "late", False, claim=claim)
         assert missing.acknowledgement == OutcomeAck.CLAIM_LOST
         async with async_session_maker() as db:
-            assert (await db.get(AgentTask, task)).last_status == "ok"
+            assert (await db.get(AgentTask, task)).last_status is None
 
 
 @pytest.mark.parametrize("operation", ["inventory", "inspect", "park", "transfer", "restore"])

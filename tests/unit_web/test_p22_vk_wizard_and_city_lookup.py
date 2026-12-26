@@ -245,16 +245,17 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             'data-task-step="scenario"',
             'data-task-step="schedule"',
             "data-vk-city-box",
-            "data-vk-city-lookup",
-            'data-vk-cities-endpoint="/web/tasks/vk-cities"',
-            'name="city_id"',
+            "social.city_picker(values)",
             "social.sources(",
             "social.period(",
             "legacy_schedule_block",
         ):
             self.assertIn(required, auto_tpl)
-        self.assertIn("bindVkCityLookup", js)
-        self.assertIn("/web/tasks/vk-cities", js)
+        shared = (ROOT / "app/web/templates/web/_social_fields.html").read_text()
+        self.assertIn("popover_select('city_id'", shared)
+        self.assertIn("/web/tasks/vk-cities", shared)
+        self.assertIn("social.city_picker(", (ROOT / "app/web/templates/web/task_hub_detail.html").read_text())
+        self.assertNotIn("Найти город", auto_tpl)
         # The wizard derives search scope from the selected entities.
         self.assertNotIn('input[name="source_types"]', js)
         self.assertNotIn('params.append("source_types", input.value)', js)

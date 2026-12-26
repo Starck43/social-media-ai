@@ -416,17 +416,8 @@
 
     {% if 'vk' in automation.platforms %}
     <fieldset data-vk-city-box class="task-editor-city-box">
-        <legend class="task-editor-legend">Город для поиска в VK (необязательно)</legend>
-        <div class="task-editor-city-row">
-            <input class="ui-control task-editor-input" name="city" maxlength="120" value="{{ values.get('city', '') }}" placeholder="Начните вводить город, например: Киров" autocomplete="off">
-            <button type="button" class="ui-button" data-vk-city-lookup>Найти город</button>
-        </div>
-        <input type="hidden" name="city_id" value="{{ values.get('city_id', '') }}">
-        <div class="task-editor-city-status" data-vk-city-result data-vk-cities-endpoint="/web/tasks/vk-cities" aria-live="polite">
-            {% if values.get('city') and values.get('city_id') %}
-            <span class="task-editor-city-pill">Выбран город — {{ values.get('city') }}</span>
-            {% endif %}
-        </div>
+        <legend class="task-editor-legend">Город VK</legend>
+        {{ social.city_picker(values) }}
         <p class="task-editor-meta">Город уточняет поиск людей и сообществ ВКонтакте.</p>
         <div class="task-editor-discovery-inline" data-vk-discovery>
             <button type="button" class="ui-button ui-button-soft" data-discovery-check>Проверить совпадения в VK</button>

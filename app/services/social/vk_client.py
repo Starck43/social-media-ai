@@ -1128,7 +1128,11 @@ class VKClient(BaseClient):
         self, query: str, *, owner_user_id: int | None = None, country_id: int = 1, count: int = 20
     ) -> list[dict]:
         """`database.getCities`: resolve a city name to the id filters require."""
-        params = {"q": query, "country_id": country_id, "count": max(1, min(count, 1000))}
+        params = {"country_id": country_id, "count": max(1, min(count, 1000))}
+        if query:
+            params["q"] = query
+        else:
+            params["need_all"] = 0
         data = await self._search_response(
             "database.getCities",
             params,

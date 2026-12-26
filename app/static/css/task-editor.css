@@ -1214,48 +1214,15 @@ dialog.task-editor-dialog::backdrop {
 
 .task-editor-city-row {
     display: flex;
-    gap: .5rem;
-    align-items: stretch;
-}
-
-.task-editor-city-row > input {
-    flex: 1 1 auto;
     min-width: 0;
-}
-
-.task-editor-city-row > button {
-    flex: 0 0 auto;
-    white-space: nowrap;
-}
-
-.task-editor-city-status {
-    margin-top: .5rem;
-    font-size: .875rem;
-    color: var(--color-text-secondary);
-}
-
-.task-editor-city-pill {
-    display: inline-flex;
     align-items: center;
-    gap: .4rem;
-    padding: .3rem .65rem;
-    border-radius: var(--ui-radius-control);
-    font-size: .8125rem;
-    font-weight: 600;
-    border: 1px solid color-mix(in srgb, var(--color-cyan-600) 45%, var(--color-border));
-    background: color-mix(in srgb, var(--color-cyan-600) 12%, var(--color-surface));
-    color: var(--color-text);
+    gap: .25rem;
 }
-
-.task-editor-city-clear {
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font-size: 1rem;
-    line-height: 1;
-    cursor: pointer;
-    padding: 0 .15rem;
-}
+.task-editor-city-row [data-popover-trigger] { background: transparent; }
+.task-editor-city-row [data-popover-option] { flex-wrap: wrap; text-align: start; }
+.task-editor-city-row [data-popover-option] small { overflow-wrap: anywhere; }
+.task-editor-city-clear { flex: none; }
+.task-editor-city-clear[hidden] { display: none; }
 
 .task-editor-discovery-inline {
     margin-top: .65rem;
@@ -2331,10 +2298,6 @@ html:has(.task-instructions-layer:modal),
 }
 .ui-shell .task-methodology-panel input[type="checkbox"]:focus-visible {
     outline: none;
-}
-.task-methodology-panel .task-editor-city-row {
-    margin-top: 0;
-    gap: .5rem;
 }
 [data-type-fields] {
     min-width: 0;

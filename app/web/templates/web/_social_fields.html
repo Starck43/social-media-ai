@@ -2,6 +2,15 @@
 {% from "web/_icons.html" import brand_icon, icon %}
 {% from "web/_pickers.html" import popover_select %}
 
+{% macro city_picker(values, plan={}, id='wizard-city') %}
+<div class="task-editor-city-row" data-vk-cities-endpoint="/web/tasks/vk-cities">
+    {% set name = values.get('city', plan.get('city', '')) or '' %}
+    <input type="hidden" name="city" value="{{ name }}">
+    {{ popover_select('city_id', id, [], values.get('city_id', plan.get('city_id')), 'Все города', label='Город VK', searchable=true) }}
+    <button type="button" class="shell-icon-button task-editor-city-clear" aria-label="Очистить город" {% if not name %}hidden{% endif %}>{{ icon('close') }}</button>
+</div>
+{% endmacro %}
+
 {% macro platforms(catalog, selected) %}
 <fieldset class="task-editor-block">
     <legend class="task-editor-legend">Платформы</legend>

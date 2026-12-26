@@ -715,20 +715,8 @@
                         {{ social.engagement(_automation, edit_scenario_id, values, plan_values) }}
                         {{ social.sources(_automation.get('sources', []), edit_platforms_catalog, edit_platforms, edit_source_ids, values, plan_values) }}
                         <div class="task-editor-label" data-inline-vk-city>
-                            <label for="task-inline-city-input">Искать по городу</label>
-                            <div class="task-editor-city-row">
-                                <input type="hidden" name="city_id" value="{{ values.get('city_id', plan_values.get('city_id', '')) }}">
-                                <input id="task-inline-city-input" class="ui-control task-editor-input" name="city" maxlength="120"
-                                       value="{{ values.get('city', plan_values.get('city', '')) }}" placeholder="Необязательно" autocomplete="off">
-                                <button type="button" class="ui-button" data-vk-city-lookup>Найти город</button>
-                            </div>
-                            <div class="task-editor-city-status" data-vk-city-result data-vk-cities-endpoint="/web/tasks/vk-cities" aria-live="polite">
-                                {% set _city_name = values.get('city', plan_values.get('city', '')) %}
-                                {% set _city_id = values.get('city_id', plan_values.get('city_id', '')) %}
-                                {% if _city_name and _city_id %}
-                                <span class="task-editor-city-pill">Выбран город — {{ _city_name }} (VK ID {{ _city_id }})</span>
-                                {% endif %}
-                            </div>
+                            <span>Город VK</span>
+                            {{ social.city_picker(values, plan_values, 'inline-city') }}
                         </div>
 
                         <div class="task-editor-fields" data-inline-period-box>

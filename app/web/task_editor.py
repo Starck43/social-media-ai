@@ -508,13 +508,13 @@ def _collection(
     return parse_collection_parameters(raw)
 
 
-async def _editor_city(identity, pin, name, selected):
+async def _editor_city(identity, pin, name, selected, *, popular=False):
     from app.services.collection.population import PopulationError, choose_city, city_choices, population_client
     from app.services.social.vk_access import VKSelection
     from app.services.social.vk_connections import check_canonical_read_access
     from app.services.social.vk_task_access import vk_task_access_scope
 
-    if not name:
+    if not name and not popular:
         if selected:
             raise ValueError("population_city_invalid")
         return [], None
@@ -543,7 +543,7 @@ async def editor_vk_cities(query: str, city_id: int | None = None) -> dict:
     if not _allowed("source", ActionType.VIEW):
         raise PermissionError("source_view_required")
     clean = (query or "").strip()
-    if len(clean) < 2:
+    if len(clean) == 1 or (not clean and city_id):
         return {"cities": [], "city_id": None, "city_ambiguous": False}
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
@@ -561,7 +561,7 @@ async def editor_vk_cities(query: str, city_id: int | None = None) -> dict:
             "population_auth_required",
             hint="Для поиска города подключите VK или задайте сервисный ключ VK_SERVICE_KEY.",
         )
-    choices, selected = await _editor_city(identity, pin, clean, city_id)
+    choices, selected = await _editor_city(identity, pin, clean, city_id, popular=not clean)
     return {
         "cities": choices,
         "city_id": selected,

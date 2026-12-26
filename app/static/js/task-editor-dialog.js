@@ -475,6 +475,130 @@
             input.checked = true;
             input.dispatchEvent(new Event("change", {bubbles: true}));
         });
+        if (city && city.matches("[data-inline-vk-city]")) {
+            const cityInput = city.querySelector('[name="city"]');
+            const cityIdInput = city.querySelector('[name="city_id"]');
+            const cityBtn = city.querySelector("[data-vk-city-lookup]");
+            const cityOut = city.querySelector("[data-vk-city-result]");
+            if (cityInput && cityIdInput && cityOut) {
+                const endpoint = cityOut.dataset.vkCitiesEndpoint || "/web/tasks/vk-cities";
+                let cityReq = null;
+                let cityTimer = null;
+                const notifyCity = () => cityInput.dispatchEvent(new Event("change", { bubbles: true }));
+                const renderCityPill = (label, id) => {
+                    cityOut.replaceChildren();
+                    const pill = document.createElement("span");
+                    pill.className = "task-editor-city-pill";
+                    pill.textContent = `Выбран город: ${label} (VK ID ${id})`;
+                    const clear = document.createElement("button");
+                    clear.type = "button";
+                    clear.className = "task-editor-city-clear";
+                    clear.setAttribute("aria-label", "Очистить город");
+                    clear.textContent = "×";
+                    clear.addEventListener("click", () => {
+                        cityInput.value = "";
+                        cityIdInput.value = "";
+                        cityOut.replaceChildren();
+                        notifyCity();
+                        cityInput.focus();
+                    });
+                    pill.append(" ", clear);
+                    cityOut.append(pill);
+                };
+                const lookupCity = async (manual = false) => {
+                    const query = cityInput.value.trim();
+                    cityReq?.abort();
+                    if (!query) {
+                        cityIdInput.value = "";
+                        cityOut.replaceChildren();
+                        return;
+                    }
+                    if (query.length < 2) {
+                        if (manual) cityOut.textContent = "Введите минимум 2 буквы названия города.";
+                        return;
+                    }
+                    const req = new AbortController();
+                    cityReq = req;
+                    if (cityBtn) cityBtn.disabled = true;
+                    cityOut.textContent = "Ищем город в VK…";
+                    const params = new URLSearchParams({ q: query });
+                    if (cityIdInput.value) params.set("city_id", cityIdInput.value);
+                    try {
+                        const res = await fetch(`${endpoint}?${params}`, { signal: req.signal });
+                        const data = await res.json();
+                        if (req.signal.aborted) return;
+                        if (!res.ok) {
+                            cityIdInput.value = "";
+                            cityOut.textContent = data.hint || data.detail || "Не удалось определить город.";
+                            return;
+                        }
+                        const cities = Array.isArray(data.cities) ? data.cities : [];
+                        if (!cities.length) {
+                            cityIdInput.value = "";
+                            cityOut.textContent = "Город не найден. Проверьте написание.";
+                            return;
+                        }
+                        if (data.city_id) {
+                            const match = cities.find(item => item.id === data.city_id) || cities[0];
+                            cityIdInput.value = String(data.city_id);
+                            renderCityPill([match.title, match.region].filter(Boolean).join(", ") || query, data.city_id);
+                            notifyCity();
+                            return;
+                        }
+                        cityIdInput.value = "";
+                        const wrap = document.createElement("label");
+                        wrap.className = "task-editor-label";
+                        wrap.textContent = "Найдено несколько городов — выберите нужный:";
+                        const sel = document.createElement("select");
+                        sel.className = "ui-control task-editor-input";
+                        sel.setAttribute("data-vk-city-select", "1");
+                        sel.add(new Option("Выберите город из списка…", ""));
+                        for (const item of cities) {
+                            const label = [item.title, item.region, item.country].filter(Boolean).join(", ");
+                            sel.add(new Option(`${label} (ID ${item.id})`, String(item.id)));
+                        }
+                        sel.addEventListener("change", () => {
+                            if (!sel.value) {
+                                cityIdInput.value = "";
+                                notifyCity();
+                                return;
+                            }
+                            const picked = cities.find(item => String(item.id) === sel.value);
+                            cityIdInput.value = sel.value;
+                            if (picked) {
+                                cityInput.value = picked.title || cityInput.value;
+                                renderCityPill([picked.title, picked.region].filter(Boolean).join(", "), picked.id);
+                            }
+                            notifyCity();
+                        });
+                        wrap.append(sel);
+                        cityOut.replaceChildren(wrap);
+                        if (manual) sel.focus();
+                    } catch {
+                        if (!req.signal.aborted) cityOut.textContent = "Поиск города временно недоступен.";
+                    } finally {
+                        if (cityBtn && cityReq === req) cityBtn.disabled = false;
+                    }
+                };
+                cityBtn?.addEventListener("click", () => void lookupCity(true));
+                cityInput.addEventListener("input", () => {
+                    cityIdInput.value = "";
+                    clearTimeout(cityTimer);
+                    if (!cityInput.value.trim()) {
+                        cityOut.replaceChildren();
+                        return;
+                    }
+                    cityTimer = setTimeout(() => void lookupCity(false), 450);
+                });
+                cityInput.addEventListener("keydown", event => {
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        clearTimeout(cityTimer);
+                        void lookupCity(true);
+                    }
+                });
+            }
+        }
         fields.addEventListener("task-editor:scope", syncSources);
         syncSources();
     }

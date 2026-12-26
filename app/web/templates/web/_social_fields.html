@@ -45,6 +45,7 @@
 <fieldset class="task-editor-block" data-sources-fieldset>
     <legend class="task-editor-legend">Источники социальных сетей</legend>
     {% if not wizard %}
+    <div class="task-sources-group">
     {% set new_addresses = values.get('usernames', '')|default('', true)|replace('\n', ' ')|replace('\r', ' ')|trim %}
     {% set addresses_available = 'vk' in selected or 'telegram' in selected or 'max' not in selected %}
     <div class="ui-choice-control ui-choice-with-input" data-source-address-row {% if not addresses_available %}hidden{% endif %}>
@@ -68,6 +69,9 @@
     </div>
     {% if rows.items|length > 6 %}
     <button type="button" class="ui-button ui-button-quiet" data-source-more hidden>Показать ещё</button>
+    {% endif %}
+    {% if not wizard %}
+    </div>
     {% endif %}
     {% if not items and not wizard %}
         {% for sid in chosen %}<input type="hidden" name="source_ids" value="{{ sid }}">{% endfor %}

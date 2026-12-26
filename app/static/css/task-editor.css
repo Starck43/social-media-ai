@@ -2263,13 +2263,22 @@ html:has(.task-instructions-layer:modal),
     border: 0;
 }
 .task-methodology-panel .task-editor-label {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: .375rem;
+    width: 100%;
+    min-width: 0;
 }
+.task-methodology-panel [data-popover-select],
 .task-methodology-panel [data-popover-select] [data-popover-trigger] {
+    width: 100%;
+    min-width: 0;
     background: var(--color-surface);
     border-color: var(--color-border);
     color: var(--color-text);
+}
+.task-methodology-panel .task-editor-city-row {
+    margin-top: 0;
 }
 [data-type-fields] {
     min-width: 0;
@@ -2307,12 +2316,20 @@ html:has(.task-instructions-layer:modal),
 
 /* Keep the shared task header and tabs completely stable when switching into Chat. */
 
-[data-sources-fieldset] .task-inline-source-list {
-    padding: .3rem;
-    gap: 2px 8px;
+[data-sources-fieldset] .task-sources-group {
+    display: grid;
+    gap: .45rem;
+    padding: .65rem .75rem;
     border: 1px solid var(--color-border);
     border-radius: var(--ui-radius-card);
     background: var(--color-surface);
+    min-width: 0;
+}
+[data-sources-fieldset] .task-inline-source-list {
+    padding: 0;
+    gap: 2px 8px;
+    border: 0;
+    background: transparent;
 }
 [data-sources-fieldset] .ui-choice-with-input {
     border: 0;

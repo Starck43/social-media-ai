@@ -159,6 +159,11 @@ async def _social_issue(session, tenant_id, actor_id, capability, selection, *, 
         if source.owner_user_id != actor_id:
             return ResolutionIssue.UNAVAILABLE
         row = await _connection(session, tenant_id, actor_id, pin.connection_id)
+        if capability.provider == "max":
+            from app.services.social.max_collection import matches
+
+            if not matches(source, row):
+                return ResolutionIssue.UNAVAILABLE
         issue = _account_issue(row, capability, pin, source_id=source.id)
         if issue is not None:
             return issue

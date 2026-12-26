@@ -281,7 +281,7 @@
                     sourcesHeading.textContent = "Источники и параметры сбора";
                 }
             }
-            form.dispatchEvent(new CustomEvent("task-editor:scope"));
+            form.dispatchEvent?.(new Event("task-editor:scope"));
             const windowType = value("window_type") || "since";
             const windowFields = form.querySelector("[data-window-fields]");
             if (windowFields) windowFields.hidden = false;

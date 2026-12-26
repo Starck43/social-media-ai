@@ -498,6 +498,67 @@ async def sources_dialog(request: Request, platform: str = "", deleted: str = ""
     )
 
 
+@router.post("/max/connect")
+async def max_connect(request: Request):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.core.database import async_session_maker
+    from app.models.managers.workspace_connection_manager import workspace_connections
+    from app.services.social.max_collection import connect
+    from app.web.source_connect import workspace_state
+
+    fields = await request.form(max_fields=4, max_files=0)
+    if (
+        not ensure_csrf(request, fields.get("_csrf", ""))
+        or guard_web(request, "source", "create", back="/web/sources") is not None
+    ):
+        return JSONResponse({}, 403)
+    scope = {"tenant_id": action_tenant_id(request), "actor_id": request.state.web_user.id}
+    selected = None
+    error = None
+    try:
+        if fields.get("disable_id"):
+            await workspace_connections.disable(
+                **scope, connection_id=int(fields["disable_id"]), expected_provider="max"
+            )
+        else:
+            async with async_session_maker() as session, session.begin():
+                source = await connect(
+                    session,
+                    **scope,
+                    token=fields.get("bot_token", "").strip(),
+                    address=fields.get("chat_id", "").strip(),
+                )
+                selected = {
+                    "id": source.id,
+                    "name": source.name,
+                    "platform": "max",
+                    "source_type_label": source.source_type.display_name,
+                }
+    except (PermissionError, ValueError, IntegrityError) as exc:
+        error = (
+            "Достигнут лимит источников."
+            if str(exc) == "source_limit"
+            else "Не удалось подтвердить доступ. Проверьте ID, токен, права администратора и тариф."
+        )
+    rows, write = await workspace_connections.list_for_actor(**scope)
+    if error:
+        add_flash(request, "error", error)
+    response = render(
+        request,
+        "web/_source_connect_card.html",
+        status_code=422 if error else 200,
+        card={"platform": "max", "plan_allowed": True},
+        source_connect="max",
+        max_source=selected,
+        service_state="add" if error else workspace_state("max", rows, write),
+        workspace_connection_write=write,
+        workspace_connection_rows=rows,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @router.post("")
 async def source_add(
     request: Request,
@@ -553,6 +614,9 @@ async def source_add(
         add_flash(request, "error", f"Платформа '{platform}' не найдена")
         return RedirectResponse(back, status_code=302)
 
+    if getattr(platform_row.platform_type, "db_value", None) == "max":
+        add_flash(request, "error", "Подключите бота MAX через раздел «Источники».")
+        return RedirectResponse(back, status_code=302)
     st = SourceType.get_by_value(source_type)
     if st is None:
         add_flash(request, "error", f"Тип источника '{source_type}' не найден")

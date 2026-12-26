@@ -20,6 +20,7 @@ INTERACTIVE_PLATFORMS: frozenset[str] = frozenset(
     {
         "vk",
         "telegram",
+        "max",
         "email",
         "onec",
         "yandex_disk",
@@ -64,7 +65,7 @@ SECTION_SERVICE_PROFILES: dict[str, SectionServiceProfile] = {
     "scenarios": SectionServiceProfile(
         panel_title="Сервисы для сценариев",
         panel_hint="Подключите сервисы, с которыми будут работать ваши сценарии разбора и автоматизации.",
-        platforms=("vk", "telegram", "email", "yandex_disk", "mailru_cloud", "onec"),
+        platforms=("vk", "telegram", "max", "email", "yandex_disk", "mailru_cloud", "onec"),
     ),
     "communications": SectionServiceProfile(
         panel_title="Каналы переписки",

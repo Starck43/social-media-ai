@@ -104,6 +104,7 @@ def _provider_spec(provider_id: str, kind: str, mode: str, boundary: str) -> Con
 
 CONNECTIONS: tuple[ConnectionSpec, ...] = (
     _provider_spec("vk", "user_token", "oauth", "cloud"),
+    _provider_spec("max", "bot_token", "manual", "cloud"),
     _provider_spec("telegram", "session", "manual", "cloud"),
     ConnectionSpec(
         platform="email",
@@ -237,6 +238,10 @@ async def connection_status(platform: str, user_id: Optional[int]) -> Connection
     Reads vault metadata only — never `reveal()` — so callers may use this on
     any page, including the shared navbar.
     """
+    if platform == "max":
+        return ConnectionStatus(
+            "max", "missing", "Доступ по чатам", "Для каждого чата нужен бот с правами администратора.", False
+        )
     if platform == "telegram":
         # Old vault metadata can no longer claim that new-store collection is ready.
         return ConnectionStatus(
@@ -404,6 +409,8 @@ def source_uses_personal_token(source: Any) -> bool:
     token; this decides whether the question is asked at all.
     """
     mode = (getattr(source, "params", None) or {}).get("mode", "pull")
+    if _platform_key(source) == "max":
+        return False
     if _platform_key(source) == "telegram":
         from app.services.social.telegram_modes import is_bot_push
 

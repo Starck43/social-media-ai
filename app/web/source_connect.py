@@ -115,7 +115,7 @@ async def panel_states(request):
         rows, write = await workspace_connections.list_for_actor(**scope)
     except ConnectionDenied:
         rows, write = [], False
-    for platform in ("email", "onec", "yandex_disk", "mailru_cloud"):
+    for platform in ("max", "email", "onec", "yandex_disk", "mailru_cloud"):
         states[platform] = workspace_state(platform, rows, write)
     can_calendar = perms_can(request, "plannertask", "create")
     gcal_ready = google_calendar_oauth_configured()

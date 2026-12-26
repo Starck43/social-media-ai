@@ -309,8 +309,6 @@ async def source_add(
     source_type: str,
     external_id: str,
     name: str | None = None,
-    query: str | None = None,
-    owner_ids: list[int] | None = None,
     mode: str = "auto",
     token_owner: int | None = None,
     telegram_grant_id: int | None = None,
@@ -337,7 +335,7 @@ async def source_add(
     except KeyError:
         return {"error": f"Unknown source_type: {source_type}. Use one of: {', '.join(_TYPE_ALIASES)}"}
 
-    if st == SourceType.SEARCH or query is not None or owner_ids is not None:
+    if st == SourceType.SEARCH:
         return {"error": "Настройте поиск по фразам в задаче.", "code": "use_task_search"}
     if mode not in {"auto", "api", "user"}:
         return {"error": "Способ доступа должен быть auto, api или user", "code": "mode_invalid"}

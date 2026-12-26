@@ -8,8 +8,8 @@
     <div class="task-editor-type-chips" role="group" aria-label="Платформы">
         {% for provider, label in catalog.items() %}
         <label class="task-editor-type-chip">
-            <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider == 'max' %}disabled{% elif provider in selected %}checked{% endif %}>{{ choice_check() }}
-            <span>{{ label }}{% if provider == 'max' %} · сбор недоступен{% endif %}</span>
+            <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider in selected %}checked{% endif %}>{{ choice_check() }}
+            <span>{{ label }}</span>
         </label>
         {% else %}
         <p role="status">Нет доступных платформ. <a href="/web/settings?tab=connections">Проверить подключения</a></p>
@@ -18,22 +18,7 @@
 </fieldset>
 {% endmacro %}
 
-{% macro sources(items, catalog, selected, ids, values, plan={}, wizard=false) %}
-{% set chosen = ids|map('string')|list %}
-{% set rows = namespace(items=[]) %}
-{% for src in items %}
-    {% if not (src.get('query_anchor') or src.get('source_type') == 'search') %}
-        {% set rows.items = rows.items + [src] %}
-    {% endif %}
-{% endfor %}
-<fieldset class="task-editor-block" data-sources-fieldset>
-    <legend class="task-editor-legend">Источники социальных сетей (необязательно)</legend>
-    {% if rows.items|length > 6 %}
-    <input type="search" class="ui-control task-editor-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или тип">
-    <span class="task-editor-meta" data-source-count aria-live="polite"></span>
-    {% endif %}
-    <div class="task-inline-source-list" data-inline-source-list>
-        {% for src in rows.items %}
+{% macro source_choice(src, catalog, selected, chosen, wizard) %}
         {% set inactive = src.platform not in selected %}
         <label class="task-editor-choice task-editor-source-item" data-source-platform="{{ src.platform }}" {% if inactive %}hidden{% endif %}>
             <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in chosen %}checked{% endif %} {% if inactive %}disabled{% endif %}>{{ choice_check() }}
@@ -47,6 +32,25 @@
                     title="Изменить источник" aria-label="Изменить источник {{ src.name|e }}">{{ icon('edit') }}</button>
             {% endif %}
         </label>
+{% endmacro %}
+
+{% macro sources(items, catalog, selected, ids, values, plan={}, wizard=false) %}
+{% set chosen = ids|map('string')|list %}
+{% set rows = namespace(items=[]) %}
+{% for src in items %}
+    {% if not (src.get('query_anchor') or src.get('source_type') == 'search') %}
+        {% set rows.items = rows.items + [src] %}
+    {% endif %}
+{% endfor %}
+<fieldset class="task-editor-block" data-sources-fieldset>
+    <legend class="task-editor-legend">Источники социальных сетей</legend>
+    {% if rows.items|length > 6 %}
+    <input type="search" class="ui-control task-editor-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или тип">
+    <span class="task-editor-meta" data-source-count aria-live="polite"></span>
+    {% endif %}
+    <div class="task-inline-source-list" data-inline-source-list>
+        {% for src in rows.items %}
+        {{ source_choice(src, catalog, selected, chosen, wizard) }}
         {% endfor %}
     </div>
     {% if rows.items|length > 6 %}
@@ -56,7 +60,11 @@
         {% for sid in chosen %}<input type="hidden" name="source_ids" value="{{ sid }}">{% endfor %}
     {% endif %}
     <p class="task-editor-meta" data-sources-empty hidden>Нет доступных источников выбранных платформ.</p>
-    <label class="task-editor-label">Имена или ссылки на источники
+    <div data-max-setup hidden>
+        <p class="task-editor-meta">MAX собирает тексты из выбранных чатов и каналов без комментариев и реакций. Бот должен быть администратором.</p>
+        <button type="button" class="ui-button ui-button-quiet" data-dialog-open="source-connect-dialog" data-source-connect="max" data-connect-title="MAX">Подключить чат или канал MAX</button>
+    </div>
+    <label class="task-editor-label">Имена или ссылки VK и Telegram
         <textarea class="ui-control task-editor-input" name="usernames" rows="1" maxlength="2000" placeholder="Например, vk.com/club123 или @channel">{{ values.get('usernames', '') }}</textarea>
     </label>
     {% if wizard %}
@@ -98,7 +106,7 @@
         {% set checked = (key == selected if selected is string else key in selected) if explicit else preset.get(key) %}
         <label class="task-editor-type-chip">
             <input type="checkbox" name="{{ field }}" value="{{ key }}" {% if checked %}checked{% endif %}>{{ choice_check() }}
-            <span>{{ label }}{% if provider == 'max' %} · сбор недоступен{% endif %}</span>
+            <span>{{ label }}</span>
         </label>
         {% endfor %}
     </div>

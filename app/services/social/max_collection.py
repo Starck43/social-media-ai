@@ -1,0 +1,256 @@
+"""Read one explicitly connected MAX chat with its owner's workspace bot."""
+
+from datetime import datetime, timezone
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+
+from app.integrations.catalog import CATALOG_VERSION, MAX
+from app.integrations.task_resource_pins import WorkspaceAccountPin
+from app.models import Platform, Source, Tenant, WorkspaceConnection, WorkspaceConnectionSecret
+from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize, _connection
+from app.services.social.base import _end_of_day_if_date_only
+from app.services.tenancy.entitlements import decide
+from app.services.tenancy.limits import check_source_limit
+from app.types import PlatformType, SourceType
+from app.utils.crypto import decrypt_secret, encrypt_secret
+from app.utils.date_parsing import universal_date_parser
+
+
+class MaxUnavailable(ValueError):
+    def __init__(self):
+        super().__init__("max_read_unavailable")
+
+
+def _client(token):
+    if not token or not token.isascii() or not token.isprintable() or len(token) > 2048:
+        raise MaxUnavailable()
+    return httpx.AsyncClient(
+        base_url=MAX.api_base_url, headers={"Authorization": token}, timeout=10, follow_redirects=False, trust_env=False
+    )
+
+
+async def _get(client, path, **params):
+    try:
+        response = await client.get(path, params=params)
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise MaxUnavailable() from None
+    if not isinstance(data, dict):
+        raise MaxUnavailable()
+    return data
+
+
+async def _identity(client, chat_id):
+    me = await _get(client, "/me")
+    chat = await _get(client, f"/chats/{chat_id}")
+    if (
+        me.get("is_bot") is not True
+        or type(me.get("user_id")) is not int
+        or chat.get("chat_id") != chat_id
+        or chat.get("status") != "active"
+        or chat.get("type") not in ("chat", "channel")
+    ):
+        raise MaxUnavailable()
+    return me["user_id"], chat
+
+
+async def _messages(client, chat_id, count, **bounds):
+    page = (await _get(client, "/messages", chat_id=chat_id, count=count, **bounds)).get("messages")
+    if not isinstance(page, list) or len(page) > count:
+        raise MaxUnavailable()
+    for message in page:
+        if (
+            not isinstance(message, dict)
+            or not isinstance(message.get("recipient"), dict)
+            or message["recipient"].get("chat_id") != chat_id
+            or type(message.get("timestamp")) is not int
+            or not isinstance(message.get("body"), dict)
+            or not isinstance(message["body"].get("mid"), str)
+        ):
+            raise MaxUnavailable()
+    return page
+
+
+def matches(source, row):
+    config = row.config or {}
+    return (
+        row.provider_id == "max"
+        and row.auth_method == "bot_token"
+        and row.platform == "max"
+        and row.owner_user_id == source.owner_user_id
+        and row.tenant_id == source.tenant_id
+        and row.id == (source.params or {}).get("max_connection_id")
+        and config.get("source_id") == source.id
+        and source.source_type in (SourceType.CHANNEL, SourceType.CHAT)
+        and type(config.get("chat_id")) is int
+        and str(config["chat_id"]) == source.external_id
+        and row.account_key == f"{config.get('bot_id')}:{source.external_id}"
+    )
+
+
+async def connect(session, tenant_id, actor_id, token, address):
+    await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
+    tenant = await session.get(Tenant, tenant_id)
+    if not decide(tenant, ("connector.max.read",)).allowed:
+        raise ConnectionDenied()
+    if len(address) > 20 or not address.removeprefix("-").isdecimal():
+        raise MaxUnavailable()
+    chat_id = int(address)
+    if not chat_id or not -(2**63) <= chat_id < 2**63:
+        raise MaxUnavailable()
+    async with _client(token) as client:
+        bot_id, chat = await _identity(client, chat_id)
+        # Membership alone does not grant history access. Discard the probe immediately.
+        await _messages(client, chat_id, 1)
+    await session.execute(
+        insert(Platform)
+        .values(name="MAX", platform_type=PlatformType.MAX, base_url="https://max.ru", is_active=True)
+        .on_conflict_do_nothing()
+    )
+    platform = await session.scalar(
+        select(Platform)
+        .where(Platform.platform_type == PlatformType.MAX, Platform.is_active.is_(True))
+        .with_for_update()
+    )
+    if not platform:
+        raise MaxUnavailable()
+    source = await session.scalar(
+        select(Source)
+        .where(Source.tenant_id == tenant_id, Source.platform_id == platform.id, Source.external_id == str(chat_id))
+        .with_for_update()
+    )
+    key = f"{bot_id}:{chat_id}"
+    row = await session.scalar(
+        select(WorkspaceConnection)
+        .where(
+            WorkspaceConnection.tenant_id == tenant_id,
+            WorkspaceConnection.owner_user_id == actor_id,
+            WorkspaceConnection.provider_id == "max",
+            WorkspaceConnection.auth_method == "bot_token",
+            WorkspaceConnection.account_key == key,
+        )
+        .with_for_update()
+    )
+    if source is not None and (not source.is_active or source.lane_private or not row or not matches(source, row)):
+        raise ConnectionDenied()
+    if source is None and await check_source_limit(tenant):
+        raise ValueError("source_limit")
+    title = str(chat.get("title") or f"MAX {chat_id}")[:100]
+    if not row:
+        row = WorkspaceConnection(
+            tenant_id=tenant_id,
+            owner_user_id=actor_id,
+            platform="max",
+            provider_id="max",
+            auth_method="bot_token",
+            schema_version=CATALOG_VERSION,
+            label=title,
+            account_key=key,
+            config={},
+        )
+        session.add(row)
+        await session.flush()
+    if not source:
+        source = await Source.objects.create(
+            session=session,
+            tenant_id=tenant_id,
+            owner_user_id=actor_id,
+            platform_id=platform.id,
+            external_id=str(chat_id),
+            name=title,
+            is_active=True,
+            source_type=SourceType.CHANNEL if chat["type"] == "channel" else SourceType.CHAT,
+            params={"mode": "pull", "max_connection_id": row.id},
+        )
+        await session.flush()
+    row.config = {"chat_id": chat_id, "bot_id": bot_id, "source_id": source.id}
+    row.is_active = True
+    row.state = "verified"
+    row.checked_at = datetime.now(timezone.utc)
+    secret = await session.get(WorkspaceConnectionSecret, row.id)
+    if not secret:
+        secret = WorkspaceConnectionSecret(connection_id=row.id)
+        session.add(secret)
+    secret.secret_encrypted = encrypt_secret(token)
+    await session.flush()
+    return source
+
+
+async def reader(session, tenant_id, actor_id, source, pin):
+    if not isinstance(pin, WorkspaceAccountPin):
+        raise ConnectionDenied()
+    row = await _connection(session, tenant_id, actor_id, pin.connection_id)
+    if (
+        not matches(source, row)
+        or row.state != "verified"
+        or not row.is_active
+        or row.schema_version != CATALOG_VERSION
+        or WorkspaceAccountPin.from_connection(row, source_id=source.id) != pin
+    ):
+        raise ConnectionDenied()
+    secret = await session.get(WorkspaceConnectionSecret, row.id, populate_existing=True)
+    try:
+        token = decrypt_secret(secret.secret_encrypted) if secret else None
+    except Exception:
+        raise ConnectionDenied() from None
+    if not token:
+        raise ConnectionDenied()
+    return MaxReader(token, row.config["bot_id"], row.config["chat_id"])
+
+
+class MaxReader:
+    public_coverage_limited = False
+
+    def __init__(self, token, bot_id, chat_id):
+        self._token = token
+        self.bot_id = bot_id
+        self.chat_id = chat_id
+
+    async def collect_data(self, source, content_type):
+        if content_type != "posts" or str(self.chat_id) != source.external_id:
+            raise MaxUnavailable()
+        dates = source.params.get("cli_dates") or {}
+        start, end = dates.get("start_date"), dates.get("end_date")
+        lower = int(universal_date_parser(start).timestamp() * 1000) if start else 0
+        upper = (
+            int(_end_of_day_if_date_only(end, universal_date_parser(end)).timestamp() * 1000)
+            if end
+            else int(datetime.now(timezone.utc).timestamp() * 1000)
+        )
+        cap = min(1000, int(source.params["collection"]["limit"] or 100))
+        items = {}
+        async with _client(self._token) as client:
+            bot_id, chat = await _identity(client, self.chat_id)
+            if bot_id != self.bot_id or chat["type"] != source.source_type.db_value:
+                raise MaxUnavailable()
+            for _ in range(12):
+                page = await _messages(client, self.chat_id, 100, **{"from": upper, "to": lower})
+                for message in page:
+                    stamp = message["timestamp"]
+                    body = message["body"]
+                    if not lower <= stamp <= upper or not body["mid"]:
+                        raise MaxUnavailable()
+                    if not isinstance(body.get("text"), str) or not body["text"].strip():
+                        continue
+                    items[body["mid"]] = {
+                        "platform": "max",
+                        "content_type": "post",
+                        "external_id": body["mid"],
+                        "text": body["text"],
+                        "published_at": datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat(),
+                    }
+                if len(page) < 100 or len(items) > cap:
+                    self.public_coverage_limited = len(items) > cap
+                    break
+                # Overlap the oldest millisecond to preserve timestamp ties.
+                oldest = min(m["timestamp"] for m in page)
+                if oldest >= upper:
+                    self.public_coverage_limited = True
+                    break
+                upper = oldest
+            else:
+                self.public_coverage_limited = True
+        return list(items.values())[:cap]

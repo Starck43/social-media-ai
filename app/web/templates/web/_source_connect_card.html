@@ -27,6 +27,32 @@
         </form>
     </details>
     {% endif %}
+{% elif card.platform == 'max' %}
+    {% if max_source %}
+    <template data-connected-source>
+        {% from "web/_social_fields.html" import source_choice %}
+        {{ source_choice(max_source, {'max':'MAX'}, ['max'], [max_source.id|string], false) }}
+    </template>
+    {% endif %}
+    {% if workspace_connection_write %}
+    {% for row in workspace_connection_rows if row.provider_id == 'max' and row.is_active %}
+    <form method="post" action="/web/sources/max/connect">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="disable_id" value="{{ row.id }}">
+        <span>{{ row.label }}</span>
+        <button class="ui-button ui-button-quiet">Отключить</button>
+    </form>
+    {% endfor %}
+    <form method="post" action="/web/sources/max/connect" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <p class="settings-connector-hint">Добавьте бота администратором. Проверим доступ к истории и добавим чат или канал в источники. Для обновления токена укажите тот же ID.</p>
+        <label>ID чата или канала MAX<input class="ui-control" name="chat_id" required maxlength="20" pattern="-?[0-9]+"></label>
+        <label>Токен бота MAX<input class="ui-control" name="bot_token" type="password" required maxlength="2048" autocomplete="new-password"></label>
+        <button class="ui-button ui-button-primary">Проверить и подключить</button>
+    </form>
+    {% else %}
+    <p role="status">Для подключения нужны права на создание источников.</p>
+    {% endif %}
 {% elif card.platform == 'email' %}
     {% include "web/_mail_connections.html" %}
 {% elif card.platform == 'yandex_disk' %}

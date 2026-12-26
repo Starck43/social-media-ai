@@ -111,6 +111,12 @@
                 const btnLabel = dialog.shellLauncher.querySelector('span');
                 if (btnLabel) btnLabel.textContent = 'Подключено';
             }
+            if (platform === 'max' && response.ok && body) {
+                const row = step.querySelector('[data-connected-source]')?.content.firstElementChild;
+                dialog.shellLauncher?.dispatchEvent(new CustomEvent('max:connection', {
+                    bubbles: true, detail: {row, disabled: body.get('disable_id')},
+                }));
+            }
             if (platform === 'vk' && step.dataset.serviceState === 'connected') {
                 document.dispatchEvent(new CustomEvent('source:connected', {detail: {sourceId: null}}));
             }

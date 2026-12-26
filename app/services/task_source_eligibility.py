@@ -16,7 +16,7 @@ from app.integrations.catalog.task_capabilities import (
     PinKind,
     ResourceKind,
     TaskKind,
-    dynamic_social_capabilities,
+    selectable_social_capabilities,
     task_source_ports,
 )
 from app.integrations.task_resource_pins import (
@@ -48,7 +48,7 @@ def source_summary(name: str, source_type: SourceType | str | None) -> dict[str,
     }
 
 
-def _binding_pin(pin: VKCredentialPin | TelegramGrantPin) -> dict:
+def _binding_pin(pin: VKCredentialPin | TelegramGrantPin | WorkspaceAccountPin) -> dict:
     """The compact VK preview rejects even a null credential_id in service mode."""
     if isinstance(pin, VKCredentialPin):
         return {"kind": pin.kind.value, "selection": pin.selection.to_dict()}
@@ -56,7 +56,7 @@ def _binding_pin(pin: VKCredentialPin | TelegramGrantPin) -> dict:
 
 
 async def social_sources(session, identity, ids=None, *, limit=None):
-    catalog = dynamic_social_capabilities()
+    catalog = selectable_social_capabilities()
     providers = {entry.platform_type: (provider, key, entry) for provider, (key, entry) in catalog.items()}
     query = (
         select(Source, Platform.platform_type)
@@ -91,7 +91,21 @@ async def social_sources(session, identity, ids=None, *, limit=None):
     for source, platform_type in rows:
         provider, capability, entry = providers[platform_type]
         pins = vk_pins
-        if entry.pin_kind == PinKind.GRANT:
+        if entry.pin_kind == PinKind.ACCOUNT:
+            connection_id = (source.params or {}).get("max_connection_id")
+            if type(connection_id) is not int:
+                continue
+            row = await session.scalar(
+                select(WorkspaceConnection).where(
+                    *eligible_connection(identity[0], identity[1]),
+                    WorkspaceConnection.id == connection_id,
+                    WorkspaceConnection.provider_id == provider,
+                )
+            )
+            if row is None:
+                continue
+            pins = [WorkspaceAccountPin.from_connection(row, source_id=source.id)]
+        elif entry.pin_kind == PinKind.GRANT:
             try:
                 grant = source_grant_selection(source)
                 pins = [TelegramGrantPin(grant.grant_id, grant.authorization_revision)]

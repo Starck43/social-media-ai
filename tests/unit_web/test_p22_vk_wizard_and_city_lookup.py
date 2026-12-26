@@ -499,7 +499,7 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         # 3. Review step hides internal L1/L2 service-key jargon; VK Source rows default to auto mode
         self.assertNotIn("Поиск по людям и сообществам недоступен с сервисным подключением", auto_tpl)
         self.assertIn('params={"mode": "auto"}', te_src)
-        self.assertIn('params={"query": queries[0], "mode": "auto"}', te_src)
+        self.assertNotIn('params={"query": queries[0], "mode": "auto"}', te_src)
 
     def test_no_payer_checkbox_no_duplicate_modal_title_and_vanilla_schedule_builder(self):
         auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")

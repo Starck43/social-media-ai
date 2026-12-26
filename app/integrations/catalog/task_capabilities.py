@@ -148,6 +148,16 @@ CAPABILITIES = MappingProxyType(
             dynamic_social_scope=False,
             capability="connector.vk.search",
         ),
+        "max.posts.read": Capability(
+            "max",
+            ResourceKind.SOCIAL_SOURCE,
+            "social_collection",
+            "bot_token",
+            pin_kind=PinKind.ACCOUNT,
+            task_ports=_SOCIAL,
+            platform_type=PlatformType.MAX,
+            capability="connector.max.read",
+        ),
         "telegram.session.read": Capability(
             "telegram",
             ResourceKind.SOCIAL_SOURCE,
@@ -222,3 +232,8 @@ def dynamic_social_capabilities():
         and capability.platform_type is not None
         and capability.supports("social.collect", ResourceKind.SOCIAL_SOURCE, Direction.READ, task_kind=TaskKind.SOCIAL)
     }
+
+
+def selectable_social_capabilities():
+    """MAX requires an explicit, verified chat. Never expand an all-authorized plan to MAX."""
+    return {**dynamic_social_capabilities(), "max": ("max.posts.read", CAPABILITIES["max.posts.read"])}

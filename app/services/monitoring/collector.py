@@ -420,6 +420,7 @@ class ContentCollector:
         seen_items: set[tuple[str, str, str]] | None = None,
         report_empty: bool = False,
         derived_feed: bool = False,
+        max_reader=None,
     ) -> Optional[dict]:
         """
         Collect content from a single source.
@@ -447,8 +448,11 @@ class ContentCollector:
                     logger.error(f"Invalid source type: {source.source_type}")
                     return None
 
-            if (source.source_type == SourceType.SEARCH and str(source.external_id).startswith("discovery:")
-                    and not derived_feed):
+            if (
+                source.source_type == SourceType.SEARCH
+                and str(source.external_id).startswith("discovery:")
+                and not derived_feed
+            ):
                 # A task search target is not itself a provider query.
                 return None
             platform_id = source.platform_id
@@ -485,7 +489,12 @@ class ContentCollector:
                     derived_feed=derived_feed,
                 )
 
-            client = get_social_client(platform_obj)
+            if platform_obj.platform_type == PlatformType.MAX:
+                if max_reader is None:
+                    return None
+                client = max_reader
+            else:
+                client = get_social_client(platform_obj)
             from app.services.monitoring.selection_store import limit_reached as selection_limit_reached
             from app.services.monitoring.selection_store import source_limit
 

@@ -273,6 +273,13 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     collector_source.params = params
                     run_source = collector_source
                     restore_params = True
+                reader_options = {}
+                if collection.platform == "max":
+                    from app.services.social.max_collection import reader
+
+                    reader_options["max_reader"] = await reader(
+                        session, context.tenant_id, context.principal_id, source, selection.workspace_account
+                    )
                 try:
                     with access:
                         result = await ContentCollector().collect_from_source(
@@ -282,6 +289,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                             collection_context=collection,
                             selection_scope=selection_scope,
                             report_empty=True,
+                            **reader_options,
                             **({"derived_feed": True} if derived is not None else {}),
                         )
                 except (
@@ -333,7 +341,13 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 }
             )
             if result.get("public_coverage_limited"):
-                coverage.append({"source_id": source.id, "lane": "vk_public_content", "status": "unavailable"})
+                coverage.append(
+                    {
+                        "source_id": source.id,
+                        "lane": "max_messages" if collection.platform == "max" else "vk_public_content",
+                        "status": "unavailable",
+                    }
+                )
             if comments_incomplete:
                 coverage.append(
                     {"source_id": source.id, "lane": f"{collection.platform}_comments", "status": "unavailable"}
@@ -673,11 +687,9 @@ async def read_posts(session, context, step, inputs, resources):
         vk_resources = tuple(resource for resource in resources if resource.selection.vk_access is not None)
         tg_resources = tuple(resource for resource in resources if resource.selection.telegram_grant is not None)
         discovery_batches = []
-        if (vk_resources or not tg_resources) and (search is None or "vk" in search):
+        if vk_resources and (search is None or "vk" in search):
             discovery_batches.append(
-                await collect_vk_discovery(
-                    session, context, step, inputs, vk_resources or resources, read=_read_sources
-                )
+                await collect_vk_discovery(session, context, step, inputs, vk_resources, read=_read_sources)
             )
         if tg_resources and (search is None or "telegram" in search):
             discovery_batches.append(

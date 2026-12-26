@@ -12,7 +12,11 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
-from app.integrations.catalog.task_capabilities import TaskKind, dynamic_social_capabilities
+from app.integrations.catalog.task_capabilities import (
+    TaskKind,
+    dynamic_social_capabilities,
+    selectable_social_capabilities,
+)
 from app.models import AgentScenario, Platform, Source
 from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
@@ -138,7 +142,7 @@ def _address_platform(raw, platforms):
         provider = platforms[0]
     else:
         raise ValueError("ambiguous_source_platform")
-    if provider not in platforms:
+    if provider == "max" or provider not in platforms:
         raise ValueError("username_source_missing")
     return provider
 
@@ -705,7 +709,6 @@ async def editor_discovery(
 async def social_plan(session, identity, form, *, task_id=None):
     platforms = _selected_platforms(form)
     ids = [int(value) for value in form.getlist("source_ids")]
-    selected_types = []  # Entity types follow the address, never the search filter.
     usernames = form.get("usernames", "").replace(",", " ").split()
     if usernames:
         available = await _sources(session, identity)
@@ -762,7 +765,7 @@ async def social_plan(session, identity, form, *, task_id=None):
                         platform_id=tg_platform.id,
                         tenant_id=identity[0],
                         actor_id=identity[1],
-                        source_type=_infer_telegram_source_type(name, selected_types),
+                        source_type=_infer_telegram_source_type(name, []),
                         external_id=name,
                         name=f"@{name}" if not name.lstrip("-").isdigit() else name,
                         grant=tg_grant,
@@ -799,7 +802,7 @@ async def social_plan(session, identity, form, *, task_id=None):
                     created_source = await Source.objects.create(
                         platform_id=vk_platform.id,
                         tenant_id=identity[0],
-                        source_type=_infer_vk_source_type(name, selected_types),
+                        source_type=_infer_vk_source_type(name, []),
                         external_id=name,
                         name=name,
                         params={"mode": "auto"},
@@ -809,8 +812,6 @@ async def social_plan(session, identity, form, *, task_id=None):
                     )
                     await session.flush()
                     matched.append(created_source.id)
-            elif "max" in platforms:
-                raise ValueError("max_sources_unavailable")
             else:
                 raise ValueError("username_source_missing")
         ids = sorted(set(ids + matched))
@@ -849,6 +850,8 @@ async def social_plan(session, identity, form, *, task_id=None):
     scenario_id = str(form.get("scenario_id", "") or "").strip()
     scenario_defaults = await _scenario_defaults_for_id(session, identity[0], scenario_id)
     content_types, engagement_types = _selected_collection_details(form, scenario_defaults=scenario_defaults)
+    if platforms == ["max"]:
+        content_types, engagement_types = ["posts"], []
     parameters = {
         "collection": _collection(
             queries,
@@ -1274,7 +1277,7 @@ def _decode_editor_plan(stored) -> dict:
         ["social.collect", "social.analyze"],
         ["social.collect", "social.analyze", "social.digest"],
     ]
-    catalog = {key: provider for provider, (key, _) in dynamic_social_capabilities().items()}
+    catalog = {key: provider for provider, (key, _) in selectable_social_capabilities().items()}
     platforms = {catalog.get(binding.capability) for binding in plan.bindings}
     if (
         [step.operation for step in steps] not in sequences

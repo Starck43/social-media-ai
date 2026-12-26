@@ -235,7 +235,9 @@ def parse_collection_intent(payload: Mapping[str, Any] | None) -> CollectionInte
 def platform_collection(parameters, platform):
     """Expand a single phrase list only for providers without concrete selections."""
     collection = parameters.get("collection") or {}
-    if "search_platforms" not in parameters:
+    if platform == "max":
+        return {**collection, "discovery": {}, "content_types": ["posts"], "engagement_types": []}
+    if parameters.get("search_platforms") is None:
         return collection
     if platform not in parameters["search_platforms"]:
         return {**collection, "discovery": {}}

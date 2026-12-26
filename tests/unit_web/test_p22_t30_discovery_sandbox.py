@@ -436,7 +436,7 @@ def test_sandbox_links_present_in_sources_and_omitted_from_wizard():
     assert "data-unified-task-editor" in panel_tpl
     assert 'data-unified-task-editor-variant="centered"' in panel_tpl
     assert "data-dialog-loader" in dialog_tpl
-    assert "_sources_connect_panel.html" in sources_tpl
+    assert "/web/tasks/discovery/sandbox" in sources_tpl and "data-unified-task-editor" in sources_tpl
     assert "_task_editor_dialog.html" in sources_tpl
     assert "task-editor-dialog.js" in sources_tpl
     assert "task-editor.css" in sources_tpl

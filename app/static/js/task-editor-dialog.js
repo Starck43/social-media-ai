@@ -331,7 +331,7 @@
     // Keep the same controls and listeners when the edit pane docks outside its form.
     for (const section of document.querySelectorAll("[data-social-search]")) {
         const fields = section.closest("[data-inline-social-fields], [data-task-editor]");
-        const rows = [...fields.querySelectorAll("[data-source-platform]")];
+        let rows = [...fields.querySelectorAll("[data-source-platform]")];
         const search = fields.querySelector("[data-source-search]");
         const more = fields.querySelector("[data-source-more]");
         const phrases = section.querySelector('[name="queries"]');
@@ -357,7 +357,7 @@
                 const match = (row.textContent + " " + row.dataset.sourcePlatform + " " +
                     (row.querySelector("[aria-label]")?.getAttribute("aria-label") || "")).toLocaleLowerCase().includes(query);
                 if (match) matches++;
-                row.classList.toggle("is-filtered", !match || matches > limit);
+                row.classList.toggle("is-filtered", !match || (more && matches > limit));
                 if (input.checked) {
                     selected++;
                     local.add(row.dataset.sourcePlatform);
@@ -370,8 +370,13 @@
                 more.hidden = matches <= limit;
             }
             const labels = {vk: "ВКонтакте", telegram: "Telegram", max: "MAX"};
+            const onlyMax = active.size === 1 && active.has("max");
+            fields.querySelector("[data-max-setup]").hidden = !active.has("max");
+            addresses.closest("label").hidden = addresses.disabled = onlyMax;
+            const engagement = fields.querySelector("[data-collection-details-box]");
+            if (engagement) engagement.hidden = engagement.disabled = onlyMax;
             let invalidAddress = false;
-            for (const address of addresses.value.trim().toLowerCase().split(/[,\s]+/).filter(Boolean)) {
+            for (const address of (onlyMax ? "" : addresses.value).trim().toLowerCase().split(/[,\s]+/).filter(Boolean)) {
                 const provider = /^(?:@|-100|(?:https?:\/\/)?t\.me\/)/.test(address) ? "telegram"
                     : /^(?:(?:https?:\/\/)?(?:m\.)?vk\.com\/|(?:club|public|event|id)\d+$)/.test(address) ? "vk"
                     : active.size === 1 ? [...active][0] : "";
@@ -386,8 +391,10 @@
             }
             if (tgDiscovery) tgDiscovery.hidden = !global.includes("telegram");
             const addressHint = "Укажите ссылку vk.com или t.me для выбранной платформы.";
+            const maxHint = "Выберите чат или канал MAX. Глобального поиска в MAX нет.";
             const missing = global.map(key => labels[key]).join(", ");
             const hint = [...active].map(key => {
+                if (key === "max" && !local.has(key)) return maxHint;
                 const action = local.has(key)
                     ? (hasPhrases ? "поиск в выбранных источниках" : "все публикации выбранных источников")
                     : (hasPhrases ? "поиск по доступным публикациям" : "выберите источники или введите фразы");
@@ -395,7 +402,7 @@
             });
             section.querySelector("[data-scope-hint]").textContent = invalidAddress ? addressHint
                 : hint.join(" ") || "Выберите платформу.";
-            section.dataset.scopeError = invalidAddress ? addressHint
+            section.dataset.scopeError = invalidAddress ? addressHint : global.includes("max") ? maxHint
                 : (missing && !hasPhrases ? "Выберите источники или введите фразы для поиска (" + missing + ")." : "");
             phrases.setCustomValidity("");
             addresses.setCustomValidity("");
@@ -418,6 +425,18 @@
         fields.addEventListener("change", event => {
             if (event.target.name === "platforms") limit = pageSize;
             syncSources();
+        });
+        fields.addEventListener("max:connection", event => {
+            const row = event.detail.row;
+            if (!row) return;
+            const input = row.querySelector("input");
+            const old = rows.find(item => item.querySelector("input").value === input.value);
+            if (old) old.remove();
+            fields.querySelector("[data-inline-source-list]").prepend(row);
+            rows = [...fields.querySelectorAll("[data-source-platform]")];
+            if (search) search.value = "";
+            input.checked = true;
+            input.dispatchEvent(new Event("change", {bubbles: true}));
         });
         fields.addEventListener("task-editor:scope", syncSources);
         syncSources();

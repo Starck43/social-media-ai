@@ -17,6 +17,7 @@ def test_mixed_scope_submission(wizard, width, theme):
     macro = templates.env.get_template("web/_social_fields.html").module
     catalog = {"vk": "ВКонтакте", "telegram": "Telegram", "max": "MAX"}
     rows = [
+        dict(id=4, platform="max", name="Чат MAX", source_type="chat"),
         dict(id=1, platform="vk", name="Группа", source_type="group"),
         dict(id=2, platform="telegram", name="Канал", source_type="channel"),
         dict(id=3, platform="vk", name="old-query", source_type="search", query_anchor=True),
@@ -55,6 +56,13 @@ def test_mixed_scope_submission(wizard, width, theme):
         data = page.evaluate("Array.from(new FormData(document.querySelector('form')))")
         assert ["source_ids", "2"] in data and ["source_ids", "1"] not in data
         assert ["queries", "Киров"] in data and ["platforms", "max"] not in data
+        page.locator('[name=platforms][value="max"]').press("Space")
+        assert "Глобального поиска в MAX нет" in hint.inner_text()
+        assert page.locator("[data-max-setup]").is_visible()
+        page.locator('[name=source_ids][value="4"]').press("Space")
+        assert "MAX — поиск в выбранных" in hint.inner_text()
+        page.fill('[name="queries"]', "")
+        assert "MAX — все публикации" in hint.inner_text()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
         browser.close()

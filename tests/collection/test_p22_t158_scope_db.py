@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.models import Platform, Source
+from app.models.planner import Task
 from app.services.collection.intent import platform_collection
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -85,10 +86,104 @@ async def test_mixed_scope_uses_one_telegram_resource_and_a_local_vk_filter(conn
             saved = await execution_plan_service.publish(task.id, task.version, json.dumps(plan), session=session)
             admitted = await execution_plan_service.load_for_admission(task.id, saved.revision, session=session)
             assert "newsfeed.search" not in _step_vk_required_methods(admitted.plan.steps[0])
-            decoded = _decode_editor_plan(await execution_plan_service._revision(session, task))
+            decoded = _decode_editor_plan(
+                await execution_plan_service._revision(session, await session.get(Task, task.id))
+            )
             assert decoded["source_ids"] == [vk.id] and decoded["queries"] == "three"
             assert decoded["platforms"] == ["vk", "telegram"]
             params["search_platforms"] = []
             with pytest.raises(ExecutionPlanError, match="resource_unavailable|invalid_step_parameters"):
                 await execution_plan_service.preview(task.id, json.dumps(plan), session=session)
+            await session.rollback()
+
+
+@pytest.mark.parametrize("kind", ["chat", "channel"])
+async def test_max_explicit_bot_source(connector_data, monkeypatch, kind):
+    import httpx
+
+    from app.integrations.task_resource_pins import parse_credential_pin
+    from app.models import Tenant, WorkspaceConnectionSecret
+    from app.services.social import max_collection as mx
+
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    seen = []
+    token = "synthetic-bot-token"
+    bot = {"user_id": 123, "is_bot": True}
+
+    def respond(request):
+        assert request.headers["Authorization"] == token
+        assert request.url.host == "platform-api2.max.ru" and token not in str(request.url)
+        seen.append(request.url.path)
+        if request.url.path == "/me":
+            return httpx.Response(200, json=bot)
+        if request.url.path == "/chats/-123":
+            return httpx.Response(200, json={"chat_id": -123, "type": kind, "status": "active", "title": "Test"})
+        assert request.url.path == "/messages" and request.url.params["chat_id"] == "-123"
+        return httpx.Response(
+            200,
+            json={
+                "messages": [
+                    {
+                        "recipient": {"chat_id": -123},
+                        "timestamp": 1704110400000,
+                        "body": {"mid": "mid.123", "text": "дизайн"},
+                    }
+                ]
+            },
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(mx.httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(respond), **kw))
+    with (
+        connector_actor(connector_data) as args,
+        permission_scope(connector_data.users[0], member_grants=workspace_grants("manager")),
+    ):
+        identity = (args["tenant_id"], args["actor_id"], "manager")
+        task = await task_service.create(CreateTask(title="Synthetic MAX"))
+        async with async_session_maker() as session:
+            tenant = await session.get(Tenant, identity[0])
+            tenant.plan = "business"
+            await session.flush()
+            with pytest.raises(ValueError, match="max_sources_unavailable"):
+                await social_plan(
+                    session, identity, FormData({"platforms": "max", "queries": "дизайн"}), task_id=task.id
+                )
+            assert not seen
+            source = await mx.connect(session, **args, token=token, address="-123")
+            assert seen == ["/me", "/chats/-123", "/messages"]
+            assert source.external_id == "-123" and source.source_type.db_value == kind
+            assert token not in str(source.params)
+            secret = await session.get(WorkspaceConnectionSecret, source.params["max_connection_id"])
+            assert secret.secret_encrypted and token not in secret.secret_encrypted
+            assert not await social_sources(session, (identity[0], connector_data.users[1].id, "manager"))
+            for phrase in ("", "дизайн"):
+                plan, rows = await social_plan(
+                    session,
+                    identity,
+                    FormData({"platforms": "max", "queries": phrase, "source_ids": str(source.id)}),
+                    task_id=task.id,
+                )
+                assert len(rows) == 1 and not plan["steps"][0]["parameters"]["search_platforms"]
+                assert token not in str(plan)
+            saved = await execution_plan_service.publish(task.id, task.version, json.dumps(plan), session=session)
+            await execution_plan_service.load_for_admission(task.id, saved.revision, session=session)
+            pin = parse_credential_pin(rows[0]["pin"])
+            with pytest.raises(PermissionError):
+                await mx.reader(session, identity[0], connector_data.users[1].id, source, pin)
+            reader = await mx.reader(session, *identity[:2], source, pin)
+            source.params = {
+                **source.params,
+                "collection": {"limit": 10},
+                "cli_dates": {"start_date": "2024-01-01", "end_date": "2024-01-02"},
+            }
+            posts = await reader.collect_data(source, "posts")
+            assert [p["text"] for p in posts] == ["дизайн"]
+            bot["user_id"] = 321
+            with pytest.raises(mx.MaxUnavailable):
+                await reader.collect_data(source, "posts")
+            assert seen[-1] != "/messages"
+            source.external_id = "-321"
+            with pytest.raises(PermissionError):
+                await mx.reader(session, *identity[:2], source, pin)
             await session.rollback()

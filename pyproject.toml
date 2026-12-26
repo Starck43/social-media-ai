@@ -94,7 +94,7 @@ exclude = ["app.static*", "app.templates*", "app.web.templates*"]
 
 [tool.setuptools.package-data]
 app = ["static/**/*", "templates/**/*", "web/templates/**/*"]
-migrations = ["versions/*.sql"]
+migrations = ["versions/*.sql", "current/*.sql", "current/*.json"]
 
 [tool.black]
 line-length = 120

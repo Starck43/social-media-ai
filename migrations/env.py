@@ -150,6 +150,8 @@ def on_version_apply(
         "0190",
         # Source display labels never reconcile the access catalog.
         "0191",
+        # The fresh root seeds only its frozen reference rows; first_install owns access catalogs.
+        "baseline_0191",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

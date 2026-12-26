@@ -21,7 +21,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P22-T158](docs/tasks/p22-t158.md) Social collection by platform, source and phrase — **IN_PROGRESS** · Codex · `codex resume 01a2b39c-5f9e-7821-9e72-2727ba7bdf9b` · `P1` · `C4`
+- [P22-T158](docs/tasks/p22-t158.md) Social collection by platform, source and phrase — **READY** · Codex · `codex resume 01a2b39c-5f9e-7821-9e72-2727ba7bdf9b` · `P1` · `C4`
 
 - [P7-T10](docs/tasks/p7-t10.md) Fresh PostgreSQL baseline and lossless dev transition — **IN_PROGRESS** · Dot · `Sentinel_589f685d6f60819183e5aeadbbe911d5` · `P1` · `C5`
 

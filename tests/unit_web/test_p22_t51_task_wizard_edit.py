@@ -940,7 +940,7 @@ function makeEl(tag, attrs = {{}}) {{
 
 function matches(el, sel) {{
   for (const part of sel.split(",").map((s) => s.trim())) {{
-    if (part === 'input[name="platforms"]:checked') {{
+    if (part === 'input[name="platforms"]:checked:enabled') {{
       if (el.tagName === "INPUT" && el.attributes.name === "platforms" && el.checked) return true;
       continue;
     }}
@@ -1020,6 +1020,7 @@ const documentMock = {{
 }};
 
 const ctx = {{
+  Event,
   document: documentMock,
   window: {{ addEventListener() {{}}, location: {{ origin: "http://localhost", search: "" }}, self: null, top: null }},
   URL,

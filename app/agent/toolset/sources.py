@@ -335,6 +335,8 @@ async def source_add(
     except KeyError:
         return {"error": f"Unknown source_type: {source_type}. Use one of: {', '.join(_TYPE_ALIASES)}"}
 
+    if platform_key == "max":
+        return {"error": "Подключите чат или канал через бота MAX в источниках.", "code": "max_connection_required"}
     if st == SourceType.SEARCH:
         return {"error": "Настройте поиск по фразам в задаче.", "code": "use_task_search"}
     if mode not in {"auto", "api", "user"}:

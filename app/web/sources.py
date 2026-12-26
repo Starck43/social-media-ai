@@ -736,6 +736,16 @@ async def source_edit(
         else:
             st = source.source_type
 
+        if st == SourceType.SEARCH or source.source_type == SourceType.SEARCH:
+            add_flash(request, "error", "Поисковые фразы редактируются в задаче.")
+            return RedirectResponse(back, status_code=302)
+        if ((source.params or {}).get("max_connection_id") or platform_row.platform_type.db_value == "max") and (
+            platform_row.id != source.platform_id
+            or st != source.source_type
+            or (external_id.strip() and external_id.strip() != source.external_id)
+        ):
+            add_flash(request, "error", "Подключите новый чат через бота MAX.")
+            return RedirectResponse(back, status_code=302)
         # Recheck uniqueness when either half of the platform identifier changes.
         new_external_id = external_id.strip()[:200] or source.external_id
         if new_external_id != source.external_id or platform_row.id != source.platform_id:

@@ -461,7 +461,7 @@ class ContentCollector:
             except Exception:
                 platform_obj = None
 
-            if not platform_obj or not hasattr(platform_obj, "params"):
+            if not platform_obj or (max_reader is None and not hasattr(platform_obj, "params")):
                 platform_obj = await Platform.objects.get(id=platform_id)
 
             # Telegram personal pull never reaches the legacy vault client. The
@@ -756,7 +756,9 @@ class ContentCollector:
             # which is why a failed analysis leaves the batch staged for a retry.
             staged = 0
             if stage_content:
-                stage_options = {"raise_on_error": True} if run_dedup_enabled or derived_feed else {}
+                stage_options = (
+                    {"raise_on_error": True} if run_dedup_enabled or derived_feed or max_reader is not None else {}
+                )
                 staged = await self._stage_items(
                     stage_content,
                     source,

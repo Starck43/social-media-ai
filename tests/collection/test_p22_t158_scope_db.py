@@ -179,6 +179,21 @@ async def test_max_explicit_bot_source(connector_data, monkeypatch, kind):
             }
             posts = await reader.collect_data(source, "posts")
             assert [p["text"] for p in posts] == ["дизайн"]
+            from app.services.collection.context import build_collection_context
+            from app.services.monitoring.collector import ContentCollector
+            from app.services.monitoring.selection import SelectionScope
+
+            await session.refresh(source, ["platform"])
+            for word, expected in (("дизайн", 1), ("спорт", 0)):
+                batch = await ContentCollector().collect_from_source(
+                    source,
+                    analyze=False,
+                    dry_run=True,
+                    max_reader=reader,
+                    collection_context=build_collection_context({}, platform="max", source_id=source.id),
+                    selection_scope=SelectionScope(keywords=(word,), match="any"),
+                )
+                assert batch and batch["selection"]["eligible"] == expected
             bot["user_id"] = 321
             with pytest.raises(mx.MaxUnavailable):
                 await reader.collect_data(source, "posts")

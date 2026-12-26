@@ -6,6 +6,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from app.core.config import settings
 from app.integrations.catalog import CATALOG_VERSION, MAX
 from app.integrations.task_resource_pins import WorkspaceAccountPin
 from app.models import Platform, Source, Tenant, WorkspaceConnection, WorkspaceConnectionSecret
@@ -105,17 +106,20 @@ async def connect(session, tenant_id, actor_id, token, address):
         bot_id, chat = await _identity(client, chat_id)
         # Membership alone does not grant history access. Discard the probe immediately.
         await _messages(client, chat_id, 1)
-    await session.execute(
-        insert(Platform)
-        .values(name="MAX", platform_type=PlatformType.MAX, base_url="https://max.ru", is_active=True)
-        .on_conflict_do_nothing()
-    )
-    platform = await session.scalar(
-        select(Platform)
-        .where(Platform.platform_type == PlatformType.MAX, Platform.is_active.is_(True))
-        .with_for_update()
-    )
-    if not platform:
+    # Bootstrap installations can have explicit VK/TG IDs ahead of the sequence.
+    # Never reactivate a platform disabled by an operator.
+    query = select(Platform).where(Platform.platform_type == PlatformType.MAX).with_for_update()
+    platform = await session.scalar(query)
+    for _ in range(len(PlatformType) + 1):
+        if platform is not None:
+            break
+        await session.execute(
+            insert(Platform)
+            .values(name="MAX", platform_type=PlatformType.MAX, base_url="https://max.ru", is_active=True)
+            .on_conflict_do_nothing()
+        )
+        platform = await session.scalar(query)
+    if not platform or not platform.is_active:
         raise MaxUnavailable()
     source = await session.scalar(
         select(Source)
@@ -220,14 +224,15 @@ class MaxReader:
             if end
             else int(datetime.now(timezone.utc).timestamp() * 1000)
         )
-        cap = min(1000, int(source.params["collection"]["limit"] or 100))
+        page_size = max(1, min(100, settings.SOCIAL_PAGE_SIZE))
+        cap = int(source.params["collection"]["limit"] or 100)
         items = {}
         async with _client(self._token) as client:
             bot_id, chat = await _identity(client, self.chat_id)
             if bot_id != self.bot_id or chat["type"] != source.source_type.db_value:
                 raise MaxUnavailable()
-            for _ in range(12):
-                page = await _messages(client, self.chat_id, 100, **{"from": upper, "to": lower})
+            for _ in range(2 + cap // page_size):
+                page = await _messages(client, self.chat_id, page_size, **{"from": upper, "to": lower})
                 for message in page:
                     stamp = message["timestamp"]
                     body = message["body"]
@@ -242,7 +247,7 @@ class MaxReader:
                         "text": body["text"],
                         "published_at": datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat(),
                     }
-                if len(page) < 100 or len(items) > cap:
+                if len(page) < page_size or len(items) > cap:
                     self.public_coverage_limited = len(items) > cap
                     break
                 # Overlap the oldest millisecond to preserve timestamp ties.

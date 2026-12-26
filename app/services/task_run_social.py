@@ -266,13 +266,6 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             if skip_collection:
                 result = {"selected_hashes": [], "content_hashes": [], "staged": 0, "empty": True}
             else:
-                if not allow_source_last_checked and getattr(collector_source, "last_checked", None) is not None:
-                    run_source = _source_without_last_checked(collector_source, params)
-                    restore_params = False
-                else:
-                    collector_source.params = params
-                    run_source = collector_source
-                    restore_params = True
                 reader_options = {}
                 if collection.platform == "max":
                     from app.services.social.max_collection import reader
@@ -280,6 +273,13 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     reader_options["max_reader"] = await reader(
                         session, context.tenant_id, context.principal_id, source, selection.workspace_account
                     )
+                if not allow_source_last_checked and getattr(collector_source, "last_checked", None) is not None:
+                    run_source = _source_without_last_checked(collector_source, params)
+                    restore_params = False
+                else:
+                    collector_source.params = params
+                    run_source = collector_source
+                    restore_params = True
                 try:
                     with access:
                         result = await ContentCollector().collect_from_source(

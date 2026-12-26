@@ -8,7 +8,7 @@
         const date = field("due_date");
         const time = field("due_time");
         const assignee = field("assignee_id");
-        const sourceChoices = Array.from(form.querySelectorAll("[data-source-platform]"));
+        const sourceChoices = () => Array.from(form.querySelectorAll("[data-source-platform]"));
 
         const stepper = form.querySelector("[data-wizard-stepper]");
         const mainHint = form.querySelector("[data-main-hint]");
@@ -281,7 +281,7 @@
                     sourcesHeading.textContent = "Источники и параметры сбора";
                 }
             }
-            form.dispatchEvent?.(new Event("task-editor:scope"));
+            form.dispatchEvent(new Event("task-editor:scope"));
             const windowType = value("window_type") || "since";
             const windowFields = form.querySelector("[data-window-fields]");
             if (windowFields) windowFields.hidden = false;
@@ -344,7 +344,7 @@
             const platforms = selectedPlatforms();
             if (value("task_type") === "social" && platforms.length) {
                 details.push("Мониторинг соцсетей");
-                const selected = sourceChoices.filter((choice) =>
+                const selected = sourceChoices().filter((choice) =>
                     platforms.includes(choice.dataset.sourcePlatform) && choice.querySelector("input")?.checked
                 );
                 const name = selected[0]?.querySelector(".task-editor-source-name")?.textContent.trim();
@@ -459,7 +459,7 @@
         form.addEventListener("change", (event) => {
             const name = event.target.name;
             if (name === "task_type") {
-                for (const choice of sourceChoices) choice.querySelector("input").checked = false;
+                for (const choice of sourceChoices()) choice.querySelector("input").checked = false;
             }
             for (const input of form.querySelectorAll('input[name="platforms"], input[name="platform"], input[name="source_ids"],  textarea[name="usernames"], textarea[name="queries"], input[name="start_date"], input[name="end_date"]')) {
                 input.setCustomValidity("");

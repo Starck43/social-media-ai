@@ -76,6 +76,8 @@ async def create_source(
     if not platform:
         raise HTTPException(status_code=404, detail=f"Платформа {request.platform_id} не найдена")
 
+    if str(platform.platform_type) == "max" or "max_connection_id" in request.params:
+        raise HTTPException(status_code=422, detail="max_connection_required")
     # `source_type` arrives as a name ("GROUP"). The enum column passes an
     # unknown string through to PostgreSQL, so without this check a typo is a
     # 500 at flush instead of a named client error.
@@ -125,6 +127,10 @@ async def update_source(
 
     if source.source_type == SourceType.SEARCH or "query" in (request.params or {}):
         raise HTTPException(status_code=422, detail="Настройте поиск по фразам в задаче.")
+    if request.params is not None and (
+        "max_connection_id" in request.params or "max_connection_id" in (source.params or {})
+    ):
+        raise HTTPException(status_code=422, detail="max_connection_required")
     updates = request.model_dump(exclude_unset=True)
     # An explicit `null` is a provided field, and every column here is
     # non-nullable: writing it is an integrity error at flush, stripping it is

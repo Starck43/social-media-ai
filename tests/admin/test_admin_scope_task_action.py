@@ -71,7 +71,7 @@ def _unwrapped_action():
 
 
 @pytest.mark.asyncio
-async def test_staff_run_now_reads_only_active_workspace_task(workspace, monkeypatch):
+async def test_staff_retired_bookmark_never_distinguishes_own_and_foreign_tasks(workspace, monkeypatch):
     workspace_a, workspace_b = workspace.tenants
     task_a = await _task(workspace_a, "own-task")
     task_b = await _task(workspace_b, "foreign-task")
@@ -81,7 +81,11 @@ async def test_staff_run_now_reads_only_active_workspace_task(workspace, monkeyp
     monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
     action = _unwrapped_action()
 
-    with tenant_scope(workspace_a.id), permission_scope(actor, member_grants=member_grants):
+    with (
+        tenant_scope(workspace_a.id),
+        permission_scope(actor, member_grants=member_grants),
+        observed_sql() as statements,
+    ):
         # A guessed foreign ID must not produce a hint, even for staff with UPDATE.
         foreign = _Request(task_b.id, actor)
         await action(AgentTaskAdmin(), foreign, task_b.id)
@@ -92,13 +96,13 @@ async def test_staff_run_now_reads_only_active_workspace_task(workspace, monkeyp
         response = await action(AgentTaskAdmin(), own, task_a.id)
         assert response.status_code == 303
         assert current_tenant_id() == workspace_a.id and not is_bypass()
-        assert own.session["admin_message"]["type"] == "error"
+        assert not own.session and not statements
 
     admission.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_the_owner_reads_the_task_across_workspaces(workspace, monkeypatch):
+async def test_owner_retired_bookmark_does_not_disclose_a_foreign_task(workspace, monkeypatch):
     selected, other = workspace.tenants
     task = await _task(other, "other-owner")
     actor = _Actor()
@@ -106,10 +110,10 @@ async def test_the_owner_reads_the_task_across_workspaces(workspace, monkeypatch
     request = _Request(task.id, actor)
     admission = AsyncMock()
     monkeypatch.setattr("app.models.managers.job_manager.JobManager.enqueue", admission)
-    with tenant_scope(selected.id), permission_scope(actor):
+    with tenant_scope(selected.id), permission_scope(actor), observed_sql() as statements:
         response = await AgentTaskAdmin()._run_task_now(request, task.id)
         assert current_tenant_id() == selected.id and not is_bypass()
-    assert response.status_code == 303 and request.session["admin_message"]["type"] == "error"
+    assert response.status_code == 303 and not request.session and not statements
     admission.assert_not_called()
 
 

@@ -6,8 +6,8 @@ import pytest
 
 from app.core.database import async_session_maker
 from app.jobs import handlers
-from app.models.managers.job_manager import JobManager
 from app.services.digest.job_delivery import _request
+from app.services.task_pipeline import _authorized_task
 from app.tasks.schedule_storage import ScheduleRetired
 from tests.shared.legacy_task_creation import create_legacy_schedule
 from tests.shared.maintenance_storage import contract_schedules, observed_schedule_imports, observed_sql
@@ -24,7 +24,9 @@ async def test_no_mutable_worker_inputs_even_before_or_after_reversal(drill, wor
                 if consumer == "worker":
                     await handlers._load_task(task_id)
                 elif consumer == "pipeline":
-                    await JobManager().pipeline_schedule_state(task_id)
+                    await _authorized_task(
+                        SimpleNamespace(id=task_id, tenant_id=workspace.tenants[0].id), {}, stage="collect"
+                    )
                 elif consumer == "digest":
                     await _request(SimpleNamespace(agent_task_id=task_id), {"period": "day"})
                 else:

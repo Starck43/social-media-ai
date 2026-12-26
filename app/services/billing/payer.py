@@ -85,35 +85,6 @@ async def resolve_scheduled_workspace_owner(*, tenant_id: int) -> OwnerModePayer
     return OwnerModePayer(user_id=validated, payer_user_id=validated)
 
 
-async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
-    """Take the catalog owner from the newest stored job initiator.
-
-    Scheduled admission stores no initiator, so the newest job is NULL by
-    construction and would shadow an earlier manual run; skip NULL rows.
-    """
-    from sqlalchemy import select
-
-    from app.core.database import async_session_maker
-    from app.models import Job
-    from app.models.managers.personal_billing_manager import require_payer_schedule
-
-    async with async_session_maker() as session:
-        await require_payer_schedule(session, tenant_id, task_id, explicit_worker=True)
-        value = (
-            await session.execute(
-                select(Job.initiated_by_user_id)
-                .where(
-                    Job.agent_task_id == task_id,
-                    Job.tenant_id == tenant_id,
-                    Job.initiated_by_user_id.is_not(None),
-                )
-                .order_by(Job.id.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-    return await _active_actor_in_tenant(value, tenant_id)
-
-
 async def configure_current_personal_account(
     daily_limit_usd: Decimal | int | str,
 ) -> "PersonalBillingAccount":
@@ -140,27 +111,25 @@ async def current_personal_spend_summary(*, utc_day=None):
 async def consent_current_user_as_task_payer(task_id: int):
     """Bind the authenticated user as payer, or resolve the owner in owner mode."""
     if _owner_mode_enabled():
-        from app.core.database import async_session_maker
         from app.core.permissions import get_current_user
         from app.core.tenant_context import current_tenant_id
-        from app.models.managers.personal_billing_manager import require_payer_schedule
+        from app.models.managers.personal_billing_manager import refuse_retired_payer_schedule
 
         actor = get_current_user()
         tenant_id = current_tenant_id()
-        user_id = await _active_actor_in_tenant(getattr(actor, "id", None), tenant_id)
-        async with async_session_maker() as session:
-            await require_payer_schedule(session, tenant_id, task_id)
-        return OwnerModePayer(user_id=user_id, payer_user_id=user_id, agent_task_id=task_id)
+        await _active_actor_in_tenant(getattr(actor, "id", None), tenant_id)
+        refuse_retired_payer_schedule(tenant_id, task_id)
     from app.models import PersonalBillingAccount
 
     return await PersonalBillingAccount.objects.consent_task_payer(task_id)
 
 
 async def resolve_scheduled_task_payer(*, task_id: int, tenant_id: int):
-    """Resolve a worker's stored payer, or the job's trusted initiator in owner mode."""
+    """Refuse a stale task reference rather than attributing its cost to a fallback payer."""
     if _owner_mode_enabled():
-        user_id = await _owner_mode_task_initiator(task_id, tenant_id)
-        return OwnerModePayer(user_id=user_id, payer_user_id=user_id)
+        from app.models.managers.personal_billing_manager import refuse_retired_payer_schedule
+
+        refuse_retired_payer_schedule(tenant_id, task_id, explicit_worker=True)
     from app.models import PersonalBillingAccount
 
     return await PersonalBillingAccount.objects.resolve_task_payer(task_id=task_id, tenant_id=tenant_id)

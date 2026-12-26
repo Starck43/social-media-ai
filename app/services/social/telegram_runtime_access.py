@@ -16,10 +16,9 @@ from sqlalchemy import and_, select
 from app.core.access_catalog import workspace_grants
 from app.core.permissions import get_current_user
 from app.jobs.claim_outcomes import JobClaim
-from app.models import Job, PersonalBillingAccount, TaskBillingPayer, Tenant, TenantUser, User, WorkspaceRole
+from app.models import Job, Tenant, TenantUser, User, WorkspaceRole
 from app.models.managers.job_lifecycle import JobLifecycleMixin, claimed_task_run
-from app.models.managers.job_manager import JobManager, valid_job_key
-from app.models.managers.personal_billing_manager import POLICY_VERSION
+from app.models.managers.job_manager import valid_job_key
 from app.services.billing.payer import resolve_scheduled_task_payer
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import SourceGrantSelection, _positive, _validate_selection_context
@@ -36,9 +35,6 @@ class _ExecutionPin:
     authorization_id: int
     actor_id: int
     payload_digest: str
-    payer_consent_id: int | None = None
-    payer_consent_version: int | None = None
-    payer_account_id: int | None = None
 
 
 def _payload_digest(payload, source_id):
@@ -99,60 +95,6 @@ async def _job(session, selection, claim, *, lock=False):
     return digest, _queued_authorization_id(job.payload, selection)
 
 
-async def _require_schedule(session, claim, *, lock=False):
-    # Match the consent writer's tenant then schedule order. SHARE blocks
-    # a newer consent until the output transaction ends.
-    if claim.agent_task_id is None or not await JobManager.schedule_reference_exists(
-        session, claim.tenant_id, claim.agent_task_id, lock=lock
-    ):
-        raise AuthorizationUnavailable()
-
-
-async def _latest_payer(session, claim, *, lock=False):
-    await _require_schedule(session, claim, lock=lock)
-    statement = (
-        select(
-            TaskBillingPayer.id,
-            TaskBillingPayer.consent_version,
-            TaskBillingPayer.payer_user_id,
-            PersonalBillingAccount.id.label("account_id"),
-        )
-        .join(
-            PersonalBillingAccount,
-            and_(
-                PersonalBillingAccount.user_id == TaskBillingPayer.payer_user_id,
-                PersonalBillingAccount.is_active.is_(True),
-                PersonalBillingAccount.configured_at.is_not(None),
-                PersonalBillingAccount.daily_limit_usd.is_not(None),
-                PersonalBillingAccount.policy_version == POLICY_VERSION,
-            ),
-        )
-        .where(
-            TaskBillingPayer.agent_task_id == claim.agent_task_id,
-            TaskBillingPayer.tenant_id == claim.tenant_id,
-            TaskBillingPayer.consented_by_user_id == TaskBillingPayer.payer_user_id,
-        )
-        .order_by(TaskBillingPayer.consent_version.desc())
-        .limit(1)
-    )
-    if lock:
-        statement = statement.with_for_update(read=True, of=(TaskBillingPayer, PersonalBillingAccount))
-    row = (await session.execute(statement)).one_or_none()
-    if row is None:
-        raise AuthorizationUnavailable()
-    # Joining only active accounts must NOT fall back to an older consent when
-    # the most recent payer is unavailable.
-    latest_id = await session.scalar(
-        select(TaskBillingPayer.id)
-        .where(TaskBillingPayer.agent_task_id == claim.agent_task_id, TaskBillingPayer.tenant_id == claim.tenant_id)
-        .order_by(TaskBillingPayer.consent_version.desc())
-        .limit(1)
-    )
-    if row.id != latest_id:
-        raise AuthorizationUnavailable()
-    return row
-
-
 async def _actor_rights(session, tenant_id, actor_id, *, lock=False):
     actor_id = _positive(actor_id)
     statement = (
@@ -188,25 +130,12 @@ async def _capture_execution(session, selection, claim):
     digest, authorization_id = await _job(session, selection, claim)
     await _tenant(session, claim.tenant_id)
     actor_id = claim.initiated_by_user_id
-    payer = None
     if actor_id is None:
-        # Reuse the established scheduled-payer boundary, then pin/recheck its
-        # exact consent/account in this transaction. Any change denies the run.
-        account = await resolve_scheduled_task_payer(task_id=claim.agent_task_id, tenant_id=claim.tenant_id)
-        payer = await _latest_payer(session, claim)
-        if payer.account_id != account.id or payer.payer_user_id != account.user_id:
-            raise AuthorizationUnavailable()
-        actor_id = payer.payer_user_id
-    pin = _ExecutionPin(
-        selection,
-        claim,
-        authorization_id,
-        _positive(actor_id),
-        digest,
-        payer.id if payer else None,
-        payer.consent_version if payer else None,
-        payer.account_id if payer else None,
-    )
+        # Keep the billing boundary's refusal for an initiator-less historical
+        # claim. Retained consent cannot authorize Telegram transport.
+        await resolve_scheduled_task_payer(task_id=claim.agent_task_id, tenant_id=claim.tenant_id)
+        raise AuthorizationUnavailable()
+    pin = _ExecutionPin(selection, claim, authorization_id, _positive(actor_id), digest)
     await _check_execution(session, pin)
     return pin
 
@@ -219,18 +148,10 @@ async def _check_execution(session, pin, *, lock=False):
     await _tenant(session, pin.claim.tenant_id, lock=lock)
     if await _job(session, pin.selection, pin.claim, lock=lock) != (pin.payload_digest, pin.authorization_id):
         raise AuthorizationUnavailable()
-    if pin.claim.initiated_by_user_id is None:
-        payer = await _latest_payer(session, pin.claim, lock=lock)
-        if (payer.id, payer.consent_version, payer.account_id, payer.payer_user_id) != (
-            pin.payer_consent_id,
-            pin.payer_consent_version,
-            pin.payer_account_id,
-            pin.actor_id,
-        ):
-            raise AuthorizationUnavailable()
-    elif pin.actor_id != pin.claim.initiated_by_user_id:
+    if (
+        pin.claim.initiated_by_user_id is None
+        or pin.actor_id != pin.claim.initiated_by_user_id
+        or pin.claim.agent_task_id is not None
+    ):
         raise AuthorizationUnavailable()
-    elif pin.claim.agent_task_id is not None:
-        # A manual legacy collection has no payer lookup to check its schedule.
-        await _require_schedule(session, pin.claim, lock=lock)
     await _actor_rights(session, pin.claim.tenant_id, pin.actor_id, lock=lock)

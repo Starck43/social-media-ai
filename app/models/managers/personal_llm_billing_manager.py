@@ -28,7 +28,7 @@ from .personal_billing_manager import (
     POLICY_VERSION,
     PersonalBillingError,
     PersonalBillingUnavailable,
-    payer_schedule_query,
+    refuse_retired_payer_schedule,
 )
 
 CACHE_RATE_FIELDS = (
@@ -205,7 +205,7 @@ class PersonalLLMBillingManager(BaseManager):
         undefined_outside_cap: bool = False,
     ) -> Mapping[str, Any]:
         """Atomically store the legacy receipt and personal reservation before transport."""
-        from ..billing.billing import PersonalBillingAccount, TaskBillingPayer
+        from ..billing.billing import PersonalBillingAccount
         from ..billing.dispatch import PersonalLLMDispatch
         from ..billing.ledger import (
             PersonalBillingCutover,
@@ -252,35 +252,16 @@ class PersonalLLMBillingManager(BaseManager):
             ).scalar_one_or_none()
             if workspace is None:
                 raise PersonalBillingUnavailable("Workspace is inactive")
-            payer_hint = actor_id
             if task_id is not None:
-                schedule = await payer_schedule_query(session, tenant_id, task_id)
-                latest_payer = (
-                    select(TaskBillingPayer.payer_user_id)
-                    .where(TaskBillingPayer.agent_task_id == task_id, TaskBillingPayer.tenant_id == tenant_id)
-                    .order_by(TaskBillingPayer.consent_version.desc())
-                    .limit(1)
+                refuse_retired_payer_schedule(tenant_id, task_id)
+            user_ids = sorted({value for value in (actor_id, initiated_by_id or actor_id) if value is not None})
+            if user_ids:
+                await session.execute(
+                    select(User.id)
+                    .where(User.id.in_(user_ids), User.is_active.is_(True))
+                    .order_by(User.id)
+                    .with_for_update()
                 )
-                payer_hint = await session.scalar(latest_payer)
-                if payer_hint is None:
-                    raise PersonalBillingUnavailable("Task payer consent is missing")
-            user_ids = sorted({value for value in (payer_hint, initiated_by_id or actor_id) if value is not None})
-            active_user_ids = (
-                set(
-                    (
-                        await session.execute(
-                            select(User.id)
-                            .where(User.id.in_(user_ids), User.is_active.is_(True))
-                            .order_by(User.id)
-                            .with_for_update()
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                if user_ids
-                else set()
-            )
             await _check_task_dispatch(session, tenant_id, actor_id, execution_values)
             fresh_model = (
                 await session.execute(
@@ -311,93 +292,40 @@ class PersonalLLMBillingManager(BaseManager):
             )
             if initiated_by_id is not None:
                 receipt["initiated_by_user_id"] = initiated_by_id
-            if task_id is not None:
-                task = await session.scalar(schedule.with_for_update())
-                payer_id = await session.scalar(latest_payer.with_for_update())
-                if task is None or payer_id is None or payer_id != payer_hint:
-                    raise PersonalBillingUnavailable("Task payer consent is missing or changed")
-                if payer_id not in active_user_ids or (
-                    initiated_by_id is not None and initiated_by_id not in active_user_ids
-                ):
-                    raise PersonalBillingUnavailable("Task payer or initiating user is inactive")
-                membership = (
+            if actor_id is None:
+                raise PersonalBillingUnavailable("Interactive dispatch requires an authenticated payer")
+            initiating_user = (
+                await session.execute(
+                    select(User).where(User.id == actor_id, User.is_active.is_(True)).with_for_update()
+                )
+            ).scalar_one_or_none()
+            membership = (
+                await session.execute(
+                    select(TenantUser.id).where(
+                        TenantUser.tenant_id == tenant_id,
+                        TenantUser.user_id == actor_id,
+                        TenantUser.is_active.is_(True),
+                    )
+                )
+            ).scalar_one_or_none()
+            admin_probe = purpose == "admin_probe"
+            platform_admin = None
+            if admin_probe:
+                platform_admin = (
                     await session.execute(
-                        select(TenantUser.id).where(
-                            TenantUser.tenant_id == tenant_id,
-                            TenantUser.user_id == payer_id,
-                            TenantUser.is_active.is_(True),
-                        )
+                        select(PlatformRole.codename)
+                        .join(User, User.role_id == PlatformRole.id)
+                        .where(User.id == actor_id, User.is_active.is_(True), PlatformRole.codename == "admin")
                     )
                 ).scalar_one_or_none()
-                if membership is None:
-                    raise PersonalBillingUnavailable("Task payer workspace membership was revoked")
-                if actor_id is not None and initiated_by_id is not None and actor_id != initiated_by_id:
-                    raise PersonalBillingUnavailable("Task dispatch actor does not match its trusted enqueue initiator")
-                effective_initiator_id = actor_id if actor_id is not None else initiated_by_id
-                receipt["initiated_by_user_id"] = effective_initiator_id
-                if effective_initiator_id is not None:
-                    initiator_membership = (
-                        await session.execute(
-                            select(TenantUser.id).where(
-                                TenantUser.tenant_id == tenant_id,
-                                TenantUser.user_id == effective_initiator_id,
-                                TenantUser.is_active.is_(True),
-                            )
-                        )
-                    ).scalar_one_or_none()
-                    trusted_operator = None
-                    if initiator_membership is None:
-                        trusted_operator = (
-                            await session.execute(
-                                select(PlatformRole.codename)
-                                .join(User, User.role_id == PlatformRole.id)
-                                .where(
-                                    User.id == effective_initiator_id,
-                                    User.is_active.is_(True),
-                                    PlatformRole.codename.in_(("operator", "admin")),
-                                )
-                            )
-                        ).scalar_one_or_none()
-                    if effective_initiator_id not in active_user_ids or (
-                        initiator_membership is None and trusted_operator is None
-                    ):
-                        raise PersonalBillingUnavailable("Interactive task initiator is no longer an active member")
-                initiated_by_user_id = effective_initiator_id
-            else:
-                if actor_id is None:
-                    raise PersonalBillingUnavailable("Interactive dispatch requires an authenticated payer")
-                initiating_user = (
-                    await session.execute(
-                        select(User).where(User.id == actor_id, User.is_active.is_(True)).with_for_update()
-                    )
-                ).scalar_one_or_none()
-                membership = (
-                    await session.execute(
-                        select(TenantUser.id).where(
-                            TenantUser.tenant_id == tenant_id,
-                            TenantUser.user_id == actor_id,
-                            TenantUser.is_active.is_(True),
-                        )
-                    )
-                ).scalar_one_or_none()
-                admin_probe = purpose == "admin_probe"
-                platform_admin = None
-                if admin_probe:
-                    platform_admin = (
-                        await session.execute(
-                            select(PlatformRole.codename)
-                            .join(User, User.role_id == PlatformRole.id)
-                            .where(User.id == actor_id, User.is_active.is_(True), PlatformRole.codename == "admin")
-                        )
-                    ).scalar_one_or_none()
-                if (
-                    initiating_user is None
-                    or (admin_probe and platform_admin is None)
-                    or (not admin_probe and membership is None)
-                ):
-                    raise PersonalBillingUnavailable("Active workspace member is required")
-                payer_id = actor_id
-                initiated_by_user_id = actor_id
+            if (
+                initiating_user is None
+                or (admin_probe and platform_admin is None)
+                or (not admin_probe and membership is None)
+            ):
+                raise PersonalBillingUnavailable("Active workspace member is required")
+            payer_id = actor_id
+            initiated_by_user_id = actor_id
 
             if fresh_model.owner_user_id != payer_id or fresh_model.provider.owner_user_id != payer_id:
                 raise PersonalBillingUnavailable("Selected model is not owned by the dispatch payer")

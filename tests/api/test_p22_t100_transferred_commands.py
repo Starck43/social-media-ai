@@ -19,7 +19,7 @@ from cli.commands.work_tasks import app as worktasks
 from tests.shared.collect_handoff import drill as drill
 from tests.shared.collect_handoff import switch_collection
 from tests.shared.legacy_schedules import AgentTask, schedule_rows
-from tests.shared.legacy_task_creation import create_legacy_schedule
+from tests.shared.legacy_task_creation import create_legacy_schedule, persist_task_create
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -29,6 +29,76 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 async def transferred(drill, workspace, vk_sources):
     with workspace.scope():
         return await switch_collection(workspace, vk_sources[0])
+
+
+@pytest.fixture
+async def reversed_transfer(drill, workspace, vk_sources):
+    """Seed an issued transfer. Creating fresh consent for the retired payer is forbidden."""
+    from app.services.execution_plan_contracts import Binding, map_social_plan
+    from app.services.planner.canonical_tasks import CreateTask, task_service
+    from app.services.task_creation import prepare_task_plan_create
+    from app.services.task_execution_plans import execution_plan_service
+    from app.services.task_run_triggers import task_trigger_service
+    from tests.shared.maintenance_storage import without_schedules
+
+    sources = [vk_sources[0]]
+    cron = "0 9 * * *"
+    prepared = prepare_task_plan_create(
+        {},
+        {
+            "source_scope": "selected",
+            "source_ids": sources,
+            "window": {"type": "rolling", "days": 3},
+            "vk_access": {"mode": "api"},
+            "trigger": {"type": "schedule", "cron": cron, "timezone": "Europe/Kirov"},
+        },
+        job_type="collect",
+    )
+    plan = map_social_plan(
+        prepared.payload,
+        job_type="collect",
+        bindings=(Binding(name="vk", capability="vk.posts.read", resource_id=sources[0], vk_access={"mode": "api"}),),
+    )
+    with workspace.scope():
+        # Authorize the canonical trigger only under sealed storage. Reintroduce the
+        # historic alias afterwards to exercise the old commands across a reversal.
+        async with without_schedules(seal=True):
+            task = await task_service.create(CreateTask(title="Edited collection"))
+            revision = await execution_plan_service.publish(
+                task.id, task.version, plan.model_dump_json(), require_runnable=True
+            )
+            armed = await task_trigger_service.configure(
+                task.id, revision=revision.revision, expected_version=revision.task_version, enabled=True
+            )
+        async with async_session_maker() as db, db.begin():
+            row = await persist_task_create(
+                db,
+                task_values=dict(
+                    name="Edited collection",
+                    job_type="collect",
+                    cron_expr=cron,
+                    payload=prepared.payload,
+                    is_active=False,
+                ),
+                source_ids=sources,
+                tenant_id=workspace.tenants[0].id,
+                attach_to_task_id=task.id,
+            )
+            alias = (
+                await db.scalars(
+                    select(LegacyTaskId).filter_by(
+                        tenant_id=row.tenant_id, legacy_namespace="agent", legacy_id=row.id, resolution="mapped"
+                    )
+                )
+            ).one()
+            assert alias.task_id == armed.task_id and not row.is_active
+            alias.details = {
+                **alias.details,
+                "execution_owner": "task_trigger",
+                "handoff_version": armed.task_version,
+                "first_due": armed.next_due_at.isoformat(),
+            }
+            return row.id, armed
 
 
 @pytest.fixture
@@ -248,13 +318,13 @@ async def test_member_revision_history_sync_and_append_only_rollback(client, wor
     assert (await cli("revisions")).exit_code == 1
 
 
-async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, transferred, operator):
+async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, reversed_transfer, operator):
     from types import SimpleNamespace
 
     from app.admin.views import AgentTaskAdmin
     from tests.shared import legacy_agent_writers as tasks
 
-    schedule_id, armed = transferred
+    schedule_id, armed = reversed_transfer
     with workspace.scope():
         for operation, params in (
             (tasks.task_pause, {"pause": False}),
@@ -271,7 +341,7 @@ async def test_agent_and_admin_cannot_reuse_a_transferred_schedule(workspace, tr
         )
         response = await AgentTaskAdmin()._run_task_now(request, schedule_id)
         assert response.status_code == 303
-        assert request.session["admin_message"]["type"] == "error"
+        assert not request.session
         assert not (await schedule_rows.get(id=schedule_id)).is_active
 
     async with async_session_maker() as db:

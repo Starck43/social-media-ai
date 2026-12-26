@@ -3,11 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 
-from app.tasks.schedule_storage import (
-    ScheduleRetired,
-    delivery_paused,
-    require_retired_storage,
-)
+from app.tasks.schedule_storage import ScheduleRetired, delivery_paused
 
 from .base_manager import BaseManager
 from .job_lifecycle import JobLifecycleMixin
@@ -462,20 +458,6 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         selected = current_tenant_id()
         if is_bypass() or not valid_job_key(selected) or not valid_job_key(tenant_id) or selected != tenant_id:
             raise PermissionError("Job history requires the selected workspace")
-
-    @classmethod
-    async def maintenance_aliases(cls, session: AsyncSession, tenant_id: int, *, lock_name: str | None = None):
-        """Only independent maintenance cursors may poll after the exclusive switch."""
-        from app.tasks.bootstrap import DEFAULT_TASKS
-
-        cls._require_history_workspace(tenant_id)
-        if lock_name is not None and lock_name not in DEFAULT_TASKS:
-            raise ValueError("not a system schedule")
-        await require_retired_storage(session, allow_parked=True)
-        return None
-
-    async def pipeline_schedule_state(self, task_id: int):
-        raise ScheduleRetired("retired_schedule_reference")
 
     @staticmethod
     async def _source_activity_context(

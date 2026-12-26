@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, InvalidOperation
+from typing import NoReturn
 
 from sqlalchemy import case, func, or_, select
 
 from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models.managers.base_manager import BaseManager
-from app.types import ActionType
 
 
 class PersonalBillingError(PermissionError):
@@ -25,25 +25,20 @@ POLICY_VERSION = "personal-daily-cap-v1"
 MAX_USD = Decimal("999999999.999999999")
 
 
-async def payer_schedule_query(session, tenant_id: int, task_id: int, *, explicit_worker: bool = False):
-    """Check storage before reading consent, without taking the schedule lock early."""
-    from app.models.managers.job_manager import JobManager
-    from app.tasks.schedule_storage import ScheduleRetired
+def refuse_retired_payer_schedule(tenant_id: int, task_id: int, *, explicit_worker: bool = False) -> NoReturn:
+    """Keep stale schedule IDs from authorizing consent, liability or a payer lookup."""
+    from app.models.managers.job_manager import valid_job_key
 
-    try:
-        query = await JobManager.schedule_reference_query(session, tenant_id, task_id, explicit_worker=explicit_worker)
-    except ScheduleRetired as error:
-        raise PersonalBillingError("retired_schedule_reference") from error
-    if query is None:
+    selected = current_tenant_id()
+    if (
+        is_bypass()
+        or not valid_job_key(tenant_id)
+        or (selected is None and not explicit_worker)
+        or (selected is not None and (not valid_job_key(selected) or selected != tenant_id))
+        or not valid_job_key(task_id)
+    ):
         raise PersonalBillingError("Workspace task scope is required")
-    return query
-
-
-async def require_payer_schedule(session, tenant_id: int, task_id: int, *, explicit_worker: bool = False) -> None:
-    """A retained consent or job initiator alone cannot authorize an absent schedule."""
-    query = await payer_schedule_query(session, tenant_id, task_id, explicit_worker=explicit_worker)
-    if await session.scalar(query) is None:
-        raise PersonalBillingError("Task is absent from the requested workspace")
+    raise PersonalBillingError("retired_schedule_reference")
 
 
 def validated_daily_limit(value: Decimal | int | str) -> Decimal:
@@ -368,135 +363,14 @@ class PersonalBillingManager(BaseManager):
             "complete": totals["pending_count"] == 0 and totals["unknown_count"] == 0,
         }
 
-    async def consent_task_payer(self, task_id: int):
-        """Bind the caller as a task's payer after fresh user, membership and task checks."""
-        from app.core.access_catalog import workspace_grants
+    async def consent_task_payer(self, task_id: int) -> NoReturn:
+        """Refuse a consent write addressed to the retired schedule store."""
+        self._actor_id()
+        refuse_retired_payer_schedule(current_tenant_id(), task_id)
 
-        from ..billing.billing import PersonalBillingAccount, TaskBillingPayer
-        from ..identity.user import User
-        from ..tenancy.tenant import Tenant
-        from ..tenancy.tenant_user import TenantUser
-        from ..tenancy.workspace_role import WorkspaceRole
-
-        actor_id = self._actor_id()
-        tenant_id = current_tenant_id()
-        async with self._get_owned_session() as session:
-            schedule = await payer_schedule_query(session, tenant_id, task_id)
-            workspace = (
-                await session.execute(
-                    select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update()
-                )
-            ).scalar_one_or_none()
-            task = await session.scalar(schedule.with_for_update())
-            user = (
-                await session.execute(
-                    select(User).where(User.id == actor_id, User.is_active.is_(True)).with_for_update()
-                )
-            ).scalar_one_or_none()
-            if user is None or workspace is None or task is None:
-                raise PersonalBillingError("Active user and editable workspace task are required")
-            roles = (
-                (
-                    await session.execute(
-                        select(WorkspaceRole.codename)
-                        .select_from(TenantUser)
-                        .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
-                        .where(
-                            TenantUser.tenant_id == tenant_id,
-                            TenantUser.channel == "web",
-                            TenantUser.user_id == actor_id,
-                            TenantUser.is_active.is_(True),
-                        )
-                        .with_for_update(of=TenantUser)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            if not any(("agenttask", ActionType.UPDATE) in workspace_grants(role) for role in roles):
-                raise PersonalBillingError("Fresh workspace task edit permission is required")
-            account = (
-                await session.execute(
-                    select(PersonalBillingAccount)
-                    .where(
-                        PersonalBillingAccount.user_id == actor_id,
-                        PersonalBillingAccount.is_active.is_(True),
-                        PersonalBillingAccount.configured_at.is_not(None),
-                    )
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
-            if account is None:
-                raise PersonalBillingUnavailable("Configure a personal daily limit before consenting to pay")
-            latest = (
-                await session.execute(
-                    select(TaskBillingPayer)
-                    .where(TaskBillingPayer.agent_task_id == task_id, TaskBillingPayer.tenant_id == tenant_id)
-                    .order_by(TaskBillingPayer.consent_version.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if latest is not None and latest.payer_user_id == actor_id:
-                return latest
-            version = 1 if latest is None else latest.consent_version + 1
-            consent = TaskBillingPayer(
-                agent_task_id=task_id,
-                tenant_id=tenant_id,
-                payer_user_id=actor_id,
-                consented_by_user_id=actor_id,
-                consent_version=version,
-            )
-            session.add(consent)
-            await session.flush()
-            return consent
-
-    async def resolve_task_payer(self, *, task_id: int, tenant_id: int):
-        """Worker lookup: resolve stored consent without relying on ambient actor identity."""
-        from ..billing.billing import PersonalBillingAccount, TaskBillingPayer
-        from ..identity.user import User
-        from ..tenancy.tenant import Tenant
-        from ..tenancy.tenant_user import TenantUser
-
-        async with self._get_owned_session() as session:
-            await require_payer_schedule(session, tenant_id, task_id, explicit_worker=True)
-            workspace = (
-                await session.execute(select(Tenant.id).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)))
-            ).scalar_one_or_none()
-            consent = (
-                await session.execute(
-                    select(TaskBillingPayer)
-                    .where(TaskBillingPayer.agent_task_id == task_id, TaskBillingPayer.tenant_id == tenant_id)
-                    .order_by(TaskBillingPayer.consent_version.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if workspace is None or consent is None:
-                raise PersonalBillingUnavailable("Task payer consent is unavailable")
-            owner = (
-                await session.execute(select(User).where(User.id == consent.payer_user_id, User.is_active.is_(True)))
-            ).scalar_one_or_none()
-            membership = (
-                await session.execute(
-                    select(TenantUser.id).where(
-                        TenantUser.tenant_id == tenant_id,
-                        TenantUser.user_id == consent.payer_user_id,
-                        TenantUser.is_active.is_(True),
-                    )
-                )
-            ).scalar_one_or_none()
-            account = (
-                await session.execute(
-                    select(PersonalBillingAccount).where(
-                        PersonalBillingAccount.user_id == consent.payer_user_id,
-                        PersonalBillingAccount.is_active.is_(True),
-                        PersonalBillingAccount.configured_at.is_not(None),
-                        PersonalBillingAccount.policy_version == POLICY_VERSION,
-                    )
-                )
-            ).scalar_one_or_none()
-            if owner is None or membership is None or account is None:
-                raise PersonalBillingUnavailable("Task payer or configured personal account is inactive")
-            return account
+    async def resolve_task_payer(self, *, task_id: int, tenant_id: int) -> NoReturn:
+        """Refuse a worker lookup even when it presents an explicit workspace."""
+        refuse_retired_payer_schedule(tenant_id, task_id, explicit_worker=True)
 
     async def establish_clean_cutover(self, *, account_id: int, effective_at: datetime):
         """Platform-admin-only reviewed boundary at a future UTC midnight."""

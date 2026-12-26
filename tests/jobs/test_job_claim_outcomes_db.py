@@ -14,7 +14,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -34,8 +34,6 @@ from app.core.tenant_context import TenantContextError, tenant_scope
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.models import Job, Tenant
 from app.models.managers.job_manager import JobManager
-from tests.shared.legacy_enqueue import enqueue_legacy_job
-from tests.shared.legacy_schedules import schedule_rows
 from tests.shared.legacy_task_creation import create_legacy_schedule
 
 NOW = datetime(2026, 10, 10, tzinfo=timezone.utc)
@@ -77,11 +75,14 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def acquired(self, *, task_id=None):
         with tenant_scope(self.own.id):
-            enqueue = self.manager.enqueue if task_id is None else enqueue_legacy_job
-            pending = await enqueue("learn", agent_task_id=task_id, run_at=NOW, max_attempts=3)
+            pending = await self.manager.enqueue("learn", run_at=NOW, max_attempts=3)
             job = await self.manager.claim_job(pending.id)
         self.assertIsNotNone(job)
         self.assertEqual(job.status, "running")
+        if task_id is not None:
+            # Historical drift arrangement reused by the cancellation suite, not runnable admission.
+            await ClaimDatabaseTests.mutate(self, job.id, agent_task_id=task_id)
+            job = await self.read(job.id)
         return job, JobClaim.capture(job)
 
     async def read(self, job_id):
@@ -127,21 +128,24 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 "error",
                 "llm_cost",
                 "updated_at",
+                "started_at",
+                "finished_at",
+                "locked_at",
+                "attempts",
+                "result",
+                "run_at",
             )
         }
 
-    async def test_owned_success_commits_zero_cost_and_projects_task(self):
-        job, claim = await self.acquired(task_id=self.task.id)
+    async def test_owned_success_commits_zero_cost(self):
+        job, claim = await self.acquired()
         receipt = await self.done(claim, result={"status": "ok"}, llm_cost=0)
         self.assertEqual(receipt.acknowledgement, OutcomeAck.DONE)
         self.assertFalse(receipt.task_projection_failed)
         row = await self.read(job.id)
         self.assertEqual((row.status, row.result, row.llm_cost), ("done", {"status": "ok"}, 0))
-        with tenant_scope(self.own.id):
-            task = await schedule_rows.get(id=self.task.id)
-        self.assertEqual(task.last_status, "ok")
 
-    async def test_old_worker_after_reap_before_reclaim_cannot_write(self):
+    async def test_old_worker_when_job_is_pending_cannot_write(self):
         job, claim = await self.acquired()
         await self.mutate(job.id, status="pending", locked_at=None, result={"audit": "keep"}, error="keep")
         before = self.evidence(await self.read(job.id))
@@ -175,11 +179,9 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 job, claim = await self.acquired()
                 await self.mutate(job.id, **values)
                 before = self.evidence(await self.read(job.id))
-                with patch.object(self.manager, "_write_task_outcome", AsyncMock()) as project:
-                    receipt = await self.done(claim, result={"old": True})
+                receipt = await self.done(claim, result={"old": True})
                 self.assertEqual(receipt.acknowledgement, OutcomeAck.CLAIM_LOST)
                 self.assertEqual(self.evidence(await self.read(job.id)), before)
-                project.assert_not_awaited()
 
     async def test_wrong_claim_tenant_and_missing_row_disclose_no_result(self):
         job, claim = await self.acquired()
@@ -212,8 +214,8 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
         await self.mutate(job.id, locked_at=claim.started_at + timedelta(minutes=1))
         self.assertEqual((await self.done(claim)).acknowledgement, OutcomeAck.DONE)
 
-    async def test_terminal_returned_failure_retains_known_cost_and_projects_failed_task(self):
-        job, claim = await self.acquired(task_id=self.task.id)
+    async def test_terminal_returned_failure_retains_known_cost(self):
+        job, claim = await self.acquired()
         receipt = await self.fail(
             claim,
             error="invalid_structured_output",
@@ -225,20 +227,15 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
         row = await self.read(job.id)
         self.assertEqual(row.status, "failed")
         self.assertAlmostEqual(row.llm_cost, 0.12)
-        with tenant_scope(self.own.id):
-            task = await schedule_rows.get(id=self.task.id)
-        self.assertEqual((task.last_status, task.last_error), ("failed", "invalid_structured_output"))
 
-    async def test_retry_uses_this_generation_and_does_not_project_terminal_task(self):
-        job, claim = await self.acquired(task_id=self.task.id)
-        with patch.object(self.manager, "_write_task_outcome", AsyncMock()) as project:
-            receipt = await self.fail(claim, error="handler failed", allow_retry=True)
+    async def test_retry_uses_this_generation_and_preserves_budget(self):
+        job, claim = await self.acquired()
+        receipt = await self.fail(claim, error="handler failed", allow_retry=True)
         self.assertEqual(receipt.acknowledgement, OutcomeAck.RETRY)
         row = await self.read(job.id)
         self.assertEqual(row.status, "pending")
         self.assertEqual(row.attempts, claim.attempts)
         self.assertIsNone(row.llm_cost)
-        project.assert_not_awaited()
 
     async def test_future_or_already_acquired_job_cannot_be_claimed_again(self):
         with tenant_scope(self.own.id):
@@ -289,7 +286,7 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.read(job.id)).result, winner.result)
         self.assertIsNone(loser.result)
 
-    async def test_error_after_flush_rolls_back_and_never_projects_task(self):
+    async def test_ordinary_outcome_error_after_flush_rolls_back(self):
         job, claim = await self.acquired()
         before = self.evidence(await self.read(job.id))
 
@@ -303,23 +300,9 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
             return session
 
         with patch.object(database_module, "async_session_maker", factory):
-            with patch.object(self.manager, "_write_task_outcome", AsyncMock()) as project:
-                with self.assertRaisesRegex(RuntimeError, "injected outcome flush failure"):
-                    await self.done(claim, result={"not_committed": True})
-        project.assert_not_awaited()
+            with self.assertRaisesRegex(RuntimeError, "injected outcome flush failure"):
+                await self.done(claim, result={"not_committed": True})
         self.assertEqual(self.evidence(await self.read(job.id)), before)
-
-    async def test_task_write_failure_rolls_back_job_and_returns_no_receipt(self):
-        job, claim = await self.acquired(task_id=self.task.id)
-        before = self.evidence(await self.read(job.id))
-        with patch.object(self.manager, "_write_task_outcome", AsyncMock(side_effect=RuntimeError("private error"))):
-            with self.assertRaisesRegex(RuntimeError, "private error"):
-                await self.done(claim, result={"status": "ok"})
-        self.assertEqual(self.evidence(await self.read(job.id)), before)
-        with tenant_scope(self.own.id):
-            task = await schedule_rows.get(id=self.task.id)
-        self.assertIsNone(task.last_status)
-        self.assertIsNone(task.last_error)
 
     async def test_commit_ack_loss_is_an_exception_not_rollback_or_claim_loss(self):
         job, claim = await self.acquired()
@@ -344,11 +327,9 @@ class ClaimDatabaseTests(unittest.IsolatedAsyncioTestCase):
             return session
 
         with patch.object(database_module, "async_session_maker", factory):
-            with patch.object(self.manager, "_write_task_outcome", AsyncMock()) as project:
-                with self.assertRaisesRegex(ConnectionError, "injected lost commit acknowledgement"):
-                    await self.done(claim, result={"committed": True})
+            with self.assertRaisesRegex(ConnectionError, "injected lost commit acknowledgement"):
+                await self.done(claim, result={"committed": True})
         self.assertEqual((await self.read(job.id)).status, "done")
-        project.assert_not_awaited()
         # This observation is specific to this injected schedule, not a general rollback inference.
 
 

@@ -12,12 +12,13 @@ from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
-from app.models.managers.job_manager import JobManager
+from app.models.managers.job_manager import JobManager, valid_job_key
 from app.models.scheduling.maintenance import MaintenanceSchedule
 from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, maintenance_owner
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 from app.tasks.cron import next_run_at
 from app.tasks.maintenance_due import has_due_work
+from app.tasks.schedule_storage import require_retired_storage
 
 logger = logging.getLogger(__name__)
 
@@ -66,15 +67,6 @@ def matches_system_definition(row) -> bool:
             )
         )
     )
-
-
-def matches_maintenance_alias(cursor: MaintenanceSchedule, aliases: dict[str, int | None] | None) -> bool:
-    """An absent store differs from a missing row in an intact store."""
-    if aliases is None:
-        return True
-    if cursor.legacy_id is None:
-        return cursor.name not in aliases
-    return aliases.get(cursor.name) == cursor.legacy_id
 
 
 async def has_maintenance_schedules(db):
@@ -280,9 +272,12 @@ async def _admit(tenant_id, schedule_id, expected, now, zone):
             # Native dispatch needs the fences but never the historical mapper.
             await check_guards(db)
         else:
-            aliases = await JobManager.maintenance_aliases(db, tenant_id, lock_name=schedule.name)
-            if not matches_maintenance_alias(schedule, aliases):
-                raise ValueError("maintenance alias changed")
+            # Transferred cursors still require the verified retirement fences
+            # before their historical receipt can be consulted.
+            selected = current_tenant_id()
+            if is_bypass() or not valid_job_key(selected) or selected != tenant_id:
+                raise PermissionError("Job history requires the selected workspace")
+            await require_retired_storage(db, allow_parked=True)
         if not awaiting_first_run(schedule):
             previous = await previous_job(db, schedule)
             if previous is not None and previous.status in ("pending", "running"):

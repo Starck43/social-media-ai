@@ -180,7 +180,7 @@ async def test_telegram_metadata_pin_rechecks_run_principal(workspace, provider)
             with observed_schedule_imports() as imports, observed_sql() as statements:
                 async with async_session_maker() as db:
                     pin = await _capture_execution(db, selection, claim)
-                    assert pin.actor_id == workspace.user.id and pin.payer_account_id is None
+                    assert pin.actor_id == workspace.user.id and pin.claim.agent_task_id is None
                     await _check_execution(db, pin, lock=True)
                 assert any("FROM t12_drill.task_runs" in sql and "FOR SHARE" in sql for sql in statements)
                 assert imports == [] and not any("agent_tasks" in sql for sql in statements)
@@ -203,7 +203,7 @@ async def test_telegram_taskless_collection_never_loads_schedule(workspace, prov
                 runpy.run_path(telegram_runtime_access.__file__)
                 async with async_session_maker() as db:
                     pin = await _capture_execution(db, selection, claim)
-                    assert pin.actor_id == workspace.user.id and pin.payer_account_id is None
+                    assert pin.actor_id == workspace.user.id and pin.claim.agent_task_id is None
                     await _check_execution(db, pin, lock=True)
                 assert imports == []
                 assert not any("agent_tasks" in sql or "task_billing_payers" in sql for sql in statements)

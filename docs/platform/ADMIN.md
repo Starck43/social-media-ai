@@ -452,7 +452,7 @@ See [AGENT_TASKS_QUEUE](../agent/AGENT_TASKS_QUEUE.md) for queue outcomes.
 delete action (`source`/`delete` permission, workspace-scoped, with the
 cascade named before it happens). The [dependency checks](API.md#delete-source)
 apply on both pages and again at submission. An active owner blocks removal.
-Removing the owning task keeps its sources disabled for later reuse.
+Deleting a canonical task through the task service deactivates orphan private query lanes while keeping shared social sources intact.
 An unused source may be deleted explicitly together with its analytics.
 
 ### LLM testing and prices
@@ -706,8 +706,8 @@ safety.
 
 | Module | Responsibility |
 | --- | --- |
-| `app/admin/setup.py` | Console/auth/authorization setup, shared CSRF manager publication, globals, static mount and 17 categorized views |
-| `app/admin/views.py`, `app/admin/view_modules/` | Domain view modules (`users`, `sources`, `collection`, `scenarios`, `analytics`, `llm_catalog`, `operations`, `notifications`), forms, queries and 9 custom actions |
+| `app/admin/setup.py` | Console/auth/authorization setup, shared CSRF manager publication, globals, static mount and 25 registered views (including hidden read-only `AgentTaskAdmin` compatibility and `WorkTaskOpsAdmin`) |
+| `app/admin/views.py`, `app/admin/view_modules/` | Domain view modules (`users`, `sources`, `collection`, `scenarios`, `analytics`, `llm_catalog`, `operations`, `notifications`), forms, queries and 9 visible custom actions (plus hidden retired `run-now` compatibility handler) |
 | `app/admin/registry.py`, `table_registry.py` | Owner-only read-only table registry view and metadata-cached schema descriptor |
 | `app/admin/related.py`, `inlines.py` | Related-record popup flow, `_ScopedCategoryMenu` category visibility gating, and read-only reverse-FK inline lists |
 | `app/admin/role_picker.py`, `catalog.py` | Rank-limited platform-role select on user edit and owner-only role/permission catalog editors |
@@ -830,26 +830,28 @@ multi-select deletion as one atomic transaction.
 
 ## Universal social task parity (P8-T29)
 
-Under P22, admin exposes redacted run and connection diagnostics. Task mutations use the same authorized commands and confirmations as the workspace UI. [P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces)
+Under P22, `WorkTaskOpsAdmin` (`/admin/work-task-ops`) exposes redacted plan,
+run-now, and pending-decision diagnostics through the canonical task services
+([P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces)).
+Legacy `AgentTaskAdmin` is hidden (`is_visible = False`) with empty lists and
+a fail-closed `run-now` compatibility redirect that never starts runs.
 
-Task plans follow the shared [task contract](../agent/AGENT_TASKS_PLAN.md#explicit-task-plans).
-Console forms do not edit collector/runtime evidence or secrets; Run now uses the
-standard admission path. Implementation evidence belongs to the task record.
-
-Version-2 `payload.task_plan` uses the same bounded composed research parser:
-select `analyze`, matching sources/scenario and trigger, then supply the separate
-`pipeline` and `digest.window` fields from the [shared contract](../agent/AGENT_TASKS_PLAN.md#composed-research-and-digest-plans-p8-t40).
-Run now and schedules generate a digest only. External delivery is a separate
-confirmed task action with fresh rights and frozen per-part receipts.
+Task plans follow the shared [ExecutionPlan v1 contract](../agent/AGENT_TASKS_PLAN.md#explicit-task-plans)
+and [composed digest contract](../agent/AGENT_TASKS_PLAN.md#composed-research-and-digest-plans-p8-t40).
+Console forms do not edit collector/runtime evidence or secrets; canonical
+`run-now` uses standard `Idempotency-Key` run admission, and scheduled runs
+generate a digest without auto-sending (external delivery requires a separate
+confirmed action with fresh rights and frozen per-part receipts).
 
 
 ### Shared platform configuration
 
 Platform management is SQLAdmin-only (removed from web Settings). One globally
-unique record per platform type owns non-secret API settings in `params` JSON.
-There is no user/tenant copy or runtime environment overlay. Existing platform
-create/update grants continue to apply; deletion remains disabled. Preserve the
-reserved `_migration_0120` archival key when editing migrated JSON. See
+unique record per `platform_type` owns `name`, `platform_type`, `base_url` and
+`is_active` (migration 0165 removed `Platform.params`, moving VK/Telegram API
+endpoints and defaults to `app/integrations/catalog/`). There is no user/tenant
+copy or runtime environment overlay. Existing platform create/update grants
+continue to apply; deletion remains disabled. See
 [configuration and safe migration/rollback](CONFIGURATION.md#shared-platform-configuration).
 
 ### Personal file catalog

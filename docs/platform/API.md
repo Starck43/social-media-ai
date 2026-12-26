@@ -201,7 +201,7 @@ platform console, not the active dashboard workspace. See
 | `GET/POST/DELETE /notifications`, `POST /notifications/{id}/mark-read`, `POST /notifications/mark-all-read`, `POST /notifications/cleanup` | `notification` | `VIEW` / `CREATE` / `DELETE` / `UPDATE` / `UPDATE` / `DELETE` |
 | `POST /monitoring/collect/{source,platform}`, `GET /monitoring/analytics/source/{id}` | `source` | `UPDATE` / `VIEW` |
 | `GET/POST/PATCH/DELETE /sources` | `source` | `VIEW` / `CREATE` / `UPDATE` / `DELETE` |
-| `GET/POST/PATCH/DELETE /tasks`, `PATCH /tasks/{id}/pause`, `POST /tasks/{id,run,run}` | `agenttask` | `VIEW` / `CREATE` / `UPDATE` / `DELETE` / `UPDATE` / `UPDATE` / `UPDATE` |
+| `GET /tasks`, `GET /tasks/{id}`, `GET /tasks/{id}/result`, `POST /tasks/plan`, `GET /tasks/{vk-connections,vk-search-categories,entitlements}` | `agenttask` | `VIEW` (`POST /tasks/{id}/runs/{job_id}/digest/send` also requires `digestrun.create`; legacy v1 writes return `409 legacy_write_retired` — use `/api/v2/tasks` with `plannertask.*`) |
 | `GET/PATCH/POST/POST/GET /credentials`, `POST /credentials/login`, `POST /credentials/oauth` | `credential` | `VIEW` / `UPDATE` / `CONFIGURE` / `CONFIGURE` / `VIEW` |
 | `GET list/detail, POST, PATCH, DELETE /llm/llm-providers` | `llmprovider` | Active-user personal self-service for these actions, owner-filtered (integrated 0109 personal-catalog contract) |
 | `GET list/detail, POST, PATCH, DELETE /llm/llm-models` | `llmmodel` | Active-user personal self-service for these actions, owner-filtered (integrated 0109 personal-catalog contract) |
@@ -1320,11 +1320,11 @@ Authorization: Bearer <token>
 }
 ```
 
-The last explicit source of a paused legacy task also blocks removal
-(`source_is_last_task_source`). Otherwise resuming that task would select all
-active sources. A current canonical plan, pinned trigger or unfinished run
-returns `source_in_task_plan` with an empty `task_ids` list to protect private
-task identities. Update the selection in the task first. Historical revisions
+A current canonical plan, pinned trigger or unfinished run returns
+`source_in_task_plan` with an empty `task_ids` list to protect private task
+identities (historical `source_in_active_task` / `source_is_last_task_source`
+reasons remain only as `SourceDeleteBlocked` compatibility properties after
+P22-T101 retired the historical schedule table). Update the selection in the task first. Historical revisions
 alone do not prevent source removal.
 
 The same server check refuses a quarantined source (`source_quarantined`),
@@ -1340,7 +1340,14 @@ the same locked dependency and evidence holds apply.
 
 ## Tasks
 
-P22 reserves a versioned API for canonical Task IDs. Existing v1 social and planner routes keep their own ID namespaces and response shapes. [P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces)
+Canonical task creation, plan publication, scheduling, updates, runs and deletions
+use [Canonical work tasks (v2)](#canonical-work-tasks-v2) (`/api/v2/tasks`).
+After P22-T100/P22-T101, `/api/v1/tasks` keeps only read, preview and confirmed
+digest-delivery endpoints (`GET /api/v1/tasks`, `GET /api/v1/tasks/{task_id}`,
+`GET /api/v1/tasks/{task_id}/result`, `GET /api/v1/tasks/vk-connections`,
+`GET /api/v1/tasks/vk-search-categories`, `GET /api/v1/tasks/entitlements`,
+`POST /api/v1/tasks/plan`, `POST /api/v1/tasks/{task_id}/runs/{job_id}/digest/send`).
+[P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces)
 
 ### List Tasks
 
@@ -1349,26 +1356,8 @@ GET /api/v1/tasks
 Authorization: Bearer <token>
 ```
 
-**Response** `200 OK`:
-```json
-[
-  {
-    "id": 1,
-    "name": "Daily Sentiment",
-    "cron_expr": "0 9 * * *",
-    "job_type": "analyze",
-    "payload": {},
-    "is_active": true,
-    "next_run_at": "2025-10-16T09:00:00",
-    "last_run_at": "2025-10-15T09:00:00",
-    "last_status": "success",
-    "last_error": null,
-    "agent_scenario_id": 1,
-    "created_at": "2025-01-01T00:00:00",
-    "updated_at": "2025-01-01T00:00:00"
-  }
-]
-```
+Returns retained historical schedule summaries (`agenttask.view`). For canonical
+workspace tasks use `GET /api/v2/tasks`.
 
 **Permissions:** `agenttask.view`
 
@@ -1381,131 +1370,16 @@ Authorization: Bearer <token>
 
 **Permissions:** `agenttask.view`
 
-### Create Task
+### Retired v1 task write and run endpoints
 
-```
-POST /api/v1/tasks
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "name": "Daily Sentiment",
-  "cron_expr": "0 9 * * *",
-  "job_type": "analyze",
-  "payload": {"period": "week"},
-  "collection": {
-    "content_types": ["posts", "comments"],
-    "engagement_types": ["likes"],
-    "limit": 250,
-    "queries": ["доставка"],
-    "city": {"name": "Киров", "mode": "prefer"},
-    "comments": {"max_per_post": 5, "total": 40},
-    "candidates": {"limit": 25, "confirm": "auto"}
-  },
-  "agent_scenario_id": 1,
-  "is_active": true,
-  "source_ids": [1, 2]
-}
-```
-
-`collection` is task-owned collection intent. It is validated by the same parser
-as the web editor and CLI, stored under `payload.collection` in canonical form,
-and kept only for `collect`/`analyze`; `digest`, `prune`, `learn` and `reflect`
-drop it. A task without the block keeps the posts-only default.
-
-**Response** `201 Created`.
-
-**Permissions:** `agenttask.create`
-
-### Update Task
-
-```
-PATCH /api/v1/tasks/{task_id}
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "is_active": false
-}
-```
-
-The update is a partial patch. When supplied, `source_ids` replaces the full list of explicit links.
-`collection` follows three explicit cases:
-omitted keeps the stored block, `null` clears it, an object replaces it and is
-validated (a malformed block returns `400`, the stored value is unchanged).
-A `job_type` change to a non-collecting type also drops the block.
-
-**Permissions:** `agenttask.update`
-
-### Delete Task
-
-```
-DELETE /api/v1/tasks/{task_id}
-Authorization: Bearer <token>
-```
-
-**Response** `204 No Content`.
-
-**Permissions:** `agenttask.delete`
-
-The task manager unlinks and disables sources owned by this task before
-removal. Shared sources retain their current state. Source deletion is a
-[separate action](#delete-source).
-
-### Pause/Resume Task
-
-```
-PATCH /api/v1/tasks/{task_id}/pause?resume=true
-Authorization: Bearer <token>
-```
-
-Set `resume=true` to resume, `resume=false` (default) to pause.
-
-**Permissions:** `agenttask.update`
-
-### Run Task (by ID)
-
-```
-POST /api/v1/tasks/{task_id}/run
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "payload": {"extra_param": "value"}
-}
-```
-
-**Response** `200 OK`:
-```json
-{
-  "job_id": 42,
-  "task_id": 1,
-  "status": "success",
-  "result": {...},
-  "error": null
-}
-```
-
-**Permissions:** `agenttask.update`
-
-### Run One-off Task
-
-```
-POST /api/v1/tasks/run
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "job_type": "collect_and_analyze",
-  "payload": {},
-  "source_ids": [1],
-  "scenario_id": 1
-}
-```
-
-Creates a temporary `@once` task and runs it immediately.
-
-**Permissions:** `agenttask.update`
+All legacy v1 mutation and launch endpoints (`POST /api/v1/tasks`,
+`POST /api/v1/tasks/run`, `POST /api/v1/tasks/run/plan`,
+`PATCH /api/v1/tasks/{task_id}`, `PATCH /api/v1/tasks/{task_id}/pause`,
+`DELETE /api/v1/tasks/{task_id}`, `POST /api/v1/tasks/{task_id}/run`) are
+hidden from OpenAPI (`include_in_schema=False`) and return **`409 Conflict`**
+with `detail.code = "legacy_write_retired"` (or `"execution_transferred"` for
+schedules with a canonical successor) and replacement `/api/v2/tasks` guidance.
+Source dependency checks before source removal remain under [Delete Source](#delete-source).
 
 ## Credentials
 
@@ -1770,10 +1644,10 @@ uses the ordinary unknown-tab fallback; no platform data is loaded or rendered.
 `POST /app/settings/platforms` is removed (404/405), including for administrators.
 
 Authorized SQLAdmin platform management remains available under the existing
-platform action grants. `params` JSON is the only runtime configuration source
-for VK/Telegram API endpoints, VK API version and VK OAuth URLs; diagnostic API/CLI, collection
-and Telegram delivery all use it. Missing/inactive/duplicate configuration fails
-closed before provider I/O. Personal credentials and deployment-owned secrets
+platform action grants. Migration 0165 removed `Platform.params`: the code-owned
+connector catalog (`app/integrations/catalog/`) holds VK/Telegram API endpoints
+and defaults, while `platforms` rows control availability and public `base_url`.
+Missing/inactive configuration fails closed before provider I/O. Personal credentials and deployment-owned secrets
 retain their separate secure stores; platform configuration never grants access
 to another user's credentials or sources. Deletion remains disabled in SQLAdmin.
 See [configuration and migration](CONFIGURATION.md#shared-platform-configuration)
@@ -1813,12 +1687,13 @@ authorization and budget admission; existing task routes remain compatible.
 
 ### Composed research and confirmed report delivery (P8-T40)
 
-The same task create/update and `/api/v1/tasks/plan` / `/run/plan` routes accept
-version-2 definitions with bounded `pipeline.stages` and an independent
-`digest.window`; see the [composed contract](../agent/AGENT_TASKS_PLAN.md#composed-research-and-digest-plans-p8-t40).
-Use `job_type=analyze`. Scheduled definitions generate reports without sending.
-`GET /api/v1/tasks/{task_id}/result?job_id={job_id}` returns permitted stage
-receipts and a bounded report preview.
+`POST /api/v1/tasks/plan` previews version-2 definitions with bounded
+`pipeline.stages` and an independent `digest.window` (legacy v1 create/update
+and `/run/plan` are retired with 409; canonical writes/runs use `/api/v2/tasks`);
+see the [composed contract](../agent/AGENT_TASKS_PLAN.md#composed-research-and-digest-plans-p8-t40).
+Scheduled definitions generate reports without sending.
+`GET /api/v1/tasks/{task_id}/result?job_id={job_id}` (and `GET /api/v2/tasks/{id}/results`)
+return permitted stage receipts and a bounded report preview.
 
 Treat the returned `task_url` as an opaque web link. A v1 schedule ID belongs
 to the `agent` namespace. Its link `/web/tasks/legacy/agent/{id}` resolves
@@ -1917,18 +1792,28 @@ closed instead of launching the wrong job. Every route uses the business envelop
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/v2/tasks` | list with `limit`, `before_id`, `status`, `view=mine\|team`, repeatable `filters` (`today`, `scheduled`, `overdue`, `important`, `commitments`, `decisions`, `closed`) |
+| GET | `/api/v2/tasks/eligible-sources` | list eligible workspace resources for a `task_kind` |
 | GET | `/api/v2/tasks/run-window` | rolling authorized run results (`hours=1..168`, `limit`, `before_at`, `before_id`) |
 | GET | `/api/v2/tasks/{id}` | read one task |
 | POST | `/api/v2/tasks` | create; body is the canonical create schema with `visibility` |
 | PATCH | `/api/v2/tasks/{id}` | edit with `expected_version`, `scope=occurrence\|series`, and full `UpdateTask` / `TaskReschedule` fields (`title`, `description`, `priority`, `status`, `visibility`, `category`, `tags`, `assignee_id`, `contact_id`, `parent_id`, `due_date`, `due_at`, `timezone`, `recurrence`) |
+| POST | `/api/v2/tasks/{id}/editor-draft` | save unfinished editor fields for the task without publishing or running |
 | GET | `/api/v2/tasks/{id}/plan` | read the published `ExecutionPlan` v1 (sanitized, without secrets or encrypted blobs; optional `?revision=`) |
+| GET | `/api/v2/tasks/{id}/plan/revisions` | list saved plan revisions (`limit=1..50`) |
 | POST | `/api/v2/tasks/{id}/plan/preview` | inspect operations, bindings, payer requirements and runtime availability |
-| POST | `/api/v2/tasks/{id}/plan/publish` | publish `plan` against `expected_version`; returns revision and task version |
+| POST | `/api/v2/tasks/{id}/plan/publish` | publish `plan` against `expected_version` (optional `launch_request_key` for atomic run admission); returns revision and task version |
+| POST | `/api/v2/tasks/{id}/plan/sync-scenario` | sync task revision with the pinned scenario (`expected_version`) |
+| POST | `/api/v2/tasks/{id}/plan/rollback` | roll back to a target plan revision as a new revision (`target_revision`, `expected_version`) |
+| POST | `/api/v2/tasks/{id}/schedule` | arm or pause the published schedule (`expected_version`) |
 | GET | `/api/v2/tasks/{id}/results` | read permission-filtered, JSON-safe conclusions, `post_evidence`, `collected_posts` and digests (`?run_id=`, `?limit=`, `?include_posts=`) |
 | POST | `/api/v2/tasks/{id}/results/delete` | delete task-owned analysis results (`kind=analysis`) or tombstoned collected publications (`kind=collected\|all`) with optional `item_id` |
 | GET | `/api/v2/tasks/runs/{run_id}/results` | current-permission-filtered artifacts and source coverage |
 | POST | `/api/v2/tasks/{id}/pause` | pause an open task with `expected_version`, `comment`, and optional `pause_schedule` |
 | POST | `/api/v2/tasks/{id}/complete` | complete work with `expected_version`; returns the successor |
+| POST | `/api/v2/tasks/{id}/close/preview` | preview closing the task version |
+| POST | `/api/v2/tasks/{id}/close` | confirm closing the task version with preview token |
+| POST | `/api/v2/tasks/{id}/reopen/preview` | preview reopening a closed task |
+| POST | `/api/v2/tasks/{id}/reopen` | confirm reopening with preview token |
 | POST | `/api/v2/tasks/{id}/delete/preview` | deletion effects and a signed token |
 | POST | `/api/v2/tasks/{id}/delete` | confirmed deletion with that token |
 | POST | `/api/v2/tasks/{id}/runs` | run a published plan with optional `expected_revision` query parameter and required `Idempotency-Key` |
@@ -2020,8 +1905,9 @@ The trailing-slash task list redirects to the hub. Historical agent-task
 `/web/tasks/{id}/edit` and `/web/tasks/?task_id={id}` links resolve the legacy
 namespace mapping before redirecting to the canonical editor; an unavailable
 mapping redirects to the hub. Retired task progress, old job-modal JSON,
-assignment-result forms are absent (404/405). The compatibility create form
-still posts to `/web/tasks`. Unsupported operations remain subject to normal
+assignment-result forms are absent (404/405). `POST /web/tasks` refuses stale
+legacy form submissions (no data is saved or forwarded) and redirects `303` to
+`/web/tasks/new`. Unsupported operations remain subject to normal
 authorization and request validation.
 The bare web aliases remain supported through the intentional dual mount.
 API v1/v2 task and source contracts are unchanged.

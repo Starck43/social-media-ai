@@ -36,13 +36,19 @@ does not require one new SQL table per concept or another workflow engine.
 Future local gateways expose explicitly granted resources, not arbitrary shell
 or network access. No non-social connector is implemented in this package.
 
-Implemented interface names: `parse_task_plan`/`apply_task_plan` normalize the
-versioned `payload.task_plan`; existing collection intent and jobs execute it.
-`POST /api/v1/tasks/plan` previews; `POST /api/v1/tasks/run/plan` admits a keyed
-one-off; `GET /api/v1/tasks/{id}/result` reads bounded permitted outcomes.
-CLI exposes `task plan`, `task result` and `--task-plan` for task writes; chat
-adds `search_plan`, `task_plan`, `task_execute_once`, `task_get` and `task_result`.
-Implementation status and exact checks remain in the task card.
+Implemented interface names: `parse_task_plan`/`map_social_plan` normalize the
+versioned `social_plan` / `task_plan` inputs into canonical `ExecutionPlan` v1
+revisions and `task_bindings`. `POST /api/v1/tasks/plan` previews; canonical
+writes, previews, publication and manual runs live on `/api/v2/tasks` (legacy
+`POST /api/v1/tasks/run/plan` and other v1 task mutations are retired with
+`409 legacy_write_retired`), and `GET /api/v1/tasks/{id}/result` / `GET /api/v2/tasks/{id}/results`
+read bounded permitted outcomes. Member CLI uses `worktasks` (`create`, `edit`,
+`preview`, `publish`, `run`, `task-results`, `schedule`), while operator `task`
+retains `task plan` and `task result` (old write commands and `--task-plan` are
+retired). Chat uses `work_task_*` (`work_task_create`, `work_task_preview`,
+`work_task_publish`, `work_task_run`, `work_task_get`, `work_task_read_results`)
+alongside `search_plan`, `task_plan`, `task_get` and `task_result` (`task_execute_once`
+was removed in P22-T101). Implementation status and exact checks remain in the task card.
 
 ### User input and surfaces
 
@@ -60,8 +66,8 @@ accepted chat-first journey and standalone management evidence are in
 - **Scenarios:** methodology, supported media and output structure. Concrete terms,
   brands, source lists and dates belong to the task.
 - **Tasks:** explicit selected/discovered/all-authorized scope, search phrases,
-  filters, scenario, limits and result. Empty new selections cannot silently
-  expand to all sources. Preserve legacy empty-link behavior for old tasks.
+  filters, scenario, limits and result. Empty `selected` selections cannot silently
+  expand to all sources (retired historical schedule storage was removed in P22-T101).
 - **Timing:** once or recurring, timezone, next run and pause/resume. Distinguish
   the execution trigger from a fixed or rolling data window. New plans default
   to a rolling one-day window when no window is supplied; show this in previews.
@@ -88,13 +94,16 @@ input groups are concepts over its typed fields, not six new payload objects:
 | Timing | `window` for data, `trigger` for once/schedule and timezone |
 | Limits | Validated `collection` item/comment/candidate limits plus existing permission and personal-spending admission |
 
-Chat clarifies missing material inputs, previews with `task_plan`, then admits
-one `task_execute_once` using a stable request ID. `job_type` defaults to
-`analyze`; `collect` needs no analysis scenario and uses the same admission
-policy. Queue admission is not completion. `task_result` reads current-attempt
-bounded progress and permitted outcomes on request; it does not start work or
-poll indefinitely. `task_get` reopens the canonical saved definition for a
-follow-up preview or confirmed edit. A new intent uses a new launch key.
+Chat clarifies missing material inputs, previews with `work_task_preview` (or
+`task_plan`), then publishes and admits execution with `work_task_publish`
+(optionally with `launch_request_key`) or `work_task_run` using a stable
+`request_key`. Collection-only plans omit the analysis step/scenario and use the
+same admission policy. Queue admission is not completion. `work_task_read_results`
+(and `task_result` for retained historical schedules) reads bounded progress and
+permitted outcomes on request; it does not start work or poll indefinitely.
+`work_task_get` / `work_task_plan_get` reopen the canonical saved definition for a
+follow-up preview or confirmed edit (`task_execute_once` was removed in P22-T101).
+A new intent uses a new launch key.
 
 Readers omit raw payloads, provider diagnostics and unknown plan extensions.
 Unavailable or changed selected-source bindings hide the editable plan; preview
@@ -226,11 +235,14 @@ Additional VK categories: P8-T33. File/network/business connectors: P8-T34.
 ```
 
 The scenario ID is an existing active methodology in the current workspace,
-not a deployment-wide constant. Replace it before execution. A keyed run body
-is `{ "job_type": "analyze", "request_id": "<stable-request-key>",
-"task_plan": <plan> }`. Keys are scoped to actor/workspace and arguments;
-a retry returns the original admission even after job pruning. Deleting the
-task explicitly removes that receipt. Queued is not completed; inspect results.
+not a deployment-wide constant. Replace it before execution. In canonical `/api/v2/tasks`,
+`POST /api/v2/tasks/{task_id}/plan/publish` accepts `expected_version`, `plan`
+(`ExecutionPlan` v1, e.g. wrapping the `social_plan` block) and optional
+`launch_request_key` for atomic publish-and-run; `POST /api/v2/tasks/{task_id}/runs`
+requires an `Idempotency-Key` header (and optional `?expected_revision=`). Keys
+are scoped to actor/workspace and revision/arguments; a retry returns the original
+admission even after job pruning. Deleting the task explicitly removes that receipt.
+Queued is not completed; inspect results.
 
 An omitted data window means one calendar day including today (UTC). Fixed
 windows carry ISO dates. Recurring triggers use a validated IANA timezone,

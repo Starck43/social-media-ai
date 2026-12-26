@@ -64,7 +64,7 @@ Bitrix24, 1C and local gateway are catalog descriptors only: their schemas and
 icons do not enable forms, network access, transport, synchronization or writes.
 `availability` is presentation metadata, not authorization or proof of health.
 The workspace manager's allowlist, role/tenant checks and encrypted secret
-storage remain authoritative. Catalog fields and `Platform.params` are not a
+storage remain authoritative. Catalog fields and platform records are not a
 place for user secrets; deployment credentials remain in the secret store.
 
 

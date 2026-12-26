@@ -18,7 +18,7 @@ For [P22 task bindings](../product/UNIVERSAL_TASKS.md#platform-connector-connect
 
 | Layer | Owner and implementation |
 | --- | --- |
-| Shared platform configuration | Global `Platform.params`: existing platform API endpoints, versions and OAuth URLs, managed by the operator; no new credentials. |
+| Shared platform configuration | Code-owned connector catalog (`app/integrations/catalog/`): platform API endpoints, versions and OAuth URLs (migration 0165 removed `Platform.params`; global `platforms` rows control availability and `base_url`). |
 | Provider/auth/field contract | Code-owned, versioned `app/integrations/catalog/`; immutable provider defaults, human labels, instructions, secret classification and shared server validation. Mail presets are fixed allowlisted provider destinations, not arbitrary runtime URL overrides. |
 | Connection instance | `workspace_connections` (`WorkspaceConnection`): explicit tenant and personal owner, platform/provider/method, schema version, label, normalized account identity, non-secret config and check state. |
 | Connection secret | Separate one-to-one `workspace_connection_secrets`, encrypted with Fernet under `CREDENTIALS_KEY`; FK to the connection, never a caller-selected credential reference. Deployment OAuth client secrets stay in deployment configuration. |

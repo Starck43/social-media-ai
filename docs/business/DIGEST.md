@@ -71,7 +71,7 @@ same payload for every channel; channels differ only in transport rules.
 
 The algorithmic brief groups data by a **grouping axis** (`group_by`) and an
 optional **time breakdown** (`time_breakdown`). These are two independent
-parameters passed through the digest task payload:
+parameters configured on the digest step or subscription parameters:
 
 | `group_by` | `time_breakdown` | Brief groups by                                                        |
 | ---------- | ---------------- | ---------------------------------------------------------------------- |
@@ -85,8 +85,9 @@ parameters passed through the digest task payload:
 | `topic_chains` | `false`       | Thematic chains across the period (top chains by entry count)          |
 | `topic_chains` | `true`         | Per-day chain activity dynamics                                        |
 
-The digest handler reads `task.payload.group_by` (default `"themes"`) and
-`task.payload.time_breakdown` (default `false`). The same `ai_analytics` rows
+The digest handler (`app/services/digest/job_delivery.py`) reads `group_by`
+(default `"themes"`) and `time_breakdown` (default `false`) from the pinned
+digest parameters (`params`, with fallback to claimed `jobs.payload`). The same `ai_analytics` rows
 are grouped differently depending on these parameters — no data duplication.
 
 **Mention grouping (По упоминаниям):** The user-facing heading is «По упоминаниям»;

@@ -2,13 +2,14 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from app.core import database as database_module
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
+from app.jobs import dispatcher
 from app.jobs.claim_outcomes import JobClaim, OutcomeAck
 from app.models import Job
 from app.models.managers.job_manager import JobManager
@@ -112,8 +113,15 @@ async def test_competing_finalizers_commit_one_matching_run_status(workspace):
     assert current[0] == current[3] == expected
 
 
-async def test_ack_loss_can_follow_coupled_commit_and_does_not_reopen_claim(workspace):
+@pytest.mark.parametrize("via_dispatcher", [False, True], ids=["manager", "dispatcher"])
+async def test_ack_loss_can_follow_coupled_commit_and_does_not_reopen_claim(workspace, via_dispatcher):
     claim = await acquired(workspace)
+    async with async_session_maker() as db:
+        job = await db.get(Job, claim.job_id)
+    result = {"status": "ok", "llm_cost": 0} if via_dispatcher else {"ok": True}
+    commits = []
+    handler = AsyncMock(return_value=result)
+    canonical_notice, ordinary_notice = AsyncMock(), AsyncMock()
 
     class AckLossTransaction:
         def __init__(self, transaction):
@@ -125,7 +133,10 @@ async def test_ack_loss_can_follow_coupled_commit_and_does_not_reopen_claim(work
         async def __aexit__(self, kind, error, traceback):
             value = await self.transaction.__aexit__(kind, error, traceback)
             if kind is None:
-                raise ConnectionError("injected acknowledgement loss")
+                # Only lose the ACK of the coupled outcome, never the dispatcher's initial renewal.
+                commits.append(handler.await_count)
+                if not via_dispatcher or handler.await_count:
+                    raise ConnectionError("injected acknowledgement loss")
             return value
 
     def factory():
@@ -134,11 +145,27 @@ async def test_ack_loss_can_follow_coupled_commit_and_does_not_reopen_claim(work
         session.begin = lambda: AckLossTransaction(original())
         return session
 
-    with patch.object(database_module, "async_session_maker", factory):
-        with pytest.raises(ConnectionError, match="injected acknowledgement loss"):
-            await terminal(claim, success=True)
+    with (
+        patch.object(database_module, "async_session_maker", factory),
+        patch.object(dispatcher, "_notify_canonical_run", canonical_notice),
+        patch.object(dispatcher, "_notify_job_result", ordinary_notice),
+    ):
+        if via_dispatcher:
+            with pytest.raises(dispatcher.JobOutcomePersistenceError) as failure:
+                await dispatcher.execute_job(job, handler, allow_retry=True)
+            assert failure.value.error_code == "connection_error"
+            handler.assert_awaited_once()
+            assert handler.await_args.args[0]["job_id"] == claim.job_id
+            assert commits == [0, 1]
+            canonical_notice.assert_not_awaited()
+            ordinary_notice.assert_not_awaited()
+        else:
+            with pytest.raises(ConnectionError, match="injected acknowledgement loss"):
+                await terminal(claim, success=True)
+            assert commits == [0]
     # This injection actually committed; lack of an ACK alone does not prove that.
     committed = await state(claim)
-    assert committed[:4] == ("done", {"ok": True}, 0, "done")
+    assert committed[:4] == ("done", result, 0, "done")
+    assert await JobManager.claim_job(claim.job_id) is None
     assert (await terminal(claim, success=False)).acknowledgement == OutcomeAck.CLAIM_LOST
     assert await state(claim) == committed

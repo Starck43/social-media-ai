@@ -354,6 +354,18 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         scenario_id = _primary_scenario_id_from_plan_dict(plan)
         if not scenario_id or scenario_id < 0:
             has_scenario_ref = any(step.get("scenario_id") is not None for step in steps)
+            if (
+                not has_scenario_ref
+                and int(stored.revision) > 1
+                and any(step.get("operation") == "social.collect" for step in steps)
+            ):
+                data["instruction_history"] = {
+                    "current_revision": int(stored.revision),
+                    "history_scope": f"{identity[0]}:{identity[1]}:{task_id}",
+                    "revisions": await execution_plan_service.list_revisions(
+                        task_id, limit=20, include_comparison=True
+                    ),
+                }
             return None, "unavailable" if has_scenario_ref else "unconfigured"
         methodology = raw_def.get("methodology")
         snapshots = methodology.get("scenarios") if isinstance(methodology, dict) else None

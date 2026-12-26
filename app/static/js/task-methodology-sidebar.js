@@ -425,62 +425,61 @@
     });
     const history = sidebar.querySelector("[data-revision-switcher]");
     if (history) {
-    const comparison = grid.querySelector("[data-revision-dialog]");
-    history.querySelectorAll("[data-revision-compare]").forEach(button => {
-        button.addEventListener("click", () => {
-            const template = button.parentElement.querySelector("[data-revision-content]");
-            comparison.querySelector("#task-diff-title").textContent = button.dataset.comparisonTitle;
-            comparison.querySelector("[data-diff-content]").replaceChildren(template.content.cloneNode(true));
-            comparison.showModal();
+        const comparison = grid.querySelector("[data-revision-dialog]");
+        history.querySelectorAll("[data-revision-compare]").forEach(button => {
+            button.addEventListener("click", () => {
+                const template = button.parentElement.querySelector("[data-revision-content]");
+                comparison.querySelector("#task-diff-title").textContent = button.dataset.comparisonTitle;
+                comparison.querySelector("[data-diff-content]").replaceChildren(template.content.cloneNode(true));
+                comparison.showModal();
+            });
         });
-    });
-    history.querySelectorAll("[data-rollback-btn]").forEach(button => {
-        button.addEventListener("click", () => {
-            // The confirmation owns focus; leave the trigger available on cancel.
-            document.querySelector("#ui-confirm")?.addEventListener("close", () => {
-                history.open = false;
-                history.querySelector("summary").focus();
-            }, { once: true });
+        history.querySelectorAll("[data-rollback-btn]").forEach(button => {
+            button.addEventListener("click", () => {
+                // The confirmation owns focus; leave the trigger available on cancel.
+                document.querySelector("#ui-confirm")?.addEventListener("close", () => {
+                    history.open = false;
+                    history.querySelector("summary").focus();
+                }, { once: true });
+            });
         });
-    });
 
-    // A personal list preference only. Never remove append-only run evidence.
-    const hideForms = [...history.querySelectorAll("[data-hide-version]")];
-    const reveal = history.querySelector("[data-revision-reveal]");
-    const pref = "task_hidden_versions:" + history.dataset.historyScope;
-    const hidden = new Set();
-    try {
-        const saved = JSON.parse(localStorage.getItem(pref) || "[]");
-        if (Array.isArray(saved)) saved.forEach(id => hidden.add(id));
-    } catch (_) { /* Allow session-only hiding when storage is disabled. */ }
-    function syncHistory(save) {
-        let count = 0;
-        for (const form of hideForms) {
-            const item = form.closest("[data-revision-item]");
-            item.hidden = hidden.has(item.dataset.revisionItem);
-            if (item.hidden) count++;
-        }
-        reveal.hidden = !count;
-        reveal.textContent = "Вернуть скрытые версии (" + count + ")";
-        if (!save) return;
+        // A personal list preference only. Never remove append-only run evidence.
+        const hideForms = [...history.querySelectorAll("[data-hide-version]")];
+        const reveal = history.querySelector("[data-revision-reveal]");
+        const pref = "task_hidden_versions:" + history.dataset.historyScope;
+        const hidden = new Set();
         try {
-            localStorage.setItem(pref, JSON.stringify([...hidden].slice(-50)));
-        } catch (_) { /* Session only. */ }
-        history.querySelector("summary").focus();
-    }
-    for (const form of hideForms) {
-        form.addEventListener("submit", event => {
-            event.preventDefault();
-            hidden.add(form.closest("[data-revision-item]").dataset.revisionItem);
+            const saved = JSON.parse(localStorage.getItem(pref) || "[]");
+            if (Array.isArray(saved)) saved.forEach(id => hidden.add(id));
+        } catch (_) { /* Allow session-only hiding when storage is disabled. */ }
+        function syncHistory(save) {
+            let count = 0;
+            for (const form of hideForms) {
+                const item = form.closest("[data-revision-item]");
+                item.hidden = hidden.has(item.dataset.revisionItem);
+                if (item.hidden) count++;
+            }
+            reveal.hidden = !count;
+            reveal.textContent = "Вернуть скрытые версии (" + count + ")";
+            if (!save) return;
+            try {
+                localStorage.setItem(pref, JSON.stringify([...hidden].slice(-50)));
+            } catch (_) { /* Session only. */ }
+            history.querySelector("summary").focus();
+        }
+        for (const form of hideForms) {
+            form.addEventListener("submit", event => {
+                event.preventDefault();
+                hidden.add(form.closest("[data-revision-item]").dataset.revisionItem);
+                syncHistory(true);
+            });
+        }
+        reveal.addEventListener("click", () => {
+            hidden.clear();
             syncHistory(true);
         });
-    }
-    reveal.addEventListener("click", () => {
-        hidden.clear();
-        syncHistory(true);
-    });
-    syncHistory(false);
-
+        syncHistory(false);
     }
     const picker = sidebar.querySelector("[data-instruction-picker]");
     const selection = picker?.querySelector("[data-popover-value]");
@@ -551,256 +550,256 @@
 
     function bindForm(form, preview, signal) {
         if (!form) return;
-    // 3-stop thinking effort slider
-    const effortValues = ["low", "medium", "high"];
-    const effortLabels = { low: "Быстрый", medium: "Сбалансированный", high: "Глубокий" };
-    const effortSlider = form.querySelector("[data-effort-slider]");
-    const effortInput = form.querySelector("[data-effort-input]");
-    const effortBadge = form.querySelector("[data-effort-badge]");
+        // 3-stop thinking effort slider
+        const effortValues = ["low", "medium", "high"];
+        const effortLabels = { low: "Быстрый", medium: "Сбалансированный", high: "Глубокий" };
+        const effortSlider = form.querySelector("[data-effort-slider]");
+        const effortInput = form.querySelector("[data-effort-input]");
+        const effortBadge = form.querySelector("[data-effort-badge]");
 
-    function applyEffortIndex(idx) {
-        const clamped = Math.max(0, Math.min(2, Number(idx) || 0));
-        const val = effortValues[clamped];
-        if (effortSlider) effortSlider.value = String(clamped);
-        if (effortInput) effortInput.value = val;
-        if (effortBadge) {
-            effortBadge.textContent = effortLabels[val] || val;
-            effortBadge.dataset.tone = val;
-        }
-    }
-
-    if (effortSlider) {
-        effortSlider.addEventListener("input", () => applyEffortIndex(effortSlider.value));
-        form.querySelectorAll("[data-effort-stop]").forEach((btn) => {
-            btn.addEventListener("click", () => applyEffortIndex(btn.dataset.effortStop));
-        });
-    }
-
-    // 3-stop toxicity slider
-    const toxLabels = { low: "Чувствительный", medium: "Сбалансированный", high: "Только критичная" };
-    const toxSlider = form.querySelector("[data-tox-slider]");
-    const toxInput = form.querySelector("[data-tox-input]");
-    const toxBadge = form.querySelector("[data-tox-badge]");
-
-    if (toxSlider) {
-        toxSlider.addEventListener("input", () => {
-            const clamped = Math.max(0, Math.min(2, Number(toxSlider.value) || 0));
+        function applyEffortIndex(idx) {
+            const clamped = Math.max(0, Math.min(2, Number(idx) || 0));
             const val = effortValues[clamped];
-            if (toxInput) toxInput.value = val;
-            if (toxBadge) {
-                toxBadge.textContent = toxLabels[val] || val;
-                toxBadge.dataset.tone = val;
+            if (effortSlider) effortSlider.value = String(clamped);
+            if (effortInput) effortInput.value = val;
+            if (effortBadge) {
+                effortBadge.textContent = effortLabels[val] || val;
+                effortBadge.dataset.tone = val;
             }
-        });
-    }
-
-    // Ownership radio cards: task_override vs update_scenario
-    const otherTasksBox = form.querySelector("[data-other-tasks-sync]");
-    const modeRadios = form.querySelectorAll("[data-save-mode-radio]");
-    function syncOwnershipCards() {
-        let selectedMode = "task_override";
-        modeRadios.forEach((radio) => {
-            const card = radio.closest("[data-save-mode-card]");
-            if (card) card.classList.toggle("is-selected", radio.checked);
-            if (radio.checked) selectedMode = radio.value;
-        });
-        if (otherTasksBox) {
-            otherTasksBox.hidden = selectedMode !== "update_scenario";
         }
-    }
-    modeRadios.forEach((radio) => {
-        radio.addEventListener("change", syncOwnershipCards);
-    });
-    syncOwnershipCards();
 
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    for (const block of form.querySelectorAll("[data-scope-block]")) {
-        const row = form.querySelector(`[data-analysis-pill="${block.dataset.scopeBlock}"]`);
-        const toggle = row?.querySelector("[data-methodology-nested-toggle]");
-        const check = row?.querySelector("[data-analysis-checkbox]");
-        if (!toggle || !check) continue;
-        const inline = block.hasAttribute("data-scope-inline");
-        if (inline) toggle.before(block);
-        else row.append(block);
-        let open = check.checked;
-        const sync = () => {
-            const expanded = check.checked && open;
-            if (!expanded && block.contains(document.activeElement)) {
-                (check.checked ? toggle : check).focus({preventScroll: true});
-            }
-            if (inline) {
-                block.hidden = false;
-                block.inert = !expanded; // Keep successful controls in the form when collapsed.
-                block.toggleAttribute("data-open", expanded);
-            } else block.hidden = !expanded;
-            toggle.hidden = !check.checked;
-            toggle.setAttribute("aria-expanded", String(expanded));
-        };
-        toggle.addEventListener("click", () => { open = !open; sync(); });
-        if (inline) block.addEventListener("keydown", event => {
-            if (event.key !== "Escape" || event.isComposing || !open || !check.checked) return;
-            event.preventDefault();
-            open = false;
-            sync();
-        });
-        check.addEventListener("change", () => {
-            if (check.checked) open = true;
-            sync();
-        });
-        sync();
-    }
+        if (effortSlider) {
+            effortSlider.addEventListener("input", () => applyEffortIndex(effortSlider.value));
+            form.querySelectorAll("[data-effort-stop]").forEach((btn) => {
+                btn.addEventListener("click", () => applyEffortIndex(btn.dataset.effortStop));
+            });
+        }
 
-    for (const button of form.querySelectorAll("[data-methodology-choice-toggle]")) {
-        const choices = document.getElementById(button.getAttribute("aria-controls"));
-        const options = [...choices.querySelectorAll(":scope > [data-methodology-choice]")];
-        if (!options.length) continue;
-        const optionSelection = option => option.querySelector("[data-analysis-checkbox], [name=focus_options]");
-        const isCompactVisible = option => {
-            const check = optionSelection(option);
-            if (!check?.checked) return false;
-            const individual = option.querySelector("[data-methodology-compact-text]");
-            return !individual || Boolean(individual.value.trim());
-        };
-        let animations = [];
-        let expanded = false;
-        const frames = [{opacity: 0, transform: "translateY(-4px)"}, {opacity: 1, transform: "none"}];
-        const sync = (preserveFocus = false) => {
-            for (const option of options) {
-                const hasFocus = option.contains(document.activeElement);
-                const hidden = !expanded && !isCompactVisible(option) && !(preserveFocus && hasFocus);
-                if (hidden && hasFocus) button.focus({preventScroll: true});
-                option.hidden = hidden;
+        // 3-stop toxicity slider
+        const toxLabels = { low: "Чувствительный", medium: "Сбалансированный", high: "Только критичная" };
+        const toxSlider = form.querySelector("[data-tox-slider]");
+        const toxInput = form.querySelector("[data-tox-input]");
+        const toxBadge = form.querySelector("[data-tox-badge]");
+
+        if (toxSlider) {
+            toxSlider.addEventListener("input", () => {
+                const clamped = Math.max(0, Math.min(2, Number(toxSlider.value) || 0));
+                const val = effortValues[clamped];
+                if (toxInput) toxInput.value = val;
+                if (toxBadge) {
+                    toxBadge.textContent = toxLabels[val] || val;
+                    toxBadge.dataset.tone = val;
+                }
+            });
+        }
+
+        // Ownership radio cards: task_override vs update_scenario
+        const otherTasksBox = form.querySelector("[data-other-tasks-sync]");
+        const modeRadios = form.querySelectorAll("[data-save-mode-radio]");
+        function syncOwnershipCards() {
+            let selectedMode = "task_override";
+            modeRadios.forEach((radio) => {
+                const card = radio.closest("[data-save-mode-card]");
+                if (card) card.classList.toggle("is-selected", radio.checked);
+                if (radio.checked) selectedMode = radio.value;
+            });
+            if (otherTasksBox) {
+                otherTasksBox.hidden = selectedMode !== "update_scenario";
             }
-        };
-        const setExpanded = (open, animate = false) => {
-            for (const item of animations) item.cancel();
-            for (const option of options) option.inert = false;
-            animations = [];
-            expanded = open;
-            button.setAttribute("aria-expanded", String(open));
-            const action = open ? "Скрыть" : "Показать все";
-            button.setAttribute("aria-label", `${action}: ${choices.getAttribute("aria-label").toLowerCase()}`);
-            const text = button.querySelector("[data-methodology-choice-toggle-text]");
-            if (text) text.textContent = action;
-            const others = options.filter(option => !isCompactVisible(option));
-            if (!open && others.some(option => option.contains(document.activeElement))) button.focus();
-            if (!animate || motion.matches || !others.length || !others[0].animate) {
+        }
+        modeRadios.forEach((radio) => {
+            radio.addEventListener("change", syncOwnershipCards);
+        });
+        syncOwnershipCards();
+
+        const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+        for (const block of form.querySelectorAll("[data-scope-block]")) {
+            const row = form.querySelector(`[data-analysis-pill="${block.dataset.scopeBlock}"]`);
+            const toggle = row?.querySelector("[data-methodology-nested-toggle]");
+            const check = row?.querySelector("[data-analysis-checkbox]");
+            if (!toggle || !check) continue;
+            const inline = block.hasAttribute("data-scope-inline");
+            if (inline) toggle.before(block);
+            else row.append(block);
+            let open = check.checked;
+            const sync = () => {
+                const expanded = check.checked && open;
+                if (!expanded && block.contains(document.activeElement)) {
+                    (check.checked ? toggle : check).focus({preventScroll: true});
+                }
+                if (inline) {
+                    block.hidden = false;
+                    block.inert = !expanded; // Keep successful controls in the form when collapsed.
+                    block.toggleAttribute("data-open", expanded);
+                } else block.hidden = !expanded;
+                toggle.hidden = !check.checked;
+                toggle.setAttribute("aria-expanded", String(expanded));
+            };
+            toggle.addEventListener("click", () => { open = !open; sync(); });
+            if (inline) block.addEventListener("keydown", event => {
+                if (event.key !== "Escape" || event.isComposing || !open || !check.checked) return;
+                event.preventDefault();
+                open = false;
                 sync();
+            });
+            check.addEventListener("change", () => {
+                if (check.checked) open = true;
+                sync();
+            });
+            sync();
+        }
+
+        for (const button of form.querySelectorAll("[data-methodology-choice-toggle]")) {
+            const choices = document.getElementById(button.getAttribute("aria-controls"));
+            const options = [...choices.querySelectorAll(":scope > [data-methodology-choice]")];
+            if (!options.length) continue;
+            const optionSelection = option => option.querySelector("[data-analysis-checkbox], [name=focus_options]");
+            const isCompactVisible = option => {
+                const check = optionSelection(option);
+                if (!check?.checked) return false;
+                const individual = option.querySelector("[data-methodology-compact-text]");
+                return !individual || Boolean(individual.value.trim());
+            };
+            let animations = [];
+            let expanded = false;
+            const frames = [{opacity: 0, transform: "translateY(-4px)"}, {opacity: 1, transform: "none"}];
+            const sync = (preserveFocus = false) => {
+                for (const option of options) {
+                    const hasFocus = option.contains(document.activeElement);
+                    const hidden = !expanded && !isCompactVisible(option) && !(preserveFocus && hasFocus);
+                    if (hidden && hasFocus) button.focus({preventScroll: true});
+                    option.hidden = hidden;
+                }
+            };
+            const setExpanded = (open, animate = false) => {
+                for (const item of animations) item.cancel();
+                for (const option of options) option.inert = false;
+                animations = [];
+                expanded = open;
+                button.setAttribute("aria-expanded", String(open));
+                const action = open ? "Скрыть" : "Показать все";
+                button.setAttribute("aria-label", `${action}: ${choices.getAttribute("aria-label").toLowerCase()}`);
+                const text = button.querySelector("[data-methodology-choice-toggle-text]");
+                if (text) text.textContent = action;
+                const others = options.filter(option => !isCompactVisible(option));
+                if (!open && others.some(option => option.contains(document.activeElement))) button.focus();
+                if (!animate || motion.matches || !others.length || !others[0].animate) {
+                    sync();
+                    return;
+                }
+                if (open) sync();
+                const running = others.map(option => {
+                    option.hidden = false;
+                    if (!open) option.inert = true;
+                    return option.animate(open ? frames : [...frames].reverse(),
+                        {duration: 180, easing: "ease-out", fill: "forwards"});
+                });
+                animations = running;
+                Promise.allSettled(running.map(item => item.finished)).then(() => {
+                    if (animations !== running) return;
+                    sync();
+                    for (const item of running) item.cancel();
+                    for (const option of others) option.inert = false;
+                    animations = [];
+                });
+            };
+            const refresh = event => {
+                if (animations.length) return;
+                sync(event.target.matches("[data-methodology-compact-text]"));
+            };
+            choices.addEventListener("change", refresh);
+            choices.addEventListener("input", refresh);
+            choices.addEventListener("focusout", () => queueMicrotask(() => {
+                if (!animations.length) sync(true);
+            }));
+            button.hidden = false;
+            setExpanded(false);
+            button.addEventListener("click", () => setExpanded(!expanded, true));
+            motion.addEventListener("change", () => setExpanded(expanded), {signal});
+        }
+
+        const ignored = new Set(["_csrf", "_methodology_attempt", "expected_version", "embedded", "save_mode", "sync_task_ids"]);
+        const snapshot = () => JSON.stringify([...new FormData(form)]
+            .filter(([name]) => !ignored.has(name))
+            .map(([name, value]) => [name, String(value).trim()]));
+        const baseline = snapshot();
+        const syncDirty = () => {
+            const dirty = preview || snapshot() !== baseline;
+            for (const region of form.querySelectorAll("[data-methodology-dirty-only]")) region.hidden = !dirty;
+            return dirty;
+        };
+        form.addEventListener("input", syncDirty);
+        form.addEventListener("change", syncDirty);
+        form.addEventListener("click", () => queueMicrotask(syncDirty));
+        window.addEventListener("pageshow", syncDirty, {signal});
+        const scope = history?.dataset.historyScope;
+        const attemptVersions = [form.elements.namedItem("expected_version")?.value,
+            form.dataset.methodologyRevision, form.dataset.methodologyScenarioStamp];
+        const attemptBase = attemptVersions.every(Boolean) ? JSON.stringify(attemptVersions) : null;
+        const attemptKey = scope ? `task:methodology-attempt:${scope}` : null;
+        const failure = new URLSearchParams(location.search).get("methodology_failed");
+        const editable = () => [...form.elements].filter(field => field.name && !field.disabled &&
+            !["save_mode", "sync_task_ids"].includes(field.name) &&
+            (field.type !== "hidden" || field === effortInput || field === toxInput || field.name === "llm_model_id"));
+        try {
+            const saved = attemptKey && JSON.parse(sessionStorage.getItem(attemptKey) || "null");
+            if (attemptKey) sessionStorage.removeItem(attemptKey);
+            // A validation retry may reuse a draft only against its original task,
+            // pinned plan and live template. Conflicts are deliberately not replayed.
+            if (saved && failure && attemptBase && saved.base === attemptBase &&
+                saved.attempt === failure && Date.now() - saved.at < 30000) {
+                for (const field of editable()) {
+                    const values = saved.fields[field.name];
+                    if (!Array.isArray(values)) continue;
+                    if (field.name === "llm_model_id") {
+                        const picker = field.closest("[data-chat-model-picker]");
+                        const option = [...(picker?.querySelectorAll("[data-chat-model-option]") || [])]
+                            .find(button => button.dataset.id === values[0] && !button.disabled);
+                        option?.click();
+                        continue;
+                    }
+                    if (field.type === "checkbox" || field.type === "radio") field.checked = values.includes(field.value);
+                    else if (values.length === 1) field.value = values[0];
+                    field.dispatchEvent(new Event("change", {bubbles: true}));
+                }
+                if (effortInput) applyEffortIndex(effortValues.indexOf(effortInput.value));
+                if (toxInput && toxSlider) {
+                    toxSlider.value = String(Math.max(0, effortValues.indexOf(toxInput.value)));
+                    toxSlider.dispatchEvent(new Event("input", {bubbles: true}));
+                }
+            }
+        } catch (_) { /* Native form submission works without storage. */ }
+        form.addEventListener("submit", (event) => {
+            if (!syncDirty()) {
+                event.preventDefault();
                 return;
             }
-            if (open) sync();
-            const running = others.map(option => {
-                option.hidden = false;
-                if (!open) option.inert = true;
-                return option.animate(open ? frames : [...frames].reverse(),
-                    {duration: 180, easing: "ease-out", fill: "forwards"});
-            });
-            animations = running;
-            Promise.allSettled(running.map(item => item.finished)).then(() => {
-                if (animations !== running) return;
-                sync();
-                for (const item of running) item.cancel();
-                for (const option of others) option.inert = false;
-                animations = [];
-            });
-        };
-        const refresh = event => {
-            if (animations.length) return;
-            sync(event.target.matches("[data-methodology-compact-text]"));
-        };
-        choices.addEventListener("change", refresh);
-        choices.addEventListener("input", refresh);
-        choices.addEventListener("focusout", () => queueMicrotask(() => {
-            if (!animations.length) sync(true);
-        }));
-        button.hidden = false;
-        setExpanded(false);
-        button.addEventListener("click", () => setExpanded(!expanded, true));
-        motion.addEventListener("change", () => setExpanded(expanded), {signal});
-    }
-
-    const ignored = new Set(["_csrf", "_methodology_attempt", "expected_version", "embedded", "save_mode", "sync_task_ids"]);
-    const snapshot = () => JSON.stringify([...new FormData(form)]
-        .filter(([name]) => !ignored.has(name))
-        .map(([name, value]) => [name, String(value).trim()]));
-    const baseline = snapshot();
-    const syncDirty = () => {
-        const dirty = preview || snapshot() !== baseline;
-        for (const region of form.querySelectorAll("[data-methodology-dirty-only]")) region.hidden = !dirty;
-        return dirty;
-    };
-    form.addEventListener("input", syncDirty);
-    form.addEventListener("change", syncDirty);
-    form.addEventListener("click", () => queueMicrotask(syncDirty));
-    window.addEventListener("pageshow", syncDirty, {signal});
-    const scope = history?.dataset.historyScope;
-    const attemptVersions = [form.elements.namedItem("expected_version")?.value,
-        form.dataset.methodologyRevision, form.dataset.methodologyScenarioStamp];
-    const attemptBase = attemptVersions.every(Boolean) ? JSON.stringify(attemptVersions) : null;
-    const attemptKey = scope ? `task:methodology-attempt:${scope}` : null;
-    const failure = new URLSearchParams(location.search).get("methodology_failed");
-    const editable = () => [...form.elements].filter(field => field.name && !field.disabled &&
-        !["save_mode", "sync_task_ids"].includes(field.name) &&
-        (field.type !== "hidden" || field === effortInput || field === toxInput || field.name === "llm_model_id"));
-    try {
-        const saved = attemptKey && JSON.parse(sessionStorage.getItem(attemptKey) || "null");
-        if (attemptKey) sessionStorage.removeItem(attemptKey);
-        // A validation retry may reuse a draft only against its original task,
-        // pinned plan and live template. Conflicts are deliberately not replayed.
-        if (saved && failure && attemptBase && saved.base === attemptBase &&
-            saved.attempt === failure && Date.now() - saved.at < 30000) {
-            for (const field of editable()) {
-                const values = saved.fields[field.name];
-                if (!Array.isArray(values)) continue;
-                if (field.name === "llm_model_id") {
-                    const picker = field.closest("[data-chat-model-picker]");
-                    const option = [...(picker?.querySelectorAll("[data-chat-model-option]") || [])]
-                        .find(button => button.dataset.id === values[0] && !button.disabled);
-                    option?.click();
-                    continue;
+            if (preview) {
+                if (snapshot() !== baseline) {
+                    const marker = document.createElement("input");
+                    marker.type = "hidden";
+                    marker.name = "template_edited";
+                    marker.value = "1";
+                    form.appendChild(marker);
                 }
-                if (field.type === "checkbox" || field.type === "radio") field.checked = values.includes(field.value);
-                else if (values.length === 1) field.value = values[0];
-                field.dispatchEvent(new Event("change", {bubbles: true}));
+                return;
             }
-            if (effortInput) applyEffortIndex(effortValues.indexOf(effortInput.value));
-            if (toxInput && toxSlider) {
-                toxSlider.value = String(Math.max(0, effortValues.indexOf(toxInput.value)));
-                toxSlider.dispatchEvent(new Event("input", {bubbles: true}));
-            }
-        }
-    } catch (_) { /* Native form submission works without storage. */ }
-    form.addEventListener("submit", (event) => {
-        if (!syncDirty()) {
-            event.preventDefault();
-            return;
-        }
-        if (preview) {
-            if (snapshot() !== baseline) {
-                const marker = document.createElement("input");
-                marker.type = "hidden";
-                marker.name = "template_edited";
-                marker.value = "1";
-                form.appendChild(marker);
-            }
-            return;
-        }
-        if (!attemptKey || !attemptBase || !window.crypto?.randomUUID) return;
-        const data = new FormData(form);
-        const fields = Object.fromEntries(editable().map(field => [field.name, data.getAll(field.name)]));
-        try {
-            const attempt = window.crypto.randomUUID();
-            sessionStorage.setItem(attemptKey, JSON.stringify({at: Date.now(), attempt, base: attemptBase, fields}));
-            let marker = form.querySelector('[name="_methodology_attempt"]');
-            if (!marker) {
-                marker = document.createElement("input");
-                marker.type = "hidden";
-                marker.name = "_methodology_attempt";
-                form.appendChild(marker);
-            }
-            marker.value = attempt;
-        } catch (_) { /* Do not block submission. */ }
-    });
-    syncDirty();
+            if (!attemptKey || !attemptBase || !window.crypto?.randomUUID) return;
+            const data = new FormData(form);
+            const fields = Object.fromEntries(editable().map(field => [field.name, data.getAll(field.name)]));
+            try {
+                const attempt = window.crypto.randomUUID();
+                sessionStorage.setItem(attemptKey, JSON.stringify({at: Date.now(), attempt, base: attemptBase, fields}));
+                let marker = form.querySelector('[name="_methodology_attempt"]');
+                if (!marker) {
+                    marker = document.createElement("input");
+                    marker.type = "hidden";
+                    marker.name = "_methodology_attempt";
+                    form.appendChild(marker);
+                }
+                marker.value = attempt;
+            } catch (_) { /* Do not block submission. */ }
+        });
+        syncDirty();
     }
 })();

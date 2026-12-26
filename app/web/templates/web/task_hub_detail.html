@@ -893,6 +893,9 @@
                         title="Скрыть" aria-label="Скрыть">{{ icon('close') }}</button>
             </div>
             {% if methodology_state | default('') == 'unconfigured' %}
+                {% if instruction_history | default(none) %}
+                    {% with mp = instruction_history %}{% include "web/_instruction_history.html" %}{% endwith %}
+                {% endif %}
                 {% include "web/_instruction_picker.html" %}
             {% endif %}
             <div class="task-methodology-setup-content" data-instruction-empty>
@@ -917,6 +920,7 @@
             </div>
         </aside>
     </dialog>
+    {% if instruction_history | default(none) %}{% include "web/_instruction_diff.html" %}{% endif %}
     {% endif %}
     </div>
 </div>

@@ -263,8 +263,10 @@ def test_task_methodology_sidebar_interactions_in_chromium():
 
         # 1. Right sidebar visible, collapsible and expandable
         sidebar = page.locator("[data-methodology-sidebar]")
-        expect(sidebar).to_be_visible()
         toggle_btn = page.locator("[data-methodology-toggle]")
+        expect(sidebar).to_be_hidden()
+        toggle_btn.click()
+        expect(sidebar).to_be_visible()
         expect(toggle_btn).to_have_attribute("aria-expanded", "true")
 
         page.locator("[data-methodology-close]").click()
@@ -293,7 +295,8 @@ def test_task_methodology_sidebar_interactions_in_chromium():
         # 4. Analysis direction checkbox reveals/hides contextual subblock
         topics_block = page.locator("[data-scope-block='topics']")
         expect(topics_block).to_be_hidden()
-        page.locator("[data-analysis-pill='topics']").click()
+        page.locator("[data-methodology-choice-toggle]").first.click()
+        page.locator("[data-analysis-pill='topics'] label").click()
         expect(topics_block).to_be_visible()
 
         # 5. Revision popover opens and rollback triggers #ui-confirm modal (cancel vs accept)

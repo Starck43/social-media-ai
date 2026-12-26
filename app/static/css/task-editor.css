@@ -1854,7 +1854,7 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-setup:has([data-instruction-picker]) {
     grid-template-rows: auto auto minmax(min-content, 1fr);
 }
-.task-methodology-setup-content[hidden] { display: none; }
+.task-methodology-override-box[hidden], .task-methodology-setup-content[hidden] { display: none; }
 .task-instructions-layer:modal > .task-methodology-setup { min-height: 100%; }
 .task-methodology-setup-content {
     display: grid;

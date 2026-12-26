@@ -167,6 +167,10 @@ async def test_preview_switch_staleness_disable_and_history(monkeypatch):
                 initial = await execution_plan_service.preview_instruction_template(task.id, scenario_id=first.id)
                 assert (initial["task_version"], initial["revision"]) == (task.version, 1)
                 assert initial["methodology"]["base_prompt"] == "Original task prompt"
+                fragment = await client.get(f"/web/tasks/{task.id}/instruction-template?scenario_id={first.id}")
+                assert fragment.status_code == 200 and "Original task prompt" in fragment.text
+                assert initial["template_signature"] in fragment.text
+                assert fragment.headers["cache-control"] == "no-store"
                 before = await execution_plan_service.get_reference(task.id)
                 assert before.revision == 1
                 attached = await execution_plan_service.apply_instruction_template(

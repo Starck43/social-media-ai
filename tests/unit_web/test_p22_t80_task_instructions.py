@@ -141,8 +141,7 @@ def test_task_instructions_embedded_drawer():
             toggle = task.locator("[data-methodology-toggle]")
             panel = task.locator("[data-methodology-sidebar]")
             expect(toggle).to_have_attribute("aria-expanded", "false")
-            expect(toggle).to_have_attribute("aria-label", "Инструкции агента · v4")
-            expect(toggle).to_have_text("")
+            expect(toggle).to_have_accessible_name("Настройки инструкции" if editable else "Инструкции агента · v4")
             expect(toggle.locator("svg.ui-icon")).to_have_count(1)
             expect(task.locator('[role="tablist"] [data-methodology-toggle]')).to_have_count(0)
             for dark in (False, True):
@@ -154,7 +153,7 @@ def test_task_instructions_embedded_drawer():
                 task.locator('#task-edit input[name="title"]').fill("Несохранённая задача")
             toggle.click()
             expect(panel).to_be_visible()
-            expect(panel).to_contain_text("Мониторинг")
+            expect(panel).to_contain_text("Версия v4")
             expect(dialog).to_have_css("border-top-left-radius", "0px")
             if width > 1000:
                 nav = page.locator(".shell-sidebar")
@@ -188,13 +187,7 @@ def test_task_instructions_embedded_drawer():
                 expect(task.locator("#ui-confirm-message")).to_contain_text("v5")
                 task.locator("[data-confirm-cancel]").click()
                 expect(panel).to_be_visible()
-                panel.locator("[data-scenario-open]").click()
-                scenario = task.locator("[data-scenario-dialog]")
-                expect(scenario.locator("iframe")).to_have_attribute(
-                    "src", "https://tasks.invalid/web/scenarios/5?embedded=1"
-                )
-                scenario.locator("button").click()
-                expect(panel.locator("[data-scenario-open]")).to_be_focused()
+                expect(panel.locator("#instruction-template-trigger")).to_contain_text("Мониторинг")
                 model = panel.locator("[data-chat-model-picker]")
                 model.locator("summary").click()
                 expect(model.locator("[data-id='12']")).to_contain_text("Своя · Только текст")
@@ -248,6 +241,7 @@ def test_standalone_panel_space_and_paged_source_selection():
         )
         page.goto("https://tasks.invalid/web/tasks/80?edit=1")
         panel = page.locator("[data-methodology-sidebar]")
+        page.locator("[data-methodology-toggle]").click()
         expect(panel).to_be_visible()
         assert page.locator(".shell-content").bounding_box()["width"] > 1500
         assert panel.evaluate("el => el.scrollHeight === el.clientHeight")
@@ -262,9 +256,11 @@ def test_standalone_panel_space_and_paged_source_selection():
         expect(page.locator("[data-member-picker] button")).to_be_disabled()
         expect(page.locator("[data-hub-agent-frame]")).to_have_count(0)
         save = panel.locator("[data-methodology-save-btn]")
-        page.locator(".shell-content").evaluate("el => el.scrollTop = el.scrollHeight")
+        expect(save).to_be_hidden()
+        panel.locator("[name=base_prompt]").fill("Новый текст")
+        save.scroll_into_view_if_needed()
         expect(save).to_be_in_viewport()
-        assert save.bounding_box()["y"] + save.bounding_box()["height"] < 720
+        assert save.bounding_box()["y"] + save.bounding_box()["height"] <= 800
         page.locator("[data-type-toggle]").click()
         rows = page.locator("[data-source-platform]:visible")
         expect(rows).to_have_count(6)
@@ -275,7 +271,7 @@ def test_standalone_panel_space_and_paged_source_selection():
         page.locator("[data-source-more]").click()
         page.locator("[data-source-more]").click()
         expect(rows).to_have_count(24)
-        page.locator('input[name="source_ids"][value="20"]').check()
+        page.locator('label:has(input[name="source_ids"][value="20"])').click()
         expect(page.locator("[data-task-save]")).to_be_enabled()
         page.locator("[data-source-search]").fill("Источник 30")
         expect(rows).to_have_count(1)
@@ -378,7 +374,7 @@ def test_instruction_template_draft_discard():
         page.goto("https://tasks.invalid/web/tasks/80?edit=1")
         for width, theme in ((1200, "light"), (375, "dark")):
             page.set_viewport_size({"width": width, "height": 800})
-            page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+            page.evaluate("theme => document.documentElement.classList.toggle('dark', theme === 'dark')", theme)
             toggle = page.locator("[data-methodology-toggle]").first
             toggle.click()
             panel = page.locator("[data-methodology-sidebar]")

@@ -482,6 +482,10 @@
         <span>Шаблон инструкции</span>
         {{ popover_select('scenario_id', 'wizard-scenario', scenario_ns.options, current_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа', searchable=true) }}
     </div>
+    <details data-wizard-instruction {% if not current_scenario_id %}hidden{% endif %}>
+        <summary class="ui-button ui-button-soft">Посмотреть инструкцию</summary>
+        <div data-wizard-preview aria-live="polite"></div>
+    </details>
     {{ social.engagement(automation, current_scenario_id, values) }}
     {% if automation.can_create_scenario %}
     <details class="task-editor-description-field" {% if values.get('scenario_name') or values.get('scenario_prompt') %}open{% endif %}>

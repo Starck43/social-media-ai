@@ -1033,7 +1033,6 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
     gap: .2rem;
     margin-top: .4rem;
     padding: .5rem .65rem;
-    border-left: 3px solid var(--color-danger);
     border-radius: var(--ui-radius-badge);
     background: color-mix(in srgb, var(--color-danger-bg) 60%, var(--color-surface));
 }

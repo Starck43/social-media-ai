@@ -448,6 +448,13 @@ SSH/VPN access path; public ingress/TLS and host provisioning are separate work.
 
 ### First installation on an empty database
 
+The normal sequence below requires an image that can create the already-retired
+canonical task schema from empty. The historical chain through `0191` cannot do
+this with `alembic upgrade head` alone: it leaves the old schedule store intact,
+which the API refuses. See [P7-T10](../tasks/p7-t10.md) for the new initial revision
+and the separate, verified existing-database transition. Do not downgrade or
+blindly re-stamp a populated database to follow the empty-install instructions.
+
 A clean install has no platform/workspace roles, no permission catalog and no
 owner. The deploy runs `python -m scripts.setup.first_install` after the single
 Alembic upgrade and before the API starts. Its contract:

@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% if has_details_context %}
 <dialog id="task-tab-context" class="task-instructions-layer" aria-labelledby="task-tab-context-title">
     <aside class="task-methodology-panel ui-side-panel" data-task-context-panel hidden>
         <div class="task-methodology-head">
@@ -44,3 +45,28 @@
         {% endif %}
     </aside>
 </dialog>
+{% endif %}
+{% if not is_new_assist %}
+<dialog id="task-notes" class="task-instructions-layer" aria-labelledby="task-notes-title">
+    <aside class="task-methodology-panel ui-side-panel" data-notes-panel hidden>
+        <div class="task-methodology-head">
+            <h2 id="task-notes-title">История заметок</h2>
+            <button type="button" class="ui-sidebar-close" data-task-context-close
+                    aria-label="Скрыть историю заметок">{{ icon('close') }}</button>
+        </div>
+        <button type="button" class="ui-button" data-notes-latest hidden>К последним заметкам</button>
+        <button type="button" class="ui-button" data-notes-older hidden>Показать предыдущие</button>
+        <p role="status" class="task-editor-meta" data-notes-status></p>
+        <div data-notes-list></div>
+        <template data-note-template>
+            <article class="task-note ui-divider-t" tabindex="-1">
+                <div class="task-drawer-pause-meta">
+                    <strong></strong>
+                    <a aria-label="Ссылка на заметку"></a>
+                </div>
+                <p class="task-drawer-pause-comment"></p>
+            </article>
+        </template>
+    </aside>
+</dialog>
+{% endif %}

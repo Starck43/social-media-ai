@@ -114,7 +114,7 @@
         }
     }
 
-    function register(panel, toggle) {
+    function register(panel, toggle, onOpen) {
         if (!panel.closest("dialog").id) panel.closest("dialog").id = panel.id + "-layer";
         panels.set(panel, toggle);
         if (toggle && panel !== context) {
@@ -127,6 +127,7 @@
                 if (panel === settings && tab !== "edit") grid.querySelector('[data-hub-tab-btn="edit"]')?.click();
                 returnFocus = toggle;
                 showPanel(panel);
+                onOpen?.();
             });
         }
         panel.querySelectorAll("[data-methodology-close], [data-type-close], [data-task-context-close]").forEach(button => {
@@ -271,6 +272,117 @@
         }));
     }
     syncTab();
+
+    const notes = grid.querySelector("[data-notes-panel]");
+    if (notes) {
+        const form = grid.querySelector("[data-note-form]");
+        const opener = grid.querySelector("[data-notes-open]");
+        const submit = form.querySelector('[type="submit"]');
+        const error = form.querySelector('[role="alert"]');
+        const list = notes.querySelector("[data-notes-list]");
+        const status = notes.querySelector("[data-notes-status]");
+        const older = notes.querySelector("[data-notes-older]");
+        const latest = notes.querySelector("[data-notes-latest]");
+        const template = notes.querySelector("[data-note-template]");
+        let generation = 0;
+        register(notes, opener, () => loadHistory());
+
+        function clearHistory() {
+            generation++;
+            list.replaceChildren();
+            older.hidden = latest.hidden = true;
+            status.textContent = "";
+            older.removeAttribute("data-before");
+        }
+        function renderHistory(page, previous = false) {
+            const batch = document.createDocumentFragment();
+            let target;
+            for (const item of page.items) {
+                const entry = template.content.firstElementChild.cloneNode(true);
+                entry.querySelector("strong").textContent = item.team
+                    ? (item.own ? "Вы · Для команды" : "Участник · Для команды") : "Только для меня";
+                const link = entry.querySelector("a");
+                link.textContent = item.created_at;
+                link.href = "?tab=manage&note=" + encodeURIComponent(item.id);
+                entry.querySelector("p").textContent = item.body;
+                if (item.id === page.focus) target = entry;
+                batch.append(entry);
+            }
+            if (page.focus && !target) throw new Error("Missing note");
+            if (previous) list.prepend(batch);
+            else list.replaceChildren(batch);
+            status.textContent = list.childElementCount ? "" : "Здесь появятся ваши заметки.";
+            older.hidden = !page.older;
+            older.dataset.before = page.older || "";
+            if (target) {
+                target.focus({ preventScroll: true });
+                target.scrollIntoView({ block: "center" });
+            }
+        }
+        async function loadHistory(params = {}) {
+            const previous = Boolean(params.before);
+            if (!previous) clearHistory();
+            const token = ++generation;
+            status.textContent = "Загружаем заметки…";
+            older.disabled = true;
+            try {
+                const response = await fetch(form.action + "?" + new URLSearchParams(params), { cache: "no-store" });
+                if (!response.ok) throw new Error();
+                const page = await response.json();
+                if (token !== generation || active !== notes) return;
+                renderHistory(page, previous);
+                if (params.note) latest.hidden = false;
+            } catch {
+                if (token !== generation) return;
+                clearHistory();
+                status.textContent = "Не удалось открыть заметки.";
+                latest.hidden = false;
+            } finally {
+                older.disabled = false;
+            }
+        }
+        older.addEventListener("click", () => loadHistory({ before: older.dataset.before }));
+        latest.addEventListener("click", () => loadHistory());
+
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            if (submit.disabled) return;
+            const data = new FormData(form);
+            if (!data.get("body").trim()) {
+                error.textContent = "Введите текст заметки.";
+                error.hidden = false;
+                return;
+            }
+            error.hidden = true;
+            const controls = form.querySelectorAll("button, textarea, input[type=checkbox]");
+            controls.forEach(control => control.disabled = true);
+            try {
+                const response = await fetch(form.action, { method: "POST", body: data });
+                if (!response.ok) throw new Error();
+                const page = await response.json();
+                if (!page.focus || !page.items.some(item => item.id === page.focus && item.own)) throw new Error();
+                if (tab !== "manage") grid.querySelector('[data-hub-tab-btn="manage"]').click();
+                clearHistory();
+                returnFocus = opener;
+                showPanel(notes);
+                renderHistory(page);
+                form.reset();
+            } catch {
+                clearHistory();
+                if (active === notes) showPanel(null);
+                error.textContent = "Не удалось подтвердить сохранение. Проверьте историю перед повторной попыткой.";
+                error.hidden = false;
+            } finally {
+                controls.forEach(control => control.disabled = false);
+            }
+        });
+        const deepLink = new URLSearchParams(location.search).get("note");
+        if (deepLink && tab === "manage") {
+            returnFocus = opener;
+            showPanel(notes);
+            loadHistory({ note: deepLink });
+        }
+    }
 
     const nestedDialog = () => document.querySelector("dialog:modal:not(.task-instructions-layer)");
     function resizePanel() {

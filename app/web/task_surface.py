@@ -6,7 +6,7 @@ import json
 import re
 from typing import Literal
 from urllib.parse import urlencode
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -2113,6 +2113,38 @@ async def _save_editor_scenario(
 @router.get("/tasks/{task_id:int}")
 async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
+
+
+@router.get("/tasks/{task_id:int}/notes")
+@router.post("/tasks/{task_id:int}/notes")
+async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
+    from app.services.workspace.task_notes import append_note, note_history
+    from app.web.deps import human_datetime
+
+    headers = {"Cache-Control": "private, no-store"}
+    try:
+        if request.method == "POST":
+            form = await request.form()
+            _form_checked(request, form)
+            if form.get("team") not in (None, "on"):
+                raise ValueError("invalid_audience")
+            page = await append_note(task_id, form.get("body"), team=form.get("team") == "on")
+        else:
+            params = request.query_params
+            if "note" in params and "before" in params:
+                raise ValueError("invalid_cursor")
+            page = await note_history(
+                task_id,
+                focus=UUID(params["note"]) if "note" in params else None,
+                before=UUID(params["before"]) if "before" in params else None,
+            )
+    except (PermissionError, PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Note unavailable", headers=headers) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Notes unavailable", headers=headers) from None
+    for item in page["items"]:
+        item["created_at"] = human_datetime(item["created_at"], tz=request_timezone(request))
+    return JSONResponse(page, headers=headers)
 
 
 def _parse_results_run_id(raw: str | None) -> int | None:

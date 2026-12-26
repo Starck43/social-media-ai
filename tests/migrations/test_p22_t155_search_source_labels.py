@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-PATH = ROOT / "migrations/versions/p22t155_search_source_labels.py"
+PATH = ROOT / "migrations/versions/0191_p22t155_search_source_labels.py"
 
 
 def _matcher():

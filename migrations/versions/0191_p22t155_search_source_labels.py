@@ -7,7 +7,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t155_search_source_labels"
+revision = "0191"
 down_revision = "0190"
 branch_labels = None
 depends_on = None

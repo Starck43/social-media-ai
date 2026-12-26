@@ -1158,6 +1158,19 @@ class ExecutionPlanService:
         await _validate_resources(session, identity, plan, task_id=task_id)
         previous = await self._revision(session, task)
         revision = 1 if previous is None else previous.revision + 1
+        # Publishing collection edits (including chat and API) must not implicitly
+        # sync a live template over the task's saved instruction.
+        if (
+            previous
+            and methodology_overrides is None
+            and rows
+            and all(step.operation.startswith("social.") for step in plan.steps)
+        ):
+            old = json.loads(decrypt_pii(previous.definition_encrypted))
+            pins = (old.get("methodology") or {}).get("scenarios") or {}
+            methodology_overrides = {row.id: pins[str(row.id)] for row in rows if str(row.id) in pins}
+            if methodology_overrides and (old.get("revision_meta") or {}).get("is_task_override"):
+                revision_meta = {**(revision_meta or {}), "is_task_override": True}
         definition = json.loads(_revision_definition(plan, rows, methodology_overrides=methodology_overrides))
         if revision_meta is not None:
             definition["revision_meta"] = revision_meta
@@ -1719,6 +1732,12 @@ class ExecutionPlanService:
         payer_id = None
         if plan_requires_paid_model(plan):
             principal_id = definition.get("payer_user_id") or stored.scheduled_principal_id or identity[1]
+            if (
+                not plan.dry_run
+                and not _primary_scenario_id_from_plan_dict(definition["plan"])
+                and principal_id != identity[1]
+            ):
+                raise ExecutionPlanError("payer_consent_required")
             payer_id = await validate_plan_payer(session, plan, principal_id)
         if snapshot is not None:
             tenant_plan = await session.scalar(select(Tenant.plan).where(Tenant.id == task.tenant_id))

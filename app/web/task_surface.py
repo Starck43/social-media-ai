@@ -2655,6 +2655,8 @@ async def task_hub_save_methodology(request: Request, task_id: int = Path(gt=0))
         code = str(err)
         if code in {"model_not_accessible_to_payer", "model_not_in_plan", "model_unavailable"}:
             add_flash(request, "error", "Выбранная модель недоступна плательщику задачи.")
+        elif code == "payer_consent_required":
+            add_flash(request, "error", "Добавить анализ должен участник, от имени которого работает расписание.")
         elif code == "instruction_requires_analysis":
             add_flash(request, "error", "Эта задача анализирует ранее собранные публикации. Выберите шаблон анализа.")
         else:

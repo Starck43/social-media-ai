@@ -248,9 +248,7 @@ def test_standalone_panel_space_and_paged_source_selection():
         expect(panel).to_have_css("background-color", "rgba(0, 0, 0, 0)")
         grid = page.locator(".task-workspace-grid")
         shell = page.locator(".task-workspace-grid > .task-drawer-shell")
-        expect(shell).to_have_css("border-top-width", "1px")
-        # With the panel open the divider stops at the panel's inline border:
-        # it is drawn by the card column, never across the side panel.
+        expect(grid).to_have_css("border-top-width", "1px")
         shell_box, panel_box = shell.bounding_box(), panel.bounding_box()
         assert shell_box["x"] + shell_box["width"] <= panel_box["x"] + 1
         expect(page.locator("[data-member-picker] button")).to_be_disabled()
@@ -278,12 +276,8 @@ def test_standalone_panel_space_and_paged_source_selection():
         expect(rows).to_contain_text("Источник 30")
         page.locator("[data-type-close]").first.click()
         assert page.locator("#task-edit").evaluate("el => new FormData(el).getAll('source_ids')") == ["20"]
-        # The horizontal divider belongs to the card column, not the open
-        # panel: it must survive removal of the open-sidebar state. (The
-        # harness loads the sidebar script twice, so toggle-close is not
-        # exercised here; the class removal is what showPanel(null) does.)
-        grid.evaluate("el => el.classList.remove('has-open-sidebar')")
-        expect(shell).to_have_css("border-top-width", "1px")
+        expect(page.locator("[data-type-sidebar]")).to_be_hidden()
+        expect(grid).to_have_css("border-top-width", "1px")
         page.set_viewport_size({"width": 820, "height": 800})
         page.locator("[data-type-toggle]").click()
         expect(page.locator("dialog:modal [data-type-sidebar]")).to_be_visible()
@@ -336,6 +330,15 @@ def test_task_shared_controls_dirty_state_and_lazy_chat():
         page.locator("[data-source-address-row] label").click()
         expect(address).to_be_enabled()
         address.fill("vk.com/club123")
+        expect(address).to_be_focused()
+        assert address.evaluate("""el => {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--ui-accent)';
+            el.parentNode.append(probe);
+            const match = getComputedStyle(el).borderColor === getComputedStyle(probe).color;
+            probe.remove();
+            return match;
+        }""")
         page.locator("[data-source-address-row] label").click()
         expect(address).to_be_disabled()
         page.locator("[data-type-close]").first.click()

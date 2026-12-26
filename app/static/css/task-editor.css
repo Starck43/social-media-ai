@@ -2543,7 +2543,7 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-choice-row > .task-methodology-subblock {
     grid-column: 1 / -1;
     min-width: 0;
-    margin-inline-start: calc(var(--choice-pill-inset) + .5rem);
+    margin-inline-start: calc(var(--choice-pill-inset) + .625rem);
     border-inline-start: 2px solid var(--color-border);
     padding-inline-start: .75rem;
 }

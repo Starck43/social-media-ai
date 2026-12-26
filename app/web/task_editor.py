@@ -1506,14 +1506,13 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
     social = form.get("task_type") == "social"
     if social and old_sids != new_sids:
         raise ValueError("invalid_scenario")
-    if (social or old_meta.get("is_task_override")) and old_sids and old_sids == new_sids:
+    if old_meta.get("is_task_override") and old_sids and old_sids == new_sids:
         old_scenarios = (old_def.get("methodology") or {}).get("scenarios") or {}
         sid = int(old_sids[-1])
         if str(sid) in old_scenarios:
             methodology_overrides = {sid: old_scenarios[str(sid)]}
-            if old_meta.get("is_task_override"):
-                revision_meta["is_task_override"] = True
-                revision_meta["source"] = "task_override"
+            revision_meta["is_task_override"] = True
+            revision_meta["source"] = "task_override"
 
     preview = await execution_plan_service.preview(task.id, new_raw, session=session)
     if not preview["runnable"]:

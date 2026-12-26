@@ -118,19 +118,21 @@ def test_max_dialog_preserves_the_draft_and_selects_verified_chat():
         page.route(
             "https://app.test/",
             lambda route: route.fulfill(
-                content_type="text/html",
+                content_type="text/html; charset=utf-8",
                 body=f"<html><body><form data-task-editor>{content}</form>{dialog}{scripts}</body></html>",
             ),
         )
         page.route(
-            "**/web/settings?tab=connections", lambda route: route.fulfill(content_type="text/html", body=response())
+            "**/web/settings?tab=connections",
+            lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=response()),
         )
 
         def saved(route):
             assert route.request.method == "POST" and route.request.headers["x-source-connect"] == "max"
             assert "tenant_id=7" in route.request.post_data and "chat_id=-55" in route.request.post_data
             route.fulfill(
-                content_type="text/html", body=response(dict(id=45, platform="max", name="Стройка", external_id="-55"))
+                content_type="text/html; charset=utf-8",
+                body=response(dict(id=45, platform="max", name="Стройка", external_id="-55")),
             )
 
         page.route("**/web/sources/max/connect", saved)

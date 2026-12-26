@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from base64 import urlsafe_b64decode
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +18,8 @@ from scripts.ops import install_test_vps as installer
 PROJECT = "social-ai-test-0123456789abcdef"
 IMAGE = "sha256:" + "a" * 64
 CONTAINER = "b" * 64
+PROXY_CONTAINER = "9" * 64
+PROXY_IMAGE = "sha256:" + "f" * 64
 PG = {"db": "c" * 64, "redis": "d" * 64, "volume": PROJECT + "_pgdata", "system": "123456"}
 URL = "https://test.example.invalid"
 
@@ -27,19 +30,29 @@ class RoutingTest(TestCase):
         self.cmd = Mock(endpoint="unix:///var/run/docker.sock")
         self.instance = installer.Install(self.cli, self.cmd, "e" * 40, "engine")
         self.instance.compose = Mock()
-        self.instance.compose.side_effect = lambda state, *args, **kw: CONTAINER if args[0] == "ps" else None
+        def compose(state, *args, **kw):
+            if args[0] == "ps":
+                return PROXY_CONTAINER if args[-1] == "proxy" else CONTAINER
+            return None
+
+        self.instance.compose.side_effect = compose
         self.instance.target = Mock(return_value=(PG, {"marker": True, "tables": 151}))
         self.instance.owner_state = Mock(return_value="present")
-        self.state = {"project": PROJECT, "image": IMAGE, "target": PG}
+        self.state = {"project": PROJECT, "image": IMAGE, "proxy_image": PROXY_IMAGE, "target": PG}
 
         def docker(*args):
             if args[0] == "ps":
                 return ""
             tail = args[-2]
-            if tail == "{{.Image}}":
-                return IMAGE
+            proxy = args[-1] == PROXY_CONTAINER
+            if "com.docker.compose.project" in tail:
+                return f"{PROJECT} proxy {PROXY_IMAGE}" if proxy else f"{PROJECT} api {IMAGE}"
+            if tail == "{{json .NetworkSettings.Networks}}":
+                networks = [PROJECT + "_default"] + ([PROJECT + "_edge"] if proxy else [])
+                return json.dumps(dict.fromkeys(networks))
             if tail == "{{json .NetworkSettings.Ports}}":
-                return '{"8000/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}'
+                return ('{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}'
+                        if proxy else '{"8000/tcp":null}')
             raise AssertionError(args)
 
         self.cmd.docker.side_effect = docker
@@ -64,6 +77,8 @@ class RoutingTest(TestCase):
         owner = ("run", "--rm", "--no-deps", "api", "python", "-m", "scripts.setup.first_install")
         self.assertEqual(self.steps().count(owner), 1)
         self.assertTrue(self.state["complete"])
+        start_order = [step[-1] for step in self.steps() if step[0] == "up"]
+        self.assertEqual(start_order, ["api", "proxy"])
 
     def test_resume_after_schema_commit_skips_initial(self):
         self.instance.owner_state.side_effect = ["empty", "present"]
@@ -100,7 +115,8 @@ class RoutingTest(TestCase):
         self.instance.cli.resume = True
         config = b"synthetic"
         state = {
-            **self.state, "version": 1, "tag": PROJECT + ":local", "commit": "e" * 40,
+            **self.state, "version": 2, "tag": PROJECT + ":local", "proxy_tag": PROJECT + ":proxy",
+            "commit": "e" * 40,
             "engine": "engine", "endpoint": self.cmd.endpoint, "url": URL, "port": 18080,
             "complete": False, "config": hashlib.sha256(config).hexdigest(),
         }
@@ -134,14 +150,56 @@ class RoutingTest(TestCase):
         install.assert_not_called()
         commands.docker.assert_not_called()
 
-    def test_compose_has_only_loopback_http_and_no_runtime_or_db_ports(self):
-        spec = installer.compose_spec(PROJECT + ":local", 18080, URL)
-        self.assertEqual(set(spec["services"]), {"api", "db", "redis"})
+    def test_compose_publishes_only_the_two_network_relay(self):
+        spec = installer.compose_spec(PROJECT + ":local", PROJECT + ":proxy", 18080, URL)
+        self.assertEqual(set(spec["services"]), {"api", "db", "redis", "proxy"})
         self.assertTrue(spec["networks"]["default"]["internal"])
-        self.assertEqual(spec["services"]["api"]["ports"], ["127.0.0.1:18080:8000"])
+        relay = spec["services"]["proxy"]
+        self.assertEqual(relay["ports"], ["127.0.0.1:18080:8080"])
+        self.assertEqual(relay["networks"], ["default", "edge"])
+        self.assertNotIn("environment", relay)
+        for service in ("api", "db", "redis"):
+            self.assertNotIn("networks", spec["services"][service])
+            self.assertNotIn("ports", spec["services"][service])
         self.assertEqual(spec["services"]["api"]["environment"]["SCHEDULER_ENABLED"], "false")
-        self.assertNotIn("ports", spec["services"]["db"])
-        self.assertNotIn("ports", spec["services"]["redis"])
+
+    def test_private_pii_keys_are_independent_and_exact_saved_config_is_resumed(self):
+        spec = installer.compose_spec(PROJECT + ":local", PROJECT + ":proxy", 18080, URL)
+        env = spec["services"]["api"]["environment"]
+        keys = {urlsafe_b64decode(env[name]) for name in ("CREDENTIALS_KEY", "PII_ENCRYPTION_KEYS", "PII_INDEX_KEY")}
+        self.assertEqual({len(key) for key in keys}, {32})
+        self.assertEqual(len(keys), 3)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            instance = installer.Install(
+                SimpleNamespace(state_dir=root, port=18080, public_url=URL), self.cmd, "e" * 40, "engine"
+            )
+            signature = installer.put_json(instance.config, spec)
+            state = {
+                **self.state, "version": 2, "tag": PROJECT + ":local", "proxy_tag": PROJECT + ":proxy",
+                "commit": "e" * 40, "engine": "engine", "endpoint": self.cmd.endpoint,
+                "url": URL, "port": 18080, "complete": False, "config": signature,
+            }
+            installer.put_json(instance.journal, state)
+            before = instance.config.read_bytes()
+            self.assertEqual(instance.resume(), state)
+            self.assertEqual(instance.config.read_bytes(), before)
+            for key in ("PII_ENCRYPTION_KEYS", "PII_INDEX_KEY"):
+                self.assertNotIn(env[key], instance.journal.read_text())
+
+    def test_proxy_missing_loopback_binding_refuses_before_any_host_request(self):
+        original = self.cmd.docker.side_effect
+
+        def docker(*args):
+            if args[-2:-1] == ("{{json .NetworkSettings.Ports}}",) and args[-1] == PROXY_CONTAINER:
+                return '{"8080/tcp":null}'
+            return original(*args)
+
+        self.cmd.docker.side_effect = docker
+        with patch.object(installer.http.client, "HTTPConnection") as conn:
+            with self.assertRaisesRegex(installer.Refusal, "effective port bindings"):
+                self.instance.apply(self.state)
+            conn.assert_not_called()
 
 
 class BuildCertificateTest(TestCase):

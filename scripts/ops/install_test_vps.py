@@ -160,19 +160,21 @@ class Commands:
             raise Refusal("Local Git archive attributes are unsupported.")
         return head
 
-    def build(self, commit, tag, build_ca):
+    def build(self, commit, tag, build_ca, *, proxy=False):
+        tree = f"{commit}:scripts/ops/test_vps_proxy" if proxy else commit
+        dockerfile = "Dockerfile" if proxy else "docker/Dockerfile"
         with tempfile.TemporaryFile() as archive:
             try:
                 subprocess.run(
-                    ("git", "-c", "core.attributesFile=/dev/null", "archive", "--format=tar", commit), cwd=ROOT, env=self.env,
+                    ("git", "-c", "core.attributesFile=/dev/null", "archive", "--format=tar", tree), cwd=ROOT, env=self.env,
                     stdout=archive, check=True,
                 )
             except (OSError, subprocess.CalledProcessError) as exc:
                 raise Refusal("Could not archive the exact committed source.") from exc
             archive.seek(0)
-            ca = ("--secret", f"id=test_vps_build_ca,src={build_ca}") if build_ca else ()
+            ca = ("--secret", f"id=test_vps_build_ca,src={build_ca}") if build_ca and not proxy else ()
             self.docker("buildx", "build", "--builder", "default", "--load", "--tag", tag, *ca,
-                        "--file", "docker/Dockerfile", "-", quiet=False, fd=archive)
+                        "--file", dockerfile, "-", quiet=False, fd=archive)
         return self.image(tag)
 
     def image(self, tag):
@@ -200,8 +202,11 @@ class Commands:
         return info
 
 
-def compose_spec(tag, port, url):
+def compose_spec(tag, proxy_tag, port, url):
     password = secrets.token_hex(32)
+    credentials_key = urlsafe_b64encode(secrets.token_bytes(32)).decode()
+    pii_encryption_key = urlsafe_b64encode(secrets.token_bytes(32)).decode()
+    pii_index_key = urlsafe_b64encode(secrets.token_bytes(32)).decode()
     return {
         "services": {
             "db": {
@@ -219,10 +224,10 @@ def compose_spec(tag, port, url):
                 "image": tag,
                 "pull_policy": "never",
                 "command": ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"],
-                "ports": [f"127.0.0.1:{port}:8000"],
                 "environment": {
                     "ENVIRONMENT": "production", "DEBUG": "false", "SECRET_KEY": secrets.token_urlsafe(64),
-                    "CREDENTIALS_KEY": urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+                    "CREDENTIALS_KEY": credentials_key, "PII_ENCRYPTION_KEYS": pii_encryption_key,
+                    "PII_INDEX_KEY": pii_index_key,
                     "PUBLIC_BASE_URL": url, "BACKEND_CORS_ORIGINS": "[]", "DB_SCHEMA": "public",
                     "POSTGRES_URL": f"postgresql+asyncpg://test_install:{password}@db:5432/test_install",
                     "REDIS_URL": "redis://redis:6379/0", "SCHEDULER_ENABLED": "false", "DATA_RETENTION_MONTHS": "1",
@@ -233,8 +238,25 @@ def compose_spec(tag, port, url):
                     "interval": "5s", "timeout": "4s", "retries": 24,
                 },
             },
+            "proxy": {
+                "image": proxy_tag,
+                "pull_policy": "never",
+                "ports": [f"127.0.0.1:{port}:8080"],
+                "networks": ["default", "edge"],
+                "read_only": True,
+                "tmpfs": ["/tmp"],
+                "cap_drop": ["ALL"],
+                "security_opt": ["no-new-privileges:true"],
+                "healthcheck": {
+                    "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"],
+                    "interval": "5s", "timeout": "4s", "retries": 24,
+                },
+            },
         },
-        "networks": {"default": {"internal": True}},
+        "networks": {
+            "default": {"internal": True},
+            "edge": {"driver": "bridge", "driver_opts": {"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"}},
+        },
         "volumes": {"pgdata": {}},
     }
 
@@ -272,7 +294,11 @@ class Install:
         self.config = cli.state_dir / "compose.json"
 
     def compose(self, state, *args, **kw):
-        if not PROJECT.fullmatch(state["project"]) or self.cmd.image(state["tag"]) != state["image"]:
+        if (
+            not PROJECT.fullmatch(state["project"])
+            or self.cmd.image(state["tag"]) != state["image"]
+            or self.cmd.image(state["proxy_tag"]) != state["proxy_image"]
+        ):
             raise Refusal("Dedicated project identity or local image changed.")
         return self.cmd.docker("compose", "-p", state["project"], "--env-file", "/dev/null",
                                "-f", str(self.config), *args, **kw)
@@ -320,6 +346,7 @@ class Install:
     def start(self):
         project = "social-ai-test-" + secrets.token_hex(8)
         tag = project + ":local"
+        proxy_tag = project + ":proxy"
         for object_type in ("ps", "network", "volume"):
             subcmd = ("ps", "-aq") if object_type == "ps" else (object_type, "ls", "-q")
             if self.cmd.docker(*subcmd, "--filter", f"label=com.docker.compose.project={project}").strip():
@@ -332,8 +359,10 @@ class Install:
         except OSError as exc:
             raise Refusal("The dedicated loopback port is already in use.") from exc
         image = self.cmd.build(self.commit, tag, self.cli.build_ca)
-        signature = put_json(self.config, compose_spec(tag, self.cli.port, self.cli.public_url))
-        state = {"version": 1, "engine": self.engine, "endpoint": self.cmd.endpoint, "project": project, "tag": tag, "image": image,
+        proxy_image = self.cmd.build(self.commit, proxy_tag, None, proxy=True)
+        signature = put_json(self.config, compose_spec(tag, proxy_tag, self.cli.port, self.cli.public_url))
+        state = {"version": 2, "engine": self.engine, "endpoint": self.cmd.endpoint, "project": project,
+                 "tag": tag, "image": image, "proxy_tag": proxy_tag, "proxy_image": proxy_image,
                  "config": signature, "commit": self.commit, "url": self.cli.public_url,
                  "port": self.cli.port, "target": None, "complete": False}
         put_json(self.journal, state)
@@ -351,14 +380,41 @@ class Install:
         private(self.journal)
         state = json.loads(self.journal.read_text())
         if (
-            state["version"] != 1 or state["engine"] != self.engine or state["endpoint"] != self.cmd.endpoint
+            state["version"] != 2 or state["engine"] != self.engine or state["endpoint"] != self.cmd.endpoint
             or state["commit"] != self.commit
-            or state["tag"] != state["project"] + ":local" or state["url"] != self.cli.public_url
+            or state["tag"] != state["project"] + ":local" or state["proxy_tag"] != state["project"] + ":proxy"
+            or state["url"] != self.cli.public_url
             or state["port"] != self.cli.port or state["complete"] or state["target"] is None
             or state["config"] != hashlib.sha256(self.config.read_bytes()).hexdigest()
         ):
             raise Refusal("Cannot resume: incomplete proof, changed inputs, or installation already completed.")
         return state
+
+    def http_container(self, state, service):
+        project = state["project"]
+        identifier = self.compose(state, "ps", "--no-trunc", "-q", service).strip()
+        if not re.fullmatch(r"[0-9a-f]{64}", identifier):
+            raise Refusal("Expected exactly one running HTTP service container.")
+        prefix = ("container", "inspect", "--format")
+        identity_format = '{{index .Config.Labels "com.docker.compose.project"}} '
+        identity_format += '{{index .Config.Labels "com.docker.compose.service"}} {{.Image}}'
+        expected_image = state["image"] if service == "api" else state["proxy_image"]
+        identity = self.cmd.docker(*prefix, identity_format, identifier).strip()
+        networks = json.loads(self.cmd.docker(*prefix, "{{json .NetworkSettings.Networks}}", identifier))
+        ports = json.loads(self.cmd.docker(*prefix, "{{json .NetworkSettings.Ports}}", identifier))
+        active_ports = {name: binding for name, binding in ports.items() if binding}
+        if service == "api":
+            expected_networks = {project + "_default"}
+            expected_ports = {}
+        else:
+            expected_networks = {project + "_default", project + "_edge"}
+            expected_ports = {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(self.cli.port)}]}
+        if (
+            identity != f"{project} {service} {expected_image}"
+            or networks.keys() != expected_networks
+            or active_ports != expected_ports
+        ):
+            raise Refusal("The HTTP service image, project, networks or effective port bindings do not match.")
 
     def apply(self, state):
         project = state["project"]
@@ -383,14 +439,9 @@ class Install:
             if self.owner_state(pin) != "present":
                 raise Refusal("The first owner was not verified.")
         self.compose(state, "up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout", "120", "api")
-        api = self.compose(state, "ps", "--no-trunc", "-q", "api").strip()
-        if not re.fullmatch(r"[0-9a-f]{64}", api):
-            raise Refusal("Expected exactly one running API container.")
-        image = self.cmd.docker("container", "inspect", "--format", "{{.Image}}", api).strip()
-        ports = self.cmd.docker("container", "inspect", "--format", "{{json .NetworkSettings.Ports}}", api)
-        bindings = json.loads(ports).get("8000/tcp")
-        if image != state["image"] or bindings != [{"HostIp": "127.0.0.1", "HostPort": str(self.cli.port)}]:
-            raise Refusal("The API image or loopback-only publication does not match.")
+        self.http_container(state, "api")
+        self.compose(state, "up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout", "120", "proxy")
+        self.http_container(state, "proxy")
         client = http.client.HTTPConnection("127.0.0.1", self.cli.port, timeout=5)
         try:
             client.request("GET", "/readyz")

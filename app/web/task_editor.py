@@ -46,12 +46,7 @@ TELEGRAM_SOURCE_TYPES = (
     SourceType.CHAT,
     SourceType.USER,
 )
-MAX_SOURCE_TYPES = (
-    SourceType.CHANNEL,
-    SourceType.GROUP,
-    SourceType.CHAT,
-    SourceType.USER,
-)
+MAX_SOURCE_TYPES = (SourceType.CHANNEL, SourceType.CHAT)
 PLATFORM_SOURCE_TYPES = {
     "vk": [{"value": st.db_value, "label": st.display_name} for st in VK_SOURCE_TYPES],
     "telegram": [{"value": st.db_value, "label": st.display_name} for st in TELEGRAM_SOURCE_TYPES],
@@ -711,6 +706,14 @@ async def social_plan(session, identity, form, *, task_id=None):
     ids = [int(value) for value in form.getlist("source_ids")]
     usernames = form.get("usernames", "").replace(",", " ").split()
     if usernames:
+        from app.models import Tenant
+        from app.services.tenancy.limits import check_source_limit
+
+        async def check_quota():
+            tenant = await session.get(Tenant, identity[0])
+            if not tenant or await check_source_limit(tenant, session=session):
+                raise ValueError("source_limit")
+
         available = await _sources(session, identity)
         matched = []
         vk_platform = None
@@ -760,6 +763,7 @@ async def social_plan(session, identity, form, *, task_id=None):
                 if existing_row is not None:
                     matched.append(await _reuse_named_source(session, existing_row, identity[1], grant=tg_grant))
                 else:
+                    await check_quota()
                     created_source = await create_telegram_for_actor(
                         session=session,
                         platform_id=tg_platform.id,
@@ -799,6 +803,7 @@ async def social_plan(session, identity, form, *, task_id=None):
                 if existing_row is not None:
                     matched.append(await _reuse_named_source(session, existing_row, identity[1]))
                 else:
+                    await check_quota()
                     created_source = await Source.objects.create(
                         platform_id=vk_platform.id,
                         tenant_id=identity[0],
@@ -1067,7 +1072,18 @@ async def prepare_plan(session, task, form, *, confirmation=None, direct_publish
     web_fetch = next((step for step in plan["steps"] if step["operation"] == "web.fetch"), None)
     return {
         "confirmation": _serializer().dumps(claims),
-        "sources": web_fetch["parameters"]["urls"] if web_fetch else [source["name"] for source in sources],
+        "sources": (
+            web_fetch["parameters"]["urls"]
+            if web_fetch
+            else [
+                (
+                    f"Поиск по доступным публикациям · {PLATFORMS[source['platform']]}"
+                    if source.get("query_anchor")
+                    else source["name"]
+                )
+                for source in sources
+            ]
+        ),
         "scheduled": preview["scheduled"],
         "queries": (
             [web_search["parameters"]["query"]]

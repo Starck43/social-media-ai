@@ -75,7 +75,7 @@ def _over_limit(tenant: Any, key: str, current: int) -> Optional[str]:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-async def check_source_limit(tenant: Any) -> Optional[str]:
+async def check_source_limit(tenant: Any, *, session=None) -> Optional[str]:
     """May this workspace add one more source? Call before `Source.objects.create`.
 
     Deactivated rows still count: the user can bring one back, so ignoring them
@@ -83,7 +83,14 @@ async def check_source_limit(tenant: Any) -> Optional[str]:
     """
     from app.models.collection.source import Source
 
-    total = await Source.objects.filter(Source.in_directory()).count()
+    if session is None:
+        total = await Source.objects.filter(Source.in_directory()).count()
+    else:
+        from sqlalchemy import func, select
+
+        total = await session.scalar(
+            select(func.count()).select_from(Source).where(Source.tenant_id == tenant.id, Source.in_directory())
+        )
     reason = _over_limit(tenant, "max_sources", total)
     if reason is not None:
         logger.info("Source blocked for tenant %s on plan %s", getattr(tenant, "id", "?"), tenant.plan)

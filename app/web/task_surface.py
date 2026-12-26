@@ -1996,6 +1996,7 @@ def _editor_error_step(error, form) -> str:
     if code in {
         "select_resource",
         "resource_unavailable",
+        "source_limit",
         "max_sources_unavailable",
         "task_plan_platform_unsupported",
         "username_source_missing",
@@ -2032,6 +2033,7 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "username_source_missing": "Добавьте указанный username в источники или поручите подключение агенту.",
         "invalid_editor_draft": "Слишком много данных для передачи агенту. Сократите запрос.",
         "select_resource": "Выберите хотя бы один источник.",
+        "source_limit": "Достигнут лимит источников. Выберите уже подключённый источник.",
         "max_sources_unavailable": "Выберите чат или канал MAX, где бот является администратором.",
         "task_plan_platform_unsupported": "Выбранная платформа пока не поддерживается для сбора.",
         "invalid_read_window": "Укажите корректную дату начала (и дату окончания для диапазона).",

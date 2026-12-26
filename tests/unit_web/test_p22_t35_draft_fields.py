@@ -50,7 +50,7 @@ def test_cleaned_draft_renders_its_controls_selected():
     assert 'name="digest_period"' not in html
     assert 'name="search_everywhere"' not in html
     assert 'name="source_types"' not in html
-    assert 'data-scope-hint' in html
+    assert "data-scope-hint" in html
     assert 'name="scenario_id" value="9"' in html
     assert 'data-popover-option="9" aria-selected="true"' in html
 

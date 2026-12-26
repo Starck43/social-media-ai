@@ -9,6 +9,7 @@
 <a class="ui-button ui-button-quiet" href="/web/sources">К списку источников</a>
 {% endblock %}
 {% block content %}
+<button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog" data-source-connect="max" data-connect-title="MAX">Подключить чат или канал MAX</button>
 {% if platforms %}
 <section class="ui-card space-y-4">
     <p class="ui-muted">Введите идентификатор или короткое имя без ссылки: например, club123 для сообщества VK, id123 для профиля VK или @example_channel для канала Telegram. Сохранение не запускает сбор.</p>

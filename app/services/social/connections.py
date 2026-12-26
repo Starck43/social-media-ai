@@ -484,6 +484,19 @@ async def source_connection_statuses(
     result: dict[Any, ConnectionStatus] = {}
 
     for source in sources:
+        if _platform_key(source) == "max":
+            from app.services.social.max_collection import connection_active
+
+            active = await connection_active(source)
+            result[source.id] = ConnectionStatus(
+                "max",
+                "connected" if active else "missing",
+                "Бот MAX подключён" if active else "Бот MAX не подключён",
+                "Права проверяются при запуске." if active else "Подключите бота с доступом к этому чату или каналу.",
+                not active,
+                can_connect=viewer_id == source.owner_user_id,
+            )
+            continue
         spec = source_connection_spec(source)
         if spec is None:
             continue

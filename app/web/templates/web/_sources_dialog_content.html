@@ -1,7 +1,7 @@
 <div class="sources-dialog-content">
     <p class="sources-dialog-note">
         {% if platform %}
-            Источники выбранной платформы ({{ {'vk': 'ВКонтакте', 'telegram': 'Telegram'}.get(platform, platform) }}).
+            Источники выбранной платформы ({{ {'vk': 'ВКонтакте', 'telegram': 'Telegram', 'max': 'MAX'}.get(platform, platform) }}).
         {% else %}
             Все социальные сети рабочего пространства.
         {% endif %}

@@ -31,8 +31,7 @@ def draft_payload(content) -> dict:
     return payload
 
 
-FIELDS = frozenset(
-    """
+FIELDS = frozenset("""
     source_types task_type platform platforms source_ids queries queries_match city city_id
     window_type rolling_days start_date end_date scenario_name scenario_prompt scenario_id
     collection_details_present collection_content_types collection_engagement_types
@@ -42,8 +41,7 @@ FIELDS = frozenset(
     crm_max_items crm_watermark
     mail_connection_ids mail_scenario_id mail_select
     schedule_type schedule_time schedule_cron cron_expr schedule_timezone digest_period usernames last_error
-    """.split()
-)
+    """.split())
 
 
 def _draft_value(value):

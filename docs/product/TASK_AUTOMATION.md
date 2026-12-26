@@ -27,6 +27,10 @@ The selected operation determines required parameters. Keep maintenance, pruning
 
 Show platform selection only for social search. Ask once for “Что искать”, phrase matching and an optional collection period. Offer a free-text location where supported; the adapter resolves the provider identifier and reports ambiguity. Keep automatic launch time and timezone separate from the period searched.
 
+Derive scope independently on each chosen platform. Selected sources without phrases collect their posts. Phrases narrow selected sources, using any/all matching. With no sources on VK or Telegram, phrases search accessible content on that platform. Reject missing targets. MAX always requires an explicit chat or channel with a verified administrator bot and reads text only. For example, a selected VK group and Telegram without selected sources use the same phrases for local VK filtering and Telegram discovery.
+
+Store the phrase list once in `social.collect.parameters.collection.queries`. The editor derives `search_platforms` and the server checks that every search has exactly one matching task and actor resource. This supports mixed scopes and keeps the existing credential and result ownership checks. Existing revisions without that field retain their execution semantics. See [search sources](../connectors/COLLECTION.md#search-sources).
+
 VK searches people and communities automatically within available permissions. The credential is picked automatically from the methods the collection will call — never from the source type and never by asking the user to choose L1/L2: a plan that searches people or communities requires personal access (L2) and, when no personal connection is usable, refuses with a connect-VK prompt instead of silently running on the service credential (L1) with unavailable discovery lanes. An expired-but-refreshable personal token counts as usable: it is renewed from its refresh token at access-check and request time, so scheduled runs do not depend on the hourly access-token lifetime. Surface unavailable coverage. Search posts, reposts and post comments wherever the adapter supports them. Automatically process matches without candidate confirmation. Omit candidate caps, duplicate mention queries, object type switches, connection mode, goal, source-scope and rolling-window controls from the editor.
 
 Define one social request page-size setting in [core configuration](../../app/core/config.py), clamped to provider maxima. Continue in background from a durable cursor until the period is exhausted or a provider, budget or permission boundary intervenes. Deduplicate on retry and report partial coverage. The setting controls each request, independently of the total result count.
@@ -248,6 +252,7 @@ State per source on this revision:
 
 | Source | Connection | Capability | Kind | Resolver | Plan operation | Sink |
 | --- | --- | --- | --- | --- | --- | --- |
+| MAX | workspace bot per chat | `max.posts.read` | social | yes | `social.collect`, `social.cached` | `CollectedItem` |
 | VK | personal token / OAuth | `vk.posts.read` | social | yes | `social.collect`, `social.cached` | `CollectedItem` |
 | Telegram session | session | `telegram.session.read` | social | yes | same | `CollectedItem` |
 | Telegram bot | bot token | `telegram.bot.read`, `handler=None` | social | refused | same | `CollectedItem` |

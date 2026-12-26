@@ -92,6 +92,27 @@ def matches(source, row):
     )
 
 
+async def connection_active(source):
+    """Project only the saved state, without a provider call or secret access."""
+    from app.core.database import async_session_maker
+
+    connection_id = (source.params or {}).get("max_connection_id")
+    if type(connection_id) is not int:
+        return False
+    async with async_session_maker() as session:
+        row = await session.scalar(
+            select(WorkspaceConnection).where(
+                WorkspaceConnection.tenant_id == source.tenant_id,
+                WorkspaceConnection.owner_user_id == source.owner_user_id,
+                WorkspaceConnection.id == connection_id,
+                WorkspaceConnection.is_active.is_(True),
+                WorkspaceConnection.state == "verified",
+                WorkspaceConnection.provider_id == "max",
+            )
+        )
+        return row is not None and matches(source, row)
+
+
 async def connect(session, tenant_id, actor_id, token, address):
     await _authorize(session, tenant_id, actor_id, write=True, require_source_view=True)
     tenant = await session.get(Tenant, tenant_id)
@@ -140,7 +161,7 @@ async def connect(session, tenant_id, actor_id, token, address):
     )
     if source is not None and (not source.is_active or source.lane_private or not row or not matches(source, row)):
         raise ConnectionDenied()
-    if source is None and await check_source_limit(tenant):
+    if source is None and await check_source_limit(tenant, session=session):
         raise ValueError("source_limit")
     title = str(chat.get("title") or f"MAX {chat_id}")[:100]
     if not row:
@@ -198,7 +219,7 @@ async def reader(session, tenant_id, actor_id, source, pin):
     secret = await session.get(WorkspaceConnectionSecret, row.id, populate_existing=True)
     try:
         token = decrypt_secret(secret.secret_encrypted) if secret else None
-    except Exception:
+    except (RuntimeError, ValueError):
         raise ConnectionDenied() from None
     if not token:
         raise ConnectionDenied()

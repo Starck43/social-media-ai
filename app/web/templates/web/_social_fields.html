@@ -20,7 +20,7 @@
 
 {% macro source_choice(src, catalog, selected, chosen, wizard) %}
         {% set inactive = src.platform not in selected %}
-        <label class="task-editor-choice task-editor-source-item" data-source-platform="{{ src.platform }}" {% if inactive %}hidden{% endif %}>
+        <label class="task-editor-choice task-editor-source-item" data-source-platform="{{ src.platform }}" {% if src.platform == 'max' %}data-chat-address="{{ src.get('external_id','') }}"{% endif %} {% if inactive %}hidden{% endif %}>
             <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in chosen %}checked{% endif %} {% if inactive %}disabled{% endif %}>{{ choice_check() }}
             <span class="task-editor-source-name">{{ src.name }}</span>
             {{ brand_icon(src.platform, catalog.get(src.platform, src.platform)) }}

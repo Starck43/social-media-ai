@@ -108,6 +108,7 @@ def _projection(row):
         "provider_label": PROVIDERS[row.provider_id].label if row.provider_id in PROVIDERS else "Неизвестный сервис",
         "auth_method": row.auth_method,
         "account_login": row.config.get("account_login", ""),
+        **({"chat_id": row.config.get("chat_id")} if row.provider_id == "max" else {}),
         "state": row.state,
         "state_label": STATE_LABELS.get(row.state, STATE_LABELS["error"]),
         "check_detail": CHECK_LABELS.get(row.check_code, ""),

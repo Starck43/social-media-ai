@@ -28,7 +28,7 @@
     </details>
     {% endif %}
 {% elif card.platform == 'max' %}
-    {% if max_source %}
+    {% if max_source|default(none) %}
     <template data-connected-source>
         {% from "web/_social_fields.html" import source_choice %}
         {{ source_choice(max_source, {'max':'MAX'}, ['max'], [max_source.id|string], false) }}
@@ -37,13 +37,16 @@
     {% if workspace_connection_write %}
     {% for row in workspace_connection_rows if row.provider_id == 'max' and row.is_active %}
     <form method="post" action="/web/sources/max/connect">
+        <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="disable_id" value="{{ row.id }}">
-        <span>{{ row.label }}</span>
+        <input type="hidden" name="chat_id" value="{{ row.chat_id }}">
+        <span>{{ row.label }} · {{ row.chat_id }}</span>
         <button class="ui-button ui-button-quiet">Отключить</button>
     </form>
     {% endfor %}
     <form method="post" action="/web/sources/max/connect" autocomplete="off">
+        <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <p class="settings-connector-hint">Добавьте бота администратором. Проверим доступ к истории и добавим чат или канал в источники. Для обновления токена укажите тот же ID.</p>
         <label>ID чата или канала MAX<input class="ui-control" name="chat_id" required maxlength="20" pattern="-?[0-9]+"></label>

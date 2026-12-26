@@ -510,6 +510,7 @@ async def max_connect(request: Request):
     fields = await request.form(max_fields=4, max_files=0)
     if (
         not ensure_csrf(request, fields.get("_csrf", ""))
+        or fields.get("tenant_id") != str(action_tenant_id(request))
         or guard_web(request, "source", "create", back="/web/sources") is not None
     ):
         return JSONResponse({}, 403)
@@ -533,9 +534,10 @@ async def max_connect(request: Request):
                     "id": source.id,
                     "name": source.name,
                     "platform": "max",
+                    "external_id": source.external_id,
                     "source_type_label": source.source_type.display_name,
                 }
-    except (PermissionError, ValueError, IntegrityError) as exc:
+    except (PermissionError, ValueError, RuntimeError, IntegrityError) as exc:
         error = (
             "Достигнут лимит источников."
             if str(exc) == "source_limit"
@@ -614,7 +616,7 @@ async def source_add(
         add_flash(request, "error", f"Платформа '{platform}' не найдена")
         return RedirectResponse(back, status_code=302)
 
-    if getattr(platform_row.platform_type, "db_value", None) == "max":
+    if getattr(getattr(platform_row, "platform_type", None), "db_value", None) == "max":
         add_flash(request, "error", "Подключите бота MAX через раздел «Источники».")
         return RedirectResponse(back, status_code=302)
     st = SourceType.get_by_value(source_type)
@@ -772,11 +774,6 @@ async def source_edit(
         platform_changed = platform_row.id != source.platform_id
         source_type_changed = st != source.source_type
         mode_changed = bool(mode) and mode != existing_mode
-        if "search" in (st.db_value, source.source_type.db_value) and (
-            platform_changed or source_type_changed or new_external_id != source.external_id
-        ):
-            add_flash(request, "error", "Поисковую запись нельзя преобразовать в обычный источник.")
-            return RedirectResponse(back, status_code=302)
         if platform_changed and (params.get("token_owner") is not None or existing_mode in ("api", "user")):
             add_flash(request, "error", "Для другой платформы добавьте отдельный источник с её подключением.")
             return RedirectResponse(back, status_code=302)
@@ -1015,7 +1012,9 @@ async def _source_has_running_job(source_id: int) -> dict:
 
 def _mode_view(mode_key: str, platform: str = "") -> dict:
     """Describe saved transport without rewriting legacy aliases on a normal edit."""
-    if platform == "telegram" and mode_key == "push":
+    if platform == "max":
+        label, hint = "Бот MAX", "Чтение сообщений доступно только боту с правами администратора этого чата или канала."
+    elif platform == "telegram" and mode_key == "push":
         label, hint = "Через бота", "Бот получает новые сообщения после подключения к чату."
     elif platform == "vk" and mode_key == "api":
         label, hint = "Через сервис", "Для источника сохранён доступ через сервис VK."
@@ -1214,6 +1213,8 @@ async def _readiness(source, schedules, *, canonical_tasks=()) -> tuple[bool, st
     # forever; saying so here is cheaper than discovering it in a digest.
     status = await source_connection_status(source)
     if status is not None and status.needs_action:
+        if status.platform == "max":
+            return False, status.detail
         return False, f"{status.label}: {status.detail.lower()} — личный доступ нужен для сбора."
     return True, ""
 

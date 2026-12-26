@@ -114,7 +114,7 @@
             if (platform === 'max' && response.ok && body) {
                 const row = step.querySelector('[data-connected-source]')?.content.firstElementChild;
                 dialog.shellLauncher?.dispatchEvent(new CustomEvent('max:connection', {
-                    bubbles: true, detail: {row, disabled: body.get('disable_id')},
+                    bubbles: true, detail: {row, disabled: body.has('disable_id') ? body.get('chat_id') : null},
                 }));
             }
             if (platform === 'vk' && step.dataset.serviceState === 'connected') {

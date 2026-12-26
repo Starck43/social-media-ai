@@ -428,7 +428,14 @@
         });
         fields.addEventListener("max:connection", event => {
             const row = event.detail.row;
-            if (!row) return;
+            if (!row) {
+                if (event.detail.disabled) {
+                    rows.find(item => item.dataset.chatAddress === event.detail.disabled)?.remove();
+                    rows = [...fields.querySelectorAll("[data-source-platform]")];
+                    syncSources();
+                }
+                return;
+            }
             const input = row.querySelector("input");
             const old = rows.find(item => item.querySelector("input").value === input.value);
             if (old) old.remove();

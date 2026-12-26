@@ -25,6 +25,10 @@
     </div>
     {% endif %}
     {% if service_state|default('') %}<template data-service-indicator>{{ indicator(source_connect, service_state) }}</template>{% endif %}
+    {% if source_connect == 'max' and max_source|default(none) %}
+    <p role="status">Добавлен источник «{{ max_source.name }}».</p>
+    <a class="ui-button ui-button-quiet" href="/web/sources/{{ max_source.id }}" target="_blank" rel="noopener">Открыть источник</a>
+    {% endif %}
     {% if management %}
         <details>
             <summary class="settings-connector-summary">{{ 'Добавить аккаунт' if source_connect == 'telegram' else 'Управление подключениями' }}</summary>

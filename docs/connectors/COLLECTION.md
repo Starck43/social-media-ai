@@ -54,7 +54,7 @@ Resolution order per platform (first hit wins):
 | --- | --- | --- |
 | `vk` | `user_token`, `service_token` | `VK_APP_ID` (OAuth app), `VK_SERVICE_KEY` (service/L1); `VK_CLIENT_ACCESS_KEY` is a legacy resolver setting, not sent in the current VK ID exchange |
 | `telegram` | `bot_token` | `TELEGRAM_BOT_TOKEN`; app login configuration `TELEGRAM_API_ID` / `TELEGRAM_API_HASH`; no env session fallback |
-| `max` | `bot_token` | `MAX_BOT_TOKEN` |
+| `max` | workspace bot per chat | `MAX_BOT_TOKEN` is reserved for notifications |
 
 `vk/user_token` is a **personal** secret: it is consulted only when the caller
 supplies an owner user. Collection takes that owner from
@@ -202,7 +202,9 @@ request is spent on a call that would answer error 5.
 
 ### Search sources
 
-`SourceType.SEARCH` is a phrase, not a wall. The source's `params["query"]`
+The [social task editor](../product/TASK_AUTOMATION.md#social-search-editor) stores search phrases on the task. A `SEARCH` row for a new search identifies the actor, task and platform, plus the grant and revision for Telegram. It carries no phrase. It provides authorized storage for derived feeds, never a direct collection target. Changing a phrase reuses that resource. Directory lists, source limits and dynamic selection exclude searches. A public community found through a search can be saved from results with **Добавить в источники**. Only submitting that form creates a directory entry. Telegram account authorization still applies.
+
+Legacy revisions can still refer to a saved phrase. The old source's `params["query"]`
 holds the text (with `external_id` as the stable slug) and the collector calls
 `newsfeed.search` with `extended=1`, `start_time`/`end_time` and the same
 1000-result ceiling VK applies. `params["owner_ids"]` is an optional list of
@@ -214,11 +216,13 @@ fill each item's author and name.
 VK only serves the first 1000 search results by `offset`; the collection limit
 below is the same number, so the two ceilings agree.
 
+### MAX collection
+
+Connect one chat or channel at a time using its numeric ID and a bot token. The actor needs source permissions and the workspace needs `connector.max.read`. Check the bot, chat and a one-message history request before saving the encrypted workspace secret. Execution pins the account and source, checks bot and chat again, and requests [messages](https://dev.max.ru/docs-api/methods/GET/messages) from that chat only. The bot must be an administrator. Only text is collected. Global search, dialogs and engagement are unavailable. Bounded reads overlap timestamp boundaries, deduplicate message IDs and report incomplete coverage when the period cannot be exhausted. Disconnecting deletes the local credential and prevents subsequent reads.
+
 ### Collection plan (P5-T14; stages A–E implemented)
 
-The current contract stores a search phrase as an ordinary `SEARCH` source.
-The accepted target moves collection scope into the task and keeps the source
-row only as a technical, task-scoped lane. A task declares content types
+A task declares content types
 (posts/comments/...), mention queries, discovery by city, engagement types and
 an explicit limit; `CollectionPlanner` expands that intent into ordered lanes
 and calls several platform methods. Selected rows land in `collected_items`;

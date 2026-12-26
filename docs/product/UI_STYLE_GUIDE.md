@@ -236,6 +236,21 @@ When editing or adding a page stylesheet (`app/static/css/<page>.css`):
 5. **No hardcoded dark-only colors in Jinja templates:** prefer `status_chip`,
    `.ui-surface-subtle`, `.ui-divider-t`, `.ui-preset-card`, and `.ui-callout--*`
    from `ui.css` + `_ui_components.html`.
+6. **Modal backdrops use `--color-backdrop`:** never use
+   `color-mix(..., var(--color-text) ...)` for `dialog::backdrop` (it turns
+   light gray in dark theme).
+7. **Keep focus/hover padding on quiet text-icon buttons:** never strip
+   `padding-inline: 0` on buttons that paint a background on `:hover`,
+   `:focus-visible`, or `[aria-expanded="true"]` (keep at least `.5rem`
+   horizontal padding so highlighted text never touches the box edge).
+8. **Compact mobile presets & borderless choice rows:** on `<= 639px`, keep
+   secondary preset chips (e.g. schedule presets) compact (`min-height: 32px`,
+   `font-size: .75rem`, tight padding) rather than full `44px` control height;
+   in multi-row source/checkbox lists avoid double borders (no bordered outer
+   wrapper around a bordered `<input>`), keep uniform row height and aligned
+   checkbox columns, and size mobile `.sc-choice-circle` checks to `1rem` (`16px`).
+   When a card header has two compact action buttons on mobile, stack them
+   vertically right-aligned beside the wrapping title to avoid a tall extra row.
 
 ## Shared component checklist
 

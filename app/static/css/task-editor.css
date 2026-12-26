@@ -1156,6 +1156,30 @@ dialog.task-editor-dialog::backdrop {
     padding-inline: .55rem;
 }
 
+@media (max-width: 639px) {
+    .task-schedule-presets,
+    .task-schedule-days {
+        gap: .3rem;
+    }
+
+    .ui-shell button.task-schedule-preset,
+    .ui-shell button.task-schedule-day,
+    .task-schedule-preset,
+    .task-schedule-day {
+        min-height: 32px;
+        height: 32px;
+        padding: 0 .58rem;
+        font-size: .75rem;
+        line-height: 1.2;
+    }
+
+    .ui-shell button.task-schedule-day,
+    .task-schedule-day {
+        min-width: 2rem;
+        padding-inline: .35rem;
+    }
+}
+
 
 /* Simplified automation wizard: inline VK city picker & grouped sources block */
 .task-editor-legend {
@@ -2340,14 +2364,24 @@ html:has(.task-instructions-layer:modal),
     }
 }
 @media (max-width: 639px) {
+    .task-drawer-automation-head--configured {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: .5rem .75rem;
+    }
     .task-drawer-automation-head--configured .task-panel-actions {
-        width: 100%;
+        flex-direction: column;
+        align-items: flex-end;
+        justify-content: center;
         margin-inline-start: 0;
-        justify-content: flex-start;
-        gap: .2rem .75rem;
+        gap: .15rem;
     }
     .task-drawer-automation-head--configured .task-methodology-toggle-btn {
-        padding-inline: 0;
+        min-height: 2rem;
+        padding: .25rem .55rem;
+        white-space: nowrap;
+        font-size: .78rem;
     }
 }
 [data-sources-fieldset] .task-editor-source-name { overflow-wrap: anywhere; min-width: 0; }

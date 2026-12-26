@@ -20,8 +20,9 @@ The explicit [Initial profile](docs/platform/INITIAL_BASELINE.md) has been teste
 in an isolated Docker build, including first owner setup, login through HTTPS and
 restart. The ordinary VPS installer still selects the historical migration path.
 
-**New test-only installer (draft; validate on an operator-owned Docker host
-before using it on the test server).** Run from the exact reviewed checkout
+**New test-only installer.** The container path passed isolated Docker
+verification, including loopback readiness, HTTPS login and restart. The full
+installer still needs a first run on the operator's own local Docker engine. Run from the exact reviewed checkout
 with Python 3.10+, local Docker Engine 28+, Compose 2.20+, Buildx and a TTY.
 Start with the same command and `--dry-run` to see the plan without creating
 anything:
@@ -33,8 +34,9 @@ python3 scripts/ops/install_test_vps.py --public-url https://test.example.com --
 Replace the HTTPS URL. Add `--rootless` when using your own rootless Docker.
 Once the entry point has been verified on its intended host, omit `--dry-run`
 for the isolated install. The default bind is `127.0.0.1:18080`; use `--port`
-to choose a different unused loopback port. The URL is configuration, not a DNS,
-TLS or proxy setup command. Verify restricted HTTPS and login separately.
+to choose a different unused loopback port. Only a dedicated Nginx relay is
+published. API, PostgreSQL and Redis have no host ports. The URL is configuration,
+not a DNS, TLS or proxy setup command. Verify restricted HTTPS and login separately.
 
 To resume an interruption after the database target was recorded, repeat the
 same command with `--resume`, using the same checkout, Docker mode, URL, port

@@ -24,7 +24,7 @@ def test_new_revision_constraints_and_rollback_preserve_legacy_rows():
     schema = "test_p12t14_reuse_" + secrets.token_hex(6)
     spec = importlib.util.spec_from_file_location(
         "_p12t14_grants_migration",
-        Path(__file__).resolve().parents[2] / "migrations/versions/p12t14_connector_authorizations.py",
+        Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/p12t14_connector_authorizations.py",
     )
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)

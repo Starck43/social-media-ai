@@ -57,7 +57,7 @@ def _snapshot(conn, table):
 
 @pytest.mark.asyncio
 async def test_populated_round_trip_preserves_rows_guards_and_foreign_keys(drill, workspace, vk_sources):
-    cfg = Config("alembic.ini", cmd_opts=Namespace(x=[]))
+    cfg = Config("tests/fixtures/historical/alembic.ini", cmd_opts=Namespace(x=[]))
     with engine.connect() as conn, conn.begin():
         assert settings.DB_SCHEMA == "t12_drill"
         assert conn.scalar(text("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''"))
@@ -94,7 +94,7 @@ async def test_mixed_build_never_creates_an_empty_shadow_catalog(drill, state):
 
 @pytest.mark.asyncio
 async def test_downgrade_refuses_ambiguous_registration_without_touching_sources(drill, vk_sources):
-    cfg = Config("alembic.ini", cmd_opts=Namespace(x=[]))
+    cfg = Config("tests/fixtures/historical/alembic.ini", cmd_opts=Namespace(x=[]))
     with engine.connect() as conn:
         cfg.attributes["connection"] = conn
         before = _snapshot(conn, "social_sources")

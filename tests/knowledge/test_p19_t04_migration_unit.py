@@ -17,14 +17,14 @@ from app.types import ActionType
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
-    "p19t04_migration", ROOT / "migrations/versions/0148_document_approvals.py"
+    "p19t04_migration", ROOT / "tests/fixtures/historical/versions/0148_document_approvals.py"
 )
 migration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migration)
 
 
 def test_one_head_and_reserved_parent():
-    graph = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini")))
+    graph = ScriptDirectory.from_config(Config(str(ROOT / "tests/fixtures/historical/alembic.ini")))
     heads = graph.get_heads()
     assert len(heads) == 1
     assert "0148" in {revision.revision for revision in graph.walk_revisions(base="base", head=heads[0])}

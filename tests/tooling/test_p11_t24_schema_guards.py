@@ -44,7 +44,7 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 # Historical revisions live in Git. The initial schema stays frozen, while
 # the active post-baseline revision sources carry any later guard additions.
-MIGRATIONS = ROOT / "migrations/versions"
+MIGRATIONS = ROOT / "tests/fixtures/historical/versions"
 # scripts is a package; register the module before exec so dataclasses resolve
 # their own module. Nothing in it imports app, Alembic or a driver.
 SPEC = importlib.util.spec_from_file_location("scripts.schema_guards", ROOT / "scripts/schema_guards.py")
@@ -833,7 +833,7 @@ def _module_pairs():
 
 def _baseline_renderer():
     """Extract only the stdlib renderer; the offline lane must not import Alembic."""
-    path = ROOT / "migrations/versions/baseline_0118.py"
+    path = ROOT / "tests/fixtures/historical/versions/baseline_0118.py"
     tree = ast.parse(path.read_text())
     nodes = [
         node

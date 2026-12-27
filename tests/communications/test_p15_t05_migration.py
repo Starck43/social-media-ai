@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from app.models.communications.outbox import OutboxMessage, OutboxTarget
 
 ROOT = Path(__file__).resolve().parents[2]
-PATH = ROOT / "migrations/versions/0141_outbox.py"
+PATH = ROOT / "tests/fixtures/historical/versions/0141_outbox.py"
 __source_only__ = True
 
 
@@ -88,7 +88,7 @@ def test_registry_owns_exact_outbox_matrix_and_generic_hook_is_skipped():
     assert 'resource_key = "comms.outbox"' in source
     assert "model_name, table_name" in source
     assert "ON CONFLICT (resource_key) DO NOTHING" in source
-    assert '"0141"' in (ROOT / "migrations/env.py").read_text()
+    assert '"0141"' in (ROOT / "tests/fixtures/historical/env.py").read_text()
     assert "WORKSPACE_ROLE_PRESETS" in source
     presets = {
         "owner": ("VIEW", "UPDATE", "CONFIGURE"),

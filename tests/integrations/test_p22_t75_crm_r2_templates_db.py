@@ -40,7 +40,7 @@ _R2_SLUGS = ("crm_duplicate_contacts", "crm_upcoming_birthdays", "crm_deals_dige
 
 
 def _load_r2_migration():
-    path = _REPO_ROOT / "migrations" / "versions" / "p22t75_crm_r2_templates.py"
+    path = _REPO_ROOT / "tests/fixtures/historical/versions" / "p22t75_crm_r2_templates.py"
     spec = importlib.util.spec_from_file_location("p22t75_crm_r2_templates_db_mod", path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)

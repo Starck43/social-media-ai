@@ -141,7 +141,7 @@ async def test_real_claim_invokes_one_nonbillable_simulation_and_replays_receipt
 
     from app.core.database import engine
 
-    config = Config("alembic.ini")
+    config = Config("tests/fixtures/historical/alembic.ini")
     with engine.begin() as connection:
         config.attributes["connection"] = connection
         # A failing witness must not drop the table. The outer transaction

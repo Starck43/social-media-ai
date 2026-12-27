@@ -77,6 +77,7 @@ GENERATIONS = {
             "0163",
             "0164",
             "0165",
+            "baseline_0191",
         ),
         (True, True, True),
     ),
@@ -103,6 +104,7 @@ VERSIONED_GENERATIONS = frozenset(
         "0163",
         "0164",
         "0165",
+        "baseline_0191",
     )
 )
 

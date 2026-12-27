@@ -595,7 +595,7 @@ async def test_migration_refuses_disk_folder_downgrade_and_succeeds_after_cleanu
         await execution_plan_service.publish(task.id, task.version, json.dumps(payload))
 
     repo_root = Path(__file__).resolve().parents[2]
-    config = Config(str(repo_root / "alembic.ini"))
+    config = Config(str(repo_root / "tests/fixtures/historical/alembic.ini"))
     config.set_main_option("script_location", str(repo_root / "migrations"))
 
     # 1. Downgrade to 0168 must refuse while any disk_folder binding exists.

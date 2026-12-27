@@ -25,7 +25,7 @@ def migration_schema(monkeypatch):
     key = Fernet.generate_key().decode()
     monkeypatch.setattr(settings, "DB_SCHEMA", schema)
     monkeypatch.setattr(settings, "CREDENTIALS_KEY", key)
-    migration = importlib.import_module("migrations.versions.0124_vk_encrypted_refresh")
+    migration = importlib.import_module("tests.fixtures.historical.versions.0124_vk_encrypted_refresh")
     monkeypatch.setattr(migration.context, "is_offline_mode", lambda: False)
     with engine.connect() as conn:
         transaction = conn.begin()

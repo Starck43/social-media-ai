@@ -261,7 +261,7 @@ async def test_audit_prevents_lossy_downgrade_and_uses_plan_retention(data):
     schema = require_isolated_schema()
     with actor(data) as args:
         await edit(args, "/work/private", "none")
-        config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+        config = Config(str(Path(__file__).resolve().parents[2] / "tests/fixtures/historical/alembic.ini"))
         config.set_main_option("script_location", str(Path(__file__).resolve().parents[2] / "migrations"))
         with pytest.raises(ValueError, match="requires_expired_events"):
             with engine.begin() as connection:

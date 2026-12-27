@@ -17,13 +17,13 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_0188_leaves_existing_catalog_absence_unchanged(monkeypatch, upgrade):
     from scripts.migrations import register_model_types
 
-    c = Config(str(ROOT / "alembic.ini"))
+    c = Config(str(ROOT / "tests/fixtures/historical/alembic.ini"))
     s = ScriptDirectory.from_config(c)
     revision = s.get_revision("0188")
     assert revision.down_revision == "0187"
     # Load only the real callback, not Alembic's top-level engine setup. The
     # reconciliation spy restores a deliberately absent pre-existing resource.
-    path = ROOT / "migrations/env.py"
+    path = ROOT / "tests/fixtures/historical/env.py"
     hook = next(
         node
         for node in ast.parse(path.read_text()).body

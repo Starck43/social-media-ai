@@ -498,7 +498,7 @@ def test_thread_triage_decisions_migration_and_schema_guard_contract(monkeypatch
     assert "ck_thread_triage_decisions_category" in checks
 
     # Locate migration creating `thread_triage_decisions` and verify single-head linear chain invariant
-    versions_dir = root / "migrations/versions"
+    versions_dir = root / "tests/fixtures/historical/versions"
     mig_candidates = sorted(
         cand for cand in versions_dir.glob("*.py") if '"thread_triage_decisions"' in cand.read_text(encoding="utf-8")
     )
@@ -506,7 +506,7 @@ def test_thread_triage_decisions_migration_and_schema_guard_contract(monkeypatch
     mig_path = mig_candidates[0]
     mig = runpy.run_path(str(mig_path))
 
-    script = ScriptDirectory.from_config(Config(str(root / "alembic.ini")))
+    script = ScriptDirectory.from_config(Config(str(root / "tests/fixtures/historical/alembic.ini")))
     heads = script.get_heads()
     assert len(heads) == 1
     rev = script.get_revision(mig["revision"])

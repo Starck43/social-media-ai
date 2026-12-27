@@ -260,7 +260,7 @@ async def test_populated_native_downgrade_refuses_before_ddl(native, workspace):
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    migration = import_module("migrations.versions.0179_p22t98_native_digest")
+    migration = import_module("tests.fixtures.historical.versions.0179_p22t98_native_digest")
 
     with tenant_scope(workspace.tenants[0].id):
         job_id = await native_subscriptions.admit_due_subscription(native.sid, DUE, now=LATE)

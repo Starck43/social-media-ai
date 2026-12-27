@@ -61,7 +61,7 @@ def synthetic_schema():
                 custom_endpoint_path TEXT, model_id TEXT, is_active BOOLEAN)"""
             )
             spec = importlib.util.spec_from_file_location(
-                "_p21t11_migration", ROOT / "migrations/versions/0153_p21t11_credential_version.py"
+                "_p21t11_migration", ROOT / "tests/fixtures/historical/versions/0153_p21t11_credential_version.py"
             )
             migration = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(migration)

@@ -230,7 +230,7 @@ async def test_current_evidence_does_not_reveal_hidden_newer_comparison(cases_wo
 async def test_f2_migration_preserves_deliberate_unrelated_catalog_gap_in_both_directions():
     if require_isolated_schema() != "t12_drill":
         pytest.skip("requires disposable t12_drill for a real reversible migration edge")
-    config = Config("alembic.ini")
+    config = Config("tests/fixtures/historical/alembic.ini")
     (edge,) = (
         script
         for script in ScriptDirectory.from_config(config).walk_revisions()

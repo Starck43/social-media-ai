@@ -32,7 +32,7 @@ def main():
     checks.syntax([path for path in paths if path.suffix == ".py"])
     manifest = json.loads((checks.ROOT / ".ci/offline-tests.json").read_text())
     checks.pure_imports([checks.ROOT / path for path in manifest["source_modules"]])
-    _, heads = checks.migration_graph(checks.ROOT / "migrations/versions")
+    _, heads = checks.migration_graph(checks.ROOT / "migrations/current")
     baseline = {
         "formatting": json.loads((checks.ROOT / ".ci/format-baseline.json").read_text()),
         "secrets": json.loads((checks.ROOT / ".ci/secret-baseline.json").read_text()),

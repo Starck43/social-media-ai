@@ -367,7 +367,11 @@
                 const [year, month, day] = date.value.split("-");
                 details.push([day, month, year].join(".") + (time.value ? " " + time.value : ""));
             }
-            if (assignee?.value) details.push(assignee.selectedOptions[0].label);
+            if (assignee?.value) {
+                const assigneeLabel = assignee.selectedOptions?.[0]?.label
+                    || assignee.closest("[data-popover-select]")?.querySelector("[data-popover-label]")?.textContent?.trim();
+                if (assigneeLabel) details.push(assigneeLabel);
+            }
             const platforms = selectedPlatforms();
             if (value("task_type") === "social" && platforms.length) {
                 details.push("Мониторинг соцсетей");
@@ -488,7 +492,7 @@
             if (name === "task_type") {
                 for (const choice of sourceChoices()) choice.querySelector("input").checked = false;
             }
-            for (const input of form.querySelectorAll('input[name="platforms"], input[name="platform"], input[name="source_ids"],  textarea[name="usernames"], textarea[name="queries"], input[name="start_date"], input[name="end_date"]')) {
+            for (const input of form.querySelectorAll('input[name="platforms"], input[name="platform"], input[name="source_ids"], [name="usernames"], textarea[name="queries"], input[name="start_date"], input[name="end_date"]')) {
                 input.setCustomValidity("");
             }
             updateChoices();
@@ -684,6 +688,18 @@
                 return;
             }
             if (event.submitter?.value === "scenario") return;
+            if (value("task_type") === "social" && ["publish", "save"].includes(event.submitter?.value)) {
+                form.dispatchEvent(new Event("task-editor:scope"));
+                const step = !selectedPlatforms().length ? "platform"
+                    : form.querySelector("[data-social-search]")?.dataset.scopeError ? "sources"
+                    : form.dataset.collectionPeriodError ? "period" : "";
+                if (step) {
+                    event.preventDefault();
+                    showStep(step);
+                    validateSelection();
+                    return;
+                }
+            }
             if (event.submitter?.value === "publish" || event.submitter?.value === "save") {
                 clearSessionDraft();
             } else if (WIZARD_STEPS.has(active)) {

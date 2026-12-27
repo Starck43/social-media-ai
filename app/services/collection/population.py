@@ -233,8 +233,14 @@ def _requested_kinds(discovery: "DiscoveryIntent", platform: str) -> tuple[list[
 
 
 async def city_choices(client, name: str, *, owner_user_id: int | None) -> list[dict]:
+    from app.utils.translit import has_cyrillic, translit_vk_city
+
     try:
         rows = await client.get_cities(name, owner_user_id=owner_user_id, count=10)
+        if not rows and name and has_cyrillic(name):
+            latin = translit_vk_city(name)
+            if latin and latin.lower() != name.strip().lower():
+                rows = await client.get_cities(latin, owner_user_id=owner_user_id, count=10)
     except Exception as error:
         raise _translate(error, hint_prefix="город не удалось определить") from error
     choices = {}

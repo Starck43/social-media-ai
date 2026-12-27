@@ -180,7 +180,7 @@ async def test_migration_preserves_old_receipt_and_refuses_loss(drill, workspace
     from app.models.audit.action_audit_event import ActionAuditEvent
     from app.tasks.maintenance import definition_hash, previous_job
 
-    migration = import_module("migrations.versions.0178_p22t97_schedule_identity")
+    migration = import_module("tests.fixtures.historical.versions.0178_p22t97_schedule_identity")
 
     def change(conn, step):
         with Operations.context(MigrationContext.configure(conn)):

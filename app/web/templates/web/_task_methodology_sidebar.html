@@ -92,15 +92,15 @@
         {% if _draft.task_type == 'social' %}
         <div class="task-methodology-field">
             <div class="task-methodology-choice-heading">
-                <span class="task-methodology-label">Направления анализа</span>
+                <span class="task-methodology-label">Дополнительные настройки</span>
                 <button type="button" class="ui-circular-disclosure task-methodology-choice-toggle"
                         aria-controls="tm-analysis-choices" aria-expanded="true"
-                        aria-label="Показать все: направления анализа" data-methodology-choice-toggle hidden>
+                        aria-label="Показать все: дополнительные настройки" data-methodology-choice-toggle hidden>
                     <span data-methodology-choice-toggle-text>Показать все</span>
                     {{ circular_chevron() }}
                 </button>
             </div>
-            <div id="tm-analysis-choices" class="task-methodology-pills" role="group" aria-label="Направления анализа">
+            <div id="tm-analysis-choices" class="task-methodology-pills" role="group" aria-label="Дополнительные настройки">
                 {% for grp in mp.social_catalog.get('groups', []) %}
                 {% for at in grp.get('items', []) %}
                 <div class="task-methodology-choice-row" data-methodology-choice data-analysis-pill="{{ at.value }}">

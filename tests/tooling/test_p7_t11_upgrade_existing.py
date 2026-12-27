@@ -7,7 +7,7 @@ import pytest
 from scripts.ops import upgrade_existing as runner
 
 
-@pytest.mark.parametrize("markers", [[], ["0190", "0191"], ["0189"], ["baseline_0191"]])
+@pytest.mark.parametrize("markers", [[], ["0190", "0191"], ["0189"], ["unknown"]])
 def test_refuse_ambiguous_or_foreign_graph(markers):
     with pytest.raises(runner.Refusal):
         runner.revision(SimpleNamespace(scalars=lambda _: markers))
@@ -28,17 +28,13 @@ def test_invalid_changes_refused(after):
 
 def test_mismatched_data_refused_before_commit(monkeypatch):
     cfg = SimpleNamespace(attributes={})
-    conn = object()
-    markers = iter(["0190", "0191"])
+    conn = SimpleNamespace(exec_driver_sql=lambda sql: SimpleNamespace(rowcount=1))
+    monkeypatch.setattr(runner, "permissions", lambda c: {})
+    markers = iter(["0191", "baseline_0191"])
     monkeypatch.setattr(runner, "revision", lambda c: next(markers))
-    calls = []
-    monkeypatch.setattr(
-        runner.command, "upgrade", lambda config, target: calls.append((config.attributes["connection"], target))
-    )
     monkeypatch.setattr(runner, "snapshot", lambda *_: ({"task_notes": (8, b"changed")}, {}))
-    with pytest.raises(runner.Refusal):
-        runner.upgrade(conn, cfg, ({"task_notes": (8, b"original")}, {}), [])
-    assert calls == [(conn, "0191")]
+    with pytest.raises(runner.Refusal, match="последовательности"):
+        runner.upgrade(conn, cfg, ({"task_notes": (8, b"original")}, {}), [], "0191", runner.INITIAL, {})
 
 
 def test_lock_refuses_concurrent_runner():

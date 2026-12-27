@@ -10,8 +10,8 @@ MENU = """
 
   Существующая установка
     1  Диагностика PostgreSQL через pg_service.conf  ·  только чтение
-    2  Проверка и репетиция 0190 → 0191 на копии  ·  POSTGRES_URL
-    3  Обновление БД 0190 → 0191 после репетиции  ·  POSTGRES_URL
+    2  Проверка и репетиция до актуальной ревизии на копии  ·  POSTGRES_URL
+    3  Обновление БД до актуальной ревизии после репетиции  ·  POSTGRES_URL
 
   Отдельный стенд Docker  ·  новая база
     4  Проверка Docker и план установки, затем выбор запуска
@@ -49,14 +49,15 @@ def diagnose():
         return result.returncode
     report = json.loads(result.stdout)
     status = report["status"]
-    if status == "REHEARSE_0191" and report.get("schema") != "public":
+    if status in ("REHEARSE_0191", "HISTORICAL_0191", "REHEARSE_RELEASE") and report.get("schema") != "public":
         print("Автоматическое обновление доступно только для public. Остановитесь.")
         return 2
     print(
         {
             "REHEARSE_0191": "Для public на хосте БД проверьте POSTGRES_URL и выберите 2 при следующем запуске.",
-            "HISTORICAL_0191": "БД уже на 0191. Сохраните историческую цепочку миграций.",
-            "INITIAL_PROFILE_ONLY": "Этот стенд использует отдельную цепочку Initial. Обновление 0190 → 0191 не подходит.",
+            "HISTORICAL_0191": "Выберите 2 для проверки перехода 0191 → Initial → актуальная ревизия.",
+            "REHEARSE_RELEASE": "Выберите 2 для проверки новых миграций.",
+            "INITIAL_PROFILE_ONLY": "Установлена актуальная ревизия. Обновление БД не требуется.",
         }.get(status, "Нужна отдельная репетиция на восстановленной копии. Не запускайте пункты 2 и 3.")
     )
     return 0
@@ -97,7 +98,9 @@ def main():
         if any(find_spec(name) is None for name in ("alembic", "dotenv", "rich", "sqlalchemy", "psycopg")):
             print("Активируйте окружение Python проекта с зависимостями из requirements.txt.")
             return 2
-        print("Только для public после диагностики REHEARSE_0191. Проверьте POSTGRES_URL в окружении проекта.")
+        print(
+            "Только для public после успешной диагностики и рекомендации пункта 2. Проверьте POSTGRES_URL в окружении проекта."
+        )
         print("Подключение из пункта 1 не переносится. Нужны зависимости проекта и утилиты PostgreSQL.")
         if choice == "3":
             print("Сначала остановите запись в БД, включая API, фоновые процессы и задания.")

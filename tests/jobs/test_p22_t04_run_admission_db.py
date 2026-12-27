@@ -186,7 +186,7 @@ async def test_migration_refuses_populated_downgrade(workspace):
         await task_trigger_service.configure(
             task.id, revision=reference.revision, expected_version=reference.task_version, enabled=True
         )
-    config = Config("alembic.ini")
+    config = Config("tests/fixtures/historical/alembic.ini")
     with engine.begin() as connection:
         config.attributes["connection"] = connection
         # Roll back any newer revisions visited before 0160 refuses.

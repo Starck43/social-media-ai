@@ -45,8 +45,9 @@ def route(result):
         (fixture("0190"), "REHEARSE_0191"),
         (fixture("0189", tables=RETIRED), "REHEARSE_0190_0191"),
         (fixture("0188", tables=RETIRED), "HOLD_MIXED_CONTRACT"),
-        (fixture("baseline_0191"), "INITIAL_PROFILE_ONLY"),
-        (fixture("baseline_0191", pg_major=15), "HOLD_INITIAL_CONTRACT"),
+        (fixture(preflight.release_chain()[-1]), "INITIAL_PROFILE_ONLY"),
+        (fixture(preflight.release_chain()[-1], pg_major=15), "INITIAL_PROFILE_ONLY"),
+        (fixture("baseline_0191", pg_major=14), "HOLD_INITIAL_CONTRACT"),
         (fixture("0176", tables=LEGACY), "REHEARSE_TO_0188"),
         (fixture("0117", tables=LEGACY), "HOLD_PRE_Q14"),
         (fixture("0118", tables=LEGACY), "HOLD_PRE_Q14"),
@@ -145,9 +146,10 @@ def test_target_settings_remove_shell_overrides(monkeypatch, tmp_path):
     assert env["PGSSLMODE"] == "verify-full"
     assert env["PGGSSENCMODE"] == "disable"
     assert env["PGPASSFILE"] == "/private/.pgpass"
-    assert all(env.get(key) != "not-the-target" for key in (
-        "PGHOST", "PGHOSTADDR", "PGSERVICE", "PGDATABASE", "PGSERVICEFILE", "PGPASSWORD", "PGOPTIONS"
-    ))
+    assert all(
+        env.get(key) != "not-the-target"
+        for key in ("PGHOST", "PGHOSTADDR", "PGSERVICE", "PGDATABASE", "PGSERVICEFILE", "PGPASSWORD", "PGOPTIONS")
+    )
 
 
 def test_subprocess_uses_read_only_metadata_query_and_masks_stderr(monkeypatch):
@@ -202,3 +204,26 @@ def test_invalid_dsn_is_never_echoed(capsys):
         )
     assert exc.value.code == 2
     assert "secret" not in capsys.readouterr().err
+
+
+def test_numbering_restarts_after_initial_without_aliasing_old_markers(tmp_path, monkeypatch):
+    (tmp_path / "root.py").write_text("revision='baseline_0191'\ndown_revision=None")
+    (tmp_path / "one.py").write_text("revision='0001'\ndown_revision='baseline_0191'")
+    (tmp_path / "two.py").write_text("revision='0002'\ndown_revision='0001'")
+    chain = preflight.release_chain(tmp_path)
+    assert chain == ["baseline_0191", "0001", "0002"]
+    monkeypatch.setattr(preflight, "release_chain", lambda: chain)
+    assert route(fixture("baseline_0191"))["status"] == "REHEARSE_RELEASE"
+    assert route(fixture("0001"))["status"] == "REHEARSE_RELEASE"
+    assert route(fixture("0002"))["status"] == "INITIAL_PROFILE_ONLY"
+    assert route(fixture("0001", tables=LEGACY))["hold"]
+    assert route(fixture("0003"))["hold"]
+
+
+@pytest.mark.parametrize("parent", ["missing", "0002", "baseline_0191"])
+def test_disconnected_cyclic_and_branched_releases_stop(tmp_path, parent):
+    (tmp_path / "root.py").write_text("revision='baseline_0191'\ndown_revision=None")
+    (tmp_path / "one.py").write_text("revision='0001'\ndown_revision='baseline_0191'")
+    (tmp_path / "two.py").write_text(f"revision='0002'\ndown_revision={parent!r}")
+    with pytest.raises(preflight.DiagnosticError):
+        preflight.release_chain(tmp_path)

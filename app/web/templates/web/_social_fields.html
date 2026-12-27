@@ -6,9 +6,10 @@
 <div class="task-editor-city-row" data-vk-cities-endpoint="/web/tasks/vk-cities">
     {% set name = values.get('city', plan.get('city', '')) or '' %}
     <input type="hidden" name="city" value="{{ name }}">
-    {{ popover_select('city_id', id, [], values.get('city_id', plan.get('city_id')), 'Все города', label='Город VK', searchable=true) }}
+    {{ popover_select('city_id', id, [], values.get('city_id', plan.get('city_id')), 'Все города', label='Искать по городу', searchable=true) }}
     <button type="button" class="shell-icon-button task-editor-city-clear" aria-label="Очистить город" {% if not name %}hidden{% endif %}>{{ icon('close') }}</button>
 </div>
+<span class="task-editor-meta">Город уточняет поиск людей и сообществ ВКонтакте. Поиск по открытым публикациям не ограничен городом.</span>
 {% endmacro %}
 
 {% macro platforms(catalog, selected) %}
@@ -24,6 +25,7 @@
         <p role="status">Нет доступных платформ. <a href="/web/settings?tab=connections">Проверить подключения</a></p>
         {% endfor %}
     </div>
+    <p class="task-editor-meta" data-platform-required aria-live="polite" {% if selected %}hidden{% endif %}>Выберите хотя бы одну платформу.</p>
 </fieldset>
 {% endmacro %}
 
@@ -53,7 +55,6 @@
 {% endfor %}
 <fieldset class="task-editor-block" data-sources-fieldset>
     <legend class="task-editor-legend">Источники социальных сетей</legend>
-    {% if not wizard %}
     <div class="task-sources-group">
     {% set new_addresses = values.get('usernames', '')|default('', true)|replace('\n', ' ')|replace('\r', ' ')|trim %}
     {% set addresses_available = 'vk' in selected or 'telegram' in selected or 'max' not in selected %}
@@ -66,7 +67,7 @@
                aria-label="Имена или ссылки VK и Telegram" placeholder="Например, vk.com/club123 или @channel"
                {% if not (new_addresses and addresses_available) %}disabled{% endif %}>
     </div>
-    {% endif %}
+    <p class="task-editor-meta" data-address-error aria-live="polite" hidden></p>
     {% if rows.items|length > 6 %}
     <input type="search" class="ui-control task-editor-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или тип">
     <span class="task-editor-meta" data-source-count aria-live="polite"></span>
@@ -79,9 +80,7 @@
     {% if rows.items|length > 6 %}
     <button type="button" class="ui-button ui-button-quiet" data-source-more hidden>Показать ещё</button>
     {% endif %}
-    {% if not wizard %}
     </div>
-    {% endif %}
     {% if not items and not wizard %}
         {% for sid in chosen %}<input type="hidden" name="source_ids" value="{{ sid }}">{% endfor %}
     {% endif %}
@@ -91,11 +90,10 @@
         <button type="button" class="ui-button ui-button-quiet" data-dialog-open="source-connect-dialog" data-source-connect="max" data-connect-title="MAX">Подключить чат или канал MAX</button>
     </div>
     {% if wizard %}
-    <label class="task-editor-label" data-source-address-row>Имена или ссылки VK и Telegram
-        <textarea class="ui-control task-editor-input" name="usernames" rows="1" maxlength="2000" placeholder="Например, vk.com/club123 или @channel">{{ values.get('usernames', '') }}</textarea>
-    </label>
-    <button type="button" class="ui-button ui-button-quiet" data-sources-dialog-open
-            data-sources-dialog-url="/web/sources/dialog?platform={{ (selected|first|default(''))|urlencode }}">Управление источниками</button>
+    <div class="task-editor-sources-foot">
+        <button type="button" class="ui-button ui-button-quiet" data-sources-dialog-open
+                data-sources-dialog-url="/web/sources/dialog?platform={{ (selected|first|default(''))|urlencode }}">Управление источниками</button>
+    </div>
     {% endif %}
 </fieldset>
 
@@ -103,7 +101,7 @@
     <label class="task-editor-label">Поисковые фразы
         <textarea class="ui-control task-editor-input" name="queries" id="task-queries" rows="2" maxlength="10050" placeholder="Одна фраза на строку">{{ values.get('queries', plan.get('queries', '')) }}</textarea>
     </label>
-    <div class="task-editor-label">Совпадение фраз
+    <div class="task-editor-label" data-match-mode>Совпадение фраз
         {{ popover_select('queries_match', 'social-match', [('any','Любая из фраз',''), ('all','Все фразы','')], values.get('queries_match', plan.get('queries_match', 'any')), allow_empty=false, label='Совпадение фраз') }}
     </div>
     <p class="task-editor-meta" data-scope-hint aria-live="polite">Для каждой платформы выберите источники или укажите фразы для поиска.</p>
@@ -111,6 +109,7 @@
 {% endmacro %}
 
 {% macro period(current) %}
+<p class="task-editor-meta" data-period-error aria-live="polite" hidden></p>
 <div class="task-editor-label">Период сбора
     {{ popover_select('window_type', 'social-period', [('since','Начиная с',''), ('fixed','Между датами','')], current, allow_empty=false, label='Период сбора', input_attrs={'data-inline-window-type':''}) }}
 </div>
@@ -131,7 +130,7 @@
         {% set checked = (key == selected if selected is string else key in selected) if explicit else preset.get(key) %}
         <label class="ui-choice-control task-editor-type-chip">
             <input type="checkbox" name="{{ field }}" value="{{ key }}" {% if checked %}checked{% endif %}>{{ choice_check() }}
-            <span>{{ label }}</span>
+            <span>{{ label }}<span data-option-platforms></span></span>
         </label>
         {% endfor %}
     </div>

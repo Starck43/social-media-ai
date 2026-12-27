@@ -115,3 +115,40 @@ async def test_invalid_or_partial_response_fails_closed(monkeypatch, page):
     monkeypatch.setattr(client, "_make_request", provider)
     with pytest.raises(VKSelectedRequestError):
         await client._scheduled_posts(source, "newsfeed.search")
+
+
+@pytest.mark.asyncio
+async def test_telegram_filtered_page_is_not_an_empty_receipt():
+    from unittest.mock import AsyncMock
+
+    from app.services.social.telegram_grant_access import source_grant_selection
+    from app.services.social.telegram_runtime import _history
+
+    source = SimpleNamespace(
+        id=1,
+        tenant_id=2,
+        platform_id=3,
+        external_id="search:4",
+        owner_user_id=4,
+        source_type=SourceType.SEARCH,
+        params={
+            "telegram_authorization": {"grant_id": 5, "authorization_revision": 1},
+            "cli_dates": {"start_date": START.isoformat(), "end_date": (END - timedelta(milliseconds=1)).isoformat()},
+        },
+        search_bounds=(START, END),
+    )
+
+    class Client:
+        async def get_me(self):
+            return SimpleNamespace(id=4, bot=False)
+
+        async def iter_messages(self, target, **kwargs):
+            assert target is None and kwargs == {"search": "example", "limit": 3, "wait_time": 0, "offset_date": END}
+            for number in (3, 2, 1):
+                yield SimpleNamespace(id=number, chat_id=7, date=START, text="example")
+
+    fence = SimpleNamespace(
+        _pin=SimpleNamespace(selection=source_grant_selection(source)), _subject_key="4", _inspect=AsyncMock()
+    )
+    assert await _history(Client(), fence, source, 2, search_query="example") == []
+    assert source.search_full and fence._inspect.await_count >= 4

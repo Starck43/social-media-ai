@@ -1,7 +1,7 @@
 """Inspect retained canonical VK SEARCH identities after actual history compaction."""
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select, text
@@ -9,6 +9,8 @@ from sqlalchemy.engine import make_url
 
 from app.core.config import settings
 from app.core.database import async_session_maker
+from app.core.permissions import permission_scope
+from app.core.pii import decrypt_pii, encrypt_pii
 from app.integrations.catalog.task_capabilities import Direction, ResourceKind
 from app.integrations.task_resources import ResolutionIssue, ResourceSelection, resolve_task_resource
 from app.models import CollectedItem, Job, Platform, SocialSource
@@ -16,7 +18,7 @@ from app.models.planner import TaskEffectReceipt, TaskPlanBinding, TaskPlanRevis
 from app.services.collection.source_deletion import shared_result_sources
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.social.vk_access import VKSelection
-from app.services.task_run_history import compact_tenant_history
+from app.services.task_run_triggers import task_trigger_service
 from app.types import PlatformType, SourceType
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -57,7 +59,7 @@ async def _history(db, key, actor, *, status):
         status=status,
         fingerprint="a" * 64,
         admitted_inputs_encrypted="inert",
-        checkpoint_encrypted="inert",
+        checkpoint_encrypted=encrypt_pii('{"collect":{"count":1}}'),
         result={"count": 1},
     )
     db.add(run)
@@ -123,8 +125,11 @@ async def test_private_search_compaction_preserves_exact_lineage_without_authori
             await db.flush()
             original, lookalike, item_id = private.id, shared.id, item.id
 
-        async with async_session_maker() as db, db.begin():
-            await compact_tenant_history(db, tenant)
+        # Both ordinary scheduler passes run compaction. D0 is a review position,
+        # never an instruction to requeue the occurrence or reconstruct D1.
+        with permission_scope(None):
+            for now in (D0, D0 + timedelta(days=1)):
+                assert await task_trigger_service.tick(tenant, now) == {"due": 0, "enqueued": 0, "failed": 0}
 
         async with async_session_maker() as db, db.begin():
             assert (await db.get(TaskRun, other_run)).result == {"history_expired": True}
@@ -148,8 +153,13 @@ async def test_private_search_compaction_preserves_exact_lineage_without_authori
                 )
                 assert (job.payload, job.result) == ({}, None)
             else:
-                assert (run.admitted_inputs_encrypted, run.checkpoint_encrypted) == ("inert", "inert")
+                assert run.admitted_inputs_encrypted == "inert"
+                assert decrypt_pii(run.checkpoint_encrypted) == '{"collect":{"count":1}}'
                 assert (job.payload, job.result) == ({"synthetic": True}, {"count": 1})
+            assert list(await db.scalars(select(TaskRun.id).filter_by(tenant_id=tenant, trigger_id=trigger_id))) == [
+                run_id
+            ]
+            assert list(await db.scalars(select(Job.id).filter_by(tenant_id=tenant, task_run_id=run_id))) == [job_id]
             trigger = await db.get(TaskTrigger, trigger_id)
             assert not trigger.enabled and trigger.next_due_at is None
             assert (await db.get(TaskPlanBinding, {**key, "name": "vk"})).source_id == original

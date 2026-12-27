@@ -2040,31 +2040,13 @@ html:has(.task-instructions-layer:modal),
     gap: .55rem;
     margin-block-start: .55rem;
 }
+.task-methodology-scope-opts:not(:has(*)) {
+    display: none;
+}
 
 .task-methodology-subblock {
     display: grid;
     gap: .35rem;
-}
-
-.task-methodology-flags {
-    display: grid;
-    gap: .45rem;
-}
-
-.task-methodology-flag {
-    display: flex;
-    align-items: center;
-    gap: .45rem;
-    font-size: .79rem;
-    cursor: pointer;
-}
-.task-methodology-flag .sc-choice-circle {
-    width: 1rem;
-    height: 1rem;
-}
-.task-methodology-flag .sc-choice-circle svg {
-    width: .625rem;
-    height: .625rem;
 }
 
 .task-methodology-slider-head {
@@ -2346,7 +2328,11 @@ html:has(.task-instructions-layer:modal),
     overflow: hidden;
     clip-path: inset(50%);
 }
-.task-methodology-media { padding-block: .85rem; }
+.task-methodology-media {
+    display: grid;
+    gap: .6rem;
+    padding-block: .65rem;
+}
 .task-methodology-media > label { display: flex; align-items: center; gap: .65rem; }
 [data-task-save]:disabled { opacity: .55; cursor: not-allowed; }
 .task-methodology-panel .sc-slider-stop { min-width: 0; white-space: normal; }

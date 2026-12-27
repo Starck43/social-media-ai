@@ -58,7 +58,7 @@ def test_real_initial_keeps_access_bootstrap_separate_and_repeat_preserves_it():
     assert raw_url and raw_root, "Explicit disposable fixture URL and root required"
     root = Path(raw_root)
     assert root.is_absolute() and root == root.resolve() and not root.is_symlink()
-    assert root.parent == Path("/tmp") and re.fullmatch(r"p7t10-[a-z0-9_-]+", root.name)
+    assert root.parent == Path("/tmp").resolve() and re.fullmatch(r"p7t10-[a-z0-9_-]+", root.name)
     for path in (root, root / "data", root / "socket"):
         info = path.stat()
         assert not path.is_symlink() and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700
@@ -79,18 +79,14 @@ def test_real_initial_keeps_access_bootstrap_separate_and_repeat_preserves_it():
     engine = create_engine(target, poolclass=NullPool)
     try:
         with engine.connect() as connection:
-            actual = connection.execute(
-                text(
-                    """
+            actual = connection.execute(text("""
                 SELECT pg_catalog.current_database(), pg_catalog.current_setting('cluster_name'),
                        pg_catalog.current_setting('port'),
                        extract(epoch FROM pg_catalog.pg_postmaster_start_time())::text,
                        pg_catalog.inet_server_addr() IS NULL,
                        pg_catalog.current_setting('listen_addresses') = '',
                        pg_catalog.current_setting('server_version_num')::integer / 10000 = 16
-            """
-                )
-            ).one()
+            """)).one()
             assert tuple(actual) == (
                 target.database,
                 proof["cluster_name"],
@@ -100,26 +96,15 @@ def test_real_initial_keeps_access_bootstrap_separate_and_repeat_preserves_it():
                 True,
                 True,
             )
-            assert connection.execute(
-                text(
-                    """
+            assert connection.execute(text("""
                 SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolreplication
                        AND NOT rolcreatedb AND NOT rolcreaterole
                 FROM pg_catalog.pg_roles WHERE rolname=current_user
-            """
-                )
-            ).scalar_one()
-            assert (
-                connection.execute(
-                    text(
-                        """
+            """)).scalar_one()
+            assert connection.execute(text("""
                 SELECT count(*) FROM pg_catalog.pg_class c
                 JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
-            """
-                    )
-                ).scalar_one()
-                == 0
-            )
+            """)).scalar_one() == 0
 
         # The validated socket path contains no URL metacharacters. Keep its slashes
         # literal: the shared Alembic ConfigParser rejects percent interpolation.
@@ -162,7 +147,9 @@ def test_real_initial_keeps_access_bootstrap_separate_and_repeat_preserves_it():
             )
             assert completed.returncode == 0, completed.stdout + completed.stderr
 
-        upgrade = ("-m", "alembic", "--name", "initial", "upgrade", "head")
+        from scripts.ops.preflight_db_upgrade import release_chain
+
+        upgrade = ("-m", "alembic", "upgrade", "head")
         run(*upgrade)
         with engine.connect() as connection:
             rows, _sequences = _snapshot(connection)
@@ -171,7 +158,9 @@ def test_real_initial_keeps_access_bootstrap_separate_and_repeat_preserves_it():
                 "platforms": 2,
                 "scenario_templates": 13,
             }
-            assert connection.scalars(text("SELECT version_num FROM public.alembic_version")).all() == ["baseline_0191"]
+            assert connection.scalars(text("SELECT version_num FROM public.alembic_version")).all() == [
+                release_chain()[-1]
+            ]
             reference = json.loads((ROOT / "migrations/current/baseline_0191_reference.json").read_text())
             for table, key in (("platforms", "platform_type"), ("scenario_templates", "slug")):
                 stored = connection.scalars(text(f'SELECT to_jsonb(t) FROM public."{table}" t')).all()
@@ -205,17 +194,10 @@ asyncio.run(main())
             assert rows["model_types"][0] > 0 and rows["permissions"][0] > 0
             assert rows["role_permission"][0] > 0 and rows["workspace_role_permission"][0] > 0
             assert rows["users"][0] == rows["tenants"][0] == rows["tenant_users"][0] == 1
-            assert (
-                connection.execute(
-                    text(
-                        """
+            assert connection.execute(text("""
                 SELECT count(*) FROM public.users u JOIN public.roles r ON r.id=u.role_id
                 WHERE u.username='p7_initial_contract' AND u.is_active AND r.codename='superuser'
-            """
-                    )
-                ).scalar_one()
-                == 1
-            )
+            """)).scalar_one() == 1
         run(*upgrade)
         with engine.connect() as connection:
             assert _snapshot(connection) == before

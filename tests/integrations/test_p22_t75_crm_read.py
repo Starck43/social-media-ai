@@ -23,7 +23,7 @@ from app.integrations.catalog.task_capabilities import (
 )
 from app.services.task_parameters import CRM_VARIABLES, ParameterError, parse_crm_parameters
 
-_MIG = Path(__file__).resolve().parents[2] / "migrations" / "versions" / "p22t75_crm_contacts_template.py"
+_MIG = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions" / "p22t75_crm_contacts_template.py"
 _OPEN = CrmReadGate(released=True)
 
 

@@ -106,7 +106,7 @@ async def test_queue_index_roundtrip(drill):
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    migration = import_module("migrations.versions.0177_p22t97_queue_indexes")
+    migration = import_module("tests.fixtures.historical.versions.0177_p22t97_queue_indexes")
 
     def cycle(connection):
         def indexes():

@@ -49,7 +49,7 @@ def _alembic_url() -> str:
 
 
 def _alembic_config() -> Config:
-    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    config = Config(str(Path(__file__).resolve().parents[2] / "tests/fixtures/historical/alembic.ini"))
     config.set_main_option("sqlalchemy.url", _alembic_url())
     return config
 

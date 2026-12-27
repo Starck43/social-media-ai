@@ -166,7 +166,7 @@ def main():
     syntax(python)
     manifest = json.loads((ROOT / ".ci/offline-tests.json").read_text())
     pure_imports([ROOT / path for path in manifest["source_modules"]])
-    count, heads = migration_graph(ROOT / "migrations/versions")
+    count, heads = migration_graph(ROOT / "migrations/current")
     baseline = json.loads(BASELINE.read_text())
     baseline["formatting"] = json.loads((ROOT / ".ci/format-baseline.json").read_text())
     baseline["secrets"] = json.loads((ROOT / ".ci/secret-baseline.json").read_text())

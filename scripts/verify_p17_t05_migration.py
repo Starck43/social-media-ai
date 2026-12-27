@@ -25,7 +25,7 @@ from scripts.ci.schema_inventory import snapshot
 
 S = "p17_t05_validation"
 cfg = Config("alembic.ini")
-migration = runpy.run_path("migrations/versions/p17t05_onec_audit_export.py")
+migration = runpy.run_path("tests/fixtures/historical/versions/p17t05_onec_audit_export.py")
 
 
 def migrate(*, down=False):

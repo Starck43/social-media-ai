@@ -165,9 +165,9 @@ def test_migration_checks_match_live_registry():
 
     from app.services.audit_codes import audit_check_sql
 
-    migration = runpy.run_path("migrations/versions/p17t05_onec_audit_export.py")
-    policy = runpy.run_path("migrations/versions/p12t15_folder_policy_audit.py")
-    latest = runpy.run_path("migrations/versions/0178_p22t97_schedule_identity.py")
+    migration = runpy.run_path("tests/fixtures/historical/versions/p17t05_onec_audit_export.py")
+    policy = runpy.run_path("tests/fixtures/historical/versions/p12t15_folder_policy_audit.py")
+    latest = runpy.run_path("tests/fixtures/historical/versions/0178_p22t97_schedule_identity.py")
     assert migration["checks"](export=True) == policy["checks"](policy=False)
     assert policy["checks"](policy=True) == latest["checks"](maintenance=False)
     assert latest["checks"](maintenance=True) == audit_check_sql()
@@ -179,7 +179,7 @@ def test_migration_capability_metadata_matches_runtime():
 
     from app.core.access_catalog import resource_for, workspace_grants
 
-    migration = runpy.run_path("migrations/versions/p17t05_onec_audit_export.py")
+    migration = runpy.run_path("tests/fixtures/historical/versions/p17t05_onec_audit_export.py")
     for key, model, table, actions in migration["CAPABILITY_RESOURCES"]:
         resource = resource_for(key)
         assert (resource.model_name, resource.table_name) == (model, table)
@@ -210,7 +210,7 @@ def test_migration_downgrade_locks_and_preserves_export_evidence(monkeypatch, pr
     monkeypatch.setattr(op, "get_bind", lambda: bind)
     monkeypatch.setattr(op, "drop_constraint", lambda *args, **kwargs: statements.append("drop-check"))
     monkeypatch.setattr(op, "create_check_constraint", lambda *args, **kwargs: statements.append("create-check"))
-    migration = runpy.run_path("migrations/versions/p17t05_onec_audit_export.py")
+    migration = runpy.run_path("tests/fixtures/historical/versions/p17t05_onec_audit_export.py")
     if present:
         with pytest.raises(ValueError, match="onec_audit_downgrade_requires_expired_events"):
             migration["downgrade"]()

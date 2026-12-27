@@ -525,7 +525,7 @@ class CatalogConnectorSettingsTests(unittest.IsolatedAsyncioTestCase):
             oauth_mock.assert_awaited_once_with(7, user_id=11)
 
     def test_migration_0165_is_reversible_and_reports_dropped_keys_at_warning(self):
-        mig_path = ROOT / "migrations/versions/0165_p22t27_drop_platform_params.py"
+        mig_path = ROOT / "tests/fixtures/historical/versions/0165_p22t27_drop_platform_params.py"
         mig_src = mig_path.read_text()
         mig_ast = ast.parse(mig_src, filename=str(mig_path))
         fn_names = {node.name for node in mig_ast.body if isinstance(node, ast.FunctionDef)}

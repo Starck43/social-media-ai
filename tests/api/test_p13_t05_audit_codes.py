@@ -63,9 +63,9 @@ def test_untrusted_fields_are_rejected(updates):
 
 
 def test_model_matches_frozen_migration_and_never_widens_to_wildcards():
-    migration = runpy.run_path(str(ROOT / "migrations/versions/0132_business_audit_codes.py"))
-    current = runpy.run_path(str(ROOT / "migrations/versions/p12t15_folder_policy_audit.py"))
-    latest = runpy.run_path(str(ROOT / "migrations/versions/0178_p22t97_schedule_identity.py"))
+    migration = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/0132_business_audit_codes.py"))
+    current = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/p12t15_folder_policy_audit.py"))
+    latest = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/0178_p22t97_schedule_identity.py"))
     assert latest["checks"](maintenance=True) == audit_check_sql()
     assert current["checks"](policy=True) == latest["checks"](maintenance=False)
     # Historical migrations retain their closed code set when new codes are added.
@@ -84,7 +84,7 @@ def test_registry_is_immutable():
 
 
 def test_migration_preserves_existing_rows_and_refuses_lossy_downgrade(monkeypatch):
-    migration = runpy.run_path(str(ROOT / "migrations/versions/0132_business_audit_codes.py"))
+    migration = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/0132_business_audit_codes.py"))
     calls = []
     op = migration["op"]
     monkeypatch.setattr(op, "drop_constraint", lambda *a, **kw: calls.append(("drop", a, kw)))

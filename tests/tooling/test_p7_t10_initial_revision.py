@@ -12,13 +12,14 @@ from migrations.current import baseline_0191
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_only_explicit_graph_uses_new_root():
+def test_default_and_initial_use_one_release_graph():
     path = str(ROOT / "alembic.ini")
-    legacy = ScriptDirectory.from_config(Config(path))
+    default = ScriptDirectory.from_config(Config(path))
     initial = ScriptDirectory.from_config(Config(path, ini_section="initial"))
-    assert legacy.get_heads() == ["0191"]
-    assert legacy.get_bases() == ["baseline_0118"]
-    assert initial.get_heads() == initial.get_bases() == ["baseline_0191"]
+    from scripts.ops.preflight_db_upgrade import release_chain
+
+    assert default.get_bases() == initial.get_bases() == ["baseline_0191"]
+    assert default.get_heads() == initial.get_heads() == [release_chain()[-1]]
 
 
 def test_exact_artifact_uses_local_settings_and_does_not_own_marker():

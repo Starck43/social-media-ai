@@ -483,7 +483,7 @@ async def test_yandex_and_mailru_transports_map_404_to_folder_unavailable(monkey
 
 def test_alembic_single_head_and_disk_binding_migration_rollback_contract():
     repo_root = Path(__file__).resolve().parents[2]
-    cfg = Config(str(repo_root / "alembic.ini"))
+    cfg = Config(str(repo_root / "tests/fixtures/historical/alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "migrations"))
     script_dir = ScriptDirectory.from_config(cfg)
     (head,) = script_dir.get_heads()

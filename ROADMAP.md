@@ -22,7 +22,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 ### Priority P1
 
 
-- [P7-T10](docs/tasks/p7-t10.md) Fresh PostgreSQL baseline and lossless dev transition — **IN_PROGRESS** · Codex · `01a2b39c-5f9e-7821-9e72-2727ba7bdf9b` · `P1` · `C5`
+- [P7-T10](docs/tasks/p7-t10.md) Fresh PostgreSQL baseline and lossless dev transition — **READY** · Codex · `01a2b39c-5f9e-7821-9e72-2727ba7bdf9b` · `P1` · `C5`
 
 
 

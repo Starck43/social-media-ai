@@ -169,7 +169,7 @@ def test_server_generated_catalog_is_fetched_after_a_legacy_insert():
 
 
 def _migration():
-    path = Path(__file__).resolve().parents[2] / "migrations/versions/p21t13_catalog_storage.py"
+    path = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/p21t13_catalog_storage.py"
     spec = importlib.util.spec_from_file_location("_p21_t13_storage_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -555,21 +555,11 @@ async def _seed_permissions() -> None:
 
 
 def _capability_registry():
-    """The capability-only catalogue identities migration 0156 owns.
-
-    Read from the migration module itself: a re-seed must restore exactly what
-    history inserted, and a copied literal list would drift from it. Importing the
-    module executes no DDL: it defines its revision, constants and helpers, and
-    imports ``settings``/``alembic.op`` only.
-    """
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "setup_test_db_capability_registry", PROJECT_ROOT / "migrations/versions/p17t05_onec_audit_export.py"
+    """Preserve the two capability-only identities from historical 0156."""
+    return (
+        ("onec.data", "onecdata", "onec_data", ("VIEW", "EXPORT")),
+        ("onec.command", "oneccommand", "onec_command", ("CREATE", "CONFIGURE")),
     )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.CAPABILITY_RESOURCES
 
 
 def _seed_capability_resources(conn) -> None:

@@ -51,7 +51,7 @@ def _head(conn):
 
 
 def _cycle(tmp_path, shared, foreign, lane, recorded, owner, tenant):
-    config = Config("alembic.ini", cmd_opts=Namespace(x=[]))
+    config = Config("tests/fixtures/historical/alembic.ini", cmd_opts=Namespace(x=[]))
     head = ScriptDirectory.from_config(config).get_current_head()
     # One transaction means a failed case never leaves the test schema downgraded.
     with engine.begin() as conn:

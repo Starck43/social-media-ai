@@ -107,6 +107,7 @@ class RoutingTest(TestCase):
         self.assertEqual(self.steps(), [])
 
     def test_unknown_or_historical_marker_refuses(self):
+        self.cmd.run.side_effect = ["migrations/current/root.py", 'revision="baseline_0191"\ndown_revision=None']
         self.instance.owner_state = installer.Install.owner_state.__get__(self.instance)
         self.instance.probe = Mock(return_value={"revisions": ["0191"], "owners": 1, "accounts": 1})
         with self.assertRaisesRegex(installer.Refusal, "no adoption"):

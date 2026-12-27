@@ -748,7 +748,7 @@ def test_migration_tables_match_orm_and_downgrade_uses_current_registry(monkeypa
     from app.models.integrations.trusted_outbound_host import TrustedOutboundHost
     from app.models.integrations.trusted_outbound_host_event import TrustedOutboundHostEvent
 
-    migration = runpy.run_path(str(ROOT / "migrations/versions/0138_trusted_outbound_hosts.py"))
+    migration = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/0138_trusted_outbound_hosts.py"))
     op = migration["op"]
     created, calls, statements = {}, [], []
     monkeypatch.setattr(op, "create_table", lambda name, *items, **kw: created.update({name: (items, kw)}))

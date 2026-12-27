@@ -135,8 +135,9 @@ WHERE h.terminal AND c.first_unused
                     AND x.generation <> a.generation);
 
 -- Any second generation fences the original checkpoint, even if later revoked.
--- SHARE ROW EXCLUSIVE recursively fences the joined evidence and phantoms in this private
--- cluster. UPDATE on an inherently non-updatable view permits that LOCK on PG16
+-- EXCLUSIVE also conflicts with the ROW SHARE lock taken while arming
+-- a trigger via SELECT FOR UPDATE, before the scheduler writes anything.
+-- It recursively fences all inputs in this private cluster. UPDATE on an inherently non-updatable view permits that LOCK on PG16
 -- without granting the broker UPDATE or SELECT on the underlying app tables.
 GRANT SELECT, UPDATE ON test_schema.t105_review TO t105_broker;
 GRANT INSERT ON test_schema.t105_reservation TO t105_broker;
@@ -148,7 +149,7 @@ BEGIN
        OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses') <> ''
     THEN RETURN false;
     END IF;
-    LOCK TABLE test_schema.t105_review IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+    LOCK TABLE test_schema.t105_review IN EXCLUSIVE MODE NOWAIT;
     INSERT INTO test_schema.t105_reservation (checkpoint, ticket, trigger_id, occurrence_at)
       SELECT checkpoint, ticket, trigger_id, d1 FROM test_schema.t105_review
       WHERE ticket = requested AND isfinite(decision_expiry) AND isfinite(consent_expiry)

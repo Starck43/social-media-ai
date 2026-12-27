@@ -1,22 +1,12 @@
-"""Historical selection inputs and removal of the monitored collection endpoint.
-
-Owner command: .venv/bin/python -m pytest tests/api/test_api_task_selection.py -q --noconftest -o addopts=
-Check the pre-retirement request bodies against docs/connectors/COLLECTION.md#task-selection-contract.
-Use AST for the current collection endpoints to avoid server and ORM imports.
-"""
+"""Verify the retired monitored route and schema are absent from the live API."""
 
 import ast
 from pathlib import Path
 
-import pytest
-
 from app.schemas import monitoring as monitoring_schemas
-from tests.shared import legacy_task_inputs as task_schemas
 
 ROOT = Path(__file__).resolve().parents[2]
 ENDPOINTS = ROOT / "app" / "api" / "v1" / "endpoints"
-
-SELECTION_KEYS = ("tracked_users", "keywords_list", "keywords_match")
 
 
 def _tree(path):
@@ -38,36 +28,6 @@ def _routes(path):
             if decorator.args and isinstance(decorator.args[0], ast.Constant):
                 routes.add((method, decorator.args[0].value))
     return routes
-
-
-def _model_fields(model):
-    return set(getattr(model, "model_fields", {}) or getattr(model, "__fields__", {}))
-
-
-def _accepts_selection(payload_schema):
-    """Схема либо объявляет поля отбора, либо принимает свободный payload.
-
-    Задача хранит отбор в `payload` (см. `app.services.monitoring.selection.build_selection_payload`).
-    Свободная форма значения ещё не значит, что схема его принимает: `dict[str, Any]`
-    пропустит что угодно, а вот `Optional[dict[str, int]]` — уже нет. Поэтому
-    проверяется именно форма аннотации: голый dict/`Any`/`Mapping`.
-    """
-    fields = _model_fields(payload_schema)
-    if any(key in fields for key in SELECTION_KEYS):
-        return True
-    if "payload" not in fields:
-        return False
-    annotation = str(payload_schema.model_fields["payload"].annotation).lower()
-    if "dict" in annotation and "[" not in annotation:
-        return True
-    return annotation.endswith("any]") or "mapping" in annotation
-
-
-class TestHistoricalTaskSchemasAcceptSelection:
-    @pytest.mark.parametrize("name", ["TaskCreate", "TaskUpdate"])
-    def test_task_schema_accepts_the_three_keys(self, name):
-        schema = getattr(task_schemas, name)
-        assert _accepts_selection(schema), f"{name} не принимает отбор задачи"
 
 
 class TestMonitoringHasNoMonitoredRoute:

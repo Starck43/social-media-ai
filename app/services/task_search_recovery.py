@@ -95,7 +95,7 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
             SearchNotice(
                 task_id,
                 provider,
-                "reconnect" if reconnect else "support",
+                "reconnect" if reconnect else "limit" if hold.get("reason") == "limit" else "support",
                 hold.get("connection_id") if reconnect else None,
             )
         )
@@ -207,7 +207,9 @@ async def hold_search(session, trigger, plan, occurrence, error, *, search=None,
         "revision": trigger.revision,
         "principal": trigger.principal_id,
     }
-    if provider == "vk" and not unsafe:
+    if str(error) == "social_collection_limit" and not unsafe:
+        hold["reason"] = "limit"
+    elif provider == "vk" and not unsafe:
         pin = getattr(error, "connection_id", None) or (next(iter(pins)) if len(pins) == 1 else None)
         live = await _vk_sessions(session, trigger.principal_id, pins)
         if pin is None:

@@ -201,3 +201,28 @@ async def test_no_reactivation_after_user_decision_or_stale_schedule(search, mon
     await _oauth(search, monkeypatch)
     assert (await _tick(search))["enqueued"] == 0 and not await _jobs(search)
     assert not search.reads and not search.refresh
+
+
+async def test_downgrade_refuses_to_lose_a_hold(search):
+    from alembic import command
+    from alembic.config import Config
+
+    from app.core.database import engine
+    from tests.support.schema_guard import require_isolated_schema
+
+    schema = require_isolated_schema()
+    config = Config("alembic.ini")
+    await _expired(search)
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        version = connection.exec_driver_sql(
+            f"SELECT version_num FROM {connection.dialect.identifier_preparer.quote_schema(schema)}.alembic_version"
+        ).scalar_one()
+        if version != "0003":
+            pytest.skip("Downgrade drill needs the isolated 0003 migration graph")
+        with pytest.raises(RuntimeError, match="scheduled_search_progress_inverse_refused"), connection.begin_nested():
+            command.downgrade(config, "0002")
+    async with async_session_maker() as db:
+        trigger = await db.get(TaskTrigger, search.trigger)
+        assert not trigger.enabled and trigger.search_from == search.start
+        assert trigger.search_hold["reason"] == "reconnect"

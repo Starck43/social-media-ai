@@ -25,7 +25,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
-- [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C5`
 
 
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
@@ -78,9 +77,11 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
+* [P22-T98-F7](docs/audit/p22/p22-t98-f7.md) — Keep canonical digest delivery OFF pending separate activation authority and live channel verification.
+
 * [P22-T158](docs/audit/p22/p22-t158.md#limitations) — verify live VK and Telegram discovery and MAX administrator history with authorized test accounts before provider rollout.
 
-* [P22-T157](docs/audit/p22/p22-t157.md) — Reconcile the four historical digest expectations under [T98-F7](docs/tasks/p22-t98-f7.md) before delivery review. Keep shared historical fixtures until a verified separate reconciliation. Other T100 cases using fresh retired consent need fixture migration before running that historical suite.
+* [P22-T157](docs/audit/p22/p22-t157.md) — See [T98-F7](docs/audit/p22/p22-t98-f7.md) for current coverage of the four historical digest expectations. Keep shared historical fixtures until a verified separate reconciliation. Other T100 cases using fresh retired consent need fixture migration before running that historical suite.
 * [P22-T101](docs/audit/p22/p22-t101.md#final-review-and-verified-integration) — Earlier broad analysis model checks have six baseline failures. See [T157](docs/audit/p22/p22-t157.md) for historical fixtures and shared schema reconciliation.
 
 

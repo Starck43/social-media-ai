@@ -2032,39 +2032,21 @@ html:has(.task-instructions-layer:modal),
     align-items: flex-start;
     display: flex;
     flex-wrap: wrap;
-    gap: .35rem;
+    gap: .5rem .45rem;
 }
 
 .task-methodology-scope-opts {
     display: grid;
     gap: .55rem;
-    margin-block-start: .4rem;
+    margin-block-start: .55rem;
+}
+.task-methodology-scope-opts:not(:has(*)) {
+    display: none;
 }
 
 .task-methodology-subblock {
     display: grid;
-    gap: .3rem;
-}
-
-.task-methodology-flags {
-    display: grid;
-    gap: .3rem;
-}
-
-.task-methodology-flag {
-    display: flex;
-    align-items: center;
-    gap: .45rem;
-    font-size: .79rem;
-    cursor: pointer;
-}
-.task-methodology-flag .sc-choice-circle {
-    width: 1rem;
-    height: 1rem;
-}
-.task-methodology-flag .sc-choice-circle svg {
-    width: .625rem;
-    height: .625rem;
+    gap: .35rem;
 }
 
 .task-methodology-slider-head {
@@ -2346,7 +2328,11 @@ html:has(.task-instructions-layer:modal),
     overflow: hidden;
     clip-path: inset(50%);
 }
-.task-methodology-media { padding-block: .85rem; }
+.task-methodology-media {
+    display: grid;
+    gap: .6rem;
+    padding-block: .65rem;
+}
 .task-methodology-media > label { display: flex; align-items: center; gap: .65rem; }
 [data-task-save]:disabled { opacity: .55; cursor: not-allowed; }
 .task-methodology-panel .sc-slider-stop { min-width: 0; white-space: normal; }
@@ -2692,11 +2678,7 @@ html:has(.task-instructions-layer:modal),
     grid-template-columns: minmax(0, 1fr);
     flex: 0 1 auto;
     max-inline-size: 100%;
-    gap: .3rem;
-}
-.task-methodology-choice-row:has([data-scope-inline]) {
-    flex: 1 0 100%;
-    container-type: inline-size;
+    gap: .4rem;
 }
 .task-methodology-choice-row:has(> .task-methodology-subblock:not([hidden])) {
     flex: 1 0 100%;
@@ -2730,13 +2712,10 @@ html:has(.task-instructions-layer:modal),
     max-inline-size: calc(100% - var(--ui-choice-height));
     padding-inline-end: .15rem;
 }
-.task-methodology-direction-pill:has(> [data-scope-inline][data-open]) > label {
-    max-inline-size: 58cqi;
-    padding-inline-end: .45rem;
-}
 .ui-shell .task-methodology-panel .ui-choice-control.task-methodology-direction-pill:focus-within {
-    outline: 2px solid var(--ui-accent);
-    outline-offset: 2px;
+    outline: none;
+    border-color: var(--ui-accent);
+    box-shadow: none;
 }
 .ui-shell .task-methodology-nested-toggle {
     display: grid;
@@ -2752,45 +2731,63 @@ html:has(.task-instructions-layer:modal),
     color: inherit;
     cursor: pointer;
 }
+.ui-shell .task-methodology-nested-toggle:focus-visible {
+    outline: none;
+    color: var(--ui-accent);
+}
 .task-methodology-nested-toggle .ui-icon { inline-size: .875rem; block-size: .875rem; }
 .task-methodology-nested-toggle[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
-.task-methodology-direction-pill > .task-methodology-inline {
-    display: flex;
-    flex: 0 1 auto;
-    align-items: stretch;
-    inline-size: 0;
-    min-inline-size: 0;
-    overflow: hidden;
-    opacity: 0;
-    background: var(--color-surface-secondary);
-    transition: inline-size 180ms ease, opacity 150ms ease;
-}
-.task-methodology-direction-pill > .task-methodology-inline[data-open] {
-    inline-size: 100cqi;
-    opacity: 1;
-}
-.task-methodology-inline > input[type="text"] {
-    box-sizing: border-box;
-    inline-size: 100%;
-    min-inline-size: 0;
-    padding-inline: .45rem;
-    border: 0;
-    border-radius: 0;
-    outline: none;
-    background: transparent;
-    color: var(--color-text);
-    font: inherit;
-}
-.task-methodology-inline[inert] > input[type="text"] { visibility: hidden; }
-@media (prefers-reduced-motion: reduce) {
-    .task-methodology-direction-pill > .task-methodology-inline { transition: none; }
-}
 .task-methodology-choice-row > .task-methodology-subblock {
     grid-column: 1 / -1;
     min-width: 0;
     margin-inline-start: calc(var(--choice-pill-inset) + var(--choice-circle-size) / 2);
     border-inline-start: 2px solid var(--color-border);
-    padding-inline-start: .65rem;
+    padding: .1rem 0 .35rem .65rem;
+}
+.task-methodology-subinput {
+    width: 100%;
+    min-width: 0;
+    min-height: 2rem;
+    height: 2rem;
+    padding: .2rem .55rem;
+    font-size: .78rem;
+    line-height: 1.3;
+}
+@media (pointer: coarse), (max-width: 767px) {
+    .task-methodology-subinput {
+        min-height: 1.875rem;
+        height: 1.875rem;
+        font-size: .75rem;
+    }
+}
+.task-methodology-token-chip {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 1.75rem;
+    padding: .12rem .55rem;
+    border: 1px solid color-mix(in srgb, var(--ui-accent) 45%, var(--color-border));
+    border-radius: var(--ui-radius-control);
+    background: var(--ui-accent-soft);
+    color: var(--color-text);
+    font-size: .76rem;
+    line-height: 1.25;
+}
+.task-methodology-subblock--toxicity {
+    gap: .45rem;
+    padding-bottom: .45rem;
+}
+.task-methodology-tox-head {
+    justify-content: flex-start;
+}
+.task-methodology-subblock--toxicity:has([data-tox-slider]:not([hidden])) .task-methodology-tox-head {
+    justify-content: center;
+}
+.task-methodology-tox-label {
+    font-size: .78rem;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--color-text);
 }
 .ui-choice-control.task-methodology-tone {
     position: relative;

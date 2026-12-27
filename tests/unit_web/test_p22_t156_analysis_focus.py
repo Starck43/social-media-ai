@@ -135,24 +135,28 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         toggle.press("Enter")
         expect(toggle).to_have_text("Скрыть")
         expect(topics).to_be_visible()
-        # Plain directions without inline inputs wrap onto the same row.
-        trends_box = panel.locator("[data-analysis-pill='trends']").bounding_box()
-        engagement_box = panel.locator("[data-analysis-pill='engagement']").bounding_box()
-        assert abs(trends_box["y"] - engagement_box["y"]) < 2
+        # Plain/collapsed directions flex-wrap onto shared rows instead of stretching full-width.
+        row_tops = {
+            round(panel.locator(f"[data-analysis-pill='{key}']").bounding_box()["y"])
+            for key in ("topics", "keywords", "trends", "engagement")
+        }
+        assert len(row_tops) < 4
         topic_toggle = topics.locator("[data-methodology-nested-toggle]")
         topic_field = topics.get_by_role("textbox", name="Темы (до 5)")
-        # Blank inline input starts collapsed until expanded.
+        topic_subblock = topics.locator("[data-scope-block='topics']")
+        # Blank topic subblock starts collapsed until expanded.
         expect(topic_toggle).to_have_attribute("aria-expanded", "false")
         expect(topic_field).to_be_hidden()
         topic_toggle.press("Space")
         expect(topic_field).to_be_visible()
-        # Controls are siblings inside one surface, not nested inside each other.
+        # Text input drops down inside the subblock beneath the checkbox pill, not inside the pill.
         assert topics.evaluate("""row => {
             const pill = row.querySelector('.ui-choice-control');
-            return [...pill.children].map(el => el.tagName).join(',') === 'LABEL,DIV,BUTTON' &&
-                !pill.querySelector('label').contains(pill.querySelector('[name=scope_custom_topics]'));
+            const sub = row.querySelector('[data-scope-block="topics"]');
+            return sub.contains(row.querySelector('[name=scope_custom_topics]')) &&
+                !pill.contains(row.querySelector('[name=scope_custom_topics]')) &&
+                sub.getBoundingClientRect().top >= pill.getBoundingClientRect().bottom - 1;
         }""")
-        expect(topic_field).to_have_css("border-top-width", "0px")
         topic_toggle.press("Space")
         expect(topic_field).to_be_hidden()
         topic_toggle.press("Space")
@@ -167,64 +171,65 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
                       fields.getAll('scope_sentiment_categories')];
             }""") == [["sentiment", "topics"], "  ", ["positive"]]
         toggle.press("Enter")
-        long_text = "Рынок, предметы интерьера, методы анализа " * 4
-        topic_field.fill(long_text)
-        topic_field.evaluate("e => Promise.allSettled(e.parentElement.getAnimations().map(a => a.finished))")
-        geometry = topics.evaluate("""row => {
+        topic_toggle.press("Space")
+        entered_topics = "Рынок, предметы интерьера, методы анализа"
+        topic_field.fill(entered_topics)
+        # Focus uses border color only, without a double outer outline ring.
+        assert topics.evaluate("""row => {
             const pill = row.querySelector('.ui-choice-control');
-            const name = pill.querySelector('.task-direction-name');
-            const field = pill.querySelector('[name=scope_custom_topics]');
-            const slot = field.parentElement;
-            const b = pill.getBoundingClientRect();
-            const f = field.getBoundingClientRect();
+            const field = row.querySelector('[name=scope_custom_topics]');
             return {
-                row: row.getBoundingClientRect().width, pill: b.width, pillHeight: b.height,
-                input: f.width, inputHeight: f.height, outline: getComputedStyle(pill).outlineStyle,
-                tinted: getComputedStyle(slot).backgroundColor !== getComputedStyle(pill).backgroundColor,
-                scroll: pill.scrollWidth, client: pill.clientWidth,
-                nameOverflow: name.scrollWidth > name.clientWidth + 1,
+                pillOutline: getComputedStyle(pill).outlineStyle,
+                fieldOutline: getComputedStyle(field).outlineStyle,
+                scroll: row.scrollWidth, client: row.clientWidth,
             };
-        }""")
-        assert abs(geometry["row"] - geometry["pill"]) < 1, geometry
-        assert abs(geometry["inputHeight"] + 2 - geometry["pillHeight"]) < 1, geometry
-        assert geometry["input"] > 44 and geometry["tinted"] and geometry["outline"] == "solid", geometry
-        assert geometry["scroll"] <= geometry["client"] + 1, geometry
-        assert not geometry["nameOverflow"], geometry
+        }""")["fieldOutline"] == "none"
         dirty = panel.locator("[data-methodology-dirty-only]").first
         expect(dirty).to_be_visible()
         topic_field.press("Escape")
         expect(topic_field).to_be_hidden()
         expect(topic_toggle).to_be_focused()
         expect(topic_toggle).to_have_attribute("aria-expanded", "false")
+        # Entered comma-separated values appear as selected word chips when collapsed.
+        expect(topic_subblock.locator(".task-methodology-token-chip")).to_have_text(
+            ["Рынок", "предметы интерьера", "методы анализа"]
+        )
         expect(dirty).to_be_visible()
         assert (
             panel.locator("form[data-methodology-form]").evaluate(
                 'form => new FormData(form).get("scope_custom_topics")'
             )
-            == long_text
+            == entered_topics
         )
         topic_toggle.press("Enter")
-        expect(topic_field).to_have_value(long_text)
+        expect(topic_field).to_be_visible()
+        expect(topic_field).to_have_value(entered_topics)
         keyword = panel.locator("[data-analysis-pill='keywords']")
         pill = keyword.locator(".ui-choice-control")
         before_height = pill.bounding_box()["height"]
         keyword.get_by_role("checkbox").press("Space")
-        pill.evaluate("el => Promise.allSettled(el.getAnimations({subtree: true}).map(a => a.finished))")
         assert abs(pill.bounding_box()["height"] - before_height) < 1
         expect(keyword.get_by_role("checkbox")).to_have_accessible_name("Ключевые слова для анализа публикаций")
         keyword_input = keyword.get_by_role("textbox", name="Ключевые слова (до 10)")
         expect(keyword_input).to_be_visible()
-        keyword_input.fill("архитектура")
+        keyword_input.fill("архитектура, свет")
         assert (
             panel.locator("form[data-methodology-form]").evaluate(
                 'form => new FormData(form).get("scope_custom_keywords")'
             )
-            == "архитектура"
+            == "архитектура, свет"
         )
+        # Collapsing the top-level directions collapses open inputs into selected word chips.
         toggle.press("Space")
         expect(topics).to_be_visible()
+        expect(keyword).to_be_visible()
+        expect(topic_field).to_be_hidden()
+        expect(keyword_input).to_be_hidden()
+        expect(topic_subblock.locator(".task-methodology-token-chip")).to_have_text(
+            ["Рынок", "предметы интерьера", "методы анализа"]
+        )
+        expect(keyword.locator(".task-methodology-token-chip")).to_have_text(["архитектура", "свет"])
         sentiment_toggle.press("Enter")
         expect(nested.get_by_label("Негативный")).to_be_visible()
-        expect(topic_field).to_be_visible()
         assert not writes
         browser.close()

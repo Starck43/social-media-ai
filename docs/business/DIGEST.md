@@ -260,7 +260,7 @@ external-write activation policy.
 ## Task digest subscriptions
 
 Subscriptions and morning briefs remain paused under
-[T98-F7](../tasks/p22-t98-f7.md). A member may stop an existing subscription.
+[T98-F7](../archive/tasks/p22-t98-f7.md). A member may stop an existing subscription.
 Enabling delivery requires separate authorization. Task history preserves
 the original batch, period and delivery evidence. Generated digests without
 delivery remain visible as «Сводка задачи · без отправки».

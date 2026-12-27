@@ -91,6 +91,17 @@ async def test_detail_opens_no_nested_scope_for_a_member(monkeypatch, scopes):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("task_id", ["0", "-1", "2147483648", "not-an-id"])
+async def test_detail_refuses_out_of_contract_ids_before_lookup(monkeypatch, task_id):
+    lookup = AsyncMock()
+    monkeypatch.setattr(module.task_service, "get", lookup)
+    with pytest.raises(HTTPException) as caught:
+        await module.WorkTaskOpsAdmin.work_tasks(make_view(), request({"task_id": task_id}))
+    assert caught.value.status_code == 404
+    lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_detail_page_renders_pinned_revision(monkeypatch):
     task = SimpleNamespace(id=3, title="t", status="todo", version=2)
     monkeypatch.setattr(module.task_service, "get", AsyncMock(return_value=task))

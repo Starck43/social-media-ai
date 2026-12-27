@@ -176,7 +176,6 @@ class SourceAdmin(BaseAdmin, model=Source):
             "platform_id": "ID платформы",
             "source_type": "Тип источника",
             "external_id": "Внешний ID источника",
-            "owner_task_id": "Поиск задачи (lane)",
             "params": "Параметры",
             "last_checked": "Последняя проверка",
             "date_from": "Дата начала сбора",
@@ -185,7 +184,7 @@ class SourceAdmin(BaseAdmin, model=Source):
         },
         **BaseAdmin.column_labels,
     )
-    column_details_exclude_list = ["platform_id"]
+    column_details_exclude_list = ["platform_id", "owner_task_id"]
     # Ownership is actor-derived at creation and must remain read-only here.
     column_labels = {**column_labels, "owner_user_id": "Пользователь для сбора"}
 
@@ -226,7 +225,7 @@ class SourceAdmin(BaseAdmin, model=Source):
             "label": "Тип источника",
             "description": (
                 "Личный профиль, сообщество, канал или чат — тип определяет доступные методы API. "
-                "SEARCH — поисковый запрос ветки задачи (owner_task_id), технический источник"
+                "SEARCH — источник на основе поискового запроса."
             ),
             "choices": SourceType.choices(),
             "coerce": str,
@@ -256,7 +255,6 @@ class SourceAdmin(BaseAdmin, model=Source):
 
     column_formatters_detail = {
         "source_type": lambda m, a: m.source_type.label if m.source_type is not None else "—",
-        "owner_task_id": lambda m, a: str(m.owner_task_id) if m.owner_task_id else "—",
     }
 
     # Use custom templates for create/edit/details to inject per-view JS

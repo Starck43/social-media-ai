@@ -171,6 +171,7 @@ async def test_queue_health_redaction_filters_and_noneditable_evidence():
         default = await client.get("/admin/job/list")
         everything = await client.get("/admin/job/list?queue=all")
         assert default.status_code == everything.status_code == 200
+        assert "Запуск задачи" in default.text and "agent_task_id" not in default.text
         assert f'/details/{clean.id}"' not in default.text and f'/details/{clean.id}"' in everything.text
         assert f'/details/{uncertain.id}"' in default.text and f'/details/{pending.id}"' in default.text
         active = await client.get("/admin/job/list?queue=active")
@@ -186,6 +187,7 @@ async def test_queue_health_redaction_filters_and_noneditable_evidence():
         for action in ("edit", "details"):
             page = await client.get(f"/admin/job/{action}/{uncertain.id}")
             assert page.status_code == 200 and SECRET not in page.text and "Время ожидания истекло" in page.text
+            assert "agent_task_id" not in page.text
             assert "data-job-action=" not in page.text
             editable = await client.get(f"/admin/job/{action}/{clean.id}")
             assert editable.status_code == 200 and 'data-job-action="replay"' in editable.text

@@ -830,7 +830,7 @@ multi-select deletion as one atomic transaction.
 
 ## Universal social task parity (P8-T29)
 
-Under P22, `WorkTaskOpsAdmin` (`/admin/work-task-ops`) exposes redacted plan,
+Under P22, `WorkTaskOpsAdmin` (`/admin/work-tasks`) exposes redacted plan,
 run-now, and pending-decision diagnostics through the canonical task services
 ([P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces)).
 Legacy `AgentTaskAdmin` is hidden (`is_visible = False`) with empty lists and
@@ -838,10 +838,11 @@ a fail-closed `run-now` compatibility redirect that never starts runs.
 
 Task plans follow the shared [ExecutionPlan v1 contract](../agent/AGENT_TASKS_PLAN.md#explicit-task-plans)
 and [composed digest contract](../agent/AGENT_TASKS_PLAN.md#composed-research-and-digest-plans-p8-t40).
-Console forms do not edit collector/runtime evidence or secrets; canonical
-`run-now` uses standard `Idempotency-Key` run admission, and scheduled runs
-generate a digest without auto-sending (external delivery requires a separate
-confirmed action with fresh rights and frozen per-part receipts).
+Console forms do not edit collector/runtime evidence or secrets. The canonical
+`/admin/work-tasks/run` form confirms the displayed plan revision with CSRF and a
+signed, scoped launch receipt carrying the idempotency key. Delivery controls
+remain separate from this console action. The job queue shows the canonical
+run ID when available; a job can exist without a task run.
 
 
 ### Shared platform configuration

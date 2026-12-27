@@ -372,9 +372,8 @@ class JobAdmin(BaseAdmin, model=Job):
         "max_attempts": "Лимит попыток",
     }
     inline_columns = ["id", "job_type", "status", "run_at", "attempts"]
-    column_list = ["id", "tenant_id", "agent_task_id", "job_type", "status", "run_at", "attempts"]
+    column_list = ["id", "tenant_id", "task_run_id", "job_type", "status", "run_at", "attempts"]
     column_details_list = column_list + [
-        "task_run_id",
         "max_attempts",
         "locked_at",
         "started_at",

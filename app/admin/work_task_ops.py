@@ -173,12 +173,7 @@ class WorkTaskOpsAdmin(BaseView):
         raw = request.query_params.get("task_id", "")
         detail = None
         if raw:
-            try:
-                task_id = int(raw)
-            except ValueError:
-                raise HTTPException(404) from None
-            if task_id <= 0:
-                raise HTTPException(404)
+            task_id = _run_task_id(raw, 404)
             try:
                 async with self._scope(request, actor):
                     task = await task_service.get(task_id)

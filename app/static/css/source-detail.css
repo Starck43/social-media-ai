@@ -1,4 +1,4 @@
-body[data-shell-section="sources"] .shell-page-heading {
+body[data-shell-section="sources"] .shell-page-heading:not(:has(~ :is(.source-catalog, .source-workspace-grid))) {
     padding-bottom: 1rem;
     border-bottom: 1px solid var(--color-border);
 }

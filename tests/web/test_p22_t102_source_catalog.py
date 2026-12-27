@@ -190,10 +190,8 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 if check_loading:
                     progress = dialog.locator("[data-connect-progress]")
                     await expect(progress).to_be_visible()
-                    assert await dialog.evaluate(
-                        """el => el.getAnimations({subtree: true})
-                        .every(animation => Number(animation.effect.getComputedTiming().duration) <= 50)"""
-                    )
+                    assert await dialog.evaluate("""el => el.getAnimations({subtree: true})
+                        .every(animation => Number(animation.effect.getComputedTiming().duration) <= 50)""")
                     connect_release.set()
                     await expect(progress).to_be_hidden()
                 await expect(vk.locator('a[href^="/connections/vk/authorize?"]')).to_be_visible()
@@ -265,74 +263,31 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await expect(page.locator("[data-sources-connect-panel]")).to_have_count(0)
             sandbox = page.locator("[data-source-sandbox]")
             await expect(sandbox.locator("[data-source-connect]")).to_have_count(0)
-            await sandbox.locator("[data-unified-task-editor]").click()
-            sandbox_dialog = page.locator("[data-unified-editor-dialog]")
-            await sandbox_dialog.wait_for(state="visible")
+            await sandbox.locator("[data-source-sandbox-toggle]").click()
+            sandbox_panel = page.locator("[data-source-sandbox-panel]")
+            await sandbox_panel.wait_for(state="visible")
             await expect(dialog).to_be_hidden()
-            sandbox_loader = sandbox_dialog.locator("[data-dialog-loader]")
+            assert await page.locator("#source-sandbox-layer").evaluate("d => d.matches(':modal')") is False
+            sandbox_loader = sandbox_panel.locator("[data-source-sandbox-loader]")
             await sandbox_loader.wait_for(state="visible")
-            sandbox_geometry = await sandbox_dialog.evaluate(
-                """el => {
-                    const rect = el.getBoundingClientRect();
-                    const style = getComputedStyle(el);
-                    const loader = el.querySelector("[data-dialog-loader]");
-                    const frame = el.querySelector("iframe");
-                    const loaderRect = loader.getBoundingClientRect();
-                    const frameRect = frame.getBoundingClientRect();
-                    return {
-                        cx: rect.left + rect.width / 2,
-                        cy: rect.top + rect.height / 2,
-                        height: rect.height,
-                        border: [style.borderTopWidth, style.borderRightWidth,
-                            style.borderBottomWidth, style.borderLeftWidth].join(" "),
-                        loaderOverFrame: loaderRect.top === frameRect.top
-                            && loaderRect.height === frameRect.height,
-                    };
-                }"""
-            )
-            assert abs(sandbox_geometry["cx"] - 640) < 2
-            assert abs(sandbox_geometry["cy"] - 400) < 2
-            assert sandbox_geometry["border"] == "1px 1px 1px 1px"
-            assert sandbox_geometry["loaderOverFrame"] is True
             sandbox_release.set()
-            sandbox_frame = page.frame_locator("[data-unified-editor-dialog] iframe")
+            sandbox_frame = page.frame_locator("[data-source-sandbox-frame]")
             await sandbox_frame.locator("[data-vk-sandbox]").wait_for()
             await sandbox_loader.wait_for(state="hidden")
-            sandbox_panel_style = await sandbox_frame.locator("[data-vk-sandbox]").evaluate(
-                """el => {
+            sandbox_panel_style = await sandbox_frame.locator("[data-vk-sandbox]").evaluate("""el => {
                     const style = getComputedStyle(el);
                     return {
                         border: [style.borderTopWidth, style.borderRightWidth,
                             style.borderBottomWidth, style.borderLeftWidth].join(" "),
                         background: style.backgroundColor,
                     };
-                }"""
-            )
+                }""")
             assert sandbox_panel_style["border"] == "0px 0px 0px 0px"
             assert sandbox_panel_style["background"] == "rgba(0, 0, 0, 0)"
-            loaded_geometry = await sandbox_dialog.evaluate(
-                """el => {
-                    const rect = el.getBoundingClientRect();
-                    const header = el.querySelector("header").getBoundingClientRect();
-                    const frame = el.querySelector("iframe").getBoundingClientRect();
-                    return {
-                        height: rect.height,
-                        cx: rect.left + rect.width / 2,
-                        cy: rect.top + rect.height / 2,
-                        fits: rect.height <= 800 - 32 + 1,
-                        frameFitsHeader: Math.abs(rect.height - header.height - frame.height) <= 2,
-                    };
-                }"""
-            )
-            assert loaded_geometry["height"] > sandbox_geometry["height"]
-            assert loaded_geometry["fits"] is True
-            assert loaded_geometry["frameFitsHeader"] is True
-            assert abs(loaded_geometry["cx"] - 640) < 2
-            assert abs(loaded_geometry["cy"] - 400) < 2
-            assert "embedded=1" in (await sandbox_dialog.locator("iframe").get_attribute("src"))
+            assert "embedded=1" in (await sandbox_panel.locator("iframe").get_attribute("src"))
             assert "← К задачам" not in await sandbox_frame.locator("body").inner_text()
-            await sandbox_dialog.locator('header form[method="dialog"] button').click()
-            await sandbox_dialog.wait_for(state="hidden")
+            await sandbox_panel.locator("[data-source-sandbox-close]").click()
+            await sandbox_panel.wait_for(state="hidden")
             await expect(page).to_have_url(catalog_url)
             search = page.locator("[data-source-search]")
             search_box = await search.bounding_box()

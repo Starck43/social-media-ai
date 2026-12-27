@@ -143,3 +143,78 @@ def test_last_source_switch_uses_saved_state_and_keeps_filters(page):
     page.locator("[data-source-search]").fill("")
     expect(page.locator('[data-source-row="connected"]:visible')).to_contain_text("Письма")
     assert requests == ["catalog", "catalog"]
+
+
+@pytest.mark.parametrize("width,theme", [(1440, "dark"), (1440, "light"), (390, "dark")])
+def test_sources_header_unified_filters_and_responsive_sandbox_sidebar(page, width, theme):
+    page.set_viewport_size({"width": width, "height": 850})
+    sources = [_source(7, "Анна Стрижова"), _source(8, "Новости", "telegram", params={"mode": "user"})]
+
+    def respond(route):
+        path = urlsplit(route.request.url).path
+        if path == "/web/sources":
+            return route.fulfill(content_type="text/html", body=catalog(sources))
+        if path == "/web/tasks/discovery/sandbox":
+            return route.fulfill(
+                content_type="text/html",
+                body=(
+                    '<!doctype html><html lang="ru"><body data-shell-section="tasks" data-embedded="1">'
+                    "<section data-vk-sandbox><p>Форма проверки поиска</p></section></body></html>"
+                ),
+            )
+        if path.startswith("/static/") and (ROOT / "app" / path[1:]).is_file():
+            return route.fulfill(path=ROOT / "app" / path[1:])
+        route.abort()
+
+    page.route("**/*", respond)
+    page.goto(HOME)
+    page.evaluate("theme => window.AppTheme.setMode(theme)", theme)
+
+    # Compact transparent "+ Новый" button beside "Источники", no header border/background.
+    new_btn = page.locator("header.shell-page-heading #page-actions a.source-hub-new-btn")
+    expect(new_btn).to_be_visible()
+    expect(new_btn).to_have_text("Новый")
+    expect(new_btn).to_have_attribute("aria-label", "Создать источник")
+    header_metrics = page.evaluate("""() => {
+            const hdr = document.querySelector('header.shell-page-heading');
+            const h1 = document.querySelector('#page-heading');
+            const btn = document.querySelector('a.source-hub-new-btn');
+            return {
+                hdrBg: getComputedStyle(hdr).backgroundColor,
+                hdrBorderBottom: getComputedStyle(hdr).borderBottomWidth,
+                btnBg: getComputedStyle(btn).backgroundColor,
+                gap: Math.round(btn.getBoundingClientRect().left - h1.getBoundingClientRect().right),
+                sameRow: Math.abs(
+                    (h1.getBoundingClientRect().top + h1.getBoundingClientRect().height / 2) -
+                    (btn.getBoundingClientRect().top + btn.getBoundingClientRect().height / 2)
+                ) <= 4,
+            };
+        }""")
+    assert header_metrics["hdrBg"] == "rgba(0, 0, 0, 0)"
+    assert header_metrics["hdrBorderBottom"] == "0px"
+    assert header_metrics["btnBg"] == "rgba(0, 0, 0, 0)"
+    assert 0 <= header_metrics["gap"] <= 14
+    assert header_metrics["sameRow"] is True
+
+    # Unified filter + search card.
+    filter_card = page.locator("[data-source-filters]")
+    expect(filter_card.locator("[data-source-search]")).to_be_visible()
+    expect(filter_card.locator('[data-source-filter="all"]')).to_be_visible()
+
+    # "Проверить поиск" button in "Источники социальных сетей" heading row (not page header).
+    expect(page.locator("header.shell-page-heading [data-source-sandbox]")).to_have_count(0)
+    toggle = page.locator(".source-section-head [data-source-sandbox-toggle]")
+    expect(toggle).to_be_visible()
+    expect(toggle).to_have_text("Проверить поиск")
+    toggle.click()
+
+    panel = page.locator("[data-source-sandbox-panel]")
+    expect(panel).to_be_visible()
+    is_modal = page.locator("#source-sandbox-layer").evaluate("d => d.matches(':modal')")
+    assert is_modal == (width < 1024)
+    expect(page.frame_locator("[data-source-sandbox-frame]").locator("[data-vk-sandbox]")).to_be_visible()
+
+    panel.locator("[data-source-sandbox-close]").click()
+    expect(panel).to_be_hidden()
+    expect(toggle).to_be_focused()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

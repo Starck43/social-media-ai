@@ -192,4 +192,92 @@
     };
     window.addEventListener('resize', closeAllActionMenus, { passive: true });
     window.addEventListener('scroll', closeAllActionMenus, { passive: true, capture: true });
+
+    const workspaceGrid = document.querySelector('[data-source-workspace-grid]');
+    const sandboxToggle = document.querySelector('[data-source-sandbox-toggle]');
+    const sandboxPanel = workspaceGrid?.querySelector('[data-source-sandbox-panel]');
+    const sandboxLayer = sandboxPanel?.closest('dialog');
+    const sandboxClose = sandboxPanel?.querySelector('[data-source-sandbox-close]');
+    const sandboxFrame = sandboxPanel?.querySelector('[data-source-sandbox-frame]');
+    const sandboxLoader = sandboxPanel?.querySelector('[data-source-sandbox-loader]');
+    if (workspaceGrid && sandboxToggle && sandboxPanel && sandboxLayer) {
+        const wide = window.matchMedia('(min-width: 64rem)');
+        let sandboxOpen = false;
+
+        const syncSandboxLayer = () => {
+            if (sandboxLayer.open && (sandboxPanel.hidden || sandboxLayer.matches(':modal') === wide.matches)) {
+                sandboxLayer.close();
+            }
+            if (sandboxPanel.hidden || sandboxLayer.open) return;
+            if (wide.matches) sandboxLayer.open = true;
+            else sandboxLayer.showModal();
+        };
+
+        const ensureSandboxLoaded = () => {
+            if (!sandboxFrame || sandboxFrame.hasAttribute('src')) return;
+            const url = sandboxToggle.dataset.sandboxUrl || '/web/tasks/discovery/sandbox?embedded=1';
+            if (sandboxLoader) sandboxLoader.hidden = false;
+            sandboxFrame.setAttribute('aria-busy', 'true');
+            sandboxFrame.src = url;
+        };
+
+        sandboxFrame?.addEventListener('load', () => {
+            if (sandboxLoader) sandboxLoader.hidden = true;
+            sandboxFrame.setAttribute('aria-busy', 'false');
+            try {
+                if (sandboxFrame.contentDocument?.body) {
+                    sandboxFrame.contentDocument.body.dataset.embedded = '1';
+                }
+            } catch (_) {}
+        });
+
+        const setSandboxOpen = (open, userAction = true, settled = false) => {
+            if (!open && sandboxOpen && userAction && !settled) {
+                sandboxPanel.classList.add('ui-panel-motion', 'ui-panel-away');
+                const animations = sandboxPanel.getAnimations();
+                if (animations.length) {
+                    Promise.allSettled(animations.map(a => a.finished)).then(() => {
+                        if (!sandboxOpen || !sandboxPanel.classList.contains('ui-panel-away')) return;
+                        setSandboxOpen(false, true, true);
+                    });
+                    return;
+                }
+            }
+            sandboxPanel.classList.remove('ui-panel-away');
+            sandboxOpen = open;
+            sandboxPanel.hidden = !open;
+            workspaceGrid.classList.toggle('has-open-sidebar', open);
+            sandboxToggle.setAttribute('aria-expanded', String(open));
+            if (open) {
+                ensureSandboxLoaded();
+                if (userAction) sandboxPanel.classList.add('ui-panel-motion', 'ui-panel-away');
+                syncSandboxLayer();
+                if (sandboxPanel.classList.contains('ui-panel-away')) {
+                    sandboxPanel.getBoundingClientRect();
+                    sandboxPanel.classList.remove('ui-panel-away');
+                }
+                if (userAction) sandboxClose?.focus({ preventScroll: true });
+            } else {
+                syncSandboxLayer();
+                if (userAction) sandboxToggle.focus({ preventScroll: true });
+            }
+        };
+
+        sandboxToggle.addEventListener('click', () => setSandboxOpen(!sandboxOpen));
+        sandboxClose?.addEventListener('click', () => setSandboxOpen(false));
+        sandboxLayer.addEventListener('cancel', event => {
+            event.preventDefault();
+            setSandboxOpen(false);
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || event.defaultPrevented || !sandboxOpen) return;
+            if (document.querySelector('dialog:modal:not(.source-sandbox-layer)')) return;
+            event.preventDefault();
+            setSandboxOpen(false);
+        });
+        wide.addEventListener('change', () => {
+            if (!sandboxOpen) return;
+            syncSandboxLayer();
+        });
+    }
 })();

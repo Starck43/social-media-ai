@@ -214,7 +214,7 @@ html.dark .ui-button-danger-quiet:hover {
     flex-shrink: 0;
 }
 
-body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) {
+body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-shell-section="sources"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub, .source-catalog, .source-workspace-grid)) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
@@ -226,7 +226,7 @@ body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-p
     background: transparent;
 }
 
-body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) .shell-page-title {
+body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-shell-section="sources"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub, .source-catalog, .source-workspace-grid)) .shell-page-title {
     grid-column: 1;
     grid-row: 1;
     flex: 0 1 auto;
@@ -235,11 +235,11 @@ body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-p
     align-items: center;
 }
 
-body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) .shell-page-title h1 {
+body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-shell-section="sources"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub, .source-catalog, .source-workspace-grid)) .shell-page-title h1 {
     line-height: 1.2;
 }
 
-body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) .shell-page-actions {
+body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-shell-section="sources"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub, .source-catalog, .source-workspace-grid)) .shell-page-actions {
     grid-column: 2;
     grid-row: 1;
     justify-self: stretch;
@@ -250,11 +250,11 @@ body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-p
     gap: 8px;
 }
 
-body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) .shell-page-actions > :is(.empty-services-toggle, .scenario-admin-templates-btn) {
+body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-shell-section="sources"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub, .source-catalog, .source-workspace-grid)) .shell-page-actions > :is(.empty-services-toggle, .scenario-admin-templates-btn) {
     margin-inline-start: auto;
 }
 
-body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) .shell-heading-tools {
+body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-shell-section="sources"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub, .source-catalog, .source-workspace-grid)) .shell-heading-tools {
     grid-column: 3;
     grid-row: 1;
     justify-self: end;
@@ -264,7 +264,7 @@ body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-p
 }
 
 @media (max-width: 767px) {
-    body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) {
+    body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-shell-section="sources"]) .shell-page-heading:has(~ :is(.task-hub, .scenario-hub, .source-catalog, .source-workspace-grid)) {
         gap: 8px;
     }
 

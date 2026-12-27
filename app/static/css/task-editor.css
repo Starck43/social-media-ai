@@ -834,10 +834,15 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel {
 }
 
 body[data-shell-section="tasks"][data-embedded="1"]:has([data-vk-sandbox]) {
-    background: var(--color-bg);
+    background: transparent;
+}
+
+body[data-shell-section="tasks"][data-embedded="1"]:has([data-vk-sandbox]) .shell-content {
+    padding: .25rem 0 1.5rem;
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel[data-vk-sandbox] {
+    padding: 0;
     border: 0;
     border-radius: 0;
     background: transparent;

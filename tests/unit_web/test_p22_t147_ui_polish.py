@@ -192,8 +192,8 @@ def test_task_and_scenario_headers_share_backgroundless_layout_and_compact_trans
     assert "background: transparent;" in btn_rule
     assert "height: 30px;" in btn_rule
     heading_rule = ui_css.split(
-        'body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) '
-        ".shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) {",
+        'body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-shell-section="sources"]) '
+        ".shell-page-heading:has(~ :is(.task-hub, .scenario-hub, .source-catalog, .source-workspace-grid)) {",
         1,
     )[1].split("}", 1)[0]
     assert "background: transparent;" in heading_rule

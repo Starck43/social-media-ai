@@ -114,6 +114,16 @@ async def delete_note(task_id: int, note_id: UUID):
         return await _history(session, task, identity)
 
 
+async def has_visible_notes(session, task, actor_id) -> bool:
+    c = task_notes.c
+    visible = and_(
+        c.tenant_id == task.tenant_id,
+        c.task_id == task.id,
+        or_(and_(~c.team, c.author_id == actor_id), and_(c.team, task.visibility != "private")),
+    )
+    return (await session.execute(select(c.id).where(visible).limit(1))).first() is not None
+
+
 async def _history(session, task, identity, *, focus=None, before=None):
     actor_id = identity[1]
     c = task_notes.c

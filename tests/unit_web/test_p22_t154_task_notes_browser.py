@@ -195,7 +195,7 @@ def test_thread_reply_edit_and_confirmed_delete_with_no_stub(width, theme):
 
 @pytest.mark.parametrize("width,mode", [(1440, "reply"), (390, "edit")])
 def test_notes_keep_draft_in_memory_and_revalidate_on_reopen(width, mode):
-    html = render(query={"tab": "manage"}, task_overrides={"visibility": "shared"})
+    html = render(query={"tab": "manage"}, task_overrides={"visibility": "shared", "has_notes": True})
     first, second = str(uuid4()), str(uuid4())
     initial_version = "2026-01-01T12:00:00+00:00"
     parent = {

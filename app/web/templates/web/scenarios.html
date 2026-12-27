@@ -4,7 +4,20 @@
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сценарии{% endblock %}
 {% block page_heading %}Сценарии{% endblock %}
-{% block page_actions %}{% if not has_scenarios %}{{ services_panel_toggle() }}{% endif %}{% endblock %}
+{% block page_actions %}
+{% set _can_create = can_create if can_create is defined else (perms and perms.can('agentscenario', 'create')) %}
+{% if _can_create %}
+<a href="/web/scenarios/new" class="ui-button ui-header-create-btn scenario-hub-new-btn" aria-label="Создать сценарий" title="Создать сценарий">
+    {{ icon('plus') }}<span>Новый</span>
+</a>
+{% if is_superuser | default(false) %}
+<a href="/admin/scenario-template/list" class="ui-button ui-button-quiet scenario-admin-templates-btn">
+    {{ icon('sliders') }}<span>Шаблоны в админке</span>
+</a>
+{% endif %}
+{% endif %}
+{% if not has_scenarios %}{{ services_panel_toggle() }}{% endif %}
+{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
@@ -20,21 +33,6 @@
 {% set can_discuss = user and tenant and request and request.query_params.get('embedded') != '1'
                      and section != 'chat' and perms and perms.can_open_chat and perms.can('agentscenario', 'view') %}
 {% set group_icons = {'social': 'mentions', 'mail': 'inbox', 'documents': 'document', 'general': 'sparkles'} %}
-
-{% if can_create_btn %}
-<template x-data="{}" x-teleport="#page-actions">
-    <div class="shell-page-actions">
-        {% if is_superuser | default(false) %}
-        <a href="/admin/scenario-template/list" class="ui-button ui-button-quiet">
-            {{ icon('sliders') }}<span>Шаблоны в админке</span>
-        </a>
-        {% endif %}
-        <a href="/web/scenarios/new" class="ui-button ui-button-primary">
-            {{ icon('plus') }}<span>Создать сценарий</span>
-        </a>
-    </div>
-</template>
-{% endif %}
 
 <div class="scenario-hub" x-data="scenarioList()">
     <p class="scenario-hub-lead">

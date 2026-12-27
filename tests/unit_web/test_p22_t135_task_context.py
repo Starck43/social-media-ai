@@ -137,8 +137,8 @@ def test_type_revision_badge_and_right_toggle_are_in_the_correct_blocks():
     )
     assert soup.select_one("#task-edit-description")["rows"] == "5"
     assert soup.select_one("[data-hide-manual-preview][hidden]")
-    toggle = soup.select_one(".shell-heading-tools > [data-task-context-toggle]")
-    assert toggle.find_next_sibling().select_one("button.shell-bell")
+    assert soup.select_one("[data-task-context-toggle]") is None
+    assert soup.select_one("[data-dialog-context-toggle]") is None
 
 
 def test_non_editor_does_not_inherit_hidden_setup_or_chat_launchers():
@@ -258,18 +258,17 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
             page.goto("https://task.test/web/tasks")
             page.get_by_role("link", name="Открыть карточку").click()
             card = page.frame_locator("[data-unified-editor-dialog] > iframe")
-            toggle = page.locator("[data-dialog-context-toggle]")
+            expect(page.locator("[data-dialog-context-toggle]")).to_have_count(0)
+            expect(page.locator(".task-dialog-back-icon")).to_be_visible()
+            expect(page.locator(".task-dialog-close-icon")).to_be_hidden()
         else:
             page.goto("https://task.test/web/tasks/135?edit=1")
             card = page
-            toggle = card.locator("[data-task-context-toggle]")
         assert card.locator("html").evaluate("el => el.classList.contains('dark')") == dark
-        if embedded:
-            expect(card.locator("[data-task-context-toggle]")).to_be_hidden()
+        expect(card.locator("[data-task-context-toggle]")).to_have_count(0)
         method = card.locator("[data-methodology-sidebar]")
         context = card.locator("[data-task-context-panel]")
         expect(method).to_be_hidden()
-        expect(toggle).to_have_attribute("aria-expanded", "false")
         instructions = card.locator("[data-methodology-toggle]")
         instructions.click()
         expect(method).to_be_visible()
@@ -279,13 +278,17 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
             expect(
                 card.locator('.task-instructions-layer[aria-labelledby="task-methodology-title"][open]:not(:modal)')
             ).to_have_count(1)
-            assert method.evaluate("""e => {
+            expected_border = "0px" if embedded else "1px"
+            assert method.evaluate(
+                """(e, expectedBorder) => {
                 const grid = e.closest("[data-task-workspace-grid]");
                 const tabs = grid.querySelector(".task-drawer-tabs").getBoundingClientRect();
-                return getComputedStyle(grid).borderTopWidth === "1px" &&
+                return getComputedStyle(grid).borderTopWidth === expectedBorder &&
                     e.getBoundingClientRect().right >= grid.getBoundingClientRect().right - 1 &&
-                    tabs.top > grid.getBoundingClientRect().top + 6;
-            }""")
+                    tabs.top >= grid.getBoundingClientRect().top;
+            }""",
+                expected_border,
+            )
         page.keyboard.press("Escape")
         expect(method).to_be_hidden()
         expect(instructions).to_be_focused()
@@ -300,43 +303,23 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
         expect(preview).to_be_visible()
         assert card.locator("[data-inline-schedule] [data-sched-cron]").input_value() == "0 9 * * *"
 
+        if embedded:
+            header_h_edit = page.locator("[data-unified-editor-dialog] > header").bounding_box()["height"]
+
         card.get_by_role("tab", name="Управление").click()
         expect(context).to_be_hidden()
-        expect(toggle).to_have_attribute("aria-label", "Открыть: Сроки выполнения")
-        toggle.click()
-        expect(context.get_by_text("Следующий запуск")).to_be_visible()
-        layer_type = ":modal" if narrow else ":not(:modal)"
-        layer = card.locator(f"#task-tab-context[open]{layer_type}")
-        expect(layer).to_have_count(1)
-        if narrow:
-            assert card.locator("html").evaluate("e => getComputedStyle(e).overflow") == "hidden"
-        page.keyboard.press("Escape")
-        expect(context).to_be_hidden()
-        expect(toggle).to_be_focused()
+        if embedded:
+            assert (
+                abs(page.locator("[data-unified-editor-dialog] > header").bounding_box()["height"] - header_h_edit) <= 1
+            )
 
         card.get_by_role("tab", name="Результаты").click()
         expect(card.get_by_text("Проверенный результат: все")).to_be_visible()
-        toggle.click()
-        expect(layer).to_have_count(1)
-        context.get_by_role("button", name="Запуск №44", exact=False).click()
-        expect(card.get_by_text("Проверенный результат: 44")).to_be_visible()
-        if narrow:
-            expect(toggle).to_be_focused()
-            toggle.click()
-        context.get_by_role("button", name="Запуск №45", exact=False).click()
-        expect(card.get_by_text("Результаты этого запуска недоступны. Показаны все доступные запуски.")).to_be_visible()
-        expect(card.get_by_text("Проверенный результат: все")).to_be_visible()
-        expect(card.get_by_text("Проверенный результат: 44")).to_have_count(0)
-        if narrow:
-            toggle.click()
-        expect(context.get_by_role("button", name="Запуск №44", exact=False)).to_have_attribute("aria-pressed", "false")
-        expect(context.get_by_role("button", name="Все запуски")).to_have_attribute("aria-pressed", "true")
-        expect(context.get_by_role("button", name="Запуск №45", exact=False)).to_have_attribute("aria-pressed", "false")
-        context.get_by_role("button", name="Все запуски").click()
-        expect(card.get_by_text("Проверенный результат: все")).to_be_visible()
-        if not narrow:
-            # Switching tabs closes an open desktop context without clearing the dirty edit pane.
-            expect(context).to_be_visible()
+        if embedded:
+            assert (
+                abs(page.locator("[data-unified-editor-dialog] > header").bounding_box()["height"] - header_h_edit) <= 1
+            )
+
         card.get_by_role("tab", name="Редактировать").click()
         expect(context).to_be_hidden()
         expect(method).to_be_hidden()
@@ -346,17 +329,10 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
         card.get_by_role("tab", name="Чат с агентом").click()
         frame = card.frame_locator("[data-hub-agent-frame]")
         expect(frame.locator("textarea")).to_have_value("Мой набросок")
-        toggle.click()
-        questions = context.locator("[data-task-chat-suggestions] button")
-        expect(questions).to_have_count(3)
-        labels = questions.all_text_contents()
-        questions.first.click()
-        prompt = "Помоги составить план выполнения этой задачи с учётом её текущих настроек. Пока ничего не меняй."
-        expect(frame.locator("textarea")).to_have_value(re.compile(r"^Мой набросок\s+" + re.escape(prompt) + r"\s*$"))
-        expect(frame.get_by_role("status")).to_be_empty()
-        if not narrow and context.is_visible():
-            context.get_by_role("button", name="Скрыть").click()
-        expect(context).to_be_hidden()
+        if embedded:
+            assert (
+                abs(page.locator("[data-unified-editor-dialog] > header").bounding_box()["height"] - header_h_edit) <= 1
+            )
         if not embedded:
             launcher = page.locator("[data-chat-dock-toggle]")
             expect(launcher).to_be_hidden()
@@ -364,8 +340,9 @@ def test_detail_panel_switches_tabs_saves_draft_selection_and_reuses_dock_questi
             expect(launcher).to_be_visible()
             launcher.click()
             dock = page.locator("[data-chat-dock]")
-            expect(dock.locator("[data-dock-suggestions] button")).to_have_text(labels)
-            dock.locator("[data-dock-suggestions] button").first.click()
+            dock_buttons = dock.locator("[data-dock-suggestions] button")
+            expect(dock_buttons).to_have_count(3)
+            dock_buttons.first.click()
             assert "Помоги составить план" in dock.locator("[data-dock-input]").input_value()
         assert not any(method == "POST" for method, _ in received)
         assert any("conversation=task:135" in url for _, url in received)
@@ -437,29 +414,32 @@ def test_run_filter_revalidates_scope_and_never_reuses_stale_markup(case):
         page.goto("https://task.test/web/tasks/135")
         page.get_by_role("tab", name="Результаты").click()
         expect(page.get_by_text("Исходный список")).to_be_visible()
-        page.locator("[data-task-context-toggle]").click()
-        filter_44 = page.locator('[data-task-results-filter="44"]')
-        filter_44.click()
+        panel = page.locator("[data-task-results-panel]")
+        panel.evaluate(
+            'p => p.dispatchEvent(new CustomEvent("task-results:load", {bubbles: true, detail: {runId: "44"}}))'
+        )
         expect(page.get_by_text("Старый результат")).to_be_visible()
-        expect(filter_44).to_have_attribute("aria-pressed", "true")
-        filter_45 = page.locator('[data-task-results-filter="45"]')
         if case == "race_delayed_all":
             with page.expect_request(
                 lambda r: urlsplit(r.url).path == "/web/tasks/135/results" and "run_id=" not in r.url
             ):
-                filter_45.click()
-            filter_44.click()
+                panel.evaluate(
+                    'p => p.dispatchEvent(new CustomEvent("task-results:load", {bubbles: true, detail: {runId: "45"}}))'
+                )
+            panel.evaluate(
+                'p => p.dispatchEvent(new CustomEvent("task-results:load", {bubbles: true, detail: {runId: "44"}}))'
+            )
         else:
-            filter_45.click()
+            panel.evaluate(
+                'p => p.dispatchEvent(new CustomEvent("task-results:load", {bubbles: true, detail: {runId: "45"}}))'
+            )
 
         status = page.locator("[data-task-results-filter-status]")
         if case == "fresh_all":
             expect(status).to_have_text("Результаты этого запуска недоступны. Показаны все доступные запуски.")
             expect(page.get_by_text("Обновлённые результаты")).to_be_visible()
-            expect(page.locator('[data-task-results-filter=""]')).to_have_attribute("aria-pressed", "true")
         else:
             expect(status).to_have_text("Результаты задачи недоступны.")
-            expect(page.locator('[data-task-results-filter][aria-pressed="true"]')).to_have_count(0)
             expect(page.get_by_text("Обновлённые результаты")).to_have_count(0)
             expect(page.get_by_text("Вход в систему")).to_have_count(0)
         expect(page.get_by_text("Старый результат")).to_have_count(0)

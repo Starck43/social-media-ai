@@ -432,7 +432,8 @@ async def _perform_step(session, run, plan, methodology, step, outputs, search=N
                         for resource in resources
                         if (pin := resource.selection.vk_access) is not None and pin.mode == "user"
                     }
-                    with canonical_collection_renewal(recheck, pins):
+                    search_sessions = (search.get("vk") or {}) if search is not None else None
+                    with canonical_collection_renewal(recheck, pins, search_sessions=search_sessions):
                         return await operation(session, context, step, inputs, resources)
                 return await operation(session, context, step, inputs, resources)
     except (PermissionError, PlannerUnavailable):

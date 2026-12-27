@@ -12,7 +12,6 @@ sections of [alembic.ini](../alembic.ini) use the same release graph.
 | `task_note_threads.py` | Upgrade and downgrade implementation for revision `0001`. |
 | `bridges/search_labels_0191.py` | The [existing database upgrade tool](../scripts/ops/upgrade_existing.py) and the historical 0191 test revision. |
 | `bridges/p22t96_ownership.py` | Historical revision 0176 and ownership rehearsal tests. |
-| `bridges/action_audit_0118.py` | Retained Q-14 bridge and rehearsal tools. These target `0117 → baseline_0118`; they are not a supported upgrade path from the current checkout. |
 
 [Historical fixtures](../tests/fixtures/historical/) are not in the release
 graph and must not be used to upgrade a deployed database. For an older marker,

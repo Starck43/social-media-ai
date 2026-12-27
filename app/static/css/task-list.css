@@ -1,24 +1,5 @@
-/* Unified /tasks/ workspace layout using base theme.css (slate + cyan) tokens */
-body[data-shell-section="tasks"] .shell-content {
-    box-sizing: border-box;
-    width: 100%;
-    max-width: 74rem;
-    margin-inline: auto;
-}
-
-/* Keep the scrollbar flush with the right edge of the window on large screens. */
-@media (min-width: 64rem) {
-    body[data-shell-section="tasks"] .shell-content {
-        max-width: none;
-    }
-
-    body[data-shell-section="tasks"] .shell-content:not(:has(.task-workspace-grid.has-open-sidebar)) > :is(.shell-page-heading, .task-hub, .task-editor--detail) {
-        box-sizing: border-box;
-        width: 100%;
-        max-width: 74rem;
-        margin-inline: auto;
-    }
-}
+/* Unified /tasks/ workspace layout using base theme.css (slate + cyan) tokens.
+   Main container width & smooth right-sidebar expansion live in shell.css. */
 
 /* Page heading and compact header CTA live in ui.css (.ui-header-create-btn). */
 

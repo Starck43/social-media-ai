@@ -55,3 +55,38 @@ async def test_retirement_report_requires_complete_guards_and_no_routine_leads()
         assert await _retired_storage_dependencies(db) == {**expected, "routine_leads": 1, "catalog_matches": False}
         await point.rollback()
     assert await storage_review() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.tenancy
+@pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
+@pytest.mark.parametrize(
+    "damage",
+    [
+        (
+            "ALTER TABLE t12_drill.maintenance_schedules RENAME TO original_cursors",
+            "CREATE VIEW t12_drill.maintenance_schedules AS SELECT * FROM t12_drill.original_cursors",
+        ),
+        (
+            "ALTER TABLE t12_drill.maintenance_schedules RENAME TO original_cursors",
+            "CREATE TABLE t12_drill.maintenance_schedules (id integer PRIMARY KEY)",
+        ),
+        ("ALTER TABLE t12_drill.maintenance_schedules DROP COLUMN last_job_id",),
+        ("ALTER TABLE t12_drill.maintenance_schedules ALTER COLUMN next_run_at DROP NOT NULL",),
+        ("ALTER TABLE t12_drill.maintenance_schedules ALTER COLUMN definition_hash TYPE varchar(128)",),
+        ("ALTER TABLE t12_drill.maintenance_schedules DROP CONSTRAINT uq_maintenance_workspace_name",),
+        ("ALTER TABLE t12_drill.maintenance_schedules DROP CONSTRAINT maintenance_schedules_tenant_id_fkey",),
+    ],
+    ids=["view", "placeholder", "lost-receipt", "nullable-due", "hash-type", "duplicate-owners", "tenant-fk"],
+)
+async def test_retirement_requires_physical_maintenance_cursors(damage):
+    async with async_session_maker() as db:
+        await _check_target(db)
+        point = await db.begin_nested()
+        await contract_schedules(db)
+        assert (await _retired_storage_dependencies(db))["catalog_matches"]
+        for statement in damage:
+            await db.execute(text(statement))
+        assert not (await _retired_storage_dependencies(db))["catalog_matches"]
+        await point.rollback()
+    assert (await storage_review())["catalog_matches"]

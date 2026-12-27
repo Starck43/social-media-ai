@@ -659,9 +659,8 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         # Plan values, source summaries and the scenario reference follow the same
         # actor rights as the editor: only an editor who may view sources sees
         # the detail; everyone else gets the coarse automation kind.
-        plan_values, sources = await read_editor_plan(
-            session, row, identity=identity, detail=await may_edit_plan(session, row, identity)
-        )
+        can_edit_plan = await may_edit_plan(session, row, identity)
+        plan_values, sources = await read_editor_plan(session, row, identity=identity, detail=can_edit_plan)
         paused_by_username = None
         if item.paused_by_user_id:
             paused_by_username = await session.scalar(select(User.username).where(User.id == item.paused_by_user_id))
@@ -705,6 +704,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "run_revision": sc_info.get("run_revision"),
             "paused_by_username": paused_by_username or "",
             "plan_values": plan_values,
+            "can_edit_plan": can_edit_plan,
             "editor_draft": editor_draft,
             "source_names": [source["name"] for source in sources],
             "sources": sources,

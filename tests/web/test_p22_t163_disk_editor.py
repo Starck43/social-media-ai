@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient, MockTransport, Response
 from playwright.async_api import async_playwright, expect
 
 from app.core.database import async_session_maker
+from app.integrations.file_workspace.yandex_disk import MetadataError
 from app.main import create_application
 from app.models import WorkspaceConnection
 from app.models.managers.workspace_connection_manager import workspace_connections
@@ -105,6 +106,27 @@ async def test_manual_folder_requires_explicit_successful_check(workspace, monke
                 await yandex_reader.verify_yandex_root(
                     tenant_id=workspace.tenants[1].id, actor_id=workspace.user.id, connection_id=cid
                 )
+        with workspace.scope():
+            target = dict(tenant_id=tenant, actor_id=workspace.user.id)
+            whole = await create_yandex_connection(**target, label="Whole", root="disk:/", oauth_token=token)
+            with pytest.raises(MetadataError, match="select_subfolder"):
+                await yandex_reader.verify_yandex_root(**target, connection_id=whole["id"])
+            await workspace_connections.disable(**target, connection_id=whole["id"])
+        with workspace.scope():
+            async with async_session_maker() as session, session.begin():
+                row = await session.get(WorkspaceConnection, cid)
+                row.config = {
+                    "file_policy": {
+                        "version": 1,
+                        "root": "/work",
+                        "restrictions": [{"path": "/work", "deny": ["list"]}],
+                    }
+                }
+            with pytest.raises(PermissionError):
+                await yandex_reader.verify_yandex_root(**target, connection_id=cid)
+            async with async_session_maker() as session, session.begin():
+                row = await session.get(WorkspaceConnection, cid)
+                row.config = {"file_policy": {"version": 1, "root": "/work", "restrictions": []}}
         assert calls == []
         assert (await client.post(check, data={"_csrf": csrf})).status_code == 303
         with workspace.scope():

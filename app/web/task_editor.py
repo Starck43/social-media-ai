@@ -1489,6 +1489,10 @@ async def load_editor_task(task_id, *, session=None):
     item = task_service.project(task)
     stored = await execution_plan_service._revision(session, task)
     values = _decode_editor_plan(stored)
+    if values.get("task_type") == "documents" and not (
+        _allowed("plannertask", ActionType.VIEW) and _allowed("source", ActionType.VIEW)
+    ):
+        raise PermissionError("source_view_required")
     if values.get("task_type") == "social":
         source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
         if source_ids:

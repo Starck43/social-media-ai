@@ -670,7 +670,11 @@
                             <span>{{ automation_type_label }}</span>
                             <span class="task-hub-pill task-hub-pill--scenario">Настроено</span>
                         </div>
-                        {% if social_instruction_action %}
+                        {% if editable and task.get('can_edit_plan') and plan_values.get('task_type') == 'documents' %}
+                        <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=documents{% if embedded_editor %}&amp;embedded=1{% endif %}">
+                            {{ icon('sliders') }}<span>Настроить папку диска</span>
+                        </a>
+                        {% elif social_instruction_action %}
                         <div class="task-panel-actions">
                             {% if has_type_settings %}
                             <button type="button" class="task-methodology-toggle-btn" data-type-toggle hidden
@@ -687,6 +691,13 @@
                     </div>
 
                     <dl class="task-editor-facts">
+                        {% if plan_values.get('task_type') == 'documents' %}
+                        {% if plan_values.get('disk_limit') %}
+                        <div><dt>Лимит за запуск</dt><dd>{{ plan_values.disk_limit }}</dd></div>
+                        {% elif editable and task.get('can_edit_plan') %}
+                        <div><dt>Папка диска</dt><dd>Нет доступа. Проверьте подключение или выберите другую папку.</dd></div>
+                        {% endif %}
+                        {% else %}
                         <div class="task-editor-fact-scenario">
                             <dt>Сценарий</dt>
                             <dd>
@@ -694,6 +705,7 @@
                                 {% if not social_instruction_action %}{{ instructions_launcher(methodology_panel | default(none)) }}{% endif %}
                             </dd>
                         </div>
+                        {% endif %}
                         {% if task.get('platform_label') %}
                         <div>
                             <dt>Платформа</dt>

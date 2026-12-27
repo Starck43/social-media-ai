@@ -130,6 +130,8 @@ async def collect_telegram_discovery(session, context, step, inputs, resources, 
                     ) from None
                 coverage.append({"source_id": source.id, "lane": lane, "status": "unavailable"})
                 continue
+            if getattr(context, "scheduled_task_id", None) is not None and matches.get("limited"):
+                raise TaskStepUnavailable("social_collection_limit", provider="telegram", connection_id=_pin.grant_id)
             entities = matches["entities"]
             collected = 0
             # A person's discovery result is profile metadata, not a public

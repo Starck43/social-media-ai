@@ -129,6 +129,8 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
             if matches["city_ambiguous"]:
                 coverage.append({"source_id": source.id, "lane": lane, "status": "unavailable"})
                 continue
+            if getattr(context, "scheduled_task_id", None) is not None and matches.get("limited"):
+                raise TaskStepUnavailable("social_collection_limit", provider="vk", connection_id=pin.credential_id)
             entities = matches["entities"]
             # The collector checks the visibility of automatically found walls
             # and filters restricted posts before expanding their comments.

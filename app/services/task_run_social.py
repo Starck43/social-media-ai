@@ -102,11 +102,6 @@ def _scheduled_window(context, step):
     return start, min(origin + timedelta(days=7), target), target
 
 
-class SearchWindowFull(Exception):
-    def __init__(self, selection):
-        self.selection = selection
-
-
 def _connection(selection):
     if selection.vk_access is not None:
         return {"provider": "vk", "connection_id": selection.vk_access.credential_id}
@@ -394,8 +389,13 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 and ((comments is None and result.get("parent_count", 0)) or (comments and comments.get("errors")))
             )
             if scheduled_bounds is not None:
-                if result.get("limit_reached"):
-                    raise SearchWindowFull(selection)
+                lanes = (comments, result.get("candidates"), result.get("profiles"))
+                if result.get("limit_reached") or any(
+                    lane.get("limit_reached") or lane.get("per_post_limit_reached") for lane in lanes if lane
+                ):
+                    # A newest-first cap proves nothing about the older prefix.
+                    # Stop before downstream work. Only the owner may continue.
+                    raise TaskStepUnavailable("social_collection_limit", **_connection(selection))
                 if (
                     result.get("public_coverage_limited")
                     or comments_incomplete
@@ -405,14 +405,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                         and result.get("parent_count")
                         and result.get("candidates") is None
                     )
-                    or any(
-                        lane.get("errors")
-                        or lane.get("error_code")
-                        or lane.get("limit_reached")
-                        or lane.get("per_post_limit_reached")
-                        for lane in (comments, result.get("candidates"), result.get("profiles"))
-                        if lane
-                    )
+                    or any(lane.get("errors") or lane.get("error_code") for lane in lanes if lane)
                 ):
                     raise TaskStepUnavailable("social_collection_incomplete", **_connection(selection))
             if (
@@ -761,32 +754,21 @@ async def read_posts(session, context, step, inputs, resources):
     if start >= end:
         result = StepOutput([], 0)
     else:
-        # Newest-first pages cannot certify the older prefix when truncated.
-        # Narrow the upper bound for ALL feeds; only the verified interval may
-        # reach analysis or the durable worker checkpoint.
-        attempts = 8 if sum(s.operation == "social.collect" for s in context.plan.steps) == 1 else 1
-        for attempt in range(attempts):
-            try:
-                result = await _read_posts(
-                    session,
-                    context,
-                    step,
-                    inputs,
-                    resources,
-                    read=partial(_read_sources, scheduled_bounds=(start, end)),
-                )
-                break
-            except SearchWindowFull as full:
-                seconds = int((end - start).total_seconds()) // 2
-                if not seconds or attempt + 1 == attempts:
-                    raise TaskStepUnavailable("social_collection_limit", **_connection(full.selection)) from None
-                end = start + timedelta(seconds=seconds)
+        result = await _read_posts(
+            session,
+            context,
+            step,
+            inputs,
+            resources,
+            read=partial(_read_sources, scheduled_bounds=(start, end)),
+        )
         if not result.coverage:
             raise TaskStepUnavailable("social_collection_unavailable")
         for item in result.coverage:
             if item.get("status") == "unavailable" or item.get("limited"):
                 selection = next(r.selection for r in resources if r.selection.resource_id == item["source_id"])
-                raise TaskStepUnavailable("social_collection_incomplete", **_connection(selection))
+                code = "social_collection_limit" if item.get("limited") else "social_collection_incomplete"
+                raise TaskStepUnavailable(code, **_connection(selection))
         ids = {item_id for _, item_id in result.output}
         if ids:
             locked = await session.scalars(

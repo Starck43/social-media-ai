@@ -565,6 +565,8 @@ class ContentCollector:
                 except Exception:  # noqa: BLE001 — comments never fail the post batch
                     logger.warning("collection_comments_failed error_code=comments_operation_failed")
                     comments = None
+                if scheduled and comments is not None and comments.limit_reached:
+                    return {"limit_reached": True}
                 if comments is not None and comments.items:
                     _attach_parent_context(content, comments.items)
                     content = list(content) + list(comments.items)
@@ -583,6 +585,8 @@ class ContentCollector:
                 except Exception:  # noqa: BLE001 — candidates never fail the post batch
                     logger.warning("collection_candidates_failed error_code=candidates_operation_failed")
                     candidates = None
+            if scheduled and candidates is not None and candidates.limit_reached:
+                return {"limit_reached": True}
             if candidates is not None and getattr(candidates, "by_post", None):
                 for item in content:
                     if not isinstance(item, dict) or str(item.get("content_type") or "post").lower() == "comment":

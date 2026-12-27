@@ -33,7 +33,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T160](docs/tasks/p22-t160.md) Threaded replies, edit and delete for task notes — **IN_PROGRESS** · Dot · `Sentinel_2fdc45b1c5748191bb46d85cab9538b9` · `P2` · `C3`
 
 
 
@@ -103,6 +102,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Owner or provider gates
 
+* [P22-T160](docs/audit/p22/p22-t160.md#rollout-boundary) — Before upgrading a populated working database to `0001`, verify backup restore with the previous image, roles and original keys; populated downgrade refuses. Working deployment requires separate approval.
+
 * [P22-T155](docs/audit/p22/p22-t155.md#rollout-boundary) — Before applying 0191 to working data, independently inventory skipped labels and verify a pre-upgrade backup and restore. Populated downgrade deliberately refuses; working-schema application requires separate owner approval.
 
 * [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review under T85.
@@ -141,4 +142,3 @@ C4 (cross-system) to C5 (split and verify in stages).
 ## [P20](docs/phases/p20-proactive-assistant.md)
 ## [P21](docs/phases/p21-ai-operations.md)
 ## [P22](docs/phases/p22-universal-tasks.md)
-

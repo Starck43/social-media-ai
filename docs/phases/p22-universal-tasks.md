@@ -207,6 +207,6 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 156. [P22-T156 — Shared disclosures, monitoring instructions and task chat](../audit/p22/p22-t156.md). **DONE** (2026-12-25; accepted `1901cd08`, merged `b43f691b`, [#763](https://github.com/Starck43/social-media-ai/pull/763)). [Archived card](../archive/tasks/p22-t156.md).
 157. [P22-T157](../audit/p22/p22-t157.md) — DONE 2026-12-26. Retired obsolete schedule readers and verified canonical job settlement at `6121b3d1b`.
 158. [P22-T158](../audit/p22/p22-t158.md) — DONE 2026-12-26. Per-platform social collection, entity-only catalog and explicit MAX bot chats at `f2886d324`.
-160. [P22-T160 — Task note replies, edits and deletion](../tasks/p22-t160.md).
+160. [P22-T160 — Task note replies, edits and deletion](../audit/p22/p22-t160.md) — DONE 2026-12-28 MSK, merged via #769 at `df34cf4b`. [Archived card](../archive/tasks/p22-t160.md).
 162. [P22-T162](../audit/p22/p22-t162.md) — Platform-aware wizard and collection sidebar, DONE 2026-12-27.
 163. [P22-T163](../audit/p22/p22-t163.md) — DONE 2026-12-27. Verified cloud folders and explicit rebinding for document tasks at `19733ba2c`. [Archived card](../archive/tasks/p22-t163.md).

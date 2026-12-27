@@ -33,6 +33,7 @@
 {% set can_plan_event = event_context|default(false) and editable and task.status in ('todo', 'in_progress')
     and not has_configured_plan and not task.get('has_scenario') and not task.get('trigger') and not task.get('recurrence')
     and task.get('recurrence_source', 'planner') == 'planner' and editor_draft.get('task_type', 'manual') == 'manual' %}
+{% set has_source_launcher = can_plan_event %}
 {% set has_scenario = task.get('has_scenario') or (task.get('scenario_name') | default('') | trim != '') or (plan_values.get('task_type') == 'social') %}
 {% set delegation = actions.actions | selectattr('reference', 'equalto', 'delegate_task') | first | default(none) %}
 {% set dialog = actions.actions | selectattr('reference', 'equalto', 'open_task_chat') | first | default(none) %}
@@ -106,6 +107,7 @@
 {% if can_plan_event %}
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
+<script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
 <script defer src="{{ static_v('js/source-connect.js') }}"></script>
 <script defer src="{{ static_v('js/task-event.js') }}"></script>
 {% endif %}
@@ -138,7 +140,6 @@
 {% endblock %}
 
 {% block content %}
-{% if can_plan_event %}{% include "web/_source_connect_dialog.html" %}{% endif %}
 {% if embedded_editor %}
 <style>
     body[data-shell-section="tasks"] .shell-layout { display: block; height: auto; min-height: 100%; overflow: visible; }

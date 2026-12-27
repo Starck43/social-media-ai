@@ -12,7 +12,7 @@
             <legend class="task-editor-label">Календарь для записи</legend>
             <div data-event-destinations></div>
             <template data-event-choice>
-                <label class="flex items-center gap-2 text-sm break-all">
+                <label class="ui-choice-control text-sm break-all">
                     <input type="radio" name="connection_id" required>{{ choice_check() }}
                     <span data-event-label></span>
                 </label>
@@ -20,10 +20,10 @@
         </fieldset>
         <details data-event-connections>
             <summary class="ui-button ui-button-quiet">Подключить календарь или обновить доступ</summary>
-            <div class="source-services">
+            <div class="task-editor-inline-actions">
                 {% for service, label in [('google_calendar', 'Google Календарь'), ('yandex_calendar', 'Яндекс Календарь')] %}
-                <button type="button" class="ui-button ui-button-quiet source-connector"
-                        data-dialog-open="source-connect-dialog" data-source-connect="{{ service }}">
+                <button type="button" class="ui-button ui-button-quiet"
+                        data-dialog-open="source-connect-dialog" data-source-connect="{{ service }}" data-connect-title="{{ label }}">
                     {{ icon('calendar') }}<span data-service-title>{{ label }}</span>
                 </button>
                 {% endfor %}

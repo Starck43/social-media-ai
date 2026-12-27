@@ -14,9 +14,10 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.admin.csrf import CSRFTokenManager
 from app.core.database import async_session_maker
+from app.integrations.oauth.service import OAuthFlowError
 from app.models import BusinessCommand, WorkspaceConnection
 from app.models.calendar import CalendarChoice, CalendarEvent
-from app.models.planner import PlannerTask, Task, TaskSourceLink
+from app.models.planner import PlannerTask, Task, TaskPlanRevision, TaskSourceLink
 from app.services.calendar.contracts import WritePreview
 from app.services.calendar.service import CAPABILITY, CalendarService, calendar_service
 from app.services.calendar.task_events import TaskEvent, continuation, destinations, preview_task_event
@@ -25,6 +26,7 @@ from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_se
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.web.task_surface import router
 from tests.calendar.test_p16_t03_t04_service_db import (  # noqa: F401
+    RefreshOAuth,
     calendar_test_schema_gate,
     calendar_world,
     connection,
@@ -270,3 +272,51 @@ async def test_local_save_and_explicit_http_confirmation(calendar_world, enabled
             async with async_session_maker() as session:
                 rows = list(await session.scalars(select(Task).where(Task.tenant_id == world.tenants[0].id)))
                 assert len(rows) == 2 and all(row.due_date == date(2027, 2, 5) for row in rows)
+
+
+async def test_google_revocation_keeps_task_and_requires_fresh_preview(calendar_world, enabled):
+    world = calendar_world
+    conn = await connection(world)
+    oauth = RefreshOAuth(OAuthFlowError("oauth_reauth_required"))
+    service = CalendarService(oauth=oauth)
+    with scope(world):
+        task = await task_service.create(CreateTask(title="Тест мероприятия"))
+        context = continuation(world.tenants[0].id, world.users[0].id, task.id, task.version)
+        request = fields(task, conn)
+        preview = await preview_task_event(service, request, context)
+        kwargs = dict(task_event=request, context=context, confirmation=preview["confirmation"])
+        assert await service.execute(None, **kwargs) == {"state": "reauth"}
+        assert len(oauth.calls) == 1 and oauth.calls[0]["connection_id"] == conn
+        assert await task_service.get(task.id) == task
+        assert await destinations(task.id, task.version, context) == {"choices": []}
+        async with async_session_maker() as session, session.begin():
+            row = await session.get(WorkspaceConnection, conn)
+            assert row.state == "reauth"
+            row.state = "verified"
+        sink = CalendarSink()
+        renewed = CalendarService(adapter_factory=lambda _: sink)
+        with pytest.raises(PlannerConflict, match="stale_preview"):
+            await renewed.execute(None, **kwargs)
+        assert not sink.calls
+        kwargs["confirmation"] = (await preview_task_event(renewed, request, context))["confirmation"]
+        assert (await renewed.execute(None, **kwargs))["state"] == "succeeded"
+        assert len(sink.calls) == 1
+
+
+async def test_new_plan_blocks_existing_preview(calendar_world, enabled):
+    world = calendar_world
+    conn = await connection(world)
+    sink = CalendarSink()
+    service = CalendarService(adapter_factory=lambda _: sink)
+    with scope(world):
+        task = await task_service.create(CreateTask(title="Тест мероприятия"))
+        context = continuation(world.tenants[0].id, world.users[0].id, task.id, task.version)
+        request = fields(task, conn)
+        preview = await preview_task_event(service, request, context)
+        async with async_session_maker() as session, session.begin():
+            session.add(
+                TaskPlanRevision(tenant_id=world.tenants[0].id, task_id=task.id, revision=1, definition_encrypted="{}")
+            )
+        with pytest.raises(PlannerConflict, match="manual_task_required"):
+            await service.execute(None, task_event=request, context=context, confirmation=preview["confirmation"])
+        assert not sink.calls

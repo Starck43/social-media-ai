@@ -12,11 +12,11 @@
     const connections = find("[data-event-connections]");
     const choices = find("[data-event-destinations]");
     const unconfirmed = "Результат не подтверждён. Проверьте календарь. Повторной отправки не будет.";
-    let pending, approved;
+    let pending, approved, previewRequest;
 
-    async function post(operation, body) {
+    async function post(operation, body, signal) {
         const response = await fetch(form.action.replace(/preview$/, operation), {
-            method: "POST", body, credentials: "same-origin", mode: "same-origin",
+            method: "POST", body, signal, credentials: "same-origin", mode: "same-origin",
             cache: "no-store", redirect: "error",
         });
         const result = await response.json();
@@ -69,7 +69,12 @@
                 choices.append(option);
             }
             edit();
-            status.textContent = result.choices.length ? "" : "Подключите календарь с правом записи.";
+            for (const button of connections.querySelectorAll("[data-source-connect]")) {
+                button.hidden = !result.connectors.includes(button.dataset.sourceConnect);
+            }
+            connections.hidden = !result.connectors.length;
+            status.textContent = result.choices.length ? "" : connections.hidden
+                ? "Нет доступных календарей с правом записи." : "Подключите календарь с правом записи.";
             if (!result.choices.length) connections.open = true;
             preview.disabled = !result.choices.length;
             cancel.textContent = "Отмена";
@@ -80,18 +85,20 @@
         }
     }
 
+    function abandonPreview() {
+        approved = null;
+        previewRequest?.abort();
+        form.hidden = review.hidden = true;
+    }
+
     panel.addEventListener("toggle", () => {
         if (panel.open) refresh();
-        else {
-            approved = null;
-            form.hidden = review.hidden = true;
-        }
+        else abandonPreview();
     });
     document.getElementById("source-connect-dialog").addEventListener("close", refresh);
     cancel.addEventListener("click", () => {
-        approved = null;
+        abandonPreview();
         preview.disabled = true;
-        form.hidden = review.hidden = true;
         panel.open = false;
         find("summary").focus();
     });
@@ -105,9 +112,10 @@
         pending = true;
         preview.disabled = true;
         const body = new FormData(form);
+        previewRequest = new AbortController();
         status.textContent = "Проверяем событие…";
         try {
-            const result = await post("preview", body);
+            const result = await post("preview", body, previewRequest.signal);
             if (!panel.open || !result.confirmation) return;
             status.textContent = "";
             find("[data-event-to]").textContent = result.destination;
@@ -119,8 +127,11 @@
             review.hidden = false;
             find("#event-review-heading").focus();
         } catch (error) {
-            status.textContent = error.messageForUser || "Проверка недоступна. Задача сохранена.";
+            if (!previewRequest.signal.aborted) {
+                status.textContent = error.messageForUser || "Проверка недоступна. Задача сохранена.";
+            }
         } finally {
+            previewRequest = null;
             pending = false;
             preview.disabled = false;
         }
@@ -134,7 +145,13 @@
         try {
             const result = await post("confirm", body);
             if (result.state === "reauth") {
-                finish("Войдите в календарь заново. Задача сохранена.");
+                pending = false;
+                await refresh();
+                if (!form.hidden && !connections.hidden) {
+                    status.textContent = "Войдите в календарь заново. Задача сохранена.";
+                    connections.open = true;
+                    connections.querySelector("summary").focus();
+                }
             } else {
                 finish(result.state === "succeeded" ? "Событие добавлено в календарь." : unconfirmed);
             }

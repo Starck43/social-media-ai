@@ -147,7 +147,9 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
             assert "opaque-return" in request.post_data
             calls.append((operation, request.post_data))
             if operation == "destinations":
-                return route.fulfill(json={"choices": [{"id": 4, "label": label}] if connected else []})
+                return route.fulfill(
+                    json={"choices": [{"id": 4, "label": label}] if connected else [], "connectors": [provider]}
+                )
             if operation == "preview":
                 return route.fulfill(
                     json={
@@ -198,6 +200,8 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
                 if provider == "yandex_calendar":
                     connector.locator("[name=login]").fill("owner@example.org")
                     connector.locator("[name=app_password]").fill("synthetic")
+                    if not renewal:
+                        connector.locator("[name=calendar_id]").fill("/calendars/owner@example.org/work/")
                 connector.locator("[value=read_write]").check()
                 connector.locator("[name=write_consent]").press("Space")
                 submit = connector.locator("button.settings-connector-btn--primary").last

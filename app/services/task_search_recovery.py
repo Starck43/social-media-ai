@@ -60,11 +60,37 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
         .order_by(Task.id)
     )
     notices = []
+    rows = rows.all()
+    # The existing VK login dialog replaces the newest active token. Never
+    # steer it to an unrelated row or a different personal account.
+    current = {}
+    if any(hold.get("reason") == "reconnect" for _, hold in rows):
+        newest = await session.scalar(
+            select(UserCredential.id)
+            .where(
+                UserCredential.user_id == user_id,
+                UserCredential.platform == "vk",
+                UserCredential.kind == "user_token",
+                UserCredential.is_active.is_(True),
+            )
+            .order_by(
+                func.coalesce(UserCredential.updated_at, UserCredential.created_at).desc(), UserCredential.id.desc()
+            )
+            .limit(1)
+        )
+        current = await _vk_sessions(session, user_id, [newest]) if newest else {}
     for task_id, hold in rows:
         provider = hold.get("provider")
         if provider not in ("vk", "telegram", "max"):
             provider = "social"
-        reconnect = provider == "vk" and hold.get("reason") == "reconnect"
+        token = current.get(str(hold.get("connection_id")))
+        reconnect = bool(
+            provider == "vk"
+            and hold.get("reason") == "reconnect"
+            and token
+            and token["subject"] == hold.get("subject")
+            and token["login"] == hold.get("login")
+        )
         notices.append(
             SearchNotice(
                 task_id,

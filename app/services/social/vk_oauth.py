@@ -263,6 +263,9 @@ async def complete_authorization(code: str, state: str, device_id: Optional[str]
     if not isinstance(data, dict) or not isinstance(data.get("access_token"), str) or not data["access_token"].strip():
         raise KeyError("access_token")
     meta: dict[str, Any] = {"scope": data.get("scope"), "user_id": data.get("user_id")}
+    # Only a completed interactive login signals reconnect. A refresh or
+    # an unrelated metadata write cannot release a scheduled search hold.
+    meta["oauth_login"] = secrets.token_hex(16)
     if device_id:
         meta["device_id"] = device_id
     await _store_vault_token(
@@ -304,9 +307,6 @@ async def _store_vault_token(
         # this newly authorized session.
         stored_meta = dict(row.meta or {}) if row is not None else {}
         stored_meta.update(meta)
-        # Only a completed interactive login signals reconnect. A refresh or
-        # an unrelated metadata write cannot release a scheduled search hold.
-        stored_meta["oauth_login"] = secrets.token_hex(16)
         # Re-login ends consent for every workspace tied to the previous VK ID session.
         # Ordinary hourly renewal preserves the session and its opt-ins.
         stored_meta.pop("history_epoch", None)

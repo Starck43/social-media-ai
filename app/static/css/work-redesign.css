@@ -203,7 +203,7 @@
 .communications-page .communications-filter-tabs a:hover { background: transparent; color: var(--ui-accent); }
 .communications-page .communications-filter-tabs a[aria-current="page"] { border-color: var(--ui-accent); background: transparent; color: var(--ui-accent); font-weight: 600; }
 
-.communications-page { max-width: 78rem; margin-inline: auto; }
+.communications-page { max-width: 74rem; margin-inline: auto; }
 .communications-page [data-inbox-thread-item] { border-radius: var(--ui-radius-card); padding: 1rem; }
 .communications-page [data-inbox-thread-item] h3 { font-size: .9375rem; }
 .communications-page [data-inbox-thread-detail] [data-unified-message] { padding: 1rem; }

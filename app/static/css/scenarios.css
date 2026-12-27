@@ -5,8 +5,6 @@
 body[data-shell-section="scenarios"] .shell-content {
     box-sizing: border-box;
     width: 100%;
-    max-width: 78rem;
-    margin-inline: auto;
 }
 
 .scenario-top-bar {

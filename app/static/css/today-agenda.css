@@ -14,7 +14,7 @@
 
 .ui-home {
     width: 100%;
-    max-width: 1200px;
+    max-width: 74rem;
     margin-inline: auto;
 }
 
@@ -82,80 +82,32 @@
         display: inline-flex;
     }
 
-    body[data-shell-section="dashboard"] .shell-content:has(.today-workspace-grid.has-open-sidebar) {
-        max-width: none;
-        display: flex;
-        flex-direction: column;
-        padding-bottom: 0;
-    }
-
-    body[data-shell-section="dashboard"] .shell-content:has(.today-workspace-grid.has-open-sidebar) .shell-page-heading {
-        margin-bottom: 0;
-        padding-bottom: .85rem;
-    }
-
-    body[data-shell-section="dashboard"] .shell-content:has(.today-workspace-grid.has-open-sidebar) .ui-home {
-        max-width: none;
-        display: flex;
-        flex-direction: column;
-        flex: 1 0 auto;
-    }
-
     .today-workspace-grid.has-open-sidebar {
-        grid-template-columns: minmax(0, 1fr) clamp(20rem, 31%, 25rem);
+        grid-template-columns: minmax(0, 1fr) clamp(19rem, 32%, 24rem);
         grid-template-rows: auto auto 1fr;
-        gap: 1.15rem 0;
-        flex: 1 0 auto;
-        border-top: 1px solid var(--color-border);
+        gap: 1.15rem 1.5rem;
     }
 
     .today-workspace-grid.has-open-sidebar .today-top-slot {
         grid-column: 1;
         grid-row: 1;
-        padding: 1.15rem 1.5rem 0 0;
     }
 
     .today-workspace-grid.has-open-sidebar .today-plan-slot {
         grid-column: 1;
         grid-row: 2;
-        padding: 0 1.5rem 0 0;
-    }
-
-    .today-workspace-grid.has-open-sidebar:not(:has(.today-decisions-slot:not([hidden]))) .today-plan-slot {
-        padding-bottom: calc(3rem + env(safe-area-inset-bottom));
     }
 
     .today-workspace-grid.has-open-sidebar .today-decisions-slot {
         grid-column: 1;
         grid-row: 3;
-        padding: 0 1.5rem calc(3rem + env(safe-area-inset-bottom)) 0;
     }
 
     .today-workspace-grid.has-open-sidebar .today-docked-sidebar {
         grid-column: 2;
         grid-row: 1 / -1;
-        align-self: stretch;
-        border-inline-start: 1px solid var(--color-border);
-        padding: 1.1rem 0 calc(3rem + env(safe-area-inset-bottom)) 1.35rem;
-        gap: 0;
-    }
-
-    .today-workspace-grid.has-open-sidebar .today-sidebar-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: .5rem;
-        padding-bottom: .75rem;
-        margin-bottom: .85rem;
-        border-bottom: 1px solid var(--color-border);
-    }
-
-    .today-sidebar-heading {
-        margin: 0;
-        font-size: 1rem;
-        font-weight: 650;
-        line-height: 1.35;
-        color: var(--color-text);
+        align-self: start;
+        gap: 1.15rem;
     }
 
     .today-workspace-grid.has-open-sidebar .today-sidebar-section {
@@ -166,7 +118,7 @@
     }
 
     .today-workspace-grid.has-open-sidebar .today-sidebar-section--divided {
-        margin-top: 1.25rem;
+        margin-top: .25rem;
         padding-top: 1.15rem;
         border-top: 1px solid var(--color-border);
     }

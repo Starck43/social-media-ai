@@ -543,12 +543,6 @@
                data-has-content="{{ 1 if has_today_sidebar else 0 }}"
                aria-label="Ответы и подключения"
                {% if not has_today_sidebar %}hidden{% endif %}>
-            {% if has_today_sidebar %}
-            <div class="today-sidebar-head">
-                <h2 class="today-sidebar-heading">Ответы и подключения</h2>
-                {{ sidebar_close_button('Свернуть боковую панель', 'Свернуть боковую панель', data_attrs={'data-today-sidebar-close': ''}) }}
-            </div>
-            {% endif %}
 
             {% if reply_sec %}
             <section id="today-replies" data-today-section="awaiting_reply"

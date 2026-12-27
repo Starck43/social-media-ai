@@ -16,7 +16,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs import dispatcher
-from app.models import Job
+from app.models import CollectedItem, Job
 from app.models.identity.user_credential import UserCredential
 from app.models.managers.job_manager import JobManager
 from app.models.planner import Task, TaskRun, TaskTrigger
@@ -314,7 +314,7 @@ async def test_late_tick_collects_last_eligible_occurrence_only_until_deadline(s
             task.timezone = "Asia/Tokyo"
             zone = ZoneInfo(task.timezone)
             task.due_date = cutoff.astimezone(zone).date()
-            cutoff = datetime.combine(task.due_date, time.max, zone).astimezone(timezone.utc)
+            cutoff = datetime.combine(task.due_date + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
         else:
             task.due_at = cutoff
     calls = []
@@ -322,7 +322,11 @@ async def test_late_tick_collects_last_eligible_occurrence_only_until_deadline(s
     async def wall(_client, method, params, **kwargs):
         assert method == "wall.get" and params["access_token"] == "test-access-1"
         calls.append((params["start_time"], params["end_time"]))
-        return {"response": {"count": 0, "items": []}}
+        items = [
+            {"id": 2, "owner_id": -101, "date": int(cutoff.timestamp()), "text": "outside"},
+            {"id": 1, "owner_id": -101, "date": int(cutoff.timestamp()) - 1, "text": "last second"},
+        ]
+        return {"response": {"count": len(items), "items": items}}
 
     monkeypatch.setattr(BaseClient, "_make_request", wall)
     assert (await _tick(search))["enqueued"] == 1
@@ -333,7 +337,9 @@ async def test_late_tick_collects_last_eligible_occurrence_only_until_deadline(s
     assert (await _tick(search))["enqueued"] == 0
     async with async_session_maker() as db:
         trigger = await db.get(TaskTrigger, search.trigger)
-        assert not trigger.enabled and trigger.search_from == cutoff.replace(microsecond=0)
+        assert not trigger.enabled and trigger.search_from == cutoff
+        items = await db.scalars(select(CollectedItem.external_id).where(CollectedItem.source_id == search.source))
+        assert items.all() == ["-101_1"]
         assert (await db.get(Task, search.task)).status == "done"
 
 

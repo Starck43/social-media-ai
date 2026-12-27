@@ -4,7 +4,7 @@ import json
 import logging
 import re
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from hashlib import sha256
 from itertools import islice
@@ -674,6 +674,10 @@ class TaskRunService:
             # A late poll may still admit the final eligible occurrence.
             # Its collection horizon cannot extend past the task deadline.
             cutoff = schedule_cutoff(task)
+            if task.due_date is not None:
+                # Collection uses an exclusive end. Include the last second of
+                # the deadline day, stopping at the next local midnight.
+                cutoff += timedelta(microseconds=1)
             effective_at = min(now, cutoff) if cutoff is not None else now
             search = await search_snapshot(
                 session, stored, admitted.plan, occurrence_at, admission=True, reconnect=reconnect

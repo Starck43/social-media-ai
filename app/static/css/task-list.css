@@ -20,58 +20,7 @@ body[data-shell-section="tasks"] .shell-content {
     }
 }
 
-body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 10px;
-    padding: 0;
-    margin-bottom: 1rem;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-}
-
-body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-title {
-    grid-column: 1;
-    grid-row: 1;
-    flex: 0 1 auto;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-}
-
-body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-title h1 {
-    line-height: 1.2;
-}
-
-body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-actions {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: stretch;
-    width: 100%;
-    margin-inline-start: 0;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 8px;
-}
-
-body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-actions > .empty-services-toggle {
-    margin-inline-start: auto;
-}
-
-body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-heading-tools {
-    grid-column: 3;
-    grid-row: 1;
-    justify-self: end;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 4px;
-}
-
-.task-hub-new-btn {
-    white-space: nowrap;
-}
+/* Page heading and compact header CTA live in ui.css (.ui-header-create-btn). */
 
 .task-hub {
     display: grid;
@@ -424,6 +373,18 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
     color: var(--ui-accent);
 }
 
+.task-hub-pill--draft {
+    border: 1px solid color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
+    background: color-mix(in srgb, var(--color-warning) 14%, var(--color-surface));
+    color: var(--color-warning);
+}
+
+.task-hub-pill--unconfigured {
+    border: 1px solid var(--color-border-strong);
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
+}
+
 .task-hub-pill--due {
     font-weight: 500;
 }
@@ -730,25 +691,6 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
 
 .task-hub-row[data-work-status="cancelled"] .task-hub-title {
     color: var(--color-text-secondary);
-}
-
-@media (max-width: 767px) {
-    body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) {
-        gap: 8px;
-    }
-
-    .ui-shell .task-hub-new-btn,
-    .task-hub-new-btn {
-        min-height: 34px;
-        padding: .35rem .65rem;
-        font-size: .8125rem;
-        gap: .35rem;
-    }
-
-    .task-hub-new-btn .ui-icon {
-        width: .95rem;
-        height: .95rem;
-    }
 }
 
 @media (max-width: 639px) {

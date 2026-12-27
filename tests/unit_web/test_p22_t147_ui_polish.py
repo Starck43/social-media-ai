@@ -149,28 +149,103 @@ def test_task_hub_pill_filters_and_empty_decisions_hidden_by_default():
     assert "margin-left: auto;" in css
 
 
-def test_task_hub_header_is_backgroundless_and_hugs_primary_new_button_to_title():
-    html = _render_task_hub(decisions={"items": [], "total": 0})
-    dom = BeautifulSoup(html, "html.parser")
+def test_task_and_scenario_headers_share_backgroundless_layout_and_compact_transparent_create_btn():
+    tasks_html = _render_task_hub(decisions={"items": [], "total": 0})
+    tasks_dom = BeautifulSoup(tasks_html, "html.parser")
+    task_btn = tasks_dom.select_one("header.shell-page-heading #page-actions a.task-hub-new-btn")
+    assert task_btn is not None
+    task_classes = set(task_btn.get("class") or [])
+    assert {"ui-button", "ui-header-create-btn", "task-hub-new-btn"} <= task_classes
+    assert "ui-button-primary" not in task_classes
+    assert task_btn.get_text(strip=True) == "Новая"
 
-    new_btn = dom.select_one("header.shell-page-heading #page-actions a.task-hub-new-btn")
-    assert new_btn is not None
-    classes = set(new_btn.get("class") or [])
-    assert {"ui-button", "ui-button-primary", "task-hub-new-btn"} <= classes
+    env = _templates()
+    scenarios_html = env.get_template("web/scenarios.html").render(
+        **{
+            **_common_ctx(),
+            "section": "scenarios",
+            "has_scenarios": True,
+            "can_create": True,
+            "can_update": True,
+            "can_delete": True,
+            "can_create_task": True,
+            "is_superuser": False,
+            "total_count": 0,
+            "my_count": 0,
+            "templates_count": 0,
+            "scenario_groups": [],
+            "section_services": [],
+            "connector_states": {},
+        }
+    )
+    scenarios_dom = BeautifulSoup(scenarios_html, "html.parser")
+    sc_btn = scenarios_dom.select_one("header.shell-page-heading #page-actions a.scenario-hub-new-btn")
+    assert sc_btn is not None
+    sc_classes = set(sc_btn.get("class") or [])
+    assert {"ui-button", "ui-header-create-btn", "scenario-hub-new-btn"} <= sc_classes
+    assert "ui-button-primary" not in sc_classes
+    assert sc_btn.get_text(strip=True) == "Новый"
 
-    css = (ROOT / "app/static/css/task-list.css").read_text(encoding="utf-8")
-    heading_rule = css.split('body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) {', 1)[1].split(
-        "}", 1
-    )[0]
+    ui_css = (ROOT / "app/static/css/ui.css").read_text(encoding="utf-8")
+    assert ".ui-header-create-btn {" in ui_css
+    btn_rule = ui_css.split(".ui-shell .ui-header-create-btn,\n.ui-header-create-btn {", 1)[1].split("}", 1)[0]
+    assert "background: transparent;" in btn_rule
+    assert "height: 30px;" in btn_rule
+    heading_rule = ui_css.split(
+        'body:is([data-shell-section="tasks"], [data-shell-section="scenarios"]) '
+        ".shell-page-heading:has(~ :is(.task-hub, .scenario-hub)) {",
+        1,
+    )[1].split("}", 1)[0]
     assert "background: transparent;" in heading_rule
     assert "border: 0;" in heading_rule
     assert "padding: 0;" in heading_rule
-    assert "var(--color-surface-secondary)" not in heading_rule
 
-    actions_rule = css.split(
-        'body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-actions {', 1
-    )[1].split("}", 1)[0]
-    assert "margin-inline-start: 0;" in actions_rule
+
+def test_task_card_notes_visibility_unconfigured_badge_and_modal_chrome():
+    from tests.unit_web.test_p22_t135_task_context import render as render_detail
+
+    no_notes_dom = BeautifulSoup(
+        render_detail(query={"tab": "manage"}, task_overrides={"has_notes": False}), "html.parser"
+    )
+    notes_btn = no_notes_dom.select_one("[data-notes-open]")
+    assert notes_btn is not None and notes_btn.has_attr("hidden")
+
+    with_notes_dom = BeautifulSoup(
+        render_detail(query={"tab": "manage"}, task_overrides={"has_notes": True}), "html.parser"
+    )
+    notes_btn_visible = with_notes_dom.select_one("[data-notes-open]")
+    assert notes_btn_visible is not None and not notes_btn_visible.has_attr("hidden")
+
+    unconfigured_dom = BeautifulSoup(
+        render_detail(query={"edit": "1"}, draft=False, task_overrides={"plan_values": {}, "editor_draft": {}}),
+        "html.parser",
+    )
+    unconfigured_pill = unconfigured_dom.select_one("#task-editor-automation .task-hub-pill--unconfigured")
+    assert unconfigured_pill is not None
+    assert unconfigured_pill.get_text(strip=True) == "Не настроено"
+    assert "task-hub-pill--scenario" not in (unconfigured_pill.get("class") or [])
+
+    draft_dom = BeautifulSoup(render_detail(query={"edit": "1"}, draft=True), "html.parser")
+    draft_pill = draft_dom.select_one("#task-editor-automation .task-hub-pill--draft")
+    assert draft_pill is not None
+    assert draft_pill.get_text(strip=True) == "Черновик"
+
+    # Top sidebar collapse toggle removed from both card header and modal dialog header;
+    # right sidebars use panel-right icon instead of close cross.
+    assert no_notes_dom.select_one("[data-task-context-toggle]") is None
+    assert no_notes_dom.select_one("[data-dialog-context-toggle]") is None
+    for close_btn in no_notes_dom.select(".task-methodology-head .ui-sidebar-close"):
+        svg_html = str(close_btn.select_one("svg"))
+        assert "M14.5 5v14" in svg_html  # panel-right icon path
+
+    editor_css = (ROOT / "app/static/css/task-editor.css").read_text(encoding="utf-8")
+    assert (
+        'body[data-shell-section="tasks"][data-embedded="1"] .task-workspace-grid.ui-divider-t {\n'
+        "    border-top: 0;\n"
+        "    padding-block-start: 0;\n"
+        "}"
+    ) in editor_css
+    assert ".task-editor-dialog:not(.task-editor-dialog--centered) .task-dialog-back-icon {" in editor_css
 
 
 # ── AC 4 & 5: Today run button, team/personal icons, checkbox borders ───────

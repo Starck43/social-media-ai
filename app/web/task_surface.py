@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
@@ -2255,20 +2256,34 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
 
 
+_NOTE_HEADERS = {"Cache-Control": "private, no-store"}
+
+
+def _note_page(request, page):
+    from app.web.deps import human_datetime
+
+    zone = request_timezone(request)
+    for item in page["items"]:
+        item["created_at"] = human_datetime(item["created_at"], tz=zone)
+    return JSONResponse(page, headers=_NOTE_HEADERS)
+
+
 @router.get("/tasks/{task_id:int}/notes")
 @router.post("/tasks/{task_id:int}/notes")
 async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
     from app.services.workspace.task_notes import append_note, note_history
-    from app.web.deps import human_datetime
-
-    headers = {"Cache-Control": "private, no-store"}
     try:
         if request.method == "POST":
             form = await request.form()
             _form_checked(request, form)
             if form.get("team") not in (None, "on"):
                 raise ValueError("invalid_audience")
-            page = await append_note(task_id, form.get("body"), team=form.get("team") == "on")
+            parent = form.get("reply_to_id")
+            if parent is not None and not isinstance(parent, str):
+                raise ValueError("invalid_parent")
+            page = await append_note(
+                task_id, form.get("body"), team=form.get("team") == "on", reply_to=UUID(parent) if parent else None,
+            )
         else:
             params = request.query_params
             if "note" in params and "before" in params:
@@ -2279,12 +2294,37 @@ async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
                 before=UUID(params["before"]) if "before" in params else None,
             )
     except (PermissionError, PlannerUnavailable, ValueError):
-        raise HTTPException(404, "Note unavailable", headers=headers) from None
+        raise HTTPException(404, "Note unavailable", headers=_NOTE_HEADERS) from None
     except SQLAlchemyError:
-        raise HTTPException(503, "Notes unavailable", headers=headers) from None
-    for item in page["items"]:
-        item["created_at"] = human_datetime(item["created_at"], tz=request_timezone(request))
-    return JSONResponse(page, headers=headers)
+        raise HTTPException(503, "Notes unavailable", headers=_NOTE_HEADERS) from None
+    return _note_page(request, page)
+
+
+@router.patch("/tasks/{task_id:int}/notes/{note_id}")
+@router.delete("/tasks/{task_id:int}/notes/{note_id}")
+async def task_card_note_change(request: Request, note_id: UUID, task_id: int = Path(gt=0)):
+    from app.services.workspace.task_notes import delete_note, edit_note
+
+    try:
+        form = await request.form()
+        _form_checked(request, form)
+        if request.method == "DELETE":
+            page = await delete_note(task_id, note_id)
+        else:
+            version = form.get("edit_version")
+            if not isinstance(version, str) or len(version) > 48:
+                raise ValueError("invalid_note_version")
+            expected = datetime.fromisoformat(version) if version else None
+            if expected is not None and expected.utcoffset() is None:
+                raise ValueError("invalid_note_version")
+            page = await edit_note(task_id, note_id, form.get("body"), expected_updated_at=expected)
+    except PlannerConflict:
+        raise HTTPException(409, "Note changed", headers=_NOTE_HEADERS) from None
+    except (PermissionError, PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Note unavailable", headers=_NOTE_HEADERS) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Notes unavailable", headers=_NOTE_HEADERS) from None
+    return _note_page(request, page)
 
 
 def _parse_results_run_id(raw: str | None) -> int | None:

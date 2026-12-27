@@ -5,7 +5,7 @@
         <div class="task-methodology-head">
             <h2 id="task-tab-context-title"></h2>
             <button type="button" class="ui-sidebar-close" data-task-context-close
-                    aria-label="Скрыть" title="Скрыть">{{ icon('close') }}</button>
+                    aria-label="Скрыть" title="Скрыть">{{ icon('panel-right') }}</button>
         </div>
         {% if not is_new_assist and (task_next_due or task_completed) %}
         <section data-task-context-tab="manage" data-title="Сроки выполнения" aria-labelledby="task-tab-context-title" hidden>
@@ -52,11 +52,21 @@
         <div class="task-methodology-head">
             <h2 id="task-notes-title">Переписка по задаче</h2>
             <button type="button" class="ui-sidebar-close" data-task-context-close
-                    aria-label="Скрыть переписку">{{ icon('close') }}</button>
+                    aria-label="Скрыть переписку" title="Скрыть переписку">{{ icon('panel-right') }}</button>
         </div>
         <button type="button" class="ui-button" data-notes-latest hidden>К последним заметкам</button>
         <button type="button" class="ui-button" data-notes-older hidden>Показать предыдущие</button>
         <p role="status" class="task-editor-meta task-notes-status" data-notes-status></p>
+        <form class="task-note-form" data-note-editor hidden>
+            <div class="task-note-actions">
+                <strong data-note-editor-title></strong>
+                <button type="button" class="ui-pill-btn" data-note-editor-cancel>Отмена</button>
+            </div>
+            <p class="task-note-quote" data-note-editor-preview hidden></p>
+            <textarea name="body" class="ui-control" rows="3" maxlength="4000" required
+                      aria-label="Текст заметки" data-note-editor-body></textarea>
+            <button type="submit" class="ui-button ui-button-soft" data-note-editor-submit>Сохранить</button>
+        </form>
         <div class="task-notes-list" data-notes-list></div>
         <template data-note-template>
             <article class="task-note" tabindex="-1">
@@ -64,7 +74,14 @@
                     <strong></strong>
                     <a aria-label="Ссылка на заметку"></a>
                 </div>
+                <button type="button" class="ui-pill-btn task-note-quote" data-note-quote hidden></button>
                 <p class="task-note-body"></p>
+                <div class="task-note-actions">
+                    <span class="task-editor-meta" data-note-edited hidden>Изменено</span>
+                    <button type="button" class="ui-pill-btn" data-note-reply hidden>Ответить</button>
+                    <button type="button" class="ui-pill-btn" data-note-edit hidden>Изменить</button>
+                    <button type="button" class="ui-pill-btn" data-note-delete hidden>Удалить</button>
+                </div>
             </article>
         </template>
     </aside>

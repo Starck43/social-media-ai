@@ -64,6 +64,13 @@ task_notes = Table(
     Column("author_id", Integer, ForeignKey(f"{S}.users.id", ondelete="CASCADE"), nullable=False),
     Column("team", Boolean, nullable=False),
     Column("body_encrypted", EncryptedText(), nullable=False),
+    Column(
+        "reply_to_id", Uuid,
+        ForeignKey(f"{S}.task_notes.id", name="fk_task_notes_reply_to", ondelete="SET NULL"),
+        nullable=True,
+    ),
+    Column("updated_at", DateTime(timezone=True), nullable=True),
+    Index("ix_task_notes_reply_to_id", "reply_to_id"),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.clock_timestamp()),
     ForeignKeyConstraint(["tenant_id", "task_id"], [f"{S}.tasks.tenant_id", f"{S}.tasks.id"], ondelete="CASCADE"),
     Index("ix_task_notes_history", "tenant_id", "task_id", "created_at", "id"),

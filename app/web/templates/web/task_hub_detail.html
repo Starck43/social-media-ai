@@ -14,11 +14,6 @@
 </button>
 {% endif %}
 {% endmacro %}
-{% macro task_context_launcher() %}
-<button type="button" class="shell-icon-button" data-task-context-toggle hidden
-        aria-controls="task-tab-context" aria-expanded="false"
-        aria-label="Открыть боковую панель задачи" title="Боковая панель задачи">{{ icon('panel-right') }}</button>
-{% endmacro %}
 {% set embedded_editor = embedded_editor | default(false) %}
 
 {% set refs = actions.actions | map(attribute='reference') | list %}
@@ -135,10 +130,6 @@
 <a class="ui-control task-editor-back" href="/web/tasks" aria-label="К списку задач" title="К списку задач">{{ icon('arrow-left') }}<span class="task-editor-back-text">К списку задач</span></a>
 {% endblock %}
 
-{% block heading_tools_before_notifications %}
-{% if has_tab_context and not embedded_editor %}{{ task_context_launcher() }}{% endif %}
-{% endblock %}
-
 {% block content %}
 {% if embedded_editor %}
 <style>
@@ -240,7 +231,6 @@
             </a>
             {% endif %}
         </div>
-        {% if has_tab_context and embedded_editor %}{{ task_context_launcher() }}{% endif %}
         </div>
 
     {% if methodology_panel | default(none) and methodology_panel.drift and methodology_panel.drift.show_banner %}
@@ -529,7 +519,7 @@
                 <div class="task-drawer-messaging-head">
                     <h3 id="task-messaging-card" class="task-drawer-section-label">Заметка к задаче</h3>
                     <button type="button" class="task-methodology-toggle-btn" data-notes-open
-                            aria-controls="task-notes" aria-expanded="false">{{ icon('messages') }}<span>Показать переписку</span></button>
+                            aria-controls="task-notes" aria-expanded="false"{% if not task.get('has_notes', false) %} hidden{% endif %}>{{ icon('messages') }}<span>Показать переписку</span></button>
                 </div>
                 {% if task.get('paused_at') or task.get('pause_comment') %}
                 <div class="task-drawer-pause-entry" data-pause-entry>
@@ -775,7 +765,7 @@
                             {{ icon('sparkles') }}
                             <span>Настройка автоматизации задачи</span>
                         </div>
-                        <span class="task-hub-pill task-hub-pill--scenario">{{ 'Черновик' if has_draft else 'Не настроено' }}</span>
+                        <span class="task-hub-pill {{ 'task-hub-pill--draft' if has_draft else 'task-hub-pill--unconfigured' }}">{{ 'Черновик' if has_draft else 'Не настроено' }}</span>
                     </div>
                     {% if has_draft %}
                     <div class="task-draft-notice" data-task-draft-notice>
@@ -901,7 +891,7 @@
             <div class="task-methodology-head">
                 <h2 id="task-type-title">Настройки сбора</h2>
                 <button type="button" class="ui-sidebar-close" data-type-close
-                        title="Вернуться к задаче" aria-label="Вернуться к задаче">{{ icon('close') }}</button>
+                        title="Свернуть панель" aria-label="Свернуть панель">{{ icon('panel-right') }}</button>
             </div>
             <div data-type-fields></div>
             <div class="task-methodology-footer" data-type-footer>
@@ -921,7 +911,7 @@
             <div class="task-methodology-head">
                 <h2 id="task-methodology-title">Настройки инструкции</h2>
                 <button type="button" class="ui-sidebar-close" data-methodology-close
-                        title="Скрыть" aria-label="Скрыть">{{ icon('close') }}</button>
+                        title="Скрыть" aria-label="Скрыть">{{ icon('panel-right') }}</button>
             </div>
             {% if methodology_state | default('') == 'unconfigured' %}
                 {% if instruction_history | default(none) %}

@@ -1,5 +1,6 @@
 """Real scheduled wall collection and dedup on isolated PostgreSQL."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -36,7 +37,7 @@ async def test_cap_then_restart_does_not_jump_to_newest_wall_post(lane, monkeypa
     monkeypatch.setattr(BaseClient, "_make_request", provider)
     monkeypatch.setattr(settings, "SOCIAL_PAGE_SIZE", 2)
     lane.plan["steps"][0]["window"] = {"type": "rolling", "days": 1}
-    plan = ExecutionPlan.model_validate(lane.plan)
+    plan = ExecutionPlan.model_validate_json(json.dumps(lane.plan))
     resource = SimpleNamespace(selection=plan.bindings[0].selection())
     async with async_session_maker() as db, db.begin():
         row = await db.get(Source, lane.source)

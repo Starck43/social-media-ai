@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import re
 
 from sqlalchemy import MetaData, String, Table, case, column, func, null, or_, select, table, text, true
 from sqlalchemy.dialects.postgresql import JSONB
@@ -145,9 +146,30 @@ async def storage_dependencies(db):
     }
 
 
-async def storage_review():
+async def _retired_storage_dependencies(db):
+    """Inspect the contracted catalog without admitting a parked or incomplete store."""
+    from app.tasks.maintenance import check_guards, has_maintenance_schedules
+
+    report = await storage_dependencies(db)
+    # The original catalog_matches describes the six pre-switch foreign keys.
+    # Zero old dependencies alone cannot prove that replacement guards survived.
+    report["catalog_matches"] = False
+    report["profile"] = "retired"
+    if report["stores"] or report["routine_leads"] or not await has_maintenance_schedules(db):
+        return report
+    try:
+        report["catalog_matches"] = await check_guards(db, allow_parked=False) is False
+    except RuntimeError as exc:
+        if str(exc) != "maintenance guard missing":
+            raise
+    return report
+
+
+async def storage_review(*, retired=False):
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        if retired:
+            return await _retired_storage_dependencies(db)
         return await storage_dependencies(db)
 
 
@@ -343,12 +365,18 @@ def _inventory_query(tenant_id, schedules, bindings):
     )
 
 
+def _pre_maintenance_revision(revision):
+    # The frozen numeric history starts at 0119 after baseline_0118.
+    # Initial restarted at 0001. Missing maintenance on that graph is drift.
+    return bool(re.fullmatch(r"[0-9]{4}", revision)) and "0119" <= revision < "0175"
+
+
 async def _older_inventory_tables(db):
     """Only pre-maintenance reports can use the original relations without the newer guards."""
     schema = Source.__table__.schema
     versions = table("alembic_version", column("version_num"), schema=schema)
     revision = (await db.scalars(select(versions.c.version_num))).one()
-    if len(revision) != 4 or not revision.isdecimal() or revision >= "0175":
+    if not _pre_maintenance_revision(revision):
         return None
 
     if (await storage_dependencies(db))["stores"] != 2:
@@ -645,6 +673,9 @@ def main():
     mode.add_argument(
         "--storage-review", action="store_true", help="Compare schema dependencies without reading tenant data"
     )
+    mode.add_argument(
+        "--retired-storage-review", action="store_true", help="Check contracted storage and replacement guards"
+    )
     scoped = parser.add_mutually_exclusive_group()
     scoped.add_argument(
         "--brief-writer-audit",
@@ -681,10 +712,10 @@ def main():
         with tenant_scope(args.tenant_id):
             print(json.dumps(asyncio.run(admission_audit(args.tenant_id)), sort_keys=True))
         return
-    if args.storage_review:
+    if args.storage_review or args.retired_storage_review:
         if args.schedule_review:
             parser.error("--schedule-review requires --tenant-id")
-        report = asyncio.run(storage_review())
+        report = asyncio.run(storage_review(retired=args.retired_storage_review))
         print(json.dumps(report, sort_keys=True))
         if not report["catalog_matches"]:
             raise SystemExit(1)

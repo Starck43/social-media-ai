@@ -150,6 +150,8 @@ def on_version_apply(
         "0190",
         # Source display labels never reconcile the access catalog.
         "0191",
+        # Note threads are card-private storage, not a grant or catalog change.
+        "p22t160_task_note_threads",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

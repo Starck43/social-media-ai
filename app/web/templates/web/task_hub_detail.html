@@ -1,6 +1,7 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon, brand_icon %}
 {% from "web/_macros.html" import choice_check, switch_toggle %}
+{% from "web/_ui_components.html" import sidebar_close_button %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% from "web/_task_source_list.html" import task_source_list %}
 {% from "web/_pickers.html" import popover_select, member_picker %}
@@ -892,8 +893,7 @@
         <aside class="task-methodology-panel ui-side-panel" id="task-type-sidebar" data-type-sidebar hidden>
             <div class="task-methodology-head">
                 <h2 id="task-type-title">Настройки сбора</h2>
-                <button type="button" class="ui-sidebar-close" data-type-close
-                        title="Свернуть панель" aria-label="Свернуть панель">{{ icon('panel-right') }}</button>
+                {{ sidebar_close_button('Свернуть панель', 'Свернуть панель', data_attrs={'data-type-close': ''}) }}
             </div>
             <div data-type-fields></div>
             <div class="task-methodology-footer" data-type-footer>
@@ -912,8 +912,7 @@
                data-methodology-sidebar hidden>
             <div class="task-methodology-head">
                 <h2 id="task-methodology-title">Настройки инструкции</h2>
-                <button type="button" class="ui-sidebar-close" data-methodology-close
-                        title="Скрыть" aria-label="Скрыть">{{ icon('panel-right') }}</button>
+                {{ sidebar_close_button('Скрыть', 'Скрыть', data_attrs={'data-methodology-close': ''}) }}
             </div>
             {% if methodology_state | default('') == 'unconfigured' %}
                 {% if instruction_history | default(none) %}

@@ -1,4 +1,5 @@
 {% from "web/_macros.html" import icon %}
+{% from "web/_ui_components.html" import sidebar_close_button %}
 <dialog id="chat-workspace-panel" class="chat-workspace-panel" tabindex="-1" x-ref="workspacePanel"
         aria-labelledby="chat-workspace-title" :role="compactContext ? 'dialog' : 'complementary'"
         data-chat-workspace-panel
@@ -10,8 +11,7 @@
             <h2 id="chat-workspace-title">Рабочий контекст</h2>
             <p class="chat-panel-hint">Задачи, решения и материалы рядом с диалогом.</p>
         </div>
-        <button type="button" class="ui-sidebar-close chat-panel-close" @click="toggleWorkspacePanel()"
-                aria-label="Закрыть рабочий контекст" title="Закрыть">{{ icon('close') }}</button>
+        {{ sidebar_close_button('Закрыть рабочий контекст', 'Свернуть', extra_class='chat-panel-close', data_attrs={'@click': 'toggleWorkspacePanel()'}) }}
     </div>
 
     <div class="chat-panel-tabs ui-segments" role="tablist" aria-label="Разделы рабочего контекста" data-workspace-tabs

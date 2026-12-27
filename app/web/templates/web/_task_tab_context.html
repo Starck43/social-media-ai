@@ -1,11 +1,11 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_ui_components.html" import sidebar_close_button %}
 {% if has_details_context %}
 <dialog id="task-tab-context" class="task-instructions-layer" aria-labelledby="task-tab-context-title">
     <aside class="task-methodology-panel ui-side-panel" data-task-context-panel hidden>
         <div class="task-methodology-head">
             <h2 id="task-tab-context-title"></h2>
-            <button type="button" class="ui-sidebar-close" data-task-context-close
-                    aria-label="Скрыть" title="Скрыть">{{ icon('panel-right') }}</button>
+            {{ sidebar_close_button('Скрыть', 'Скрыть', data_attrs={'data-task-context-close': ''}) }}
         </div>
         {% if not is_new_assist and (task_next_due or task_completed) %}
         <section data-task-context-tab="manage" data-title="Сроки выполнения" aria-labelledby="task-tab-context-title" hidden>
@@ -51,8 +51,7 @@
     <aside class="task-methodology-panel ui-side-panel task-notes-panel" data-notes-panel hidden>
         <div class="task-methodology-head">
             <h2 id="task-notes-title">Переписка по задаче</h2>
-            <button type="button" class="ui-sidebar-close" data-task-context-close
-                    aria-label="Скрыть переписку" title="Скрыть переписку">{{ icon('panel-right') }}</button>
+            {{ sidebar_close_button('Скрыть переписку', 'Скрыть переписку', data_attrs={'data-task-context-close': ''}) }}
         </div>
         <button type="button" class="ui-button" data-notes-latest hidden>К последним заметкам</button>
         <button type="button" class="ui-button" data-notes-older hidden>Показать предыдущие</button>

@@ -324,6 +324,36 @@ body:is([data-shell-section="tasks"], [data-shell-section="scenarios"], [data-sh
     width: 1.25rem;
     height: 1.25rem;
 }
+.ui-sidebar-close-dock {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.ui-sidebar-close-modal {
+    display: none;
+    align-items: center;
+    justify-content: center;
+}
+dialog:modal .ui-sidebar-close-dock,
+dialog.shell-dialog .ui-sidebar-close-dock,
+dialog.shell-right-panel .ui-sidebar-close-dock {
+    display: none;
+}
+dialog:modal .ui-sidebar-close-modal,
+dialog.shell-dialog .ui-sidebar-close-modal,
+dialog.shell-right-panel .ui-sidebar-close-modal {
+    display: inline-flex;
+}
+dialog.shell-dialog::backdrop,
+dialog.shell-right-panel::backdrop,
+dialog.task-workspace-dialog::backdrop {
+    background: var(--color-backdrop);
+}
+dialog.shell-dialog > .shell-dialog-heading {
+    padding-bottom: .75rem;
+    margin-bottom: .85rem;
+    border-bottom: 1px solid var(--color-border);
+}
 .ui-filter-panel { padding: 1rem; border: 1px solid var(--color-border); border-radius: var(--ui-radius-card); background: var(--color-surface); }
 .ui-filter-panel > summary { display: flex; align-items: center; min-height: 36px; color: var(--color-text); font-weight: 600; cursor: pointer; list-style: none; }
 .ui-filter-panel > summary::-webkit-details-marker { display: none; }

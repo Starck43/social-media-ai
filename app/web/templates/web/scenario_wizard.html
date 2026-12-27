@@ -1,5 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import switch_toggle, icon, choice_check %}
+{% from "web/_ui_components.html" import sidebar_close_button %}
 {% from "web/_pickers.html" import popover_select %}
 {% from "web/_model_picker.html" import model_picker %}
 {% block title %}{% if create %}Новый сценарий{% else %}{{ draft.name }} | Сценарии{% endif %}{% endblock %}
@@ -954,13 +955,7 @@
                     <h2 id="scenario-usage-title">Использование сценария</h2>
                     <p class="scenario-hint mt-0.5">Активных задач: {{ usage.total }}</p>
                 </div>
-                <button type="button"
-                        class="ui-sidebar-close"
-                        @click="toggleUsagePanel()"
-                        aria-label="Свернуть панель использования"
-                        title="Свернуть">
-                    {{ icon('close') }}
-                </button>
+                {{ sidebar_close_button('Свернуть панель использования', 'Свернуть', data_attrs={'@click': 'toggleUsagePanel()'}) }}
             </div>
             <ul class="scenario-usage-list">
                 {% for task in usage.tasks %}

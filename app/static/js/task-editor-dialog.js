@@ -328,6 +328,8 @@
     }
 
     function bindVkCityLookup(root) {
+        if (!root || root.dataset.cityBound === "1") return;
+        root.dataset.cityBound = "1";
         const city = root.querySelector('[name="city"]');
         const id = root.querySelector('[name="city_id"]');
         const clear = root.querySelector(".task-editor-city-clear");
@@ -683,6 +685,10 @@
     if (inlinePlanBox) {
         syncInlinePlanEditor(inlinePlanBox);
         inlinePlanBox.addEventListener("change", () => syncInlinePlanEditor(inlinePlanBox));
+    }
+
+    for (const picker of document.querySelectorAll("[data-vk-cities-endpoint]")) {
+        bindVkCityLookup(picker);
     }
 
     const drawerRoot = document.querySelector("[data-task-drawer-root]");

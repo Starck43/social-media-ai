@@ -838,7 +838,8 @@ body[data-shell-section="tasks"][data-embedded="1"]:has([data-vk-sandbox]) {
 }
 
 body[data-shell-section="tasks"][data-embedded="1"]:has([data-vk-sandbox]) .shell-content {
-    padding: .25rem 0 1.5rem;
+    padding: .25rem .75rem 5.5rem 0;
+    scrollbar-gutter: stable;
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel[data-vk-sandbox] {
@@ -847,6 +848,114 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel[data-vk-
     border-radius: 0;
     background: transparent;
     box-shadow: none;
+}
+
+.task-sandbox {
+    display: grid;
+    gap: 1rem;
+    align-content: start;
+}
+
+.task-sandbox-intro {
+    display: grid;
+    gap: .25rem;
+}
+
+.task-sandbox-form {
+    display: grid;
+    gap: 1rem;
+    align-content: start;
+}
+
+.task-sandbox-field {
+    display: grid;
+    gap: .35rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+
+.task-sandbox-field > .task-editor-label,
+.task-sandbox-field > .task-editor-legend {
+    margin: 0;
+}
+
+.task-sandbox .task-editor-legend::after {
+    display: none;
+}
+
+.task-sandbox .ui-control,
+.task-sandbox [data-popover-select] [data-popover-trigger] {
+    box-sizing: border-box;
+    width: 100%;
+    background: transparent;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-control);
+    color: var(--color-text);
+}
+
+.task-sandbox [data-popover-select] [data-popover-trigger] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding-inline: .75rem;
+    text-align: left;
+    font-size: .875rem;
+}
+
+.task-sandbox-footer {
+    margin-top: .25rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--color-border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
+.task-sandbox-section,
+.task-sandbox-handoff {
+    display: grid;
+    gap: .75rem;
+}
+
+.task-sandbox-choices {
+    display: grid;
+    gap: .4rem;
+    max-height: min(40vh, 18rem);
+    overflow-y: auto;
+    padding-inline-end: .25rem;
+}
+
+.task-sandbox-choice-row {
+    width: 100%;
+    justify-content: flex-start;
+    padding: .45rem .65rem;
+    height: auto;
+    min-height: 2.25rem;
+    white-space: normal;
+}
+
+.task-sandbox-result-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .25rem .45rem;
+    min-width: 0;
+}
+
+.task-sandbox-result-kind {
+    font-size: .75rem;
+    color: var(--color-text-secondary);
+}
+
+.task-sandbox-city-list {
+    margin: .5rem 0 0;
+    padding-left: 1.15rem;
+    display: grid;
+    gap: .25rem;
+    font-size: .8125rem;
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor--detail .task-editor--panel {

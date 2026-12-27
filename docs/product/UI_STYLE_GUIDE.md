@@ -18,6 +18,8 @@ change touches.
 | Model picker & reasoning effort | [`#model-picker-and-agent-controls`](#model-picker-and-agent-controls) | `web/_model_picker.html`, `app/static/css/model-picker.css` |
 | List row density & confirmation dialogs | [`#6-list-density--destructive-confirmation`](#6-list-density--destructive-confirmation) | `web/_confirm.html`, `app/static/js/ui-confirm.js` |
 | Service connector sidebars, welcome empty states, connect dialog | [`#7-in-place-reauthorization`](#7-in-place-reauthorization) | `app/static/css/ui-connectors.css`, `web/_empty_services_sidebar.html` |
+| Docked right sidebars & mobile modal fallback (T-junction dividers) | [`#8-docked-right-sidebar--mobile-modal`](#8-docked-right-sidebar--mobile-modal) | `app/static/css/ui.css`, `web/_ui_components.html`, `web/sources.html`, `web/task_hub_detail.html` |
+| Canonical modal dialog chrome & close button | [`#9-canonical-modal-dialog`](#9-canonical-modal-dialog) | `app/static/css/ui.css`, `web/_sources_dialog.html`, `web/_confirm.html` |
 | Page-specific CSS or avoiding style drift | [`#page-css-rules-and-anti-duplication`](#page-css-rules-and-anti-duplication) | `app/static/css/<page>.css` |
 | Pre-PR verification | [`#shared-component-checklist`](#shared-component-checklist) | Both light & dark themes, desktop & mobile |
 
@@ -75,6 +77,7 @@ Reuse these templates before creating any new markup:
 | `web/_ui_components.html` | `circular_chevron(extra_class='')` | Original 28px outlined chevron for collected content and analysis option disclosures. Keep a full-row summary or a transparent `.ui-circular-disclosure` button as the 38/44px target; the glyph is decorative. |
 | `web/_ui_components.html` | `disclosure(summary, open=false, data_attrs=none, extra_class='')` (`{% call %}`) | Quiet collapsible secondary options (e.g. boundary filters & source matrix on empty pages). |
 | `web/_ui_components.html` | `section_banner(title, subtitle='', badge_label='', badge_tone='accent', extra_class='')` | Standard top card header with title, muted hint, optional status chip, and optional `{% call %}` body. |
+| `web/_ui_components.html` | `sidebar_close_button(aria_label='Свернуть панель', title='Свернуть панель', extra_class='', data_attrs=none)` | Responsive right-sidebar collapse/close button: renders `icon('panel-right')` when docked on desktop and switches automatically to `icon('close')` (`×`) when opened inside a modal dialog on narrow screens. |
 | `web/_macros.html` | `icon`, `badge`, `control`, `choice_check`, `switch_toggle`, `empty_state_card` | Core inputs, badges, circular checks, switches, and empty-state welcome cards. |
 | `web/_pickers.html` | `popover_select`, `member_picker` | Every single-choice dropdown (never raw `<select>`) and multi-member picker. |
 | `web/_icons.html` | `brand_icon(key, label)` | Localized provider/source logos (VK, Telegram, MAX, Mail, Yandex Disk, 1C, etc.). |
@@ -214,6 +217,57 @@ In Sources, show access beside the name and a count only for linked tasks. Descr
 collection and check recency separately. Keep one search sandbox entry. Identify the
 network inside and offer a selector when multiple providers support search. Nested
 editors retain the parent URL, filters and unsaved inputs.
+
+## 8. Docked Right Sidebar ↔ Mobile Modal
+
+Reference implementations: `app/web/templates/web/sources.html` (`#source-sandbox-layer`)
+and `app/web/templates/web/task_hub_detail.html` (`#task-type-sidebar`, `#task-methodology-sidebar`,
+`#task-notes`). Every page that opens a contextual right-hand workspace panel MUST follow this pattern:
+
+- **Desktop (`>= 64rem` / `1024px`) — docked right sidebar with T-junction dividers:**
+  - The workspace grid (`.has-open-sidebar`) paints a top horizontal divider
+    (`border-top: 1px solid var(--color-border)`) directly under the page header,
+    intersecting the right sidebar's vertical divider
+    (`border-left: 1px solid var(--color-border)`) in a clean T-junction.
+  - The docked sidebar shares the page background (`background: transparent`) and
+    never wraps itself in a floating card box.
+  - The sidebar header (`.task-methodology-head` / `.today-sidebar-head` /
+    `.scenario-usage-heading` / `.chat-panel-heading`) contains one `<h2>` title on
+    the left, `sidebar_close_button(...)` from `web/_ui_components.html` on the right
+    (showing `icon('panel-right')`), and a `border-bottom: 1px solid var(--color-border)`
+    divider directly below.
+  - Independent scrollports inside docked panels reserve right padding
+    (`padding-inline-end: .75rem; scrollbar-gutter: stable;`) so the scrollbar never
+    overlaps inputs or buttons, and bottom clearance above the floating chat launcher.
+- **Narrow & mobile screens (`< 64rem`) — native modal dialog with `×` close:**
+  - The same `<dialog class="task-instructions-layer">` opens via `dialog.showModal()`
+    on `var(--color-surface)` instead of docking beside the main column.
+  - Inside `dialog:modal`, `sidebar_close_button(...)` automatically switches from
+    `icon('panel-right')` to `icon('close')` (`×`) via `ui.css` — never hardcode a
+    separate close icon per viewport.
+  - Closing via the button or `Escape` restores focus to the opener button and respects
+    `prefers-reduced-motion` (`ui-panel-motion` / `ui-panel-away`).
+
+## 9. Canonical Modal Dialog
+
+Reference template: `app/web/templates/web/_sources_dialog.html` (`dialog.shell-dialog`).
+Every centered or utility modal dialog across `/web` (`#sources-dialog`,
+`#source-detail-dialog`, `#source-connect-dialog`, `#invite-dialog`, `#ui-confirm`,
+`.task-workspace-dialog`, `.task-run-modal`, etc.) MUST use this common chrome:
+
+- **Surface & backdrop:** `border: 1px solid var(--color-border)`,
+  `border-radius: var(--ui-radius-card)`, `background: var(--color-surface)`,
+  `color: var(--color-text)`, and `::backdrop { background: var(--color-backdrop); }`.
+- **Header (`.shell-dialog-heading`):** flexbox row with title (`<h2>` / `<h3>`,
+  optional status badge beside it) on the left, `button.ui-sidebar-close` with
+  `{{ icon('close') }}` (`×`) on the right (never raw text `×` or `.shell-icon-button`),
+  and a horizontal `border-bottom: 1px solid var(--color-border)` separator below.
+- **Body & scroll:** the outer `<dialog>` is a flex column (`overflow: hidden`) so
+  only the inner body scrolls cleanly without double scrollbars; forms inside modals
+  use `popover_select`, `.ui-choice-control` + `choice_check()`, and border-only focus.
+- **Slide-over task card drawer (`dialog.task-editor-dialog:not(.task-editor-dialog--centered)`):**
+  keeps the right-to-left slide transition and left-arrow (`←`) close button in its
+  header without a second divider inside the embedded iframe.
 
 ## Page CSS Rules and Anti-Duplication
 

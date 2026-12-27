@@ -1485,7 +1485,7 @@ async def task_discovery_sandbox(
     queries: str = Query("", max_length=10050),
     queries_match: Literal["any", "all"] = Query("any"),
     city: str = Query("", max_length=120),
-    city_id: int | None = Query(None, gt=0),
+    city_id: PositiveInt | Literal[""] | None = Query(None),
     kinds: list[str] = Query(default=[]),
     limit: int = Query(10, ge=1, le=1000),
     run: str = Query(""),
@@ -1500,7 +1500,7 @@ async def task_discovery_sandbox(
     source_id = None if source_id == "" else source_id
     active_platform = platform if isinstance(platform, str) and platform in {"vk", "telegram"} else "vk"
     clean_city = "" if active_platform == "telegram" else city.strip()
-    effective_city_id = None if active_platform == "telegram" else city_id
+    effective_city_id = None if (active_platform == "telegram" or city_id == "") else city_id
     should_run = bool(run == "1" or queries.strip())
     if should_run:
         selected_kinds = list(kinds) if (run == "1" or kinds) else list(DEFAULT_DISCOVERY_KINDS)
@@ -2272,6 +2272,7 @@ def _note_page(request, page):
 @router.post("/tasks/{task_id:int}/notes")
 async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
     from app.services.workspace.task_notes import append_note, note_history
+
     try:
         if request.method == "POST":
             form = await request.form()
@@ -2282,7 +2283,10 @@ async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
             if parent is not None and not isinstance(parent, str):
                 raise ValueError("invalid_parent")
             page = await append_note(
-                task_id, form.get("body"), team=form.get("team") == "on", reply_to=UUID(parent) if parent else None,
+                task_id,
+                form.get("body"),
+                team=form.get("team") == "on",
+                reply_to=UUID(parent) if parent else None,
             )
         else:
             params = request.query_params

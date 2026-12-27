@@ -2,7 +2,7 @@
 {% set has_source_launcher = not start_here_only|default(false) %}
 {% from "web/_icons.html" import brand_icon %}
 {% from "web/_macros.html" import choice_check, empty_state_card, icon with context %}
-{% from "web/_ui_components.html" import status_chip %}
+{% from "web/_ui_components.html" import status_chip, sidebar_close_button %}
 {% from "web/_empty_services_sidebar.html" import services_panel_toggle, services_sidebar %}
 {% block title %}Сегодня — AI Assistant{% endblock %}
 {% block extra_head %}
@@ -545,9 +545,8 @@
                {% if not has_today_sidebar %}hidden{% endif %}>
             {% if has_today_sidebar %}
             <div class="today-sidebar-head">
-                <span class="today-sidebar-heading">Ответы и подключения</span>
-                <button type="button" class="ui-sidebar-close" data-today-sidebar-close
-                        title="Свернуть боковую панель" aria-label="Свернуть боковую панель">{{ icon('close') }}</button>
+                <h2 class="today-sidebar-heading">Ответы и подключения</h2>
+                {{ sidebar_close_button('Свернуть боковую панель', 'Свернуть боковую панель', data_attrs={'data-today-sidebar-close': ''}) }}
             </div>
             {% endif %}
 

@@ -1,3 +1,4 @@
+{% from "web/_icons.html" import icon %}
 <dialog class="task-run-modal" data-task-run-modal data-task-run-csrf="{{ csrf | default('') }}" aria-labelledby="task-run-modal-title">
     <div class="task-run-modal-panel">
         <header class="task-run-modal-head">
@@ -5,8 +6,8 @@
                 <p class="task-run-modal-kicker">Выполнение задачи</p>
                 <h2 id="task-run-modal-title" data-task-run-modal-title>Запуск…</h2>
             </div>
-            <button type="button" class="task-run-modal-close" data-task-run-close aria-label="Закрыть окно запуска" title="Закрыть"{% if embedded_editor | default(false) %} hidden{% endif %}>
-                <span aria-hidden="true">×</span>
+            <button type="button" class="ui-sidebar-close task-run-modal-close" data-task-run-close aria-label="Закрыть окно запуска" title="Закрыть"{% if embedded_editor | default(false) %} hidden{% endif %}>
+                {{ icon('close') }}
             </button>
             <button type="button" class="ui-control task-run-modal-back" data-task-run-close aria-label="Вернуться к задаче" title="Вернуться к задаче"{% if not (embedded_editor | default(false)) %} hidden{% endif %}>
                 ← К задаче

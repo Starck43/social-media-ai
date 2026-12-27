@@ -1,5 +1,5 @@
 {% from "web/_icons.html" import icon %}
-{% from "web/_ui_components.html" import circular_chevron %}
+{% from "web/_ui_components.html" import circular_chevron, sidebar_close_button %}
 {% from "web/_macros.html" import choice_check, switch_toggle %}
 {% from "web/_model_picker.html" import model_picker %}
 {% set mp = methodology_panel %}
@@ -18,13 +18,7 @@
        hidden>
     <div class="task-methodology-head">
         <h2 id="task-methodology-title">Инструкции агента</h2>
-        <button type="button"
-                class="ui-sidebar-close"
-                data-methodology-close
-                aria-label="Скрыть"
-                title="Скрыть">
-            {{ icon('panel-right') }}
-        </button>
+        {{ sidebar_close_button('Скрыть', 'Скрыть', data_attrs={'data-methodology-close': ''}) }}
     </div>
 
     <div class="task-instructions-summary">

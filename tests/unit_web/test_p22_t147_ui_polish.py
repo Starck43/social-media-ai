@@ -247,6 +247,11 @@ def test_task_card_notes_visibility_unconfigured_badge_and_modal_chrome():
     ) in editor_css
     assert ".task-editor-dialog:not(.task-editor-dialog--centered) .task-dialog-back-icon {" in editor_css
 
+    guide = (ROOT / "docs/product/UI_STYLE_GUIDE.md").read_text(encoding="utf-8")
+    assert "## 8. Docked Right Sidebar ↔ Mobile Modal" in guide
+    assert "## 9. Canonical Modal Dialog" in guide
+    assert "sidebar_close_button" in guide
+
 
 # ── AC 4 & 5: Today run button, team/personal icons, checkbox borders ───────
 

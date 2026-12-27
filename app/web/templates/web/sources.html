@@ -1,6 +1,7 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon %}
 {% from "web/_macros.html" import empty_state_card %}
+{% from "web/_ui_components.html" import sidebar_close_button %}
 {% set has_source_launcher = true %}
 {% set hide_context_panel_trigger = true %}
 {% block title %}Источники{% endblock %}
@@ -107,8 +108,7 @@
     <aside id="source-sandbox-sidebar" class="task-methodology-panel ui-side-panel source-sandbox-panel" data-source-sandbox-panel hidden>
         <div class="task-methodology-head">
             <h2 id="source-sandbox-title">Проверить поиск</h2>
-            <button type="button" class="ui-sidebar-close" data-source-sandbox-close
-                    aria-label="Свернуть панель" title="Свернуть панель">{{ icon('panel-right') }}</button>
+            {{ sidebar_close_button('Свернуть панель', 'Свернуть панель', data_attrs={'data-source-sandbox-close': ''}) }}
         </div>
         <div class="source-sandbox-body">
             <div class="source-sandbox-loader" data-source-sandbox-loader role="status" aria-live="polite" hidden>

@@ -38,3 +38,11 @@
     {% if caller is defined %}{{ caller() }}{% endif %}
 </section>
 {%- endmacro %}
+
+{# Responsive right-sidebar close button: panel-right when docked on desktop, × when opened as a mobile modal. #}
+{% macro sidebar_close_button(aria_label='Свернуть панель', title='Свернуть панель', extra_class='', data_attrs=none) -%}
+<button type="button" class="ui-sidebar-close{% if extra_class %} {{ extra_class }}{% endif %}" aria-label="{{ aria_label }}" title="{{ title }}"{% if data_attrs %}{% for k, v in data_attrs.items() %}{% if v is sameas true or v == '' %} {{ k }}{% elif v is not none %} {{ k }}="{{ v }}"{% endif %}{% endfor %}{% endif %}>
+    <span class="ui-sidebar-close-dock" aria-hidden="true">{{ icon('panel-right') }}</span>
+    <span class="ui-sidebar-close-modal" aria-hidden="true">{{ icon('close') }}</span>
+</button>
+{%- endmacro %}

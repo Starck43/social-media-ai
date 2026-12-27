@@ -437,7 +437,10 @@ def test_sandbox_links_present_in_sources_and_omitted_from_wizard():
     assert "data-unified-task-editor" in panel_tpl
     assert 'data-unified-task-editor-variant="centered"' in panel_tpl
     assert "data-dialog-loader" in dialog_tpl
-    assert "/web/tasks/discovery/sandbox" in sources_tpl and "data-unified-task-editor" in sources_tpl
+    assert "/web/tasks/discovery/sandbox" in sources_tpl and "data-source-sandbox-toggle" in sources_tpl
+    assert "social.city_picker(" in sandbox_tpl
+    assert "<select" not in sandbox_tpl
+    assert "choice_check()" in sandbox_tpl
     assert "_task_editor_dialog.html" in sources_tpl
     assert "task-editor-dialog.js" in sources_tpl
     assert "task-editor.css" in sources_tpl

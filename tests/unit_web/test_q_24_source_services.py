@@ -212,6 +212,14 @@ def test_sources_header_unified_filters_and_responsive_sandbox_sidebar(page, wid
     expect(panel).to_be_visible()
     is_modal = page.locator("#source-sandbox-layer").evaluate("d => d.matches(':modal')")
     assert is_modal == (width < 1024)
+    dock_icon = panel.locator("[data-source-sandbox-close] .ui-sidebar-close-dock")
+    modal_icon = panel.locator("[data-source-sandbox-close] .ui-sidebar-close-modal")
+    if is_modal:
+        expect(modal_icon).to_be_visible()
+        expect(dock_icon).to_be_hidden()
+    else:
+        expect(dock_icon).to_be_visible()
+        expect(modal_icon).to_be_hidden()
     expect(page.frame_locator("[data-source-sandbox-frame]").locator("[data-vk-sandbox]")).to_be_visible()
 
     panel.locator("[data-source-sandbox-close]").click()

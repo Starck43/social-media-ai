@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import re
 
 from sqlalchemy import MetaData, String, Table, case, column, func, null, or_, select, table, text, true
 from sqlalchemy.dialects.postgresql import JSONB
@@ -145,9 +146,75 @@ async def storage_dependencies(db):
     }
 
 
-async def storage_review():
+async def _maintenance_cursor_storage(db):
+    """Require the permanent cursor table, its receipt fields and workspace ownership keys."""
+    from app.core.config import settings
+
+    return await db.scalar(
+        text("""
+        SELECT EXISTS (
+            SELECT FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = CAST(:schema AS regnamespace) AND c.relname = 'maintenance_schedules'
+              AND c.relkind = 'r' AND c.relpersistence = 'p' AND NOT c.relispartition
+              AND 14 = (
+                SELECT count(*) FROM pg_catalog.pg_attribute a
+                WHERE a.attrelid = c.oid AND NOT a.attisdropped AND a.attgenerated = ''
+                  AND (a.attname <> 'id' OR a.attidentity = 'd')
+                  AND (a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull) IN (
+                    ('id','integer',true), ('tenant_id','integer',true), ('legacy_id','integer',false),
+                    ('name','character varying(100)',true), ('definition_hash','character varying(64)',true),
+                    ('enabled','boolean',true), ('next_run_at','timestamp with time zone',true),
+                    ('last_run_at','timestamp with time zone',false), ('last_job_id','integer',false),
+                    ('legacy_receipt','boolean',true), ('legacy_consent_id','integer',false),
+                    ('last_consent_id','integer',false), ('last_checked_at','timestamp with time zone',false),
+                    ('last_skip_reason','character varying(32)',false))
+              )
+              AND 3 = (
+                SELECT count(DISTINCT pg_catalog.pg_get_constraintdef(k.oid)) FROM pg_catalog.pg_constraint k
+                WHERE k.conrelid = c.oid AND k.contype IN ('p','u') AND k.convalidated
+                  AND pg_catalog.pg_get_constraintdef(k.oid) IN (
+                    'PRIMARY KEY (id)', 'UNIQUE (tenant_id, name)', 'UNIQUE (legacy_id)')
+              )
+              AND EXISTS (
+                SELECT FROM pg_catalog.pg_constraint k
+                JOIN pg_catalog.pg_class t ON t.oid = k.confrelid
+                JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id'
+                JOIN pg_catalog.pg_attribute b ON b.attrelid = t.oid AND b.attname = 'id'
+                WHERE k.conrelid = c.oid AND k.contype = 'f' AND k.convalidated AND NOT k.condeferrable
+                  AND t.relnamespace = c.relnamespace AND t.relname = 'tenants'
+                  AND k.conkey = ARRAY[a.attnum] AND k.confkey = ARRAY[b.attnum]
+                  AND k.confdeltype = 'c' AND k.confupdtype = 'a'
+              )
+        )
+        """),
+        {"schema": settings.DB_SCHEMA},
+    )
+
+
+async def _retired_storage_dependencies(db):
+    """Inspect the contracted catalog without admitting a parked or incomplete store."""
+    from app.tasks.maintenance import check_guards
+
+    report = await storage_dependencies(db)
+    # The original catalog_matches describes the six pre-switch foreign keys.
+    # Zero old dependencies alone cannot prove that replacement guards survived.
+    report["catalog_matches"] = False
+    report["profile"] = "retired"
+    if report["stores"] or report["routine_leads"] or not await _maintenance_cursor_storage(db):
+        return report
+    try:
+        report["catalog_matches"] = await check_guards(db, allow_parked=False) is False
+    except RuntimeError as exc:
+        if str(exc) != "maintenance guard missing":
+            raise
+    return report
+
+
+async def storage_review(*, retired=False):
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        if retired:
+            return await _retired_storage_dependencies(db)
         return await storage_dependencies(db)
 
 
@@ -343,12 +410,18 @@ def _inventory_query(tenant_id, schedules, bindings):
     )
 
 
+def _pre_maintenance_revision(revision):
+    # The frozen numeric history starts at 0119 after baseline_0118.
+    # Initial restarted at 0001. Missing maintenance on that graph is drift.
+    return bool(re.fullmatch(r"[0-9]{4}", revision)) and "0119" <= revision < "0175"
+
+
 async def _older_inventory_tables(db):
     """Only pre-maintenance reports can use the original relations without the newer guards."""
     schema = Source.__table__.schema
     versions = table("alembic_version", column("version_num"), schema=schema)
     revision = (await db.scalars(select(versions.c.version_num))).one()
-    if len(revision) != 4 or not revision.isdecimal() or revision >= "0175":
+    if not _pre_maintenance_revision(revision):
         return None
 
     if (await storage_dependencies(db))["stores"] != 2:
@@ -645,6 +718,9 @@ def main():
     mode.add_argument(
         "--storage-review", action="store_true", help="Compare schema dependencies without reading tenant data"
     )
+    mode.add_argument(
+        "--retired-storage-review", action="store_true", help="Check contracted storage and replacement guards"
+    )
     scoped = parser.add_mutually_exclusive_group()
     scoped.add_argument(
         "--brief-writer-audit",
@@ -681,10 +757,10 @@ def main():
         with tenant_scope(args.tenant_id):
             print(json.dumps(asyncio.run(admission_audit(args.tenant_id)), sort_keys=True))
         return
-    if args.storage_review:
+    if args.storage_review or args.retired_storage_review:
         if args.schedule_review:
             parser.error("--schedule-review requires --tenant-id")
-        report = asyncio.run(storage_review())
+        report = asyncio.run(storage_review(retired=args.retired_storage_review))
         print(json.dumps(report, sort_keys=True))
         if not report["catalog_matches"]:
             raise SystemExit(1)

@@ -27,6 +27,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
+- [P22-T166](docs/tasks/p22-t166.md) Plan-aware social search budgets, partial results and continuation — **TODO** · unassigned · [decision](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C5`
 - [P22-T165](docs/tasks/p22-t165.md) Scheduled search pause, notification and catch-up after reconnect — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C5`
 - [P22-T164](docs/tasks/p22-t164.md) Task collaborator permissions and account-owner model charges — **TODO** · unassigned · [decision](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`

@@ -304,6 +304,9 @@ async def _store_vault_token(
         # this newly authorized session.
         stored_meta = dict(row.meta or {}) if row is not None else {}
         stored_meta.update(meta)
+        # Only a completed interactive login signals reconnect. A refresh or
+        # an unrelated metadata write cannot release a scheduled search hold.
+        stored_meta["oauth_login"] = secrets.token_hex(16)
         # Re-login ends consent for every workspace tied to the previous VK ID session.
         # Ordinary hourly renewal preserves the session and its opt-ins.
         stored_meta.pop("history_epoch", None)

@@ -47,9 +47,17 @@ class TaskStepRetry(RuntimeError):
 class TaskStepUnavailable(RuntimeError):
     """A supported operation could not produce its bounded output."""
 
-    def __init__(self, code: str, *, coverage: tuple[dict, ...] = ()) -> None:
+    def __init__(
+        self,
+        code: str,
+        *,
+        coverage: tuple[dict, ...] = (),
+        provider: str | None = None,
+        connection_id: int | None = None,
+    ) -> None:
         super().__init__(code)
         self.coverage = tuple(coverage)
+        self.provider, self.connection_id = provider, connection_id
 
 
 class TaskRunStopped(RuntimeError):
@@ -85,6 +93,8 @@ class StepContext:
     methodology: dict = field(repr=False)
     plan: ExecutionPlan = field(repr=False)
     job_id: int | None = None
+    scheduled_task_id: int | None = None
+    uncovered_at: datetime | None = None
 
 
 def validate_runtime_plan(plan: ExecutionPlan, *, check_discovery: bool = True) -> None:
@@ -136,6 +146,10 @@ async def project_job_status(session, tenant_id, run_id, job_id, status, *, code
     run.status = status
     if code is not None and not (run.result or {}).get("code"):
         run.result = {**(run.result or {}), "code": code}
+    if status == "done" and run.trigger_id and (run.result or {}).get("search_ready"):
+        from app.services.task_search_recovery import record_coverage
+
+        await record_coverage(session, run)
     if status in {"done", "failed", "cancelled", "unknown"}:
         run.checkpoint_encrypted = None
         from app.services.task_run_history import compact_history
@@ -226,7 +240,7 @@ async def _resolve_bindings(session, run, plan, step, outputs):
     return tuple(resources)
 
 
-async def _authorize_step(session, run, plan, step, outputs):
+async def _authorize_step(session, run, plan, step, outputs, search=None):
     from app.services.task_execution_plans import _active_scenarios, _permits, validate_plan_payer
     from app.services.task_run_admission import authorize_task_run
 
@@ -239,6 +253,11 @@ async def _authorize_step(session, run, plan, step, outputs):
         task = await authorize_task_run(session, run.task_id, member_channel="web")
         if task.status in {"done", "cancelled"}:
             raise TaskRunStopped("task_authorization_lost")
+        if search:
+            from app.services.task_search_recovery import worker_binding_current
+
+            if not await worker_binding_current(session, run, task, search):
+                raise TaskRunStopped("task_authorization_lost")
         await _active_scenarios(session, identity, plan)
         if step.operation.startswith(("social.", "web.")) and not _permits(identity, "source", ActionType.VIEW):
             raise TaskRunStopped("task_authorization_lost")
@@ -339,7 +358,7 @@ async def _authorize_step(session, run, plan, step, outputs):
     return user, identity, payer, resources, required
 
 
-async def _perform_step(session, run, plan, methodology, step, outputs):
+async def _perform_step(session, run, plan, methodology, step, outputs, search=None):
     from app.services.task_run_operations import OPERATIONS as runtime_operations
 
     try:
@@ -352,7 +371,7 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
 
             async def authorize():
                 async with async_session_maker() as authorization, authorization.begin():
-                    return await _authorize_step(authorization, run, plan, step, outputs)
+                    return await _authorize_step(authorization, run, plan, step, outputs, search)
 
             try:
                 user, identity, payer, resources, required = await with_run_vk_renewal(authorize)
@@ -361,7 +380,9 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
                 # queue retry policy decide when the same job may run again.
                 raise TaskStepRetry from None
         else:
-            user, identity, payer, resources, required = await _authorize_step(session, run, plan, step, outputs)
+            user, identity, payer, resources, required = await _authorize_step(
+                session, run, plan, step, outputs, search
+            )
         if plan.dry_run and plan.effect_preview is None:
             return None
         with permission_scope(user, member_grants=workspace_grants(identity[2])):
@@ -378,6 +399,8 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
                 methodology,
                 plan,
                 run.job_id,
+                scheduled_task_id=run.task_id if search else None,
+                uncovered_at=datetime.fromisoformat(search["from"]) if search else None,
             )
             inputs = {
                 port: tuple(outputs[name] for name in names if name in outputs) for port, names in step.inputs.items()
@@ -416,16 +439,18 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
         raise TaskRunStopped("task_authorization_lost") from None
 
 
-def _snapshot(run):
+def _snapshot(run, *, with_search=False):
     data = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
     plan = parse_execution_plan(json.dumps(data["plan"]))
     # Restoring a checkpoint does not require the discovery provider to remain
     # online after a completed search. The actual search always re-resolves it.
     validate_runtime_plan(plan, check_discovery=False)
+    if with_search:
+        return plan, data["methodology"], data.get("scheduled_search") if run.trigger_id else None
     return plan, data["methodology"]
 
 
-async def _execute_step(claim, plan, methodology, step):
+async def _execute_step(claim, plan, methodology, step, search=None):
     if plan.effect_rehearsal is not None and not plan.dry_run:
         from app.services.task_run_effect_claim import run_synthetic_effect
 
@@ -454,13 +479,16 @@ async def _execute_step(claim, plan, methodology, step):
         output = None
         try:
             async with session.begin_nested():
-                output = await _perform_step(session, run, plan, methodology, step, outputs)
+                output = await _perform_step(session, run, plan, methodology, step, outputs, search)
                 if output is not None and plan.effect_preview is None:
                     outputs[step.name] = output.output
                     encoded = json.dumps(outputs, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                     if len(encoded.encode()) > MAX_CHECKPOINT_BYTES:
                         raise TaskRunStopped("task_checkpoint_limit")
         except Exception as error:
+            if search and step.operation == "social.collect" and isinstance(error, TaskStepUnavailable):
+                # A partial search cannot be billed or acknowledged as complete.
+                raise
             legacy_digest = step.operation == "social.digest"
             if not legacy_digest and not isinstance(error, TaskStepUnavailable):
                 raise
@@ -512,12 +540,14 @@ async def _execute_step(claim, plan, methodology, step):
 async def handle_task_run(_payload):
     """Use only the acquired Job and encrypted admitted inputs as authority."""
     claim = current_claim()
+    search = None
+    step = None
     try:
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
-            plan, methodology = _snapshot(run)
+            plan, methodology, search = _snapshot(run, with_search=True)
         for step in plan.steps:
-            await _execute_step(claim, plan, methodology, step)
+            await _execute_step(claim, plan, methodology, step, search)
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
             steps = run.result["steps"]
@@ -533,14 +563,33 @@ async def handle_task_run(_payload):
             )
             coverage = "partial" if partial else "complete"
             run.result = {**run.result, "coverage": coverage}
+            if search:
+                from app.services.task_search_recovery import hold_failed_step
+
+                if partial:
+                    await hold_failed_step(session, run, plan, search, TaskRunStopped("task_step_unavailable"))
+                else:
+                    run.result["search_ready"] = [
+                        item.name for item in plan.steps if item.operation == "social.collect"
+                    ]
             return {"status": "previewed" if plan.dry_run else "done", "coverage": coverage}
-    except (ExecutionPlanError, TaskRunStopped) as error:
+    except (ExecutionPlanError, TaskRunStopped, TaskStepUnavailable) as error:
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
             from app.services.task_run_outcomes import known_auth_provider
 
             failure = {"code": str(error)}
-            if provider := known_auth_provider(error.auth_provider):
+            if search and step is not None:
+                from app.services.task_search_recovery import hold_failed_step
+
+                await hold_failed_step(session, run, plan, search, error)
+            if isinstance(error, TaskStepUnavailable):
+                failure = {"code": "task_step_unavailable"}
+                if search:
+                    steps = dict((run.result or {}).get("steps", {}))
+                    steps[step.name] = {"status": "unavailable", "error": "social_collection_unavailable"}
+                    failure["steps"] = steps
+            if provider := known_auth_provider(getattr(error, "auth_provider", None)):
                 failure["auth_provider"] = provider
             run.result = {**(run.result or {}), **failure}
         return {"status": "failed", "error": "task_execution_refused"}

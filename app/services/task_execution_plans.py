@@ -1374,6 +1374,8 @@ class ExecutionPlanService:
         if trigger is None:
             return
         previous_schedule = (trigger.cron_expression, trigger.timezone_name)
+        # Cursor evidence belongs only to the original immutable revision.
+        trigger.search_hold = trigger.search_from = None
         trigger.revision = new_revision
         if plan.trigger.type == "schedule":
             trigger.cron_expression = plan.trigger.cron

@@ -1,0 +1,277 @@
+"""Scheduled social collection holds. No provider requests, credentials or job replay here."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+
+from sqlalchemy import and_, func, select
+
+from app.core.permissions import get_current_user, has_permission
+from app.core.tenant_context import current_tenant_id, is_bypass
+from app.models.identity.user_credential import UserCredential
+from app.models.planner import Task, TaskRun, TaskTrigger
+from app.models.planner.execution_plan import TaskPlanRevision
+from app.services.planner.canonical_tasks import task_service
+from app.types import ActionType
+
+
+@dataclass(frozen=True)
+class SearchNotice:
+    task_id: int
+    provider: str
+    reason: str
+    connection_id: int | None
+
+
+async def search_notices(session, *, tenant_id: int, user_id: int) -> list[SearchNotice]:
+    """Never offer a personal renewal to another member, even a workspace manager."""
+    actor = get_current_user()
+    if (
+        is_bypass()
+        or current_tenant_id() != tenant_id
+        or actor is None
+        or actor.id != user_id
+        or not has_permission(actor, "plannertask", ActionType.VIEW)
+    ):
+        return []
+    try:
+        identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
+    except PermissionError:
+        return []
+    latest = (
+        select(func.max(TaskPlanRevision.revision))
+        .where(TaskPlanRevision.tenant_id == tenant_id, TaskPlanRevision.task_id == Task.id)
+        .correlate(Task)
+        .scalar_subquery()
+    )
+    rows = await session.execute(
+        select(Task.id, TaskTrigger.search_hold)
+        .join(TaskTrigger, and_(TaskTrigger.tenant_id == Task.tenant_id, TaskTrigger.task_id == Task.id))
+        .where(
+            Task.tenant_id == tenant_id,
+            task_service.visibility(user_id, identity[2]),
+            Task.paused_at.is_(None),
+            Task.status.not_in(("done", "cancelled")),
+            TaskTrigger.principal_id == user_id,
+            TaskTrigger.revision == latest,
+            TaskTrigger.enabled.is_(False),
+            TaskTrigger.search_hold.is_not(None),
+        )
+        .order_by(Task.id)
+    )
+    notices = []
+    for task_id, hold in rows:
+        provider = hold.get("provider")
+        if provider not in ("vk", "telegram", "max"):
+            provider = "social"
+        reconnect = provider == "vk" and hold.get("reason") == "reconnect"
+        notices.append(
+            SearchNotice(
+                task_id,
+                provider,
+                "reconnect" if reconnect else "support",
+                hold.get("connection_id") if reconnect else None,
+            )
+        )
+    return notices
+
+
+def is_scheduled_search(plan):
+    if plan.dry_run or plan.trigger.type != "schedule":
+        return False
+    social = plan.social_plan or {}
+    for step in plan.steps:
+        if step.operation != "social.collect":
+            continue
+        parameters = step.parameters or {}
+        collection = parameters.get("collection") or social.get("collection") or {}
+        if (
+            step.window
+            or parameters.get("window")
+            or social.get("window")
+            or collection.get("date_window")
+            or collection.get("queries")
+            or (collection.get("discovery") or {}).get("queries")
+            or social.get("source_scope") == "discovery"
+        ):
+            return True
+    return False
+
+
+def _vk_pins(plan):
+    names = {name for step in plan.steps if step.operation == "social.collect" for name in step.bindings}
+    pins = {
+        pin.credential_id
+        for binding in plan.bindings
+        if binding.name in names and (pin := binding.selection().vk_access) is not None and pin.mode == "user"
+    }
+    social = (plan.social_plan or {}).get("vk_access") or {}
+    if social.get("mode") == "user":
+        pins.add(social["credential_id"])
+    return pins
+
+
+async def _vk_sessions(session, principal_id, pins):
+    """Compare the personal subject and login event, never a token or timestamp alone."""
+    if not pins:
+        return {}
+    rows = await session.execute(
+        select(UserCredential.id, UserCredential.expires_at, UserCredential.meta).where(
+            UserCredential.user_id == principal_id,
+            UserCredential.platform == "vk",
+            UserCredential.kind == "user_token",
+            UserCredential.id.in_(pins),
+            UserCredential.is_active.is_(True),
+        )
+    )
+    result = {}
+    for pin, expiry, meta in rows:
+        meta = meta if isinstance(meta, dict) else {}
+        subject = str(meta.get("user_id"))
+        if not subject.isascii() or not subject.isdigit() or not 0 < len(subject) <= 20 or int(subject) <= 0:
+            continue
+        result[str(pin)] = {
+            "subject": sha256(subject.encode()).hexdigest(),
+            "login": meta.get("oauth_login"),
+            "expired": bool(expiry and expiry <= datetime.now(timezone.utc)),
+        }
+    return result
+
+
+async def search_snapshot(session, trigger, plan, occurrence):
+    from app.services.task_run_social import scheduled_search_start
+
+    if trigger.search_from is None:
+        trigger.search_from = scheduled_search_start(plan, occurrence)
+    return {
+        "from": trigger.search_from.isoformat(),
+        "vk": await _vk_sessions(session, trigger.principal_id, _vk_pins(plan)),
+    }
+
+
+async def worker_binding_current(session, run, task, search):
+    from app.services.task_execution_plans import execution_plan_service
+
+    stored = await execution_plan_service._revision(session, task)
+    if (
+        task.paused_at
+        or stored is None
+        or stored.revision != run.revision
+        or stored.scheduled_principal_id != run.principal_id
+    ):
+        return False
+    if await session.scalar(_run_trigger(run).with_only_columns(TaskTrigger.id)) is None:
+        return False
+    pins = search["vk"]
+    live = await _vk_sessions(session, run.principal_id, [int(pin) for pin in pins])
+    return all(live.get(pin, {}).get("subject") == value["subject"] for pin, value in pins.items())
+
+
+async def hold_search(session, trigger, plan, occurrence, error, *, search=None, unsafe=False):
+    search = search or await search_snapshot(session, trigger, plan, occurrence)
+    provider = getattr(error, "provider", None) or getattr(error, "auth_provider", None)
+    pins = _vk_pins(plan)
+    if not provider:
+        providers = {binding.capability.split(".")[0] for binding in plan.bindings}
+        providers.update((plan.social_plan or {}).get("platforms") or ())
+        provider = next(iter(providers)) if len(providers) == 1 else "social"
+    hold = {
+        "reason": "support",
+        "provider": provider if provider in ("vk", "telegram", "max") else "social",
+        "revision": trigger.revision,
+        "principal": trigger.principal_id,
+    }
+    if provider == "vk" and not unsafe:
+        pin = getattr(error, "connection_id", None) or (next(iter(pins)) if len(pins) == 1 else None)
+        live = await _vk_sessions(session, trigger.principal_id, pins)
+        if pin is None:
+            expired = [int(key) for key, value in live.items() if value["expired"]]
+            pin = expired[0] if len(expired) == 1 else None
+        previous = search["vk"].get(str(pin))
+        reason = str(error).split(":")[-1]
+        if previous and (
+            live.get(str(pin), {}).get("expired")
+            or reason
+            in {
+                "reauth_required",
+                "reauthorization_required",
+                "vk_selected_authorization_error",
+                "vk_access_connection_expired",
+                "connection_expired",
+                "authorization_required",
+            }
+        ):
+            hold.update(reason="reconnect", connection_id=pin, subject=previous["subject"], login=previous["login"])
+    trigger.enabled, trigger.next_due_at, trigger.search_hold = False, None, hold
+    if trigger.search_from is None:
+        trigger.search_from = datetime.fromisoformat(search["from"])
+
+
+async def verified_reconnect(session, trigger, plan):
+    hold = trigger.search_hold or {}
+    pin = hold.get("connection_id")
+    if (
+        hold.get("reason") != "reconnect"
+        or hold.get("provider") != "vk"
+        or hold.get("revision") != trigger.revision
+        or hold.get("principal") != trigger.principal_id
+        or pin not in _vk_pins(plan)
+        or trigger.search_from is None
+    ):
+        return False
+    live = (await _vk_sessions(session, trigger.principal_id, [pin])).get(str(pin))
+    return bool(
+        live
+        and not live["expired"]
+        and live["subject"] == hold["subject"]
+        and live["login"]
+        and live["login"] != hold["login"]
+    )
+
+
+def _run_trigger(run):
+    return select(TaskTrigger).where(
+        TaskTrigger.tenant_id == run.tenant_id,
+        TaskTrigger.task_id == run.task_id,
+        TaskTrigger.id == run.trigger_id,
+        TaskTrigger.revision == run.revision,
+        TaskTrigger.principal_id == run.principal_id,
+        TaskTrigger.enabled.is_(True),
+    )
+
+
+async def hold_failed_step(session, run, plan, search, error):
+    trigger = await session.scalar(_run_trigger(run).with_for_update())
+    if trigger is None:
+        return
+    # A prior paid attempt or effect cannot be retried by creating a new run.
+    from app.services.execution_plan_contracts import OPERATIONS
+
+    steps = (run.result or {}).get("steps", {})
+    unsafe = any(step.name in steps and OPERATIONS[step.operation].llm for step in plan.steps)
+    await hold_search(session, trigger, plan, run.occurrence_at, error, search=search, unsafe=unsafe)
+
+
+async def record_coverage(session, run):
+    """Only advance a common contiguous prefix across all collection steps."""
+    steps = run.result["steps"]
+    reads = run.result["search_ready"]
+    if not all(name in steps for name in reads):
+        return
+    marks = []
+    for name in reads:
+        rows = [item for item in steps[name].get("sources", []) if item.get("lane") == "scheduled_search"]
+        if not rows or any(item.get("status") not in ("done", "pending") for item in rows):
+            return
+        marks.extend(rows)
+    trigger = await session.scalar(_run_trigger(run).with_for_update())
+    if trigger is None:
+        return
+    continuing = [datetime.fromisoformat(item["covered_to"]) for item in marks if not item.get("exhausted")]
+    end = min(continuing) if continuing else max(datetime.fromisoformat(item["covered_to"]) for item in marks)
+    if trigger.search_from is None or end <= trigger.search_from:
+        return
+    trigger.search_from = end
+    if any(item["status"] == "pending" for item in marks):
+        # A separate due identity, never a re-use of the previous receipt.
+        trigger.next_due_at = max(run.occurrence_at + timedelta(microseconds=1), datetime.now(timezone.utc))

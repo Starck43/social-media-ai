@@ -32,6 +32,9 @@ class TaskTrigger(Base, TenantScopedMixin, TimestampMixin):
         UniqueConstraint("tenant_id", "task_id", name="uq_task_trigger_task"),
         UniqueConstraint("tenant_id", "task_id", "id", name="uq_task_trigger_scope"),
         CheckConstraint("enabled = (next_due_at IS NOT NULL)", name="ck_task_trigger_cursor"),
+        CheckConstraint(
+            "search_hold IS NULL OR (NOT enabled AND search_from IS NOT NULL)", name="ck_task_trigger_search_hold"
+        ),
         Index("ix_task_trigger_due", "tenant_id", "next_due_at", postgresql_where=text("enabled")),
         {"schema": S},
     )
@@ -44,6 +47,8 @@ class TaskTrigger(Base, TenantScopedMixin, TimestampMixin):
     timezone_name: Mapped[str] = mapped_column(String(100))
     enabled: Mapped[bool]
     next_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    search_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    search_hold: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class TaskRun(Base, TenantScopedMixin, TimestampMixin):

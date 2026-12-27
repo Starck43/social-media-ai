@@ -168,7 +168,7 @@ def validate_admissible_plan(plan):
     validate_runtime_plan(plan)
 
 
-async def _insert_run(session, *, task, admitted, principal_id, effective_at, fingerprint, **origin):
+async def _insert_run(session, *, task, admitted, principal_id, effective_at, fingerprint, search=None, **origin):
     if task.status in {"done", "cancelled"}:
         # Closure is the only way to end scheduled work; a closed task must not
         # admit another run, whether the request is manual or due.
@@ -198,6 +198,8 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         "resources": [asdict(resource) for resource in admitted.resources],
         "limits": {"max_attempts": MAX_RUN_ATTEMPTS},
     }
+    if search is not None:
+        snapshot["scheduled_search"] = search
     encrypted = encrypt_pii(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
     active_run_id = await session.scalar(
         select(TaskRun.id).where(
@@ -662,12 +664,18 @@ class TaskRunService:
         admitted = await execution_plan_service.load_for_scheduled_admission(
             task.id, stored.revision, principal_id=principal.id, session=session
         )
+        from app.services.task_search_recovery import is_scheduled_search, search_snapshot
+
+        search = None
+        if is_scheduled_search(admitted.plan):
+            search = await search_snapshot(session, stored, admitted.plan, occurrence_at)
         return await _insert_run(
             session,
             task=task,
             admitted=admitted,
             principal_id=principal.id,
-            effective_at=occurrence_at,
+            effective_at=now if search else occurrence_at,
+            search=search,
             fingerprint=fingerprint,
             trigger_id=stored.id,
             occurrence_at=occurrence_at,

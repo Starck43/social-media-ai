@@ -227,7 +227,8 @@ class CanonicalTaskService(PlannerService):
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if trigger is not None and trigger.enabled:
+        if trigger is not None:
+            trigger.search_hold = None
             trigger.enabled = False
             trigger.next_due_at = None
         row.version += 1

@@ -18,6 +18,7 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits, execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service, validate_admissible_plan
+from app.services.task_search_recovery import hold_search, is_scheduled_search, verified_reconnect
 from app.tasks.cron import next_run_at
 from app.types import ActionType
 
@@ -41,7 +42,7 @@ class _DueTrigger:
     id: int
     task_id: int
     principal_id: int | None
-    occurrence_at: datetime
+    occurrence_at: datetime | None
 
 
 def _next_occurrence(cron: str, zone: str, now: datetime) -> datetime:
@@ -126,6 +127,9 @@ class TaskTriggerService:
             if trigger is None:
                 trigger = TaskTrigger(tenant_id=task.tenant_id, task_id=task.id)
                 session.add(trigger)
+            if trigger.revision != stored.revision or trigger.principal_id != identity[1]:
+                trigger.search_from = None
+            trigger.search_hold = None
             trigger.revision = stored.revision
             trigger.principal_id = identity[1]
             trigger.cron_expression = cron
@@ -170,7 +174,8 @@ class TaskTriggerService:
         enabled = enabled and task.paused_at is None
         if enabled:
             trigger = await self._arm(session, identity, task, trigger, stored, datetime.now(timezone.utc))
-        elif trigger is not None and trigger.enabled:
+        elif trigger is not None and (trigger.enabled or trigger.search_hold):
+            trigger.search_hold = None
             _deactivate(trigger)
             task.version += 1
         await session.flush()
@@ -204,8 +209,10 @@ class TaskTriggerService:
                 .join(Task, and_(Task.tenant_id == TaskTrigger.tenant_id, Task.id == TaskTrigger.task_id))
                 .where(
                     TaskTrigger.tenant_id == tenant_id,
-                    TaskTrigger.enabled.is_(True),
-                    or_(TaskTrigger.next_due_at <= now, exhausted_schedule()),
+                    or_(
+                        and_(TaskTrigger.enabled.is_(True), or_(TaskTrigger.next_due_at <= now, exhausted_schedule())),
+                        TaskTrigger.search_hold["reason"].as_string() == "reconnect",
+                    ),
                 )
                 .order_by(TaskTrigger.next_due_at, TaskTrigger.id)
             )
@@ -282,14 +289,15 @@ class TaskTriggerService:
                 TaskTrigger.tenant_id == tenant_id,
                 TaskTrigger.id == observed.id,
                 TaskTrigger.task_id == task.id,
-                TaskTrigger.enabled.is_(True),
+                TaskTrigger.enabled.is_(observed.occurrence_at is not None),
                 TaskTrigger.next_due_at == observed.occurrence_at,
                 TaskTrigger.principal_id == observed.principal_id,
             )
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if trigger is None:
+        recovering = observed.occurrence_at is None
+        if trigger is None or (recovering and not trigger.search_hold):
             return None
 
         stored = await execution_plan_service._revision(session, task)
@@ -302,16 +310,45 @@ class TaskTriggerService:
             or not principal_authorized
             or stored.scheduled_principal_id != trigger.principal_id
         ):
+            if recovering:
+                return None
             _deactivate(trigger)
             logger.info("canonical_trigger_deactivated tenant_id=%s trigger_id=%s", tenant_id, trigger.id)
             return "failed"
 
+        from app.services.task_chat import _latest_definition
+
+        plan, _ = _latest_definition(stored)
+        search = is_scheduled_search(plan)
+        occurrence = now if recovering else observed.occurrence_at
         cutoff = schedule_cutoff(task)
-        if cutoff is not None and observed.occurrence_at > cutoff:
+        if recovering and (
+            not search or (cutoff is not None and now > cutoff) or not await verified_reconnect(session, trigger, plan)
+        ):
+            return None
+        if cutoff is not None and occurrence > cutoff:
             await finish_exhausted_schedule(session, task, trigger, now)
             return None
-        if observed.occurrence_at > now:
+        if occurrence > now:
             return None
+        if search:
+            if (trigger.cron_expression, trigger.timezone_name) != (plan.trigger.cron, plan.trigger.timezone):
+                return None
+            # No synthetic overlap receipt or clock movement while the original
+            # claim is active, or its effects still require reconciliation.
+            if (
+                await session.scalar(
+                    select(TaskRun.id)
+                    .where(
+                        TaskRun.tenant_id == tenant_id,
+                        TaskRun.task_id == task.id,
+                        TaskRun.status.in_(("pending", "running", "unknown")),
+                    )
+                    .limit(1)
+                )
+                is not None
+            ):
+                return None
 
         try:
             following = _next_occurrence(trigger.cron_expression, trigger.timezone_name, now)
@@ -322,13 +359,36 @@ class TaskTriggerService:
 
         try:
             async with session.begin_nested():
+                if recovering:
+                    from app.services.tenancy.limits import require_schedule_capacity
+
+                    await require_schedule_capacity(session, task.tenant_id)
+                    trigger.search_hold = None
+                    trigger.enabled, trigger.next_due_at = True, occurrence
+                    await session.flush()
                 receipt = await task_run_service.admit_scheduled(
-                    trigger, occurrence_at=observed.occurrence_at, now=now, session=session
+                    trigger, occurrence_at=occurrence, now=now, session=session
                 )
+                if recovering and (receipt.job_id is None or receipt.replayed):
+                    raise TaskRunAdmissionError("occurrence_conflict")
         except (TaskRunAdmissionError, ExecutionPlanError, PermissionError, PlannerUnavailable) as error:
             if isinstance(error, TaskRunAdmissionError) and error.code == "source_busy":
                 # A competing source job is temporary. Keep exactly this occurrence due.
                 return None
+            if recovering:
+                # The savepoint restores both the hold and the prior cursor.
+                return None
+            if search and str(error) in {
+                "resource_unavailable",
+                "reauth_required",
+                "reauthorization_required",
+                "population_auth_required",
+                "select_resource",
+                "vk_access_connection_unavailable",
+            }:
+                await session.refresh(trigger)
+                await hold_search(session, trigger, plan, occurrence, error)
+                return "failed"
             # A denied occurrence is not replayed on every poll. A restored
             # grant can be used at the next configured occurrence.
             trigger.next_due_at = following

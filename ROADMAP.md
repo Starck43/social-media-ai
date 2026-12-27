@@ -21,7 +21,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P22-T163](docs/tasks/p22-t163.md) Connect disk folders to document tasks — **READY** · Codex · `01a2b8f8-13e9-7fc0-8204-ec1890a227cd` · `P1` · `C3`
+- [P22-T163](docs/tasks/p22-t163.md) Connect disk folders to document tasks — **IN_PROGRESS** · Codex · `01a2b8f8-13e9-7fc0-8204-ec1890a227cd` · `P1` · `C3`
 
 
 

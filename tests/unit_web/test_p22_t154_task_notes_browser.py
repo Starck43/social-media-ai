@@ -272,6 +272,16 @@ def test_notes_keep_draft_in_memory_and_revalidate_on_reopen(width, mode):
         other = panel.locator("article").last.locator(selector)
         confirm = page.locator("#ui-confirm")
         initial_calls = len(calls)
+        if width >= 1024:
+            date_link = panel.locator("article").last.get_by_role("link")
+            assert parse_qs(urlsplit(date_link.get_attribute("href")).query)["note"] == [second]
+            url_before = page.url
+            date_link.click()
+            expect(confirm).to_be_visible()
+            confirm.locator("[data-confirm-cancel]").click()
+            expect(draft).to_have_value("Мой черновик")
+            assert page.url == url_before
+            assert len(calls) == initial_calls
         other.click()
         expect(confirm).to_be_visible()
         confirm.locator("[data-confirm-cancel]").click()
@@ -300,4 +310,15 @@ def test_notes_keep_draft_in_memory_and_revalidate_on_reopen(width, mode):
         panel.locator("[data-notes-latest]").click()
         expect(panel.locator("article")).to_have_count(1)
         assert len(calls) == initial_calls
+        if width >= 1024:
+            entry = panel.locator("article").first
+            entry.locator(selector).click()
+            draft.fill("Черновик перед переходом")
+            date_link = entry.get_by_role("link")
+            href = date_link.evaluate("a => a.href")
+            date_link.click()
+            expect(confirm).to_be_visible()
+            confirm.locator("[data-confirm-accept]").click()
+            expect(page).to_have_url(href)
+            assert len(calls) == initial_calls
         browser.close()

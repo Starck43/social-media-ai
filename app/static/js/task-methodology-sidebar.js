@@ -499,6 +499,14 @@
                 const link = entry.querySelector("a");
                 link.textContent = item.created_at;
                 link.href = "?tab=manage&note=" + encodeURIComponent(item.id);
+                link.addEventListener("click", async event => {
+                    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey
+                        || event.altKey || event.shiftKey || (link.target && link.target !== "_self")
+                        || !isDirty()) return;
+                    event.preventDefault();
+                    const destination = link.href;
+                    if (await confirmDiscard() && link.isConnected) location.assign(destination);
+                });
                 entry.querySelector(".task-note-body").textContent = item.body;
                 entry.querySelector("[data-note-edited]").hidden = !item.edited;
                 entry.querySelector(".task-note-actions").hidden = !(item.edited || item.can_reply || item.can_change);

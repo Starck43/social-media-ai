@@ -271,7 +271,7 @@
     background: var(--color-surface);
 }
 
-/* Inline selected-day task list panel below the calendar */
+/* Inline selected-day task list panel below the calendar (styled like /web/sources table) */
 .task-calendar-day-panel {
     padding: 0;
     border: 1px solid var(--color-border);
@@ -290,8 +290,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 12px 14px;
+    padding: 0.65rem 0.85rem;
     border-bottom: 1px solid var(--color-border);
+    background: var(--color-surface);
     margin: 0;
 }
 
@@ -304,17 +305,16 @@
 
 .task-calendar-day-heading h2 {
     margin: 0;
-    font-size: 1rem;
-    font-weight: 650;
+    font-size: 0.875rem;
+    font-weight: 600;
     color: var(--color-text);
 }
 
 .task-calendar-day-list {
     margin: 0;
-    padding: 10px 12px 12px;
+    padding: 0;
     list-style: none;
-    display: grid;
-    gap: 6px;
+    display: block;
 }
 
 .task-calendar-day-list[hidden] {
@@ -323,8 +323,8 @@
 
 .task-calendar-day-empty {
     margin: 0;
-    padding: 16px 14px;
-    font-size: .875rem;
+    padding: 1rem 0.85rem;
+    font-size: 0.875rem;
     color: var(--color-text-secondary);
 }
 
@@ -336,16 +336,20 @@
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    padding: 9px 10px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--ui-radius-control);
-    background: color-mix(in srgb, var(--color-surface-secondary) 45%, var(--color-surface));
-    transition: border-color 140ms ease, background-color 140ms ease;
+    padding: 0.65rem 0.85rem;
+    border: 0;
+    border-bottom: 1px solid var(--color-border);
+    border-radius: 0;
+    background: transparent;
+    transition: background-color 140ms ease;
+}
+
+.task-calendar-day-item:last-child {
+    border-bottom: 0;
 }
 
 .task-calendar-day-item:hover {
-    border-color: color-mix(in srgb, var(--ui-accent) 55%, var(--color-border));
-    background: var(--ui-accent-soft);
+    background: var(--color-surface-secondary);
 }
 
 .task-calendar-day-item .task-cal-dot {

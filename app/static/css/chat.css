@@ -187,10 +187,10 @@ body[data-shell-section="chat"]:has(.chat-composer-shortcuts) .shell-content {
 }
 @media (max-width: 767px) and (orientation: portrait) {
     body[data-shell-section="chat"]:has(> .work-mobile-nav) .shell-content {
-        padding-bottom: calc(64px + env(safe-area-inset-bottom));
+        padding-bottom: calc(52px + env(safe-area-inset-bottom));
     }
     body[data-shell-section="chat"]:has(> .work-mobile-nav) .chat-scroll-bottom {
-        bottom: calc(76px + env(safe-area-inset-bottom));
+        bottom: calc(64px + env(safe-area-inset-bottom));
     }
 }
 body[data-shell-section="chat"] .shell-page-heading:has(~ .chat-page) {

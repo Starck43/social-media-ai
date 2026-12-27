@@ -1025,7 +1025,7 @@ body[data-shell-section="chat"] .chat-window {
 
 @media (max-width: 767px) {
 	body:has(> .work-mobile-nav) .shell-attention-stack {
-		--attention-stack-bottom: calc(132px + env(safe-area-inset-bottom));
+		--attention-stack-bottom: calc(120px + env(safe-area-inset-bottom));
 	}
 }
 

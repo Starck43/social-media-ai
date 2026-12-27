@@ -329,6 +329,17 @@
                 syncAll();
             });
         };
+        const pauseDialog = document.getElementById('search-pauses-dialog');
+        pauseDialog?.querySelector('[data-search-copy]').addEventListener('click', async () => {
+            const text = pauseDialog.querySelector('[data-search-request]').textContent;
+            const status = pauseDialog.querySelector('[data-search-copy-result]');
+            try {
+                await navigator.clipboard.writeText(text);
+                status.textContent = 'Скопировано. Отправьте обращение в поддержку.';
+            } catch {
+                status.textContent = 'Выделите и скопируйте текст обращения вручную.';
+            }
+        });
         initPopovers();
         initSourceSettingsForms();
         document.addEventListener('shell:popover-mount', event => {
@@ -673,6 +684,39 @@ function notificationPreferences(userId, csrf) {
     };
 }
 
+function renderSearchPauses(notices, headers) {
+    const dialog = document.getElementById?.('search-pauses-dialog');
+    if (!dialog) return;
+    const renew = [], support = [];
+    const providers = new Map([['vk', 'VK'], ['telegram', 'Telegram'], ['max', 'MAX']]);
+    for (const item of Array.isArray(notices) ? notices : []) {
+        if (!Number.isSafeInteger(item?.task_id) || item.task_id <= 0) continue;
+        const name = providers.get(item.provider) || 'соцсети';
+        const list = item.provider === 'vk' && item.reconnect === true ? renew : support;
+        list.push('№' + item.task_id + ' (' + name + ')');
+    }
+    const visible = renew.length || support.length;
+    if (!visible && dialog.open) dialog.close();
+    for (const el of document.querySelectorAll('[data-search-pauses]')) el.hidden = !visible;
+    for (const el of document.querySelectorAll('[data-search-support]')) el.hidden = !support.length;
+    for (const el of document.querySelectorAll('[data-search-renew]')) {
+        el.hidden = !renew.length;
+        el.searchContext = renew.length ? headers : null;
+    }
+    const explanation = document.querySelector('[data-search-explanation]');
+    if (explanation) explanation.textContent = [
+        renew.length ? 'Для поиска в VK нужен повторный вход.' : '',
+        support.length ? 'Не удалось выполнить запрос. Обратитесь в поддержку.' : '',
+    ].filter(Boolean).join(' ');
+    dialog.querySelector('[data-search-tasks]').textContent = renew.length ? 'Задачи ' + renew.join(', ') : '';
+    const request = dialog.querySelector('[data-search-request]');
+    const text = support.length ? 'Помогите восстановить поиск по расписанию. Задачи ' + support.join(', ') + '.' : '';
+    if (text !== request.textContent) {
+        request.textContent = text;
+        dialog.querySelector('[data-search-copy-result]').textContent = '';
+    }
+}
+
 function notificationsBell(csrf, workspaceId, userId, toastMs) {
     const toastTimers = new Map();
     const toastEnabled = Number.isInteger(toastMs) && toastMs >= 1000 && toastMs <= 30000;
@@ -682,10 +726,11 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
         preferences: AttentionPreferences.defaults(), preferencesReady: false,
         filter: 'all', expanded: new Set(), popupText: '', popupVisible: false, popupKeys: new Set(), primed: false,
         preferenceRequestId: 0,
-        taskToasts: [],
+        taskToasts: [], hasSearchRenewal: false,
         init() {
             document.getElementById('source-connect-dialog')?.addEventListener('close', () => {
-                if (this.openModal) { this.load(); this.$refs.dialog?.focus(); }
+                if (this.openModal || document.querySelector('[data-search-pauses]:not([hidden])')) this.load();
+                if (this.openModal) this.$refs.dialog?.focus();
             });
             const preferencesChanged = event => {
                 if (event.detail?.userId !== userId || !AttentionPreferences.valid(event.detail.value)) return;
@@ -714,6 +759,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
                 this.generation++;
                 this.preferenceRequestId++;
                 this.contextChanged = true;
+                renderSearchPauses([]);
                 this.items = [];
                 this.clearTaskToasts();
             }, { once: true });
@@ -742,6 +788,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
         },
         matches(data) { return data?.context?.workspace_id === workspaceId && data?.context?.user_id === userId; },
         reset(message) {
+            renderSearchPauses([]);
             this.generation++; this.preferenceRequestId++; this.items = []; this.hasMore = false; this.complete = false;
             this.loading = false; this.pending = false; this.contextChanged = true; this.error = message;
             this.popupVisible = false; this.popupKeys.clear(); this.clearTaskToasts();
@@ -978,9 +1025,11 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
                     typeof data.task_events_authorized !== 'boolean' ||
                     !data.notifications.every(n => this.validItem(n)) || new Set(data.notifications.map(n => n.key)).size !== data.notifications.length) throw new Error('shape');
                 this.reconcile(data);
+                this.hasSearchRenewal = Array.isArray(data.search_pauses) && data.search_pauses.some(n => n?.reconnect === true);
+                renderSearchPauses(data.search_pauses, this.headers());
                 this.error = data.complete ? '' : 'Часть уведомлений недоступна. Состояние не полностью известно.';
                 this.considerPopup();
-            } catch (_) { if (generation === this.generation) { this.complete = false; this.clearTaskToasts(); this.error = 'Не удалось обновить уведомления. Показаны ранее известные сообщения.'; } }
+            } catch (_) { if (generation === this.generation) { renderSearchPauses([]); this.complete = false; this.clearTaskToasts(); this.error = 'Не удалось обновить уведомления. Показаны ранее известные сообщения.'; } }
             finally { if (generation === this.generation) this.loading = false; }
         }
     };

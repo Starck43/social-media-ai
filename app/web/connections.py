@@ -85,6 +85,11 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
         and back == "/web/sources#connect-vk"
         and getattr(request, "headers", {}).get("X-Source-Reconnect") == "1"
     )
+    if panel_launch and (
+        request.headers.get("X-App-User", str(user_id)) != str(user_id)
+        or request.headers.get("X-App-Workspace", str(tenant_id)) != str(tenant_id)
+    ):
+        return JSONResponse({"error": "context_changed"}, status_code=409)
     if source_launch:
         import re
 

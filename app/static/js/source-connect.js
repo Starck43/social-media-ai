@@ -45,8 +45,9 @@
         returning.hidden = true;
         progress.hidden = true;
         content.removeAttribute('aria-busy');
-        const verified = await window.authorizeSourceVK(vkUrl, status, status);
+        const verified = await window.authorizeSourceVK(vkUrl, status, status, dialog.shellLauncher?.searchContext);
         if (!status.isConnected || !dialog.open) return;
+        if (dialog.shellLauncher?.hasAttribute('data-search-renew') && !verified) return;
         await load(endpoint, null, verified ? 'Вход не подтверждён. Попробуйте ещё раз.' : status.textContent, verified === true);
     }
 

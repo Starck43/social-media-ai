@@ -79,7 +79,7 @@
     }
 
     // Shared by a saved source (owner checked by the server) and the viewer's personal panel.
-    window.authorizeSourceVK = async (url, block, result) => {
+    window.authorizeSourceVK = async (url, block, result, context = {}) => {
         const popup = window.open('about:blank', '_blank');
         if (!popup) {
             result.textContent = 'Разрешите всплывающие окна и повторите вход в VK.';
@@ -88,10 +88,15 @@
         popup.opener = null;
         result.textContent = 'Ожидаем входа в VK в новом окне…';
         try {
-            const response = await fetch(url, {...options(), headers: {'X-Source-Reconnect': '1'}});
+            const response = await fetch(url, {...options(), headers: {'X-Source-Reconnect': '1', ...context}});
             const launch = await response.json();
             if (!response.ok || !launch.channel || !launch.authorize_url) {
                 popup.close();
+                if (launch.error === 'context_changed') {
+                    result.textContent = 'Аккаунт или пространство изменились. Обновите страницу.';
+                    window.dispatchEvent(new CustomEvent('app:context-changed'));
+                    return;
+                }
                 result.textContent = launch.error === 'plan_denied' ? 'Подключение VK недоступно на вашем тарифе.'
                     : launch.error === 'source_unavailable' ? 'Проверьте владельца токена и доступ к источнику.'
                     : 'Не удалось начать вход в VK. Повторите позже.';

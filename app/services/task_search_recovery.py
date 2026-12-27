@@ -137,19 +137,20 @@ def _vk_pins(plan):
     return pins
 
 
-async def _vk_sessions(session, principal_id, pins):
+async def _vk_sessions(session, principal_id, pins, *, lock=False):
     """Compare the personal subject and login event, never a token or timestamp alone."""
     if not pins:
         return {}
-    rows = await session.execute(
-        select(UserCredential.id, UserCredential.expires_at, UserCredential.meta).where(
-            UserCredential.user_id == principal_id,
-            UserCredential.platform == "vk",
-            UserCredential.kind == "user_token",
-            UserCredential.id.in_(pins),
-            UserCredential.is_active.is_(True),
-        )
+    statement = select(UserCredential.id, UserCredential.expires_at, UserCredential.meta).where(
+        UserCredential.user_id == principal_id,
+        UserCredential.platform == "vk",
+        UserCredential.kind == "user_token",
+        UserCredential.id.in_(pins),
+        UserCredential.is_active.is_(True),
     )
+    if lock:
+        statement = statement.order_by(UserCredential.id).with_for_update(read=True)
+    rows = await session.execute(statement)
     result = {}
     for pin, expiry, meta in rows:
         meta = meta if isinstance(meta, dict) else {}
@@ -164,15 +165,23 @@ async def _vk_sessions(session, principal_id, pins):
     return result
 
 
-async def search_snapshot(session, trigger, plan, occurrence):
+async def search_snapshot(session, trigger, plan, occurrence, *, admission=False, reconnect=None):
+    from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_run_social import scheduled_search_start
 
+    pins = _vk_pins(plan)
+    # Hold only the final metadata snapshot through receipt commit. A VK
+    # refresh restarts this entire transaction before any outbound request.
+    live = await _vk_sessions(session, trigger.principal_id, pins, lock=admission)
+    if admission and set(live) != {str(pin) for pin in pins}:
+        raise ExecutionPlanError("resource_unavailable")
+    if reconnect is not None:
+        pin, verified = reconnect
+        if live.get(pin) != verified:
+            raise ExecutionPlanError("resource_unavailable")
     if trigger.search_from is None:
         trigger.search_from = scheduled_search_start(plan, occurrence)
-    return {
-        "from": trigger.search_from.isoformat(),
-        "vk": await _vk_sessions(session, trigger.principal_id, _vk_pins(plan)),
-    }
+    return {"from": trigger.search_from.isoformat(), "vk": live}
 
 
 async def worker_binding_current(session, run, task, search):
@@ -246,15 +255,17 @@ async def verified_reconnect(session, trigger, plan):
         or pin not in _vk_pins(plan)
         or trigger.search_from is None
     ):
-        return False
+        return None
     live = (await _vk_sessions(session, trigger.principal_id, [pin])).get(str(pin))
-    return bool(
-        live
-        and not live["expired"]
-        and live["subject"] == hold["subject"]
-        and live["login"]
-        and live["login"] != hold["login"]
-    )
+    if (
+        not live
+        or live["expired"]
+        or live["subject"] != hold["subject"]
+        or not live["login"]
+        or live["login"] == hold["login"]
+    ):
+        return None
+    return str(pin), live
 
 
 def _run_trigger(run):

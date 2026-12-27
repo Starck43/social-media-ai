@@ -335,3 +335,52 @@ async def test_late_tick_collects_last_eligible_occurrence_only_until_deadline(s
         trigger = await db.get(TaskTrigger, search.trigger)
         assert not trigger.enabled and trigger.search_from == cutoff.replace(microsecond=0)
         assert (await db.get(Task, search.task)).status == "done"
+
+
+async def test_missing_personal_subject_cannot_authorize_scheduled_search(search):
+    async with async_session_maker() as db, db.begin():
+        vault = await db.get(UserCredential, search.pin)
+        vault.meta = {k: v for k, v in vault.meta.items() if k != "user_id"}
+    assert (await _tick(search))["failed"] == 1
+    assert not await _jobs(search)
+    async with async_session_maker() as db:
+        trigger = await db.get(TaskTrigger, search.trigger)
+        assert not trigger.enabled and trigger.search_hold["reason"] == "support"
+
+
+@pytest.mark.parametrize("change", ["subject", "login"])
+async def test_credential_rotation_between_reconnect_and_receipt_rolls_back_hold_release(search, monkeypatch, change):
+    from sqlalchemy import event, text
+
+    from app.core.database import async_engine, engine
+
+    await _expired(search)
+    await _oauth(search, monkeypatch)
+    changes = []
+
+    def rotate(_connection, _cursor, statement, *_):
+        # A separate database session changes the vault row after preflight
+        # but before the scheduler's final metadata snapshot.
+        if changes or "UPDATE " not in statement or "task_triggers SET" not in statement:
+            return
+        with engine.begin() as other:
+            other.execute(text("SET LOCAL lock_timeout = '2s'"))
+            vault = other.execute(select(UserCredential.meta).where(UserCredential.id == search.pin)).scalar_one()
+            if change == "subject":
+                vault["user_id"] = 8451
+            else:
+                vault["oauth_login"] = uuid4().hex
+            other.execute(update(UserCredential).where(UserCredential.id == search.pin).values(meta=vault))
+        changes.append(change)
+
+    event.listen(async_engine.sync_engine, "before_cursor_execute", rotate)
+    try:
+        result = await _tick(search)
+    finally:
+        event.remove(async_engine.sync_engine, "before_cursor_execute", rotate)
+    assert changes == [change] and result == {"due": 1, "enqueued": 0, "failed": 0}
+    assert not await _jobs(search) and not search.reads
+    async with async_session_maker() as db:
+        trigger = await db.get(TaskTrigger, search.trigger)
+        assert not trigger.enabled and trigger.search_from == search.start
+        assert trigger.search_hold["reason"] == "reconnect"

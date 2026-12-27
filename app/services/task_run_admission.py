@@ -615,7 +615,7 @@ class TaskRunService:
         return _receipt(run)
 
     async def admit_scheduled(
-        self, trigger: TaskTrigger, *, occurrence_at: datetime, now: datetime, session
+        self, trigger: TaskTrigger, *, occurrence_at: datetime, now: datetime, session, reconnect=None
     ) -> TaskRunReceipt:
         """Internal scheduler boundary. The scheduler also owns cursor updates in this transaction."""
         tenant_id = current_tenant_id()
@@ -675,7 +675,11 @@ class TaskRunService:
             # Its collection horizon cannot extend past the task deadline.
             cutoff = schedule_cutoff(task)
             effective_at = min(now, cutoff) if cutoff is not None else now
-            search = await search_snapshot(session, stored, admitted.plan, occurrence_at)
+            search = await search_snapshot(
+                session, stored, admitted.plan, occurrence_at, admission=True, reconnect=reconnect
+            )
+        elif reconnect is not None:
+            raise TaskRunAdmissionError("occurrence_unavailable")
         return await _insert_run(
             session,
             task=task,

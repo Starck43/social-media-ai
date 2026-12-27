@@ -322,10 +322,13 @@ class TaskTriggerService:
         search = is_scheduled_search(plan)
         occurrence = now if recovering else observed.occurrence_at
         cutoff = schedule_cutoff(task)
-        if recovering and (
-            not search or (cutoff is not None and now > cutoff) or not await verified_reconnect(session, trigger, plan)
-        ):
-            return None
+        reconnect = None
+        if recovering:
+            if not search or (cutoff is not None and now > cutoff):
+                return None
+            reconnect = await verified_reconnect(session, trigger, plan)
+            if reconnect is None:
+                return None
         if cutoff is not None and occurrence > cutoff:
             await finish_exhausted_schedule(session, task, trigger, now)
             return None
@@ -367,7 +370,7 @@ class TaskTriggerService:
                     trigger.enabled, trigger.next_due_at = True, occurrence
                     await session.flush()
                 receipt = await task_run_service.admit_scheduled(
-                    trigger, occurrence_at=occurrence, now=now, session=session
+                    trigger, occurrence_at=occurrence, now=now, session=session, reconnect=reconnect
                 )
                 if recovering and (receipt.job_id is None or receipt.replayed):
                     raise TaskRunAdmissionError("occurrence_conflict")

@@ -13,9 +13,9 @@
 {% set _has_active_filters = hub_has_active_filters | default(false) %}
 {% set _filters_query = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') %}
 {% set _cal_ym = ('&year=' ~ year ~ '&month=' ~ month) if (year | default(none) and month | default(none)) else '' %}
-{% set _list_filters = _filters_query ~ (_facet_qs | default('')) %}
-{% set _list_url = '/web/tasks?scope=' ~ _scope ~ _list_filters %}
-{% set _calendar_url = '/web/tasks/calendar?scope=' ~ _scope ~ _filters_query ~ _cal_ym %}
+{% set _all_filters = _filters_query ~ (_facet_qs | default('')) %}
+{% set _list_url = '/web/tasks?scope=' ~ _scope ~ _all_filters %}
+{% set _calendar_url = '/web/tasks/calendar?scope=' ~ _scope ~ _all_filters ~ _cal_ym %}
 <div class="task-hub-toolbar">
     <nav class="ui-segments task-hub-view-switch" aria-label="Разделы задач">
         <a class="ui-segment" href="{{ _list_url }}" {% if _view == 'list' %}aria-current="page"{% endif %}>{{ icon('tasks') }}<span>Список</span></a>

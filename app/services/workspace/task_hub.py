@@ -405,9 +405,21 @@ async def task_list(
         }
 
 
-async def task_cards_by_ids(task_ids, *, scope="mine", status="open", priority=None) -> dict[int, dict]:
+async def task_cards_by_ids(
+    task_ids,
+    *,
+    scope="mine",
+    status="open",
+    priority=None,
+    filters=(),
+    timezone_name=None,
+    now=None,
+) -> dict[int, dict]:
     """Hydrate canonical task cards for calendar/detail views with the same actor filters as task_list."""
+    from app.services.workspace.task_queries import day_bounds, parse_filters, predicates
+
     _validate_task_query(scope=scope, status=status, priority=priority)
+    parsed_filters = parse_filters(filters) if filters else ()
     clean_ids = sorted({int(tid) for tid in task_ids if isinstance(tid, int) and tid > 0})
     if not clean_ids:
         return {}
@@ -416,6 +428,17 @@ async def task_cards_by_ids(task_ids, *, scope="mine", status="open", priority=N
         query = _apply_task_filters(select(Task), identity, scope=scope, status=status, priority=priority).where(
             Task.id.in_(tuple(clean_ids))
         )
+        if parsed_filters:
+            tz = timezone_name
+            if tz is None:
+                from app.models import Tenant
+
+                tz = (await session.scalar(select(Tenant.timezone).where(Tenant.id == identity[0]))) or "UTC"
+            today, start_utc, end_utc = day_bounds(tz, now=now)
+            now_utc = (now or datetime.now(start_utc.tzinfo)).astimezone(start_utc.tzinfo)
+            conditions = predicates(parsed_filters, today=today, start_utc=start_utc, end_utc=end_utc, now=now_utc)
+            if conditions:
+                query = query.where(*conditions)
         rows = list((await session.scalars(query.execution_options(populate_existing=True))).all())
         cards = await _hydrate_task_items(session, identity, rows)
         return {card["id"]: card for card in cards}

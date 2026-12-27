@@ -1624,8 +1624,10 @@ async def task_calendar(
     after_agent_at: str | None = Query(None, max_length=80),
     after_agent_id: int | None = Query(None, gt=0),
     scope: Literal["mine", "team"] = "mine",
-    status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "all",
+    status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "open",
     priority: Literal["", "low", "medium", "high", "critical"] = "",
+    filter: list[str] | None = Query(None),
+    boundary: Literal["local_only", "company", "cloud"] = "cloud",
 ):
     if (year is None) != (month is None):
         raise HTTPException(422, "Year and month must be supplied together")
@@ -1635,6 +1637,8 @@ async def task_calendar(
     from app.services.workspace.task_surface import calendar_view
     from app.tasks.cron import resolve_tz
     from app.web.source_connect import google_calendar_oauth_configured
+
+    active_filters = [item.strip() for item in (filter or []) if isinstance(item, str) and item.strip()]
 
     # The workspace's own zone is the only time source; the page takes no client-supplied timezone.
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
@@ -1652,9 +1656,21 @@ async def task_calendar(
         for item in provider.get("items", [])
         if isinstance(item.get("canonical_task_id"), int) and item["canonical_task_id"] > 0
     ]
-    task_cards = (
-        await hub.task_cards_by_ids(task_ids, scope=scope, status=status, priority=priority or None) if task_ids else {}
-    )
+    try:
+        task_cards = (
+            await hub.task_cards_by_ids(
+                task_ids,
+                scope=scope,
+                status=status,
+                priority=priority or None,
+                filters=active_filters,
+                timezone_name=timezone_name,
+            )
+            if task_ids
+            else {}
+        )
+    except ValueError:
+        raise HTTPException(422, "Invalid task query") from None
     if task_ids:
         filtered_providers = []
         for provider in data.get("providers", []):
@@ -1681,11 +1697,14 @@ async def task_calendar(
             )
     chrome = await _task_hub_chrome_context(request, scope=scope, status=status, priority=priority)
     chrome["page"]["items"] = list(task_cards.values())
+    chrome["page"]["filters"] = active_filters
     return render(
         request,
         "web/task_calendar.html",
         section="tasks",
         active_tab="calendar",
+        active_filters=active_filters,
+        boundary=boundary,
         task_cards=task_cards,
         calendar_sync_offers=calendar_sync_offers,
         **chrome,

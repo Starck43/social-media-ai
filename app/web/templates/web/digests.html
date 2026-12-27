@@ -7,7 +7,7 @@
 {% block content %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 {% set may_view = can_view|default(true) %}
-<p class="mb-4 text-sm ui-muted">Создание и отправка рассылок временно приостановлены. История и предпросмотр доступны. <a class="underline" href="/web/settings?tab=channels">Каналы доставки</a></p>
+<p class="mb-4 text-sm ui-muted">{% if subscriptions|selectattr('canonical')|list %}Создание новых рассылок временно приостановлено.{% else %}Создание и отправка рассылок временно приостановлены.{% endif %} История и предпросмотр доступны. <a class="underline" href="/web/settings?tab=channels">Каналы доставки</a></p>
 {% if not may_view %}
 <p class="ui-card" role="status">Недостаточно прав: требуется digestrun.view. Обратитесь к владельцу пространства.</p>
 {% else %}
@@ -16,12 +16,12 @@
 <article class="ui-card" id="subscription-{{ sub.id }}">
     <h2 class="font-semibold"><a class="underline" href="/web/tasks/{{ sub.task_id }}">{{ sub.title }}</a></h2>
     <p class="mt-2 text-sm">
-        {{ 'Отправка приостановлена' if sub.active else 'Выключена' }}
+        {{ 'Включена' if sub.canonical else 'Отправка приостановлена' if sub.active else 'Выключена' }}
         {% if sub.schedule %} · Настроено: {{ sub.schedule }} ({{ sub.schedule_timezone|default('часовой пояс пространства') }}){% endif %}
     </p>
     <dl class="mt-2 text-sm space-y-1" aria-label="Статус доставки">
-        <div><dt class="inline">Следующая отправка:</dt> <dd class="inline" data-digest-next>не запланирована</dd></div>
-        <div><dt class="inline">Последний результат:</dt> <dd class="inline" data-digest-outcome>{{ {'sent': 'Доставлено', 'skipped': 'Нет новых результатов', 'verify': 'Требуется проверка доставки'}.get(sub.last_outcome|default(none), 'Нет подтверждённых данных') }}{% if sub.outcome_at %} · {{ sub.outcome_at|human_dt(tz=_tz) }}{% endif %}</dd></div>
+        <div><dt class="inline">Следующая отправка:</dt> <dd class="inline" data-digest-next>{{ sub.next_due|human_dt(tz=sub.schedule_timezone) if sub.next_due else 'не запланирована' }}</dd></div>
+        <div><dt class="inline">Последний результат:</dt> <dd class="inline" data-digest-outcome>{{ {'pending':'Ожидает отправки','cancelled':'Ранняя отправка отменена','sent': 'Доставлено', 'skipped': 'Нет новых результатов', 'verify': 'Требуется проверка доставки'}.get(sub.last_outcome|default(none), 'Нет подтверждённых данных') }}{% if sub.outcome_at %} · {{ sub.outcome_at|human_dt(tz=_tz) }}{% endif %}</dd></div>
         <div><dt class="inline">Каналы:</dt> <dd class="inline">{{ sub.targets|join(', ') or 'Нет активных каналов доставки' }}</dd></div>
     </dl>
     {% if not sub.can_edit %}<p class="mt-2 text-sm ui-muted">Изменение требует права редактирования задачи.</p>{% endif %}
@@ -33,8 +33,39 @@
             <button class="ui-button" type="submit">Выключить</button>
         </form>
         {% endif %}
+        {% if sub.can_send %}
+        <form method="post" action="/web/digests/send-now">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="subscription_id" value="{{ sub.id }}">
+            <button class="ui-button" type="submit">{{ 'Проверить статус' if sub.last_outcome in ['pending','verify'] else 'Отправить сейчас' }}</button>
+        </form>
+        {% endif %}
         <a class="ui-control" href="/web/digests/preview?subscription_id={{ sub.id }}">Предпросмотр</a>
     </div>
+    {% if send_result and send_result.id == sub.id and sub.can_send %}
+    <div class="mt-4 space-y-3" role="status">
+        {% if send_result.status == 'preview' %}
+        <h3 class="font-semibold">Предпросмотр отправки</h3>
+        <pre class="whitespace-pre-wrap break-words text-sm">{{ send_result.content|striptags }}</pre>
+        <p>Канал {{ send_result.target }}. Без дополнительной оплаты. Отправка заменит выпуск за {{ send_result.due|human_dt(tz=sub.schedule_timezone) }}. Следующая отправка — {{ send_result.next|human_dt(tz=sub.schedule_timezone) }} ({{ sub.schedule_timezone }}).</p>
+        {% else %}
+        <p>{{ {'pending':'В очереди. Отменить можно до начала отправки.', 'sent':'Выпуск уже доставлен.', 'cancelled':'Ранняя отправка отменена. Расписание сохранено.', 'empty':'Новых результатов нет.', 'skipped':'Выпуск пропущен. Нет новых результатов.'}.get(send_result.status, 'Требуется проверка доставки. Повторная отправка заблокирована.') }}</p>
+        {% endif %}
+        {% if send_result.confirmation or send_result.cancel %}
+        <form method="post" action="/web/digests/send-now" class="flex flex-wrap gap-2">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="subscription_id" value="{{ sub.id }}">
+            <input type="hidden" name="confirmation" value="{{ send_result.confirmation or send_result.cancel }}">
+            {% if send_result.confirmation %}
+            <button class="ui-button" type="submit" name="action" value="confirm">Подтвердить отправку</button>
+            <a class="ui-control" href="/web/digests#subscription-{{ sub.id }}">Отмена</a>
+            {% else %}
+            <button class="ui-button" type="submit" name="action" value="cancel">Отменить отправку</button>
+            {% endif %}
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
 </article>
 {% else %}
 <div class="empty-services-layout" data-empty-services-layout>

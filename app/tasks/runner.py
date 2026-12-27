@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 async def tick() -> dict:
     """Poll both native owners once per active workspace, isolating failures."""
     from app.models import Tenant
+    from app.services.digest.canonical_delivery import tick as tick_digests
     from app.services.task_run_triggers import task_trigger_service
     from app.tasks.maintenance import tick_maintenance
 
@@ -28,6 +29,7 @@ async def tick() -> dict:
             for run_pass in (
                 task_trigger_service.tick(tenant.id, now),
                 tick_maintenance(tenant.id, now, resolve_tz(tenant)),
+                tick_digests(now),
             ):
                 try:
                     stats = await run_pass

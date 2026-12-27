@@ -9,9 +9,11 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,7 +42,7 @@ class DigestSubscription(Base, TenantScopedMixin, TimestampMixin):
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     task_id: Mapped[int]
-    schedule_id: Mapped[int] = mapped_column()
+    schedule_id: Mapped[int | None] = mapped_column()
     creator_id: Mapped[int | None] = mapped_column(ForeignKey(f"{S}.users.id", ondelete="SET NULL"))
     period: Mapped[str] = mapped_column(String(10))
     is_active: Mapped[bool] = mapped_column(default=True)
@@ -104,3 +106,28 @@ class DigestSubscriptionOccurrence(Base):
     timezone_name: Mapped[str] = mapped_column(String(100))
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     batch_id: Mapped[int | None]
+
+
+class DigestDeliveryReceipt(Base):
+    """Scoped proof without user content or cascading job/task references."""
+
+    __tablename__ = "digest_delivery_receipts"
+    __table_args__ = (
+        Index(
+            "uq_digest_delivery_due",
+            "tenant_id",
+            "subscription_id",
+            "due_at",
+            unique=True,
+            postgresql_where=text("state <> 'cancelled'"),
+        ),
+        {"schema": S},
+    )
+    job_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey(f"{S}.tenants.id", ondelete="CASCADE"))
+    subscription_id: Mapped[int]
+    task_id: Mapped[int]
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String(16))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)

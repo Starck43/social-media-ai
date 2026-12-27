@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import String, and_, cast, delete, func, or_, select
+from sqlalchemy import String, and_, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
 
@@ -17,6 +17,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models import Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
+from app.models.notifications.digest_subscription import DigestDeliveryReceipt
 from app.models.scheduling.maintenance import MaintenanceSchedule
 
 logger = logging.getLogger(__name__)
@@ -155,7 +156,7 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *,
     )
 
 
-async def _expire_batches(criteria, batch_size: int) -> int:
+async def _expire_batches(criteria, batch_size: int, now: datetime) -> int:
     # Replay admission locks its parent before inserting the child. Skip busy
     # parents, then recheck on a fresh READ COMMITTED snapshot while still
     # holding the selected rows (an admission may just have committed).
@@ -176,9 +177,24 @@ async def _expire_batches(criteria, batch_size: int) -> int:
             if await connection.get_isolation_level() != "READ COMMITTED":
                 raise RuntimeError("Job history cleanup requires READ COMMITTED isolation")
             result = await db.execute(
-                delete(Job).where(*criteria, Job.id.in_(ids)).execution_options(synchronize_session=False)
+                delete(Job)
+                .where(*criteria, Job.id.in_(ids))
+                .returning(Job.id, Job.job_type)
+                .execution_options(synchronize_session=False)
             )
-            count = result.rowcount
+            removed = result.all()
+            count = len(removed)
+            digests = [row.id for row in removed if row.job_type == "digest.canonical"]
+            if digests:
+                await db.execute(
+                    update(DigestDeliveryReceipt)
+                    .where(
+                        DigestDeliveryReceipt.tenant_id == current_tenant_id(),
+                        DigestDeliveryReceipt.job_id.in_(digests),
+                        DigestDeliveryReceipt.expires_at.is_(None),
+                    )
+                    .values(expires_at=now + timedelta(days=30))
+                )
         total += count
         if len(ids) < batch_size or count == 0:
             return total
@@ -207,6 +223,12 @@ async def cleanup_terminal_job_history(
 
     async with async_session_maker() as db:
         has_cursors = await has_maintenance_schedules(db)
+    # Include inactive workspaces on the global maintenance pass, even with delivery disabled.
+    async with async_session_maker() as db, db.begin():
+        expired = delete(DigestDeliveryReceipt).where(DigestDeliveryReceipt.expires_at <= now)
+        if tenant_id is not None:
+            expired = expired.where(DigestDeliveryReceipt.tenant_id == tenant_id)
+        await db.execute(expired)
     deleted_total = 0
     with tenant_scope(bypass=True) if tenant_id is None else tenant_scope(tenant_id):
         tenants = (
@@ -230,7 +252,7 @@ async def cleanup_terminal_job_history(
                         has_cursors=has_cursors,
                         default_now=now if status == "done" else None,
                     )
-                    deleted_total += await _expire_batches(criteria, batch_size)
+                    deleted_total += await _expire_batches(criteria, batch_size, now)
                 # Bound audit work independently of the shorter queue retention window.
                 if has_cursors:
                     try:

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import DigestSubscription, DigestSubscriptionBatch, Tenant, TenantChannel
@@ -319,6 +320,16 @@ async def _visible_analysis_ids(session, task_id, identity):
     return ids
 
 
+def _canonical(row):
+    return (
+        settings.DIGEST_CANONICAL_DELIVERY_ENABLED
+        and row.is_active
+        and row.schedule_id is None
+        and isinstance(row.protected_handoff, dict)
+        and row.protected_handoff.get("mode") == "canonical"
+    )
+
+
 async def _center_data(session, identity):
     tasks = list(
         await session.scalars(
@@ -356,9 +367,24 @@ async def _center_data(session, identity):
         outcome, outcome_at = delivery_status.outcome(
             row, latest.get(row.id), visible[row.task_id], viewer_id=identity[1]
         )
+        if _canonical(row) and row.creator_id == identity[1]:
+            outcome = {
+                "hold": "verify",
+                "pending": "pending",
+                "sent": "sent",
+                "cancelled": "cancelled",
+                "skipped": "skipped",
+            }.get(row.protected_handoff.get("phase"))
+            outcome_at = row.last_sent_at if outcome == "sent" else None
         result.append(
             {
                 "id": row.id,
+                "canonical": _canonical(row),
+                "can_send": _canonical(row)
+                and row.creator_id == identity[1]
+                and identity[2] == "owner"
+                and _permits(identity, "digestrun", ActionType.CREATE),
+                "next_due": row.native_due_at if _canonical(row) and outcome not in ("verify", "pending") else None,
                 "task_id": row.task_id,
                 "title": task_service.project(task).title,
                 "period": row.period,
@@ -432,7 +458,7 @@ async def _center_data(session, identity):
     }
 
 
-async def _page(request: Request, *, preview_text=None):
+async def _page(request: Request, *, preview_text=None, send_result=None):
     data = {"subscriptions": [], "history": [], "can_view": False}
     if perms_can(request, "digestrun", "view"):
         async with async_session_maker() as session:
@@ -475,6 +501,7 @@ async def _page(request: Request, *, preview_text=None):
         period_labels=PERIOD_LABELS,
         timezone_name=request_timezone(request),
         preview_text=preview_text,
+        send_result=send_result,
         delivery=delivery,
         delivery_unavailable=delivery_unavailable,
         runs=[],
@@ -581,7 +608,19 @@ async def digest_send_now(request: Request):
         identity, row = await _subscription(session, subscription_id, edit=True)
         if not row.is_active or not _permits(identity, "digestrun", ActionType.CREATE):
             raise HTTPException(403, "Active subscription and digestrun.create required")
-        _delivery_paused()
+        if not _canonical(row):
+            _delivery_paused()
+        from app.services.digest.canonical_delivery import send_now
+
+        try:
+            result = await send_now(
+                session, row.id, action=form.get("action", "preview"), confirmation=form.get("confirmation")
+            )
+        except (PermissionError, PlannerUnavailable, ValueError):
+            raise HTTPException(
+                409, "Проверьте доступ к задаче, плательщика и канал. Откройте предпросмотр заново."
+            ) from None
+    return await _page(request, send_result=dict(result, id=subscription_id))
 
 
 async def task_digest_link(task_id):
@@ -604,7 +643,7 @@ async def task_digest_link(task_id):
             and await task_service._can_edit(session, task, identity)
         )
         return {
-            "label": "отправка приостановлена" if active else "выключена",
+            "label": "включена" if _canonical(row) else "отправка приостановлена" if active else "выключена",
             "period_label": PERIOD_LABELS[row.period],
             "active": active,
             "last_sent": row.last_sent_at,

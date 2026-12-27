@@ -6,9 +6,9 @@ A failed batch is resumed before newer content, including across schedule period
 
 import json
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, literal_column, select
+from sqlalchemy import case, delete, func, literal_column, select, update
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -122,12 +122,39 @@ async def _deleting_task_subscriptions(session, task_ids: list[int]):
         )
     )
     if subscriptions:
+        from app.models.notifications.digest_subscription import DigestDeliveryReceipt as Receipt
+
         await require_retired_storage(session)
+        canonical = [sub.id for sub in subscriptions if sub.schedule_id is None]
+        runs = list(
+            await session.scalars(
+                select(DigestSubscriptionBatch.run_id).where(
+                    DigestSubscriptionBatch.tenant_id == tenant_id,
+                    DigestSubscriptionBatch.subscription_id.in_(canonical),
+                    DigestSubscriptionBatch.run_id.is_not(None),
+                )
+            )
+        )
+        await session.execute(
+            update(Receipt)
+            .where(Receipt.tenant_id == tenant_id, Receipt.subscription_id.in_(canonical))
+            .values(
+                expires_at=func.coalesce(Receipt.expires_at, datetime.now(timezone.utc) + timedelta(days=30)),
+                state=case((Receipt.state == "pending", "cancelled"), else_=Receipt.state),
+            )
+        )
         await session.execute(
             delete(DigestSubscription).where(
                 DigestSubscription.tenant_id == tenant_id, DigestSubscription.task_id.in_(task_ids)
             )
         )
+
+        if runs:
+            await session.execute(
+                delete(DigestRun).where(
+                    DigestRun.tenant_id == tenant_id, DigestRun.id.in_(runs), DigestRun.agent_task_id.is_(None)
+                )
+            )
 
     yield
 

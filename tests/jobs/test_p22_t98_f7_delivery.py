@@ -1,0 +1,378 @@
+"""Canonical digest delivery on contracted PostgreSQL. No historical schedule fixtures."""
+
+import asyncio
+import importlib
+import re
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select, update
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.core.hashing import get_password_hash
+from app.core.tenant_context import tenant_scope
+from app.jobs.dispatcher import _execute_claimed
+from app.jobs.lifecycle import cleanup_terminal_job_history
+from app.main import create_application
+from app.models import (
+    AIAnalytics,
+    DigestRun,
+    DigestSubscription,
+    DigestSubscriptionBatch,
+    Job,
+    PersonalBillingAccount,
+    Tenant,
+    TenantChannel,
+    User,
+)
+from app.models.managers.job_manager import JobManager
+from app.models.notifications.digest_subscription import DigestDeliveryReceipt as Receipt
+from app.models.planner import Task, TaskRun
+from app.services.commands.task_deletion import task_deletion_service
+from app.services.digest import canonical_delivery as module
+from app.services.digest.delivery_outcomes import DeliveryFailure
+from app.services.digest.job_delivery import _owned_job
+from app.services.digest.snapshot_factory import SnapshotError, create_snapshot_in_session, lock_digest_schedule
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.task_execution_plans import execution_plan_service
+from app.services.task_run_admission import task_run_service
+from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+CSRF = re.compile(r'name="_csrf" value="([^"]+)"')
+CONFIRM = re.compile(r'name="confirmation" value="([^"]+)"')
+
+
+@pytest.fixture
+async def prepared(workspace, vk_sources, monkeypatch):
+    from app.channels import registry
+    from app.models.managers.action_audit_event_manager import ActionAuditEventManager
+    from app.services.digest import builder
+
+    send = AsyncMock(return_value={"outcome": "sent", "message_id": "synthetic"})
+    summary = AsyncMock(return_value=(None, {"cost": None}))
+    monkeypatch.setattr(
+        registry, "get_channel", lambda name: SimpleNamespace(send_part=send) if name == "telegram" else None
+    )
+    monkeypatch.setattr(builder, "_summarize", summary)
+    monkeypatch.setattr(settings, "DIGEST_CANONICAL_DELIVERY_ENABLED", True)
+    tenant = workspace.tenants[0].id
+    actor = workspace.user.id
+    try:
+        with workspace.scope():
+            task = await task_service.create(CreateTask(title="Digest task"))
+            revision = await execution_plan_service.publish(task.id, task.version, _vk_collect(vk_sources[0]))
+            admitted = await task_run_service.admit_manual(
+                task.id, expected_revision=revision.revision, request_key="initial"
+            )
+            async with async_session_maker() as db, db.begin():
+                run = await db.get(TaskRun, admitted.run_id)
+                run.status = "done"
+                await db.delete(await db.get(Job, admitted.job_id))
+                row = AIAnalytics(
+                    tenant_id=tenant,
+                    source_id=vk_sources[0],
+                    analysis_fingerprint="f7-1",
+                    summary_data={"summary": "Synthetic preview"},
+                )
+                channel = TenantChannel(
+                    tenant_id=tenant, channel="telegram", chat_id="f7-synthetic", is_digest_target=True
+                )
+                account = PersonalBillingAccount(
+                    user_id=actor,
+                    daily_limit_usd=1,
+                    configured_at=datetime.now(timezone.utc),
+                    policy_version="personal-daily-cap-v1",
+                )
+                db.add_all([row, channel, account])
+                await db.flush()
+                run.result = {
+                    "artifacts": {"analyze": [{"kind": "analysis", "id": row.id, "source_ids": [vk_sources[0]]}]}
+                }
+                (await db.get(Tenant, tenant)).timezone = "Europe/Kirov"
+            async with async_session_maker() as db, db.begin():
+                sub = await module.authorize_subscription(
+                    db, task.id, "day", payer_user_id=actor, channel_id=channel.id, confirmed=True
+                )
+        yield SimpleNamespace(
+            sid=sub.id,
+            task=task.id,
+            tenant=tenant,
+            due=sub.native_due_at,
+            send=send,
+            account=account.id,
+            channel=channel.id,
+            analysis=row.id,
+            run=admitted.run_id,
+        )
+    finally:
+        summary.assert_not_awaited()
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(PersonalBillingAccount).filter_by(user_id=actor))
+        with tenant_scope(tenant):
+            while await ActionAuditEventManager().delete_expired(now=datetime.now(timezone.utc) + timedelta(days=3660)):
+                pass
+
+
+async def request(data, action="preview", confirmation=None):
+    async with async_session_maker() as db, db.begin():
+        return await module.send_now(db, data.sid, action=action, confirmation=confirmation)
+
+
+async def admit(data):
+    view = await request(data)
+    assert view["status"] == "preview" and "Synthetic preview" in view["content"]
+    return await request(data, "confirm", view["confirmation"])
+
+
+async def dispatch(data):
+    async with async_session_maker() as db:
+        job_id = (await db.get(DigestSubscription, data.sid)).native_last_job_id
+    job = await JobManager.claim_job(job_id, now=data.due + timedelta(hours=19))
+    assert job and job.agent_task_id is None and job.payload == {}
+    return await _execute_claimed(job)
+
+
+async def test_web_confirm_cancel_and_schedule(workspace, prepared, monkeypatch):
+    d = prepared
+    async with async_session_maker() as db, db.begin():
+        (await db.get(User, workspace.user.id)).hashed_password = get_password_hash("synthetic-password")
+    async with AsyncClient(
+        transport=ASGITransport(app=create_application()), base_url="http://testserver", follow_redirects=True
+    ) as client:
+        page = await client.get("/web/login")
+        page = await client.post(
+            "/web/login",
+            data={
+                "username": workspace.user.username,
+                "password": "synthetic-password",
+                "_csrf": CSRF.search(page.text)[1],
+            },
+        )
+        assert page.status_code == 200
+        page = await client.get("/web/digests")
+        page = await client.post(
+            "/web/workspaces/select", data={"tenant_id": d.tenant, "_csrf": CSRF.search(page.text)[1]}
+        )
+        page = await client.get("/web/digests")
+        assert "Отправить сейчас" in page.text
+        form = {"_csrf": CSRF.search(page.text)[1], "subscription_id": d.sid}
+
+        async def post(**fields):
+            return await client.post("/web/digests/send-now", data={**form, **fields})
+
+        with monkeypatch.context() as m:
+            m.setattr(settings, "DIGEST_CANONICAL_DELIVERY_ENABLED", False)
+            assert (await post()).status_code == 409
+        assert (await post(action="confirm")).status_code == 409
+        view = await post()
+        assert "Synthetic preview" in view.text and "Подтвердить отправку" in view.text
+        async with async_session_maker() as db:
+            assert not await db.scalar(select(Receipt.job_id).filter_by(subscription_id=d.sid))
+        token = CONFIRM.search(view.text)[1]
+        pending = await post(action="confirm", confirmation=token)
+        assert "Отменить отправку" in pending.text
+        assert "В очереди" in (await post(action="confirm", confirmation=token)).text
+        cancelled = await post(action="cancel", confirmation=CONFIRM.search(pending.text)[1])
+        assert "Ранняя отправка отменена" in cancelled.text
+        assert "Ранняя отправка отменена" in (await post(action="confirm", confirmation=token)).text
+    with workspace.scope():
+        assert (await dispatch(d))["status"] == "failed"
+        d.send.assert_not_awaited()
+        assert (await module.tick(d.due))["enqueued"] == 1
+        assert (await dispatch(d))["status"] == "done"
+        d.send.assert_awaited_once()
+
+
+async def test_scheduler_race_late_worker_and_pruning(workspace, prepared, vk_sources):
+    d = prepared
+    with workspace.scope():
+        view = await request(d)
+        token = view["confirmation"]
+        results = await asyncio.gather(request(d, "confirm", token), module.tick(d.due), request(d, "confirm", token))
+        assert sum(result.get("enqueued", 0) for result in results) == 1
+        assert (await dispatch(d))["status"] == "done"
+        d.send.assert_awaited_once()
+        assert d.send.await_args.args[1] == view["content"]
+        next_due = d.due + timedelta(days=1)
+        assert (await request(d, "confirm", token))["status"] == "sent"
+        assert (await request(d))["status"] == "sent"
+        async with async_session_maker() as db:
+            sub = await db.get(DigestSubscription, d.sid)
+            assert sub.native_due_at == next_due
+            receipt = await db.get(Receipt, sub.native_last_job_id)
+            assert (receipt.state, receipt.due_at, receipt.next_due_at) == ("sent", d.due, next_due)
+        now = d.due + timedelta(days=4)
+        assert await cleanup_terminal_job_history(now=now) == 1
+        async with async_session_maker() as db, db.begin():
+            assert await db.get(Job, receipt.job_id) is None
+            assert (await db.get(Receipt, receipt.job_id)).expires_at == now + timedelta(days=30)
+            row = AIAnalytics(
+                tenant_id=d.tenant,
+                source_id=vk_sources[0],
+                summary_data={"summary": "Next window"},
+                analysis_fingerprint="f7-2",
+                created_at=d.due + timedelta(hours=1),
+            )
+            db.add(row)
+            await db.flush()
+            run = await db.get(TaskRun, d.run)
+            run.result = {
+                "artifacts": {
+                    "analyze": [
+                        {"kind": "analysis", "id": i, "source_ids": [vk_sources[0]]} for i in [d.analysis, row.id]
+                    ]
+                }
+            }
+        assert (await module.tick(d.due))["enqueued"] == 0
+        assert (await module.tick(next_due))["enqueued"] == 1
+        assert (await dispatch(d))["status"] == "done"
+        assert d.send.await_count == 2
+        assert "Next window" in d.send.await_args.args[1] and "Synthetic preview" not in d.send.await_args.args[1]
+        await cleanup_terminal_job_history(now=now + timedelta(days=30))
+        async with async_session_maker() as db:
+            assert not await db.get(Receipt, receipt.job_id)
+
+
+def inverse(connection):
+    migration = importlib.import_module("migrations.current.0002_p22t98f7_digest")
+    with Operations.context(MigrationContext.configure(connection)):
+        migration.downgrade()
+
+
+async def test_delete_retains_only_bounded_proof_and_blocks_populated_inverse(workspace, prepared):
+    d = prepared
+    with workspace.scope():
+        await admit(d)
+        assert (await dispatch(d))["status"] == "done"
+        preview = await task_deletion_service.preview(d.task, scope="series")
+        start = datetime.now(timezone.utc)
+        await task_deletion_service.confirm(d.task, scope="series", confirmation=preview.confirmation)
+        async with async_session_maker() as db, db.begin():
+            assert await db.get(Task, d.task) is None and await db.get(DigestSubscription, d.sid) is None
+            assert not await db.scalar(select(DigestRun.id).filter_by(tenant_id=d.tenant))
+            assert not await db.scalar(select(DigestSubscriptionBatch.id).filter_by(subscription_id=d.sid))
+            proof = await db.scalar(select(Receipt).filter_by(subscription_id=d.sid))
+            assert proof.state == "sent" and start + timedelta(days=30) <= proof.expires_at <= datetime.now(
+                timezone.utc
+            ) + timedelta(days=30)
+            assert set(Receipt.__table__.columns.keys()) == {
+                "job_id",
+                "tenant_id",
+                "task_id",
+                "subscription_id",
+                "state",
+                "due_at",
+                "next_due_at",
+                "expires_at",
+            }
+            with pytest.raises(RuntimeError, match="populated_digest_delivery_inverse_refused"):
+                await (await db.connection()).run_sync(inverse)
+        assert (await module.tick(d.due + timedelta(days=1)))["enqueued"] == 0
+        await cleanup_terminal_job_history(now=proof.expires_at - timedelta(seconds=1))
+        async with async_session_maker() as db:
+            assert (await db.get(Receipt, proof.job_id)).expires_at == proof.expires_at
+        await cleanup_terminal_job_history(now=proof.expires_at)
+        async with async_session_maker() as db:
+            assert await db.get(Receipt, proof.job_id) is None
+        d.send.assert_awaited_once()
+
+
+async def test_unknown_and_missing_proof_never_replay(workspace, prepared):
+    d = prepared
+    d.send.side_effect = TimeoutError()
+    with workspace.scope():
+        await admit(d)
+        assert (await dispatch(d))["status"] == "failed"
+        assert (await request(d))["status"] == "hold"
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(Receipt).filter_by(subscription_id=d.sid))
+            with pytest.raises(RuntimeError, match="populated_digest_delivery_inverse_refused"):
+                await (await db.connection()).run_sync(inverse)
+        assert (await module.tick(d.due))["enqueued"] == 0
+        assert (await request(d))["status"] == "hold"
+        d.send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("field", ["payer", "channel", "owner"])
+@pytest.mark.parametrize("before", ["admission", "worker"])
+async def test_revocation(workspace, prepared, field, before):
+    d = prepared
+    with workspace.scope():
+        token = (await request(d))["confirmation"]
+        if before == "worker":
+            await request(d, "confirm", token)
+        async with async_session_maker() as db, db.begin():
+            if field == "payer":
+                (await db.get(PersonalBillingAccount, d.account)).is_active = False
+            elif field == "channel":
+                (await db.get(TenantChannel, d.channel)).is_digest_target = False
+            else:
+                (await db.get(Tenant, d.tenant)).plan_holder_user_id = workspace.other_user.id
+        with pytest.raises(PermissionError):
+            await request(d, "confirm", token)
+        if before == "worker":
+            assert (await dispatch(d))["status"] == "failed"
+        assert (await module.tick(d.due))["enqueued"] == 0
+        d.send.assert_not_awaited()
+
+
+async def test_digest_lock_requires_the_selected_workspace(workspace, prepared):
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            assert not await lock_digest_schedule(db, prepared.tenant, prepared.task)
+            assert (await module.send_now(db, prepared.sid))["status"] == "preview"
+    for scope in (workspace.scope(1), tenant_scope(prepared.tenant, bypass=True)):
+        with scope:
+            async with async_session_maker() as db, db.begin():
+                assert not await lock_digest_schedule(db, prepared.tenant, prepared.task)
+                with pytest.raises(PermissionError):
+                    await module.send_now(db, prepared.sid)
+
+
+@pytest.mark.parametrize("lock", [False, True])
+async def test_digest_claim_rechecks_cached_job_before_schedule(workspace, lock):
+    now = datetime.now(timezone.utc)
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            job = Job(
+                tenant_id=workspace.tenants[0].id,
+                job_type="digest",
+                status="running",
+                run_at=now,
+                started_at=now,
+                attempts=1,
+            )
+            db.add(job)
+            await db.flush()
+        async with async_session_maker() as reader:
+            cached = await reader.get(Job, job.id)
+            assert await _owned_job(reader, cached) is cached
+            async with async_session_maker() as writer, writer.begin():
+                await writer.execute(update(Job).where(Job.id == job.id).values(attempts=2))
+            with pytest.raises(DeliveryFailure, match="job_claim_lost"):
+                await _owned_job(reader, cached, lock=lock)
+            assert cached.attempts == 1
+
+
+async def test_digest_claim_and_snapshot_check_different_schedule_conditions(workspace, prepared):
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            today = datetime.now(timezone.utc).date()
+            kwargs = dict(content="Synthetic", period="day", period_start=today, period_end=today)
+            assert not await lock_digest_schedule(db, prepared.tenant, prepared.task)
+            with pytest.raises(SnapshotError, match="schedule unavailable"):
+                await create_snapshot_in_session(db, agent_task_id=prepared.task, **kwargs)
+            snapshot = await create_snapshot_in_session(db, **kwargs)
+            assert (await db.get(DigestRun, snapshot.run_id)).agent_task_id is None
+            with pytest.raises(PermissionError, match="scheduled_delivery_paused"):
+                await JobManager().enqueue("digest.subscription", session=db)
+            with pytest.raises(PermissionError, match="retired_schedule_reference"):
+                await JobManager().enqueue("digest", agent_task_id=prepared.task, session=db)

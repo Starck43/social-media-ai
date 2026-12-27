@@ -2268,6 +2268,12 @@ async def handle_native_morning_brief(payload):
     return await handle_native_brief(payload)
 
 
+async def handle_canonical_digest(payload):
+    from app.services.digest.canonical_worker import handle
+
+    return await handle(payload)
+
+
 async def handle_digest_subscription(payload):
     from app.services.digest.subscriptions import handle_subscription
 
@@ -2276,6 +2282,7 @@ async def handle_digest_subscription(payload):
 
 HANDLERS = {
     "digest.subscription": handle_digest_subscription,
+    "digest.canonical": handle_canonical_digest,
     "collect": handle_collect,
     "digest": handle_digest,
     "prune": handle_prune,

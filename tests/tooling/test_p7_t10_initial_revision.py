@@ -22,6 +22,16 @@ def test_default_and_initial_use_one_release_graph():
     assert default.get_heads() == initial.get_heads() == [release_chain()[-1]]
 
 
+def test_task_note_threads_is_first_numbered_release_revision():
+    path = str(ROOT / "alembic.ini")
+    for section in ("alembic", "initial"):
+        graph = ScriptDirectory.from_config(Config(path, ini_section=section))
+        revision = graph.get_revision("0001")
+        assert revision.down_revision == "baseline_0191"
+        assert graph.get_revision("baseline_0191").nextrev == frozenset({"0001"})
+        assert "i_p22t160_note_threads" not in {item.revision for item in graph.walk_revisions()}
+
+
 def test_exact_artifact_uses_local_settings_and_does_not_own_marker():
     snapshot = baseline_0191._SQL_PATH.read_bytes()
     rendered = baseline_0191._render_sql(snapshot)

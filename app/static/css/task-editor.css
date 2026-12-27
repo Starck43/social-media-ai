@@ -3133,3 +3133,23 @@ html:has(.task-instructions-layer:modal),
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+/* In-sidebar note controls reuse the shared compact buttons. */
+.task-note-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .4rem;
+    min-width: 0;
+}
+.task-note-quote {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-secondary);
+    text-align: start;
+}

@@ -150,9 +150,29 @@ def test_real_initial_keeps_access_bootstrap_separate_and_repeat_preserves_it():
         from scripts.ops.preflight_db_upgrade import release_chain
 
         upgrade = ("-m", "alembic", "upgrade", "head")
+        # Replay the frozen base before validating the first release child.
+        run("-m", "alembic", "upgrade", "baseline_0191")
+        with engine.connect() as connection:
+            baseline_rows, baseline_sequences = _snapshot(connection)
         run(*upgrade)
         with engine.connect() as connection:
-            rows, _sequences = _snapshot(connection)
+            rows, sequences = _snapshot(connection)
+            assert sequences == baseline_sequences
+            assert {k: v for k, v in rows.items() if k != "alembic_version"} == {
+                k: v for k, v in baseline_rows.items() if k != "alembic_version"
+            }
+            assert connection.execute(text("""
+                SELECT column_name, is_nullable
+                FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='task_notes'
+                  AND column_name IN ('reply_to_id', 'updated_at')
+                ORDER BY column_name
+            """)).all() == [("reply_to_id", "YES"), ("updated_at", "YES")]
+            assert connection.scalar(text("""
+                SELECT confdeltype FROM pg_catalog.pg_constraint
+                WHERE conrelid='public.task_notes'::regclass
+                  AND conname='fk_task_notes_reply_to'
+            """)) == "n"
             assert {name: count for name, (count, _digest) in rows.items() if count} == {
                 "alembic_version": 1,
                 "platforms": 2,

@@ -298,3 +298,21 @@ async def test_recovery_reserves_exact_slot_once_after_compaction(workspace):
         ]
         assert await admin.fetchval("SELECT count(*) FROM test_schema.t105_settlement") == 1
         assert await admin.fetchrow("SELECT * FROM test_schema.t105_history") == history
+
+
+async def test_recovery_holds_while_trigger_is_locked_for_arming(workspace):
+    history = await _seed(workspace, "done")
+    ticket = await _attest(history, "settled")
+    async with _login() as scheduler:
+        async with scheduler.transaction():
+            # Same row lock as TaskTriggerService.configure, before any UPDATE.
+            trigger = await scheduler.fetchval(
+                "SELECT id FROM test_schema.task_triggers WHERE id=$1 FOR UPDATE", history["trigger_id"]
+            )
+            assert trigger == history["trigger_id"]
+            assert not await _reserve(ticket)
+            assert not await scheduler.fetchval("SELECT count(*) FROM test_schema.t105_reservation")
+        assert await _reserve(ticket)
+        assert await scheduler.fetchrow(
+            "SELECT ticket, trigger_id, occurrence_at FROM test_schema.t105_reservation"
+        ) == (ticket, trigger, D1)

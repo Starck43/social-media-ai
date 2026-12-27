@@ -46,10 +46,10 @@
     <div class="mt-4 space-y-3" role="status">
         {% if send_result.status == 'preview' %}
         <h3 class="font-semibold">Предпросмотр отправки</h3>
-        <pre class="whitespace-pre-wrap break-words text-sm">{{ send_result.content|striptags }}</pre>
+        <p class="whitespace-pre-wrap text-sm">{{ send_result.content|striptags }}</p>
         <p>Канал {{ send_result.target }}. Без дополнительной оплаты. Отправка заменит выпуск за {{ send_result.due|human_dt(tz=sub.schedule_timezone) }}. Следующая отправка — {{ send_result.next|human_dt(tz=sub.schedule_timezone) }} ({{ sub.schedule_timezone }}).</p>
         {% else %}
-        <p>{{ {'pending':'В очереди. Отменить можно до начала отправки.', 'sent':'Выпуск уже доставлен.', 'cancelled':'Ранняя отправка отменена. Расписание сохранено.', 'empty':'Новых результатов нет.', 'skipped':'Выпуск пропущен. Нет новых результатов.'}.get(send_result.status, 'Требуется проверка доставки. Повторная отправка заблокирована.') }}</p>
+        <p>{{ {'pending':'В очереди. Отменить можно до начала отправки.' if send_result.cancel else 'В очереди по расписанию.', 'sent':'Выпуск уже доставлен.', 'cancelled':'Ранняя отправка отменена. Расписание сохранено.', 'empty':'Новых результатов нет.', 'skipped':'Выпуск пропущен. Нет новых результатов.'}.get(send_result.status, 'Требуется проверка доставки. Повторная отправка заблокирована.') }}</p>
         {% endif %}
         {% if send_result.confirmation or send_result.cancel %}
         <form method="post" action="/web/digests/send-now" class="flex flex-wrap gap-2">

@@ -163,6 +163,7 @@ async def test_web_confirm_cancel_and_schedule(workspace, prepared, monkeypatch)
         )
         page = await client.get("/web/digests")
         assert "Отправить сейчас" in page.text
+        await browser_preview(client, d.sid)
         form = {"_csrf": CSRF.search(page.text)[1], "subscription_id": d.sid}
 
         async def post(**fields):
@@ -448,3 +449,59 @@ async def test_full_offboarding_cascades_proof_before_expiry(workspace, prepared
             assert not await db.scalar(select(Receipt.job_id).filter_by(subscription_id=d.sid))
             await db.rollback()
         d.send.assert_not_awaited()
+
+
+async def browser_preview(client, sid):
+    import os
+    from urllib.parse import urlsplit
+
+    from playwright.async_api import async_playwright
+
+    async def serve(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.hostname != "testserver":
+            await route.abort()
+            return
+        if req.method == "GET" and (url.path == "/web/digests" or url.path.startswith("/static/")):
+            response = await client.get(req.url)
+        elif req.method == "POST" and url.path == "/web/digests/send-now":
+            response = await client.post(
+                req.url, content=req.post_data_buffer, headers={"content-type": req.headers["content-type"]}
+            )
+        else:
+            await route.abort()
+            return
+        await route.fulfill(
+            status=response.status_code,
+            headers={"content-type": response.headers.get("content-type", "")},
+            body=response.content,
+        )
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        try:
+            page = await browser.new_page()
+            page.set_default_timeout(7000)
+            await page.route("**/*", serve)
+            await page.goto("http://testserver/web/digests")
+            card = page.locator(f"#subscription-{sid}")
+            async with page.expect_navigation():
+                await card.get_by_role("button", name="Отправить сейчас").press("Enter")
+            assert "Synthetic preview" in await card.inner_text()
+            for width in (390, 1280):
+                await page.set_viewport_size({"width": width, "height": 850})
+                for mode in ("light", "dark"):
+                    await page.evaluate("mode => window.AppTheme.setMode(mode)", mode)
+                    assert await page.evaluate("document.documentElement.classList.contains('dark')") == (
+                        mode == "dark"
+                    )
+                    assert await card.evaluate(
+                        "el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth"
+                    )
+                    assert await card.get_by_role("button", name="Подтвердить отправку").is_visible()
+            async with page.expect_navigation():
+                await card.get_by_role("link", name="Отмена").click()
+            assert not await card.get_by_role("button", name="Подтвердить отправку").count()
+        finally:
+            await browser.close()

@@ -50,7 +50,7 @@ async def _attempt(claim, step):
                 sub.native_due_at = slot.next_due
                 sub.last_sent_at = datetime.now(timezone.utc)
                 sub.last_analysis_id = max(batch.analysis_ids)
-                delivery._save(sub, proof, "sent", consumed=delivery._instant(slot.due_at))
+                delivery._save(sub, proof, "sent", settled=batch, consumed=delivery._instant(slot.due_at))
             return run.id, batch.generation
 
 

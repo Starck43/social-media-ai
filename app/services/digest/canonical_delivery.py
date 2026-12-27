@@ -127,8 +127,37 @@ async def _authority(db, identity, sub):
     return proof, channel
 
 
-def _save(sub, proof, phase, **details):
-    data = {"mode": "canonical", "phase": phase, **details}
+def _append(history, batch):
+    return _proof(
+        history,
+        batch.id,
+        batch.status,
+        batch.period_start.isoformat(),
+        batch.period_end.isoformat(),
+        batch.analysis_ids,
+    )
+
+
+async def _history(db, sub):
+    """Normal queue expiry must not erase the identity set used to exclude delivered analyses."""
+    history = None
+    batches = await db.scalars(
+        select(DigestSubscriptionBatch)
+        .filter_by(tenant_id=sub.tenant_id, subscription_id=sub.id)
+        .where(DigestSubscriptionBatch.status.in_(("sent", "skipped")))
+        .order_by(DigestSubscriptionBatch.id)
+        .execution_options(populate_existing=True)
+    )
+    for batch in batches:
+        history = _append(history, batch)
+    return history
+
+
+def _save(sub, proof, phase, *, settled=None, **details):
+    history = (sub.protected_handoff or {}).get("history")
+    if settled is not None:
+        history = _append(history, settled)
+    data = {"mode": "canonical", "phase": phase, "history": history, **details}
     sub.protected_handoff = {**data, "seal": _proof(proof, _instant(sub.native_due_at), sub.native_last_job_id, data)}
 
 
@@ -197,6 +226,7 @@ async def _locked(db, sid):
     state = sub.protected_handoff.copy()
     seal = state.pop("seal", None)
     _require(seal == _proof(proof, _instant(slot.due_at), sub.native_last_job_id, state))
+    _require("history" in state and state["history"] == await _history(db, sub))
     return sub, identity, slot, proof, channel
 
 
@@ -232,6 +262,7 @@ async def _admit(db, sid, action, now, confirmation=None):
     if action == "scheduled" and now < slot.due_at:
         return status
     if action in ("confirm", "cancel"):
+        _require(isinstance(confirmation, str) and 0 < len(confirmation) <= 2048)
         try:
             view = _token().loads(confirmation or "", max_age=600)
         except BadData:
@@ -239,8 +270,8 @@ async def _admit(db, sid, action, now, confirmation=None):
         _require(view["proof"] == proof)
         if view["due"] != _instant(slot.due_at):
             return status
-    if phase in ("pending", "sending", "hold"):
-        if phase == "pending" and action != "scheduled":
+    if phase in ("pending", "hold"):
+        if phase == "pending" and action != "scheduled" and sub.protected_handoff.get("manual"):
             if action == "cancel":
                 _require(view.get("job") == sub.native_last_job_id)
                 receipt, batch, run = await frozen(db, sub, slot)
@@ -296,7 +327,8 @@ async def _admit(db, sid, action, now, confirmation=None):
     if not rows:
         batch.status = "skipped"
         sub.native_due_at = slot.next_due
-        _save(sub, proof, "skipped", consumed=_instant(slot.due_at))
+        await db.flush()
+        _save(sub, proof, "skipped", settled=batch, consumed=_instant(slot.due_at))
         return {"status": "skipped", "due": slot.next_due}
     snapshot = await create_snapshot_in_session(
         db, content=content, period=sub.period, period_start=start, period_end=end
@@ -317,7 +349,13 @@ async def _admit(db, sid, action, now, confirmation=None):
         )
     )
     sub.native_last_job_id = job.id
-    _save(sub, proof, "pending", snapshot=_proof(batch.id, batch.run_id, batch.generation, ids, content))
+    _save(
+        sub,
+        proof,
+        "pending",
+        manual=action == "confirm",
+        snapshot=_proof(batch.id, batch.run_id, batch.generation, ids, content),
+    )
     return {
         **status,
         "status": "pending",

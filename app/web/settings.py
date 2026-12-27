@@ -1526,8 +1526,39 @@ async def yandex_connection_save(request: Request):
     except RuntimeError:
         return HTMLResponse("Не удалось безопасно сохранить подключение", status_code=503)
     else:
-        add_flash(request, "success", "Подключение сохранено. Доступ не проверен; просмотр папки доступен по кнопке.")
+        add_flash(request, "success", "Подключение сохранено. Чтобы выбрать папку в задаче, проверьте доступ.")
     return RedirectResponse(_YANDEX_SETTINGS, status_code=303)
+
+
+@router.post("/yandex-connections/{connection_id}/verify")
+async def yandex_connection_verify(request: Request, connection_id: int):
+    """Only an explicit, session-bound action may make a saved root available to tasks."""
+    from app.integrations.file_workspace.yandex_disk import MetadataError
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.services.file_workspace.yandex_reader import verify_yandex_root
+
+    try:
+        form = await _cloud_form(request, max_fields=1)
+        if set(form) != {"_csrf"}:
+            raise ValueError
+    except ValueError:
+        return _private_file_response(HTMLResponse("Некорректная форма", status_code=400))
+    if not _personal_access(request) or not _verify_yandex_browse_csrf(request, form["_csrf"]):
+        return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
+    try:
+        await verify_yandex_root(
+            tenant_id=request.state.tenant_id, actor_id=request.state.web_user.id, connection_id=connection_id
+        )
+    except ConnectionDenied:
+        return _private_file_response(HTMLResponse("Подключение недоступно", status_code=403))
+    except MetadataError as exc:
+        message = "Не удалось проверить доступ к папке. Проверьте путь и права токена или попробуйте позже."
+        if str(exc) == "select_subfolder":
+            message = "Для задачи подключите отдельную папку с путём до 1024 символов."
+        add_flash(request, "error", message)
+    else:
+        add_flash(request, "success", "Доступ проверен. Теперь папку можно выбрать в задаче.")
+    return _yandex_oauth_redirect()
 
 
 @router.post("/yandex-connections/{connection_id}/disable")

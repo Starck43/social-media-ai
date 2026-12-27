@@ -1,8 +1,6 @@
-"""Owner-bound, read-only metadata access for a configured Yandex connection.
+"""Owner-bound metadata access and explicit verification of a selected Yandex folder.
 
-There is intentionally no public folder-browsing route or job yet. The stored
-policy is loaded from the owned connection, never constructed from a request.
-No share policy is supported in this first slice.
+Only the stored connection supplies the root, policy and credential.
 """
 
 from __future__ import annotations
@@ -11,6 +9,7 @@ import asyncio
 import json
 import re
 from dataclasses import replace
+from datetime import datetime, timezone
 
 import httpx
 
@@ -73,18 +72,52 @@ async def list_owned_folder(
     limit: int = 100,
     provider: str = "yandex_disk",
 ) -> DiskPage:
-    """List one authorized page, re-reading membership, connection and policy.
+    """List an authorized page without changing connection status.
 
-    By default this uses the fixed-endpoint, pinned transport. An injected
-    `client` is trusted application/test code, never a request parameter. Shared
-    locks on actor/membership and an exclusive lock on the connection remain held during
-    bounded network work, serializing revocation/connection changes; disabling the
-    connection therefore waits for at most one in-flight read (``_TOTAL_TIMEOUT``).
-    The caller
-    must not expose a custom client to external input. Production browsing remains
-    gated on combined transport and route review. This service does not create,
-    update or validate provider credentials.
+    Only trusted application or test code can inject a client. Never take one
+    from a request. By default the transport is pinned to the fixed endpoint.
     """
+    return await _read_owned_folder(
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        connection_id=connection_id,
+        folder=folder,
+        client=client,
+        offset=offset,
+        limit=limit,
+        provider=provider,
+        verify_root=False,
+    )
+
+
+async def verify_yandex_root(*, tenant_id: int, actor_id: int, connection_id: int) -> None:
+    """Check a manually saved OAuth token against its selected folder, without returning any listing."""
+    await _read_owned_folder(
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        connection_id=connection_id,
+        folder=None,
+        client=None,
+        offset=0,
+        limit=1,
+        provider="yandex_disk",
+        verify_root=True,
+    )
+
+
+async def _read_owned_folder(
+    *,
+    tenant_id: int,
+    actor_id: int,
+    connection_id: int,
+    folder: str | None,
+    client: httpx.AsyncClient | YandexMetadataClient | None,
+    offset: int,
+    limit: int,
+    provider: str,
+    verify_root: bool,
+) -> DiskPage:
+    """Keep membership and connection locks across the bounded read and any verification write."""
     from app.integrations.file_workspace.mailru_webdav import list_mailru_folder
 
     methods = {"yandex_disk": "oauth_token", "mailru_cloud": "webdav_password"}
@@ -93,7 +126,7 @@ async def list_owned_folder(
     if client is None:
         client = YandexMetadataClient()
     async with async_session_maker() as session, session.begin():
-        await _authorize(session, tenant_id, actor_id, require_source_view=True)
+        await _authorize(session, tenant_id, actor_id, write=verify_root, require_source_view=True)
         connection = await _connection(session, tenant_id, actor_id, connection_id)
         if (
             not connection.is_active
@@ -109,6 +142,12 @@ async def list_owned_folder(
         # The root comes from the freshly loaded authorized connection, never
         # a posted tenant, URL or a previously cached policy.
         root = connection.config["file_policy"]["root"]
+        if verify_root:
+            if provider != "yandex_disk" or connection.state != "unverified" or folder is not None:
+                raise ConnectionDenied()
+            # Match the OAuth picker: never enable the whole disk as a task source.
+            if not _components(root) or len(root) > 1024:
+                raise MetadataError("select_subfolder")
         if folder is None:
             folder = root
         if not policy.permits(folder, FileOperation.LIST):
@@ -141,6 +180,9 @@ async def list_owned_folder(
                     page = await list_folder(
                         client, token=token, folder=folder, policy=policy, offset=offset, limit=limit
                     )
+                if verify_root:
+                    connection.state = "verified"
+                    connection.checked_at = datetime.now(timezone.utc)
                 return replace(
                     page, current_path=_disk_path(_components(folder)), root_path=_disk_path(_components(root))
                 )

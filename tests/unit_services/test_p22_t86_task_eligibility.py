@@ -36,7 +36,7 @@ def test_source_command_is_reachable_and_read_only_across_transports():
     [
         ("manual", set()),
         ("web", set()),
-        ("social", {"vk", "telegram"}),
+        ("social", {"vk", "telegram", "max"}),
         ("mail", {"mailru_mail", "yandex_mail", "gmail", "custom_mail"}),
         ("documents", {"yandex_disk", "mailru_cloud"}),
         ("crm", {"bitrix24"}),
@@ -71,9 +71,9 @@ def test_legacy_social_and_note_defaults_are_only_for_omitted_values():
     kind = catalog.TaskKind
     for default in (kind.SOCIAL, kind.MANUAL):
         assert task_editor.editor_kind({}, default=default) == default
-        for supported in ("social", "web", "mail", "crm", "manual"):
+        for supported in ("social", "web", "mail", "crm", "documents", "manual"):
             assert task_editor.editor_kind({"task_type": supported}, default=default) == kind(supported)
-        for unsupported in ("", "other", "MAIL", "documents", "local_gateway", None):
+        for unsupported in ("", "other", "MAIL", "local_gateway", None):
             with pytest.raises(ValueError):
                 task_editor.editor_kind({"task_type": unsupported}, default=default)
         with pytest.raises(ValueError):

@@ -25,11 +25,11 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) {
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 10px;
-    padding: 10px 16px;
+    padding: 0;
     margin-bottom: 1rem;
-    border-radius: var(--ui-radius-card);
-    background: var(--color-surface-secondary);
-    border-bottom: 1px solid var(--color-border);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
 }
 
 body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-title {
@@ -48,11 +48,16 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-pag
 body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-actions {
     grid-column: 2;
     grid-row: 1;
-    justify-self: start;
-    margin-inline-start: 10px;
+    justify-self: stretch;
+    width: 100%;
+    margin-inline-start: 0;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
+}
+
+body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-actions > .empty-services-toggle {
+    margin-inline-start: auto;
 }
 
 body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-heading-tools {
@@ -64,31 +69,8 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
     gap: 4px;
 }
 
-.ui-shell .task-hub-new-btn,
 .task-hub-new-btn {
-    min-height: 34px;
-    height: 34px;
-    padding: 0 12px;
-    border: 1px solid var(--ui-accent);
-    background: transparent;
-    color: var(--ui-accent);
-    font-size: .8125rem;
-    line-height: 1;
     white-space: nowrap;
-    gap: .3rem;
-}
-
-.ui-shell .task-hub-new-btn:not(:disabled):is(:hover, :active),
-.task-hub-new-btn:not(:disabled):is(:hover, :active) {
-    border-color: var(--ui-accent);
-    background: var(--ui-accent-soft);
-    color: var(--ui-accent);
-}
-
-.task-hub-new-btn .ui-icon {
-    width: .95rem;
-    height: .95rem;
-    flex-shrink: 0;
 }
 
 .task-hub {
@@ -752,33 +734,20 @@ body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-hea
 
 @media (max-width: 767px) {
     body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) {
-        min-height: 56px;
-        margin: calc(-1 * max(16px, env(safe-area-inset-top)))
-                calc(-1 * max(16px, var(--shell-content-safe-right, var(--shell-safe-right, 0px))))
-                12px
-                calc(-1 * max(16px, var(--shell-safe-left, 0px)));
-        padding: max(8px, env(safe-area-inset-top))
-                 max(12px, var(--shell-content-safe-right, var(--shell-safe-right, 0px)))
-                 8px
-                 max(16px, var(--shell-safe-left, 0px));
-        border-radius: 0;
         gap: 8px;
-    }
-
-    body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-actions {
-        margin-inline-start: 8px;
-    }
-
-    body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-title h1 {
-        font-size: 1.2rem;
     }
 
     .ui-shell .task-hub-new-btn,
     .task-hub-new-btn {
-        min-height: 32px;
-        height: 32px;
-        padding: 0 10px;
-        font-size: .78rem;
+        min-height: 34px;
+        padding: .35rem .65rem;
+        font-size: .8125rem;
+        gap: .35rem;
+    }
+
+    .task-hub-new-btn .ui-icon {
+        width: .95rem;
+        height: .95rem;
     }
 }
 

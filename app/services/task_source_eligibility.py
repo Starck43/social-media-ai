@@ -5,12 +5,15 @@ admission each reparse the plan and resolve the pin against current authority.
 No network reads, credential decryption or automatic connection are required.
 """
 
+import hashlib
+import json
 from dataclasses import asdict
 
 from sqlalchemy import or_, select
 
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
+from app.integrations.catalog import PROVIDERS
 from app.integrations.catalog.task_capabilities import (
     Direction,
     PinKind,
@@ -163,6 +166,15 @@ def eligible_connection(tenant_id, actor_id):
     )
 
 
+def disk_choice_key(binding):
+    """A stale selection must never follow a replacement account or a changed root."""
+    return hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+
+
+async def disk_choices(session, identity):
+    return await _connection_choices(session, identity, task_source_ports(TaskKind.DOCUMENTS))
+
+
 async def _connection_choices(session, identity, ports):
     providers = {cap.provider for _, cap, _ in ports}
     if not providers:
@@ -217,6 +229,13 @@ async def _connection_choices(session, identity, ports):
                         },
                     }
                 )
+                if cap.kind == ResourceKind.DISK_FOLDER:
+                    item = items[-1]
+                    item["disk_key"] = disk_choice_key(item["binding"])
+                    provider = PROVIDERS[cap.provider].label
+                    if item["label"] != provider:
+                        provider = f"{provider} · {item['label']}"
+                    item["disk_name"] = f"{provider} · {path}"
     return items, len(rows) > MAX_CHOICES
 
 

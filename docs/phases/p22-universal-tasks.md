@@ -208,3 +208,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 158. [P22-T158](../audit/p22/p22-t158.md) — DONE 2026-12-26. Per-platform social collection, entity-only catalog and explicit MAX bot chats at `f2886d324`.
 160. [P22-T160 — Task note replies, edits and deletion](../tasks/p22-t160.md).
 162. [P22-T162](../audit/p22/p22-t162.md) — Platform-aware wizard and collection sidebar, DONE 2026-12-27.
+163. [P22-T163](../audit/p22/p22-t163.md) — DONE 2026-12-27. Verified cloud folders and explicit rebinding for document tasks at `19733ba2c`. [Archived card](../archive/tasks/p22-t163.md).

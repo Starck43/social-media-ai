@@ -72,6 +72,13 @@
                 <span class="task-editor-choice-desc">Поиск в интернете или чтение ссылок. Краткий ответ с источниками или свой сценарий.</span>
             </span>
         </label>
+        <label class="task-editor-choice task-editor-choice-card">
+            <input type="radio" name="task_type" value="documents" {% if task_type == "documents" %}checked{% endif %}>{{ choice_check() }}
+            <span class="task-editor-choice-body">
+                <span class="task-editor-choice-title">Документы и файлы</span>
+                <span class="task-editor-choice-desc">Обновлять список файлов из папки Яндекс.Диска или Облака Mail.ru.</span>
+            </span>
+        </label>
         {% if automation.get('has_crm_connection') or task_type == 'crm' %}
         <label class="task-editor-choice task-editor-choice-card" data-crm-task-choice>
             <input type="radio" name="task_type" value="crm" {% if task_type == "crm" %}checked{% endif %}>{{ choice_check() }}
@@ -175,6 +182,35 @@
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("type") }}
         {{ next_step("schedule") }}
+    </footer>
+</section>
+
+{% macro disk_row(key='', name='') %}
+<label class="ui-choice-control task-editor-source-item">
+    <input type="radio" name="disk_key" value="{{ key }}" {% if key and key == values.get('disk_key') %}checked{% endif %}>{{ choice_check() }}
+    <span class="task-editor-source-name">{{ name }}</span>
+</label>
+{% endmacro %}
+<section data-task-step="documents" class="task-editor-step">
+    {{ step_header("Какую папку проверять?", "В каталог попадут только имена и метаданные. Содержимое файлов и вложенных папок не читается.") }}
+    <fieldset class="task-editor-block">
+        <legend class="task-editor-legend">Папка диска</legend>
+        <template data-disk-row>{{ disk_row() }}</template>
+        <div class="task-inline-source-list" data-disk-list>
+            {% for folder in automation.get('disk_folders', []) %}{{ disk_row(folder.disk_key, folder.disk_name) }}{% endfor %}
+        </div>
+        <p class="task-editor-meta" role="status" data-disk-status>{% if not automation.get('disk_folders') %}Нет доступных папок. Подключите диск и проверьте доступ.{% elif automation.get('disk_limited') %}Показана часть подключений.{% endif %}</p>
+    </fieldset>
+    <div class="task-editor-inline-actions">
+        {{ connector_launcher("yandex_disk", "Яндекс.Диск", "Подключить Яндекс.Диск") }}
+        {{ connector_launcher("mailru_cloud", "Облако Mail.ru", "Подключить Облако Mail.ru") }}
+        <button type="button" class="ui-button ui-button-quiet" data-refresh-disks>Обновить список</button>
+    </div>
+    <label class="task-editor-label">Лимит объектов за запуск
+        <input class="ui-control task-editor-input" type="number" name="disk_limit" required min="1" max="1000" value="{{ values.get('disk_limit', '100') }}">
+    </label>
+    <footer class="task-editor-footer task-editor-footer--split">
+        {{ back_step("type") }}{{ next_step("schedule") }}
     </footer>
 </section>
 
@@ -505,7 +541,7 @@
         {{ legacy_schedule_block(initial_schedule_cron, values.get('schedule_timezone') or timezone_name, show_timezone=true) }}
     </div>
     <footer class="task-editor-footer task-editor-footer--split">
-        {{ back_step("web" if task_type == "web" else "mail" if task_type == "mail" else "crm" if task_type == "crm" else "work" if task_type == "work" else "scenario") }}
+        {{ back_step("documents" if task_type == "documents" else "web" if task_type == "web" else "mail" if task_type == "mail" else "crm" if task_type == "crm" else "work" if task_type == "work" else "scenario") }}
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">Сохранить</button>
     </footer>
 </section>

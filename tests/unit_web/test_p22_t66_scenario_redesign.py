@@ -298,23 +298,22 @@ def test_list_template_renders_flat_task_type_groups_without_nesting():
 
 @pytest.mark.parametrize("active", [True, False])
 @pytest.mark.parametrize("task_create", [True, False])
-def test_saved_scenario_offers_task_prefill_only_when_allowed_and_active(active, task_create):
+def test_saved_scenario_header_uses_back_link_and_moves_delete_to_overview(active, task_create):
     page = _render_editor(create=False, scenario_id=15, usage={"total": 0}, active=active, task_create=task_create)
-    actions = BeautifulSoup(page, "html.parser").select_one(
-        'template[x-teleport="#page-actions"] .scenario-header-actions'
-    )
-    assert actions is not None
-    links = actions.select('a[href^="/web/tasks/new"]')
-    if active and task_create:
-        (link,) = links
-        assert link["href"] == "/web/tasks/new?scenario_id=15" and link.has_attr("data-unified-task-editor")
-    else:
-        assert not links
-    hint = actions.select_one(".scenario-hint")
-    if task_create and not active:
-        assert hint is not None and hint.string == "Активируйте сценарий для создания задачи"
-    else:
-        assert hint is None
+    soup = BeautifulSoup(page, "html.parser")
+    # Header has «К сценариям» and never duplicates Создать задачу / Дублировать / Удалить
+    back = soup.select_one('a.scenario-header-back[href="/web/scenarios"]')
+    assert back is not None and "К сценариям" in back.get_text()
+    assert not soup.select('a[href^="/web/tasks/new"]')
+    assert not soup.select('a[href^="/web/scenarios/new?duplicate_from="]')
+    # Delete lives in the first overview card alongside the active switch
+    overview = soup.select_one("[data-scenario-overview]")
+    assert overview is not None
+    assert overview.select_one('input[name="is_active"]') is not None
+    delete_btn = overview.select_one('[data-delete-scenario-btn][form="scenario-delete-form"]')
+    assert delete_btn is not None
+    delete_form = soup.select_one('form#scenario-delete-form[action="/web/scenarios/15/delete"]')
+    assert delete_form is not None
 
 
 def test_editor_template_contracts_header_buttons_and_clean_controls():
@@ -330,16 +329,18 @@ def test_editor_template_contracts_header_buttons_and_clean_controls():
     assert "data-ask-agent-trigger" in unsaved_html
 
     saved_no_usage = _render_editor(create=False, scenario_id=15, usage=None)
-    assert 'href="/web/tasks/new?scenario_id=15"' in saved_no_usage
-    assert "data-unified-task-editor" in saved_no_usage
-    assert 'href="/web/scenarios/new?duplicate_from=15"' in saved_no_usage
+    assert "Создать задачу" not in saved_no_usage
+    assert "Дублировать" not in saved_no_usage
+    assert 'href="/web/scenarios"' in saved_no_usage
+    assert "К сценариям" in saved_no_usage
     assert 'action="/web/scenarios/15/delete"' in saved_no_usage
     assert 'id="scenario-usage-panel"' not in saved_no_usage
     assert 'aria-controls="scenario-usage-panel"' not in saved_no_usage
-    # Header has Создать задачу & Дублировать, NOT Save
-    head_block = re.search(r'<template x-teleport="#page-actions">(.*?)</template>', saved_no_usage, re.S)
-    assert head_block is not None
-    assert "Сохранить" not in head_block.group(1)
+    # Single-page edit layout has no tab switcher hiding prompt/model sections
+    assert "data-scenario-tab=" not in saved_no_usage
+    assert 'data-scenario-pane="main"' in saved_no_usage
+    assert 'data-scenario-pane="prompt"' in saved_no_usage
+    assert 'data-scenario-pane="model"' in saved_no_usage
 
     saved_with_usage = _render_editor(
         create=False,

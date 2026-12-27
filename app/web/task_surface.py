@@ -2051,6 +2051,8 @@ def _editor_error_step(error, form) -> str:
         return "schedule"
     if form and form.get("task_type") == "web":
         return "web"
+    if form and form.get("task_type") == "documents":
+        return "documents"
     if code == "mail_connection_required" or (form and form.get("task_type") == "mail"):
         return "mail"
     if code in {"crm_connector_required", "crm_read_not_released"} or (form and form.get("task_type") == "crm"):
@@ -2088,6 +2090,8 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "city_requires_global_search": (
             "Для поиска по городу оставьте источники пустыми " "или включите дополнительный поиск."
         ),
+        "disk_folder_required": "Выберите доступную папку диска. Если её нет в списке, проверьте подключение.",
+        "invalid_disk_limit": "Укажите лимит от 1 до 1000.",
         "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",
         "crm_connector_required": "Подключите и подтвердите CRM (Битрикс24) в настройках, чтобы создать CRM-задачу.",
         "crm_read_not_released": "Чтение данных из CRM отключено в текущей конфигурации развёртывания.",

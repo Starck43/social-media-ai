@@ -361,6 +361,12 @@
                 return effortLabels[this.thinkingEffort] || this.thinkingEffort;
             },
 
+            selectedModelLabel() {
+                const target = String(this.selectedModelId || "");
+                const found = allModels.find((m) => String(m.id) === target);
+                return found ? String(found.name || "Модель выбрана") : "По умолчанию";
+            },
+
             thinkingEffortIndex() {
                 const idx = effortOrder.indexOf(this.thinkingEffort);
                 return idx >= 0 ? idx : 1;

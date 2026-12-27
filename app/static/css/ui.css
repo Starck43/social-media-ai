@@ -33,7 +33,46 @@ html.dark .ui-negative { background: #4c0519; color: #fecdd3; }
 .ui-group-card { display: flex; flex-direction: column; gap: .875rem; padding: 1rem; }
 .ui-group-title { color: var(--color-text); font-size: .9375rem; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; }
 .ui-group-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; color: var(--color-text-secondary); font-size: .875rem; }
-.ui-shell :is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
+.ui-shell :is(a, button):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+/* Border-only focus across all inputs, pickers, and selectable controls (no outer halo). */
+.ui-shell :is(
+    input,
+    select,
+    textarea,
+    .ui-control,
+    [data-popover-trigger],
+    .chat-model-trigger,
+    .ui-pill-btn,
+    .ui-choice-control,
+    .sc-radio-card,
+    .sc-check-card,
+    .sc-tone-chip,
+    .sc-preset-item,
+    .sc-var-row,
+    .sc-sync-item
+):is(:focus, :focus-visible),
+.ui-shell :is(
+    .ui-choice-control,
+    .sc-check-card,
+    .sc-tone-chip,
+    .sc-preset-item,
+    .sc-var-row,
+    .sc-sync-item
+):has(input:focus-visible) {
+    outline: none;
+    border-color: var(--ui-accent);
+    box-shadow: none;
+}
+.ui-shell input[type="range"]:is(:focus, :focus-visible) {
+    outline: none;
+    border-color: transparent;
+    box-shadow: none;
+}
+.ui-shell :is([data-popover-option], .chat-model-option):focus-visible {
+    outline: none;
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+}
 .ui-shell button, .ui-shell select { min-height: 40px; }
 .ui-shell main { min-width: 0; }
 .ui-shell table { font-variant-numeric: tabular-nums; }
@@ -428,7 +467,7 @@ input:checked + .sc-choice-circle {
     color: var(--color-slate-950);
 }
 html:not(.dark) input:checked + .sc-choice-circle { color: #fff; }
-input:focus-visible + .sc-choice-circle { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
+input:focus-visible + .sc-choice-circle { border-color: var(--ui-accent); outline: 1px solid var(--ui-accent); outline-offset: 0; }
 input:disabled + .sc-choice-circle { opacity: .6; }
 .ui-brand { flex: none; width: 1.1rem; height: 1.1rem; color: var(--color-text-secondary); }
 .ui-brand-name { color: var(--color-text-secondary); font-size: .75rem; }

@@ -149,6 +149,30 @@ def test_task_hub_pill_filters_and_empty_decisions_hidden_by_default():
     assert "margin-left: auto;" in css
 
 
+def test_task_hub_header_is_backgroundless_and_hugs_primary_new_button_to_title():
+    html = _render_task_hub(decisions={"items": [], "total": 0})
+    dom = BeautifulSoup(html, "html.parser")
+
+    new_btn = dom.select_one("header.shell-page-heading #page-actions a.task-hub-new-btn")
+    assert new_btn is not None
+    classes = set(new_btn.get("class") or [])
+    assert {"ui-button", "ui-button-primary", "task-hub-new-btn"} <= classes
+
+    css = (ROOT / "app/static/css/task-list.css").read_text(encoding="utf-8")
+    heading_rule = css.split('body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) {', 1)[1].split(
+        "}", 1
+    )[0]
+    assert "background: transparent;" in heading_rule
+    assert "border: 0;" in heading_rule
+    assert "padding: 0;" in heading_rule
+    assert "var(--color-surface-secondary)" not in heading_rule
+
+    actions_rule = css.split(
+        'body[data-shell-section="tasks"] .shell-page-heading:has(~ .task-hub) .shell-page-actions {', 1
+    )[1].split("}", 1)[0]
+    assert "margin-inline-start: 0;" in actions_rule
+
+
 # ── AC 4 & 5: Today run button, team/personal icons, checkbox borders ───────
 
 

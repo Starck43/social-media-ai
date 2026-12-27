@@ -614,8 +614,41 @@ async def test_lost_pending_proof_requires_review(workspace, prepared, monkeypat
         async with async_session_maker() as db:
             sub = await db.get(DigestSubscription, d.sid)
             assert sub.protected_handoff["phase"] == "hold" and sub.native_due_at == d.due
+            if change != "receipt":
+                assert (await db.get(Receipt, job_id)).state == "hold"
             if change == "pruned":
                 assert not await db.scalar(select(DigestRun.id).filter_by(tenant_id=d.tenant))
         assert (await request(d)) == {"status": "hold", "due": d.due}
         assert (await request(d, "cancel", pending["cancel"]))["status"] == "hold"
+        d.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("change", ["attempt", "snapshot"])
+@pytest.mark.parametrize("before_delete", ["direct", "tick", "prune"])
+async def test_ambiguous_delivery_is_never_recorded_as_cancelled(workspace, prepared, change, before_delete):
+    d = prepared
+    with workspace.scope():
+        await admit(d)
+        async with async_session_maker() as db, db.begin():
+            job_id = (await db.get(DigestSubscription, d.sid)).native_last_job_id
+            job = await db.get(Job, job_id)
+            if change == "attempt":
+                job.attempts = 1
+            else:
+                (await db.scalar(select(DigestRun).filter_by(tenant_id=d.tenant))).content = "changed"
+            if before_delete == "prune":
+                job.status = "failed"
+                job.finished_at = datetime.now(timezone.utc) - timedelta(days=3)
+        if before_delete == "tick":
+            assert (await module.tick(d.due))["enqueued"] == 0
+        if before_delete == "prune":
+            assert await cleanup_terminal_job_history() == 1
+        preview = await task_deletion_service.preview(d.task, scope="series")
+        await task_deletion_service.confirm(d.task, scope="series", confirmation=preview.confirmation)
+        async with async_session_maker() as db:
+            proof = await db.get(Receipt, job_id)
+            assert proof.state == "hold" and proof.expires_at is not None
+            assert not await db.get(Job, job_id)
+            assert not await db.get(DigestSubscription, d.sid)
+            assert not await db.scalar(select(DigestRun.id).filter_by(tenant_id=d.tenant))
         d.send.assert_not_awaited()

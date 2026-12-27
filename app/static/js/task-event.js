@@ -144,7 +144,7 @@
         finish("Отправляем событие…");
         try {
             const result = await post("confirm", body);
-            if (result.state === "reauth") {
+            if (result.state === "reauth" || (result.state === "failed" && result.error_code === "write_refused")) {
                 pending = false;
                 await refresh();
                 if (!form.hidden && !connections.hidden) {

@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
 from app.integrations.calendar.transport import CalendarTransport
-from app.services.calendar.contracts import CalendarError, EventInput, PreconditionFailed, ReauthRequired
+from app.services.calendar.contracts import CalendarError, EventInput, PreconditionFailed, ReauthRequired, WriteRefused
 
 
 class GoogleCalendar:
@@ -29,6 +29,8 @@ class GoogleCalendar:
             content=json.dumps(payload).encode() if payload is not None else None,
         )
         if response.status_code in {401, 403}:
+            if method == "POST":
+                raise WriteRefused()
             raise ReauthRequired()
         if response.status_code in {409, 412}:
             raise PreconditionFailed()

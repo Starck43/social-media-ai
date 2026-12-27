@@ -111,3 +111,7 @@ class PreconditionFailed(CalendarError):
 class ReauthRequired(CalendarError):
     def __init__(self):
         super().__init__("reauth")
+
+
+class WriteRefused(ReauthRequired):
+    """The provider rejected the write itself with 401/403, before any read-back."""

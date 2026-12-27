@@ -14,7 +14,7 @@ from xml.sax.saxutils import escape
 from icalendar import Calendar, Event
 
 from app.integrations.calendar.transport import CalendarTransport
-from app.services.calendar.contracts import CalendarError, PreconditionFailed, ReauthRequired
+from app.services.calendar.contracts import CalendarError, PreconditionFailed, ReauthRequired, WriteRefused
 
 HOST = "https://caldav.yandex.ru"
 D = "{DAV:}"
@@ -100,6 +100,8 @@ class YandexCalendar:
             headers={**self.headers, **(headers or {})},
         )
         if response.status_code in {401, 403}:
+            if method == "PUT":
+                raise WriteRefused()
             raise ReauthRequired()
         if response.status_code in {409, 412}:
             raise PreconditionFailed()
@@ -357,7 +359,11 @@ class YandexCalendar:
             },
             allowed=(200, 201, 204),
         )
-        return await self.read(path)
+        # PUT already succeeded. A failed verification cannot establish a write conflict.
+        try:
+            return await self.read(path)
+        except PreconditionFailed:
+            raise CalendarError("outcome_unconfirmed") from None
 
     async def delete(self, external_id, etag):
         if not etag:

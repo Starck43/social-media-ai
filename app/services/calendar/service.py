@@ -22,7 +22,7 @@ from app.models import ActionAuditEvent, BusinessCommand, Tenant, WorkspaceConne
 from app.models.actions.business_command import BusinessCommandTarget
 from app.models.calendar import CalendarChoice, CalendarEvent, SourceObject
 from app.models.planner import TaskSourceLink
-from app.services.calendar.contracts import CalendarError, EventInput, PreconditionFailed, ReauthRequired
+from app.services.calendar.contracts import CalendarError, EventInput, PreconditionFailed, ReauthRequired, WriteRefused
 from app.services.commands.ledger import (
     BusinessCommandLedger,
     CommandDenied,
@@ -773,6 +773,8 @@ class CalendarService:
                 remote = await adapter.read(external_id)
             except CalendarError:
                 remote = {"external_id": external_id, "etag": etag, "source_unavailable": True}
+        except WriteRefused:
+            error = "write_refused" if task_event is not None else "reauth"
         except ReauthRequired:
             error = "reauth"
         except (CalendarError, TimeoutError, OSError):
@@ -792,7 +794,7 @@ class CalendarService:
                     WorkspaceConnection.tenant_id == identity[0], WorkspaceConnection.id == connection_id
                 )
             )
-            row, _ = await self._event(session, event_id, conn)
+            row, source = await self._event(session, event_id, conn)
             targets = list(
                 (
                     await session.scalars(
@@ -803,7 +805,13 @@ class CalendarService:
                 ).all()
             )
             cmd.executed_at, cmd.error_code = datetime.now(timezone.utc), error
-            if error == "calendar_conflict":
+            if error == "write_refused":
+                # This new external ID was never created. Keep the failed command and targets,
+                # release only its provisional source, event and task link in this transaction.
+                cmd.state = "failed"
+                conn.state = "reauth"
+                await session.delete(source)
+            elif error == "calendar_conflict":
                 cmd.state = "failed"
                 self._conflict(row, remote)
             elif error:

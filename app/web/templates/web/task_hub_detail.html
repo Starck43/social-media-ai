@@ -581,6 +581,8 @@
         <!-- TAB 2: EDIT (Редактировать) -->
         {% if editable %}
         <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab != 'edit' %}hidden{% endif %}>
+            {# Assistant onboarding has no Manage pane. Keep the manual action outside the edit form. #}
+            {% if is_new_assist and can_plan_event %}{% include "web/_task_event.html" %}{% endif %}
             <form method="post" action="/web/tasks/{{ task.id }}/edit{{ _emb_q }}" id="task-edit" class="task-drawer-form" data-track-dirty{% if form_error | default(false) %} data-retry-draft{% endif %}>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_version" value="{{ task.version }}" data-task-version-input>

@@ -21,6 +21,7 @@ from app.integrations.oauth.service import OAuthFlowError, WorkspaceOAuthService
 from app.models import ActionAuditEvent, BusinessCommand, Tenant, WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.actions.business_command import BusinessCommandTarget
 from app.models.calendar import CalendarChoice, CalendarEvent, SourceObject
+from app.models.planner import TaskSourceLink
 from app.services.calendar.contracts import CalendarError, EventInput, PreconditionFailed, ReauthRequired
 from app.services.commands.ledger import (
     BusinessCommandLedger,
@@ -550,30 +551,19 @@ class CalendarService:
             )
             if linked is not None:
                 raise PlannerConflict("calendar_task_already_linked")
-            source = SourceObject(
-                tenant_id=identity[0],
-                connection_id=conn.id,
-                external_id=(
-                    uuid.uuid4().hex
-                    if conn.provider_id == "google_calendar"
-                    else conn.config["calendar_id"] + uuid.uuid4().hex + ".ics"
-                ),
-            )
-            session.add(source)
-            await session.flush()
-            row = CalendarEvent(
-                tenant_id=identity[0],
-                source_object_id=source.id,
-                task_id=task.id,
-                origin="local",
-                state="pending",
-                task_version=task.version,
-                version=1,
-            )
-            session.add(row)
-            await session.flush()
+            row = await self._new_event(session, conn, task_version=task.version, planner_task_id=task.id)
         else:
             row, source = await self._event(session, request.event_id, conn)
+            if row.task_id is None and await session.scalar(
+                select(TaskSourceLink.id)
+                .where(
+                    TaskSourceLink.tenant_id == identity[0],
+                    TaskSourceLink.source_object_id == source.id,
+                    TaskSourceLink.relation == "calendar_event",
+                )
+                .limit(1)
+            ):
+                raise PlannerConflict("calendar_task_binding")
             if task is not None and task.id != row.task_id:
                 raise PlannerConflict("calendar_task_binding")
             task = (
@@ -597,16 +587,51 @@ class CalendarService:
         if row.state != "conflict" and request.operation in {"resolve_local", "resolve_remote"}:
             raise PlannerConflict("calendar_no_conflict")
         row.proposal_encrypted = request.event.model_dump_json() if request.event else None
+        return await self._preview_command(
+            session, conn, row, request.operation, idempotency_key, fingerprint, None if task is None else task.version
+        )
+
+    @staticmethod
+    async def _new_event(session, conn, *, task_version, planner_task_id=None):
+        source = SourceObject(
+            tenant_id=conn.tenant_id,
+            connection_id=conn.id,
+            external_id=(
+                uuid.uuid4().hex
+                if conn.provider_id == "google_calendar"
+                else conn.config["calendar_id"] + uuid.uuid4().hex + ".ics"
+            ),
+        )
+        session.add(source)
+        await session.flush()
+        row = CalendarEvent(
+            tenant_id=conn.tenant_id,
+            source_object_id=source.id,
+            task_id=planner_task_id,
+            origin="local",
+            state="pending",
+            task_version=task_version,
+            version=1,
+        )
+        session.add(row)
+        await session.flush()
+        return row
+
+    async def _preview_command(
+        self, session, conn, row, operation, idempotency_key, fingerprint, task_version, *, canonical_task_id=None
+    ):
         row.version += 1
         payload = {
             "event_id": row.id,
             "version": row.version,
             "request_hash": fingerprint,
-            "operation": request.operation,
+            "operation": operation,
             "event_hash": digest(json.loads(row.proposal_encrypted)) if row.proposal_encrypted else None,
-            "task_version": None if task is None else task.version,
+            "task_version": task_version,
             "etag": row.etag,
         }
+        if canonical_task_id is not None:
+            payload["canonical_task_id"] = canonical_task_id
         if row.state == "conflict":
             payload["etag"] = json.loads(row.conflict_encrypted)["remote"].get("etag")
         command = await self.ledger.preview_command(
@@ -617,22 +642,22 @@ class CalendarService:
             connection_id=conn.id,
             preview_snapshot={
                 "event_id": row.id,
-                "operation": request.operation,
-                "per_item_approval_required": request.operation != "upsert",
+                "operation": operation,
+                "per_item_approval_required": operation != "upsert" or canonical_task_id is not None,
             },
             session=session,
         )
-        if request.operation != "upsert":
+        if operation != "upsert" or canonical_task_id is not None:
             item_command = await session.get(BusinessCommand, command["id"])
             item_command.approval_policy = "per_item"
             command["approval_policy"] = "per_item"
-        if request.operation == "upsert":
+        if operation == "upsert":
             command = await self.ledger.approve_command(
                 command["id"], expected_payload_hash=command["payload_hash"], session=session
             )
         return command
 
-    async def execute(self, command_id):
+    async def execute(self, command_id, *, task_event=None, context=None, confirmation=None):
         """Claim durably before I/O; a claimed/unknown command is never sent twice.
 
         No caller-provided adapter, capability or raw event payload can reach I/O.
@@ -640,6 +665,16 @@ class CalendarService:
         """
         async with async_session_maker() as session, session.begin():
             identity = await planner_service._actor(session, ActionType.UPDATE)
+            if task_event is not None:
+                from app.services.calendar.task_events import confirm_task_event
+
+                try:
+                    command_id, adapter = await confirm_task_event(
+                        self, session, identity, task_event, context, confirmation
+                    )
+                except ReauthRequired:
+                    # Preflight did not create an event. Preserve the connection's renewal state.
+                    return {"state": "reauth"}
             cmd = await session.scalar(
                 select(BusinessCommand)
                 .where(
@@ -668,25 +703,34 @@ class CalendarService:
             conn = await self._connection(session, cmd.connection_id, identity)
             if cmd.payload.get("operation") != "resolve_remote":
                 self._writable(conn, identity)
-            choice = await self._choice(session, identity)
-            if choice.connection_id != conn.id:
-                raise PlannerConflict("calendar_choice_changed")
+            if task_event is None:
+                if "canonical_task_id" in cmd.payload:
+                    raise PlannerConflict("calendar_task_binding")
+                choice = await self._choice(session, identity)
+                if choice.connection_id != conn.id:
+                    raise PlannerConflict("calendar_choice_changed")
+            elif cmd.payload.get("canonical_task_id") != task_event.task_id or conn.id != task_event.connection_id:
+                raise PlannerConflict("calendar_task_binding")
             row, source = await self._event(session, cmd.payload["event_id"], conn)
             if row.version != cmd.payload["version"] or row.state in {"unknown", "deleted"}:
                 raise PlannerConflict("calendar_stale_preview")
             task = (
                 None if row.task_id is None else await planner_service._task(session, row.task_id, identity, lock=True)
             )
-            if (None if task is None else task.version) != cmd.payload["task_version"]:
+            if task_event is not None:
+                if task is not None or task_event.expected_version != cmd.payload["task_version"]:
+                    raise PlannerConflict("calendar_task_binding")
+            elif (None if task is None else task.version) != cmd.payload["task_version"]:
                 raise PlannerConflict("calendar_stale_task")
             value = json.loads(row.proposal_encrypted) if row.proposal_encrypted else None
             if (digest(value) if value else None) != cmd.payload["event_hash"]:
                 raise PlannerConflict("calendar_stale_payload")
-            try:
-                adapter = await self._adapter(session, conn, identity)
-            except ReauthRequired:
-                conn.state = "reauth"
-                return {"state": "reauth", "command_id": cmd.id}
+            if task_event is None:
+                try:
+                    adapter = await self._adapter(session, conn, identity)
+                except ReauthRequired:
+                    conn.state = "reauth"
+                    return {"state": "reauth", "command_id": cmd.id}
             operation, external_id, etag = cmd.payload["operation"], source.external_id, cmd.payload["etag"]
             if operation not in {"upsert", "delete", "resolve_local", "resolve_remote"}:
                 raise CommandDenied("calendar_operation_invalid")

@@ -136,6 +136,14 @@
                 </label>
             </div>
 
+            {% if not editing_task and not has_scenario %}
+            <details data-event-intent {% if task_type != 'manual' %}hidden{% endif %}>
+                <summary class="ui-button ui-button-quiet">{{ icon('calendar') }} Встреча, звонок или блок времени</summary>
+                <p class="task-editor-meta">Сначала сохраним задачу. Вы выберете время и подтвердите отправку отдельно.</p>
+                <button type="button" class="ui-button ui-button-soft" data-event-create>Добавить в календарь</button>
+            </details>
+            {% endif %}
+
             <div class="task-editor-fields{% if not editing_task %} task-editor-fields--creation{% endif %}">
                 {% if not editing_task %}
                 <div class="task-editor-label">

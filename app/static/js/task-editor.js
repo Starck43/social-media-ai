@@ -285,6 +285,19 @@
             });
         }
 
+        const eventIntent = form.querySelector("[data-event-intent]");
+        eventIntent?.querySelector("[data-event-create]").addEventListener("click", () => {
+            const save = form.querySelector("[data-task-save]");
+            if (eventIntent.hidden || save.value !== "save") return;
+            const marker = document.createElement("input");
+            marker.type = "hidden";
+            marker.name = "plan_event";
+            marker.value = "yes";
+            form.append(marker);
+            form.requestSubmit(save);
+            marker.remove();
+        });
+
         const refreshDisks = form.querySelector("[data-refresh-disks]");
         const diskStatus = form.querySelector("[data-disk-status]");
         async function reloadDisks() {
@@ -327,6 +340,7 @@
             }
             const calendarConnectors = form.querySelector("[data-work-calendar-connectors]");
             if (calendarConnectors) calendarConnectors.hidden = value("work_scope") !== "calendar";
+            if (eventIntent) eventIntent.hidden = (value("task_type") || "manual") !== "manual";
             const platforms = selectedPlatforms();
             const platform = platforms[0] || "";
             // The source dialog is filtered by the platform the operator just

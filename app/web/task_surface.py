@@ -126,6 +126,7 @@ def _task_redirect(
     close: bool = False,
     tab: str | None = None,
     setup_saved: bool = False,
+    plan_event: bool = False,
 ) -> RedirectResponse:
     params: list[str] = []
     if embedded:
@@ -141,6 +142,8 @@ def _task_redirect(
             params.append("saved=1")
         if setup_saved:
             params.append("setup_saved=1")
+        if plan_event:
+            params.append("plan_event=1")
     query = f"?{'&'.join(params)}" if params else ""
     anchor = "#task-editor-summary" if edit and not close and embedded else ""
     return RedirectResponse(f"/web/tasks/{task_id}{query}{anchor}", status_code=303)
@@ -597,6 +600,16 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         await editor_options() if is_editable else {"platforms": {}, "source_types": {}, "sources": [], "scenarios": []}
     )
     methodology_panel, methodology_state = await _load_methodology_panel(request, task_id, data)
+    from app.services.calendar.task_events import continuation
+
+    event_context = None
+    if is_editable and data["task"].get("version"):
+        event_context = continuation(
+            getattr(request.state, "tenant_id", None),
+            getattr(get_current_user(), "id", None),
+            task_id,
+            data["task"]["version"],
+        )
     return render(
         request,
         "web/task_hub_detail.html",
@@ -611,11 +624,59 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         automation=automation,
         methodology_panel=methodology_panel,
         methodology_state=methodology_state,
+        event_context=event_context,
+        plan_event=query_params.get("plan_event") == "1",
         members=(await hub.members() if data["task"].get("can_share") and is_editable else []),
         run_key=uuid4().hex,
         can_manage=hub.can_manage_tasks(),
         **data,
     )
+
+
+@router.post("/tasks/{task_id}/event/{operation}")
+async def task_event(
+    request: Request,
+    operation: Literal["destinations", "preview", "confirm"],
+    task_id: int = Path(gt=0),
+    expected_version: int = Form(gt=0),
+    context: str = Form(max_length=512),
+):
+    from app.services.calendar.contracts import CalendarError
+    from app.services.calendar.service import calendar_service
+    from app.services.calendar.task_events import TaskEvent, destinations, preview_task_event
+    from app.services.commands.ledger import CommandError
+
+    form = await request.form()
+    _form_checked(request, form)
+    try:
+        if operation == "destinations":
+            result = await destinations(task_id, expected_version, context)
+        else:
+            event = TaskEvent(
+                task_id=task_id,
+                expected_version=expected_version,
+                connection_id=int(form.get("connection_id", "")),
+                start=form.get("start", ""),
+                end=form.get("end", ""),
+                timezone=form.get("timezone", ""),
+            )
+            if operation == "preview":
+                result = await preview_task_event(calendar_service, event, context)
+            else:
+                if form.get("confirm") != "yes" or not form.get("confirmation"):
+                    raise HTTPException(422, "Подтвердите отправку события")
+                result = await calendar_service.execute(
+                    None, task_event=event, context=context, confirmation=form["confirmation"]
+                )
+    except (CommandError, PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Нет доступа к задаче или записи в календарь.") from None
+    except PlannerConflict:
+        raise HTTPException(409, "Данные изменились или событие уже связано. Обновите задачу.") from None
+    except (ValueError, TypeError):
+        raise HTTPException(422, "Проверьте календарь, часовой пояс и время начала и окончания.") from None
+    except (CalendarError, OSError):
+        raise HTTPException(503, "Проверьте подключение календаря. Задача сохранена.") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/tasks/{task_id}/edit")
@@ -2038,6 +2099,8 @@ async def task_quick_create_post(
             is_fresh_assist=not has_substantive_task_input(form, title=title, description=description),
         )
     add_flash(request, "success", "Задача создана. Запуск не начат.")
+    if kind == TaskKind.MANUAL and form.get("plan_event") == "yes":
+        return _task_redirect(task.id, embedded=embedded, saved=True, plan_event=True)
     if parent and not embedded:
         return RedirectResponse(parent, status_code=303)
     return _task_redirect(task.id, embedded=embedded, edit=True, saved=True, close=close)

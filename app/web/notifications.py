@@ -119,6 +119,7 @@ def _pause_summary(notice) -> dict:
     # Keep the connector pin, job details and task inputs server-side.
     return {
         "task_id": notice.task_id,
+        **({"limit": True} if notice.reason == "limit" else {}),
         "provider": notice.provider if notice.provider in ("vk", "telegram", "max") else "social",
         "reconnect": notice.provider == "vk" and notice.reason == "reconnect" and positive_id(notice.connection_id),
     }

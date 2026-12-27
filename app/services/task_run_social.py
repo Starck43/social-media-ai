@@ -3,7 +3,9 @@
 import json
 import logging
 from contextlib import nullcontext
-from datetime import datetime, time, timedelta, timezone
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta, timezone
+from functools import partial
 from hashlib import sha256
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -53,6 +55,64 @@ def social_window_bounds(plan, window, effective_at):
         datetime.combine(start, time.min, zone).astimezone(timezone.utc),
         datetime.combine(end + timedelta(days=1), time.min, zone).astimezone(timezone.utc),
     )
+
+
+def _scheduled_dates(plan, step, effective_at):
+    """Calendar bounds before applying the trigger's contiguous UTC cursor."""
+    parameters, window, _, _ = social_read_settings(plan, step, effective_at)
+    zone = ZoneInfo(plan.trigger.timezone or "UTC")
+    local_time = effective_at.astimezone(zone)
+    configured = (plan.social_plan or {}).get("window") or {}
+    kind = configured.get("type") or getattr(window, "type", None)
+    if window is not None:
+        start, end = date_window(window, local_time)
+    else:
+        dates = parameters.collection.date_window if parameters is not None else None
+        start = date.fromisoformat(dates["start"]) if dates and dates.get("start") else None
+        end = date.fromisoformat(dates["end"]) if dates and dates.get("end") else None
+        kind = "fixed" if end else "since" if start else "rolling"
+        # Older query-only plans inherit the workspace's seven calendar days.
+        start = start or (end or local_time.date()) - timedelta(days=6)
+
+    lower = datetime.combine(start, time.min, zone).astimezone(timezone.utc)
+    upper = datetime.combine(end + timedelta(days=1), time.min, zone).astimezone(timezone.utc) if end else None
+    return lower, upper if kind == "fixed" else None, kind == "rolling"
+
+
+def scheduled_search_start(plan, effective_at):
+    """Freeze the first missed interval even if the failed Job is later retired."""
+    return min(
+        _scheduled_dates(plan, step, effective_at)[0] for step in plan.steps if step.operation == "social.collect"
+    )
+
+
+def _scheduled_window(context, step):
+    lower, upper, rolling = _scheduled_dates(context.plan, step, context.effective_at)
+    # Never clamp an existing cursor to a rolling start. The elapsed period
+    # may be months longer than the lookback of today's ordinary launch.
+    start = context.uncovered_at or lower
+    if not rolling:
+        start = max(start, lower)
+    target = min(context.effective_at, datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
+    if upper is not None:
+        target = min(target, upper)
+    # Bound every step to the same chunk, even if a second fixed range
+    # begins later than the earliest unfinished step.
+    origin = context.uncovered_at or start
+    return start, min(origin + timedelta(days=7), target), target
+
+
+class SearchWindowFull(Exception):
+    def __init__(self, selection):
+        self.selection = selection
+
+
+def _connection(selection):
+    if selection.vk_access is not None:
+        return {"provider": "vk", "connection_id": selection.vk_access.credential_id}
+    if selection.telegram_grant is not None:
+        return {"provider": "telegram", "connection_id": selection.telegram_grant.grant_id}
+    return {"provider": "max", "connection_id": getattr(selection.workspace_account, "connection_id", None)}
 
 
 def _collection_feed_key(collector_source, collection, *, derived_feed: bool, identity, principal_id, pin) -> str:
@@ -130,11 +190,12 @@ def select_read_rows(rows, selection_scope):
     return rows
 
 
-async def _read_sources(session, context, step, inputs, resources, *, derived=None):
+async def _read_sources(session, context, step, inputs, resources, *, derived=None, scheduled_bounds=None):
     from app.services.collection.context import build_collection_context, platform_name
     from app.services.monitoring.collector import ContentCollector
     from app.services.social.connector_authorizations import AuthorizationUnavailable
     from app.services.social.credentials import AuthorizationRequired
+    from app.services.social.max_collection import MaxUnavailable
     from app.services.social.platform_config import PlatformConfigurationError
     from app.services.social.rate_limit import SourceRateLimited
     from app.services.social.vk_client import VKSelectedRequestError
@@ -149,7 +210,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
     ):
         raise TaskStepUnavailable("unsupported_execution_effects")
     parameters, window, payload, selection_scope = social_read_settings(context.plan, step, context.effective_at)
-    bounds = social_window_bounds(context.plan, window, context.effective_at)
+    bounds = scheduled_bounds or social_window_bounds(context.plan, window, context.effective_at)
     output, coverage = [], []
     for resource in resources:
         selection = resource.selection
@@ -223,7 +284,15 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             start, end = collection.intent.date_window
             cursor_spec = None
             skip_collection = False
-            if start is not None and end is not None:
+            if scheduled_bounds is not None:
+                # Never trust shared source watermarks for a task's first missed
+                # interval. Publish progress only once every feed has succeeded.
+                params.pop("incremental_mode", None)
+                params["cli_dates"] = {
+                    "start_date": bounds[0].isoformat(),
+                    "end_date": (bounds[1] - timedelta(milliseconds=1)).isoformat(),
+                }
+            elif start is not None and end is not None:
                 start_dt = universal_date_parser(start)
                 end_dt = _end_of_day_if_date_only(end, universal_date_parser(end))
                 identity = SocialSource.objects.collection_cursor_identity(source)
@@ -273,7 +342,11 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     reader_options["max_reader"] = await reader(
                         session, context.tenant_id, context.principal_id, source, selection.workspace_account
                     )
-                if not allow_source_last_checked and getattr(collector_source, "last_checked", None) is not None:
+                if scheduled_bounds is not None:
+                    run_source = _source_without_last_checked(collector_source, params)
+                    run_source.search_bounds = scheduled_bounds
+                    restore_params = False
+                elif not allow_source_last_checked and getattr(collector_source, "last_checked", None) is not None:
                     run_source = _source_without_last_checked(collector_source, params)
                     restore_params = False
                 else:
@@ -299,10 +372,14 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     AuthorizationRequired,
                     AuthorizationUnavailable,
                     SourceRateLimited,
+                    MaxUnavailable,
                 ) as error:
                     from app.services.task_run_worker import _bounded_step_error
 
-                    raise TaskStepUnavailable(f"social_collection_unavailable:{_bounded_step_error(error)}") from None
+                    raise TaskStepUnavailable(
+                        f"social_collection_unavailable:{_bounded_step_error(error)}",
+                        **(_connection(selection) if scheduled_bounds else {}),
+                    ) from None
                 finally:
                     if restore_params:
                         collector_source.params = original_params
@@ -314,6 +391,22 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 and collection.includes_comments
                 and ((comments is None and result.get("parent_count", 0)) or (comments and comments.get("errors")))
             )
+            if scheduled_bounds is not None:
+                if result.get("limit_reached"):
+                    raise SearchWindowFull(selection)
+                if (
+                    result.get("public_coverage_limited")
+                    or comments_incomplete
+                    or any(
+                        lane.get("errors")
+                        or lane.get("error_code")
+                        or lane.get("limit_reached")
+                        or lane.get("per_post_limit_reached")
+                        for lane in (comments, result.get("candidates"), result.get("profiles"))
+                        if lane
+                    )
+                ):
+                    raise TaskStepUnavailable("social_collection_incomplete", **_connection(selection))
             if (
                 not skip_collection
                 and cursor_spec is not None
@@ -401,7 +494,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             return StepOutput([], result["matched"], effect_preview=result)
         # Hold selected IDs through the worker checkpoint. A racing retirement
         # either finishes first or observes this run after the checkpoint.
-        rows = list(await session.scalars(query.with_for_update(read=True)))
+        # Scheduled discovery can encounter the same item via another phrase.
+        # Hold its lock only after all independent staging transactions finish.
+        rows = list(await session.scalars(query if scheduled_bounds else query.with_for_update(read=True)))
         rows = select_read_rows(rows, selection_scope)
         output.extend([[source.id, row.id] for row in rows])
     return StepOutput(
@@ -651,6 +746,62 @@ async def build_digest(session, context, step, inputs, resources):
 async def read_posts(session, context, step, inputs, resources):
     from app.services.task_run_worker import TaskStepUnavailable
 
+    if step.operation != "social.collect" or getattr(context, "scheduled_task_id", None) is None:
+        return await _read_posts(session, context, step, inputs, resources, read=_read_sources)
+
+    start, end, target = _scheduled_window(context, step)
+    if start >= end:
+        result = StepOutput([], 0)
+    else:
+        # Newest-first pages cannot certify the older prefix when truncated.
+        # Narrow the upper bound for ALL feeds; only the verified interval may
+        # reach analysis or the durable worker checkpoint.
+        attempts = 8 if sum(s.operation == "social.collect" for s in context.plan.steps) == 1 else 1
+        for attempt in range(attempts):
+            try:
+                result = await _read_posts(
+                    session,
+                    context,
+                    step,
+                    inputs,
+                    resources,
+                    read=partial(_read_sources, scheduled_bounds=(start, end)),
+                )
+                break
+            except SearchWindowFull as full:
+                seconds = int((end - start).total_seconds()) // 2
+                if not seconds or attempt + 1 == attempts:
+                    raise TaskStepUnavailable("social_collection_limit", **_connection(full.selection)) from None
+                end = start + timedelta(seconds=seconds)
+        if not result.coverage:
+            raise TaskStepUnavailable("social_collection_unavailable")
+        for item in result.coverage:
+            if item.get("status") == "unavailable" or item.get("limited"):
+                selection = next(r.selection for r in resources if r.selection.resource_id == item["source_id"])
+                raise TaskStepUnavailable("social_collection_incomplete", **_connection(selection))
+        ids = {item_id for _, item_id in result.output}
+        if ids:
+            locked = await session.scalars(
+                select(CollectedItem.id)
+                .where(CollectedItem.tenant_id == context.tenant_id, CollectedItem.id.in_(ids))
+                .with_for_update(read=True)
+            )
+            if set(locked) != ids:
+                raise TaskStepUnavailable("collected_content_unavailable")
+    marker = {
+        "lane": "scheduled_search",
+        "status": "pending" if end < target else "done",
+        "covered_to": end.isoformat(),
+    }
+    _, upper, _ = _scheduled_dates(context.plan, step, context.effective_at)
+    if upper is not None and end == upper:
+        marker["exhausted"] = True
+    return replace(result, coverage=(*result.coverage, marker))
+
+
+async def _read_posts(session, context, step, inputs, resources, *, read):
+    from app.services.task_run_worker import TaskStepUnavailable
+
     if step.operation == "social.cached" and context.plan.effect_preview is not None:
         return await _read_sources(session, context, step, inputs, resources)
 
@@ -664,9 +815,9 @@ async def read_posts(session, context, step, inputs, resources):
                 # The authorized anchor carries no feed or phrase. Discovery reads it once per phrase.
                 continue
         try:
-            result = await _read_sources(session, context, step, inputs, (resource,))
+            result = await read(session, context, step, inputs, (resource,))
         except TaskStepUnavailable:
-            if step.on_failure != "continue_partial":
+            if getattr(context, "scheduled_task_id", None) is not None or step.on_failure != "continue_partial":
                 raise
             coverage.append({"source_id": resource.selection.resource_id, "status": "unavailable"})
         else:
@@ -689,11 +840,11 @@ async def read_posts(session, context, step, inputs, resources):
         discovery_batches = []
         if vk_resources and (search is None or "vk" in search):
             discovery_batches.append(
-                await collect_vk_discovery(session, context, step, inputs, vk_resources, read=_read_sources)
+                await collect_vk_discovery(session, context, step, inputs, vk_resources, read=read)
             )
         if tg_resources and (search is None or "telegram" in search):
             discovery_batches.append(
-                await collect_telegram_discovery(session, context, step, inputs, tg_resources, read=_read_sources)
+                await collect_telegram_discovery(session, context, step, inputs, tg_resources, read=read)
             )
         for discovered in discovery_batches:
             if discovered is not None:

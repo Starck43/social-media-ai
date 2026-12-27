@@ -5,7 +5,7 @@ An official documentation: https://dev.vk.com/ru/reference
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from app.core.config import settings
@@ -127,6 +127,76 @@ class VKClient(BaseClient):
             raise VKSelectedRequestError("vk_selected_" + reason + "_error")
         return response
 
+    async def _scheduled_posts(self, source, method):
+        """Prove a whole half-open interval before handing it to staging.
+
+        Wall dates are client-side. Count raw rows for pagination even when
+        most of a page is newer than the requested historical slice.
+        """
+        if method not in ("wall.get", "newsfeed.search"):
+            raise VKSelectedRequestError("vk_search_method_unavailable")
+        start, end = (int(bound.timestamp()) for bound in source.search_bounds)
+        cap = source.params["collection"]["limit"]
+        page_size = min(100, max(1, settings.SOCIAL_PAGE_SIZE))
+        params = self._build_params(source, method)
+        params.update(start_time=start, end_time=end)
+        posts, cursors = {}, set()
+        offset = 0
+        for _ in range(settings.SOCIAL_MAX_PAGES):
+            params["count"] = page_size
+            if "start_from" not in params:
+                params["offset"] = offset
+            response = await self._fetch_page(method, dict(params))
+            data = response.get("response") if isinstance(response, dict) else None
+            if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+                raise VKSelectedRequestError("vk_search_page_invalid")
+            rows = self._extract_items_from_response(response)
+            total = data.get("total_count") if method == "newsfeed.search" else data.get("count")
+            if total is not None and (type(total) is not int or total < 0):
+                raise VKSelectedRequestError("vk_search_count_invalid")
+            past_start = False
+            for row in rows:
+                if not isinstance(row, dict) or any(type(row.get(k)) is not int for k in ("id", "owner_id", "date")):
+                    raise VKSelectedRequestError("vk_search_item_invalid")
+                if row["date"] < start and not row.get("is_pinned"):
+                    past_start = True
+                if start <= row["date"] < end:
+                    posts[(row["owner_id"], row["id"])] = row
+            if len(posts) > cap:
+                source.search_full = True
+                return []
+            offset += len(rows)
+            cursor = data.get("next_from") if method == "newsfeed.search" else None
+            if cursor:
+                if not isinstance(cursor, str) or cursor in cursors or not rows:
+                    raise VKSelectedRequestError("vk_search_cursor_invalid")
+                cursors.add(cursor)
+                params.pop("offset", None)
+                params["start_from"] = cursor
+            elif (past_start and method == "wall.get") or (
+                offset >= total if total is not None else len(rows) < page_size
+            ):
+                break
+            elif not rows or "start_from" in params:
+                raise VKSelectedRequestError("vk_search_page_incomplete")
+            elif method == "newsfeed.search" and offset >= 1000:
+                source.search_full = True
+                return []
+        else:
+            source.search_full = True
+            return []
+        eligible = [
+            row
+            for row in posts.values()
+            if self._owner_ids_filter is None or str(row["owner_id"]) in self._owner_ids_filter
+        ]
+        normalized = self._normalize_response(self._build_paginated_response(eligible), source.source_type)
+        if len(normalized) != len(eligible):
+            raise VKSelectedRequestError("vk_search_page_incomplete")
+        for item, row in zip(normalized, eligible, strict=True):
+            item["date"] = datetime.fromtimestamp(row["date"], timezone.utc)
+        return normalized
+
     async def collect_data(self, source: Source, content_type: str = "posts") -> list[dict]:
         """
         Resolve the tenant's VK token and the source's external_id, then
@@ -174,6 +244,8 @@ class VKClient(BaseClient):
                         if not await self._public_wall(owner):
                             raise VKSelectedRequestError("vk_public_wall_unavailable")
                         self._public_owners.add(owner)
+                if getattr(source, "search_bounds", None):
+                    return await self._scheduled_posts(source, self._get_api_method(source.source_type, content_type))
                 return await super().collect_data(source, content_type)
             finally:
                 self._access_token = None

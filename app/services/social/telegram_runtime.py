@@ -382,7 +382,8 @@ async def _history(
     params = source.params or {}
     # Bot API push and personal history have different admission cursors.
     watermark = 0 if (target_external_id or global_search) else cursor_value(params.get("telegram_l2_last_item_id"))
-    if params.get("force_refresh") is True:
+    scheduled = getattr(source, "search_bounds", None)
+    if scheduled or params.get("force_refresh") is True:
         watermark = 0
     dates = params.get("cli_dates") or {}
     if type(dates) is not dict:
@@ -402,9 +403,14 @@ async def _history(
     if global_search:
         # SearchGlobal is newest-first and has no monotonic, cross-peer message cursor.
         iter_kwargs = {"limit": limit, "wait_time": 0}
+    if scheduled:
+        # SearchGlobal and history both support an exclusive upper date.
+        # Count the *raw* stream, including filtered and unsupported messages.
+        iter_kwargs = {"limit": min(limit + 1, _HARD_ITEM_LIMIT), "offset_date": scheduled[1], "wait_time": 0}
     if clean_query:
         iter_kwargs["search"] = clean_query
     items = []
+    scanned = 0
     async for message in client.iter_messages(target, **iter_kwargs):
         # Cached pages also get a fresh check before retaining each item; actual
         # paginated RPCs are independently gated at sender.send.
@@ -412,8 +418,15 @@ async def _history(
         published = _date_bound(getattr(message, "date", None))
         if published is None:
             raise AuthorizationUnavailable()
+        if scheduled:
+            if published < start:
+                break
+            scanned += 1
+            if scanned > limit or scanned == _HARD_ITEM_LIMIT:
+                source.search_full = True
+                return []
         if end is not None and published > end:
-            if global_search:
+            if global_search or scheduled:
                 continue
             break
         if start is not None and published < start:

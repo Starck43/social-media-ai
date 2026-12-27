@@ -46,6 +46,21 @@ A change to assignees, visibility, plan, schedule or bindings uses an expected v
 
 Reuse planner recurrence, reminders, messages, analytics, calendar events, provider grants and business commands through their owning services. T01 and T06 inventory their existing references before selecting FK changes. A provider-owned item rendered in Tasks uses a tagged source reference and read-through fields. Keep provider statuses and permitted transitions native on detail, with an explicit optional mapping only for common list filters.
 
+## Collaborator access and model charges
+
+[Owner decision, 2026-12-28](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd). Apply this rule to shared tasks across all interfaces, including private VK search. [P22-T164](../tasks/p22-t164.md) tracks implementation and verification.
+
+| Action on Ivan's task | Maria as an invited collaborator |
+| --- | --- |
+| View the task and its results | Allowed by default while participation is current |
+| Run a search or start work | Requires Ivan's explicit run permission |
+| Edit search queries | Requires Ivan's explicit edit permission |
+| Use full access | Includes both run and edit permissions |
+
+Ivan can grant these permissions at invitation or change them later in task settings. Check current permissions on the server. Editing alone cannot authorize execution. Viewing a result does not expose the underlying account, its credentials, unrelated source history or an external delivery channel.
+
+The owner of the account containing the task pays for model use. When Maria runs Ivan's task with permission, record Maria as the actor and charge Ivan's account. Maria's own tasks charge her account even when both run concurrently. Custom model expenses remain under the account owner's control. For a package model, meter token usage against that owner's selected plan. Keep the payer stable through retries and settlement. Never silently move a charge to the caller.
+
 ## Execution and decisions
 
 1. Preview resolves supported operations, permitted inputs and destinations, window, scope, estimated use and required confirmations. A saved note with no steps has no Run action. A missing account, grant, scope, payer consent or implementation produces a specific corrective action.

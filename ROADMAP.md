@@ -27,6 +27,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 
+- [P22-T164](docs/tasks/p22-t164.md) Task collaborator permissions and account-owner model charges — **TODO** · unassigned · [decision](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One operations proof on staging — **BLOCKED** · unassigned · — · `P1` · `C4`
@@ -54,7 +55,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 ## Deferred by explicit owner decision
 
 - [P22-T84](docs/tasks/p22-t84.md) Personal VK history after method access and consent — **DEFERRED** · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`
-- [P2-T08](docs/tasks/p2-t08.md) Shared billing when owner reopens scope — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
+- [P2-T08](docs/tasks/p2-t08.md) Corporate billing accounts when owner reopens scope — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
 - [Q-12](docs/tasks/q-12.md) Password recovery after email confirmation — **DEFERRED** · product-owner · — · `P3` · `C4`
 - [P14-T08](docs/tasks/p14-t08.md) On-premise Bitrix24 form on customer demand — **DEFERRED** · unassigned · — · `P2` · `C3`
 - [P20-T05](docs/tasks/p20-t05.md) Browser pilot after proven API and fetch gap plus cost approval — **DEFERRED** · unassigned · [request](https://app.notion.com/chat?t=40fa7457748980d094a100a930619250) · `P3` · `C5`
@@ -84,7 +85,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 * [P22-T101](docs/audit/p22/p22-t101.md#final-review-and-verified-integration) — Earlier broad analysis model checks have six baseline failures. See [T157](docs/audit/p22/p22-t157.md) for historical fixtures and shared schema reconciliation.
 
 
-* [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — Owner and task-coauthor digest delivery needs a separate recipient/source authorization design and verification. Existing delivery and activation are unchanged.
+* [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — In-task viewing follows [T164](docs/tasks/p22-t164.md). External digest delivery still requires recipient and source authorization checks. Existing delivery and activation are unchanged.
 
 * [P22-T120](docs/audit/p22/p22-t120.md) — Historical worker failures #33 (`unexpected_error`) and #34 (`value_error`) and the cause of partial coverage in authorized retry #35 remain unverified. [T120-F1](docs/audit/p22/p22-t120-f1.md) delivered future output-limit disclosure and exact Job journal attribution; it did not diagnose or reconstruct those runs. No automatic replay.
 

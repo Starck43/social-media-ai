@@ -8,12 +8,14 @@ import pytest
 from bs4 import BeautifulSoup
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.admin.csrf import CSRFTokenManager
 from app.core.database import async_session_maker
+from app.integrations.calendar.caldav import YandexCalendar
+from app.integrations.calendar.google import GoogleCalendar
 from app.integrations.oauth.service import OAuthFlowError
 from app.models import BusinessCommand, WorkspaceConnection
 from app.models.calendar import CalendarChoice, CalendarEvent
@@ -272,6 +274,20 @@ async def test_local_save_and_explicit_http_confirmation(calendar_world, enabled
             async with async_session_maker() as session:
                 rows = list(await session.scalars(select(Task).where(Task.tenant_id == world.tenants[0].id)))
                 assert len(rows) == 2 and all(row.due_date == date(2027, 2, 5) for row in rows)
+            placeholder = await client.post(
+                "/web/tasks/new?embedded=1", data={**local, "title": "Новая задача", "plan_event": "yes"}
+            )
+            assert placeholder.status_code == 303 and "plan_event=1" in placeholder.headers["location"]
+            for location, expanded in (
+                (placeholder.headers["location"], True),
+                (placeholder.headers["location"].split("?")[0], False),
+            ):
+                view = await client.get(location)
+                assert view.status_code == 200
+                panels = BeautifulSoup(view.text, "html.parser").select("[data-task-event]")
+                assert len(panels) == 1 and panels[0].has_attr("open") == expanded
+                assert not panels[0].find_parent(attrs={"hidden": True})
+                assert not panels[0].find_parent("form")
 
 
 async def test_google_revocation_keeps_task_and_requires_fresh_preview(calendar_world, enabled):
@@ -320,3 +336,86 @@ async def test_new_plan_blocks_existing_preview(calendar_world, enabled):
         with pytest.raises(PlannerConflict, match="manual_task_required"):
             await service.execute(None, task_event=request, context=context, confirmation=preview["confirmation"])
         assert not sink.calls
+
+
+@pytest.mark.parametrize("provider,status", [("google_calendar", 401), ("yandex_calendar", 403)])
+async def test_definitive_write_refusal_requires_new_preview(calendar_world, enabled, provider, status):
+    world = calendar_world
+    conn = await connection(world, provider=provider)
+    methods = []
+
+    class Refusal:
+        async def request(self, method, url, **kwargs):
+            methods.append(method)
+            assert method == ("PUT" if provider == "yandex_calendar" else "POST")
+            assert kwargs["content"]
+            return Response(status)
+
+    transport = Refusal()
+    adapter = (
+        YandexCalendar("actor", "synthetic", "/calendars/alice/work/", transport=transport)
+        if provider == "yandex_calendar"
+        else GoogleCalendar("synthetic", "primary", transport=transport)
+    )
+    service = CalendarService(adapter_factory=lambda _: adapter)
+    with scope(world):
+        task = await task_service.create(CreateTask(title="Тест мероприятия"))
+        context = continuation(world.tenants[0].id, world.users[0].id, task.id, task.version)
+        request = fields(task, conn)
+        preview = await preview_task_event(service, request, context)
+        kwargs = dict(task_event=request, context=context, confirmation=preview["confirmation"])
+        result = await service.execute(None, **kwargs)
+        assert result["state"] == "failed" and result["error_code"] == "write_refused"
+        assert await task_service.get(task.id) == task and len(methods) == 1
+        assert await destinations(task.id, task.version, context) == {"choices": []}
+        async with async_session_maker() as session, session.begin():
+            assert (await session.get(BusinessCommand, result["command_id"])).state == "failed"
+            row = await session.get(WorkspaceConnection, conn)
+            assert row.state == "reauth"
+            row.state = "verified"
+        sink = CalendarSink()
+        renewed = CalendarService(adapter_factory=lambda _: sink)
+        with pytest.raises(PlannerConflict):
+            await renewed.execute(result["command_id"])
+        with pytest.raises(PlannerConflict, match="stale_preview"):
+            await renewed.execute(None, **kwargs)
+        assert not sink.calls
+        kwargs["confirmation"] = (await preview_task_event(renewed, request, context))["confirmation"]
+        assert (await renewed.execute(None, **kwargs))["state"] == "succeeded"
+        assert len(sink.calls) == 1
+        assert await destinations(task.id, task.version, context) == {"linked": "synced"}
+
+
+@pytest.mark.parametrize("receipt", [401, 412, "timeout"])
+async def test_caldav_read_failure_after_put_never_retries(calendar_world, enabled, receipt):
+    world = calendar_world
+    conn = await connection(world, provider="yandex_calendar")
+    methods = []
+
+    class Unconfirmed:
+        async def request(self, method, url, **kwargs):
+            methods.append(method)
+            if method == "PUT":
+                assert kwargs["headers"]["If-None-Match"] == "*"
+                return Response(201)
+            assert method == "GET"
+            if receipt == "timeout":
+                raise TimeoutError
+            return Response(receipt)
+
+    adapter = YandexCalendar("actor", "synthetic", "/calendars/alice/work/", transport=Unconfirmed())
+    service = CalendarService(adapter_factory=lambda _: adapter)
+    with scope(world):
+        task = await task_service.create(CreateTask(title="Тест мероприятия"))
+        context = continuation(world.tenants[0].id, world.users[0].id, task.id, task.version)
+        request = fields(task, conn)
+        preview = await preview_task_event(service, request, context)
+        kwargs = dict(task_event=request, context=context, confirmation=preview["confirmation"])
+        result = await service.execute(None, **kwargs)
+        assert result["state"] == "unknown"
+        assert await destinations(task.id, task.version, context) == {"linked": "unknown"}
+        with pytest.raises(PlannerConflict):
+            await service.execute(None, **kwargs)
+        with pytest.raises(PlannerConflict):
+            await preview_task_event(service, request, context)
+        assert methods == ["PUT", "GET"]

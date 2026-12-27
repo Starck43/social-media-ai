@@ -162,6 +162,9 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
                     }
                 )
             assert operation == "confirm" and "signed-preview" in request.post_data
+            if renewal and sum(op == "confirm" for op, _ in calls) == 1:
+                connected = False
+                return route.fulfill(json={"state": "failed", "error_code": "write_refused"})
             return route.fulfill(json={"state": "succeeded"})
         return route.fulfill(status=204)
 
@@ -188,7 +191,8 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
         form.locator('[name="start"]').fill("2027-02-03T10:00")
         form.locator('[name="end"]').fill("2027-02-03T11:00")
         launcher = form.locator(f'[data-source-connect="{provider}"]')
-        for renewed in (False, True):
+
+        def connect(renewed):
             launcher.press("Enter")
             step = page.locator(f'#source-connect-dialog [data-connector-platform="{provider}"]')
             expect(step).to_be_visible()
@@ -222,6 +226,9 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
             expect(launcher).to_be_focused()
             if not renewed:
                 expect(form.locator("[data-event-preview]")).to_be_disabled()
+
+        connect(False)
+        connect(True)
         expect(form.locator('[name="start"]')).to_have_value("2027-02-03T10:00")
         assert page.url == APP + PARENT
         choice = form.locator('[name="connection_id"]')
@@ -241,6 +248,18 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
         form.locator("[data-event-preview]").press("Enter")
         expect(panel.locator("[data-event-confirm]")).to_be_visible()
         panel.locator("[data-event-confirm]").press("Enter")
+        if renewal:
+            expect(panel.locator("[data-event-status]")).to_contain_text("Войдите в календарь заново")
+            expect(form.locator("[data-event-preview]")).to_be_disabled()
+            connect(True)
+            expect(form.locator('[name="start"]')).to_have_value("2027-02-03T10:00")
+            expect(form.locator('[name="end"]')).to_have_value("2027-02-03T11:00")
+            assert page.url == APP + PARENT
+            choice.press("Space")
+            form.locator("[data-event-preview]").press("Enter")
+            expect(panel.locator("[data-event-review]")).to_contain_text(label)
+            assert sum(op == "confirm" for op, _ in calls) == 1
+            panel.locator("[data-event-confirm]").press("Enter")
         expect(panel.locator("[data-event-status]")).to_contain_text("Событие добавлено")
-        assert sum(op == "confirm" for op, _ in calls) == 1
+        assert sum(op == "confirm" for op, _ in calls) == (2 if renewal else 1)
         browser.close()

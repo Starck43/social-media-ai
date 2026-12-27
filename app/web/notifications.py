@@ -115,6 +115,24 @@ async def notification_preferences_reset(request: Request):
     return _preferences_response(user.id, stored)
 
 
+def _pause_summary(notice) -> dict:
+    # Keep the connector pin, job details and task inputs server-side.
+    return {
+        "task_id": notice.task_id,
+        "provider": notice.provider if notice.provider in ("vk", "telegram", "max") else "social",
+        "reconnect": notice.provider == "vk" and notice.reason == "reconnect" and positive_id(notice.connection_id),
+    }
+
+
+async def _search_pauses(tenant_id: int, user_id: int) -> list[dict]:
+    from app.core.database import async_session_maker
+    from app.services.task_search_recovery import search_notices
+
+    async with async_session_maker() as session:
+        notices = await search_notices(session, tenant_id=tenant_id, user_id=user_id)
+    return [_pause_summary(item) for item in notices if positive_id(item.task_id)]
+
+
 @router.get("")
 @router.get("/")
 async def notifications_list(request: Request, limit: int = Query(30, ge=1, le=100)):
@@ -125,6 +143,17 @@ async def notifications_list(request: Request, limit: int = Query(30, ge=1, le=1
         data = await PersonalInbox(user).snapshot(getattr(request.state, "tenant_id", None), limit)
     except Exception:
         return _unavailable(503)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if (
+        positive_id(tenant_id)
+        and request.headers.get("X-App-Workspace") == str(tenant_id)
+        and request.headers.get("X-App-User") == str(user.id)
+    ):
+        try:
+            data["search_pauses"] = await _search_pauses(tenant_id, user.id)
+        except Exception:
+            # A failed projection must neither disable the inbox nor authorize stale actions.
+            data["search_pauses"] = None
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 

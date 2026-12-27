@@ -26,7 +26,7 @@
         </div>
     </template>
     {% if not has_source_launcher|default(false) %}
-    <template x-if="items.some(n => n.kind === 'connection')">
+    <template x-if="hasSearchRenewal || items.some(n => n.kind === 'connection')">
         <div hidden>
             {% for css in ['sources-dialog', 'settings', 'telegram-accounts'] %}
             <link rel="stylesheet" href="{{ static_v('css/' ~ css ~ '.css') }}">

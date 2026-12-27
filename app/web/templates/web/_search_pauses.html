@@ -1,0 +1,51 @@
+{% from "web/_macros.html" import icon %}
+
+{% macro launcher(mobile=false) -%}
+<button type="button" class="ui-button search-pause-launcher{% if mobile %} search-pause-mobile{% endif %}"
+        data-search-pauses hidden data-dialog-open="search-pauses-dialog" aria-haspopup="dialog"
+        title="Поиск по расписанию приостановлен" aria-label="Поиск приостановлен. Что делать?">
+    {{ icon('alert') }}<span class="shell-nav-label">Поиск на паузе</span>
+</button>
+{%- endmacro %}
+
+{% macro renew() -%}
+<button type="button" class="ui-button ui-button-soft" data-search-renew hidden
+        data-source-connect="vk" data-service-state="renew" data-dialog-open="source-connect-dialog">
+    {{ icon('refresh') }} Войти в VK заново
+</button>
+{%- endmacro %}
+
+{% macro dashboard_notice() -%}
+<section class="ui-callout ui-callout--warning search-pause-banner" data-search-pauses hidden aria-live="polite">
+    <div>
+        <strong>Поиск по расписанию приостановлен</strong>
+        <p data-search-explanation></p>
+    </div>
+    {{ renew() }}
+    <button type="button" class="ui-button" data-search-support hidden data-dialog-open="search-pauses-dialog">
+        Как обратиться в поддержку
+    </button>
+</section>
+{%- endmacro %}
+
+{% macro pause_dialog() -%}
+<dialog id="search-pauses-dialog" class="shell-dialog" aria-labelledby="search-pauses-title" data-dialog-handoff>
+    <div class="shell-dialog-heading">
+        <h2 id="search-pauses-title">Поиск по расписанию приостановлен</h2>
+        <button type="button" class="ui-sidebar-close" data-dialog-close aria-label="Закрыть">{{ icon('close') }}</button>
+    </div>
+    <div class="search-pause-body">
+        <section data-search-renew hidden>
+            <p>Войдите в тот же аккаунт VK, чтобы система могла проверить доступ и продолжить поиск.</p>
+            <p data-search-tasks class="ui-muted"></p>
+            {{ renew() }}
+        </section>
+        <section data-search-support hidden>
+            <p>Сервис отклонил запрос или не ответил. Отправьте обращение в поддержку или администратору пространства.</p>
+            <p class="ui-surface-subtle" data-search-request></p>
+            <button type="button" class="ui-button" data-search-copy>{{ icon('copy') }} Скопировать обращение</button>
+            <p role="status" data-search-copy-result></p>
+        </section>
+    </div>
+</dialog>
+{%- endmacro %}

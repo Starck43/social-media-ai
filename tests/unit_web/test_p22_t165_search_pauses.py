@@ -36,6 +36,30 @@ def dashboard(*, embedded=False):
     )
 
 
+def test_public_summary_excludes_private_inputs_and_nonrenewable_credentials():
+    from app.web.notifications import _pause_summary
+
+    notice = NS(task_id=15, provider="vk", reason="reconnect", connection_id=35, query="private", error="secret")
+    assert _pause_summary(notice) == VK
+    notice.connection_id = None
+    assert _pause_summary(notice) == dict(VK, reconnect=False)
+    notice.provider = "raw_failure"
+    assert _pause_summary(notice) == dict(VK, provider="social", reconnect=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user,workspace", [(14, 7), (101, 22)])
+async def test_personal_oauth_refuses_a_switched_account_or_workspace(user, workspace):
+    from app.web.connections import connection_authorize
+
+    request = NS(
+        headers={"X-Source-Reconnect": "1", "X-App-User": "101", "X-App-Workspace": "7"},
+        state=NS(web_user=NS(id=user), tenant_id=workspace),
+    )
+    result = await connection_authorize(request, "vk", next="/web/sources#connect-vk")
+    assert result.status_code == 409 and b"context_changed" in result.body
+
+
 def test_embedded_pages_do_not_duplicate_pause_notices():
     assert "data-search-pauses" not in dashboard(embedded=True)
     assert "data-search-pauses" in dashboard()
@@ -121,8 +145,8 @@ def test_pause_recovery_in_place(width, height, theme):
         expect(dialog).to_be_visible()
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
         expect(dialog).to_contain_text("Telegram")
-        await_copy = dialog.get_by_role("button", name="Скопировать обращение")
-        await_copy.click()
+        copy_button = dialog.get_by_role("button", name="Скопировать обращение")
+        copy_button.click()
         copied = page.evaluate("navigator.clipboard.readText()")
         assert "№8" in copied and "Telegram" in copied and "№15" not in copied
         page.keyboard.press("Escape")

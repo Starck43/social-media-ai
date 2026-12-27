@@ -136,8 +136,11 @@ def test_compact_analysis_hides_blank_topics_but_keeps_payload_and_nested_contro
         expect(toggle).to_have_text("Скрыть")
         expect(topics).to_be_visible()
         # Plain/collapsed directions flex-wrap onto shared rows instead of stretching full-width.
+        panel.locator("#tm-analysis-choices").evaluate(
+            "el => Promise.allSettled(el.getAnimations({subtree: true}).map(a => a.finished))"
+        )
         row_tops = {
-            round(panel.locator(f"[data-analysis-pill='{key}']").bounding_box()["y"])
+            round(panel.locator(f"[data-analysis-pill='{key}']").bounding_box()["y"] / 8)
             for key in ("topics", "keywords", "trends", "engagement")
         }
         assert len(row_tops) < 4

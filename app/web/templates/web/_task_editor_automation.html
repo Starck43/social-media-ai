@@ -8,7 +8,7 @@
 </header>
 {% endmacro %}
 {% macro back_step(target, label="← Назад") %}
-<button type="button" class="ui-control task-editor-back" data-task-go="{{ target }}" hidden>{{ label }}</button>
+<button type="button" class="ui-button task-editor-back" data-task-go="{{ target }}" hidden>{{ label }}</button>
 {% endmacro %}
 {% macro next_step(target) %}
 <button type="button" class="ui-button ui-button-primary" data-task-go="{{ target }}" data-task-next>Далее</button>
@@ -45,28 +45,28 @@
     {{ step_header("Что должна делать задача?", "Выберите тип выполнения — дальнейшие шаги подстроятся автоматически.") }}
     <div class="task-editor-choices" role="radiogroup" aria-label="Тип задачи">
         <label class="task-editor-choice task-editor-choice-card">
-            <input type="radio" name="task_type" value="manual" {% if task_type == "manual" %}checked{% endif %}>
+            <input type="radio" name="task_type" value="manual" {% if task_type == "manual" %}checked{% endif %}>{{ choice_check() }}
             <span class="task-editor-choice-body">
                 <span class="task-editor-choice-title">Выполнить вручную</span>
                 <span class="task-editor-choice-desc">Обычная задача без автоматического сбора данных и расписания.</span>
             </span>
         </label>
         <label class="task-editor-choice task-editor-choice-card">
-            <input type="radio" name="task_type" value="social" {% if task_type == "social" %}checked{% endif %}>
+            <input type="radio" name="task_type" value="social" {% if task_type == "social" %}checked{% endif %}>{{ choice_check() }}
             <span class="task-editor-choice-body">
                 <span class="task-editor-choice-title">Мониторинг соцсетей</span>
                 <span class="task-editor-choice-desc">Сбор публикаций из выбранных источников или поиск по фразам в соцсетях.</span>
             </span>
         </label>
         <label class="task-editor-choice task-editor-choice-card">
-            <input type="radio" name="task_type" value="mail" {% if task_type == "mail" %}checked{% endif %}>
+            <input type="radio" name="task_type" value="mail" {% if task_type == "mail" %}checked{% endif %}>{{ choice_check() }}
             <span class="task-editor-choice-body">
                 <span class="task-editor-choice-title">Мониторинг почты и переписки</span>
                 <span class="task-editor-choice-desc">Группировка сохранённых писем и сообщений из подключённых каналов по отправителям.</span>
             </span>
         </label>
         <label class="task-editor-choice task-editor-choice-card">
-            <input type="radio" name="task_type" value="web" {% if task_type == "web" %}checked{% endif %}>
+            <input type="radio" name="task_type" value="web" {% if task_type == "web" %}checked{% endif %}>{{ choice_check() }}
             <span class="task-editor-choice-body">
                 <span class="task-editor-choice-title">Веб-исследование</span>
                 <span class="task-editor-choice-desc">Поиск в интернете или чтение ссылок. Краткий ответ с источниками или свой сценарий.</span>
@@ -74,7 +74,7 @@
         </label>
         {% if automation.get('has_crm_connection') or task_type == 'crm' %}
         <label class="task-editor-choice task-editor-choice-card" data-crm-task-choice>
-            <input type="radio" name="task_type" value="crm" {% if task_type == "crm" %}checked{% endif %}>
+            <input type="radio" name="task_type" value="crm" {% if task_type == "crm" %}checked{% endif %}>{{ choice_check() }}
             <span class="task-editor-choice-body">
                 <span class="task-editor-choice-title">Работа с CRM</span>
                 <span class="task-editor-choice-desc">Чтение контактов, сделок и задач из подключённой CRM с пробным предпросмотром и дедупликацией.</span>
@@ -82,7 +82,7 @@
         </label>
         {% endif %}
         <label class="task-editor-choice task-editor-choice-card" data-work-task-choice>
-            <input type="radio" name="task_type" value="work" {% if task_type == "work" %}checked{% endif %}>
+            <input type="radio" name="task_type" value="work" {% if task_type == "work" %}checked{% endif %}>{{ choice_check() }}
             <span class="task-editor-choice-body">
                 <span class="task-editor-choice-title">Задачи и календарь</span>
                 <span class="task-editor-choice-desc">Чтение задач планировщика, календаря пространства и разрешённых рабочих источников без изменений во внешних системах.</span>
@@ -130,41 +130,38 @@
     <label class="task-editor-label" data-web-urls>Ссылки (до 5, по одной на строку)
         <textarea class="ui-control task-editor-input" name="web_urls" rows="4">{{ values.get('web_urls', '') }}</textarea>
     </label>
-    <details class="task-editor-description-field">
+    <details class="ui-disclosure task-editor-disclosure">
         <summary>Ограничения чтения</summary>
-        <label class="task-editor-label">Максимальный размер страницы, байт
-            <input class="ui-control task-editor-input" type="number" name="web_max_bytes" min="1024" max="2000000" value="{{ values.get('web_max_bytes', '512000') }}">
-        </label>
-        <label class="task-editor-label">Время ожидания страницы, секунд
-            <input class="ui-control task-editor-input" type="number" name="web_timeout_seconds" min="1" max="20" step="0.1" value="{{ values.get('web_timeout_seconds', '10') }}">
-        </label>
+        <div class="task-editor-fields">
+            <label class="task-editor-label">Максимальный размер страницы, байт
+                <input class="ui-control task-editor-input" type="number" name="web_max_bytes" min="1024" max="2000000" value="{{ values.get('web_max_bytes', '512000') }}">
+            </label>
+            <label class="task-editor-label">Время ожидания страницы, секунд
+                <input class="ui-control task-editor-input" type="number" name="web_timeout_seconds" min="1" max="20" step="0.1" value="{{ values.get('web_timeout_seconds', '10') }}">
+            </label>
+        </div>
     </details>
-    <label class="task-editor-choice"><input type="checkbox" name="web_save_evidence" value="yes" {% if values.get('web_save_evidence') %}checked{% endif %}>{{ choice_check() }} Сохранять страницы в базе знаний</label>
-    <label class="task-editor-label">Граница данных
-        <select class="ui-control task-editor-input" name="web_data_boundary">
-            {% for key, label in [('local_only', 'Только локально'), ('company', 'Внутри компании'), ('cloud', 'Облачная обработка')] %}
-            <option value="{{ key }}" {% if values.get('web_data_boundary', 'cloud') == key %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
-    </label>
+    <label class="ui-choice-control task-editor-check-row"><input type="checkbox" name="web_save_evidence" value="yes" {% if values.get('web_save_evidence') %}checked{% endif %}>{{ choice_check() }}<span>Сохранять страницы в базе знаний</span></label>
+    <div class="task-editor-label">Граница данных
+        {{ popover_select('web_data_boundary', 'task-web-boundary', [('local_only', 'Только локально', ''), ('company', 'Внутри компании', ''), ('cloud', 'Облачная обработка', '')], values.get('web_data_boundary', 'cloud'), allow_empty=false, label='Граница данных') }}
+    </div>
     {% set current_web_scenario = values.get('web_scenario_id', values.get('scenario_id', ''))|string %}
     {% set scenario_types = automation.get('scenario_task_types') or {} %}
-    <label class="task-editor-label">Сценарий анализа
-        <select class="ui-control task-editor-input" name="web_scenario_id">
-            <option value="">Краткий ответ, ссылки и ограничения</option>
-            {% set active_scenario_ids = automation.get('scenarios', []) | map(attribute=0) | map('string') | list %}
-            {% if current_web_scenario and current_web_scenario not in active_scenario_ids %}
-            <option value="{{ current_web_scenario }}" selected>Сценарий #{{ current_web_scenario }} недоступен</option>
-            {% endif %}
-            {% for id, name in automation.get('scenarios', []) %}
-            {% if scenario_types.get(id|string) in ['documents', 'general'] or current_web_scenario == id|string %}
-            <option value="{{ id }}" {% if current_web_scenario == id|string %}selected{% endif %}>{{ name }}</option>
-            {% endif %}
-            {% endfor %}
-        </select>
-    </label>
+    {% set active_scenario_ids = automation.get('scenarios', []) | map(attribute=0) | map('string') | list %}
+    {% set web_scenario_ns = namespace(options=[('', 'Краткий ответ, ссылки и ограничения', '')]) %}
+    {% if current_web_scenario and current_web_scenario not in active_scenario_ids %}
+        {% set web_scenario_ns.options = web_scenario_ns.options + [(current_web_scenario, 'Сценарий #' ~ current_web_scenario ~ ' недоступен', '')] %}
+    {% endif %}
+    {% for id, name in automation.get('scenarios', []) %}
+        {% if scenario_types.get(id|string) in ['documents', 'general'] or current_web_scenario == id|string %}
+            {% set web_scenario_ns.options = web_scenario_ns.options + [(id|string, name, scenario_descriptions.get(id|string, ''))] %}
+        {% endif %}
+    {% endfor %}
+    <div class="task-editor-label">Сценарий анализа
+        {{ popover_select('web_scenario_id', 'task-web-scenario', web_scenario_ns.options, current_web_scenario, 'Краткий ответ, ссылки и ограничения', allow_empty=false, label='Сценарий анализа', searchable=true) }}
+    </div>
     <p class="task-editor-meta">Анализ использует вашу модель и её лимиты. Сохранение задачи не запускает анализ.</p>
-    <details class="task-editor-description-field">
+    <details class="ui-disclosure task-editor-disclosure">
         <summary>Объекты и ожидаемый результат</summary>
         {% for key, label in [('brands', 'Бренды'), ('competitors', 'Конкуренты'), ('hashtags', 'Хэштеги'), ('influencer_names', 'Авторы'), ('keywords_list', 'Ключевые слова'), ('topic_list', 'Темы')] %}
         <label class="task-editor-label">{{ label }} (по одному на строку)
@@ -188,19 +185,20 @@
     {% set raw_mail_ids = values.getlist('mail_connection_ids') if values.getlist is defined else (values.get('mail_connection_ids') or []) %}
     {% if raw_mail_ids is string %}{% set raw_mail_ids = [raw_mail_ids] %}{% endif %}
     {% set selected_mail_ids = raw_mail_ids | map('string') | list %}
-    <fieldset class="task-editor-clean-fieldset">
-        <legend class="task-editor-label">Почта и мессенджеры</legend>
-        <ul class="task-editor-source-list">
-            {% for connection in automation.get('connections', []) if connection.is_correspondence %}
-            {% if choice_check is undefined %}{% from "web/_macros.html" import choice_check %}{% endif %}
-            <li><label class="task-editor-choice">
-                <input type="checkbox" name="mail_connection_ids" value="{{ connection.id }}" {% if connection.id|string in selected_mail_ids %}checked{% endif %}>{{ choice_check() }}
-                <span>{{ connection.label }} · {{ connection.account_key }}</span>
-            </label></li>
-            {% else %}
-            <li>Нет доступных аккаунтов для чтения переписки.</li>
-            {% endfor %}
-        </ul>
+    <fieldset class="task-editor-block" data-sources-fieldset>
+        <legend class="task-editor-legend">Почта и мессенджеры</legend>
+        <div class="task-sources-group">
+            <div class="task-inline-source-list">
+                {% for connection in automation.get('connections', []) if connection.is_correspondence %}
+                <label class="ui-choice-control task-editor-source-item">
+                    <input type="checkbox" name="mail_connection_ids" value="{{ connection.id }}" {% if connection.id|string in selected_mail_ids %}checked{% endif %}>{{ choice_check() }}
+                    <span class="task-editor-source-name">{{ connection.label }} · {{ connection.account_key }}</span>
+                </label>
+                {% else %}
+                <p class="task-editor-meta">Нет доступных аккаунтов для чтения переписки.</p>
+                {% endfor %}
+            </div>
+        </div>
     </fieldset>
     <div class="task-editor-inline-actions">
         {{ connector_launcher("email", "Почта IMAP/SMTP", "Подключить почту") }}
@@ -208,23 +206,22 @@
     </div>
     {% set current_mail_scenario_id = ('' if values.get('mail_scenario_id') is none else values.get('mail_scenario_id', '')|string) or (current_scenario_id if task_type == 'mail' else '') %}
     {% set scenario_task_types = automation.get('scenario_task_types') or {} %}
-    <label class="task-editor-label" for="mail-triage-scenario">Сценарий сортировки по важности (необязательно)
-        <select id="mail-triage-scenario" class="ui-control task-editor-input" name="mail_scenario_id" data-mail-scenario-select>
-            <option value="">Только сгруппировать по отправителям (без триажа)</option>
-            {% for id, name in automation.get('scenarios', []) %}
-            {% if scenario_task_types.get(id|string) == 'mail' or current_mail_scenario_id == id|string %}
-            <option value="{{ id }}" {% if current_mail_scenario_id == id|string %}selected{% endif %}>{{ name }}</option>
-            {% endif %}
-            {% endfor %}
-        </select>
-    </label>
+    {% set mail_scenario_ns = namespace(options=[('', 'Только сгруппировать по отправителям (без триажа)', '')]) %}
+    {% for id, name in automation.get('scenarios', []) %}
+        {% if scenario_task_types.get(id|string) == 'mail' or current_mail_scenario_id == id|string %}
+            {% set mail_scenario_ns.options = mail_scenario_ns.options + [(id|string, name, scenario_descriptions.get(id|string, ''))] %}
+        {% endif %}
+    {% endfor %}
+    <div class="task-editor-label">Сценарий сортировки по важности (необязательно)
+        {{ popover_select('mail_scenario_id', 'mail-triage-scenario', mail_scenario_ns.options, current_mail_scenario_id, 'Только сгруппировать по отправителям (без триажа)', allow_empty=false, label='Сценарий сортировки по важности', searchable=true) }}
+    </div>
     <p class="task-editor-meta">При выборе сценария задача добавит шаг триажа переписки по важности; по умолчанию классификация бесплатная (детерминированный базовый уровень).</p>
     <div class="task-editor-block" data-mail-paid-triage-box>
-        <label class="task-editor-check">
-            <input type="checkbox" name="mail_allow_paid_model" value="yes" {% if values.get('mail_allow_paid_model') %}checked{% endif %}>
+        <label class="ui-choice-control task-editor-check-row">
+            <input type="checkbox" name="mail_allow_paid_model" value="yes" {% if values.get('mail_allow_paid_model') %}checked{% endif %}>{{ choice_check() }}
             <span>Разрешить платные батч-вызовы модели по сценарию (с лимитом вызовов)</span>
         </label>
-        <div class="task-editor-inline-fields">
+        <div class="task-editor-fields">
             <label class="task-editor-label" for="mail-max-paid-calls">Лимит платных вызовов за запуск (0–20)
                 <input id="mail-max-paid-calls" class="ui-control task-editor-input" type="number" name="mail_max_paid_calls" min="0" max="20" value="{{ values.get('mail_max_paid_calls', '0') }}">
             </label>
@@ -251,60 +248,49 @@
 {% set crm_scenario_selected = values.get('crm_scenario_id') or (current_scenario_id if (automation.get('scenario_task_types') or {}).get(current_scenario_id) == 'crm' else '') %}
 <section data-task-step="crm" class="task-editor-step">
     {{ step_header("Настройка задачи CRM", "Выберите подключение Битрикс24 и параметры чтения. Первый запуск по умолчанию пробный — без записи в контактное ядро.") }}
-    <fieldset class="task-editor-clean-fieldset">
-        <legend class="task-editor-label">Подключения CRM</legend>
-        <ul class="task-editor-source-list">
-            {% for connection in automation.get('crm_connections', []) %}
-            {% if connection.ready %}
-            <li>
-                <label class="task-editor-choice">
-                    <input type="checkbox" name="crm_connection_ids" value="{{ connection.id }}" {% if (connection.id|string in selected_crm_ids) or (not selected_crm_ids and loop.first) %}checked{% endif %}>
-                    <span>{{ connection.label }}</span>
+    <fieldset class="task-editor-block" data-sources-fieldset>
+        <legend class="task-editor-legend">Подключения CRM</legend>
+        <div class="task-sources-group">
+            <div class="task-inline-source-list">
+                {% for connection in automation.get('crm_connections', []) %}
+                {% if connection.ready %}
+                <label class="ui-choice-control task-editor-source-item">
+                    <input type="checkbox" name="crm_connection_ids" value="{{ connection.id }}" {% if (connection.id|string in selected_crm_ids) or (not selected_crm_ids and loop.first) %}checked{% endif %}>{{ choice_check() }}
+                    <span class="task-editor-source-name">{{ connection.label }}</span>
                 </label>
-            </li>
-            {% endif %}
-            {% endfor %}
-        </ul>
+                {% endif %}
+                {% endfor %}
+            </div>
+        </div>
     </fieldset>
-    <label class="task-editor-label">CRM-сценарий (опционально)
-        <select class="ui-control task-editor-input" name="crm_scenario_id">
-            <option value="">Без сценария (только параметры ниже)</option>
-            {% for id, name in automation.get('scenarios', []) %}
-            {% if (automation.get('scenario_task_types') or {}).get(id|string) == 'crm' %}
-            <option value="{{ id }}" {% if crm_scenario_selected|string == id|string %}selected{% endif %}>{{ name }}</option>
-            {% endif %}
-            {% endfor %}
-        </select>
-    </label>
-    <label class="task-editor-label">Сущность CRM
-        <select class="ui-control task-editor-input" name="crm_entity_kind">
-            <option value="" {% if not crm_entity_kind %}selected{% endif %}>По настройкам сценария (или контакты)</option>
-            <option value="contact" {% if crm_entity_kind == 'contact' %}selected{% endif %}>Контакты</option>
-            <option value="deal" {% if crm_entity_kind == 'deal' %}selected{% endif %}>Сделки</option>
-            <option value="external_task" {% if crm_entity_kind == 'external_task' %}selected{% endif %}>Задачи CRM</option>
-        </select>
-    </label>
-    <label class="task-editor-label">Назначение
-        <select class="ui-control task-editor-input" name="crm_destination">
-            <option value="" {% if not crm_destination %}selected{% endif %}>По настройкам сценария (только чтение для R2)</option>
-            <option value="contact_core" {% if crm_destination == 'contact_core' %}selected{% endif %}>Контактное ядро (с дедупликацией и шифрованием ПДн)</option>
-            <option value="preview" {% if crm_destination == 'preview' %}selected{% endif %}>Только предпросмотр</option>
-        </select>
-    </label>
-    <label class="task-editor-label">Ключ дедупликации
-        <select class="ui-control task-editor-input" name="crm_dedup_key">
-            <option value="" {% if not crm_dedup_key %}selected{% endif %}>По настройкам сценария (или Email)</option>
-            <option value="email" {% if crm_dedup_key == 'email' %}selected{% endif %}>Email</option>
-            <option value="phone" {% if crm_dedup_key == 'phone' %}selected{% endif %}>Телефон</option>
-            <option value="external_id" {% if crm_dedup_key == 'external_id' %}selected{% endif %}>Внешний ID в CRM</option>
-        </select>
-    </label>
-    <label class="task-editor-label">Максимум записей за запуск
-        <input class="ui-control task-editor-input" type="number" name="crm_max_items" min="1" max="1000" value="{{ values.get('crm_max_items') or '200' }}">
-    </label>
+    {% set crm_scenario_ns = namespace(options=[('', 'Без сценария (только параметры ниже)', '')]) %}
+    {% for id, name in automation.get('scenarios', []) %}
+        {% if (automation.get('scenario_task_types') or {}).get(id|string) == 'crm' %}
+            {% set crm_scenario_ns.options = crm_scenario_ns.options + [(id|string, name, scenario_descriptions.get(id|string, ''))] %}
+        {% endif %}
+    {% endfor %}
+    <div class="task-editor-label">CRM-сценарий (опционально)
+        {{ popover_select('crm_scenario_id', 'task-crm-scenario', crm_scenario_ns.options, crm_scenario_selected|string, 'Без сценария (только параметры ниже)', allow_empty=false, label='CRM-сценарий', searchable=true) }}
+    </div>
+    <div class="task-editor-fields">
+        <div class="task-editor-label">Сущность CRM
+            {{ popover_select('crm_entity_kind', 'task-crm-entity', [('', 'По настройкам сценария (или контакты)', ''), ('contact', 'Контакты', ''), ('deal', 'Сделки', ''), ('external_task', 'Задачи CRM', '')], crm_entity_kind, allow_empty=false, label='Сущность CRM') }}
+        </div>
+        <div class="task-editor-label">Ключ дедупликации
+            {{ popover_select('crm_dedup_key', 'task-crm-dedup', [('', 'По настройкам сценария (или Email)', ''), ('email', 'Email', ''), ('phone', 'Телефон', ''), ('external_id', 'Внешний ID в CRM', '')], crm_dedup_key, allow_empty=false, label='Ключ дедупликации') }}
+        </div>
+    </div>
+    <div class="task-editor-fields">
+        <div class="task-editor-label">Назначение
+            {{ popover_select('crm_destination', 'task-crm-dest', [('', 'По настройкам сценария (только чтение для R2)', ''), ('contact_core', 'Контактное ядро (с дедупликацией и шифрованием ПДн)', ''), ('preview', 'Только предпросмотр', '')], crm_destination, allow_empty=false, label='Назначение') }}
+        </div>
+        <label class="task-editor-label">Максимум записей за запуск
+            <input class="ui-control task-editor-input" type="number" name="crm_max_items" min="1" max="1000" value="{{ values.get('crm_max_items') or '200' }}">
+        </label>
+    </div>
     <input type="hidden" name="crm_dry_run_present" value="1">
-    <label class="task-editor-choice">
-        <input type="checkbox" name="crm_dry_run" value="yes" {% if crm_dry_run_checked %}checked{% endif %}>
+    <label class="ui-choice-control task-editor-check-row">
+        <input type="checkbox" name="crm_dry_run" value="yes" {% if crm_dry_run_checked %}checked{% endif %}>{{ choice_check() }}
         <span>Пробный запуск (показать, что будет создано и какие дубликаты найдены, ничего не записывать в контактное ядро)</span>
     </label>
     <footer class="task-editor-footer task-editor-footer--split">
@@ -416,7 +402,7 @@
 
     {% if 'vk' in automation.platforms %}
     <fieldset data-vk-city-box class="task-editor-city-box">
-        <legend class="task-editor-legend">Город VK</legend>
+        <legend class="task-editor-legend">Искать по городу</legend>
         {{ social.city_picker(values) }}
         <p class="task-editor-meta">Город уточняет поиск людей и сообществ ВКонтакте.</p>
         <div class="task-editor-discovery-inline" data-vk-discovery>
@@ -473,13 +459,13 @@
         <span>Шаблон инструкции</span>
         {{ popover_select('scenario_id', 'wizard-scenario', scenario_ns.options, current_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа', searchable=true) }}
     </div>
-    <details data-wizard-instruction {% if not current_scenario_id %}hidden{% endif %}>
-        <summary class="ui-button ui-button-soft">Посмотреть инструкцию</summary>
+    <details class="ui-disclosure task-editor-disclosure" data-wizard-instruction {% if not current_scenario_id %}hidden{% endif %}>
+        <summary>Посмотреть инструкцию</summary>
         <div data-wizard-preview aria-live="polite"></div>
     </details>
     {{ social.engagement(automation, current_scenario_id, values) }}
     {% if automation.can_create_scenario %}
-    <details class="task-editor-description-field" {% if values.get('scenario_name') or values.get('scenario_prompt') %}open{% endif %}>
+    <details class="ui-disclosure task-editor-disclosure" {% if values.get('scenario_name') or values.get('scenario_prompt') %}open{% endif %}>
         <summary>Создать сценарий</summary>
         <label class="task-editor-label">Название
             <input class="ui-control task-editor-input" name="scenario_name" maxlength="120" value="{{ values.get('scenario_name', '') }}">
@@ -487,7 +473,9 @@
         <label class="task-editor-label">Что агент должен сделать с публикациями?
             <textarea class="ui-control task-editor-input" name="scenario_prompt" rows="4" maxlength="20000">{{ values.get('scenario_prompt', '') }}</textarea>
         </label>
-        <button class="ui-control" type="submit" name="intent" value="scenario" formnovalidate>Создать и выбрать</button>
+        <div class="task-editor-inline-actions">
+            <button class="ui-button ui-button-soft" type="submit" name="intent" value="scenario" formnovalidate>Создать и выбрать</button>
+        </div>
     </details>
     {% endif %}
     <p class="task-editor-meta" data-no-scenario-note {% if current_scenario_id %}hidden{% endif %}>В режиме «Только собрать публикации» задача соберёт публикации по выбранным источникам и расписанию без анализа агентом.</p>

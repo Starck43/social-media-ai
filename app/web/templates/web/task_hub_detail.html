@@ -10,7 +10,7 @@
         aria-expanded="false" aria-controls="task-methodology-sidebar"
         aria-label="Инструкции агента · v{{ panel.current_revision }}"
         title="Инструкции агента · v{{ panel.current_revision }}">
-    {{ icon('edit') }}
+    {{ icon('bot') }}
 </button>
 {% endif %}
 {% endmacro %}
@@ -715,7 +715,7 @@
                         {{ social.engagement(_automation, edit_scenario_id, values, plan_values) }}
                         {{ social.sources(_automation.get('sources', []), edit_platforms_catalog, edit_platforms, edit_source_ids, values, plan_values) }}
                         <div class="task-editor-label" data-inline-vk-city>
-                            <span>Город VK</span>
+                            <span>Искать по городу</span>
                             {{ social.city_picker(values, plan_values, 'inline-city') }}
                         </div>
 

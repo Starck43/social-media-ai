@@ -6,7 +6,7 @@
 <div class="task-editor-city-row" data-vk-cities-endpoint="/web/tasks/vk-cities">
     {% set name = values.get('city', plan.get('city', '')) or '' %}
     <input type="hidden" name="city" value="{{ name }}">
-    {{ popover_select('city_id', id, [], values.get('city_id', plan.get('city_id')), 'Все города', label='Город VK', searchable=true) }}
+    {{ popover_select('city_id', id, [], values.get('city_id', plan.get('city_id')), 'Все города', label='Искать по городу', searchable=true) }}
     <button type="button" class="shell-icon-button task-editor-city-clear" aria-label="Очистить город" {% if not name %}hidden{% endif %}>{{ icon('close') }}</button>
 </div>
 {% endmacro %}
@@ -53,7 +53,6 @@
 {% endfor %}
 <fieldset class="task-editor-block" data-sources-fieldset>
     <legend class="task-editor-legend">Источники социальных сетей</legend>
-    {% if not wizard %}
     <div class="task-sources-group">
     {% set new_addresses = values.get('usernames', '')|default('', true)|replace('\n', ' ')|replace('\r', ' ')|trim %}
     {% set addresses_available = 'vk' in selected or 'telegram' in selected or 'max' not in selected %}
@@ -66,7 +65,6 @@
                aria-label="Имена или ссылки VK и Telegram" placeholder="Например, vk.com/club123 или @channel"
                {% if not (new_addresses and addresses_available) %}disabled{% endif %}>
     </div>
-    {% endif %}
     {% if rows.items|length > 6 %}
     <input type="search" class="ui-control task-editor-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или тип">
     <span class="task-editor-meta" data-source-count aria-live="polite"></span>
@@ -79,9 +77,7 @@
     {% if rows.items|length > 6 %}
     <button type="button" class="ui-button ui-button-quiet" data-source-more hidden>Показать ещё</button>
     {% endif %}
-    {% if not wizard %}
     </div>
-    {% endif %}
     {% if not items and not wizard %}
         {% for sid in chosen %}<input type="hidden" name="source_ids" value="{{ sid }}">{% endfor %}
     {% endif %}
@@ -91,11 +87,10 @@
         <button type="button" class="ui-button ui-button-quiet" data-dialog-open="source-connect-dialog" data-source-connect="max" data-connect-title="MAX">Подключить чат или канал MAX</button>
     </div>
     {% if wizard %}
-    <label class="task-editor-label" data-source-address-row>Имена или ссылки VK и Telegram
-        <textarea class="ui-control task-editor-input" name="usernames" rows="1" maxlength="2000" placeholder="Например, vk.com/club123 или @channel">{{ values.get('usernames', '') }}</textarea>
-    </label>
-    <button type="button" class="ui-button ui-button-quiet" data-sources-dialog-open
-            data-sources-dialog-url="/web/sources/dialog?platform={{ (selected|first|default(''))|urlencode }}">Управление источниками</button>
+    <div class="task-editor-sources-foot">
+        <button type="button" class="ui-button ui-button-quiet" data-sources-dialog-open
+                data-sources-dialog-url="/web/sources/dialog?platform={{ (selected|first|default(''))|urlencode }}">Управление источниками</button>
+    </div>
     {% endif %}
 </fieldset>
 

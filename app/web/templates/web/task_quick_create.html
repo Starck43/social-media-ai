@@ -8,7 +8,8 @@
 {% set hide_panel_handoff = true %}
 {% set context_panel_dialog_handoff = true %}
 {% from "web/_icons.html" import icon %}
-{% from "web/_pickers.html" import work_picker %}
+{% from "web/_macros.html" import choice_check %}
+{% from "web/_pickers.html" import popover_select, work_picker %}
 {% set editing_task = editing_task | default(none) %}
 {% set compose_editor = compose_editor | default(false) %}
 {% set human_fields = not editing_task or compose_editor %}
@@ -27,7 +28,7 @@
 {% block page_actions %}
 {% if not embedded_editor %}
 {% set _page_back_href = '/web/tasks/' ~ editing_task.id if editing_task else (cancel_href | default(context.href if context else '/web/tasks')) %}
-<a class="ui-control" href="{{ _page_back_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a>
+<a class="ui-button" href="{{ _page_back_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a>
 {% endif %}
 {% endblock %}
 {% block right_panel %}
@@ -153,15 +154,15 @@
             </div>
 
             {% if members | default([]) %}
+            {% set assignee_ns = namespace(options=[]) %}
+            {% for member in members | default([]) %}
+                {% set assignee_ns.options = assignee_ns.options + [(member.id|string, member.username, '')] %}
+            {% endfor %}
             <div class="task-editor-fields">
-                <label class="task-editor-label">Исполнитель
-                    <select class="ui-control task-editor-input" name="assignee_id">
-                        <option value="">Не назначать</option>
-                        {% for member in members | default([]) %}
-                        <option value="{{ member.id }}" {% if values.get('assignee_id', current_actor_id | default('')) | string == member.id | string %}selected{% endif %}>{{ member.username }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
+                <div class="task-editor-label">
+                    <span>Исполнитель</span>
+                    {{ popover_select('assignee_id', 'create-assignee', assignee_ns.options, values.get('assignee_id', current_actor_id | default('')) | string, 'Не назначать', allow_empty=true, label='Исполнитель') }}
+                </div>
 
                 <div class="task-editor-label" data-collaborators-field>
                     <span class="task-drawer-field-head">
@@ -172,10 +173,10 @@
                     {% set selected_create_collabs = values.getlist('collaborator_ids') if values.getlist is defined else (values.get('collaborator_ids', []) or []) %}
                     <div class="task-collaborators-list" role="group" aria-label="Соисполнители">
                         {% for member in members | default([]) %}
-                        <label class="task-collaborator-chip">
+                        <label class="ui-choice-control task-collaborator-chip">
                             <input type="checkbox" name="collaborator_ids" value="{{ member.id }}"
                                    {% if member.id|string in selected_create_collabs %}checked{% endif %}
-                                   {% if values.get('visibility', 'private') == 'private' %}disabled{% endif %}>
+                                   {% if values.get('visibility', 'private') == 'private' %}disabled{% endif %}>{{ choice_check() }}
                             <span>{{ member.username }}</span>
                         </label>
                         {% endfor %}
@@ -200,12 +201,12 @@
                 {% endif %}
                 <div class="task-drawer-automation-actions">
                     {% if (automation.platforms or editing_task) and not values.get('plan_readonly') %}
-                    <button class="ui-control" type="button" data-task-go="{{ 'platform' if editing_task and not compose_editor else 'type' }}" aria-label="Мастер настройки">
+                    <button class="ui-button ui-button-soft" type="button" data-task-go="{{ 'platform' if editing_task and not compose_editor else 'type' }}" aria-label="Мастер настройки">
                         {{ icon('sliders') }}<span>Мастер настройки</span>
                     </button>
                     {% endif %}
                     {% if (can_assist | default(false)) and human_fields and not has_scenario %}
-                    <button type="submit" name="intent" value="delegate" class="ui-control task-hub-delegate-btn" formnovalidate data-task-delegate>
+                    <button type="submit" name="intent" value="delegate" class="ui-button task-hub-delegate-btn" formnovalidate data-task-delegate>
                         {{ icon('chat') }}<span>Поручить агенту</span>
                     </button>
                     {% endif %}
@@ -234,7 +235,7 @@
             <span class="text-sm font-medium">Есть несохранённые изменения. Сохранить перед закрытием?</span>
             <div class="task-drawer-unsaved-actions">
                 <button type="button" class="ui-button ui-button-primary ui-button-small" data-unsaved-save-close>Сохранить и закрыть</button>
-                <button type="button" class="ui-control ui-button-small" data-unsaved-discard-close>Выйти без сохранения</button>
+                <button type="button" class="ui-button ui-button-small" data-unsaved-discard-close>Выйти без сохранения</button>
                 <button type="button" class="ui-button ui-button-quiet ui-button-small" data-unsaved-stay>Остаться</button>
             </div>
         </div>
@@ -242,9 +243,9 @@
         <footer class="task-editor-footer" data-task-step="main">
             {% if human_fields %}<button class="ui-button ui-button-primary" type="submit" name="intent" value="save" data-task-save aria-label="Сохранить · Создать задачу">{{ icon('check') }}<span>{{ 'Сохранить изменения' if editing_task else 'Сохранить' }}</span></button>{% endif %}
             {% if embedded_editor %}
-            <button type="button" class="ui-control" data-drawer-close>Закрыть</button>
+            <button type="button" class="ui-button" data-drawer-close>Закрыть</button>
             {% else %}
-            <a class="ui-control" href="{{ return_href }}" data-drawer-close>Закрыть</a>
+            <a class="ui-button" href="{{ return_href }}" data-drawer-close>Закрыть</a>
             {% endif %}
         </footer>
         <footer class="task-editor-footer" data-task-step="options" hidden>

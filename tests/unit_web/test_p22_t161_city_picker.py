@@ -74,3 +74,27 @@ def test_city_submission(wizard, width, theme):
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert not errors
         browser.close()
+
+
+@pytest.mark.asyncio
+async def test_city_choices_falls_back_to_latin_transliteration_for_cyrillic():
+    from app.services.collection.population import city_choices
+    from app.utils.translit import translit_vk_city
+
+    assert translit_vk_city("Киров") == "kirov"
+    assert translit_vk_city("Москва") == "Moscow"
+    assert translit_vk_city("Санкт-Петербург") == "Saint Petersburg"
+    assert translit_vk_city("Екатеринбург") == "Yekaterinburg"
+
+    calls = []
+
+    class FakeVKClient:
+        async def get_cities(self, query, *, owner_user_id=None, count=10):
+            calls.append(query)
+            if query.lower() == "kirov":
+                return [{"id": 65, "title": "Kirov", "region": "Kirovskaya Oblast"}]
+            return []
+
+    choices = await city_choices(FakeVKClient(), "Киров", owner_user_id=1)
+    assert calls == ["Киров", "kirov"]
+    assert choices == [{"id": 65, "title": "Kirov", "region": "Kirovskaya Oblast", "country": None}]

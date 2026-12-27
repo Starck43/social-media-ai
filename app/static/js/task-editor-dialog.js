@@ -345,7 +345,7 @@
         function refresh() {
             label.textContent = city.value || all.firstElementChild.textContent;
             clear.hidden = !city.value;
-            trigger.setAttribute("aria-label", "Город VK: " + label.textContent);
+            trigger.setAttribute("aria-label", "Искать по городу: " + label.textContent);
         }
         refresh();
         city.form?.addEventListener("reset", () => queueMicrotask(refresh));

@@ -561,7 +561,12 @@ async def handle_task_run(_payload):
                 )
                 for item in steps.values()
             )
-            coverage = "partial" if partial else "complete"
+            backlog = search and any(
+                source.get("lane") == "scheduled_search" and source.get("status") == "pending"
+                for item in steps.values()
+                for source in item.get("sources", [])
+            )
+            coverage = "partial" if partial or backlog else "complete"
             run.result = {**run.result, "coverage": coverage}
             if search:
                 from app.services.task_search_recovery import hold_failed_step
@@ -587,8 +592,12 @@ async def handle_task_run(_payload):
                 failure = {"code": "task_step_unavailable"}
                 if search:
                     steps = dict((run.result or {}).get("steps", {}))
-                    steps[step.name] = {"status": "unavailable", "error": "social_collection_unavailable"}
-                    failure["steps"] = steps
+                    limited = str(error) == "social_collection_limit"
+                    steps[step.name] = {
+                        "status": "unavailable",
+                        "error": "social_collection_limit" if limited else "social_collection_unavailable",
+                    }
+                    failure.update(steps=steps, coverage="partial")
             if provider := known_auth_provider(getattr(error, "auth_provider", None)):
                 failure["auth_provider"] = provider
             run.result = {**(run.result or {}), **failure}

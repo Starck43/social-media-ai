@@ -137,7 +137,15 @@ async def test_expired_before_admission_exact_owner_reconnect_and_concurrent_tic
     async with async_session_maker() as db:
         trigger = await db.get(TaskTrigger, search.trigger)
         assert trigger.search_from == search.start + timedelta(days=7)
+        assert (await db.get(TaskRun, run.id)).result["coverage"] == "partial"
         assert trigger.enabled and trigger.search_hold is None
+    # A new scheduler process can consume the next proven interval. No
+    # coverage or recurrence depends on the old worker's memory.
+    assert (await _tick(search))["enqueued"] == 1
+    _, continuation = await _jobs(search)
+    assert await _execute(search, continuation) == "done"
+    async with async_session_maker() as db:
+        assert (await db.get(TaskTrigger, search.trigger)).search_from == search.start + timedelta(days=14)
 
 
 @pytest.mark.parametrize("error", [5, 7, 15, "request"])
@@ -226,3 +234,71 @@ async def test_downgrade_refuses_to_lose_a_hold(search):
         trigger = await db.get(TaskTrigger, search.trigger)
         assert not trigger.enabled and trigger.search_from == search.start
         assert trigger.search_hold["reason"] == "reconnect"
+
+
+async def test_volume_limit_holds_original_interval_across_renewal(search, workspace, monkeypatch):
+    from app.core.config import settings
+
+    calls = []
+    posts = [
+        {"id": d, "owner_id": -101, "date": int((search.start + timedelta(days=d)).timestamp()), "text": f"post {d}"}
+        for d in (6, 4, 2, 1)
+    ]
+
+    async def dense(_client, method, params, **kwargs):
+        assert method == "wall.get" and params["access_token"] == "test-access-1"
+        assert params["start_time"] == search.start.timestamp()
+        offset = params["offset"]
+        assert params["count"] == 2 and offset in (0, 2)
+        calls.append(offset)
+        return {"response": {"count": len(posts), "items": posts[offset : offset + 2]}}
+
+    monkeypatch.setattr(settings, "SOCIAL_PAGE_SIZE", 2)
+    monkeypatch.setattr(BaseClient, "_make_request", dense)
+    assert (await _tick(search))["enqueued"] == 1
+    (run,) = await _jobs(search)
+    assert await _execute(search, run) == "failed"
+    assert calls == [0, 2]
+    await _oauth(search, monkeypatch)
+    assert (await _tick(search, datetime.now(timezone.utc) + timedelta(days=1)))["enqueued"] == 0
+    assert len(await _jobs(search)) == 1
+    async with async_session_maker() as db:
+        trigger = await db.get(TaskTrigger, search.trigger)
+        assert not trigger.enabled and trigger.search_from == search.start
+        assert trigger.search_hold["reason"] == "limit"
+        failed = await db.get(TaskRun, run.id)
+        assert failed.result["coverage"] == "partial"
+        assert failed.result["steps"]["collect"]["error"] == "social_collection_limit"
+
+
+async def test_active_or_unknown_claim_blocks_overlapping_search(search):
+    assert (await _tick(search))["enqueued"] == 1
+    (run,) = await _jobs(search)
+    later = datetime.now(timezone.utc) + timedelta(minutes=10)
+    assert (await _tick(search, later))["enqueued"] == 0
+    with tenant_scope(search.tenant):
+        job = await JobManager.claim_job(run.job_id)
+        assert job is not None
+        async with async_session_maker() as db, db.begin():
+            stored = await db.get(Job, job.id)
+            stored.locked_at = datetime.now(timezone.utc) - timedelta(hours=2)
+        assert await JobManager().reap_stale(timeout_minutes=30) == 1
+    assert (await _tick(search, later))["enqueued"] == 0
+    (unknown,) = await _jobs(search)
+    assert unknown.status == "unknown" and unknown.id == run.id
+    assert not search.reads
+
+
+async def test_login_cannot_bypass_changed_grant(search, workspace, monkeypatch):
+    from app.models import Source
+
+    await _expired(search)
+    await _oauth(search, monkeypatch)
+    async with async_session_maker() as db, db.begin():
+        source = await db.get(Source, search.source)
+        source.owner_user_id = workspace.other_user.id
+    assert (await _tick(search))["enqueued"] == 0
+    assert not await _jobs(search)
+    async with async_session_maker() as db:
+        trigger = await db.get(TaskTrigger, search.trigger)
+        assert not trigger.enabled and trigger.search_from == search.start

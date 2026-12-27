@@ -257,7 +257,10 @@ def test_offline_keyboard_connection_cancel_preview_confirm(width, theme, provid
             assert page.url == APP + PARENT
             choice.press("Space")
             form.locator("[data-event-preview]").press("Enter")
+            expect(panel.locator("[data-event-review]")).to_be_visible()
+            expect(panel.locator("#event-review-heading")).to_be_focused()
             expect(panel.locator("[data-event-review]")).to_contain_text(label)
+            assert sum(op == "preview" for op, _ in calls) == 3
             assert sum(op == "confirm" for op, _ in calls) == 1
             panel.locator("[data-event-confirm]").press("Enter")
         expect(panel.locator("[data-event-status]")).to_contain_text("Событие добавлено")

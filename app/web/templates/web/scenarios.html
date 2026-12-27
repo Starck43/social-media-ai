@@ -30,8 +30,6 @@
 {% set can_update_btn = can_update if can_update is defined else (perms and perms.can('agentscenario', 'update')) %}
 {% set can_delete_btn = can_delete if can_delete is defined else (perms and perms.can('agentscenario', 'delete')) %}
 {% set can_task_btn = can_create_task if can_create_task is defined else (perms and perms.can('plannertask', 'create')) %}
-{% set can_discuss = user and tenant and request and request.query_params.get('embedded') != '1'
-                     and section != 'chat' and perms and perms.can_open_chat and perms.can('agentscenario', 'view') %}
 {% set group_icons = {'social': 'mentions', 'mail': 'inbox', 'documents': 'document', 'general': 'sparkles'} %}
 
 <div class="scenario-hub" x-data="scenarioList()">
@@ -147,25 +145,6 @@
                                 </a>
                                 {% endif %}
                             {% else %}
-                                {% if can_task_btn and s.is_active %}
-                                <a href="/web/tasks/new?scenario_id={{ s.id }}"
-                                   class="ui-button ui-button-soft scenario-row-btn"
-                                   data-unified-task-editor
-                                   data-unified-task-title="Новая задача">
-                                    {{ icon('zap') }}<span>Создать задачу</span>
-                                </a>
-                                {% endif %}
-
-                                {% if can_discuss and s.id %}
-                                <button type="button" class="ui-button ui-button-quiet scenario-row-btn"
-                                        data-ask-agent-trigger data-context-type="scenario"
-                                        data-context-id="{{ s.id }}" data-boundary="cloud" data-context-title="{{ s.name | e }}"
-                                        aria-haspopup="dialog" aria-controls="chat-dock-drawer"
-                                        aria-label="Обсудить в чате: {{ s.name | e }}">
-                                    {{ icon('chat') }}<span>Обсудить в чате</span>
-                                </button>
-                                {% endif %}
-
                                 <div class="shell-popover scenario-actions-picker" data-shell-popover>
                                     <button id="sc-act-{{ s.id }}-trigger" type="button" class="ui-button scenario-row-btn"
                                             data-popover-trigger aria-expanded="false" aria-controls="sc-act-{{ s.id }}-popover"
@@ -174,6 +153,14 @@
                                         <span aria-hidden="true" class="shell-select-chevron"></span>
                                     </button>
                                     <div id="sc-act-{{ s.id }}-popover" class="shell-popover-panel scenario-actions-menu" hidden role="menu" aria-label="Команды сценария">
+                                        {% if can_task_btn and s.is_active %}
+                                        <a role="menuitem" class="scenario-actions-item"
+                                           href="/web/tasks/new?scenario_id={{ s.id }}"
+                                           data-unified-task-editor
+                                           data-unified-task-title="Новая задача">
+                                            {{ icon('zap') }}<span>Создать задачу</span>
+                                        </a>
+                                        {% endif %}
                                         <a role="menuitem" class="scenario-actions-item" href="/web/scenarios/{{ s.id }}">
                                             {{ icon('edit') }}<span>Изменить</span>
                                         </a>

@@ -13,6 +13,7 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 VK = dict(task_id=15, provider="vk", reconnect=True)
 SUPPORT = dict(task_id=8, provider="telegram", reconnect=False)
+LIMIT = dict(task_id=135, provider="vk", reconnect=False, limit=True)
 
 
 def dashboard(*, embedded=False):
@@ -41,6 +42,8 @@ def test_public_summary_excludes_private_inputs_and_nonrenewable_credentials():
 
     notice = NS(task_id=15, provider="vk", reason="reconnect", connection_id=35, query="private", error="secret")
     assert _pause_summary(notice) == VK
+    cap = NS(task_id=135, provider="vk", reason="limit", connection_id=35, query="private")
+    assert _pause_summary(cap) == LIMIT
     notice.connection_id = None
     assert _pause_summary(notice) == dict(VK, reconnect=False)
     notice.provider = "raw_failure"
@@ -69,7 +72,7 @@ def test_embedded_pages_do_not_duplicate_pause_notices():
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_pause_recovery_in_place(width, height, theme):
     doc = dashboard()
-    notices = [VK, SUPPORT]
+    notices = [VK, SUPPORT, LIMIT]
     context = {"workspace_id": 7, "user_id": 101}
     oauth = []
 
@@ -114,7 +117,7 @@ def test_pause_recovery_in_place(width, height, theme):
             has_touch=width < 1024,
             permissions=["clipboard-read", "clipboard-write"],
         )
-        page.route("**/*", serve)
+        page.context.route("**/*", serve)
         page.goto("https://today.invalid/web/?filter=keep")
         # Exercise the actual controller without loading Alpine or other CDN scripts.
         page.evaluate("""async () => {
@@ -148,7 +151,7 @@ def test_pause_recovery_in_place(width, height, theme):
         copy_button = dialog.get_by_role("button", name="Скопировать обращение")
         copy_button.click()
         copied = page.evaluate("navigator.clipboard.readText()")
-        assert "№8" in copied and "Telegram" in copied and "№15" not in copied
+        assert "№8" in copied and "Telegram" in copied and "№15" not in copied and "№135" not in copied
         page.keyboard.press("Escape")
         expect(launcher).to_be_focused()
         banner.get_by_role("button", name="Войти в VK заново").click()
@@ -162,9 +165,35 @@ def test_pause_recovery_in_place(width, height, theme):
         page.evaluate("bell.load()")
         expect(banner.get_by_role("button", name="Войти в VK заново")).to_have_count(0)
         expect(banner.get_by_role("button", name="Как обратиться в поддержку")).to_be_visible()
+        notices.remove(SUPPORT)
+        page.evaluate("bell.load()")
+        expect(banner).to_contain_text("Достигнут лимит объёма")
+        expect(banner.get_by_role("button")).to_have_count(0)
+        expect(banner.get_by_role("link", name="Открыть задачу №135 (VK)")).to_have_attribute(
+            "href", "/web/tasks/135?edit=1#task-queries"
+        )
+        launcher.click()
+        expect(dialog).to_contain_text("Уточните поисковые фразы")
+        expect(dialog.get_by_role("button", name="Скопировать обращение")).to_have_count(0)
+        expect(dialog.get_by_role("button", name="Войти в VK заново")).to_have_count(0)
+        task_link = dialog.get_by_role("link", name="Открыть задачу №135 (VK)")
+        expect(task_link).to_have_attribute("href", "/web/tasks/135?edit=1#task-queries")
+        if width == 1440 and theme == "light":
+            from tests.unit_web.test_p22_t135_task_context import render
+
+            task_doc = render(task_overrides={"plan_values": {"task_type": "social", "platforms": ["vk"]}})
+            page.context.route(
+                "https://today.invalid/web/tasks/135?edit=1*",
+                lambda route: route.fulfill(content_type="text/html", body=task_doc),
+            )
+            with page.expect_popup() as opened:
+                task_link.click()
+            expect(opened.value.locator("textarea#task-queries")).to_be_editable()
+            opened.value.close()
         context["workspace_id"] = 9
         page.evaluate("bell.load()")
         expect(banner).to_be_hidden()
         expect(launcher).to_have_count(0)
         expect(dialog).not_to_contain_text("№8")
+        expect(dialog.locator("a")).to_have_count(0)
         browser.close()

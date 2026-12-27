@@ -5,7 +5,7 @@
         <div class="task-methodology-head">
             <h2 id="task-tab-context-title"></h2>
             <button type="button" class="ui-sidebar-close" data-task-context-close
-                    aria-label="Скрыть" title="Скрыть">{{ icon('close') }}</button>
+                    aria-label="Скрыть" title="Скрыть">{{ icon('panel-right') }}</button>
         </div>
         {% if not is_new_assist and (task_next_due or task_completed) %}
         <section data-task-context-tab="manage" data-title="Сроки выполнения" aria-labelledby="task-tab-context-title" hidden>
@@ -52,7 +52,7 @@
         <div class="task-methodology-head">
             <h2 id="task-notes-title">Переписка по задаче</h2>
             <button type="button" class="ui-sidebar-close" data-task-context-close
-                    aria-label="Скрыть переписку">{{ icon('close') }}</button>
+                    aria-label="Скрыть переписку" title="Скрыть переписку">{{ icon('panel-right') }}</button>
         </div>
         <button type="button" class="ui-button" data-notes-latest hidden>К последним заметкам</button>
         <button type="button" class="ui-button" data-notes-older hidden>Показать предыдущие</button>

@@ -40,6 +40,16 @@ async def append_note(task_id: int, body: str, *, team: bool):
         return await _history(session, task, identity[1], focus=note_id)
 
 
+async def has_visible_notes(session, task, actor_id) -> bool:
+    c = task_notes.c
+    visible = and_(
+        c.tenant_id == task.tenant_id,
+        c.task_id == task.id,
+        or_(and_(~c.team, c.author_id == actor_id), and_(c.team, task.visibility != "private")),
+    )
+    return (await session.execute(select(c.id).where(visible).limit(1))).first() is not None
+
+
 async def _history(session, task, actor_id, *, focus=None, before=None):
     c = task_notes.c
     visible = and_(

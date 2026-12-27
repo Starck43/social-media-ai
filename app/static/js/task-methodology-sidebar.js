@@ -117,11 +117,11 @@
         }
     }
 
-    function register(panel, toggle, onOpen) {
+    function register(panel, toggle, onOpen, { keepHidden = false } = {}) {
         if (!panel.closest("dialog").id) panel.closest("dialog").id = panel.id + "-layer";
         panels.set(panel, toggle);
         if (toggle && panel !== context) {
-            toggle.hidden = false;
+            if (!keepHidden) toggle.hidden = false;
             toggle.addEventListener("click", () => {
                 if (active === panel) {
                     showPanel(null);
@@ -309,7 +309,7 @@
         const latest = notes.querySelector("[data-notes-latest]");
         const template = notes.querySelector("[data-note-template]");
         let generation = 0;
-        register(notes, opener, () => loadHistory());
+        register(notes, opener, () => loadHistory(), { keepHidden: true });
 
         function clearHistory() {
             generation++;
@@ -341,6 +341,10 @@
             if (page.focus && !target) throw new Error("Missing note");
             if (previous) list.prepend(batch);
             else list.replaceChildren(batch);
+            if (opener) {
+                if (list.childElementCount > 0) opener.hidden = false;
+                else if (!previous) opener.hidden = true;
+            }
             status.textContent = list.childElementCount ? "" : "Здесь появятся ваши заметки.";
             older.hidden = !page.older;
             older.dataset.before = page.older || "";

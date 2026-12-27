@@ -710,7 +710,9 @@ body[data-shell-section="tasks"][data-embedded="1"] {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: .5rem;
     min-width: 0;
+    min-height: 3.35rem;
     padding: .6rem 1rem;
     border-bottom: 1px solid var(--color-border);
     font-weight: 650;
@@ -1932,21 +1934,9 @@ dialog.task-editor-dialog::backdrop {
     font-weight: 600;
 }
 
-.task-dialog-context-toggle {
-    flex-shrink: 0;
-    width: 36px;
-    min-width: 36px;
-    height: 36px;
-    min-height: 36px;
-    padding: 0;
-    justify-content: center;
-}
-
-@media (max-width: 63.99rem) {
-    body[data-shell-section="tasks"][data-embedded="1"] .task-workspace-grid.ui-divider-t {
-        border-top: 0;
-        padding-block-start: 0;
-    }
+body[data-shell-section="tasks"][data-embedded="1"] .task-workspace-grid.ui-divider-t {
+    border-top: 0;
+    padding-block-start: 0;
 }
 
 .task-workspace-grid {
@@ -2691,6 +2681,25 @@ html:has(.task-instructions-layer:modal),
 .task-tab-label-short,
 .task-dialog-back-icon {
     display: none;
+}
+
+.task-editor-dialog:not(.task-editor-dialog--centered) .task-dialog-close-icon {
+    display: none;
+}
+
+.task-editor-dialog:not(.task-editor-dialog--centered) .task-dialog-back-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.task-editor-dialog:not(.task-editor-dialog--centered) .task-dialog-close-btn {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    justify-content: center;
 }
 
 @media (max-width: 767px) {

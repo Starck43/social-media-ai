@@ -333,7 +333,13 @@ async def task_list(
     now=None,
 ):
     """Actor-scoped page of canonical tasks plus their due/run annotations and intersecting filters."""
-    from app.services.workspace.task_queries import FILTER_LABELS, day_bounds, deadline_pressure, parse_filters, predicates
+    from app.services.workspace.task_queries import (
+        FILTER_LABELS,
+        day_bounds,
+        deadline_pressure,
+        parse_filters,
+        predicates,
+    )
 
     _validate_task_query(scope=scope, status=status, priority=priority, before_id=before_id)
     parsed_filters = parse_filters(filters) if filters else ()
@@ -687,16 +693,19 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         )
         platform_label = ", ".join(PLATFORMS.get(p, p) for p in platforms_list)
         from app.services.communications.commitments import commitment_service
+        from app.services.workspace.task_notes import has_visible_notes
 
         try:
             commitment_info = await commitment_service.resolve_citation(session, row.id, identity=identity)
         except (AttributeError, TypeError, PermissionError, LookupError, ValueError):
             commitment_info = {"is_commitment": False}
+        has_notes = await has_visible_notes(session, row, identity[1])
         summary = {
             **item.model_dump(),
             **_labels(item),
             "commitment": commitment_info,
             "is_commitment": bool(commitment_info.get("is_commitment")),
+            "has_notes": has_notes,
             "href": f"/web/tasks/{item.id}",
             "can_share": task_service._can_share(row, identity),
             "has_scenario": sc_info.get("has_scenario", False),

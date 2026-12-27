@@ -74,7 +74,7 @@ SQL consumers are **unknown** in this source-only report.
   separate hold. Preserve exact private source/credential principal,
   owner mapping, cursor/receipt lineage, no default expansion to “all
   sources”, no OAuth or provider activation, no claim of live cutover.
-- [T98-F7](../../tasks/p22-t98-f7.md): protect digest subscription and
+- [T98-F7](../../archive/tasks/p22-t98-f7.md): protect digest subscription and
   occurrence/delivery dedupe, prior authorization, deletion/privacy and
   billing evidence. No manual sending, copying destinations or payloads,
   activation or lifetime extension by cleanup. Delivery remains paused.

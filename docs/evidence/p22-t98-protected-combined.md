@@ -106,7 +106,7 @@ these instructions are not a PASS.
 
 Owner approved code-only integration after those checks, not a working
 migration, enabling flags, a deployment, a real sender, or mixed-version
-operation. Manual native delivery and retention remain [T98-F7](../tasks/p22-t98-f7.md);
+operation. Manual native delivery and retention remain [T98-F7](../archive/tasks/p22-t98-f7.md);
 the staged-native refusal and ordinary legacy manual behavior are unchanged.
 T98 stays open until separate review and documented closeout; this candidate
 does not start T99.

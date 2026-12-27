@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
 
 from sqlalchemy import and_, func, select
 
@@ -12,6 +11,7 @@ from app.models.identity.user_credential import UserCredential
 from app.models.planner import Task, TaskRun, TaskTrigger
 from app.models.planner.execution_plan import TaskPlanRevision
 from app.services.planner.canonical_tasks import task_service
+from app.services.social.vk_connections import vk_subject_digest
 from app.types import ActionType
 
 
@@ -154,11 +154,11 @@ async def _vk_sessions(session, principal_id, pins, *, lock=False):
     result = {}
     for pin, expiry, meta in rows:
         meta = meta if isinstance(meta, dict) else {}
-        subject = str(meta.get("user_id"))
-        if not subject.isascii() or not subject.isdigit() or not 0 < len(subject) <= 20 or int(subject) <= 0:
+        subject = vk_subject_digest(meta)
+        if subject is None:
             continue
         result[str(pin)] = {
-            "subject": sha256(subject.encode()).hexdigest(),
+            "subject": subject,
             "login": meta.get("oauth_login"),
             "expired": bool(expiry and expiry <= datetime.now(timezone.utc)),
         }
@@ -226,17 +226,23 @@ async def hold_search(session, trigger, plan, occurrence, error, *, search=None,
             pin = expired[0] if len(expired) == 1 else None
         previous = search["vk"].get(str(pin))
         reason = str(error).split(":")[-1]
-        if previous and (
-            live.get(str(pin), {}).get("expired")
-            or reason
-            in {
-                "reauth_required",
-                "reauthorization_required",
-                "vk_selected_authorization_error",
-                "vk_access_connection_expired",
-                "connection_expired",
-                "authorization_required",
-            }
+        current = live.get(str(pin))
+        same_account = previous and current and current["subject"] == previous["subject"]
+        if (
+            same_account
+            and reason != "vk_access_connection_changed"
+            and (
+                current["expired"]
+                or reason
+                in {
+                    "reauth_required",
+                    "reauthorization_required",
+                    "vk_selected_authorization_error",
+                    "vk_access_connection_expired",
+                    "connection_expired",
+                    "authorization_required",
+                }
+            )
         ):
             hold.update(reason="reconnect", connection_id=pin, subject=previous["subject"], login=previous["login"])
     trigger.enabled, trigger.next_due_at, trigger.search_hold = False, None, hold

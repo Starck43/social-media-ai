@@ -190,3 +190,114 @@ def test_thread_reply_edit_and_confirmed_delete_with_no_stub(width, theme):
         assert calls == ["reply", "edit", "delete"]
         assert panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         browser.close()
+
+
+
+@pytest.mark.parametrize("width,mode", [(1440, "reply"), (390, "edit")])
+def test_notes_keep_draft_in_memory_and_revalidate_on_reopen(width, mode):
+    html = render(query={"tab": "manage"}, task_overrides={"visibility": "shared"})
+    first, second = str(uuid4()), str(uuid4())
+    initial_version = "2026-01-01T12:00:00+00:00"
+    parent = {
+        "id": first, "team": True, "own": True, "can_change": True, "can_reply": True,
+        "created_at": "сегодня, 15:42", "body": "Исходный текст", "edit_version": initial_version,
+    }
+    peer = {**parent, "id": second, "team": False, "body": "Другая заметка"}
+    calls = []
+    reads = []
+    unavailable = False
+
+    def serve(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.netloc != "task.test":
+            route.abort()
+        elif url.path == "/web/tasks/135":
+            route.fulfill(body=html, content_type="text/html; charset=utf-8")
+        elif url.path.startswith("/static/") and url.path.endswith((".js", ".css")):
+            asset = ROOT / "app" / url.path.lstrip("/")
+            route.fulfill(path=asset) if asset.is_file() else route.abort()
+        elif "/notes" in url.path and req.method != "GET":
+            calls.append((req.method, req.post_data))
+            route.fulfill(status=409)
+        elif url.path.endswith("/notes"):
+            focus = parse_qs(url.query).get("note", [None])[0]
+            reads.append(focus)
+            if unavailable and focus == first:
+                route.fulfill(status=404)
+            else:
+                route.fulfill(json={
+                    "items": [peer] if unavailable else [parent, peer], "older": None, "focus": focus,
+                })
+        else:
+            route.fulfill(status=404)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None)
+        page = browser.new_page(viewport={"width": width, "height": 820}, reduced_motion="reduce")
+        page.set_default_timeout(5000)
+        page.route("**/*", serve)
+        page.goto("http://task.test/web/tasks/135?tab=manage")
+        panel = page.locator("[data-notes-panel]")
+        opener = page.locator("[data-notes-open]")
+        editor = panel.locator("[data-note-editor]")
+        draft = editor.locator("textarea")
+        selector = "[data-note-reply]" if mode == "reply" else "[data-note-edit]"
+        opener.click()
+        panel.locator("article").first.locator(selector).click()
+        draft.fill("Мой черновик")
+        if width < 1024:
+            page.keyboard.press("Escape")
+        else:
+            panel.locator("[data-task-context-close]").click()
+        expect(panel).to_be_hidden()
+        expect(draft).to_have_value("")
+        expect(panel.locator("[data-note-editor-preview]")).to_be_empty()
+        assert not calls
+
+        parent["body"] = "Свежий исходный текст"
+        parent["edit_version"] = "2026-01-02T12:00:00+00:00"
+        opener.click()
+        expect(draft).to_have_value("Мой черновик")
+        assert reads[-1] == first
+        if mode == "reply":
+            expect(panel.locator("[data-note-editor-preview]")).to_have_text(parent["body"])
+        else:
+            expect(panel.get_by_role("status")).to_contain_text("Заметка изменилась")
+            assert not calls
+            editor.locator("[data-note-editor-submit]").click()
+            expect(panel.get_by_role("status")).to_contain_text("актуальную версию")
+            assert len(calls) == 1 and calls[0][0] == "PATCH" and initial_version in calls[0][1]
+
+        other = panel.locator("article").last.locator(selector)
+        confirm = page.locator("#ui-confirm")
+        initial_calls = len(calls)
+        other.click()
+        expect(confirm).to_be_visible()
+        confirm.locator("[data-confirm-cancel]").click()
+        expect(draft).to_have_value("Мой черновик")
+        editor.locator("[data-note-editor-cancel]").click()
+        expect(confirm).to_be_visible()
+        confirm.locator("[data-confirm-cancel]").click()
+        expect(draft).to_have_value("Мой черновик")
+        assert len(calls) == initial_calls
+
+        other.click()
+        confirm.locator("[data-confirm-accept]").click()
+        expect(draft).to_have_value(peer["body"] if mode == "edit" else "")
+        assert len(calls) == initial_calls
+        panel.locator("article").first.locator(selector).click()
+        draft.fill("Мой черновик")
+
+        unavailable = True
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        opener.click()
+        expect(panel.get_by_role("status")).to_contain_text("Черновик не отправлен")
+        expect(editor).to_be_hidden()
+        expect(draft).to_have_value("")
+        expect(panel).not_to_contain_text("Свежий исходный текст")
+        panel.locator("[data-notes-latest]").click()
+        expect(panel.locator("article")).to_have_count(1)
+        assert len(calls) == initial_calls
+        browser.close()

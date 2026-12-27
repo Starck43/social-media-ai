@@ -65,6 +65,7 @@
         if (previous && previous === sidebar && previous !== next) {
             sidebar.dispatchEvent(new Event("instruction:discard"));
         }
+        if (previous && previous !== next) previous.dispatchEvent(new Event("task-context:hidden"));
         active = next;
         grid.classList.toggle("has-open-sidebar", !!active);
         for (const [panel, toggle] of panels) {
@@ -317,32 +318,82 @@
         let generation = 0;
         let noteBusy = false;
         let draft = null;
-        register(notes, opener, () => {
-            cancelDraft();
-            loadHistory();
+        register(notes, opener, () => loadHistory());
+        notes.addEventListener("task-context:hidden", () => {
+            clearHistory();
         });
+
+        function hideDraft() {
+            editor.hidden = true;
+            editor.reset();
+            draftPreview.textContent = "";
+            draftPreview.hidden = true;
+            if (draft) draft.trigger = null;
+        }
+
+        const isDirty = () => draft && draft.body !== draft.original;
+        async function confirmDiscard() {
+            if (!isDirty()) return true;
+            if (typeof globalThis.uiConfirm !== "function") return false;
+            const current = draft;
+            const token = generation;
+            const confirmed = await globalThis.uiConfirm({
+                title: "Отменить черновик?",
+                message: "Несохранённый текст будет потерян.",
+                label: "Удалить черновик",
+            });
+            return confirmed && active === notes && token === generation && draft === current && !noteBusy;
+        }
 
         function cancelDraft(restore = false) {
             const trigger = draft?.trigger;
             draft = null;
-            editor.hidden = true;
-            editor.reset();
-            draftPreview.textContent = "";
+            hideDraft();
             if (restore && trigger?.isConnected) trigger.focus();
         }
 
-        function beginDraft(item, mode, trigger) {
-            if (noteBusy) return;
-            draft = { item, mode, trigger };
+        function showDraft(item, trigger) {
+            const { mode, body } = draft;
+            draft.trigger = trigger;
+            draft.ready = true;
             draftTitle.textContent = mode === "reply"
                 ? (item.team ? "Ответ для команды" : "Ответ в личных заметках")
                 : "Изменить заметку";
             draftPreview.textContent = mode === "reply" ? item.body.replace(/\s+/g, " ").slice(0, 120) : "";
             draftPreview.hidden = mode !== "reply";
             draftSubmit.textContent = mode === "reply" ? "Отправить ответ" : "Сохранить изменения";
-            draftBody.value = mode === "edit" ? item.body : "";
+            draftBody.value = body;
             editor.hidden = false;
+        }
+
+        async function beginDraft(item, mode, trigger) {
+            if (noteBusy || active !== notes) return;
+            if (draft?.id === item.id && draft.mode === mode && draft.ready) {
+                draftBody.focus();
+                return;
+            }
+            if (!await confirmDiscard() || !trigger.isConnected || active !== notes || noteBusy) return;
+            const original = mode === "edit" ? item.body : "";
+            draft = { id: item.id, mode, team: item.team, version: item.edit_version, original, body: original };
+            showDraft(item, trigger);
             draftBody.focus();
+        }
+
+        function restoreDraft(page) {
+            if (!draft) return;
+            const item = page.items.find(note => note.id === draft.id);
+            const permitted = item && item.team === draft.team && (draft.mode === "reply"
+                ? item.can_reply : item.own && item.can_change);
+            if (!permitted) {
+                cancelDraft();
+                status.textContent = "Исходная заметка больше недоступна. Черновик не отправлен.";
+                return;
+            }
+            const row = Array.from(list.children).find(entry => entry.dataset.noteId === item.id);
+            showDraft(item, row?.querySelector(draft.mode === "reply" ? "[data-note-reply]" : "[data-note-edit]"));
+            if (draft.mode === "edit" && item.edit_version !== draft.version) {
+                status.textContent = "Заметка изменилась. Черновик сохранён, но записать его поверх новой версии нельзя.";
+            }
         }
 
         async function mutateNote(url, method, data) {
@@ -360,9 +411,17 @@
                 }
                 if (!response.ok) throw new Error();
                 const page = await response.json();
-                if (token !== generation || active !== notes) return;
-                cancelDraft();
+                if (method !== "DELETE") cancelDraft();
+                if (active !== notes) return;
+                if (token !== generation) {
+                    loadHistory();
+                    return;
+                }
                 renderHistory(page);
+                if (draft) {
+                    if (page.items.some(note => note.id === draft.id)) restoreDraft(page);
+                    else loadHistory();
+                }
                 if (!page.focus) (list.firstElementChild || notes.querySelector("[data-task-context-close]")).focus();
             } catch {
                 if (token === generation && active === notes) {
@@ -380,20 +439,25 @@
             return data;
         }
 
-        draftCancel.addEventListener("click", () => cancelDraft(true));
+        draftBody.addEventListener("input", () => {
+            if (draft?.ready && !editor.hidden) draft.body = draftBody.value;
+        });
+        draftCancel.addEventListener("click", async () => {
+            if (await confirmDiscard()) cancelDraft(true);
+        });
         editor.addEventListener("submit", event => {
             event.preventDefault();
-            if (noteBusy || !draft || !draftBody.value.trim()) return;
-            const { item, mode } = draft;
+            if (noteBusy || active !== notes || !draft?.ready || editor.hidden || !draftBody.value.trim()) return;
+            const { id, mode, team, version } = draft;
             const data = noteMutationData();
             data.set("body", draftBody.value);
             if (mode === "reply") {
-                data.set("reply_to_id", item.id);
-                if (item.team) data.set("team", "on");
+                data.set("reply_to_id", id);
+                if (team) data.set("team", "on");
                 mutateNote(form.action, "POST", data);
             } else {
-                data.set("edit_version", item.edit_version);
-                mutateNote(form.action + "/" + encodeURIComponent(item.id), "PATCH", data);
+                data.set("edit_version", version);
+                mutateNote(form.action + "/" + encodeURIComponent(id), "PATCH", data);
             }
         });
 
@@ -411,6 +475,8 @@
 
         function clearHistory() {
             generation++;
+            if (draft) draft.ready = false;
+            hideDraft();
             list.replaceChildren();
             older.hidden = latest.hidden = true;
             status.textContent = "";
@@ -422,6 +488,7 @@
             for (const item of page.items) {
                 const entry = template.content.firstElementChild.cloneNode(true);
                 entry.dataset.own = item.own ? "true" : "false";
+                entry.dataset.noteId = item.id;
                 const authorEl = entry.querySelector("strong");
                 if (item.own) {
                     authorEl.textContent = item.team ? "Я · Для команды" : "Я · личная заметка";
@@ -440,8 +507,8 @@
                     quote.hidden = false;
                     quote.textContent = item.reply.excerpt;
                     quote.setAttribute("aria-label", "К исходной заметке: " + item.reply.excerpt);
-                    quote.addEventListener("click", () => {
-                        if (noteBusy) return;
+                    quote.addEventListener("click", async () => {
+                        if (noteBusy || !await confirmDiscard() || active !== notes || !quote.isConnected) return;
                         cancelDraft();
                         loadHistory({ note: item.reply.id });
                     });
@@ -471,35 +538,49 @@
         }
         async function loadHistory(params = {}) {
             const previous = Boolean(params.before);
+            const resume = !previous && draft && !params.note;
+            if (resume) params = { note: draft.id };
             if (!previous) clearHistory();
             const token = ++generation;
             status.textContent = "Загружаем заметки…";
             older.disabled = true;
+            let responseStatus;
             try {
                 const response = await fetch(form.action + "?" + new URLSearchParams(params), { cache: "no-store" });
+                responseStatus = response.status;
                 if (!response.ok) throw new Error();
                 const page = await response.json();
                 if (token !== generation || active !== notes) return;
                 renderHistory(page, previous);
+                if (resume) restoreDraft(page);
                 if (params.note) latest.hidden = false;
             } catch {
                 if (token !== generation) return;
                 clearHistory();
-                status.textContent = "Не удалось открыть заметки.";
+                if (resume && [401, 403, 404].includes(responseStatus)) cancelDraft();
+                status.textContent = resume
+                    ? "Не удалось подтвердить доступ к исходной заметке. Черновик не отправлен."
+                    : "Не удалось открыть заметки.";
                 latest.hidden = false;
             } finally {
                 older.disabled = false;
             }
         }
         older.addEventListener("click", () => loadHistory({ before: older.dataset.before }));
-        latest.addEventListener("click", () => {
-            cancelDraft();
+        latest.addEventListener("click", async () => {
+            if (noteBusy || (draft?.ready && !await confirmDiscard())) return;
+            if (draft?.ready) cancelDraft();
             loadHistory();
         });
 
         form.addEventListener("submit", async event => {
             event.preventDefault();
             if (submit.disabled || noteBusy) return;
+            if (draft) {
+                error.textContent = "Сначала завершите или отмените черновик в заметках.";
+                error.hidden = false;
+                return;
+            }
             const data = new FormData(form);
             if (!data.get("body").trim()) {
                 error.textContent = "Введите текст заметки.";

@@ -1493,7 +1493,8 @@ dialog.shell-drawer {
     color: var(--color-text);
     font-size: .875rem;
 }
-.search-pause-banner > div { flex: 1 1 18rem; }
+.search-pause-banner > div:first-child { flex: 1 1 18rem; }
+[data-search-limit-links]:empty { display: none; }
 .search-pause-banner p { margin: .25rem 0 0; }
 #search-pauses-dialog[open] {
     display: flex;

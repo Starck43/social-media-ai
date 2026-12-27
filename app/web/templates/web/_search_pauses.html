@@ -21,6 +21,7 @@
         <strong>Поиск по расписанию приостановлен</strong>
         <p data-search-explanation></p>
     </div>
+    <div class="ui-toolbar" data-search-limit-links></div>
     {{ renew() }}
     <button type="button" class="ui-button" data-search-support hidden data-dialog-open="search-pauses-dialog">
         Как обратиться в поддержку
@@ -35,6 +36,11 @@
         <button type="button" class="ui-sidebar-close" data-dialog-close aria-label="Закрыть">{{ icon('close') }}</button>
     </div>
     <div class="search-pause-body">
+        <section data-search-limit hidden>
+            <p>Достигнут лимит объёма поиска. Часть публикаций могла не попасть в результаты.</p>
+            <p>Уточните поисковые фразы в задаче. Если редактирование недоступно, попросите об этом владельца.</p>
+            <div class="ui-toolbar" data-search-limit-links></div>
+        </section>
         <section data-search-renew hidden>
             <p>Войдите в тот же аккаунт VK, чтобы система могла проверить доступ и продолжить поиск.</p>
             <p data-search-tasks class="ui-muted"></p>

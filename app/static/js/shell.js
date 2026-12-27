@@ -687,15 +687,39 @@ function notificationPreferences(userId, csrf) {
 function renderSearchPauses(notices, headers) {
     const dialog = document.getElementById?.('search-pauses-dialog');
     if (!dialog) return;
-    const renew = [], support = [];
+    const renew = [], support = [], limited = new Map();
     const providers = new Map([['vk', 'VK'], ['telegram', 'Telegram'], ['max', 'MAX']]);
     for (const item of Array.isArray(notices) ? notices : []) {
         if (!Number.isSafeInteger(item?.task_id) || item.task_id <= 0) continue;
         const name = providers.get(item.provider) || 'соцсети';
+        if (item.limit === true) {
+            limited.set(item.task_id, name);
+            continue;
+        }
         const list = item.provider === 'vk' && item.reconnect === true ? renew : support;
         list.push('№' + item.task_id + ' (' + name + ')');
     }
-    const visible = renew.length || support.length;
+    const visible = renew.length || support.length || limited.size;
+    dialog.querySelector('[data-search-limit]').hidden = !limited.size;
+    for (const container of document.querySelectorAll('[data-search-limit-links]')) {
+        // Keep focus on unchanged links during the shell's periodic refresh.
+        for (const link of [...container.children]) {
+            if (!limited.has(Number(link.dataset.taskId))) link.remove();
+        }
+        for (const [id, name] of limited) {
+            let link = container.querySelector('[data-task-id="' + id + '"]');
+            if (!link) {
+                link = document.createElement('a');
+                link.className = 'ui-button';
+                link.dataset.taskId = id;
+                link.href = '/web/tasks/' + id + '?edit=1#task-queries';
+                link.target = '_blank';
+                link.rel = 'noopener';
+                container.append(link);
+            }
+            link.textContent = 'Открыть задачу №' + id + ' (' + name + ')';
+        }
+    }
     if (!visible && dialog.open) dialog.close();
     for (const el of document.querySelectorAll('[data-search-pauses]')) el.hidden = !visible;
     for (const el of document.querySelectorAll('[data-search-support]')) el.hidden = !support.length;
@@ -705,6 +729,7 @@ function renderSearchPauses(notices, headers) {
     }
     const explanation = document.querySelector('[data-search-explanation]');
     if (explanation) explanation.textContent = [
+        limited.size ? 'Достигнут лимит объёма поиска. Уточните поисковые фразы в задаче.' : '',
         renew.length ? 'Для поиска в VK нужен повторный вход.' : '',
         support.length ? 'Не удалось выполнить запрос. Обратитесь в поддержку.' : '',
     ].filter(Boolean).join(' ');

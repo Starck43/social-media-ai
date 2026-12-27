@@ -123,9 +123,23 @@ async def _deleting_task_subscriptions(session, task_ids: list[int]):
     )
     if subscriptions:
         from app.models.notifications.digest_subscription import DigestDeliveryReceipt as Receipt
+        from app.services.digest.canonical_delivery import pending_delivery
 
         await require_retired_storage(session)
         canonical = [sub.id for sub in subscriptions if sub.schedule_id is None]
+        # Deletion may precede the next scheduler/status check. Only a locked,
+        # pristine queue entry proves cancellation. Preserve all other uncertainty.
+        cancellable = []
+        for sub in subscriptions:
+            handoff = sub.protected_handoff
+            if (
+                sub.schedule_id is None
+                and isinstance(handoff, dict)
+                and handoff.get("mode") == "canonical"
+                and handoff.get("phase") == "pending"
+                and await pending_delivery(session, sub, lock=True)
+            ):
+                cancellable.append(sub.native_last_job_id)
         batch_jobs = select(DigestSubscriptionBatch.delivery_job_id).where(
             DigestSubscriptionBatch.tenant_id == tenant_id, DigestSubscriptionBatch.subscription_id.in_(canonical)
         )
@@ -157,7 +171,11 @@ async def _deleting_task_subscriptions(session, task_ids: list[int]):
             .where(Receipt.tenant_id == tenant_id, Receipt.subscription_id.in_(canonical))
             .values(
                 expires_at=func.coalesce(Receipt.expires_at, datetime.now(timezone.utc) + timedelta(days=30)),
-                state=case((Receipt.state == "pending", "cancelled"), else_=Receipt.state),
+                state=case(
+                    (Receipt.state != "pending", Receipt.state),
+                    (Receipt.job_id.in_(cancellable), "cancelled"),
+                    else_="hold",
+                ),
             )
         )
         await session.execute(

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from itsdangerous import BadData, URLSafeTimedSerializer
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -284,6 +284,11 @@ async def _admit(db, sid, action, now, confirmation=None):
         # A terminal/missing claim cannot remain cancellable or be re-admitted, even
         # when the worker was disabled before it could persist its no-retry fence.
         phase = "hold"
+        await db.execute(
+            update(Receipt)
+            .where(Receipt.tenant_id == sub.tenant_id, Receipt.subscription_id == sub.id, Receipt.state == "pending")
+            .values(state=phase)
+        )
         _save(sub, proof, phase)
     status = {"status": phase, "due": slot.due_at}
     if action == "scheduled" and now < slot.due_at:

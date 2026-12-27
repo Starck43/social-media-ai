@@ -14,6 +14,8 @@
 
 **Accepted history:**
 
+- [P7-T12](../audit/p7/p7-t12.md) — Unified deployment guide and interactive menu, ACCEPTED 2026-12-27.
+
 - [P7-T11](../audit/p7/p7-t11.md) — Verified offline historical database runner, ACCEPTED 2026-12-27.
 
 - [P7-T03](../audit/history/phase-p7-history.md#p7-t03) — use canonical domain model imports and direct manager registration

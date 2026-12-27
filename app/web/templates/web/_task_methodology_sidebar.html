@@ -185,18 +185,6 @@
                         {% endfor %}
                     </div>
                 </div>
-
-                <div class="task-methodology-flags">
-                    <label class="task-methodology-flag">
-                        <input type="checkbox" name="scope_event_based" {% if _vs.event_based %}checked{% endif %}>{{ choice_check() }}
-                        <span>Искать события и инфоповоды</span>
-                    </label>
-                    <label class="task-methodology-flag">
-                        <input type="checkbox" name="scope_relevance_filter" {% if _vs.relevance_filter %}checked{% endif %}>{{ choice_check() }}
-                        <span>Фильтр релевантности</span>
-                    </label>
-                    <input type="hidden" name="scope_min_confidence" value="{{ _vs.min_confidence_pct }}">
-                </div>
             </div>
         </div>
         {% else %}
@@ -226,6 +214,11 @@
         {% endif %}
 
         <div class="task-methodology-media">
+            {% if _draft.task_type == 'social' %}
+            {{ switch_toggle('scope_event_based', 'Искать события и инфоповоды', checked=_vs.event_based) }}
+            {{ switch_toggle('scope_relevance_filter', 'Фильтр релевантности', checked=_vs.relevance_filter) }}
+            <input type="hidden" name="scope_min_confidence" value="{{ _vs.min_confidence_pct }}">
+            {% endif %}
             {{ switch_toggle('include_media', 'Включать медиафайлы (фото и видео)', checked=_draft.include_media) }}
         </div>
 

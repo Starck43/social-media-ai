@@ -1,5 +1,113 @@
 # Deployment Guide
 
+## Test server quick start
+
+**Keeping the existing site and data? Start with 1. For a separate empty test
+site choose 4.** Leave the old instance and its volume intact. Never run Initial,
+reset, stamp or a generic upgrade against the old database as a diagnostic.
+
+From the root of a trusted Git checkout of the approved release on the test host,
+use an interactive SSH terminal, Python 3.10+ and Node.js with npm/npx. Use a
+separate checkout from the running site. Check the commit with `git rev-parse HEAD`.
+
+```sh
+npx --offline --yes ./scripts/ops/upgrade-cli
+```
+
+This runs local code without downloading an npm package. Without Node use
+`python3 -m scripts.ops.deploy_menu`. The menu is in Russian. It performs one
+action per invocation. Run it again for the next step. Empty input exits at
+the main menu. Never enter passwords or connection strings in the menu.
+
+| Choice | Action | What happens |
+| --- | --- | --- |
+| 1 | Диагностика | Read-only PostgreSQL probe. Use the decision table below. |
+| 2 | Репетиция | Back up a supported historical database and run the migration on a private restore. |
+| 3 | Обновление БД | Repeat the rehearsal. Type the exact displayed target to commit, or press Enter to cancel. |
+| 4 | Отдельный стенд | Check Docker and show the plan. Enter exits. Type `СОЗДАТЬ` to install. |
+| 5 | Продолжить | Check Docker, then type `ПРОДОЛЖИТЬ` to resume a recorded, interrupted installation. |
+
+### Existing site with saved data
+
+For **1**, install `psql` and select an explicit section in your protected
+`~/.pg_service.conf` or supply its file path. Example for a Unix socket,
+using placeholders for the actual socket, database and role:
+
+```ini
+[partner-test]
+host=/var/run/postgresql
+port=5432
+dbname=example
+user=operator
+```
+
+Use local authentication or a private passfile. TCP requires `sslmode=verify-full`
+and working certificate verification. Enter the section, database and confirmed
+schema. Optionally provide the old deployed Git SHA or immutable image digest.
+Share only the resulting JSON. Direct equivalent:
+
+```sh
+python3 scripts/ops/preflight_db_upgrade.py --service partner-test --database example --schema public
+```
+
+| Result | Next step |
+| --- | --- |
+| `HISTORICAL_0191` | Already current for this release. Keep the historical graph. Skip 2 and 3. |
+| `REHEARSE_0191` | For `public` only, follow [host prerequisites and recovery](#upgrade-an-existing-database-from-0190-to-0191), then 2 and 3. |
+| `INITIAL_PROFILE_ONLY` | Keep this database on the [Initial profile](#initial-profile). Do not rerun the installer. |
+| Other `REHEARSE_*` | Stop. Older versions need a separately reviewed transition on a restored copy, possibly including T101 retirement. |
+| `HOLD_*`, `PROBE_FAILED`, missing or unexpected response | Stop. Check target, permissions and migration history before any writes. |
+
+Exit 0 only identifies a route. Exit 1 means probe failure, 2 means HOLD or
+invalid arguments. Without a service file, collect the following in the old
+site's existing session after confirming the schema, then arrange the full probe.
+
+```sql
+BEGIN READ ONLY;
+SHOW server_version;
+SELECT version_num FROM public.alembic_version ORDER BY version_num;
+ROLLBACK;
+```
+
+**2 and 3 use the project's POSTGRES_URL on the database host.** They do not
+reuse the connection from 1. Confirm the same database, original keys and
+release before continuing. Each creates a sensitive archive. Keep writers off
+for 3. These options update the database only. They do not deploy an application
+image or change traffic. Use the site's approved deployment procedure for that
+step. Before switching traffic verify a restorable backup, readiness, HTTPS
+login, owner permissions, retained records and decryption with the original
+keys on an isolated copy. Keep background jobs and external delivery disabled.
+
+### Separate clean test site
+
+Use **4** with local Docker Engine 28+, Compose 2.20+, Buildx and an approved
+HTTPS origin. The installer builds the committed code, creates a dedicated
+Compose project, PostgreSQL 16 UTF8 volume, Redis, API and Nginx. It prompts
+for the first owner in the terminal. Only the relay publishes a loopback port.
+No production credentials, old volumes, scheduler or provider setup are needed.
+
+Direct plan check, replacing the example URL:
+
+```sh
+python3 scripts/ops/install_test_vps.py --public-url https://test.example.com --dry-run
+```
+
+After reviewing the plan, omit `--dry-run` to install. Use `--port` for a different
+free local port, `--rootless` for a rootless daemon and `--build-ca /path/to/approved-ca.pem`
+only for a trusted build CA outside the checkout. Preserve the printed private
+state directory on this host. If interrupted after target recording, use **5**
+or `--resume` with the identical checkout, Docker mode, URL, port and state directory.
+Omit the build CA on resume. If the identity check fails, stop and inspect the
+recorded state. Never repurpose an existing volume.
+
+Verify `curl -fsS http://127.0.0.1:18080/readyz` with the chosen port. Arrange
+restricted DNS, TLS and reverse proxy access separately. Verify HTTPS login and
+a saved test note after restart. The local rehearsal used emulated Docker
+commands with real services. Verify the actual engine, images and port isolation
+on the intended host. The menu does not authorize production rollout.
+
+## Deployment scope
+
 > **Status:** repository deployment assets are prepared; VPS/runtime acceptance remains unrun.
 > Observation/recovery runbook: [PR #27](https://github.com/Starck43/social-media-ai/pull/27), MERGED as `0234c21`; source baseline `10212b5e`.
 > GitGuardian and Kilo passed for head `a874ada`; eight tabletop cases remain unexecuted.
@@ -14,6 +122,9 @@ described below; migrations are explicit deployment steps, not API startup
 commands. Do not run old examples as a supposedly read-only migration diagnostic.
 
 ## Choose the correct startup path
+
+- [First installation on an empty database](#first-installation-on-an-empty-database)
+- [Upgrade an existing database from 0190 to 0191](#upgrade-an-existing-database-from-0190-to-0191)
 
 There is **no supported `dev` deployment profile for a server**. Use the isolated
 `staging` profile for remote pre-release validation; production is a separate,
@@ -41,10 +152,10 @@ The process uses the existing PostgreSQL and Redis services; it does not start
 them. It also does not start the separate scheduler/worker/messenger runtime.
 When that runtime is needed, start exactly one owner with `python -m app.runtime`.
 
-On API startup, `init_db()` calls SQLAlchemy `create_all`: it can create missing
-tables, but it does **not** apply Alembic migrations, and it does not seed the
-platform/workspace role and permission catalogs. Use this entry point only with a
-local development database, never a shared, staging or production DB.
+On API startup, `init_db()` validates the configured PostgreSQL schema and
+required runtime guards without creating tables, applying migrations, or seeding
+catalogs. Prepare the schema with the migration profile supported by the selected
+image before starting Uvicorn.
 
 On a fresh local database, seed the catalogs and create the first owner once,
 before opening `/register`:
@@ -448,6 +559,14 @@ SSH/VPN access path; public ingress/TLS and host provisioning are separate work.
 
 ### First installation on an empty database
 
+The [opt-in Initial profile](#initial-profile) creates the canonical schema
+on a new, empty PostgreSQL 16 database. Its explicit CLI instructions are for an
+isolated database; ordinary self-host and staging deploy scripts do not select
+that profile. The historical `alembic upgrade head` through `0191` does not retire
+the old schedule store on its own. Do not apply the empty-install procedure to
+an existing database. See [P7-T10](../tasks/p7-t10.md) for the separately scoped
+existing-database transition.
+
 A clean install has no platform/workspace roles, no permission catalog and no
 owner. The deploy runs `python -m scripts.setup.first_install` after the single
 Alembic upgrade and before the API starts. Its contract:
@@ -810,6 +929,8 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## Database Migration
 
+For an existing installation at `0190`, follow the [verified upgrade procedure](#upgrade-an-existing-database-from-0190-to-0191) before running any generic commands.
+
 **⚠️ Single Migrator Rule:** Never run `alembic upgrade` in parallel from multiple processes/containers. If you have multiple app instances (e.g., in Docker Compose with `scale`), only **one** should run migrations. The others must wait for it to complete.
 
 ```bash
@@ -826,11 +947,83 @@ alembic check
 
 **Multiple migration heads / unexpected revision: stop and escalate.**
 Do not choose a revision by its number or mark an unexecuted revision as applied.
-After Q-14, fresh schemas upgrade from the single `baseline_0118` revision. Existing
-databases that still record historical revisions need the reviewed transition below;
-`alembic upgrade head` cannot replay the removed history.
+The existing database must match the migration graph selected for the deployed
+image. If the revision is unexpected, multiple, or inconsistent, do not switch
+profiles or rerun first-install commands as recovery. The P7-T10 existing-dev
+procedure is separate from the opt-in Initial profile and is not performed by
+a normal deploy, owner bootstrap, or generic Alembic stamp.
+
+### Upgrade an existing database from 0190 to 0191
+
+Use a trusted checkout of the release with historical Alembic head `0191`.
+This prepares an already contracted T101 installation at `0190` by running
+the reviewed label migration. `0191` is a no-op. The separate clean-install
+profile `baseline_0191` is a different graph. Do not run Initial or stamp the
+working database. Older, mixed and unsupported installations need a separate
+upgrade plan.
+
+#### On the database host
+
+Run as a non-root user from the project root on macOS or Linux. Use the release Python 3.14 virtual environment with requirements.txt installed. Use the project's
+Python environment and configuration, including the original keys. Set
+`DB_SCHEMA=public` and a direct loopback `POSTGRES_URL` with explicit username,
+database and no query parameters. Check environment overrides first. Use a trusted
+database administrator with full backup access including pg_control_system,
+all schemas and sequences. PostgreSQL 15/16 UTF8 and matching PostgreSQL binaries
+(initdb, pg_ctl, createdb, pg_dump, pg_restore) must be on PATH. Allow space for
+a full archive and private cluster in /tmp. For a VPS, run inside the appropriate
+maintenance environment on that server. This is not a Compose orchestrator.
+
+```sh
+. .venv/bin/activate
+python -m scripts.ops.upgrade_existing
+python -m scripts.ops.upgrade_existing --rehearse
+```
+
+The interactive launcher offers choices 2 and 3. For a direct rehearsal use the explicit flag. Use only the trusted release checkout, including its Python
+dependencies. No npm publication or credentials in command arguments are needed.
+
+```sh
+npx --offline --yes ./scripts/ops/upgrade-cli --rehearse
+```
+
+Stop writers including workers, cron and API before applying. Verify the reported
+host, database, schema and skipped label count. Run the printed `--apply TARGET`
+command on the same host. For the npm launcher, replace TARGET with the exact
+value printed by the successful rehearsal.
+
+```sh
+npx --offline --yes ./scripts/ops/upgrade-cli --apply TARGET
+```
+
+Each apply takes a fresh full database archive, verifies
+its private socket-only restore, rehearses and compares all public table row
+fingerprints and sequences, and checks schema dumps including owners and grants.
+The script locks public tables and rechecks state before running the same Alembic
+step in a transaction. Only the marker and reviewed search label prefixes may
+change. Keep writers stopped until the post-commit check, login and access to
+encrypted records have been verified. Providers and application processes are
+never started by the script.
+
+#### Recover an existing database
+
+The archive path is printed during step 2. Protect the full database dump as
+sensitive data. Store the original role definitions, encryption keys and server
+configuration separately. A dump does not include cluster globals. Default
+directory is `~/.social-manager/backups`; use `--backups` outside the checkout
+to override it. Only use a completed archive from a successful restore rehearsal.
+On interruption or connection failure check the revision again before retrying.
+If the commit succeeded but verification failed, keep writers off. Validate
+`shasum -a 256 -c database.sha256` from the backup directory. Restore
+`pg_restore --exit-on-error -d EMPTY_RECOVERY_DB database.dump` to a separate
+empty target with the original roles, verify saved data and credentials, then
+switch the application connection deliberately. Never overwrite the original
+or guess a downgrade for populated search sources.
 
 ### Existing local public schema after Q-14
+
+**Historical reference only.** The Q-14 sequence below is not a recipe for
+P7-T10 or for a current routine deployment.
 
 The bridge applies the former 0118 forward delta (the empty `action_audit_events`
 table, guards and catalog registrations), aligns the task-action FK deletion rule and
@@ -880,6 +1073,51 @@ stop writers and investigate before retrying. Public migrations remain
 separately authorized even after successful test-schema validation.
 
 ---
+
+### Initial profile
+The normal `alembic upgrade head` path remains the historical graph. The
+separate `initial` profile starts a *new empty* PostgreSQL 16 UTF8 database
+at `baseline_0191`. It is not a migration or recovery path for an existing
+installation. Do not run these commands against an existing development,
+staging, production, or shared test database.
+
+For a disposable, freshly created database, stop application processes and
+other database clients. Configure `POSTGRES_URL` for that named database,
+`DB_SCHEMA=public`, and the normal application configuration for synthetic
+owner setup. Confirm the target before running, from the repository root:
+
+```bash
+.venv/bin/alembic --name initial upgrade head
+.venv/bin/alembic --name initial current
+.venv/bin/python -m scripts.setup.first_install
+```
+
+`current` must report `baseline_0191`. The initial revision installs a pinned
+schema-only artifact, two fixed social platforms and thirteen fixed scenario
+presets. Regular first-install setup still seeds the access catalogs and
+prompts for the first owner. It does not start the scheduler or any provider.
+Verify the API readiness separately with runtime disabled. Repeating the
+initial-profile upgrade at its head is an Alembic no-op, not a repair or reset
+for disabled, edited, or deleted catalog entries.
+
+Keep using the explicitly selected `initial` profile for Alembic on this
+disposable database; switching between graphs will not adopt a schema.
+No marker-stamping or downgrade procedure is provided. The clean installer
+refuses a nonempty or unsupported target. The surrounding offline deployment
+procedure is still required; the preflight checks are not an exclusion lock
+against other processes connecting later.
+
+
+#### Access bootstrap contract
+
+The `baseline_0191` revision is excluded from the shared post-migration model
+registrar. Immediately after the initial-profile upgrade, only the marker,
+two platform rows and thirteen scenario-template rows are populated. Access
+catalogs, role grants and the first owner belong to `scripts.setup.first_install`.
+A repeat initial-profile upgrade after bootstrap must preserve those records
+and sequence values. An opt-in PostgreSQL test in
+`tests/tooling/test_p7_t10_initial_postgres.py` checks this boundary against a
+separately provisioned exclusive private fixture; it never resets a database.
 
 ## Account bootstrap
 
@@ -1153,8 +1391,9 @@ staging/fault/restore exercises require their own approval and evidence.
 
 ## Update Procedure — separately authorized change, not incident triage
 
-The following historical sketch is not an automatic recovery action. Verify
-target/revision, migration plan, process ownership and in-flight deliveries; obtain
+The following historical sketch assumes the existing and deployed migration
+graphs match. It is not an automatic recovery action or a way to switch graphs.
+Verify target/revision, migration plan, process ownership and in-flight deliveries; obtain
 owner approval before executing installation/migration/restart commands. The
 supported staging/production Compose profiles run migrations only through the
 explicit deployment step; the older development Compose sketch still embeds a

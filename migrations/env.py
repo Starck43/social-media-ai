@@ -150,8 +150,11 @@ def on_version_apply(
         "0190",
         # Source display labels never reconcile the access catalog.
         "0191",
-        # Note threads are card-private storage, not a grant or catalog change.
+        # The fresh root seeds only its frozen reference rows; first_install owns access catalogs.
+        "baseline_0191",
+        # Note threads grant no new permissions on either lineage.
         "p22t160_task_note_threads",
+        "i_p22t160_note_threads",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

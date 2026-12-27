@@ -279,4 +279,6 @@ class MaxReader:
                 upper = oldest
             else:
                 self.public_coverage_limited = True
+        if getattr(source, "search_bounds", None):
+            source.search_full = self.public_coverage_limited
         return list(items.values())[:cap]

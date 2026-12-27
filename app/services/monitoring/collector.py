@@ -523,7 +523,15 @@ class ContentCollector:
                     source.params = original_params
 
             parent_count = min(len(provider_content or []), effective_limit)
-            parent_limit_reached = selection_limit_reached(provider_content or [], effective_limit)
+            scheduled = bool(getattr(source, "search_bounds", None))
+            if scheduled:
+                if getattr(source, "search_full", False) or len(provider_content or []) > effective_limit:
+                    return {"limit_reached": True}
+                if provider_content is None:
+                    return None
+                parent_limit_reached = False
+            else:
+                parent_limit_reached = selection_limit_reached(provider_content or [], effective_limit)
             content = list(provider_content or [])[:effective_limit]
 
             if not content:
@@ -757,7 +765,9 @@ class ContentCollector:
             staged = 0
             if stage_content:
                 stage_options = (
-                    {"raise_on_error": True} if run_dedup_enabled or derived_feed or max_reader is not None else {}
+                    {"raise_on_error": True}
+                    if scheduled or run_dedup_enabled or derived_feed or max_reader is not None
+                    else {}
                 )
                 staged = await self._stage_items(
                     stage_content,
@@ -806,7 +816,7 @@ class ContentCollector:
             # No analysis this run: the staged rows are the deliverable, left for
             # the separate `analyze` step to drain.
 
-            if not derived_feed:
+            if not derived_feed and not scheduled:
                 await Source.objects.update_last_checked(source.id)  # type: ignore[attr-defined]
 
             result = {
@@ -872,7 +882,7 @@ class ContentCollector:
             logger.error("collection_source_failed error_code=collection_operation_failed")
 
             # Send critical notification if available
-            if NOTIFICATIONS_AVAILABLE and not derived_feed:
+            if NOTIFICATIONS_AVAILABLE and not derived_feed and not getattr(source, "search_bounds", None):
                 try:
                     # Operator collection may be unscoped; the source owns this notification.
                     notification_tenant = getattr(source, "tenant_id", None)

@@ -96,6 +96,8 @@ async def collect_telegram_discovery(session, context, step, inputs, resources, 
                     ),
                 )
             except TaskStepUnavailable:
+                if getattr(context, "scheduled_task_id", None) is not None:
+                    raise
                 return False
             coverage.extend(result.coverage)
             for position, ref in zip(result.output, result.references, strict=True):

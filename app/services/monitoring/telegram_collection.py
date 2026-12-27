@@ -86,6 +86,10 @@ async def collect_personal_telegram(
     ) as batch:
         # Private trusted orchestration only; raw values never escape to an API.
         # Batch retention is bounded by the same owner/lifetime as admission.
+        if getattr(source, "search_full", False):
+            async with batch._admission():
+                pass
+            return {"limit_reached": True}
         content = list(batch._items)
         comments_summary = dict(batch._comments) if isinstance(batch._comments, dict) else None
         has_comments = any(item.get("content_type") == "comment" for item in content)
@@ -131,7 +135,7 @@ async def collect_personal_telegram(
                 collection_selection=result,
                 limit_count=limit,
                 limit_reached=len(content) >= limit,
-                derived_feed=derived_feed or global_search,
+                derived_feed=derived_feed or global_search or bool(getattr(source, "search_bounds", None)),
             )
         hashes = [] if dry_run else [item_hash(item) for item in content]
         selected_hashes = [] if dry_run else [item_hash(item) for item in analysis_content]
@@ -156,7 +160,7 @@ async def collect_personal_telegram(
         "content_count": len(content),
         "parent_count": parent_count,
         "limit_count": limit,
-        "limit_reached": parent_count >= limit,
+        "limit_reached": parent_count >= limit and not getattr(source, "search_bounds", None),
         "duplicate_count": duplicates,
         "new_items": new_count,
         "analyzed": bool(analyze and not dry_run and analysis_content),

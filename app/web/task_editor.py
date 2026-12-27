@@ -149,6 +149,7 @@ def _normalize_username(raw: str) -> str:
         "http://vk.com/",
         "https://m.vk.com/",
         "http://m.vk.com/",
+        "m.vk.com/",
         "vk.com/",
         "https://t.me/",
         "http://t.me/",
@@ -725,6 +726,9 @@ async def social_plan(session, identity, form, *, task_id=None):
             if not name:
                 raise ValueError("username_source_missing")
             provider = _address_platform(raw_token, platforms)
+            pattern = r"(?:-100[0-9]+|[a-z][a-z0-9_]{0,31})" if provider == "telegram" else r"[a-z0-9_][a-z0-9_.-]*"
+            if raw_token.startswith("@@") or not re.fullmatch(pattern, name, re.ASCII | re.I):
+                raise ValueError("username_source_missing")
             source = next(
                 (
                     source
@@ -855,8 +859,10 @@ async def social_plan(session, identity, form, *, task_id=None):
     scenario_id = str(form.get("scenario_id", "") or "").strip()
     scenario_defaults = await _scenario_defaults_for_id(session, identity[0], scenario_id)
     content_types, engagement_types = _selected_collection_details(form, scenario_defaults=scenario_defaults)
-    if platforms == ["max"]:
-        content_types, engagement_types = ["posts"], []
+    if "vk" not in platforms:
+        engagement_types = []
+        if "telegram" not in platforms:
+            content_types = ["posts"]
     parameters = {
         "collection": _collection(
             queries,

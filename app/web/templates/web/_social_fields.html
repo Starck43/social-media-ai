@@ -9,6 +9,7 @@
     {{ popover_select('city_id', id, [], values.get('city_id', plan.get('city_id')), 'Все города', label='Искать по городу', searchable=true) }}
     <button type="button" class="shell-icon-button task-editor-city-clear" aria-label="Очистить город" {% if not name %}hidden{% endif %}>{{ icon('close') }}</button>
 </div>
+<span class="task-editor-meta">Город уточняет поиск людей и сообществ ВКонтакте. Поиск по открытым публикациям не ограничен городом.</span>
 {% endmacro %}
 
 {% macro platforms(catalog, selected) %}
@@ -24,6 +25,7 @@
         <p role="status">Нет доступных платформ. <a href="/web/settings?tab=connections">Проверить подключения</a></p>
         {% endfor %}
     </div>
+    <p class="task-editor-meta" data-platform-required aria-live="polite" {% if selected %}hidden{% endif %}>Выберите хотя бы одну платформу.</p>
 </fieldset>
 {% endmacro %}
 
@@ -98,7 +100,7 @@
     <label class="task-editor-label">Поисковые фразы
         <textarea class="ui-control task-editor-input" name="queries" id="task-queries" rows="2" maxlength="10050" placeholder="Одна фраза на строку">{{ values.get('queries', plan.get('queries', '')) }}</textarea>
     </label>
-    <div class="task-editor-label">Совпадение фраз
+    <div class="task-editor-label" data-match-mode>Совпадение фраз
         {{ popover_select('queries_match', 'social-match', [('any','Любая из фраз',''), ('all','Все фразы','')], values.get('queries_match', plan.get('queries_match', 'any')), allow_empty=false, label='Совпадение фраз') }}
     </div>
     <p class="task-editor-meta" data-scope-hint aria-live="polite">Для каждой платформы выберите источники или укажите фразы для поиска.</p>
@@ -106,6 +108,7 @@
 {% endmacro %}
 
 {% macro period(current) %}
+<p class="task-editor-meta" data-period-error aria-live="polite" hidden></p>
 <div class="task-editor-label">Период сбора
     {{ popover_select('window_type', 'social-period', [('since','Начиная с',''), ('fixed','Между датами','')], current, allow_empty=false, label='Период сбора', input_attrs={'data-inline-window-type':''}) }}
 </div>
@@ -126,7 +129,7 @@
         {% set checked = (key == selected if selected is string else key in selected) if explicit else preset.get(key) %}
         <label class="ui-choice-control task-editor-type-chip">
             <input type="checkbox" name="{{ field }}" value="{{ key }}" {% if checked %}checked{% endif %}>{{ choice_check() }}
-            <span>{{ label }}</span>
+            <span>{{ label }}<span data-option-platforms></span></span>
         </label>
         {% endfor %}
     </div>

@@ -688,6 +688,18 @@
                 return;
             }
             if (event.submitter?.value === "scenario") return;
+            if (value("task_type") === "social" && ["publish", "save"].includes(event.submitter?.value)) {
+                form.dispatchEvent(new Event("task-editor:scope"));
+                const step = !selectedPlatforms().length ? "platform"
+                    : form.querySelector("[data-social-search]")?.dataset.scopeError ? "sources"
+                    : form.dataset.periodError ? "period" : "";
+                if (step) {
+                    event.preventDefault();
+                    showStep(step);
+                    validateSelection();
+                    return;
+                }
+            }
             if (event.submitter?.value === "publish" || event.submitter?.value === "save") {
                 clearSessionDraft();
             } else if (WIZARD_STEPS.has(active)) {

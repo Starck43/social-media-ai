@@ -211,7 +211,7 @@
 
     function notifyParentDirty() {
         const dirty = isFormDirty();
-        if (saveButton) saveButton.disabled = !dirty;
+        if (saveButton) saveButton.disabled = !dirty || Boolean(dirtyForm.dataset.collectionError);
         if (window.self !== window.top) {
             window.parent.postMessage({ type: "task-editor-dirty", dirty }, window.location.origin);
         }
@@ -441,10 +441,47 @@
         const addressToggle = addressRow.querySelector("[data-source-address-toggle]");
         const city = fields.querySelector("[data-vk-city-box], [data-inline-vk-city]");
         const tgDiscovery = fields.querySelector("[data-telegram-discovery]");
+        const owner = phrases.form;
+        const inline = fields.hasAttribute("data-inline-social-fields");
+        const platformHint = fields.querySelector("[data-platform-required]");
+        const period = fields.querySelector("[data-inline-period-box]");
+        const start = fields.querySelector('[name="start_date"]');
+        const end = fields.querySelector('[name="end_date"]');
+        const windowType = fields.querySelector('[name="window_type"]');
+        const matchMode = fields.querySelector("[data-match-mode]");
+        const addressPlatform = token => /^(?:@|-100|(?:https?:\/\/)?t\.me\/)/i.test(token) ? "telegram"
+            : /^(?:(?:https?:\/\/)?(?:m\.)?vk\.com\/|(?:club|public|event|id)\d+$)/i.test(token) ? "vk" : "";
+        const splitAddresses = () => addresses.value.trim().split(/[,\s]+/).filter(Boolean);
+        const parked = new Map();
+        let previousPlatforms;
         const pageSize = 6;
         let limit = pageSize;
         function syncSources() {
             const active = new Set([...fields.querySelectorAll('input[name="platforms"]:checked:enabled')].map(el => el.value));
+            if (previousPlatforms && previousPlatforms.some(key => !active.has(key))) {
+                const keep = [];
+                for (const token of splitAddresses()) {
+                    const key = addressPlatform(token) || (previousPlatforms.length === 1 ? previousPlatforms[0] : "");
+                    if (previousPlatforms.includes(key) && !active.has(key)) {
+                        if (!parked.has(key)) parked.set(key, []);
+                        parked.get(key).push(token);
+                    } else keep.push(token);
+                }
+                addresses.value = keep.join(", ");
+            }
+            for (const key of active) {
+                if (!parked.has(key)) continue;
+                addresses.value = [...splitAddresses(), ...parked.get(key)].join(", ");
+                parked.delete(key);
+            }
+            previousPlatforms = [...active];
+            const empty = !active.size;
+            if (platformHint) platformHint.hidden = !empty;
+            for (const box of [fields.querySelector("[data-sources-fieldset]"), section, period]) {
+                if (box) box.hidden = box.disabled = empty;
+            }
+            if (start) start.disabled = empty;
+            if (windowType) windowType.disabled = empty;
             const query = search?.value.trim().toLocaleLowerCase() || "";
             let visible = 0, matches = 0, selected = 0;
             const local = new Set();
@@ -452,10 +489,7 @@
                 const input = row.querySelector("input");
                 row.hidden = !active.has(row.dataset.sourcePlatform);
                 input.disabled = row.hidden;
-                if (row.hidden) {
-                    input.checked = false;
-                    continue;
-                }
+                if (row.hidden) continue;
                 visible++;
                 const match = (row.textContent + " " + row.dataset.sourcePlatform + " " +
                     (row.querySelector("[aria-label]")?.getAttribute("aria-label") || "")).toLocaleLowerCase().includes(query);
@@ -473,23 +507,52 @@
                 more.hidden = matches <= limit;
             }
             const labels = {vk: "ВКонтакте", telegram: "Telegram", max: "MAX"};
-            const onlyMax = active.size === 1 && active.has("max");
+            const addressEnabled = active.has("vk") || active.has("telegram");
             fields.querySelector("[data-max-setup]").hidden = !active.has("max");
-            addressRow.hidden = onlyMax;
-            if (addressToggle) addressToggle.disabled = onlyMax;
-            addresses.disabled = onlyMax || Boolean(addressToggle && !addressToggle.checked);
+            addressRow.hidden = !addressEnabled;
+            if (addressToggle) addressToggle.disabled = !addressEnabled;
+            addresses.disabled = !addressEnabled || Boolean(addressToggle && !addressToggle.checked);
             const engagement = fields.querySelector("[data-collection-details-box]");
-            if (engagement) engagement.hidden = engagement.disabled = onlyMax;
+            if (engagement) {
+                engagement.hidden = engagement.disabled = !addressEnabled;
+                for (const input of engagement.querySelectorAll('input[type="checkbox"]')) {
+                    const providers = [...active].filter(key => key === "vk" ||
+                        (key === "telegram" && input.value === "comments"));
+                    const label = input.closest("label");
+                    label.hidden = input.disabled = !providers.length;
+                    label.querySelector("[data-option-platforms]").textContent =
+                        active.size > 1 ? " · " + providers.map(key => labels[key]).join(", ") : "";
+                }
+            }
             let invalidAddress = false;
-            for (const address of (addresses.disabled ? "" : addresses.value).trim().toLowerCase().split(/[,\s]+/).filter(Boolean)) {
-                const provider = /^(?:@|-100|(?:https?:\/\/)?t\.me\/)/.test(address) ? "telegram"
-                    : /^(?:(?:https?:\/\/)?(?:m\.)?vk\.com\/|(?:club|public|event|id)\d+$)/.test(address) ? "vk"
-                    : active.size === 1 ? [...active][0] : "";
-                if (!active.has(provider)) invalidAddress = true;
+            for (const token of addresses.disabled ? [] : splitAddresses()) {
+                const provider = addressPlatform(token) || (active.size === 1 ? [...active][0] : "");
+                const name = token.replace(/^(?:@|(?:https?:\/\/)?(?:(?:m\.)?vk\.com|t\.me)\/)/i, "")
+                    .split(/[?#]/)[0].replace(/\/+$/, "");
+                const valid = provider === "telegram" ? /^(?:-100\d+|[a-z][a-z0-9_]{0,31})$/i.test(name)
+                    : /^[a-z0-9_][a-z0-9_.-]*$/i.test(name);
+                if (!valid || !active.has(provider)) invalidAddress = true;
                 else local.add(provider);
             }
             const global = [...active].filter(key => !local.has(key));
-            const hasPhrases = !!phrases.value.trim();
+            const lines = phrases.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+            const hasPhrases = lines.length > 0;
+            matchMode.hidden = lines.length < 2;
+            matchMode.querySelector('[name="queries_match"]').disabled = matchMode.hidden;
+            const badPhrases = lines.length > 50 || lines.some(line => [...line].length > 200);
+            const fixed = windowType?.value === "fixed";
+            if (end) {
+                end.disabled = empty || !fixed;
+                end.closest("label").hidden = !fixed;
+            }
+            const periodError = !empty && start && !start.value ? "Укажите дату начала сбора."
+                : fixed && !end?.value ? "Укажите дату окончания периода."
+                : fixed && end.value < start.value ? "Дата окончания не может быть раньше даты начала." : "";
+            const periodHint = fields.querySelector("[data-period-error]");
+            if (periodHint) {
+                periodHint.hidden = !periodError;
+                periodHint.textContent = periodError;
+            }
             if (city) {
                 city.hidden = !global.includes("vk");
                 for (const el of city.querySelectorAll("input")) el.disabled = city.hidden;
@@ -505,10 +568,22 @@
                     : (hasPhrases ? "поиск по доступным публикациям" : "выберите источники или введите фразы");
                 return labels[key] + " — " + action + ".";
             });
-            section.querySelector("[data-scope-hint]").textContent = invalidAddress ? addressHint
-                : hint.join(" ") || "Выберите платформу.";
-            section.dataset.scopeError = invalidAddress ? addressHint : global.includes("max") ? maxHint
+
+            section.dataset.scopeError = empty ? "Выберите хотя бы одну платформу."
+                : badPhrases ? "Укажите до 50 фраз по 200 символов каждая."
+                : invalidAddress ? addressHint : global.includes("max") ? maxHint
                 : (missing && !hasPhrases ? "Выберите источники или введите фразы для поиска (" + missing + ")." : "");
+            section.querySelector("[data-scope-hint]").textContent = section.dataset.scopeError || hint.join(" ");
+            const error = section.dataset.scopeError || periodError;
+            if (inline) {
+                owner.dataset.collectionError = error;
+                notifyParentDirty();
+            }
+            fields.dataset.periodError = periodError;
+            for (const [step, blocked] of [["platform", empty], ["sources", section.dataset.scopeError], ["period", periodError]]) {
+                const next = fields.querySelector('[data-task-step="' + step + '"] [data-task-next]');
+                if (next) next.disabled = Boolean(blocked);
+            }
             phrases.setCustomValidity("");
             addresses.setCustomValidity("");
         }
@@ -524,7 +599,7 @@
         });
         fields.addEventListener("input", event => {
             if (event.target === search) limit = pageSize;
-            if ([search, addresses, phrases].includes(event.target)) syncSources();
+            if ([search, addresses, phrases, start, end, windowType].includes(event.target)) syncSources();
         });
         fields.addEventListener("change", event => {
             if (event.target.name === "platforms") limit = pageSize;
@@ -577,6 +652,13 @@
         });
         const picker = city?.querySelector("[data-vk-cities-endpoint]");
         if (picker) bindVkCityLookup(picker);
+        if (inline) owner.addEventListener("submit", event => {
+            syncSources();
+            if (owner.dataset.collectionError) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        }, true);
         fields.addEventListener("task-editor:scope", syncSources);
         syncSources();
     }

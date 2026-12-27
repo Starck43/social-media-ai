@@ -166,7 +166,7 @@
             };
             const typeBaseline = typeSnapshot();
             const syncTypeDirty = () => {
-                typeSaveBtn.disabled = typeSnapshot() === typeBaseline;
+                typeSaveBtn.disabled = Boolean(form.dataset.collectionError) || typeSnapshot() === typeBaseline;
             };
             fields.addEventListener("input", syncTypeDirty);
             fields.addEventListener("change", syncTypeDirty);

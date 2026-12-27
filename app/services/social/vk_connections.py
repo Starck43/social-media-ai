@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from typing import Any, Mapping
 
 from sqlalchemy import and_
@@ -182,13 +183,24 @@ async def with_run_vk_renewal(transaction, *, wait_for_peer: bool = True):
 _outbound = ContextVar("canonical_vk_outbound", default=None)
 
 
+def vk_subject_digest(meta) -> str | None:
+    """Identity shared by search admission and the exact credential read."""
+    subject = str(meta.get("user_id")) if isinstance(meta, Mapping) else ""
+    if not 0 < len(subject) <= 20 or not subject.isascii() or not subject.isdigit() or int(subject) <= 0:
+        return None
+    return sha256(subject.encode()).hexdigest()
+
+
 @contextmanager
-def canonical_collection_renewal(recheck, pins):
+def canonical_collection_renewal(recheck, pins, *, search_sessions=None):
     """Only the already-authorized collect operation may retry credential resolution.
 
     No provider method has been called yet. Never re-run a dispatched step.
     """
-    token = _outbound.set((recheck, set(pins)))
+    subjects = None
+    if search_sessions is not None:
+        subjects = {key: search_sessions.get(str(key[2]), {}).get("subject") for key in pins}
+    token = _outbound.set((recheck, set(pins), subjects))
     try:
         yield
     finally:
@@ -378,6 +390,16 @@ async def _authorized_snapshot(
         )
     except Exception:
         raise _deny("vk_access_connection_unavailable") from None
+    outbound = _outbound.get()
+    if canonical_read and include_credential and selection.mode == "user" and outbound is not None:
+        # A browser login can replace the account on the same numeric pin
+        # after worker authorization. Check the very row reveal() will use,
+        # including the fresh lookup after an intervening OAuth renewal.
+        subjects = outbound[2]
+        if subjects is not None:
+            expected = subjects.get((tenant_id, actor_id, selection.credential_id))
+            if not expected or row is None or vk_subject_digest(row.meta) != expected:
+                raise _deny("vk_access_connection_changed")
     return snapshot, row, active_member_ids
 
 

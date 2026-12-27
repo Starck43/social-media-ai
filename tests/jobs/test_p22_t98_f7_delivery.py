@@ -16,7 +16,7 @@ from sqlalchemy import delete, select, update
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.hashing import get_password_hash
-from app.core.tenant_context import tenant_scope
+from app.core.tenant_context import TenantContextError, tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.jobs.lifecycle import cleanup_terminal_job_history
 from app.main import create_application
@@ -38,7 +38,7 @@ from app.services.commands.task_deletion import task_deletion_service
 from app.services.digest import canonical_delivery as module
 from app.services.digest.delivery_outcomes import DeliveryFailure
 from app.services.digest.job_delivery import _owned_job
-from app.services.digest.snapshot_factory import SnapshotError, create_snapshot_in_session, lock_digest_schedule
+from app.services.digest.snapshot_factory import create_snapshot_in_session, lock_digest_schedule
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
@@ -368,7 +368,7 @@ async def test_digest_claim_and_snapshot_check_different_schedule_conditions(wor
             today = datetime.now(timezone.utc).date()
             kwargs = dict(content="Synthetic", period="day", period_start=today, period_end=today)
             assert not await lock_digest_schedule(db, prepared.tenant, prepared.task)
-            with pytest.raises(SnapshotError, match="schedule unavailable"):
+            with pytest.raises(TenantContextError, match="Snapshot schedule unavailable in this workspace"):
                 await create_snapshot_in_session(db, agent_task_id=prepared.task, **kwargs)
             snapshot = await create_snapshot_in_session(db, **kwargs)
             assert (await db.get(DigestRun, snapshot.run_id)).agent_task_id is None
@@ -376,3 +376,75 @@ async def test_digest_claim_and_snapshot_check_different_schedule_conditions(wor
                 await JobManager().enqueue("digest.subscription", session=db)
             with pytest.raises(PermissionError, match="retired_schedule_reference"):
                 await JobManager().enqueue("digest", agent_task_id=prepared.task, session=db)
+
+
+async def test_missing_settled_batch_blocks_later_replay(workspace, prepared):
+    d = prepared
+    with workspace.scope():
+        await admit(d)
+        assert (await dispatch(d))["status"] == "done"
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(DigestSubscriptionBatch).filter_by(subscription_id=d.sid))
+            await db.execute(delete(Receipt).filter_by(subscription_id=d.sid))
+        stats = await module.tick(d.due + timedelta(days=1))
+        assert stats == {"due": 1, "failed": 1, "enqueued": 0}
+        d.send.assert_awaited_once()
+
+
+async def test_multipart_payer_revocation_stops_next_effect(workspace, prepared):
+    d = prepared
+
+    async def revoke(*args, **kwargs):
+        async with async_session_maker() as db, db.begin():
+            (await db.get(PersonalBillingAccount, d.account)).is_active = False
+        return {"outcome": "sent", "message_id": "synthetic"}
+
+    d.send.side_effect = revoke
+    with workspace.scope():
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AIAnalytics, d.analysis)).summary_data = {"summary": "Synthetic preview " * 450}
+        await admit(d)
+        assert (await dispatch(d))["status"] == "failed"
+        assert (await module.tick(d.due))["enqueued"] == 0
+        async with async_session_maker() as db:
+            receipt = await db.scalar(select(Receipt).filter_by(subscription_id=d.sid))
+            assert receipt.state == "hold"
+            run = await db.scalar(select(DigestRun).filter_by(tenant_id=d.tenant))
+            parts = run.delivery_state["targets"][0]["parts"]
+            assert len(parts) > 1 and parts[0]["status"] == "sent" and parts[1]["status"] == "pending"
+        d.send.assert_awaited_once()
+
+
+async def test_preview_is_bound_to_saved_content_and_actor(workspace, prepared):
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import permission_scope
+
+    d = prepared
+    with workspace.scope():
+        view = await request(d)
+        with permission_scope(workspace.other_user, member_grants=workspace_grants("owner")):
+            with pytest.raises(PermissionError):
+                await request(d, "confirm", view["confirmation"])
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AIAnalytics, d.analysis)).summary_data = {"summary": "changed"}
+        with pytest.raises(PermissionError):
+            await request(d, "confirm", view["confirmation"])
+        async with async_session_maker() as db:
+            assert not await db.scalar(select(Receipt.job_id).filter_by(subscription_id=d.sid))
+        d.send.assert_not_awaited()
+
+
+async def test_full_offboarding_cascades_proof_before_expiry(workspace, prepared):
+    d = prepared
+    with workspace.scope():
+        await admit(d)
+        preview = await task_deletion_service.preview(d.task, scope="series")
+        await task_deletion_service.confirm(d.task, scope="series", confirmation=preview.confirmation)
+        async with async_session_maker() as db:
+            proof = await db.scalar(select(Receipt).filter_by(subscription_id=d.sid))
+            assert proof.state == "cancelled" and proof.expires_at > datetime.now(timezone.utc)
+            # Rehearse the full offboarding FK path inside a rollback-only transaction.
+            await db.execute(delete(Tenant).filter_by(id=d.tenant))
+            assert not await db.scalar(select(Receipt.job_id).filter_by(subscription_id=d.sid))
+            await db.rollback()
+        d.send.assert_not_awaited()

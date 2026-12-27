@@ -579,7 +579,7 @@
                 owner.dataset.collectionError = error;
                 notifyParentDirty();
             }
-            fields.dataset.periodError = periodError;
+            fields.dataset.collectionPeriodError = periodError;
             for (const [step, blocked] of [["platform", empty], ["sources", section.dataset.scopeError], ["period", periodError]]) {
                 const next = fields.querySelector('[data-task-step="' + step + '"] [data-task-next]');
                 if (next) next.disabled = Boolean(blocked);

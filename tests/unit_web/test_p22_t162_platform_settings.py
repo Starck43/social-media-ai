@@ -92,7 +92,7 @@ def test_provider_matrix(wizard, width, theme):
         page.evaluate("""() => {
             const form = document.querySelector('#task-edit');
             window.submitted = 0;
-            form.addEventListener('submit', e => { e.preventDefault(); if (!e.defaultPrevented) return; submitted++; });
+            form.addEventListener('submit', e => { if (!e.defaultPrevented) submitted++; e.preventDefault(); });
             window.values = key => new FormData(form).getAll(key);
             window.setField = (key, val) => {
                 const el = document.querySelector('[name="'+key+'"]');
@@ -146,8 +146,17 @@ def test_provider_matrix(wizard, width, theme):
         page.locator("[data-source-address-toggle]").press("Space")
         page.fill("[name=usernames]", "https://example.com/no")
         assert page.locator("[data-social-search]").get_attribute("data-scope-error")
+        page.evaluate("document.querySelector('form').requestSubmit(document.querySelector('[data-task-save]'))")
+        assert page.evaluate("submitted") == 0
         page.fill("[name=usernames]", "vk.com/club123, @channel")
         assert not page.locator("[data-social-search]").get_attribute("data-scope-error")
+        page.evaluate("""() => {
+            const el = document.querySelector('[name=platforms][value=vk]');
+            el.click();
+            if(values('usernames')[0]!=='@channel')throw new Error('deselected address');
+            el.click();
+            if(!values('usernames')[0].includes('club123'))throw new Error('draft address');
+        }""")
         if wizard:
             page.click('[data-task-go="period"]')
         page.evaluate("setField('window_type','fixed')")
@@ -158,5 +167,7 @@ def test_provider_matrix(wizard, width, theme):
         assert not page.locator("[data-period-error]").is_visible()
         page.evaluate("setField('window_type','since')")
         assert not page.evaluate("values('end_date')")
+        page.evaluate("document.querySelector('form').requestSubmit(document.querySelector('[data-task-save]'))")
+        assert page.evaluate("submitted") == 1
         assert not errors
         browser.close()

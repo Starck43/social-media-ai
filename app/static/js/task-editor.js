@@ -692,7 +692,7 @@
                 form.dispatchEvent(new Event("task-editor:scope"));
                 const step = !selectedPlatforms().length ? "platform"
                     : form.querySelector("[data-social-search]")?.dataset.scopeError ? "sources"
-                    : form.dataset.periodError ? "period" : "";
+                    : form.dataset.collectionPeriodError ? "period" : "";
                 if (step) {
                     event.preventDefault();
                     showStep(step);

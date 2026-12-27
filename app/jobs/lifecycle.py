@@ -9,13 +9,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import String, and_, cast, delete, func, or_, select, update
+from sqlalchemy import String, and_, case, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import Job, Tenant
+from app.models import DigestRun, DigestSubscriptionBatch, Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.notifications.digest_subscription import DigestDeliveryReceipt
 from app.models.scheduling.maintenance import MaintenanceSchedule
@@ -186,6 +186,33 @@ async def _expire_batches(criteria, batch_size: int, now: datetime) -> int:
             count = len(removed)
             digests = [row.id for row in removed if row.job_type == "digest.canonical"]
             if digests:
+                # Only active subscription deduplication needs the settled identity set.
+                # Pruning drops all copies of frozen text, transport IDs and destinations.
+                batches = await db.scalars(
+                    select(DigestSubscriptionBatch)
+                    .where(
+                        DigestSubscriptionBatch.tenant_id == current_tenant_id(),
+                        DigestSubscriptionBatch.delivery_job_id.in_(digests),
+                    )
+                    .with_for_update()
+                )
+                runs = []
+                for batch in batches:
+                    if batch.run_id is not None:
+                        runs.append(batch.run_id)
+                    batch.delivery_job_id = batch.run_id = batch.generation = None
+                    if batch.status == "pending":
+                        batch.status = "failed"
+                        batch.analysis_ids = []
+                await db.flush()
+                if runs:
+                    await db.execute(
+                        delete(DigestRun).where(
+                            DigestRun.tenant_id == current_tenant_id(),
+                            DigestRun.id.in_(runs),
+                            DigestRun.agent_task_id.is_(None),
+                        )
+                    )
                 await db.execute(
                     update(DigestDeliveryReceipt)
                     .where(
@@ -193,7 +220,12 @@ async def _expire_batches(criteria, batch_size: int, now: datetime) -> int:
                         DigestDeliveryReceipt.job_id.in_(digests),
                         DigestDeliveryReceipt.expires_at.is_(None),
                     )
-                    .values(expires_at=now + timedelta(days=30))
+                    .values(
+                        expires_at=now + timedelta(days=30),
+                        state=case(
+                            (DigestDeliveryReceipt.state == "pending", "hold"), else_=DigestDeliveryReceipt.state
+                        ),
+                    )
                 )
         total += count
         if len(ids) < batch_size or count == 0:

@@ -73,6 +73,8 @@ class DigestSubscriptionBatch(Base, TenantScopedMixin, TimestampMixin):
     period_end: Mapped[date] = mapped_column(Date)
     analysis_ids: Mapped[list] = mapped_column(JSON, default=list)
     run_id: Mapped[int | None] = mapped_column(ForeignKey(f"{S}.digest_runs.id", ondelete="NO ACTION"))
+    # Cleared together with the snapshot when queue history is pruned.
+    delivery_job_id: Mapped[int | None] = mapped_column(unique=True)
     generation: Mapped[str | None] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(20), default="pending")
     error: Mapped[str | None] = mapped_column(Text)

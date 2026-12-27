@@ -126,6 +126,23 @@ async def _deleting_task_subscriptions(session, task_ids: list[int]):
 
         await require_retired_storage(session)
         canonical = [sub.id for sub in subscriptions if sub.schedule_id is None]
+        batch_jobs = select(DigestSubscriptionBatch.delivery_job_id).where(
+            DigestSubscriptionBatch.tenant_id == tenant_id, DigestSubscriptionBatch.subscription_id.in_(canonical)
+        )
+        receipt_jobs = select(Receipt.job_id).where(
+            Receipt.tenant_id == tenant_id, Receipt.subscription_id.in_(canonical)
+        )
+        # These jobs are not TaskRun children. Remove their actor and runtime metadata
+        # with the authorized subscription, including cancelled manual admissions.
+        await session.execute(
+            delete(Job).where(
+                Job.tenant_id == tenant_id,
+                Job.job_type == "digest.canonical",
+                Job.task_run_id.is_(None),
+                Job.agent_task_id.is_(None),
+                Job.id.in_(batch_jobs.union(receipt_jobs)),
+            )
+        )
         runs = list(
             await session.scalars(
                 select(DigestSubscriptionBatch.run_id).where(

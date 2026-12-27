@@ -15,6 +15,10 @@ def upgrade():
     schema = settings.DB_SCHEMA
     # T101's validated CHECK schedule_id IS NULL remains in place.
     op.alter_column("digest_subscriptions", "schedule_id", nullable=True, schema=schema)
+    op.add_column("digest_subscription_batches", sa.Column("delivery_job_id", sa.Integer), schema=schema)
+    op.create_unique_constraint(
+        "uq_digest_batch_delivery_job", "digest_subscription_batches", ["delivery_job_id"], schema=schema
+    )
     op.create_table(
         "digest_delivery_receipts",
         sa.Column("job_id", sa.Integer, primary_key=True, autoincrement=False),
@@ -54,4 +58,5 @@ def downgrade():
     ):
         raise RuntimeError("populated_digest_delivery_inverse_refused")
     op.drop_table("digest_delivery_receipts", schema=schema)
+    op.drop_column("digest_subscription_batches", "delivery_job_id", schema=schema)
     op.alter_column("digest_subscriptions", "schedule_id", nullable=False, schema=schema)

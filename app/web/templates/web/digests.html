@@ -68,7 +68,9 @@
             <button class="ui-button" type="submit">{{ 'Проверить статус' if sub.last_outcome in ['pending','verify'] else 'Отправить сейчас' }}</button>
         </form>
         {% endif %}
+        {% if sub.legacy_preview %}
         <a class="ui-control" href="/web/digests/preview?subscription_id={{ sub.id }}">Предпросмотр</a>
+        {% endif %}
     </div>
     {% if send_result and send_result.id == sub.id and sub.can_send %}
     <div class="mt-4 space-y-3" role="status">

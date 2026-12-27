@@ -18,6 +18,7 @@ from app.models import (
     DigestRun,
     DigestSubscription,
     DigestSubscriptionBatch,
+    Job,
     PersonalBillingAccount,
     TaskPlanRevision,
     Tenant,
@@ -279,6 +280,11 @@ async def send_now(db, sid, *, action="preview", confirmation=None):
 async def _admit(db, sid, action, now, confirmation=None):
     sub, identity, slot, proof, channel = await _locked(db, sid)
     phase = sub.protected_handoff["phase"]
+    if phase == "pending" and not await pending_delivery(db, sub, lock=True):
+        # A terminal/missing claim cannot remain cancellable or be re-admitted, even
+        # when the worker was disabled before it could persist its no-retry fence.
+        phase = "hold"
+        _save(sub, proof, phase)
     status = {"status": phase, "due": slot.due_at}
     if action == "scheduled" and now < slot.due_at:
         return status
@@ -369,12 +375,14 @@ async def _admit(db, sid, action, now, confirmation=None):
             state="pending",
         )
     )
+    batch.delivery_job_id = job.id
     sub.native_last_job_id = job.id
     _save(
         sub,
         proof,
         "pending",
         manual=action == "confirm",
+        pristine=_proof(run.delivery_state),
         snapshot=_proof(batch.id, batch.run_id, batch.generation, ids, content),
     )
     return {
@@ -385,11 +393,37 @@ async def _admit(db, sid, action, now, confirmation=None):
     }
 
 
-async def frozen(db, sub, slot):
+async def pending_delivery(db, sub, *, lock):
+    """Return true only for a matching unspent queue entry and pristine snapshot."""
+    query = select(Job).filter_by(
+        id=sub.native_last_job_id,
+        tenant_id=sub.tenant_id,
+        job_type=JOB_TYPE,
+        initiated_by_user_id=sub.creator_id,
+        task_run_id=None,
+        agent_task_id=None,
+        max_attempts=1,
+        finished_at=None,
+    )
+    job = await db.scalar((query.with_for_update() if lock else query).execution_options(populate_existing=True))
+    if not job or (job.status, job.attempts) not in (("pending", 0), ("running", 1)):
+        return False
+    try:
+        slot = DigestOccurrence(sub.period, sub.native_timezone, sub.native_due_at)
+        await frozen(db, sub, slot, lock=lock)
+    except (PermissionError, ValueError, KeyError):
+        return False
+    return True
+
+
+async def frozen(db, sub, slot, *, lock=True):
     start, end = slot.window
-    receipt = await db.scalar(
-        select(Receipt)
-        .filter_by(
+
+    async def read(query):
+        return await db.scalar((query.with_for_update() if lock else query).execution_options(populate_existing=True))
+
+    receipt = await read(
+        select(Receipt).filter_by(
             job_id=sub.native_last_job_id,
             tenant_id=sub.tenant_id,
             subscription_id=sub.id,
@@ -399,17 +433,19 @@ async def frozen(db, sub, slot):
             state=sub.protected_handoff["phase"],
             expires_at=None,
         )
-        .with_for_update()
     )
-    batch = await db.scalar(
-        select(DigestSubscriptionBatch)
-        .filter_by(
-            tenant_id=sub.tenant_id, subscription_id=sub.id, period_start=start, period_end=end, status="pending"
+    batch = await read(
+        select(DigestSubscriptionBatch).filter_by(
+            tenant_id=sub.tenant_id,
+            subscription_id=sub.id,
+            delivery_job_id=sub.native_last_job_id,
+            period_start=start,
+            period_end=end,
+            status="pending",
         )
-        .with_for_update()
     )
     _require(receipt and batch and batch.run_id and batch.generation)
-    run = await db.scalar(
+    run = await read(
         select(DigestRun).filter_by(
             tenant_id=sub.tenant_id,
             id=batch.run_id,
@@ -421,9 +457,11 @@ async def frozen(db, sub, slot):
     )
     _require(
         run
-        and sub.protected_handoff["snapshot"]
+        and sub.protected_handoff.get("snapshot")
         == _proof(batch.id, batch.run_id, batch.generation, batch.analysis_ids, run.content)
     )
+    if receipt.state == "pending":
+        _require(run.status == "pending" and sub.protected_handoff.get("pristine") == _proof(run.delivery_state))
     return receipt, batch, run
 
 

@@ -53,6 +53,9 @@ async def digest_preview(request: Request, subscription_id: int):
     """Saved task analyses only, without LLM or transport."""
     async with async_session_maker() as session:
         identity, subscription = await _subscription(session, subscription_id)
+        if subscription.schedule_id is None:
+            # Canonical previews must pass current owner, payer and target checks.
+            raise HTTPException(404, "Subscription preview unavailable")
         rows = await subscriptions._analyses(session, subscription, identity, datetime.now(timezone.utc))
         pending = await session.scalar(
             select(DigestSubscriptionBatch)
@@ -375,11 +378,17 @@ async def _center_data(session, identity):
                 "cancelled": "cancelled",
                 "skipped": "skipped",
             }.get(row.protected_handoff.get("phase"))
+            if outcome == "pending":
+                from app.services.digest.canonical_delivery import pending_delivery
+
+                if not await pending_delivery(session, row, lock=False):
+                    outcome = "verify"
             outcome_at = row.last_sent_at if outcome == "sent" else None
         result.append(
             {
                 "id": row.id,
                 "canonical": _canonical(row),
+                "legacy_preview": row.schedule_id is not None,
                 "can_send": _canonical(row)
                 and row.creator_id == identity[1]
                 and identity[2] == "owner"

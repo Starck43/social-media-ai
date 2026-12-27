@@ -32,7 +32,7 @@ async def _attempt(claim, step):
             job = await db.scalar(
                 select(Job).where(*JobManager._claim_predicates(Job, claim), Job.status == "running").with_for_update()
             )
-            delivery._require(job)
+            delivery._require(job and job.attempts == job.max_attempts == 1 and job.finished_at is None)
             record, batch, run = await delivery.frozen(db, sub, slot)
             targets = run.delivery_state["targets"]
             delivery._require(len(targets) == 1 and targets[0]["binding_id"] == channel.id)

@@ -71,9 +71,9 @@ def test_legacy_social_and_note_defaults_are_only_for_omitted_values():
     kind = catalog.TaskKind
     for default in (kind.SOCIAL, kind.MANUAL):
         assert task_editor.editor_kind({}, default=default) == default
-        for supported in ("social", "web", "mail", "crm", "manual"):
+        for supported in ("social", "web", "mail", "crm", "documents", "manual"):
             assert task_editor.editor_kind({"task_type": supported}, default=default) == kind(supported)
-        for unsupported in ("", "other", "MAIL", "documents", "local_gateway", None):
+        for unsupported in ("", "other", "MAIL", "local_gateway", None):
             with pytest.raises(ValueError):
                 task_editor.editor_kind({"task_type": unsupported}, default=default)
         with pytest.raises(ValueError):

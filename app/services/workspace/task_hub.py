@@ -673,6 +673,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "social": "Мониторинг соцсетей",
             "mail": "Мониторинг почты и переписки",
             "web": "Веб-исследование",
+            "documents": "Документы и файлы",
             "crm": "Работа с CRM",
             "work": "Задачи и календарь",
         }

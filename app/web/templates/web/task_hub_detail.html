@@ -730,6 +730,9 @@
                         </div>
 
                     </div>
+                    {% elif not plan_values.get('plan_readonly') and plan_values.get('task_type') == 'documents' %}
+                    <input type="hidden" name="disk_key" value="{{ plan_values.disk_key }}">
+                    <input type="hidden" name="disk_limit" value="{{ plan_values.disk_limit }}">
                     {% elif not plan_values.get('plan_readonly') %}
                     <input type="hidden" name="platform" value="{{ plan_values.get('platform', '') }}">
                     <input type="hidden" name="scenario_id" value="{{ plan_values.get('scenario_id', '') }}">

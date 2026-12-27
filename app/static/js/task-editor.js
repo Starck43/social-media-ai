@@ -44,11 +44,12 @@
         // Explicit source launches must neither restore nor overwrite a separate new-task draft.
         const sourceLaunch = !form.dataset.taskId && form.querySelector('input[name="source_ids"]:checked');
         const draftStorageKey = `task-wizard-draft:${form.dataset.taskId || "new"}`;
-        const WIZARD_STEPS = new Set(["type", "web", "mail", "crm", "work", "platform", "sources", "period", "scenario", "schedule"]);
+        const WIZARD_STEPS = new Set(["type", "web", "mail", "documents", "crm", "work", "platform", "sources", "period", "scenario", "schedule"]);
         const DRAFT_FIELDS = [
             "web_mode", "web_query", "web_urls", "web_max_results", "web_fetch_top_n",
             "web_max_bytes", "web_timeout_seconds", "web_save_evidence",
             "web_data_boundary", "web_scenario_id", "web_target_brands", "web_target_competitors", "web_target_hashtags", "web_target_influencer_names", "web_target_keywords_list", "web_target_topic_list", "web_result_hint",
+            "disk_key", "disk_limit",
             "work_scope", "work_status", "work_query", "work_max_items",
             "task_type", "platform", "platforms", "source_ids", "usernames",
             "queries", "queries_match", "city", "city_id",
@@ -209,6 +210,10 @@
             if (type === "manual") {
                 return [{ id: "type", label: "Тип задачи" }];
             }
+            if (type === "documents") {
+                return [{id: "type", label: "Тип задачи"}, {id: "documents", label: "Папка диска"},
+                    {id: "schedule", label: "Расписание"}];
+            }
             if (type === "web") {
                 return [{id: "type", label: "Тип задачи"}, {id: "web", label: "Веб-исследование"},
                     {id: "schedule", label: "Расписание"}];
@@ -280,7 +285,43 @@
             });
         }
 
+        const refreshDisks = form.querySelector("[data-refresh-disks]");
+        const diskStatus = form.querySelector("[data-disk-status]");
+        async function reloadDisks() {
+            if (!refreshDisks || refreshDisks.disabled) return;
+            refreshDisks.disabled = true;
+            try {
+                const response = await fetch("/web/tasks/eligible-sources?task_kind=documents", {
+                    cache: "no-store", redirect: "error", mode: "same-origin",
+                });
+                if (!response.ok) throw new Error();
+                const {sources, truncated} = await response.json();
+                const selected = form.querySelector('[name="disk_key"]:checked')?.value;
+                const template = form.querySelector("[data-disk-row]");
+                const rows = sources.map(source => {
+                    const row = template.content.firstElementChild.cloneNode(true);
+                    const input = row.querySelector("input");
+                    input.value = source.disk_key;
+                    input.checked = selected === source.disk_key;
+                    row.querySelector(".task-editor-source-name").textContent = source.disk_name;
+                    return row;
+                });
+                form.querySelector("[data-disk-list]").replaceChildren(...rows);
+                diskStatus.textContent = !rows.length ? "Нет доступных папок. Проверьте подключение." :
+                    truncated ? "Показана часть подключений." : "";
+            } catch {
+                diskStatus.textContent = "Не удалось обновить список. Попробуйте ещё раз.";
+            } finally {
+                refreshDisks.disabled = false;
+            }
+        }
+        refreshDisks?.addEventListener("click", reloadDisks);
+        document.getElementById("source-connect-dialog")?.addEventListener("close", () => {
+            if (active === "documents") reloadDisks();
+        });
+
         function updateChoices() {
+            if (field("disk_limit")) field("disk_limit").disabled = value("task_type") !== "documents";
             const calendarConnectors = form.querySelector("[data-work-calendar-connectors]");
             if (calendarConnectors) calendarConnectors.hidden = value("work_scope") !== "calendar";
             const platforms = selectedPlatforms();
@@ -318,7 +359,7 @@
                 if (endInput) endInput.disabled = windowType !== "fixed";
             }
             const save = form.querySelector("[data-task-save]");
-            if (save) save.value = ["social", "mail", "web", "crm", "work"].includes(value("task_type")) ? "publish" : "save";
+            if (save) save.value = ["social", "mail", "web", "crm", "work", "documents"].includes(value("task_type")) ? "publish" : "save";
             const schedule = form.querySelector("[data-schedule-fields]");
             if (!schedule) return;
             const legacyTime = schedule.querySelector("[data-schedule-time]");
@@ -337,7 +378,7 @@
                 socialOnlyOpt.hidden = !isSocialTask;
                 socialOnlyOpt.disabled = !isSocialTask;
             }
-            const isWeb = ["web", "crm", "work"].includes(value("task_type"));
+            const isWeb = ["web", "crm", "work", "documents"].includes(value("task_type"));
             for (const box of form.querySelectorAll("[data-digest-field], [data-digest-note]")) box.hidden = isWeb;
             const digestInput = field("digest_period");
             if (digestInput && isWeb) digestInput.value = "no";
@@ -383,6 +424,7 @@
             }
             if (value("task_type") === "web") details.push("Веб-исследование");
             if (value("task_type") === "mail") details.push("Почта и переписка");
+            if (value("task_type") === "documents") details.push("Документы и файлы");
             if (value("task_type") === "crm") details.push("Работа с CRM");
             if (value("task_type") === "work") details.push("Задачи и календарь");
             summary.textContent = details.join(" · ");
@@ -409,6 +451,13 @@
 
         function validateSelection() {
             const platforms = selectedPlatforms();
+            if (active === "documents") {
+                if (!form.querySelector('[name="disk_key"]:checked')) {
+                    diskStatus.textContent = "Выберите папку диска.";
+                    return false;
+                }
+                if (!field("disk_limit").reportValidity()) return false;
+            }
             if (active === "platform" && !platforms.length) {
                 const first = form.querySelector('input[name="platforms"], input[name="platform"]');
                 if (first) {
@@ -463,11 +512,14 @@
             if (button.hasAttribute("data-task-next") && !validateSelection()) return;
             let target = button.dataset.taskGo;
             if (active === "type" && button.hasAttribute("data-task-next")) {
-                target = {manual: "main", mail: "mail", web: "web", crm: "crm", work: "work", social: "platform"}[value("task_type")] || "main";
+                target = {manual: "main", documents: "documents", mail: "mail", web: "web", crm: "crm", work: "work", social: "platform"}[value("task_type")] || "main";
             }
             if (active === "type" && target === "main" && !form.querySelector("#create-title") && form.dataset.taskReturnCard) {
                 window.location.assign(form.dataset.taskReturnCard);
                 return;
+            }
+            if (active === "schedule" && value("task_type") === "documents" && button.classList.contains("task-editor-back")) {
+                target = "documents";
             }
             if (active === "schedule" && value("task_type") === "mail" && !button.hasAttribute("data-task-next")) {
                 target = "mail";

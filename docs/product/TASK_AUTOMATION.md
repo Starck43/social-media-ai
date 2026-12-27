@@ -347,7 +347,7 @@ In the historical migration chain, run the retirement step only at `0188` or
 `0189` and only on a target that satisfies the offline operator's checks. Do not
 run a fresh database straight to the historical `head` before physical retirement;
 the operator refuses `0190` and later. For the new baseline work and separate
-existing-database transition, see [P7-T10](../tasks/p7-t10.md). A revision number
+existing-database transition, see [P7-T10](../audit/p7/p7-t10.md). A revision number
 alone does not prove physical retirement.
 
 ## What stays untouched

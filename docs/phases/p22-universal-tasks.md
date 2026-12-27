@@ -207,4 +207,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 157. [P22-T157](../audit/p22/p22-t157.md) — DONE 2026-12-26. Retired obsolete schedule readers and verified canonical job settlement at `6121b3d1b`.
 158. [P22-T158](../audit/p22/p22-t158.md) — DONE 2026-12-26. Per-platform social collection, entity-only catalog and explicit MAX bot chats at `f2886d324`.
 160. [P22-T160 — Task note replies, edits and deletion](../tasks/p22-t160.md).
-162. [P22-T162](../tasks/p22-t162.md) — Adapt collection settings to selected social platforms in the wizard and task sidebar.
+162. [P22-T162](../audit/p22/p22-t162.md) — Platform-aware wizard and collection sidebar, DONE 2026-12-27.

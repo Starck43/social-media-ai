@@ -56,11 +56,12 @@ async def _login(role=None):
             SELECT current_database() = 't105_history' AND inet_server_addr() IS NULL
               AND current_setting('listen_addresses') = ''
               AND current_setting('cluster_name') = 't105_private_history'
-              AND current_setting('unix_socket_directories') = $1 AND session_user = $2
+              AND session_user = $1
         """,
-            socket,
             name,
         )
+        if role is None:
+            assert await db.fetchval("SHOW unix_socket_directories") == socket
         yield db
     finally:
         await db.close()
@@ -173,8 +174,11 @@ async def _attest(history, case):
     async with _login("issuer") as db:
         if case == "revoked":
             await db.execute("INSERT INTO test_schema.t105_revoked VALUES ($1)", generation)
-        if case == "rotation":
-            await db.execute(stmt, uuid4(), checkpoint, principal, 41, "newsfeed.search", timedelta(minutes=5))
+        if case in ("rotation", "revoked_successor"):
+            successor = uuid4()
+            await db.execute(stmt, successor, checkpoint, principal, 41, "newsfeed.search", timedelta(minutes=5))
+            if case == "revoked_successor":
+                await db.execute("INSERT INTO test_schema.t105_revoked VALUES ($1)", successor)
     return ticket
 
 
@@ -211,6 +215,7 @@ async def _tick(workspace, history):
         "expired_grant",
         "revoked",
         "rotation",
+        "revoked_successor",
         "withdrawn",
         "version",
         "membership",

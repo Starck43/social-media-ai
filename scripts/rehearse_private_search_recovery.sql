@@ -132,10 +132,10 @@ WHERE h.terminal AND c.first_unused
     AND NOT EXISTS (SELECT FROM test_schema.t105_settlement x
                     WHERE x.checkpoint = c.checkpoint AND x.ledger_id <> l.ledger_id)
     AND NOT EXISTS (SELECT FROM test_schema.t105_consent x WHERE x.checkpoint = c.checkpoint
-                    AND x.generation <> a.generation
-                    AND NOT EXISTS (SELECT FROM test_schema.t105_revoked y WHERE y.generation = x.generation));
+                    AND x.generation <> a.generation);
 
--- SHARE recursively fences the joined evidence and phantoms in this private
+-- Any second generation fences the original checkpoint, even if later revoked.
+-- SHARE ROW EXCLUSIVE recursively fences the joined evidence and phantoms in this private
 -- cluster. UPDATE on an inherently non-updatable view permits that LOCK on PG16
 -- without granting the broker UPDATE or SELECT on the underlying app tables.
 GRANT SELECT, UPDATE ON test_schema.t105_review TO t105_broker;

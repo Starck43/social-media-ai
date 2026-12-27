@@ -667,14 +667,21 @@ class TaskRunService:
         from app.services.task_search_recovery import is_scheduled_search, search_snapshot
 
         search = None
+        effective_at = occurrence_at
         if is_scheduled_search(admitted.plan):
+            from app.services.task_run_triggers import schedule_cutoff
+
+            # A late poll may still admit the final eligible occurrence.
+            # Its collection horizon cannot extend past the task deadline.
+            cutoff = schedule_cutoff(task)
+            effective_at = min(now, cutoff) if cutoff is not None else now
             search = await search_snapshot(session, stored, admitted.plan, occurrence_at)
         return await _insert_run(
             session,
             task=task,
             admitted=admitted,
             principal_id=principal.id,
-            effective_at=now if search else occurrence_at,
+            effective_at=effective_at,
             search=search,
             fingerprint=fingerprint,
             trigger_id=stored.id,

@@ -2,8 +2,9 @@
 
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import FastAPI
@@ -302,3 +303,35 @@ async def test_login_cannot_bypass_changed_grant(search, workspace, monkeypatch)
     async with async_session_maker() as db:
         trigger = await db.get(TaskTrigger, search.trigger)
         assert not trigger.enabled and trigger.search_from == search.start
+
+
+@pytest.mark.parametrize("all_day", [False, True])
+async def test_late_tick_collects_last_eligible_occurrence_only_until_deadline(search, monkeypatch, all_day):
+    cutoff = search.due + timedelta(days=1)
+    async with async_session_maker() as db, db.begin():
+        task = await db.get(Task, search.task)
+        if all_day:
+            task.timezone = "Asia/Tokyo"
+            zone = ZoneInfo(task.timezone)
+            task.due_date = cutoff.astimezone(zone).date()
+            cutoff = datetime.combine(task.due_date, time.max, zone).astimezone(timezone.utc)
+        else:
+            task.due_at = cutoff
+    calls = []
+
+    async def wall(_client, method, params, **kwargs):
+        assert method == "wall.get" and params["access_token"] == "test-access-1"
+        calls.append((params["start_time"], params["end_time"]))
+        return {"response": {"count": 0, "items": []}}
+
+    monkeypatch.setattr(BaseClient, "_make_request", wall)
+    assert (await _tick(search))["enqueued"] == 1
+    (run,) = await _jobs(search)
+    assert run.occurrence_at == search.due and run.effective_at == cutoff
+    assert await _execute(search, run) == "done"
+    assert calls == [(int(search.start.timestamp()), int(cutoff.timestamp()))]
+    assert (await _tick(search))["enqueued"] == 0
+    async with async_session_maker() as db:
+        trigger = await db.get(TaskTrigger, search.trigger)
+        assert not trigger.enabled and trigger.search_from == cutoff.replace(microsecond=0)
+        assert (await db.get(Task, search.task)).status == "done"

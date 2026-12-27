@@ -341,8 +341,8 @@ def execute(args):
         c.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         identity = c.execute(text("""SELECT current_database(),inet_server_port(),host(inet_server_addr()),
                     current_setting('server_version_num')::int,current_setting('server_encoding'),
-                    current_setting('lc_collate'),current_setting('lc_ctype'),system_identifier
-                    FROM pg_control_system()""")).one()
+                    datcollate,datctype,system_identifier
+                    FROM pg_control_system(), pg_database WHERE datname=current_database()""")).one()
         require(
             identity[0] == url.database
             and identity[1] == (url.port or 5432)

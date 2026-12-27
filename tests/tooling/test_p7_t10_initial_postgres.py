@@ -162,7 +162,7 @@ def test_real_initial_keeps_access_bootstrap_separate_and_repeat_preserves_it():
             )
             assert completed.returncode == 0, completed.stdout + completed.stderr
 
-        upgrade = ("-m", "alembic", "--name", "initial", "upgrade", "head")
+        upgrade = ("-m", "alembic", "--name", "initial", "upgrade", "baseline_0191")
         run(*upgrade)
         with engine.connect() as connection:
             rows, _sequences = _snapshot(connection)
@@ -219,5 +219,23 @@ asyncio.run(main())
         run(*upgrade)
         with engine.connect() as connection:
             assert _snapshot(connection) == before
+
+        run("-m", "alembic", "--name", "initial", "upgrade", "head")
+        with engine.connect() as connection:
+            rows, sequences = _snapshot(connection)
+            assert sequences == before[1]
+            assert {k: v for k, v in rows.items() if k != "alembic_version"} == {
+                k: v for k, v in before[0].items() if k != "alembic_version"
+            }
+            assert connection.scalars(text("SELECT version_num FROM public.alembic_version")).all() == [
+                "i_p22t160_note_threads"
+            ]
+            assert connection.execute(
+                text("SELECT reply_to_id, updated_at FROM public.task_notes")
+            ).all() == []
+        run("-m", "alembic", "--name", "initial", "downgrade", "baseline_0191")
+        with engine.connect() as connection:
+            assert _snapshot(connection) == before
+        run("-m", "alembic", "--name", "initial", "upgrade", "head")
     finally:
         engine.dispose()

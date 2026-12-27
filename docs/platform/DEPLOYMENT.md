@@ -955,7 +955,10 @@ a normal deploy, owner bootstrap, or generic Alembic stamp.
 
 ### Upgrade an existing database from 0190 to 0191
 
-Use a trusted checkout of the release with historical Alembic head `0191`.
+Use a trusted, pinned checkout of the release with historical Alembic head
+`0191` for the P7-T11 command below. Newer historical releases need a separate
+normal forward upgrade after the verified 0191 step; this 0191 tool intentionally
+refuses a newer target.
 This prepares an already contracted T101 installation at `0190` by running
 the reviewed label migration. `0191` is a no-op. The separate clean-install
 profile `baseline_0191` is a different graph. Do not run Initial or stamp the
@@ -1077,8 +1080,9 @@ separately authorized even after successful test-schema validation.
 ### Initial profile
 The normal `alembic upgrade head` path remains the historical graph. The
 separate `initial` profile starts a *new empty* PostgreSQL 16 UTF8 database
-at `baseline_0191`. It is not a migration or recovery path for an existing
-installation. Do not run these commands against an existing development,
+from the frozen `baseline_0191` revision. Later migrations in this profile
+are forward-only within this lineage, not a conversion path for installations
+on the historical graph. Do not run these fresh-install commands against an existing development,
 staging, production, or shared test database.
 
 For a disposable, freshly created database, stop application processes and
@@ -1092,7 +1096,9 @@ owner setup. Confirm the target before running, from the repository root:
 .venv/bin/python -m scripts.setup.first_install
 ```
 
-`current` must report `baseline_0191`. The initial revision installs a pinned
+`current` must report this release’s Initial head, `i_p22t160_note_threads`.
+That forward revision adds task-note thread fields without altering the frozen
+baseline. The initial revision installs a pinned
 schema-only artifact, two fixed social platforms and thirteen fixed scenario
 presets. Regular first-install setup still seeds the access catalogs and
 prompts for the first owner. It does not start the scheduler or any provider.

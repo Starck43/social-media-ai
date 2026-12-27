@@ -308,8 +308,106 @@
         const older = notes.querySelector("[data-notes-older]");
         const latest = notes.querySelector("[data-notes-latest]");
         const template = notes.querySelector("[data-note-template]");
+        const editor = notes.querySelector("[data-note-editor]");
+        const draftBody = editor.querySelector("[data-note-editor-body]");
+        const draftTitle = editor.querySelector("[data-note-editor-title]");
+        const draftPreview = editor.querySelector("[data-note-editor-preview]");
+        const draftSubmit = editor.querySelector("[data-note-editor-submit]");
+        const draftCancel = editor.querySelector("[data-note-editor-cancel]");
         let generation = 0;
-        register(notes, opener, () => loadHistory());
+        let noteBusy = false;
+        let draft = null;
+        register(notes, opener, () => {
+            cancelDraft();
+            loadHistory();
+        });
+
+        function cancelDraft(restore = false) {
+            const trigger = draft?.trigger;
+            draft = null;
+            editor.hidden = true;
+            editor.reset();
+            draftPreview.textContent = "";
+            if (restore && trigger?.isConnected) trigger.focus();
+        }
+
+        function beginDraft(item, mode, trigger) {
+            if (noteBusy) return;
+            draft = { item, mode, trigger };
+            draftTitle.textContent = mode === "reply"
+                ? (item.team ? "Ответ для команды" : "Ответ в личных заметках")
+                : "Изменить заметку";
+            draftPreview.textContent = mode === "reply" ? item.body.replace(/\s+/g, " ").slice(0, 120) : "";
+            draftPreview.hidden = mode !== "reply";
+            draftSubmit.textContent = mode === "reply" ? "Отправить ответ" : "Сохранить изменения";
+            draftBody.value = mode === "edit" ? item.body : "";
+            editor.hidden = false;
+            draftBody.focus();
+        }
+
+        async function mutateNote(url, method, data) {
+            if (noteBusy) return;
+            noteBusy = true;
+            const token = ++generation;
+            draftSubmit.disabled = draftCancel.disabled = draftBody.disabled = older.disabled = latest.disabled = true;
+            try {
+                const response = await fetch(url, { method, body: data, cache: "no-store" });
+                if (response.status === 409) {
+                    if (token === generation && active === notes) {
+                        status.textContent = "Заметка уже изменилась. Откройте актуальную версию перед правкой.";
+                    }
+                    return;
+                }
+                if (!response.ok) throw new Error();
+                const page = await response.json();
+                if (token !== generation || active !== notes) return;
+                cancelDraft();
+                renderHistory(page);
+                if (!page.focus) (list.firstElementChild || notes.querySelector("[data-task-context-close]")).focus();
+            } catch {
+                if (token === generation && active === notes) {
+                    status.textContent = "Не удалось подтвердить изменение. Проверьте историю.";
+                }
+            } finally {
+                noteBusy = false;
+                draftSubmit.disabled = draftCancel.disabled = draftBody.disabled = older.disabled = latest.disabled = false;
+            }
+        }
+
+        function noteMutationData() {
+            const data = new FormData();
+            data.set("_csrf", form.elements.namedItem("_csrf").value);
+            return data;
+        }
+
+        draftCancel.addEventListener("click", () => cancelDraft(true));
+        editor.addEventListener("submit", event => {
+            event.preventDefault();
+            if (noteBusy || !draft || !draftBody.value.trim()) return;
+            const { item, mode } = draft;
+            const data = noteMutationData();
+            data.set("body", draftBody.value);
+            if (mode === "reply") {
+                data.set("reply_to_id", item.id);
+                if (item.team) data.set("team", "on");
+                mutateNote(form.action, "POST", data);
+            } else {
+                data.set("edit_version", item.edit_version);
+                mutateNote(form.action + "/" + encodeURIComponent(item.id), "PATCH", data);
+            }
+        });
+
+        async function confirmDelete(item) {
+            if (noteBusy || typeof globalThis.uiConfirm !== "function") return;
+            const token = generation;
+            const confirmed = await globalThis.uiConfirm({
+                title: "Удалить заметку?",
+                message: "Текст заметки будет удалён безвозвратно. Ответы останутся, но без цитаты и ссылки.",
+                label: "Удалить",
+            });
+            if (!confirmed || active !== notes || token !== generation || noteBusy) return;
+            mutateNote(form.action + "/" + encodeURIComponent(item.id), "DELETE", noteMutationData());
+        }
 
         function clearHistory() {
             generation++;
@@ -334,7 +432,29 @@
                 const link = entry.querySelector("a");
                 link.textContent = item.created_at;
                 link.href = "?tab=manage&note=" + encodeURIComponent(item.id);
-                entry.querySelector("p").textContent = item.body;
+                entry.querySelector(".task-note-body").textContent = item.body;
+                entry.querySelector("[data-note-edited]").hidden = !item.edited;
+                entry.querySelector(".task-note-actions").hidden = !(item.edited || item.can_reply || item.can_change);
+                const quote = entry.querySelector("[data-note-quote]");
+                if (item.reply) {
+                    quote.hidden = false;
+                    quote.textContent = item.reply.excerpt;
+                    quote.setAttribute("aria-label", "К исходной заметке: " + item.reply.excerpt);
+                    quote.addEventListener("click", () => {
+                        if (noteBusy) return;
+                        cancelDraft();
+                        loadHistory({ note: item.reply.id });
+                    });
+                }
+                const reply = entry.querySelector("[data-note-reply]");
+                reply.hidden = !item.can_reply;
+                reply.addEventListener("click", () => beginDraft(item, "reply", reply));
+                const edit = entry.querySelector("[data-note-edit]");
+                edit.hidden = !item.can_change;
+                edit.addEventListener("click", () => beginDraft(item, "edit", edit));
+                const remove = entry.querySelector("[data-note-delete]");
+                remove.hidden = !item.can_change;
+                remove.addEventListener("click", () => confirmDelete(item));
                 if (item.id === page.focus) target = entry;
                 batch.append(entry);
             }
@@ -372,11 +492,14 @@
             }
         }
         older.addEventListener("click", () => loadHistory({ before: older.dataset.before }));
-        latest.addEventListener("click", () => loadHistory());
+        latest.addEventListener("click", () => {
+            cancelDraft();
+            loadHistory();
+        });
 
         form.addEventListener("submit", async event => {
             event.preventDefault();
-            if (submit.disabled) return;
+            if (submit.disabled || noteBusy) return;
             const data = new FormData(form);
             if (!data.get("body").trim()) {
                 error.textContent = "Введите текст заметки.";

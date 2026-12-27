@@ -42,6 +42,7 @@ SELECT pg_catalog.json_build_object('revisions',
 COMMIT;
 """
 INITIAL = ("alembic", "--name", "initial", "upgrade", "head")
+EXPECTED_INITIAL_REVISION = "i_p22t160_note_threads"
 HEALTH_WAIT_SECONDS = 120
 COMPOSE_PROCESS_TIMEOUT_SECONDS = 135
 IMAGE_ID = re.compile(r"sha256:[a-f0-9]{64}")
@@ -341,8 +342,8 @@ class Install:
 
     def owner_state(self, pin):
         state = self.probe(pin["db"], OWNER_PROBE)
-        if state["revisions"] != ["baseline_0191"]:
-            raise Refusal("Only the exact Initial baseline is supported; there is no adoption.")
+        if state["revisions"] != [EXPECTED_INITIAL_REVISION]:
+            raise Refusal("Only this release's exact Initial head is supported; there is no adoption.")
         if state["owners"] == 1:
             return "present"
         if state["accounts"] == 0 and state["owners"] == 0:

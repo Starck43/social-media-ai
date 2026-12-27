@@ -16,9 +16,12 @@ def test_only_explicit_graph_uses_new_root():
     path = str(ROOT / "alembic.ini")
     legacy = ScriptDirectory.from_config(Config(path))
     initial = ScriptDirectory.from_config(Config(path, ini_section="initial"))
-    assert legacy.get_heads() == ["0191"]
+    assert legacy.get_heads() == ["p22t160_task_note_threads"]
+    assert legacy.get_revision(legacy.get_current_head()).down_revision == "0191"
     assert legacy.get_bases() == ["baseline_0118"]
-    assert initial.get_heads() == initial.get_bases() == ["baseline_0191"]
+    assert initial.get_bases() == ["baseline_0191"]
+    assert initial.get_heads() == ["i_p22t160_note_threads"]
+    assert initial.get_revision(initial.get_current_head()).down_revision == "baseline_0191"
 
 
 def test_exact_artifact_uses_local_settings_and_does_not_own_marker():

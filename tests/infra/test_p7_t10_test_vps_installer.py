@@ -106,6 +106,14 @@ class RoutingTest(TestCase):
             self.instance.apply(self.state)
         self.assertEqual(self.steps(), [])
 
+    def test_exact_forward_initial_marker_is_required(self):
+        probe = Mock(return_value={"revisions": [installer.EXPECTED_INITIAL_REVISION], "owners": 1, "accounts": 1})
+        self.instance.probe = probe
+        self.assertEqual(installer.Install.owner_state(self.instance, PG), "present")
+        probe.return_value["revisions"] = ["baseline_0191"]
+        with self.assertRaisesRegex(installer.Refusal, "no adoption"):
+            installer.Install.owner_state(self.instance, PG)
+
     def test_unknown_or_historical_marker_refuses(self):
         self.instance.owner_state = installer.Install.owner_state.__get__(self.instance)
         self.instance.probe = Mock(return_value={"revisions": ["0191"], "owners": 1, "accounts": 1})

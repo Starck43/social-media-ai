@@ -16,7 +16,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import DigestSubscription, DigestSubscriptionBatch, Tenant, TenantChannel
 from app.models.notifications.digest_run import DigestRun
-from app.models.planner import Task, TaskRun
+from app.models.planner import Task, TaskPlanRevision, TaskRun
 from app.services.digest import delivery_status, subscriptions
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerUnavailable
@@ -452,13 +452,39 @@ async def _center_data(session, identity):
         )
     history.sort(key=lambda item: item["created_at"], reverse=True)
     history = history[:HISTORY_LIMIT]
+    enrollment_tasks = []
+    if (
+        settings.DIGEST_CANONICAL_DELIVERY_ENABLED
+        and identity[2] == "owner"
+        and len(channels) == 1
+        and task_service.action_allowed(identity, ActionType.UPDATE)
+        and _permits(identity, "digestrun", ActionType.CREATE)
+    ):
+        subscribed = {row.task_id for row in subscriptions_rows}
+        planned = set(
+            await session.scalars(
+                select(TaskPlanRevision.task_id)
+                .where(TaskPlanRevision.tenant_id == identity[0], TaskPlanRevision.task_id.in_(by_task))
+                .distinct()
+            )
+        )
+        enrollment_tasks = [
+            task_service.project(task)
+            for task in tasks
+            if task.id in planned
+            and task.id not in subscribed
+            and task.owner_user_id == identity[1]
+            and task.status in ("todo", "in_progress")
+            and task.paused_at is None
+        ]
     return {
+        "enrollment_tasks": enrollment_tasks,
         "subscriptions": result,
         "history": history,
     }
 
 
-async def _page(request: Request, *, preview_text=None, send_result=None):
+async def _page(request: Request, *, preview_text=None, send_result=None, proposal=None):
     data = {"subscriptions": [], "history": [], "can_view": False}
     if perms_can(request, "digestrun", "view"):
         async with async_session_maker() as session:
@@ -502,6 +528,8 @@ async def _page(request: Request, *, preview_text=None, send_result=None):
         timezone_name=request_timezone(request),
         preview_text=preview_text,
         send_result=send_result,
+        proposal=proposal,
+        canonical_enabled=settings.DIGEST_CANONICAL_DELIVERY_ENABLED,
         delivery=delivery,
         delivery_unavailable=delivery_unavailable,
         runs=[],
@@ -537,6 +565,36 @@ async def digest_add(request: Request):
         if not _permits(identity, "digestrun", ActionType.CREATE):
             raise HTTPException(403, "Subscription edit denied")
     _delivery_paused()
+
+
+@router.post("/subscriptions/canonical")
+async def canonical_subscription(request: Request):
+    form = await request.form()
+    _check_form(request, form)
+    if not settings.DIGEST_CANONICAL_DELIVERY_ENABLED:
+        _delivery_paused()
+    denied = guard_web(request, "digestrun", "create", back="/digests")
+    if denied is not None:
+        return denied
+    from app.services.digest import canonical_delivery
+
+    try:
+        task_id = int(form.get("task_id", ""))
+        period = form.get("period", "")
+        async with async_session_maker() as db, db.begin():
+            if form.get("action") == "confirm":
+                sub = await canonical_delivery.authorize_subscription(
+                    db, task_id, period, confirmation=form.get("confirmation")
+                )
+                return RedirectResponse(f"/web/digests#subscription-{sub.id}", status_code=303)
+            if form.get("action") != "review":
+                raise HTTPException(422, "Проверьте настройки рассылки.")
+            proposal = await canonical_delivery.review_subscription(db, task_id, period)
+    except (PermissionError, PlannerUnavailable, ValueError, TypeError):
+        raise HTTPException(
+            409, "Проверьте доступ к задаче, личный счёт и канал. Откройте настройки рассылки заново."
+        ) from None
+    return await _page(request, proposal=proposal)
 
 
 @router.post("/subscriptions/{subscription_id}/edit")
@@ -643,6 +701,7 @@ async def task_digest_link(task_id):
             and await task_service._can_edit(session, task, identity)
         )
         return {
+            "canonical": _canonical(row),
             "label": "включена" if _canonical(row) else "отправка приостановлена" if active else "выключена",
             "period_label": PERIOD_LABELS[row.period],
             "active": active,

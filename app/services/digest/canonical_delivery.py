@@ -161,17 +161,9 @@ def _save(sub, proof, phase, *, settled=None, **details):
     sub.protected_handoff = {**data, "seal": _proof(proof, _instant(sub.native_due_at), sub.native_last_job_id, data)}
 
 
-async def authorize_subscription(db, task_id, period, *, payer_user_id, channel_id, confirmed):
-    """Private enrollment only. Deliberately cannot replace, reset or revive an existing cursor."""
+async def _proposal(db, task_id, period):
     identity = await _owner(db)
-    _require(
-        confirmed is True
-        and valid_job_key(payer_user_id)
-        and identity[1] == payer_user_id
-        and valid_job_key(channel_id)
-        and valid_job_key(task_id)
-        and period in subscriptions.PRESETS
-    )
+    _require(valid_job_key(task_id) and period in subscriptions.PRESETS)
     zone = resolve_tz(await db.get(Tenant, identity[0], populate_existing=True))
     due = next_run_at(subscriptions.PRESETS[period], zone, after=datetime.now(timezone.utc))
     sub = DigestSubscription(
@@ -179,17 +171,46 @@ async def authorize_subscription(db, task_id, period, *, payer_user_id, channel_
         task_id=task_id,
         creator_id=identity[1],
         period=period,
-        native_epoch=uuid4().hex,
         native_timezone=zone,
         native_due_at=due,
         is_active=True,
     )
-    await task_service._task(db, task_id, identity, lock=True)
+    proof, channel = await _authority(db, identity, sub)
     _require(await db.scalar(select(DigestSubscription.id).filter_by(tenant_id=identity[0], task_id=task_id)) is None)
+    return sub, identity, channel, {"authority": proof, "due": _instant(due)}
+
+
+def _consent():
+    return URLSafeTimedSerializer(settings.SECRET_KEY, salt="canonical-digest-consent-v1")
+
+
+async def review_subscription(db, task_id, period):
+    sub, identity, channel, proposal = await _proposal(db, task_id, period)
+    task = await task_service._task(db, task_id, identity)
+    return {
+        "confirmation": _consent().dumps(proposal),
+        "title": task_service.project(task).title,
+        "task_id": task_id,
+        "period": period,
+        "due": sub.native_due_at,
+        "zone": sub.native_timezone,
+        "target": f"{channel.channel} · {channel.chat_id}",
+    }
+
+
+async def authorize_subscription(db, task_id, period, *, confirmation):
+    """Require current, explicit consent. Never replace, reset or revive an existing cursor."""
+    _require(isinstance(confirmation, str) and 0 < len(confirmation) <= 2048)
+    try:
+        reviewed = _consent().loads(confirmation, max_age=600)
+    except BadData:
+        raise PermissionError("digest_consent_expired") from None
+    sub, identity, _, proposal = await _proposal(db, task_id, period)
+    _require(reviewed == proposal)
+    sub.native_epoch = uuid4().hex
     db.add(sub)
     await db.flush()
-    proof, channel = await _authority(db, identity, sub)
-    _require(channel.id == channel_id)
+    proof, _ = await _authority(db, identity, sub)
     _save(sub, proof, "ready")
     return sub
 

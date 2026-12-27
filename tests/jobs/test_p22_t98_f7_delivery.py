@@ -51,7 +51,7 @@ CONFIRM = re.compile(r'name="confirmation" value="([^"]+)"')
 
 
 @pytest.fixture
-async def prepared(workspace, vk_sources, monkeypatch):
+async def prepared(workspace, vk_sources, monkeypatch, request):
     from app.channels import registry
     from app.models.managers.action_audit_event_manager import ActionAuditEventManager
     from app.services.digest import builder
@@ -97,15 +97,17 @@ async def prepared(workspace, vk_sources, monkeypatch):
                     "artifacts": {"analyze": [{"kind": "analysis", "id": row.id, "source_ids": [vk_sources[0]]}]}
                 }
                 (await db.get(Tenant, tenant)).timezone = "Europe/Kirov"
-            async with async_session_maker() as db, db.begin():
-                sub = await module.authorize_subscription(
-                    db, task.id, "day", payer_user_id=actor, channel_id=channel.id, confirmed=True
-                )
+            sub = None
+            if getattr(request, "param", True):
+                async with async_session_maker() as db, db.begin():
+                    review = await module.review_subscription(db, task.id, "day")
+                async with async_session_maker() as db, db.begin():
+                    sub = await module.authorize_subscription(db, task.id, "day", confirmation=review["confirmation"])
         yield SimpleNamespace(
-            sid=sub.id,
+            sid=sub.id if sub else None,
             task=task.id,
             tenant=tenant,
-            due=sub.native_due_at,
+            due=sub.native_due_at if sub else None,
             send=send,
             account=account.id,
             channel=channel.id,
@@ -140,6 +142,7 @@ async def dispatch(data):
     return await _execute_claimed(job)
 
 
+@pytest.mark.parametrize("prepared", [False], indirect=True)
 async def test_web_confirm_cancel_and_schedule(workspace, prepared, monkeypatch):
     d = prepared
     async with async_session_maker() as db, db.begin():
@@ -162,6 +165,20 @@ async def test_web_confirm_cancel_and_schedule(workspace, prepared, monkeypatch)
             "/web/workspaces/select", data={"tenant_id": d.tenant, "_csrf": CSRF.search(page.text)[1]}
         )
         page = await client.get("/web/digests")
+        assert "Проверить настройки" in page.text
+        enrollment = {"_csrf": CSRF.search(page.text)[1], "task_id": d.task, "period": "day"}
+        path = "/web/digests/subscriptions/canonical"
+        assert (await client.post("/web/digests/subscriptions", data=enrollment)).status_code == 409
+        assert (await client.post(path, data=dict(enrollment, action="confirm"))).status_code == 409
+        review = await client.post(path, data=dict(enrollment, action="review"))
+        assert "Подтвердить подписку" in review.text and "f7-synthetic" in review.text
+        confirmed = dict(enrollment, action="confirm", confirmation=CONFIRM.search(review.text)[1])
+        assert (await client.post(path, data=dict(confirmed, period="month"))).status_code == 409
+        page = await client.post(path, data=confirmed)
+        assert (await client.post(path, data=confirmed)).status_code == 409
+        async with async_session_maker() as db:
+            sub = await db.scalar(select(DigestSubscription).filter_by(task_id=d.task))
+            d.sid, d.due = sub.id, sub.native_due_at
         assert "Отправить сейчас" in page.text
         await browser_preview(client, d.sid)
         form = {"_csrf": CSRF.search(page.text)[1], "subscription_id": d.sid}

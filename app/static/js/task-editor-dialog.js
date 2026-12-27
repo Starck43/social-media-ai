@@ -573,7 +573,11 @@
                 : badPhrases ? "Укажите до 50 фраз по 200 символов каждая."
                 : invalidAddress ? addressHint : global.includes("max") ? maxHint
                 : (missing && !hasPhrases ? "Выберите источники или введите фразы для поиска (" + missing + ")." : "");
-            section.querySelector("[data-scope-hint]").textContent = section.dataset.scopeError || hint.join(" ");
+            section.querySelector("[data-scope-hint]").textContent = badPhrases || empty
+                ? section.dataset.scopeError : hint.join(" ");
+            const addressError = fields.querySelector("[data-address-error]");
+            addressError.hidden = !invalidAddress;
+            addressError.textContent = invalidAddress ? addressHint : "";
             const error = section.dataset.scopeError || periodError;
             if (inline) {
                 owner.dataset.collectionError = error;

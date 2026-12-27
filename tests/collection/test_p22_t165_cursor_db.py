@@ -13,6 +13,7 @@ from app.models import CollectedItem, Source
 from app.services.execution_plan_contracts import ExecutionPlan
 from app.services.social.base import BaseClient
 from app.services.task_run_social import read_posts
+from app.services.task_run_worker import TaskStepUnavailable
 
 pytest_plugins = ("tests.jobs.test_p22_t140_vk_renewal_db",)
 pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
@@ -44,14 +45,14 @@ async def test_cap_then_restart_does_not_jump_to_newest_wall_post(lane, monkeypa
         row.last_checked = start + timedelta(days=30)
         row.params = {"incremental_mode": True, "_collection_cursors": {"foreign": {}}}
 
-    async def launch(cursor):
+    async def launch(cursor, *, at=start + timedelta(days=8)):
         context = SimpleNamespace(
             tenant_id=lane.tenant,
             principal_id=lane.owner,
             plan=plan,
             job_id=None,
             scheduled_task_id=lane.task,
-            effective_at=start + timedelta(days=8),
+            effective_at=at,
             uncovered_at=cursor,
         )
         with lane.scope():
@@ -59,11 +60,20 @@ async def test_cap_then_restart_does_not_jump_to_newest_wall_post(lane, monkeypa
                 result = await read_posts(db, context, plan.steps[0], {}, (resource,))
                 return result.output, result.coverage[-1]
 
-    early, marker = await launch(start)
+    with pytest.raises(TaskStepUnavailable, match="^social_collection_limit$") as refused:
+        await launch(start)
+    assert (refused.value.provider, refused.value.connection_id) == ("vk", lane.pin)
+    assert [offset for _, _, offset in calls] == [0, 2]
+    assert len({(lower, upper) for lower, upper, _ in calls}) == 1
+    async with async_session_maker() as db:
+        assert await db.scalar(select(CollectedItem.id).where(CollectedItem.source_id == lane.source)) is None
+
+    # Explicitly requested smaller reads still resume at the original boundary.
     split = start + timedelta(days=3, hours=12)
-    assert marker["status"] == "pending" and datetime.fromisoformat(marker["covered_to"]) == split
+    early, marker = await launch(start, at=split)
+    assert marker["status"] == "done" and datetime.fromisoformat(marker["covered_to"]) == split
     assert len(early) == 2 and calls[0][0] == start.timestamp()
-    assert (await launch(start))[0] == early  # loss of worker checkpoint before durable progress
+    assert (await launch(start, at=split))[0] == early  # loss of worker checkpoint before durable progress
     late, marker = await launch(split)
     assert len(late) == 2 and marker["status"] == "done" and not set(map(tuple, early)) & set(map(tuple, late))
     posts.clear()

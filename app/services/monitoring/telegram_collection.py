@@ -86,12 +86,16 @@ async def collect_personal_telegram(
     ) as batch:
         # Private trusted orchestration only; raw values never escape to an API.
         # Batch retention is bounded by the same owner/lifetime as admission.
-        if getattr(source, "search_full", False):
+        comments_summary = dict(batch._comments) if isinstance(batch._comments, dict) else None
+        if getattr(source, "search_full", False) or (
+            getattr(source, "search_bounds", None)
+            and comments_summary
+            and (comments_summary.get("limit_reached") or comments_summary.get("per_post_limit_reached"))
+        ):
             async with batch._admission():
                 pass
             return {"limit_reached": True}
         content = list(batch._items)
-        comments_summary = dict(batch._comments) if isinstance(batch._comments, dict) else None
         has_comments = any(item.get("content_type") == "comment" for item in content)
         result = select_for_collection(content, selection_scope or SelectionScope(), thread=has_comments)
         selection_by_hash = {

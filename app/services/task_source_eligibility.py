@@ -13,6 +13,7 @@ from sqlalchemy import or_, select
 
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
+from app.integrations.catalog import PROVIDERS
 from app.integrations.catalog.task_capabilities import (
     Direction,
     PinKind,
@@ -231,8 +232,10 @@ async def _connection_choices(session, identity, ports):
                 if cap.kind == ResourceKind.DISK_FOLDER:
                     item = items[-1]
                     item["disk_key"] = disk_choice_key(item["binding"])
-                    provider = "Яндекс.Диск" if cap.provider == "yandex_disk" else "Облако Mail.ru"
-                    item["disk_name"] = f"{provider} · {item['label']} · {path}"
+                    provider = PROVIDERS[cap.provider].label
+                    if item["label"] != provider:
+                        provider = f"{provider} · {item['label']}"
+                    item["disk_name"] = f"{provider} · {path}"
     return items, len(rows) > MAX_CHOICES
 
 

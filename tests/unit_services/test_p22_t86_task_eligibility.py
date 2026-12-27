@@ -36,7 +36,7 @@ def test_source_command_is_reachable_and_read_only_across_transports():
     [
         ("manual", set()),
         ("web", set()),
-        ("social", {"vk", "telegram"}),
+        ("social", {"vk", "telegram", "max"}),
         ("mail", {"mailru_mail", "yandex_mail", "gmail", "custom_mail"}),
         ("documents", {"yandex_disk", "mailru_cloud"}),
         ("crm", {"bitrix24"}),

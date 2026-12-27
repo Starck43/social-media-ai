@@ -322,6 +322,9 @@
 
         function updateChoices() {
             if (field("disk_limit")) field("disk_limit").disabled = value("task_type") !== "documents";
+            for (const input of form.querySelectorAll('[name="disk_key"]')) {
+                input.disabled = value("task_type") !== "documents";
+            }
             const calendarConnectors = form.querySelector("[data-work-calendar-connectors]");
             if (calendarConnectors) calendarConnectors.hidden = value("work_scope") !== "calendar";
             const platforms = selectedPlatforms();

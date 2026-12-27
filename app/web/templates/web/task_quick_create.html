@@ -197,11 +197,11 @@
                 {% if values.get('plan_readonly') %}
                 <p class="task-editor-meta">У этой задачи расширенный план выполнения. Общие поля можно изменить здесь; настройки выполнения — с агентом.</p>
                 {% else %}
-                <p class="task-editor-meta">Для задач со сбором данных из соцсетей, почты, анализом по сценарию или регулярным расписанием настройте автоматическое выполнение.</p>
+                <p class="task-editor-meta">Для задач со сбором данных из соцсетей, почты и папок диска, анализом по сценарию или регулярным расписанием настройте автоматическое выполнение.</p>
                 {% endif %}
                 <div class="task-drawer-automation-actions">
                     {% if (automation.platforms or editing_task) and not values.get('plan_readonly') %}
-                    <button class="ui-button ui-button-soft" type="button" data-task-go="{{ 'platform' if editing_task and not compose_editor else 'type' }}" aria-label="Мастер настройки">
+                    <button class="ui-button ui-button-soft" type="button" data-task-go="{{ 'platform' if editing_task and not compose_editor and task_type == 'social' else 'type' }}" aria-label="Мастер настройки">
                         {{ icon('sliders') }}<span>Мастер настройки</span>
                     </button>
                     {% endif %}

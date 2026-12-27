@@ -180,6 +180,12 @@ async def test_web_confirm_cancel_and_schedule(workspace, prepared, monkeypatch)
             sub = await db.scalar(select(DigestSubscription).filter_by(task_id=d.task))
             d.sid, d.due = sub.id, sub.native_due_at
         assert "Отправить сейчас" in page.text
+        for enabled in (True, False):
+            with monkeypatch.context() as m:
+                m.setattr(settings, "DIGEST_CANONICAL_DELIVERY_ENABLED", enabled)
+                old = await client.get(f"/web/digests/preview?subscription_id={d.sid}")
+                assert old.status_code == 404 and "Synthetic preview" not in old.text
+                assert f"/web/digests/preview?subscription_id={d.sid}" not in (await client.get("/web/digests")).text
         await browser_preview(client, d.sid)
         form = {"_csrf": CSRF.search(page.text)[1], "subscription_id": d.sid}
 
@@ -231,6 +237,14 @@ async def test_scheduler_race_late_worker_and_pruning(workspace, prepared, vk_so
         assert await cleanup_terminal_job_history(now=now) == 1
         async with async_session_maker() as db, db.begin():
             assert await db.get(Job, receipt.job_id) is None
+            assert not await db.scalar(select(DigestRun.id).filter_by(tenant_id=d.tenant))
+            batch = await db.scalar(select(DigestSubscriptionBatch).filter_by(subscription_id=d.sid))
+            assert (
+                batch.status == "sent"
+                and batch.run_id is None
+                and batch.generation is None
+                and batch.analysis_ids == [d.analysis]
+            )
             assert (await db.get(Receipt, receipt.job_id)).expires_at == now + timedelta(days=30)
             row = AIAnalytics(
                 tenant_id=d.tenant,
@@ -278,6 +292,7 @@ async def test_delete_retains_only_bounded_proof_and_blocks_populated_inverse(wo
             assert not await db.scalar(select(DigestRun.id).filter_by(tenant_id=d.tenant))
             assert not await db.scalar(select(DigestSubscriptionBatch.id).filter_by(subscription_id=d.sid))
             proof = await db.scalar(select(Receipt).filter_by(subscription_id=d.sid))
+            assert not await db.scalar(select(Job.id).filter_by(tenant_id=d.tenant, job_type=module.JOB_TYPE))
             assert proof.state == "sent" and start + timedelta(days=30) <= proof.expires_at <= datetime.now(
                 timezone.utc
             ) + timedelta(days=30)
@@ -566,3 +581,41 @@ async def test_active_worker_fences_second_claim_and_late_replay(workspace, prep
             assert (await db.get(DigestSubscription, d.sid)).native_due_at == d.due + timedelta(days=1)
             assert (await db.get(Receipt, job_id)).state == "sent"
         d.send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("change", ["disabled", "pruned", "job", "receipt", "attempt", "snapshot"])
+async def test_lost_pending_proof_requires_review(workspace, prepared, monkeypatch, change):
+    from app.web.digests import _center_data, _identity
+
+    d = prepared
+    with workspace.scope():
+        pending = await admit(d)
+        async with async_session_maker() as db, db.begin():
+            sub = await db.get(DigestSubscription, d.sid)
+            job_id = sub.native_last_job_id
+            if change == "job":
+                await db.delete(await db.get(Job, job_id))
+            if change == "receipt":
+                await db.delete(await db.get(Receipt, job_id))
+            if change == "attempt":
+                (await db.get(Job, job_id)).attempts = 1
+            if change == "snapshot":
+                (await db.scalar(select(DigestRun).filter_by(tenant_id=d.tenant))).content = "changed"
+        if change in ("disabled", "pruned"):
+            with monkeypatch.context() as m:
+                m.setattr(settings, "DIGEST_CANONICAL_DELIVERY_ENABLED", False)
+                assert (await dispatch(d))["status"] == "failed"
+            if change == "pruned":
+                assert await cleanup_terminal_job_history(now=d.due + timedelta(days=4)) == 1
+        async with async_session_maker() as db:
+            rendered = await _center_data(db, await _identity(db))
+            assert rendered["subscriptions"][0]["last_outcome"] == "verify"
+        assert (await module.tick(d.due))["enqueued"] == 0
+        async with async_session_maker() as db:
+            sub = await db.get(DigestSubscription, d.sid)
+            assert sub.protected_handoff["phase"] == "hold" and sub.native_due_at == d.due
+            if change == "pruned":
+                assert not await db.scalar(select(DigestRun.id).filter_by(tenant_id=d.tenant))
+        assert (await request(d)) == {"status": "hold", "due": d.due}
+        assert (await request(d, "cancel", pending["cancel"]))["status"] == "hold"
+        d.send.assert_not_awaited()

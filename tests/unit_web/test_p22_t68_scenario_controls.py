@@ -289,10 +289,12 @@ def test_user_facing_templates_hide_json_and_curly_vars_and_enforce_contracts():
     assert 'id="sc-effort-slider"' in visible_html
     assert 'id="sc-toxicity-slider"' in visible_html
 
-    # Edit mode: immutable task_type (readonly badge, no dropdown), draft-only duplicate link, confirm delete form
+    # Edit mode: immutable task_type (readonly badge, no dropdown), back link in header, confirm delete form in overview
     assert 'data-task-type-readonly="social"' in visible_html
     assert 'id="sc-task-type-select-trigger"' not in visible_html
-    assert 'href="/web/scenarios/new?duplicate_from=8"' in visible_html
+    assert 'href="/web/scenarios"' in visible_html
+    assert "К сценариям" in visible_html
+    assert 'href="/web/scenarios/new?duplicate_from=8"' not in visible_html
     assert 'action="/web/scenarios/8/delete"' in visible_html
     assert 'data-confirm-title="Удалить сценарий?"' in visible_html
     assert "Связанные активные задачи (2) будут приостановлены" in visible_html

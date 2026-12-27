@@ -614,7 +614,16 @@ async def scenario_detail(request: Request, scenario_id: int):
     from app.services.ai.scenario_builder import ScenarioBuilder
 
     draft = ScenarioBuilder.draft_from_scenario(scenario)
-    return await _editor_page(request, draft=draft, create=False, scenario_id=scenario.id)
+    return await _editor_page(
+        request,
+        draft=draft,
+        create=False,
+        scenario_id=scenario.id,
+        scenario_meta={
+            "updated_at": getattr(scenario, "updated_at", None),
+            "created_at": getattr(scenario, "created_at", None),
+        },
+    )
 
 
 @router.post("/{scenario_id}/duplicate")
@@ -1016,6 +1025,7 @@ async def _editor_page(
     scenario_id: int | None = None,
     initial_template_slug: str | None = None,
     duplicate_from_name: str | None = None,
+    scenario_meta: dict[str, Any] | None = None,
 ):
     """Render progressive creation wizard (`create=True`) or classic tabbed editor (`create=False`)."""
     from app.core.analysis_constants import ANALYSIS_TYPE_DEFAULTS, BUSINESS_TOPIC_PRESETS
@@ -1150,6 +1160,7 @@ async def _editor_page(
         show_preview_step=perms is not None and perms.is_superuser_role,
         create=create,
         scenario_id=scenario_id,
+        scenario_meta=scenario_meta,
         initial_template_slug=initial_template_slug,
         duplicate_from_name=duplicate_from_name,
         can_delete=perms_can(request, "agentscenario", "delete"),

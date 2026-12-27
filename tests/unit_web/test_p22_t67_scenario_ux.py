@@ -467,11 +467,18 @@ def test_playwright_edit_mode_sidebar_tabs_selectboxes_and_prompt_vars():
         assert page.evaluate("window.__ed.isAnalysisDimmed('vk,telegram')") is False
 
         # The shared model picker rebuilds its options when media inclusion changes.
-        # Switch to the 'model' tab pane (offline harness has no CDN Alpine, so reveal the active pane explicitly)
-        page.evaluate("""() => {
-                window.__ed.setTab('model');
-                document.querySelector('[data-scenario-pane="model"]').removeAttribute('x-cloak');
-            }""")
+        # Single-page edit layout keeps main, prompt, and model panes visible simultaneously without tabs.
+        expect(page.locator('[data-scenario-pane="main"]')).to_be_visible()
+        expect(page.locator('[data-scenario-pane="prompt"]')).to_be_visible()
+        expect(page.locator('[data-scenario-pane="model"]')).to_be_visible()
+        # Two-column desktop layout places Main and Prompt & Data side by side.
+        main_box = page.locator('[data-scenario-pane="main"]').bounding_box()
+        prompt_box = page.locator('[data-scenario-pane="prompt"]').bounding_box()
+        assert abs(main_box["y"] - prompt_box["y"]) < 2
+        assert prompt_box["x"] > main_box["x"] + main_box["width"] - 1
+        # Border-only focus on inputs (no outer focus outline).
+        page.locator("#sc-name").focus()
+        assert page.locator("#sc-name").evaluate("el => getComputedStyle(el).outlineStyle") == "none"
         # Model 101 was incompatible with includeMedia=True -> substituted to 303
         assert page.evaluate("window.__ed.selectedModelId") == "303"
         # Toggle includeMedia OFF -> Text Only Fast (101) appears in the model picker and can be clicked!
@@ -490,8 +497,6 @@ def test_playwright_edit_mode_sidebar_tabs_selectboxes_and_prompt_vars():
 
         # AC3: Vertical-line prompt variables container has left border and typed Russian variables
         page.evaluate("""() => {
-                window.__ed.setTab('prompt');
-                document.querySelector('[data-scenario-pane="prompt"]').removeAttribute('x-cloak');
                 document.querySelector('[data-advanced-settings]').setAttribute('open', '');
                 document.getElementById('sc-prompt-vars-tree').removeAttribute('x-cloak');
             }""")

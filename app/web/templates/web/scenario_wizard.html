@@ -4,6 +4,11 @@
 {% from "web/_model_picker.html" import model_picker %}
 {% block title %}{% if create %}Новый сценарий{% else %}{{ draft.name }} | Сценарии{% endif %}{% endblock %}
 {% block page_heading %}{% if create %}Новый сценарий{% else %}{{ draft.name }}{% endif %}{% endblock %}
+{% block page_actions %}
+{% if request is not defined or request.query_params.get('embedded') != '1' %}
+<a class="ui-button task-editor-back scenario-header-back" href="/web/scenarios" aria-label="К сценариям" title="К сценариям">{{ icon('arrow-left') }}<span class="task-editor-back-text">К сценариям</span></a>
+{% endif %}
+{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/scenarios.css') }}">
@@ -512,63 +517,31 @@
 
 <div {% if in_task %}data-scenario-embedded{% endif %} class="scenario-page{% if create %} scenario-page--create{% else %} scenario-page--edit{% endif %}" x-data="scenarioEditor()">
 
-    {% if not create and scenario_id %}
+    {% if not create and scenario_id and has_usage %}
     <template x-teleport="#page-actions">
         <div class="scenario-header-actions">
-            {% if can_create_task and draft.is_active %}
-                <a href="/web/tasks/new?scenario_id={{ scenario_id }}"
-                   class="ui-button ui-button-soft"
-                   data-unified-task-editor
-                   data-unified-task-title="Новая задача">
-                    {{ icon('zap') }}<span>Создать задачу</span>
-                </a>
-            {% elif can_create_task %}
-                <span class="scenario-hint">Активируйте сценарий для создания задачи</span>
-            {% endif %}
-            {% if can_duplicate %}
-                <a href="/web/scenarios/new?duplicate_from={{ scenario_id }}"
-                   class="ui-button"
-                   data-duplicate-scenario-link>
-                    {{ icon('copy') }}<span>Дублировать</span>
-                </a>
-            {% endif %}
-            {% if can_delete_btn %}
-                {% set del_confirm = 'Удалить сценарий «' ~ draft.name ~ '»? ' ~ ('Связанные активные задачи (' ~ usage.total ~ ') будут приостановлены, а привязка к сценарию очищена. Задачи и старые результаты сохранятся.' if has_usage else 'Это действие нельзя отменить. Задачи и старые результаты сохранятся.') %}
-                <form method="post" action="/web/scenarios/{{ scenario_id }}/delete"
-                      data-confirm="{{ del_confirm | e }}"
-                      data-confirm-title="Удалить сценарий?"
-                      data-confirm-label="Удалить">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <button type="submit" class="ui-button ui-button-danger-quiet" data-delete-scenario-btn>
-                        {{ icon('trash') }}<span>Удалить</span>
-                    </button>
-                </form>
-            {% endif %}
-            {% if has_usage %}
-                <button type="button"
-                        class="ui-button ui-button-quiet ui-button-icon"
-                        x-ref="panelToggle"
-                        @click="toggleUsagePanel()"
-                        data-usage-panel-toggle
-                        aria-controls="scenario-usage-panel"
-                        :aria-expanded="usagePanelOpen"
-                        :aria-label="usagePanelOpen ? 'Свернуть использование сценария' : 'Развернуть использование сценария'"
-                        :title="usagePanelOpen ? 'Свернуть использование сценария' : 'Развернуть использование сценария'">
-                    {{ icon('panel-right') }}
-                </button>
-            {% endif %}
+            <button type="button"
+                    class="ui-button ui-button-quiet ui-button-icon"
+                    x-ref="panelToggle"
+                    @click="toggleUsagePanel()"
+                    data-usage-panel-toggle
+                    aria-controls="scenario-usage-panel"
+                    :aria-expanded="usagePanelOpen"
+                    :aria-label="usagePanelOpen ? 'Свернуть использование сценария' : 'Развернуть использование сценария'"
+                    :title="usagePanelOpen ? 'Свернуть использование сценария' : 'Развернуть использование сценария'">
+                {{ icon('panel-right') }}
+            </button>
         </div>
     </template>
     {% endif %}
 
+    {% if not editable %}
     <div class="scenario-top-bar">
-        {% if not in_task %}<a href="/web/scenarios" class="scenario-back-link">{{ icon('arrow-left') }}<span>Все сценарии</span></a>{% endif %}
-        {% if not editable %}
-            <span class="scenario-hint">
-                {% if create %}Нет прав на создание сценариев.{% else %}Режим просмотра: изменение доступно администраторам и редакторам.{% endif %}
-            </span>
-        {% endif %}
+        <span class="scenario-hint">
+            {% if create %}Нет прав на создание сценариев.{% else %}Режим просмотра: изменение доступно администраторам и редакторам.{% endif %}
+        </span>
     </div>
+    {% endif %}
 
     {% if create %}
     {# ════════════════════════════════════════════════════════════════════════
@@ -754,9 +727,9 @@
                 </div>
                 <div>
                     <label for="sc-desc" class="scenario-field-label">Описание <span class="scenario-hint font-normal">· необязательно</span></label>
-                    <textarea id="sc-desc" name="description" rows="2"
+                    <textarea id="sc-desc" name="description" rows="4"
                               placeholder="Показывается при выборе сценария в мастере настройки задачи и помогает агенту собрать промпт."
-                              class="ui-control w-full">{{ draft.description or '' }}</textarea>
+                              class="ui-control w-full sc-desc-textarea">{{ draft.description or '' }}</textarea>
                 </div>
             </div>
 
@@ -794,88 +767,120 @@
 
     {% else %}
     {# ════════════════════════════════════════════════════════════════════════
-       EDIT MODE — Classic Task-Card Style with Tabs + Compact Right Sidebar
+       EDIT MODE — Single-Page Task-Card Layout + Compact Right Usage Sidebar
        ════════════════════════════════════════════════════════════════════════ #}
-    <div class="scenario-workspace-grid{% if has_usage %} has-open-sidebar{% endif %}" :class="{ 'has-open-sidebar': usagePanelOpen && {{ 'true' if has_usage else 'false' }} }">
+    {% set _sc_meta = scenario_meta | default(none) %}
+    {% set _selected_model_obj = (editor_config.models | selectattr('id', 'equalto', selected_model_id) | list | first) if selected_model_id else none %}
+    {% set _effort_obj = (thinking_efforts | selectattr('value', 'equalto', draft.thinking_effort) | list | first) %}
+    {% if can_delete_btn %}
+        {% set del_confirm = 'Удалить сценарий «' ~ draft.name ~ '»? ' ~ ('Связанные активные задачи (' ~ usage.total ~ ') будут приостановлены, а привязка к сценарию очищена. Задачи и старые результаты сохранятся.' if has_usage else 'Это действие нельзя отменить. Задачи и старые результаты сохранятся.') %}
+        <form id="scenario-delete-form" method="post" action="/web/scenarios/{{ scenario_id }}/delete"
+              data-confirm="{{ del_confirm | e }}"
+              data-confirm-title="Удалить сценарий?"
+              data-confirm-label="Удалить"
+              hidden>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+        </form>
+    {% endif %}
+
+    <div class="scenario-workspace-grid ui-divider-t{% if has_usage %} has-open-sidebar{% endif %}" :class="{ 'has-open-sidebar': usagePanelOpen && {{ 'true' if has_usage else 'false' }} }">
         <div class="scenario-editor-main">
             <form id="scenario-form" method="post" action="{{ action_url }}" class="scenario-card-shell">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="include_media_present" value="1">
 
-                <div class="scenario-tabs-bar">
-                    <div class="task-drawer-tabs" role="tablist" aria-label="Разделы сценария">
-                        <button type="button" role="tab" class="task-drawer-tab"
-                                data-scenario-tab="main"
-                                :aria-selected="activeTab === 'main'"
-                                @click="setTab('main')">
-                            {{ icon('sliders') }}<span>Основное</span>
-                        </button>
-                        <button type="button" role="tab" class="task-drawer-tab"
-                                data-scenario-tab="prompt"
-                                :aria-selected="activeTab === 'prompt'"
-                                @click="setTab('prompt')">
-                            {{ icon('document') }}<span>Промпт и данные</span>
-                        </button>
-                        <button type="button" role="tab" class="task-drawer-tab"
-                                data-scenario-tab="model"
-                                :aria-selected="activeTab === 'model'"
-                                @click="setTab('model')">
-                            {{ icon('sparkles') }}<span>Модель</span>
-                        </button>
-                    </div>
-                    <div class="{{ ro }}">
-                        {{ switch_toggle("is_active", "Активен", checked=draft.is_active, disabled=not editable) }}
-                    </div>
-                </div>
-
-                {# TAB 1: Основное + Что анализировать #}
-                <section class="ui-card sc-tab-pane {{ ro }}"
-                         role="tabpanel"
-                         data-scenario-pane="main"
-                         x-show="activeTab === 'main'">
-                    <div class="sc-edit-top-grid">
-                        <div>
-                            <label for="sc-name" class="scenario-field-label">Название *</label>
-                            <input id="sc-name" name="name" required maxlength="255" value="{{ draft.name }}"
-                                   placeholder="Например: Мониторинг отзывов о продукте"
-                                   class="ui-control w-full">
-                        </div>
-                        <div>
-                            <span class="scenario-field-label">Тип задачи (группа)</span>
-                            <div class="sc-readonly-type" data-task-type-readonly="{{ draft.task_type }}">
-                                <span class="sc-choice-icon" aria-hidden="true">{{ icon(type_icons.get(draft.task_type, 'layers')) }}</span>
-                                <span class="sc-readonly-type-label">{{ current_type_obj.label if current_type_obj else draft.task_type }}</span>
-                                <span class="sc-readonly-type-lock">зафиксирован</span>
+                {# 1. Overview Info Block: Task type, status switch, delete action & key facts #}
+                <section class="ui-card sc-overview-card" data-scenario-overview aria-label="Сводка сценария">
+                    <div class="sc-overview-head">
+                        <div class="sc-overview-type" data-task-type-readonly="{{ draft.task_type }}">
+                            <span class="sc-choice-icon" aria-hidden="true">{{ icon(type_icons.get(draft.task_type, 'layers')) }}</span>
+                            <div class="min-w-0">
+                                <span class="sc-overview-kicker">Тип задачи (группа)</span>
+                                <div class="sc-overview-type-row">
+                                    <span class="sc-readonly-type-label">{{ current_type_obj.label if current_type_obj else draft.task_type }}</span>
+                                    <span class="sc-readonly-type-lock">зафиксирован</span>
+                                </div>
                             </div>
                         </div>
+                        <div class="sc-overview-controls">
+                            <div class="{{ ro }}">
+                                {{ switch_toggle("is_active", "Активен", checked=draft.is_active, disabled=not editable) }}
+                            </div>
+                            {% if can_delete_btn %}
+                            <button type="submit"
+                                    form="scenario-delete-form"
+                                    class="ui-button ui-button-danger-quiet sc-overview-delete-btn"
+                                    data-delete-scenario-btn>
+                                {{ icon('trash') }}<span>Удалить</span>
+                            </button>
+                            {% endif %}
+                        </div>
                     </div>
 
-                    <div>
-                        <label for="sc-desc" class="scenario-field-label">Описание <span class="scenario-hint font-normal">· необязательно</span></label>
-                        <textarea id="sc-desc" name="description" rows="2"
-                                  placeholder="Кратко: для каких задач подходит. Помогает при выборе в мастере настройки задач и агенту."
-                                  class="ui-control w-full">{{ draft.description or '' }}</textarea>
-                    </div>
+                    <dl class="task-editor-facts sc-overview-facts">
+                        <div>
+                            <dt>Связанные задачи</dt>
+                            <dd>{% if has_usage %}Активных задач: {{ usage.total }}{% else %}Не используется{% endif %}</dd>
+                        </div>
+                        <div>
+                            <dt>Модель</dt>
+                            <dd x-text="selectedModelLabel()">{{ _selected_model_obj.name if _selected_model_obj else 'По умолчанию' }}</dd>
+                        </div>
+                        <div>
+                            <dt>Режим анализа</dt>
+                            <dd x-text="currentEffortLabel() + ' · ' + (includeMedia ? 'Текст и медиа' : 'Только текст')">{{ _effort_obj.label if _effort_obj else draft.thinking_effort }} · {{ 'Текст и медиа' if draft.include_media else 'Только текст' }}</dd>
+                        </div>
+                        <div>
+                            <dt>{% if draft.task_type == 'social' %}Направления и контекст{% else %}Фокус и контекст{% endif %}</dt>
+                            <dd>
+                                {% if draft.task_type == 'social' %}
+                                <span x-text="'Направлений: ' + selectedAnalysisTypes.length + ' · Полей: ' + selectedPromptVariables.length">Направлений: {{ (draft.analysis_types or []) | length }} · Полей: {{ (draft.prompt_variables or []) | length }}</span>
+                                {% else %}
+                                <span x-text="'Фокусов: ' + selectedFocusOptions.length + ' · Полей: ' + selectedPromptVariables.length">Фокусов: {{ (draft.focus_options or []) | length }} · Полей: {{ (draft.prompt_variables or []) | length }}</span>
+                                {% endif %}
+                            </dd>
+                        </div>
+                        {% if _sc_meta and _sc_meta.updated_at %}
+                        <div>
+                            <dt>Обновлён</dt>
+                            <dd>{{ _sc_meta.updated_at | human_dt }}</dd>
+                        </div>
+                        {% endif %}
+                    </dl>
+                </section>
 
-                    <hr class="sc-divider">
+                {# 2. Two-column desktop row: Main (Name + tall Description) alongside Prompt & Data #}
+                <div class="sc-edit-two-col">
+                    <section class="ui-card sc-section-card {{ ro }}" data-scenario-pane="main">
+                        <h3 class="sc-block-title">Основное</h3>
+                        <div class="sc-fields-stack">
+                            <div>
+                                <label for="sc-name" class="scenario-field-label">Название *</label>
+                                <input id="sc-name" name="name" required maxlength="255" value="{{ draft.name }}"
+                                       placeholder="Например: Мониторинг отзывов о продукте"
+                                       class="ui-control w-full">
+                            </div>
+                            <div class="sc-desc-field">
+                                <label for="sc-desc" class="scenario-field-label">Описание <span class="scenario-hint font-normal">· необязательно</span></label>
+                                <textarea id="sc-desc" name="description" rows="6"
+                                          placeholder="Кратко: для каких задач подходит. Помогает при выборе в мастере настройки задач и агенту."
+                                          class="ui-control w-full sc-desc-textarea">{{ draft.description or '' }}</textarea>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="ui-card sc-section-card {{ ro }}" data-scenario-pane="prompt">
+                        {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview) }}
+                    </section>
+                </div>
+
+                {# 3. Analysis / Focus section #}
+                <section class="ui-card sc-section-card {{ ro }}" data-scenario-pane="analysis">
                     {{ analysis_and_focus_block(social_catalog, focus_catalog, draft, editable, visual_scope, visual_scope_meta) }}
                 </section>
 
-                {# TAB 2: Промпт и данные #}
-                <section class="ui-card sc-tab-pane {{ ro }}"
-                         role="tabpanel"
-                         data-scenario-pane="prompt"
-                         x-show="activeTab === 'prompt'"
-                         x-cloak>
-                    {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview) }}
-                </section>
-
-                {# TAB 3: Модель и глубина размышлений #}
-                <section class="ui-card sc-tab-pane {{ ro }}"
-                         role="tabpanel"
-                         data-scenario-pane="model"
-                         x-show="activeTab === 'model'"
-                         x-cloak>
+                {# 4. Model & Thinking Effort section #}
+                <section class="ui-card sc-section-card {{ ro }}" data-scenario-pane="model">
                     {{ model_and_effort_block(draft, editable, editor_config.models, selected_model_id, thinking_efforts) }}
                 </section>
 

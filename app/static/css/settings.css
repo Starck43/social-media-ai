@@ -504,7 +504,7 @@ html.dark .settings-page .settings-danger {
   align-items: center;
   gap: 4px;
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: var(--ui-radius-pill);
   border: 1px solid var(--color-border);
   font-size: 11px;
   line-height: 1.45;

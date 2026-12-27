@@ -51,16 +51,28 @@
     const pagerObservers = new WeakMap();
 
     function loadingMarkup() {
-        const p = document.createElement("p");
-        p.className = "task-results-loading";
-        p.setAttribute("role", "status");
-        const spinner = document.createElement("span");
-        spinner.className = "task-results-spinner";
-        spinner.setAttribute("aria-hidden", "true");
+        const wrap = document.createElement("div");
+        wrap.className = "ui-skeleton-stack";
+        wrap.setAttribute("role", "status");
+        wrap.setAttribute("aria-live", "polite");
         const label = document.createElement("span");
+        label.className = "sr-only";
         label.textContent = "Загружаем выводы и публикации…";
-        p.append(spinner, label);
-        return p;
+        wrap.append(label);
+        for (let i = 0; i < 2; i += 1) {
+            const card = document.createElement("div");
+            card.className = "ui-skeleton-card";
+            card.setAttribute("aria-hidden", "true");
+            const t = document.createElement("span");
+            t.className = "ui-skeleton-line ui-skeleton-line--title";
+            const l1 = document.createElement("span");
+            l1.className = "ui-skeleton-line";
+            const l2 = document.createElement("span");
+            l2.className = "ui-skeleton-line ui-skeleton-line--mid";
+            card.append(t, l1, l2);
+            wrap.append(card);
+        }
+        return wrap;
     }
 
     function resultsFallbackUrl(resultsUrl, selectedRunId) {

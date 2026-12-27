@@ -42,6 +42,7 @@
     --color-text-secondary: var(--color-slate-600);
     --color-border: var(--color-slate-200);
     --color-border-strong: var(--color-slate-300);
+    --color-input-focus-bg: color-mix(in srgb, var(--color-surface-secondary) 65%, var(--color-surface));
 
     /* Status colors */
     --color-success: #059669;
@@ -71,6 +72,7 @@ html.dark,
     --color-text-secondary: var(--color-slate-400);
     --color-border: var(--color-slate-700);
     --color-border-strong: var(--color-slate-600);
+    --color-input-focus-bg: color-mix(in srgb, var(--color-surface-secondary) 48%, var(--color-surface));
 
     /* Status colors — adjusted for dark */
     --color-success: #34d399;
@@ -202,7 +204,7 @@ html.dark,
     width: auto;
     height: auto;
     padding: 0.5rem 0.75rem;
-    border-radius: 0.5rem;
+    border-radius: var(--ui-radius-control);
     border: 1px solid var(--tblr-border-color);
     background: var(--tblr-bg-surface);
     color: var(--tblr-body-color);
@@ -245,6 +247,8 @@ html.dark,
     --ui-radius-card: .75rem;
     --ui-radius-control: .5rem;
     --ui-radius-badge: .375rem;
+    --ui-radius-pill: 999px;
+    --ui-radius-circle: 50%;
     --ui-control-height: 38px;
     --ui-control-height-touch: 44px;
     /* Legacy console radius aliases kept in sync with the unified radius scale */

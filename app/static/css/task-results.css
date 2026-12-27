@@ -135,7 +135,7 @@ dialog.task-results-modal::backdrop {
     min-height: 36px;
     padding: 0;
     margin-inline-start: 2px;
-    border: 1px solid var(--color-border);
+    border: 0;
     border-radius: var(--ui-radius-control);
     background: transparent;
     color: var(--color-text-secondary);
@@ -208,7 +208,7 @@ dialog.task-results-modal::backdrop {
     height: 18px;
     border: 2px solid currentColor;
     border-right-color: transparent;
-    border-radius: 50%;
+    border-radius: var(--ui-radius-circle);
     animation: task-results-spin 1s linear infinite;
 }
 
@@ -501,7 +501,7 @@ dialog.task-results-modal::backdrop {
     min-width: 24px;
     height: 22px;
     padding: 0 9px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--color-surface-secondary);
     font-size: 0.75rem;
     font-weight: 650;
@@ -646,7 +646,7 @@ dialog.task-results-modal::backdrop {
     display: inline-flex;
     align-items: center;
     padding: 3px 10px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--ui-accent-soft);
     color: var(--ui-accent);
     font-size: 0.78rem;
@@ -1258,7 +1258,7 @@ dialog.results-media-lightbox::backdrop {
     justify-content: center;
     width: 40px;
     height: 40px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: rgba(15, 23, 42, 0.72);
     color: #ffffff;
     font-size: 0.95rem;
@@ -1275,7 +1275,7 @@ dialog.results-media-lightbox::backdrop {
     left: 6px;
     bottom: 6px;
     padding: 2px 7px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: rgba(15, 23, 42, 0.72);
     color: #ffffff;
     font-size: 0.68rem;
@@ -1389,7 +1389,7 @@ dialog.results-media-lightbox::backdrop {
 }
 .task-answer-icon .ui-icon { width: 16px; height: 16px; }
 .task-answer-formats.shell-popover-panel { right: 0; left: auto; width: max-content; min-width: 10rem; max-width: calc(100vw - 32px); }
-.task-answer-feedback:not(:empty) { position: absolute; z-index: 1; top: 100%; right: 0; width: max-content; max-width: min(14rem, 65vw); padding: .25rem .5rem; background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border); border-radius: .5rem; }
+.task-answer-feedback:not(:empty) { position: absolute; z-index: 1; top: 100%; right: 0; width: max-content; max-width: min(14rem, 65vw); padding: .25rem .5rem; background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border); border-radius: var(--ui-radius-control); }
 .task-answer-feedback:empty { position: absolute; }
 @media (pointer: coarse), (max-width: 767px) {
     .ui-shell button.task-answer-icon.ui-control,

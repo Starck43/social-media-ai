@@ -13,9 +13,14 @@
             {% set auto = f.kind != 'error' %}
             <div x-data="{ show: true }"
                  x-show="show"
-                 x-transition.opacity.duration.500ms
+                 x-transition:enter="shell-flash-transition"
+                 x-transition:enter-start="shell-flash-hidden"
+                 x-transition:enter-end="shell-flash-visible"
+                 x-transition:leave="shell-flash-transition-leave"
+                 x-transition:leave-start="shell-flash-visible"
+                 x-transition:leave-end="shell-flash-hidden"
                  {% if auto %}x-init="setTimeout(() => show = false, 5000)"{% endif %}
-                 class="flex items-center justify-between gap-4 rounded-lg border px-4 py-2 text-sm
+                 class="shell-flash-item flex items-center justify-between gap-4 rounded-lg border px-4 py-2 text-sm
                        {% if f.kind == 'success' %}border-emerald-700 bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200
                        {% elif f.kind == 'error' %}border-rose-700 bg-rose-50 dark:bg-rose-950 text-rose-800 dark:text-rose-200
                        {% else %}border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200{% endif %}">

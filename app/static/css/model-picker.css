@@ -148,7 +148,7 @@
     flex: none;
     width: 8px;
     height: 8px;
-    border-radius: 50%;
+    border-radius: var(--ui-radius-circle);
     background: #94a3b8;
 }
 .chat-model-health[data-health="good"] { background: #169e85; }
@@ -220,7 +220,7 @@
     gap: 3px;
     padding: 1px 6px;
     border: 1px solid var(--color-border);
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     font-size: 10px;
 }
 .chat-model-detail-caps .chat-model-cap .ui-icon {

@@ -135,7 +135,7 @@
     justify-content: center;
     width: 24px;
     height: 24px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     font: 600 .76rem var(--cn-mono);
     font-variant-numeric: tabular-nums;
     color: var(--color-text);
@@ -213,7 +213,7 @@
     display: inline-block;
     width: 7px;
     height: 7px;
-    border-radius: 50%;
+    border-radius: var(--ui-radius-circle);
     flex-shrink: 0;
     background: var(--color-slate-400);
 }

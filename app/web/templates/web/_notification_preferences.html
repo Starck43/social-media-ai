@@ -1,8 +1,10 @@
 {% from 'web/_macros.html' import switch_toggle %}
+{% from 'web/_ui_components.html' import loading_skeleton %}
 <section data-notification-editor x-data="notificationPreferences({{ user.id|default(none)|tojson|forceescape }}, {{ csrf|tojson|forceescape }})"
          class="space-y-4 text-sm" aria-label="Личные настройки показа уведомлений">
     <p class="ui-muted">Выберите, что показывать в колокольчике и о чём сообщать сразу. Скрытые личные сообщения остаются в <a class="underline" href="/web/notifications/inbox">истории</a>.</p>
-    <fieldset class="space-y-3" :disabled="loading || saving || !value.categories">
+    <div x-show="loading && !value.categories" x-cloak>{{ loading_skeleton('form', rows=3, label='Загрузка настроек уведомлений…') }}</div>
+    <fieldset class="space-y-3" x-show="!loading || value.categories" :disabled="loading || saving || !value.categories">
         <legend class="sr-only">Категории уведомлений</legend>
         {{ switch_toggle('', 'Всплывающие уведомления', attrs={'x-model': 'value.popup'}) }}
         <table class="notification-choices">

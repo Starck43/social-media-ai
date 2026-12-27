@@ -46,3 +46,44 @@
     <span class="ui-sidebar-close-modal" aria-hidden="true">{{ icon('close') }}</span>
 </button>
 {%- endmacro %}
+
+{# Shared animated loading skeleton for async pages, drawers, and modals. #}
+{% macro loading_skeleton(variant='list', rows=3, label='Загрузка…', extra_class='') -%}
+<div class="ui-skeleton-stack{% if extra_class %} {{ extra_class }}{% endif %}" role="status" aria-live="polite">
+    <span class="sr-only">{{ label }}</span>
+    {%- if variant == 'cards' %}
+    {%- for _ in range(rows) %}
+    <div class="ui-skeleton-card" aria-hidden="true">
+        <span class="ui-skeleton-line ui-skeleton-line--title"></span>
+        <span class="ui-skeleton-line"></span>
+        <span class="ui-skeleton-line ui-skeleton-line--mid"></span>
+    </div>
+    {%- endfor %}
+    {%- elif variant == 'form' %}
+    <div class="ui-skeleton-stack" aria-hidden="true">
+        <span class="ui-skeleton-line ui-skeleton-line--short"></span>
+        <span class="ui-skeleton-line ui-skeleton-line--tall"></span>
+        <span class="ui-skeleton-line ui-skeleton-line--short"></span>
+        <span class="ui-skeleton-line ui-skeleton-line--tall"></span>
+        <span class="ui-skeleton-line ui-skeleton-line--mid"></span>
+    </div>
+    {%- elif variant == 'chat' %}
+    {%- for i in range(rows) %}
+    <div class="ui-skeleton-card" aria-hidden="true">
+        <span class="ui-skeleton-line {% if i % 2 == 0 %}ui-skeleton-line--mid{% else %}ui-skeleton-line--title{% endif %}"></span>
+        <span class="ui-skeleton-line"></span>
+    </div>
+    {%- endfor %}
+    {%- else %}
+    {%- for _ in range(rows) %}
+    <div class="ui-skeleton-row" aria-hidden="true">
+        <span class="ui-skeleton-circle"></span>
+        <div class="ui-skeleton-stack" style="gap:.4rem;padding:0">
+            <span class="ui-skeleton-line ui-skeleton-line--title"></span>
+            <span class="ui-skeleton-line ui-skeleton-line--mid"></span>
+        </div>
+    </div>
+    {%- endfor %}
+    {%- endif %}
+</div>
+{%- endmacro %}

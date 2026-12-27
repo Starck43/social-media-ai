@@ -188,7 +188,7 @@ dialog[open].sources-dialog {
 .sources-status {
     display: inline-block;
     padding: 0.1rem 0.5rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--color-surface-secondary);
     color: var(--color-text-secondary);
     font-size: 0.72rem;
@@ -811,7 +811,7 @@ html.dark .source-actions-picker .source-actions-menu :is(a, button).source-acti
 .source-access-dot {
     flex: 0 0 .5rem;
     height: .5rem;
-    border-radius: 50%;
+    border-radius: var(--ui-radius-circle);
     background: var(--color-text-secondary);
 }
 .source-access-dot--ok { background: var(--color-success); }
@@ -823,7 +823,7 @@ html.dark .source-actions-picker .source-actions-menu :is(a, button).source-acti
     flex: none;
     gap: .25rem;
     padding: .125rem .45rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--color-surface-secondary);
     color: var(--color-text-secondary);
     font-size: .75rem;

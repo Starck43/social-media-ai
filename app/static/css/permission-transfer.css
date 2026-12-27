@@ -74,7 +74,7 @@ select[data-filtered-select][hidden], .permission-transfer[hidden], .permission-
 }
 .permission-transfer-controls > .permission-transfer-arrow {
     position: relative; display: inline-flex; justify-content: center; align-items: center;
-    flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%;
+    flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: var(--ui-radius-circle);
 }
 .permission-transfer-arrow-icon { font-size: 1.25rem; line-height: 1; }
 .permission-transfer-mark-count {

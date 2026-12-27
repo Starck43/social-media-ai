@@ -57,6 +57,9 @@ order. Pages extending this base inherit the shared layers. Standalone readers l
 | `--ui-radius-card` | `0.75rem` (`12px`) | Cards, modals, panels, drawers, disclosures, segmented containers (`--cn-radius` aliases this token). |
 | `--ui-radius-control` | `0.5rem` (`8px`) | Inputs, buttons, selects, tabs, connector rows, inner list tiles (`--cn-radius-sm` aliases this token). |
 | `--ui-radius-badge` | `0.375rem` (`6px`) | Status chips, read-only badges, counts, compact tags. |
+| `--ui-radius-pill` | `999px` | Filter pills, switches, floating launcher. |
+| `--ui-radius-circle` | `50%` | Status dots, circular avatars, circular icons. |
+| `--color-input-focus-bg` | Theme-aware tint | Subtle surface shift for focused inputs, textareas, and chat composers in light/dark themes. |
 | `--ui-control-height` | `38px` | Desktop single-line `.ui-control`, `.ui-button`, `.ui-inline-form-row` controls (aligned flush in horizontal rows). |
 | `--ui-control-height-touch` | `44px` | Mobile touch targets (`@media (max-width: 767px)`). |
 | `--ui-accent` / `--ui-accent-soft` | Cyan light/dark pair | Primary CTA fill, active borders, subtle accent surfaces. |
@@ -78,6 +81,7 @@ Reuse these templates before creating any new markup:
 | `web/_ui_components.html` | `disclosure(summary, open=false, data_attrs=none, extra_class='')` (`{% call %}`) | Quiet collapsible secondary options (e.g. boundary filters & source matrix on empty pages). |
 | `web/_ui_components.html` | `section_banner(title, subtitle='', badge_label='', badge_tone='accent', extra_class='')` | Standard top card header with title, muted hint, optional status chip, and optional `{% call %}` body. |
 | `web/_ui_components.html` | `sidebar_close_button(aria_label='Свернуть панель', title='Свернуть панель', extra_class='', data_attrs=none)` | Responsive right-sidebar collapse/close button: renders `icon('panel-right')` when docked on desktop and switches automatically to `icon('close')` (`×`) when opened inside a modal dialog on narrow screens. |
+| `web/_ui_components.html` | `loading_skeleton(variant='list', rows=3, label='Загрузка…', extra_class='')` | Animated shimmer loading skeleton (`list`, `cards`, `form`, `chat`) for async pages, drawers, and modals. |
 | `web/_macros.html` | `icon`, `badge`, `control`, `choice_check`, `switch_toggle`, `empty_state_card` | Core inputs, badges, circular checks, switches, and empty-state welcome cards. |
 | `web/_pickers.html` | `popover_select`, `member_picker` | Every single-choice dropdown (never raw `<select>`) and multi-member picker. |
 | `web/_icons.html` | `brand_icon(key, label)` | Localized provider/source logos (VK, Telegram, MAX, Mail, Yandex Disk, 1C, etc.). |
@@ -115,7 +119,7 @@ Keep visual weight restrained — **at most one solid primary button per screen*
 ## 2. Compact Status Pills & Filter Pills
 
 - **Read-only status & metadata badges:** use `.task-hub-pill` (`app/static/css/task-list.css`) or `.ui-badge` (`app/static/css/ui.css`) — compact height (`<= 26px`), muted surface tint, optional semantic tone (`task-hub-status--in_progress`, `task-hub-status--cancelled`, `ui-positive`, `ui-neutral`, `ui-negative`).
-- **Chat composer (page drawer and full chat):** use `.ui-button.ui-button-icon.ui-composer-send` with the existing send glyph and an accessible name. It follows `--ui-control-height` (38px) or `--ui-control-height-touch` (44px on touch). Compact command labels use the pill scale (12px type, 16px icons), while their actual targets retain at least 44px. `.ui-composer-input` removes the nested focus outline only inside a composer with a visible `:focus-within` border; individual buttons retain keyboard focus indication.
+- **Chat composer (page drawer and full chat):** use `.ui-button.ui-button-icon.ui-composer-send` with the existing send glyph and an accessible name. It matches the `36px` model-selector height across all viewports. Command buttons inside the page-agent drawer use `--ui-radius-control`. `.ui-composer-input` removes the nested focus outline only inside a composer with a visible `:focus-within` border and `--color-input-focus-bg` surface shift; individual buttons retain keyboard focus indication.
 - **Interactive filter / capability pills:** use `.ui-pill-btn` (`app/static/css/ui.css`), which explicitly enforces `min-height: 28px`, `border-radius: 999px`, `0.75rem` font size, and `aria-pressed="true"` accent-soft active styling (overriding the global `.ui-shell button { min-height: 40px }` rule).
 - Never render tall `40px` filter chips for compact toggle bars such as social network filters (`Все сети / ВКонтакте / Telegram / MAX`).
 

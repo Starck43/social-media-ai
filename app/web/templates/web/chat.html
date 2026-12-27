@@ -363,7 +363,18 @@
                 </svg>
             </button>
 
-        <p x-show="conversationLoading" x-cloak class="chat-notice" role="status" data-chat-conversation-loading>Открываю разговор…</p>
+        <div x-show="conversationLoading" x-cloak class="ui-skeleton-stack px-4 py-2" role="status" aria-live="polite" data-chat-conversation-loading>
+            <span class="sr-only">Открываю разговор…</span>
+            <div class="ui-skeleton-card" aria-hidden="true">
+                <span class="ui-skeleton-line ui-skeleton-line--mid"></span>
+                <span class="ui-skeleton-line"></span>
+            </div>
+            <div class="ui-skeleton-card" aria-hidden="true">
+                <span class="ui-skeleton-line ui-skeleton-line--title"></span>
+                <span class="ui-skeleton-line"></span>
+                <span class="ui-skeleton-line ui-skeleton-line--short"></span>
+            </div>
+        </div>
         <div x-show="notice" x-cloak class="chat-notice chat-notice-error" role="alert"><span x-text="notice"></span>
             <button type="button" @click="notice = ''" aria-label="Скрыть сообщение">×</button>
         </div>

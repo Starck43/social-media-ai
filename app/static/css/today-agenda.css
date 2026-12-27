@@ -280,7 +280,7 @@
 .today-signal-dot {
     width: .45rem;
     height: .45rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     margin-top: .45rem;
     flex: none;
     background: var(--color-text-secondary);
@@ -771,7 +771,7 @@ dialog.shell-dialog.today-confirm-dialog {
     min-height: 30px !important;
     padding: 0;
     border-color: transparent;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: color-mix(in srgb, var(--ui-accent-soft) 75%, var(--color-surface));
     color: var(--ui-accent);
     box-shadow: none;

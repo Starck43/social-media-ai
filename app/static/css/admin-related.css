@@ -30,7 +30,7 @@
   padding: 0;
   flex: 0 0 44px;
   border: 1px solid #6b7280;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-badge);
   background: transparent;
   color: inherit;
   cursor: pointer;

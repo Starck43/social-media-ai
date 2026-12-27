@@ -474,7 +474,16 @@
             // previously authorized invite list after role changes in another tab.
             if (body.dataset.loading === 'true') return;
             body.dataset.loading = 'true';
-            body.textContent = 'Загрузка…';
+            body.innerHTML = '<div class="ui-skeleton-stack" role="status" aria-live="polite">'
+                + '<span class="sr-only">Загрузка приглашений…</span>'
+                + '<div class="ui-skeleton-row" aria-hidden="true"><span class="ui-skeleton-circle"></span>'
+                + '<div class="ui-skeleton-stack" style="gap:.4rem;padding:0">'
+                + '<span class="ui-skeleton-line ui-skeleton-line--title"></span>'
+                + '<span class="ui-skeleton-line ui-skeleton-line--mid"></span></div></div>'
+                + '<div class="ui-skeleton-row" aria-hidden="true"><span class="ui-skeleton-circle"></span>'
+                + '<div class="ui-skeleton-stack" style="gap:.4rem;padding:0">'
+                + '<span class="ui-skeleton-line ui-skeleton-line--title"></span>'
+                + '<span class="ui-skeleton-line ui-skeleton-line--mid"></span></div></div></div>';
             try {
                 const response = await fetch('/web/settings/invites', { headers: { Accept: 'text/html' }, cache: 'no-store' });
                 if (!response.ok || response.redirected) throw new Error('load');

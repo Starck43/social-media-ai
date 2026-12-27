@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_ui_components.html" import loading_skeleton %}
 <dialog id="task-results-modal" class="task-results-modal" data-task-results-modal aria-labelledby="task-results-modal-title">
     <header class="task-results-modal-head">
         <div class="task-results-modal-heading">
@@ -19,10 +20,7 @@
         </div>
     </header>
     <div class="task-results-modal-body" data-task-results-modal-body>
-        <p class="task-results-loading" role="status">
-            <span class="task-results-spinner" aria-hidden="true"></span>
-            <span>Загружаем выводы и публикации…</span>
-        </p>
+        {{ loading_skeleton('cards', rows=2, label='Загружаем выводы и публикации…') }}
     </div>
 </dialog>
 

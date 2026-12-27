@@ -381,7 +381,7 @@ html.dark .scenario-actions-picker .scenario-actions-menu :is(a, button).scenari
     display: inline-flex;
     align-items: center;
     padding: 0.15rem 0.5rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     font-size: 0.75rem;
     background: var(--color-surface-secondary);
     color: var(--color-text);
@@ -553,7 +553,7 @@ html:not(.dark) .sc-var-row.is-checked .sc-choice-circle {
     width: 1.65rem;
     height: 1.65rem;
     flex-shrink: 0;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     border: 1px solid color-mix(in srgb, var(--ui-accent) 35%, var(--color-border));
     background: color-mix(in srgb, var(--ui-accent) 10%, var(--color-surface));
     color: var(--ui-accent);
@@ -766,7 +766,7 @@ html:not(.dark) .sc-step-num--done {
     gap: 0.45rem;
     min-height: 30px;
     padding: 0.25rem 0.75rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     border: 1px solid var(--color-border);
     background: var(--color-surface);
     color: var(--color-text-secondary);
@@ -779,7 +779,7 @@ html:not(.dark) .sc-step-num--done {
 .sc-tone-dot {
     width: 0.5rem;
     height: 0.5rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: currentColor;
 }
 
@@ -827,7 +827,7 @@ html.dark .sc-tone-chip--mixed.is-selected { background: #2e1065; color: #ddd6fe
     gap: 0.4rem;
     padding: 0.25rem 0.65rem 0.25rem 0.4rem;
     border: 1px solid var(--color-border);
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--color-surface);
     font-size: 0.78rem;
     font-weight: 500;
@@ -892,7 +892,7 @@ html:not(.dark) .sc-preset-item.is-checked .sc-choice-circle {
     appearance: none;
     width: 100%;
     height: 6px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--color-border);
     outline: none;
     cursor: pointer;
@@ -915,7 +915,7 @@ html:not(.dark) .sc-preset-item.is-checked .sc-choice-circle {
     appearance: none;
     width: 18px;
     height: 18px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     border: 2.5px solid var(--color-surface);
     background: var(--ui-accent);
     box-shadow: 0 1px 4px rgb(15 23 42 / 0.25);
@@ -929,7 +929,7 @@ html:not(.dark) .sc-preset-item.is-checked .sc-choice-circle {
 .sc-range-slider::-moz-range-thumb {
     width: 18px;
     height: 18px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     border: 2.5px solid var(--color-surface);
     background: var(--ui-accent);
     box-shadow: 0 1px 4px rgb(15 23 42 / 0.25);
@@ -988,7 +988,7 @@ html:not(.dark) .sc-preset-item.is-checked .sc-choice-circle {
     display: inline-flex;
     align-items: center;
     padding: 0.12rem 0.55rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     font-size: 0.72rem;
     font-weight: 600;
     background: var(--color-surface-secondary);
@@ -1034,7 +1034,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
 .sc-readonly-type-lock {
     margin-left: auto;
     padding: 0.1rem 0.45rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--color-surface);
     border: 1px solid var(--color-border);
     font-size: 0.6875rem;
@@ -1208,7 +1208,7 @@ html.dark .sc-tone-badge[data-tone="high"] { background: #4c0519; color: #fecdd3
     display: inline-block;
     margin-left: 0.35rem;
     padding: 0.05rem 0.4rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: color-mix(in srgb, var(--ui-accent) 16%, var(--color-surface));
     color: var(--ui-accent);
     font-size: 0.6875rem;

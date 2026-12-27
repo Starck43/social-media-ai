@@ -848,10 +848,19 @@
         <div class="task-drawer-pane" data-hub-tab-pane="results" {% if default_tab != 'results' %}hidden{% endif %}>
             {% if context_runs %}<p class="task-results-notice" data-task-results-filter-status role="status" hidden></p>{% endif %}
             <div class="task-results-embedded" data-task-results-panel="/web/tasks/{{ task.id }}/results">
-                <p class="task-results-loading" role="status">
-                    <span class="task-results-spinner" aria-hidden="true"></span>
-                    <span>Загружаем выводы и публикации…</span>
-                </p>
+                <div class="ui-skeleton-stack" role="status" aria-live="polite">
+                    <span class="sr-only">Загружаем выводы и публикации…</span>
+                    <div class="ui-skeleton-card" aria-hidden="true">
+                        <span class="ui-skeleton-line ui-skeleton-line--title"></span>
+                        <span class="ui-skeleton-line"></span>
+                        <span class="ui-skeleton-line ui-skeleton-line--mid"></span>
+                    </div>
+                    <div class="ui-skeleton-card" aria-hidden="true">
+                        <span class="ui-skeleton-line ui-skeleton-line--title"></span>
+                        <span class="ui-skeleton-line"></span>
+                        <span class="ui-skeleton-line ui-skeleton-line--mid"></span>
+                    </div>
+                </div>
             </div>
         </div>
         {% endif %}

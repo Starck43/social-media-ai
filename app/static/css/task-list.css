@@ -312,7 +312,7 @@ body[data-shell-section="tasks"] .shell-content {
     align-items: center;
     gap: .35rem;
     padding: .2rem .625rem;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--color-surface-secondary);
     color: var(--color-text-secondary);
     font-size: .75rem;
@@ -745,7 +745,7 @@ body[data-shell-section="tasks"] .shell-content {
         right: 5px;
         width: 6px;
         height: 6px;
-        border-radius: 999px;
+        border-radius: var(--ui-radius-pill);
         background: var(--ui-accent);
         pointer-events: none;
     }
@@ -968,7 +968,7 @@ body[data-shell-section="tasks"] .shell-content {
     min-height: 24px;
     padding: 0;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: transparent;
     box-shadow: none;
     color: var(--color-danger);

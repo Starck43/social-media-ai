@@ -2,7 +2,7 @@
 .run-records { --run-text:#26384b; --run-muted:#52657c; --run-track:#e4eaf0; --run-line:#d4dee8; display:grid; gap:28px; margin-top:24px; color:var(--run-text); font-size:14px; line-height:1.5; }
 .run-records-heading { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:10px; font-weight:600; }
 .run-records-heading>span:first-child { display:flex; align-items:center; gap:10px; }
-.run-records-number { display:inline-grid; place-items:center; flex:none; width:24px; height:24px; border:1px solid var(--run-line); border-radius:50%; color:var(--run-muted); }
+.run-records-number { display:inline-grid; place-items:center; flex:none; width:24px; height:24px; border:1px solid var(--run-line); border-radius: var(--ui-radius-circle); color:var(--run-muted); }
 .run-records-count { font-variant-numeric:tabular-nums; font-weight:400; text-align:right; }
 .run-records-count b { font-size:16px; }
 .run-records-bar { display:flex; height:14px; gap:4px; }
@@ -20,7 +20,7 @@
 .task-source-action--failed { color:#ad3340; }
 .task-run-status { display:inline-flex; align-items:center; gap:8px; font-size:14px; }
 .task-run-status svg { width:16px; height:16px; }
-.task-run-status[data-status="running"]::before { content:""; width:14px; height:14px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:task-run-spin 1.2s linear infinite; }
+.task-run-status[data-status="running"]::before { content:""; width:14px; height:14px; border:2px solid currentColor; border-right-color:transparent; border-radius: var(--ui-radius-circle); animation:task-run-spin 1.2s linear infinite; }
 .task-run-status[data-status="pending"] svg { animation:none; }
 [data-task-mutation][aria-disabled="true"] { opacity:.6; cursor:not-allowed; }
 .dark .run-records,[data-theme="dark"] .run-records { --run-text:#edf2f7; --run-muted:#b5c3d3; --run-track:#38485b; --run-line:#45566a; }
@@ -48,7 +48,7 @@
     height: 8px;
     margin-top: 4px;
     overflow: hidden;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
 }
 
 .task-source-coverage-checked { background: var(--color-success); }

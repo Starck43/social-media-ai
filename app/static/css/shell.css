@@ -40,19 +40,46 @@
  * bodies keep the in-flow stack. */
 .shell-page > .shell-flashes {
 	position: absolute;
+	top: 0;
 	left: 0;
 	right: 0;
 	z-index: 30;
 	pointer-events: none;
-	animation: shell-flash-in 300ms ease-out;
+	animation: shell-flash-in 320ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .shell-page > .shell-flashes > div {
 	pointer-events: auto;
+	will-change: transform, opacity;
 }
 
 @keyframes shell-flash-in {
-	from { opacity: 0; }
+	from {
+		opacity: 0;
+		transform: translateY(-100%);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.shell-flash-transition {
+	transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1), opacity 260ms ease-out;
+}
+
+.shell-flash-transition-leave {
+	transition: transform 280ms cubic-bezier(0.4, 0, 1, 1), opacity 240ms ease-in;
+}
+
+.shell-flash-hidden {
+	opacity: 0;
+	transform: translateY(-100%);
+}
+
+.shell-flash-visible {
+	opacity: 1;
+	transform: translateY(0);
 }
 
 .shell-page-heading {
@@ -138,7 +165,7 @@
 	height: 36px;
 	width: 36px;
 	flex-shrink: 0;
-	border-radius: 50%;
+	border-radius: var(--ui-radius-circle);
 	background: var(--ui-accent-soft);
 	color: var(--ui-accent);
 	font-weight: 600;
@@ -437,7 +464,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account-arrow {
 	justify-content: center;
 	width: 20px;
 	height: 20px;
-	border-radius: 999px;
+	border-radius: var(--ui-radius-pill);
 	background: var(--ui-accent);
 	color: var(--color-surface);
 	flex-shrink: 0;
@@ -658,6 +685,7 @@ dialog.chat-dock-drawer[open] {
 
 .chat-dock-composer {
 	flex: none;
+	margin-top: auto;
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
@@ -665,11 +693,54 @@ dialog.chat-dock-drawer[open] {
 	border: 1px solid var(--color-border);
 	border-radius: var(--ui-radius-card);
 	background: var(--color-surface);
-	transition: border-color 150ms ease;
+	transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 .chat-dock-composer:focus-within {
 	border-color: var(--ui-accent);
+	background: var(--color-input-focus-bg);
+}
+
+.chat-dock-chip-remove {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 32px;
+	min-width: 32px;
+	height: 32px;
+	min-height: 32px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--ui-radius-control);
+	background: transparent;
+	color: var(--color-text-secondary);
+	cursor: pointer;
+	transition: background-color 140ms ease, color 140ms ease;
+}
+
+.chat-dock-chip-remove:hover {
+	background: color-mix(in srgb, var(--color-surface-secondary) 75%, transparent);
+	color: var(--color-text);
+}
+
+.chat-dock-chip-remove .ui-icon {
+	width: 16px;
+	height: 16px;
+}
+
+@media (max-width: 767px) {
+	.chat-dock-chip-remove {
+		width: 40px;
+		min-width: 40px;
+		height: 40px;
+		min-height: 40px;
+	}
+
+	.chat-dock-chip-remove .ui-icon {
+		width: 20px;
+		height: 20px;
+	}
 }
 
 .chat-dock-input {
@@ -719,7 +790,7 @@ dialog.chat-dock-drawer[open] {
 	block-size: 44px;
 	gap: 0;
 	padding: 0 11px;
-	border-radius: 999px;
+	border-radius: var(--ui-radius-pill);
 	box-shadow: 0 2px 8px var(--color-border);
 }
 
@@ -763,7 +834,7 @@ dialog.chat-dock-drawer[open] {
 	font-size: .6875rem;
 	line-height: 1;
 	padding: 0 2px;
-	border-radius: 50%;
+	border-radius: var(--ui-radius-circle);
 	background: #be123c;
 	color: white;
 }
@@ -1147,7 +1218,7 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:
 .ui-shell .chat-dock-suggestion-btn {
     min-height: 30px;
     padding: 4px 10px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-control);
     border: 1px solid var(--color-border);
     background: var(--color-surface);
     color: var(--color-text);

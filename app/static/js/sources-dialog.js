@@ -19,6 +19,23 @@
     };
 
     const loading = text => `<p class="sources-dialog-loading">${text}</p>`;
+    const skeleton = (variant, label) => {
+        if (variant === 'form') {
+            return `<div class="ui-skeleton-stack" role="status" aria-live="polite">`
+                + `<span class="sr-only">${label}</span>`
+                + `<span class="ui-skeleton-line ui-skeleton-line--short" aria-hidden="true"></span>`
+                + `<span class="ui-skeleton-line ui-skeleton-line--tall" aria-hidden="true"></span>`
+                + `<span class="ui-skeleton-line ui-skeleton-line--short" aria-hidden="true"></span>`
+                + `<span class="ui-skeleton-line ui-skeleton-line--tall" aria-hidden="true"></span>`
+                + `<span class="ui-skeleton-line ui-skeleton-line--mid" aria-hidden="true"></span>`
+                + `</div>`;
+        }
+        const row = `<div class="ui-skeleton-row" aria-hidden="true"><span class="ui-skeleton-circle"></span>`
+            + `<div class="ui-skeleton-stack" style="gap:.4rem;padding:0">`
+            + `<span class="ui-skeleton-line ui-skeleton-line--title"></span>`
+            + `<span class="ui-skeleton-line ui-skeleton-line--mid"></span></div></div>`;
+        return `<div class="ui-skeleton-stack" role="status" aria-live="polite"><span class="sr-only">${label}</span>${row}${row}${row}</div>`;
+    };
 
     const syncDetailTitle = () => {
         if (!detailTitle) return;
@@ -48,6 +65,13 @@
         requests.get(dialog)?.abort();
         const request = new AbortController();
         requests.set(dialog, request);
+        const isDetail = body === detailBody;
+        if (isDetail && detailTitle) {
+            detailTitle.textContent = 'Источник';
+            if (detailStatus) detailStatus.hidden = true;
+        }
+        body.innerHTML = skeleton(isDetail ? 'form' : 'list', isDetail ? 'Загрузка источника…' : 'Загрузка источников…');
+        open(dialog);
         try {
             const response = await fetch(url, {
                 credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', signal: request.signal,

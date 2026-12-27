@@ -454,7 +454,16 @@
         syncStopButton(watched);
         if (watched.data) renderStatus(watched);
         else {
-            body.replaceChildren(text("p", "Загружаем ход выполнения…", "task-run-modal-loading"));
+            const skel = document.createElement("div");
+            skel.className = "ui-skeleton-stack";
+            skel.setAttribute("role", "status");
+            skel.setAttribute("aria-live", "polite");
+            skel.innerHTML = '<span class="sr-only">Загружаем ход выполнения…</span>'
+                + '<div class="ui-skeleton-card" aria-hidden="true">'
+                + '<span class="ui-skeleton-line ui-skeleton-line--title"></span>'
+                + '<span class="ui-skeleton-line"></span>'
+                + '<span class="ui-skeleton-line ui-skeleton-line--mid"></span></div>';
+            body.replaceChildren(skel);
         }
         poll(watched);
     }

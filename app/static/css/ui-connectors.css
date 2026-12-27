@@ -271,7 +271,7 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     width: .5rem;
     left: 45%;
     top: calc(50% - .25rem);
-    border-radius: 50%;
+    border-radius: var(--ui-radius-circle);
     background: var(--ui-accent);
     box-shadow: 0 0 .7rem var(--ui-accent);
 }
@@ -305,7 +305,7 @@ dialog.source-connect-dialog:has([data-connect-content] > [data-connector-platfo
     width: 3.6rem;
     height: 3.6rem;
     padding: .85rem;
-    border-radius: 50%;
+    border-radius: var(--ui-radius-circle);
     background: var(--color-success-bg);
     color: var(--color-success);
     stroke-width: 2.4;

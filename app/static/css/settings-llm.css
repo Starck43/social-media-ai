@@ -141,14 +141,14 @@ button.llm-default-toggle:enabled:hover,
   height: 17px;
   padding: 2px;
   border: 1px solid var(--color-border-strong);
-  border-radius: 999px;
+  border-radius: var(--ui-radius-pill);
   color: var(--color-text-secondary);
   background: var(--color-surface-secondary);
 }
 .llm-default-mark::before {
   width: 11px;
   height: 11px;
-  border-radius: 50%;
+  border-radius: var(--ui-radius-circle);
   background: currentColor;
   content: "";
 }

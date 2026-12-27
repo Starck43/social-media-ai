@@ -118,7 +118,12 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
                         city_id=city.id if city else None,
                         limit=_WALL_SEARCH_PAGE,
                     )
-            except PopulationError:
+            except PopulationError as error:
+                if getattr(context, "scheduled_task_id", None) is not None:
+                    code = "social_collection_unavailable"
+                    if error.code == "api_5":
+                        code += ":vk_selected_authorization_error"
+                    raise TaskStepUnavailable(code, provider="vk", connection_id=pin.credential_id) from None
                 coverage.append({"source_id": source.id, "lane": lane, "status": "unavailable"})
                 continue
             if matches["city_ambiguous"]:

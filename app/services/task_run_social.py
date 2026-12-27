@@ -384,7 +384,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     if restore_params:
                         collector_source.params = original_params
                 if result is None or result.get("error"):
-                    raise TaskStepUnavailable("social_collection_unavailable")
+                    raise TaskStepUnavailable(
+                        "social_collection_unavailable", **(_connection(selection) if scheduled_bounds else {})
+                    )
             comments = result.get("comments")
             comments_incomplete = (
                 collection.platform in ("vk", "telegram")
@@ -397,6 +399,12 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 if (
                     result.get("public_coverage_limited")
                     or comments_incomplete
+                    or (
+                        collection.platform == "vk"
+                        and collection.engagement_types
+                        and result.get("parent_count")
+                        and result.get("candidates") is None
+                    )
                     or any(
                         lane.get("errors")
                         or lane.get("error_code")

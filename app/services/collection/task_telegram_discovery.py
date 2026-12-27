@@ -124,6 +124,10 @@ async def collect_telegram_discovery(session, context, step, inputs, resources, 
                     limit=_CHANNEL_SEARCH_PAGE,
                 )
             except PopulationError:
+                if getattr(context, "scheduled_task_id", None) is not None:
+                    raise TaskStepUnavailable(
+                        "social_collection_unavailable", provider="telegram", connection_id=_pin.grant_id
+                    ) from None
                 coverage.append({"source_id": source.id, "lane": lane, "status": "unavailable"})
                 continue
             entities = matches["entities"]

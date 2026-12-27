@@ -321,7 +321,7 @@ Cost unit is **USD cents**, unlike USD Float columns elsewhere. NULL cost does n
 
 [Source](../../app/models/analysis/analyzed_content_receipt.py),
 [manager](../../app/models/managers/analyzed_content_receipt_manager.py),
-[migration 0104](../../migrations/versions/baseline_0118.py) (from Git history before the Q-14 squash).
+[migration 0104](https://github.com/Starck43/social-media-ai/blob/59677ed1ec010814f0c123bf0890902ce30d17fd/migrations/versions/baseline_0118.py) (from Git history before the Q-14 squash).
 
 Fields: `id` PK; non-null `source_id` FK → `social_sources` CASCADE; non-null
 `content_hash` String(64) and `analysis_fingerprint` String(64); nullable
@@ -355,7 +355,7 @@ has a registered SQLAdmin model view; ORM registration is not admin exposure.
 
 [Source](../../app/models/llm/llm_attempt.py),
 [manager](../../app/models/managers/llm_attempt_manager.py),
-[migration 0092](../../migrations/versions/baseline_0118.py) (from Git history before the Q-14 squash).
+[migration 0092](https://github.com/Starck43/social-media-ai/blob/59677ed1ec010814f0c123bf0890902ce30d17fd/migrations/versions/baseline_0118.py) (from Git history before the Q-14 squash).
 
 Fields: `id` PK; globally unique/non-null `attempt_key` String(64); non-null
 `purpose`, `stage`, `cost_certainty`, `outcome` String(32); nullable plain Integer
@@ -616,7 +616,7 @@ simulation and legacy social execution are not activated by this exception.
 
 [Canonical source](../../app/models/actions/business_command.py),
 [service](../../app/services/commands/ledger.py),
-[migration 0134](../../migrations/versions/0134_business_commands.py).
+[migration 0134](https://github.com/Starck43/social-media-ai/blob/59677ed1ec010814f0c123bf0890902ce30d17fd/migrations/versions/0134_business_commands.py).
 
 `business_commands` is the reusable tenant-scoped write-approval and execution
 ledger for external business writes across P14–P19 (`crm.greeting_send.v1`,
@@ -651,7 +651,7 @@ timezone-aware DateTime. Unique constraints: `uq_business_command_target_ref`
 
 [Canonical source](../../app/models/crm/entity.py),
 [sync service](../../app/services/crm/sync.py),
-[migration 0135](../../migrations/versions/0135_crm_entities.py).
+[migration 0135](https://github.com/Starck43/social-media-ai/blob/59677ed1ec010814f0c123bf0890902ce30d17fd/migrations/versions/0135_crm_entities.py).
 
 `crm_entities` stores normalized tenant-scoped CRM records (`contact`, `company`, `lead`, `deal`) pulled read-only from Bitrix24 (`P14-T02`) and linked to canonical `contacts` (`P14-T03`). Inherits `TenantScopedMixin` and `TimestampMixin` (`@app_label("contacts")`). Fields: `id` PK; `connection_id` Integer FK → `workspace_connections.id` ON DELETE CASCADE; nullable `contact_id` Integer FK → `contacts.id` ON DELETE SET NULL; `provider` String(40) checked in (`bitrix24`); `entity_kind` String(20) checked in (`contact`, `company`, `lead`, `deal`); `external_id` String(128); Fernet-encrypted PII columns (`title_encrypted`, `personal_fields_encrypted`, `custom_fields_encrypted`) with `pii_updated_at` monotonic rotation marker (`contact_pii_marker` trigger); deal/lead pipeline metadata (`stage_code`, `status_code`, `currency_code` String(10), `opportunity_amount` Numeric(18, 2), `is_closed` Boolean, `assigned_by_external_id`, `company_external_id`); `source_modified_at`, `last_synced_at`, and `deleted_at` timezone-aware DateTime. Unique constraints: `uq_crm_entities_tenant_id` (`tenant_id`, `id`) and `uq_crm_entities_connection_external` (`tenant_id`, `connection_id`, `entity_kind`, `external_id`).
 
@@ -659,7 +659,7 @@ timezone-aware DateTime. Unique constraints: `uq_business_command_target_ref`
 
 [Canonical source](../../app/models/crm/greeting_history.py),
 [greetings service](../../app/services/crm/greetings.py),
-[migration 0136](../../migrations/versions/0136_greeting_history.py).
+[migration 0136](https://github.com/Starck43/social-media-ai/blob/59677ed1ec010814f0c123bf0890902ce30d17fd/migrations/versions/0136_greeting_history.py).
 
 `greeting_history` tracks upcoming birthday/anniversary events, AI-generated greeting drafts, and explicit operator approval linkages (`P14-T04`). Inherits `TenantScopedMixin` and `TimestampMixin` (`@app_label("contacts")`). Fields: `id` PK; `contact_id` Integer composite FK → `contacts(tenant_id, id)` ON DELETE CASCADE; `event_type` String(30) checked in (`birthday`, `anniversary`); `event_date` Date; `year` Integer checked in `1970..2100`; `channel` String(30) checked in (`email`, `phone`, `telegram`, `max`, `bitrix24`); Fernet-encrypted `subject_encrypted` and `draft_text_encrypted` with `pii_updated_at` monotonic rotation marker (`contact_pii_marker` trigger); `ai_generated` Boolean; `status` String(20) checked in (`draft`, `approved`, `sent`, `failed`, `skipped`, `unknown`); nullable `command_id` Integer composite FK → `business_commands(tenant_id, id)` ON DELETE SET NULL; `actor_user_id` FK → `users.id` ON DELETE SET NULL; `error_code` String(64); `sent_at` timezone-aware DateTime. Unique constraints: `uq_greeting_history_tenant_id` (`tenant_id`, `id`) and `uq_greeting_history_contact_event_year` (`tenant_id`, `contact_id`, `event_type`, `year`).
 

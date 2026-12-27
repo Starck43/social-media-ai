@@ -460,7 +460,7 @@ def test_migration_shape_matches_models_without_executing_sql(monkeypatch):
 
     from sqlalchemy import Column, Integer, MetaData, Table
 
-    path = Path(__file__).resolve().parents[2] / "migrations/versions/0130_contact_core.py"
+    path = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/0130_contact_core.py"
     spec = importlib.util.spec_from_file_location("contact_core_migration", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
@@ -485,7 +485,7 @@ def test_migration_shape_matches_models_without_executing_sql(monkeypatch):
     assert set(created) == set(migration.TABLES)
     from importlib import import_module
 
-    standing = import_module("migrations.versions.0172_p22t26_standing")
+    standing = import_module("tests.fixtures.historical.versions.0172_p22t26_standing")
     fake_op.add_column = lambda name, column, **kw: created[name].append_column(column)
     fake_op.create_check_constraint = fake_op.drop_constraint = fake_op.create_foreign_key = Mock()
     monkeypatch.setattr(standing, "op", fake_op)

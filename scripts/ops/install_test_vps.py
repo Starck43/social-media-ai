@@ -341,8 +341,20 @@ class Install:
 
     def owner_state(self, pin):
         state = self.probe(pin["db"], OWNER_PROBE)
-        if state["revisions"] != ["baseline_0191"]:
-            raise Refusal("Only the exact Initial baseline is supported; there is no adoption.")
+        # Query the pinned Git tree used to build this installation, never a mutable checkout.
+        if __package__:
+            from .preflight_db_upgrade import release_chain
+        else:
+            from preflight_db_upgrade import release_chain
+
+        with tempfile.TemporaryDirectory() as folder:
+            files = self.cmd.run(("git", "ls-tree", "--name-only", self.commit, "migrations/current/"))
+            for name in files.splitlines():
+                if name.endswith(".py"):
+                    (Path(folder) / Path(name).name).write_text(self.cmd.run(("git", "show", f"{self.commit}:{name}")))
+            head = release_chain(Path(folder))[-1]
+        if state["revisions"] != [head]:
+            raise Refusal("Only the exact release head is supported; there is no adoption.")
         if state["owners"] == 1:
             return "present"
         if state["accounts"] == 0 and state["owners"] == 0:

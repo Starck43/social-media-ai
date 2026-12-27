@@ -19,7 +19,7 @@ pytestmark = pytest.mark.tenancy
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / "scripts/migrations/legacy_definitions/0117_capability_entitlements.py"
-BASELINE_SQL = ROOT / "migrations/versions/baseline_0118.sql"
+BASELINE_SQL = ROOT / "tests/fixtures/historical/versions/baseline_0118.sql"
 
 
 def _load_migration(schema):
@@ -137,6 +137,6 @@ def test_frozen_baseline_retains_entitlement_shape_and_current_graph_has_one_hea
     ):
         assert fragment in snapshot
 
-    script = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini")))
+    script = ScriptDirectory.from_config(Config(str(ROOT / "tests/fixtures/historical/alembic.ini")))
     assert len(script.get_heads()) == 1
     assert script.get_revision("baseline_0118") is not None

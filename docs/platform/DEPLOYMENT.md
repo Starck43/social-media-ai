@@ -22,7 +22,7 @@ the main menu. Never enter passwords or connection strings in the menu.
 | Choice | Action | What happens |
 | --- | --- | --- |
 | 1 | Диагностика | Read-only PostgreSQL probe. Use the decision table below. |
-| 2 | Репетиция | Back up a supported historical database and run the migration on a private restore. |
+| 2 | Репетиция | Back up a supported existing database and run the migration on a private restore. |
 | 3 | Обновление БД | Repeat the rehearsal. Type the exact displayed target to commit, or press Enter to cancel. |
 | 4 | Отдельный стенд | Check Docker and show the plan. Enter exits. Type `СОЗДАТЬ` to install. |
 | 5 | Продолжить | Check Docker, then type `ПРОДОЛЖИТЬ` to resume a recorded, interrupted installation. |
@@ -52,9 +52,10 @@ python3 scripts/ops/preflight_db_upgrade.py --service partner-test --database ex
 
 | Result | Next step |
 | --- | --- |
-| `HISTORICAL_0191` | Already current for this release. Keep the historical graph. Skip 2 and 3. |
+| `HISTORICAL_0191` | For public, choose 2, then 3 to verify and adopt Initial and apply pending migrations. |
 | `REHEARSE_0191` | For `public` only, follow [host prerequisites and recovery](#upgrade-an-existing-database-from-0190-to-0191), then 2 and 3. |
-| `INITIAL_PROFILE_ONLY` | Keep this database on the [Initial profile](#initial-profile). Do not rerun the installer. |
+| `INITIAL_PROFILE_ONLY` | Already at the release head. Skip 2 and 3. Never rerun the installer. |
+| `REHEARSE_RELEASE` | For public, choose 2, then 3 to apply pending migrations. |
 | Other `REHEARSE_*` | Stop. Older versions need a separately reviewed transition on a restored copy, possibly including T101 retirement. |
 | `HOLD_*`, `PROBE_FAILED`, missing or unexpected response | Stop. Check target, permissions and migration history before any writes. |
 
@@ -124,7 +125,7 @@ commands. Do not run old examples as a supposedly read-only migration diagnostic
 ## Choose the correct startup path
 
 - [First installation on an empty database](#first-installation-on-an-empty-database)
-- [Upgrade an existing database from 0190 to 0191](#upgrade-an-existing-database-from-0190-to-0191)
+- [Upgrade an existing database](#upgrade-an-existing-database-from-0190-to-0191)
 
 There is **no supported `dev` deployment profile for a server**. Use the isolated
 `staging` profile for remote pre-release validation; production is a separate,
@@ -559,13 +560,9 @@ SSH/VPN access path; public ingress/TLS and host provisioning are separate work.
 
 ### First installation on an empty database
 
-The [opt-in Initial profile](#initial-profile) creates the canonical schema
-on a new, empty PostgreSQL 16 database. Its explicit CLI instructions are for an
-isolated database; ordinary self-host and staging deploy scripts do not select
-that profile. The historical `alembic upgrade head` through `0191` does not retire
-the old schedule store on its own. Do not apply the empty-install procedure to
-an existing database. See [P7-T10](../tasks/p7-t10.md) for the separately scoped
-existing-database transition.
+A new empty PostgreSQL 16 database uses the [Initial profile](#initial-profile)
+and all subsequent migrations. For an existing site, complete the
+[verified transition](#test-server-quick-start) before starting deployment.
 
 A clean install has no platform/workspace roles, no permission catalog and no
 owner. The deploy runs `python -m scripts.setup.first_install` after the single
@@ -929,38 +926,22 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## Database Migration
 
-For an existing installation at `0190`, follow the [verified upgrade procedure](#upgrade-an-existing-database-from-0190-to-0191) before running any generic commands.
+Use the [interactive procedure](#test-server-quick-start) first. Stop on multiple
+heads or any unexpected marker. Never reset a populated database or use a manual
+stamp. The bootstrap does not adopt historical schemas.
 
-**⚠️ Single Migrator Rule:** Never run `alembic upgrade` in parallel from multiple processes/containers. If you have multiple app instances (e.g., in Docker Compose with `scale`), only **one** should run migrations. The others must wait for it to complete.
+<a id="upgrade-an-existing-database-from-0190-to-0191"></a>
 
-```bash
-# Run Alembic migrations (single process only!)
-python -m alembic upgrade head
+### Upgrade an existing database
 
-# Or via CLI
-python -m cli.main ...  # after bootstrap
-
-# Verify
-alembic current
-alembic check
-```
-
-**Multiple migration heads / unexpected revision: stop and escalate.**
-Do not choose a revision by its number or mark an unexecuted revision as applied.
-The existing database must match the migration graph selected for the deployed
-image. If the revision is unexpected, multiple, or inconsistent, do not switch
-profiles or rerun first-install commands as recovery. The P7-T10 existing-dev
-procedure is separate from the opt-in Initial profile and is not performed by
-a normal deploy, owner bootstrap, or generic Alembic stamp.
-
-### Upgrade an existing database from 0190 to 0191
-
-Use a trusted checkout of the release with historical Alembic head `0191`.
-This prepares an already contracted T101 installation at `0190` by running
-the reviewed label migration. `0191` is a no-op. The separate clean-install
-profile `baseline_0191` is a different graph. Do not run Initial or stamp the
-working database. Older, mixed and unsupported installations need a separate
-upgrade plan.
+Only a retired T101 schema on `0190`, `0191`, or a known Initial-chain revision
+is supported. The release checkout determines the destination with `alembic heads`.
+The runner verifies the restored public schema against an independent reconstruction
+of the frozen Initial SQL and any already applied descendants. It runs the frozen
+label change only for `0190`. Once the schema matches, it replaces `0191` with
+`baseline_0191` inside the same locked transaction as subsequent release migrations.
+It never replays Initial DDL on an existing database. An existing Initial-chain
+database runs only pending revisions. A current marker is a no-op, not a schema audit.
 
 #### On the database host
 
@@ -1000,8 +981,8 @@ Each apply takes a fresh full database archive, verifies
 its private socket-only restore, rehearses and compares all public table row
 fingerprints and sequences, and checks schema dumps including owners and grants.
 The script locks public tables and rechecks state before running the same Alembic
-step in a transaction. Only the marker and reviewed search label prefixes may
-change. Keep writers stopped until the post-commit check, login and access to
+step in a transaction. New columns and tables may be added. Changes to existing values, other than
+the reviewed label prefixes, or to existing sequences need a separate reviewed procedure. Keep writers stopped until the post-commit check, login and access to
 encrypted records have been verified. Providers and application processes are
 never started by the script.
 
@@ -1022,91 +1003,27 @@ or guess a downgrade for populated search sources.
 
 ### Existing local public schema after Q-14
 
-**Historical reference only.** The Q-14 sequence below is not a recipe for
-P7-T10 or for a current routine deployment.
-
-The bridge applies the former 0118 forward delta (the empty `action_audit_events`
-table, guards and catalog registrations), aligns the task-action FK deletion rule and
-global messenger-chat uniqueness with the current models, and removes only the empty
-retired `oauth_pending` table and unused `analyze_type` enum. It then replaces
-the old revision marker with `baseline_0118` in the same transaction. The baseline
-retains the other current public definitions, defaults and indexes. The target is local
-`social_manager/public` database at exactly revision `0117`, that the new objects are
-absent. Duplicate chats, nonempty retired records, unexpected dependencies or other
-schema drift abort the entire transaction. Existing row fingerprints must be unchanged (registry rows may only be
-appended). It checks row hashes without exposing row contents. The bridge disables Alembic's
-ordinary stamp registration hook and adds only the
-audit resource, its view/export permissions, and owner/admin grants; those catalog rows
-may increase.
-
-First validate the baseline and rehearse the bridge, retaining the actual reports:
-
-```bash
-DB_SCHEMA=test_schema DB_TEST_SCHEMA=test_schema \
-  python -m scripts.migrations.q14_validate_baseline --reset-test-schema
-DB_SCHEMA=test_schema DB_TEST_SCHEMA=test_schema \
-  python -m scripts.migrations.q14_rehearse_bridge --reset-test-schema
-# Restore the final initial-schema contract and its canonical reference rows.
-DB_SCHEMA=test_schema DB_TEST_SCHEMA=test_schema \
-  python -m scripts.migrations.q14_validate_baseline --reset-test-schema
-DB_SCHEMA=test_schema DB_TEST_SCHEMA=test_schema \
-  python -m scripts.migrations.q14_compare_schemas --before-bridge
-```
-
-These maintenance commands reset only the explicitly disposable local test schema.
-Take and verify a restorable backup of `public`, stop other schema writers, and obtain
-separate owner authorization for the public apply. Then run exactly one migrator:
-
-```bash
-DB_SCHEMA=public DB_TEST_SCHEMA=test_schema \
-  python -m scripts.migrations.q14_public_bridge --apply-public-transition
-```
-
-The rehearsal captures the canonical baseline catalog, clones only the real public
-DDL and revision marker into test_schema, seeds references and executes the same
-bridge. It compares the result strictly against the captured baseline before commit.
-
-The command refuses any other database, schema, or current revision. It is not a
-general-purpose `stamp` recipe; do not substitute `alembic stamp` or run it during
-read-only triage. If its preflight or postcondition fails, the transaction rolls back;
-stop writers and investigate before retrying. Public migrations remain
-separately authorized even after successful test-schema validation.
-
----
+For earlier revisions, stop. The immutable [historical release](https://github.com/Starck43/social-media-ai/tree/59677ed1ec010814f0c123bf0890902ce30d17fd)
+contains the old graph and recovery instructions. Prepare and verify an isolated
+restore through the historical procedure including physical retirement before
+using the current release. Historical test fixtures are never deployment tools.
 
 ### Initial profile
-The normal `alembic upgrade head` path remains the historical graph. The
-separate `initial` profile starts a *new empty* PostgreSQL 16 UTF8 database
-at `baseline_0191`. It is not a migration or recovery path for an existing
-installation. Do not run these commands against an existing development,
-staging, production, or shared test database.
 
-For a disposable, freshly created database, stop application processes and
-other database clients. Configure `POSTGRES_URL` for that named database,
-`DB_SCHEMA=public`, and the normal application configuration for synthetic
-owner setup. Confirm the target before running, from the repository root:
+Both the default Alembic configuration and the `initial` compatibility alias
+use `migrations/current`. The immutable `baseline_0191` root installs a new empty
+PostgreSQL 16 UTF8 database in `public`. Later migrations start at `0001` and
+follow one linear chain. From the trusted release environment on a new,
+isolated database with no other sessions:
 
-```bash
-.venv/bin/alembic --name initial upgrade head
-.venv/bin/alembic --name initial current
-.venv/bin/python -m scripts.setup.first_install
+```sh
+.venv/bin/alembic heads
+.venv/bin/alembic upgrade head
+.venv/bin/alembic current
 ```
 
-`current` must report `baseline_0191`. The initial revision installs a pinned
-schema-only artifact, two fixed social platforms and thirteen fixed scenario
-presets. Regular first-install setup still seeds the access catalogs and
-prompts for the first owner. It does not start the scheduler or any provider.
-Verify the API readiness separately with runtime disabled. Repeating the
-initial-profile upgrade at its head is an Alembic no-op, not a repair or reset
-for disabled, edited, or deleted catalog entries.
-
-Keep using the explicitly selected `initial` profile for Alembic on this
-disposable database; switching between graphs will not adopt a schema.
-No marker-stamping or downgrade procedure is provided. The clean installer
-refuses a nonempty or unsupported target. The surrounding offline deployment
-procedure is still required; the preflight checks are not an exclusion lock
-against other processes connecting later.
-
+The reported revision must match the unique release head. Startup still needs
+the original secret configuration and the standard first-owner bootstrap.
 
 #### Access bootstrap contract
 

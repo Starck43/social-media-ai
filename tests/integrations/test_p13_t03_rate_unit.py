@@ -306,7 +306,7 @@ def test_migration_model_schema_parity_without_applying(monkeypatch):
     from app.models import Base
     from app.models.integrations.rate_budget import ProviderRateBudget
 
-    migration = importlib.import_module("migrations.versions.0131_provider_rate_budgets")
+    migration = importlib.import_module("tests.fixtures.historical.versions.0131_provider_rate_budgets")
     created = []
     dropped = []
     monkeypatch.setattr(

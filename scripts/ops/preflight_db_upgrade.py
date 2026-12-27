@@ -304,61 +304,41 @@ def _inspect(entry: dict[str, str], database: str, schema: str) -> dict:
     return parsed
 
 
-def _lineage(directory: Path = _ROOT / "migrations" / "versions") -> set[str]:
-    """Read packaged revision literals without loading Alembic, settings or app code."""
-    revisions = {}
+def _lineage() -> set[str]:
+    # Frozen identifiers from 59677ed1e. Never load historical DDL to diagnose a marker.
+    return set(
+        """0119 0120 0121 0122 0123 0124 0125 0126 0127 0128 0129 0130 0131 0132 0133 0134 0135 0136 0138 0139 0140 0141 0142 0143 0144 0145 0146 0147 0148 0149 0150 0151 0152 0153 0154 0155 0156 0157 0158 0159 0160 0161 0162 0163 0164 0165 0166 0167 0168 0169 0170 0171 0172 0173 0174 0175 0176 0177 0178 0179 0180 0181 0182 0183 0184 0185 0186 0187 0188 0189 0190 0191 baseline_0118 p12t12_catalog p12t12_s1_lifecycle p12t14_accounts p12t14_tg_login p12t14_tg_recovery p12t14_tg_retention p12t14_tg_runtime p12t15_policy_audit p17t01_workspace_hosts p17t03_onec_history p17t08_onec_history_status p21t13_catalog_storage p21t14_rate_limits p22t06_legacy_identity p22t28_disk_folder_binding p22t75_crm_binding_kind p22t75_crm_contacts_template p22t75_crm_r2_templates p22t75_crm_task_type p8t51_job_type_width""".split()
+    )
+
+
+def release_chain(directory: Path = _ROOT / "migrations" / "current") -> list[str]:
+    """Read the release graph without importing application code or secrets."""
+    children = {}
     try:
         for path in directory.glob("*.py"):
             fields = {}
             for node in ast.parse(path.read_text(encoding="utf-8")).body:
-                if isinstance(node, ast.Assign):
-                    names = [target.id for target in node.targets if isinstance(target, ast.Name)]
-                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                    names = [node.target.id]
-                else:
-                    continue
-                for name in set(names) & {"revision", "down_revision"}:
-                    fields[name] = ast.literal_eval(node.value)
-            if "revision" not in fields:
+                if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                        if isinstance(target, ast.Name) and target.id in {"revision", "down_revision", "depends_on"}:
+                            fields[target.id] = ast.literal_eval(node.value)
+            if not fields:
                 continue
-            key = fields["revision"]
-            if not isinstance(key, str) or not _REVISION.fullmatch(key) or key in revisions:
-                raise ValueError("invalid revision graph")
-            revisions[key] = fields["down_revision"]
-
-        known = set()
-        visiting = set()
-
-        def visit(key):
-            if key in known:
-                return
-            if key in visiting:
-                raise ValueError("invalid revision cycle")
-            visiting.add(key)
-            parents = revisions[key]
-            if isinstance(parents, str):
-                visit(parents)
-            elif parents is None:
-                if key != "baseline_0118":
-                    raise ValueError("unexpected historical root")
-            else:
-                if (
-                    not isinstance(parents, (tuple, list))
-                    or not parents
-                    or not all(isinstance(parent, str) for parent in parents)
-                ):
-                    raise ValueError("invalid revision graph")
-                for parent in parents:
-                    visit(parent)
-            visiting.remove(key)
-            known.add(key)
-
-        visit("0191")
-        if not {"baseline_0118", "0188", "0189", "0190", "0191"} <= known:
-            raise ValueError("unexpected historical graph")
-        return known
+            key, parent = fields["revision"], fields["down_revision"]
+            if not _REVISION.fullmatch(key) or parent in children or fields.get("depends_on") is not None:
+                raise ValueError
+            children[parent] = key
+        chain = [children.pop(None)]
+        if chain[0] != "baseline_0191":
+            raise ValueError
+        while children:
+            key = children.pop(chain[-1])
+            if key in chain or key in _lineage():
+                raise ValueError
+            chain.append(key)
+        return chain
     except (OSError, SyntaxError, TypeError, ValueError, KeyError, RecursionError):
-        raise DiagnosticError("historical_graph_unavailable") from None
+        raise DiagnosticError("release_graph_unavailable") from None
 
 
 def _count(value, *, maximum: int | None = None):
@@ -387,7 +367,8 @@ def classify(result: dict, *, schema: str, deployed_ref: str | None, known: set[
     ):
         raise DiagnosticError("unrecognized_probe_result")
     raw = marker_rows[0] if len(marker_rows) == 1 and isinstance(marker_rows[0], str) else None
-    recognizable = raw in known or raw == "baseline_0191" or (raw and _OLD_NUMBER.fullmatch(raw))
+    chain = release_chain()
+    recognizable = raw in known or raw in chain or (raw and _OLD_NUMBER.fullmatch(raw))
     reported_revision = raw if recognizable else None
     tables = result.get("tables")
     if (
@@ -427,20 +408,20 @@ def classify(result: dict, *, schema: str, deployed_ref: str | None, known: set[
         return finish("HOLD_MARKER_UNSAFE", None, "Marker table shape or read permission could not be verified.")
     if len(marker_rows) != 1:
         return finish("HOLD_MARKER_CARDINALITY", None, "Expected exactly one selected-schema migration marker.")
-    if raw and _OLD_NUMBER.fullmatch(raw) and int(raw) <= 118:
+    if raw not in chain and raw and _OLD_NUMBER.fullmatch(raw) and int(raw) <= 118:
         return finish("HOLD_PRE_Q14", None, "Identify the historical graph and separately review the Q-14 bridge.")
     old = present["agent_tasks"] or present["agent_task_sources"]
     contracted = (
         not old and not parked and not present["sources"] and present["social_sources"] and present["tasks"] and fences
     )
-    if raw == "baseline_0191":
-        if major != 16 or not contracted or not present["task_notes"]:
+    if raw in chain:
+        if major not in (15, 16) or not contracted or not present["task_notes"]:
             return finish(
-                "HOLD_INITIAL_CONTRACT", None, "Initial marker does not match supported PG16 catalog signals."
+                "HOLD_INITIAL_CONTRACT", None, "Initial marker does not match supported PostgreSQL catalog signals."
             )
-        return finish(
-            "INITIAL_PROFILE_ONLY", "INITIAL", "Use this graph only; it is not a historical upgrade.", hold=False
-        )
+        if raw != chain[-1]:
+            return finish("REHEARSE_RELEASE", "INITIAL", "Rehearse pending release migrations.", hold=False)
+        return finish("INITIAL_PROFILE_ONLY", "INITIAL", "Release marker is current.", hold=False)
     if raw and _OLD_NUMBER.fullmatch(raw) and int(raw) >= 190 and not contracted:
         return finish("HOLD_LATE_UNCONTRACTED", None, "Marker is beyond retirement but T101 fences are not witnessed.")
     if raw not in known:
@@ -493,7 +474,9 @@ def classify(result: dict, *, schema: str, deployed_ref: str | None, known: set[
         return finish("HOLD_MIXED_CONTRACT", None, "Expected the task-notes relation for this marker.")
     if raw == "0190":
         return finish("REHEARSE_0191", "HISTORICAL", "Review the 0191 label change on a restore.", hold=False)
-    return finish("HISTORICAL_0191", "HISTORICAL", "Retain the historical graph; Initial is optional.", hold=False)
+    return finish(
+        "HISTORICAL_0191", "HISTORICAL", "Rehearse adoption and pending migrations on a private restore.", hold=False
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

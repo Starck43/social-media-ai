@@ -481,7 +481,7 @@ async def test_explicit_revoke_leaves_permanent_hold_not_legacy_fallback(pilot):
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    migration = import_module("migrations.versions.0181_p22t98_brief_writer")
+    migration = import_module("tests.fixtures.historical.versions.0181_p22t98_brief_writer")
 
     def refused(connection):
         with Operations.context(MigrationContext.configure(connection)):

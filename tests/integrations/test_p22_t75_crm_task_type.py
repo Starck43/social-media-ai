@@ -6,7 +6,7 @@ from pathlib import Path
 from app.integrations.catalog.crm_gate import creatable_task_types
 from app.types.enums.analysis_types import ScenarioTaskType
 
-_MIGRATION = Path(__file__).resolve().parents[2] / "migrations" / "versions" / "p22t75_crm_task_type.py"
+_MIGRATION = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions" / "p22t75_crm_task_type.py"
 
 
 def test_crm_is_a_scenario_task_type_with_label():

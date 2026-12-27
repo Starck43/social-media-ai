@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSIONS = ROOT / "migrations/versions"
+VERSIONS = ROOT / "migrations/current"
 
 
 def _metadata(path: Path) -> dict[str, object]:
@@ -39,7 +39,7 @@ def test_alembic_history_has_one_base_and_one_head():
 
 
 def test_initial_schema_resource_contains_sql_without_psql_commands():
-    sql = (VERSIONS / "baseline_0118.sql").read_text(encoding="utf-8")
+    sql = (VERSIONS / "baseline_0191.sql").read_text(encoding="utf-8")
     assert not re.search(r"(?m)^\s*\\", sql), "psql client commands cannot execute through Alembic"
 
 

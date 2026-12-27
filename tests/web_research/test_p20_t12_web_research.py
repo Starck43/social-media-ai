@@ -353,7 +353,7 @@ async def test_budget_exhaustion_stub_marking_cross_tenant_isolation_and_citatio
 async def test_web_research_quotas_migration_and_fail_closed_contract():
     """Verify web_research_quotas placeholder migration structure, guarded downgrade, and fail-closed quota refusal."""
     root = Path(__file__).resolve().parents[2]
-    mig_path = root / "migrations/versions/0152_p20t12_web_research_quotas.py"
+    mig_path = root / "tests/fixtures/historical/versions/0152_p20t12_web_research_quotas.py"
     assert mig_path.exists()
     mig_src = mig_path.read_text(encoding="utf-8")
     assert 'revision = "0152"' in mig_src
@@ -369,7 +369,7 @@ async def test_web_research_quotas_migration_and_fail_closed_contract():
         from app.services.web_research.models import WebResearchQuota
 
         mig = runpy.run_path(str(mig_path))
-        script = ScriptDirectory.from_config(Config(str(root / "alembic.ini")))
+        script = ScriptDirectory.from_config(Config(str(root / "tests/fixtures/historical/alembic.ini")))
         heads = script.get_heads()
         assert len(heads) == 1
         rev = script.get_revision(mig["revision"])

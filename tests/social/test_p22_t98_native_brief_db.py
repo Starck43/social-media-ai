@@ -234,7 +234,7 @@ async def test_populated_downgrade_does_not_drop_settings_or_occurrence(case):
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    migration = import_module("migrations.versions.0180_p22t98_brief_settings")
+    migration = import_module("tests.fixtures.historical.versions.0180_p22t98_brief_settings")
 
     _, row = case
     with tenant_scope(row.tenant_id):

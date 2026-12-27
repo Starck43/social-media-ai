@@ -26,7 +26,7 @@ def rotation_layouts():
 
 def graph():
     revisions = {}
-    for path in (ROOT / "migrations/versions").glob("*.py"):
+    for path in (ROOT / "migrations/current").glob("*.py"):
         values = {}
         for node in ast.parse(path.read_text()).body:
             if isinstance(node, ast.Assign):

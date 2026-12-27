@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-PATH = ROOT / "migrations/versions/0191_p22t155_search_source_labels.py"
+PATH = ROOT / "migrations/bridges/search_labels_0191.py"
 
 
 def _matcher():
@@ -131,7 +131,7 @@ def test_actual_parent_upgrade_and_safe_downgrade_guards():
     assert settings.DB_SCHEMA == "t155_drill" and make_url(sync_database_url(settings.POSTGRES_URL)) == target
 
     engine = create_engine(target)
-    cfg = Config(str(ROOT / "alembic.ini"), cmd_opts=Namespace(x=[]))
+    cfg = Config(str(ROOT / "tests/fixtures/historical/alembic.ini"), cmd_opts=Namespace(x=[]))
     try:
         with engine.connect() as conn, conn.begin():
             assert conn.scalar(

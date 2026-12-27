@@ -14,7 +14,7 @@ __source_only__ = True
 
 
 def migration():
-    path = Path(__file__).resolve().parents[2] / "migrations/versions/0145_planner_event_planning.py"
+    path = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/0145_planner_event_planning.py"
     spec = importlib.util.spec_from_file_location("p16_t05_0145", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

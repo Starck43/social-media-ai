@@ -29,7 +29,7 @@ PRIVATE_TABLES = (
 
 
 def _alembic_config():
-    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    config = Config(str(Path(__file__).resolve().parents[2] / "tests/fixtures/historical/alembic.ini"))
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[2] / "migrations"))
     return config
 

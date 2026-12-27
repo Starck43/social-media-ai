@@ -76,7 +76,7 @@ Lock and actual login evidence still required independently on the final candida
 
 At dev `65c4eccf5bccf7d1ce6c02dc29fdff7b4b25b901` (numbered head 0188):
 
-- [0176 lifetime guard](../../../../../migrations/versions/0176_p22t96_private_lanes.py)
+- [0176 lifetime guard](https://github.com/Starck43/social-media-ai/blob/59677ed1ec010814f0c123bf0890902ce30d17fd/migrations/versions/0176_p22t96_private_lanes.py)
   and the [model check and reader predicate](../../../../../app/models/collection/source.py)
   currently disallow an active canonical-only private source: the constraint
   requires a legacy FK or inactivity, and the trigger rejects reassignment and

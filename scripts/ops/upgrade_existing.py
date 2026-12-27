@@ -1,4 +1,4 @@
-"""Rehearse the reviewed 0190 -> 0191 update on a private restore before applying it."""
+"""Rehearse a release transition on a private restore before applying it."""
 
 import argparse
 import hashlib
@@ -20,11 +20,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.pool import NullPool
 
-from scripts.ops.preflight_db_upgrade import PUBLIC_FENCES
+from scripts.ops.preflight_db_upgrade import PUBLIC_FENCES, release_chain
 
 ROOT = Path(__file__).resolve().parents[2]
 console = Console(highlight=False, markup=False)
-HEAD = "0191"
+LEGACY = "0191"
+INITIAL = "baseline_0191"
 PARENT = "0190"
 
 
@@ -132,8 +133,63 @@ def private_restore(archive, roles, locale, source):
 
 def revision(c):
     values = list(c.scalars(text("SELECT version_num FROM public.alembic_version")))
-    require(values in ([PARENT], [HEAD]), "Поддерживаются только 0190 и 0191. Сверьте историю миграций.")
+    require(len(values) == 1 and values[0] in [PARENT, LEGACY, *release_chain()], "Неизвестная ревизия.")
     return values[0]
+
+
+def structure(url):
+    raw = run("pg_dump", *options(url), "-s", "-n", "public", "-O", "-x", "--no-comments")
+    # Historical functions include padding just inside the dollar quotes.
+    # Preserve every internal byte, including whitespace inside SQL literals.
+    raw = re.sub(rb"(?s)    AS \$\$(.*?)\$\$;", lambda m: b"    AS $$" + m[1].strip() + b"$$;", raw)
+    return re.sub(rb"(?m)^\\(?:un)?restrict [A-Za-z0-9]+$", b"", raw)
+
+
+def migrate(c, cfg, target):
+    cfg.attributes["connection"] = c
+    command.upgrade(cfg, target)
+    require(revision(c) == target, "Не удалось установить ожидаемую ревизию.")
+
+
+def reference_schema(copy, cfg, current, head):
+    """Construct the release contract on the isolated socket, never on the operator database."""
+    from migrations.current import baseline_0191 as root
+
+    require(not copy.host and copy.query["host"].startswith("/tmp/rehearse-"), "Нужен изолированный кластер.")
+    expected = copy.set(database="expected")
+    run("createdb", "-w", "-h", copy.query["host"], "-U", copy.username, "-p", "5432", "expected")
+    with engine(expected).begin() as c:
+        # Only the disposable contract builder can render the frozen artifact on PG15.
+        c.exec_driver_sql(
+            "CREATE TABLE public.alembic_version (version_num varchar(32) NOT NULL "
+            "CONSTRAINT alembic_version_pkc PRIMARY KEY)"
+        )
+        with c.connection.driver_connection.cursor() as cursor:
+            cursor.execute(root._render_sql(root._SQL_PATH.read_bytes()), prepare=False)
+        c.exec_driver_sql("SET LOCAL search_path=public")
+        root._seed_reference(c)
+        c.execute(text("INSERT INTO public.alembic_version VALUES (:revision)"), {"revision": INITIAL})
+    if current not in (PARENT, LEGACY, INITIAL):
+        with engine(expected).begin() as c:
+            migrate(c, cfg, current)
+    # Compare both after one dump/restore to normalize PostgreSQL's parsing of CHECK expressions.
+    restored = copy.set(database="contract")
+    run("createdb", "-w", "-h", copy.query["host"], "-U", copy.username, "-p", "5432", "contract")
+    path = Path(copy.query["host"]) / "expected.dump"
+    run("pg_dump", *options(expected), "-s", "-Fc", "-f", path)
+    run("pg_restore", *options(restored), "--exit-on-error", path)
+    require(structure(copy) == structure(restored), "Структура public отличается от эталона. Переход отменён.")
+    if revision_target(current) != head:
+        with engine(restored).begin() as c:
+            c.execute(
+                text("INSERT INTO public.alembic_version VALUES (:revision)"), {"revision": revision_target(current)}
+            )
+            migrate(c, cfg, head)
+    return structure(restored)
+
+
+def revision_target(current):
+    return INITIAL if current in (PARENT, LEGACY) else current
 
 
 def inventory(c):
@@ -146,17 +202,30 @@ def inventory(c):
     require(all(kind in ("r", "S") for _, kind in rows), "Неподдерживаемые типы таблиц.")
     tables = {name for name, kind in rows if kind == "r"}
     require(
-        len(tables) == 147
-        and {"task_notes", "social_sources", "tasks", "alembic_version"} <= tables
+        {"task_notes", "social_sources", "tasks", "alembic_version"} <= tables
         and not {"agent_tasks", "agent_task_sources", "sources"} & tables
         and c.scalar(text(PUBLIC_FENCES))
         and not c.scalar(text("SELECT to_regnamespace('t101_hold') IS NOT NULL")),
-        "Ожидается завершённый переход T101 и 147 таблиц public.",
+        "Ожидается завершённый переход T101.",
     )
     return rows
 
 
-def snapshot(c, rows):
+def permissions(c):
+    return dict(c.exec_driver_sql("""
+        SELECT relname, (pg_get_userbyid(relowner),relacl::text)::text
+        FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','S')
+    """).all())
+
+
+def columns(c):
+    return dict(c.exec_driver_sql("""
+        SELECT table_name, array_agg(column_name::text ORDER BY ordinal_position)
+        FROM information_schema.columns WHERE table_schema='public' GROUP BY table_name
+    """).all())
+
+
+def snapshot(c, rows, original=None):
     state = {}
     for name, kind in rows:
         table = "public." + c.dialect.identifier_preparer.quote_identifier(name)
@@ -164,7 +233,11 @@ def snapshot(c, rows):
             state[name] = tuple(c.exec_driver_sql(f"SELECT last_value,is_called FROM {table}").one())
         elif name != "alembic_version":
             expr = "to_jsonb(t) - 'name'" if name == "social_sources" else "to_jsonb(t)"
-            query = f"SELECT sha256(convert_to(({expr})::text,'UTF8')) AS digest FROM {table} t ORDER BY digest"
+            source = table
+            if original is not None:
+                fields = ",".join(c.dialect.identifier_preparer.quote_identifier(k) for k in original[name])
+                source = f"(SELECT {fields} FROM {table})"
+            query = f"SELECT sha256(convert_to(({expr})::text,'UTF8')) AS digest FROM {source} t ORDER BY digest"
             digest = hashlib.sha256()
             count = 0
             for count, row in enumerate(c.exec_driver_sql(query), 1):
@@ -192,14 +265,38 @@ def verify_labels(before, after):
     return changed
 
 
-def upgrade(c, cfg, before, rows):
-    require(revision(c) == PARENT, "Исходная ревизия изменилась.")
-    cfg.attributes["connection"] = c
-    command.upgrade(cfg, HEAD)
-    require(revision(c) == HEAD, "Миграция не достигла 0191.")
-    after = snapshot(c, rows)
+def upgrade(c, cfg, before, rows, current, head, original):
+    require(revision(c) == current, "Исходная ревизия изменилась.")
+    grants = permissions(c)
+    if current == PARENT:
+        from alembic.migration import MigrationContext
+        from alembic.operations import Operations
+        from migrations.bridges import search_labels_0191
+
+        with Operations.context(MigrationContext.configure(c)):
+            search_labels_0191.upgrade()
+        require(
+            c.exec_driver_sql("UPDATE public.alembic_version SET version_num='0191' WHERE version_num='0190'").rowcount
+            == 1,
+            "Не удалось завершить 0191.",
+        )
+    if current in (PARENT, LEGACY):
+        require(
+            c.exec_driver_sql(
+                "UPDATE public.alembic_version SET version_num='baseline_0191' WHERE version_num='0191'"
+            ).rowcount
+            == 1,
+            "Не удалось подтвердить 0191.",
+        )
+    require(revision(c) == revision_target(current), "Метка ревизии изменилась.")
+    if revision_target(current) != head:
+        migrate(c, cfg, head)
+    require(grants.items() <= permissions(c).items(), "Изменились владельцы или права.")
+    after = snapshot(c, rows, original)
     require(before[0] == after[0], "Изменились сохранённые данные или последовательности.")
-    return after, verify_labels(before[1], after[1])
+    changed = verify_labels(before[1], after[1])
+    require(not changed or current == PARENT, "Неожиданное изменение названий.")
+    return after, changed
 
 
 def lock(c, rows):
@@ -236,7 +333,9 @@ def execute(args):
         if key.startswith("PG"):
             del os.environ[key]
     cfg = Config(str(ROOT / "alembic.ini"))
-    require(ScriptDirectory.from_config(cfg).get_heads() == [HEAD], "Нужен выпуск с исторической вершиной 0191.")
+    head = release_chain()[-1]
+    graph = ScriptDirectory.from_config(cfg)
+    require(graph.get_heads() == [head] and graph.get_bases() == [INITIAL], "Проверьте цепочку миграций.")
     db = engine(url)
     with db.connect() as c:
         c.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -259,11 +358,11 @@ def execute(args):
         rows = inventory(c)
         roles = list(c.scalars(text("SELECT rolname FROM pg_roles WHERE left(rolname,3)<>'pg_'")))
         require(args.apply is None or args.apply == target, "Для записи укажите точный адрес из проверки.")
-        if current == HEAD:
-            console.print("✓ Уже установлена 0191. Изменений нет.", style="green")
+        if current == head:
+            console.print(f"✓ Уже установлена {head}. Изменений нет.", style="green")
             return
         if not args.rehearse and not args.apply and not args.interactive_apply:
-            console.print("План: 0190 → 0191. Проверка без записи. Для прогона на копии добавьте --rehearse.")
+            console.print(f"План: {current} → {head}. Проверка без записи. Для прогона на копии добавьте --rehearse.")
             return
         step(2, "Резервная копия и контрольные суммы")
         require(os.geteuid() != 0, "Запускайте от обычного пользователя для initdb.")
@@ -274,7 +373,7 @@ def execute(args):
         folder = Path(args.backups).expanduser().resolve()
         require(not folder.is_relative_to(ROOT), "Храните копию вне проекта.")
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        archive = Path(tempfile.mkdtemp(prefix=f"{url.database}-0190-", dir=folder)) / "database.dump"
+        archive = Path(tempfile.mkdtemp(prefix=f"{url.database}-{current}-", dir=folder)) / "database.dump"
         console.print(str(archive), soft_wrap=True)
         snap = c.scalar(text("SELECT pg_export_snapshot()"))
         run(
@@ -292,18 +391,25 @@ def execute(args):
         checksum = archive_digest(archive)
         archive.with_suffix(".sha256").write_text(f"{checksum}  {archive.name}\n")
         ddl = schema(url)
+        grants = permissions(c)
+        original = columns(c)
         before = snapshot(c, rows)
     step(3, "Восстановление в изолированном PostgreSQL")
     with private_restore(archive, roles, identity[5:7], url) as copy:
+        expected = reference_schema(copy, cfg, current, head)
         restored_ddl = schema(copy)
         with engine(copy).begin() as c:
             lock(c, rows)
             require(inventory(c) == rows and snapshot(c, rows) == before, "Копия отличается от оригинала.")
             step(4, "Пробная миграция и сверка данных")
-            after, changed = upgrade(c, cfg, before, rows)
+            after, changed = upgrade(c, cfg, before, rows, current, head, original)
             total = c.scalar(text("SELECT count(*) FROM public.social_sources WHERE source_type='SEARCH'"))
             console.print(f"       SEARCH: {total} · переименовано {changed} · без изменений {total-changed}")
-        require(schema(copy) == restored_ddl, "После репетиции изменилась структура или права.")
+        with engine(copy).connect() as check:
+            final_rows = inventory(check)
+        require(structure(copy) == expected, "Результат не совпадает с новой схемой.")
+        if revision_target(current) == head:
+            require(schema(copy) == restored_ddl, "После репетиции изменилась структура или права.")
     if args.interactive_apply:
         console.print("Для обновления введите адрес БД целиком. Enter отменяет запись.")
         console.print(target, soft_wrap=True)
@@ -323,15 +429,22 @@ def execute(args):
             inventory(c) == rows and schema(url) == ddl and snapshot(c, rows) == before,
             "Данные изменились. Повторите проверку.",
         )
-        require(upgrade(c, cfg, before, rows) == (after, changed), "Результат отличается от репетиции.")
+        require(
+            upgrade(c, cfg, before, rows, current, head, original) == (after, changed),
+            "Результат отличается от репетиции.",
+        )
     console.print("       Транзакция зафиксирована.", style="green")
     step(6, "Повторное подключение и проверка результата")
     with engine(url).connect() as c:
         require(
-            revision(c) == HEAD and inventory(c) == rows and snapshot(c, rows) == after and schema(url) == ddl,
+            inventory(c) == final_rows
+            and grants.items() <= permissions(c).items()
+            and revision(c) == head
+            and snapshot(c, rows, original) == after
+            and (revision_target(current) != head or schema(url) == ddl),
             "После фиксации обнаружено расхождение. Проверьте БД перед запуском.",
         )
-    console.print("✓ Установлена 0191. Данные, последовательности и права сверены.", style="green")
+    console.print(f"✓ Установлена {head}. Данные, последовательности и права сверены.", style="green")
 
 
 def main():

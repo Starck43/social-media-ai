@@ -457,7 +457,7 @@ def test_migration_declares_hooks_and_matches_model_columns(modules):
 
     op = Operations()
     module = source_module(
-        "migrations/versions/0128_file_private_insights.py",
+        "tests/fixtures/historical/versions/0128_file_private_insights.py",
         "_private_storage_migration",
         dict(op=op, settings=SimpleNamespace(DB_SCHEMA="private_test")),
         ("alembic", "app.core"),

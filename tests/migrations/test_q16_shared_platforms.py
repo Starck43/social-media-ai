@@ -21,7 +21,7 @@ from tests.support.schema_guard import require_isolated_schema
 def migration(monkeypatch):
     require_isolated_schema()
     spec = importlib.util.spec_from_file_location(
-        "q16_migration", Path("migrations/versions/0120_shared_platform_config.py")
+        "q16_migration", Path("tests/fixtures/historical/versions/0120_shared_platform_config.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -32,7 +32,7 @@ def migration(monkeypatch):
             module.op = Operations(MigrationContext.configure(connection))
             # Restore the two historical inputs to 0120 inside the fixture transaction.
             for version in ("0189_p22t101_social_sources", "0165_p22t27_drop_platform_params"):
-                historical = import_module(f"migrations.versions.{version}")
+                historical = import_module(f"tests.fixtures.historical.versions.{version}")
                 monkeypatch.setattr(historical, "op", module.op)
                 historical.downgrade()
             module.op.drop_constraint("uq_platforms_type", "platforms", schema=settings.DB_SCHEMA, type_="unique")
@@ -201,7 +201,7 @@ def test_archive_removal_keeps_configuration_and_refuses_downgrade(migration):
     ]
 
     removal = importlib.util.spec_from_file_location(
-        "platform_archive_removal", Path("migrations/versions/0129_drop_platform_rollback_archive.py")
+        "platform_archive_removal", Path("tests/fixtures/historical/versions/0129_drop_platform_rollback_archive.py")
     )
     archive = importlib.util.module_from_spec(removal)
     removal.loader.exec_module(archive)

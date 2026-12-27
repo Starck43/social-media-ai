@@ -665,7 +665,7 @@ def test_migration_0140_matches_model_and_owns_full_lifecycle(monkeypatch):
 
     from sqlalchemy import Column, Integer, MetaData, Table, Text, UniqueConstraint
 
-    path = Path(__file__).resolve().parents[2] / "migrations/versions/0140_planner_tasks.py"
+    path = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/0140_planner_tasks.py"
     spec = importlib.util.spec_from_file_location("planner_0140_unit", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)

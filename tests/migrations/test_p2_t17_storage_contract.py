@@ -46,7 +46,7 @@ ORIGINAL_QUOTED_SCHEMA = postgresql.dialect().identifier_preparer.quote_schema(O
 def _load(name):
     revision = {"service_plan_storage": "0154", "service_plan_finalize": "0155"}[name]
     spec = importlib.util.spec_from_file_location(
-        f"p2t17_{name}_test", ROOT / f"migrations/versions/{revision}_p2t17_{name}.py"
+        f"p2t17_{name}_test", ROOT / f"tests/fixtures/historical/versions/{revision}_p2t17_{name}.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

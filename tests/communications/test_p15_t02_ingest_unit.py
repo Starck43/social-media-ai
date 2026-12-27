@@ -236,11 +236,11 @@ class _InMemoryCommsSession:
 
 
 def test_migration_0139_and_pii_registry_contracts(monkeypatch):
-    migration = runpy.run_path(str(ROOT / "migrations/versions/0139_unified_messages.py"))
+    migration = runpy.run_path(str(ROOT / "tests/fixtures/historical/versions/0139_unified_messages.py"))
     assert migration["revision"] == "0139"
     assert migration["down_revision"] == "0138"
 
-    source_text = (ROOT / "migrations/versions/0139_unified_messages.py").read_text(encoding="utf-8")
+    source_text = (ROOT / "tests/fixtures/historical/versions/0139_unified_messages.py").read_text(encoding="utf-8")
     assert "message_content_cache" not in source_text
     assert "tsvector" not in source_text
     assert "workspace_role_permission" in source_text

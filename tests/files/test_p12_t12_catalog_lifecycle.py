@@ -485,7 +485,7 @@ async def test_web_lifecycle_filter_pagination_and_workspace_link_gating(data, m
 
 async def test_s1_migration_one_hop_round_trip_preserves_catalog_rows(data):
     assert settings.DB_SCHEMA == SCHEMA
-    cfg = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    cfg = Config(str(Path(__file__).resolve().parents[2] / "tests/fixtures/historical/alembic.ini"))
     cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[2] / "migrations"))
 
     with actor(data) as args:

@@ -9,7 +9,7 @@ from sqlalchemy import event
 from sqlalchemy.engine.interfaces import Dialect
 
 __source_only__ = True
-MIGRATION = Path(__file__).resolve().parents[2] / "migrations/versions/0144_contact_channel_latency.py"
+MIGRATION = Path(__file__).resolve().parents[2] / "tests/fixtures/historical/versions/0144_contact_channel_latency.py"
 
 
 @pytest.fixture(autouse=True)

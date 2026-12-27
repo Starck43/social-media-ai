@@ -2,7 +2,7 @@
 
 from migrations.task_note_threads import downgrade_notes, upgrade_notes
 
-revision = "i_p22t160_note_threads"
+revision = "0001"
 down_revision = "baseline_0191"
 branch_labels = None
 depends_on = None

@@ -522,3 +522,47 @@ async def browser_preview(client, sid):
             assert not await card.get_by_role("button", name="Подтвердить отправку").count()
         finally:
             await browser.close()
+
+
+async def test_active_worker_fences_second_claim_and_late_replay(workspace, prepared):
+    d = prepared
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def sending(*args, **kwargs):
+        entered.set()
+        await asyncio.wait_for(release.wait(), timeout=15)
+        return {"outcome": "sent", "message_id": "synthetic"}
+
+    d.send.side_effect = sending
+    with workspace.scope():
+        view = await request(d)
+        pending = await request(d, "confirm", view["confirmation"])
+        assert pending["enqueued"]
+        async with async_session_maker() as db:
+            job_id = (await db.get(DigestSubscription, d.sid)).native_last_job_id
+        worker = asyncio.create_task(dispatch(d))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=15)
+            assert await JobManager.claim_job(job_id, now=d.due + timedelta(days=1)) is None
+            assert (await module.tick(d.due))["enqueued"] == 0
+            assert (await request(d, "confirm", view["confirmation"]))["status"] == "hold"
+        finally:
+            release.set()
+            outcome = await worker
+        assert outcome["status"] == "done"
+        d.send.assert_awaited_once()
+        # Rehearse stale operator replay after both Kirov and UTC midnight.
+        # Even a newly acquired attempt must not inherit delivery authority.
+        late = d.due + timedelta(hours=19)
+        async with async_session_maker() as db, db.begin():
+            job = await db.get(Job, job_id)
+            job.max_attempts = 2
+            job.status, job.run_at = "pending", late
+        retry = await JobManager.claim_job(job_id, now=late)
+        assert retry and retry.attempts == 2
+        assert (await _execute_claimed(retry))["status"] == "failed"
+        assert (await module.tick(d.due))["enqueued"] == 0
+        async with async_session_maker() as db:
+            assert (await db.get(DigestSubscription, d.sid)).native_due_at == d.due + timedelta(days=1)
+            assert (await db.get(Receipt, job_id)).state == "sent"
+        d.send.assert_awaited_once()

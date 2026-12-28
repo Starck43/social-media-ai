@@ -52,7 +52,7 @@ async def test_managed_jump_concurrency_period_owner_and_preferences(workspace):
         inbox = PersonalInbox(actor)
         (entry,) = await inbox.entries()
         assert entry.category == "limits" and "95%" in entry.event.title
-        assert entry.destination == "/web/settings?tab=account#account-tariff"
+        assert entry.destination == "/web/settings?tab=tariff#account-tariff"
         assert entry.event.expires_at == reset
         assert await Notification.objects.get(id=entry.event.id) is None
         with permission_scope(other, member_grants=workspace_grants("viewer")):
@@ -123,8 +123,11 @@ async def test_search_worker_accounting_owner_inbox_and_task_access(search, work
                 view = await preview(db, await db.get(Task, search.task), (search.tenant, other.id, "viewer"))
                 assert view["remaining"] is None and not view["options"] and not view["limits"]
                 assert "остаток" not in view["report"]
-        notices = await _notifications(search, other, "viewer")
-        assert "сохранено 2" in notices[0]["progress"] and "остаток" not in notices[0]["progress"]
+        # Task visibility grants history access, not another user's actionable dashboard warning.
+        assert not await _notifications(search, other, "viewer")
+        (notice,) = await _notifications(search, workspace.user)
+        assert notice["run_id"] == run.id and notice["can_skip"]
+        assert "сохранено уникальных 2" in notice["progress"] and "остаток" not in notice["progress"]
         async with async_session_maker() as db, db.begin():
             await db.execute(update(Task).where(Task.id == search.task).values(owner_user_id=other.id))
         assert not await inbox.entries(notification_id=entry.event.id)

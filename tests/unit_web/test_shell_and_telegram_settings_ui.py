@@ -157,7 +157,24 @@ def test_telegram_workspace_grants_page_renders_sections_and_respects_can_attach
 
 def test_shell_css_pins_collapse_to_right_border_and_clears_content():
     css = (ROOT / "app/static/css/shell.css").read_text(encoding="utf-8")
-    assert "left: 100%;" in css
+    from playwright.sync_api import sync_playwright
+
+    # Measure the actual rail instead of pinning the old zero-offset declaration.
+    html = environment().get_template("web/settings.html").render(**context("account"))
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 800}, java_script_enabled=False)
+        page.route("**/*", lambda route: route.abort())
+        page.set_content(html.replace("<html ", '<html data-sidebar-collapsed="true" ', 1))
+        for layer in ("theme", "ui", "shell", "settings"):
+            page.add_style_tag(path=ROOT / f"app/static/css/{layer}.css")
+        rail = page.locator(".shell-sidebar").bounding_box()
+        button = page.locator(".shell-sidebar .shell-collapse").bounding_box()
+        content = page.locator(".settings-page").bounding_box()
+        assert rail and button and content
+        assert 0 <= button["x"] - (rail["x"] + rail["width"]) <= 8
+        assert button["x"] + button["width"] <= content["x"]
+        browser.close()
     assert "padding-left: 48px;" in css
     assert "@keyframes shell-drawer-in" in css
 

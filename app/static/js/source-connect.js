@@ -79,8 +79,13 @@
             // or an unrelated redirect must never replace the dialog.
             const step = fragment.body.firstElementChild;
             if (step?.dataset.connectorPlatform !== platform) throw new Error();
-            syncIndicator(step);
             const card = dialog.shellLauncher?.closest('.settings-connector-card');
+            const attention = card?.hasAttribute('data-connector-attention');
+            if (attention && step.dataset.serviceState === 'connected' &&
+                (!response.ok || (platform === 'vk' && notice !== null && !verifiedVK))) {
+                throw new Error();
+            }
+            syncIndicator(step);
             if (card) {
                 // Settings also has advanced forms. Keep each label bound to its own dialog input.
                 for (const field of step.querySelectorAll('[id]')) {
@@ -93,13 +98,17 @@
                         }
                     }
                 }
-                if (step.dataset.serviceState === 'connected') {
+                const verified = response.ok && step.dataset.serviceState === 'connected';
+                if (verified) {
                     const status = document.createElement('span');
                     status.className = 'settings-connector-pill settings-connector-pill--ok';
                     status.textContent = platform === 'telegram' ? 'Доступ разрешён' : 'Подключено';
-                    card.querySelector('.settings-connector-badge-wrap').replaceChildren(status);
+                    card.querySelector('.settings-connector-badge-wrap')?.replaceChildren(status);
                     card.dataset.connectionAction = 'Проверить';
-                    if (platform !== 'telegram') dialog.shellLauncher.textContent = 'Проверить подключение';
+                    if (!attention && platform !== 'telegram') dialog.shellLauncher.textContent = 'Проверить подключение';
+                }
+                if (attention) {
+                    card.dispatchEvent(new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified}}));
                 }
             }
             const todayRow = dialog.shellLauncher?.closest('.today-connection-row');
@@ -135,6 +144,8 @@
             }
         } catch {
             if (request !== pending || !dialog.open) return;
+            dialog.shellLauncher?.closest('[data-connector-attention]')?.dispatchEvent(
+                new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified: false}}));
             content.textContent = body
                 ? 'Результат не подтверждён. Проверьте состояние подключения перед повторной отправкой.'
                 : 'Сервис недоступен. Проверьте права и обновите страницу.';
@@ -155,7 +166,7 @@
         if (!platform) return;
         const service = [...launchers()].find(button => button.dataset.sourceConnect === platform);
         dialog.querySelector('h2').textContent = service?.querySelector('[data-service-title]')?.textContent ||
-            dialog.shellLauncher?.closest('.settings-connector-card')?.querySelector('h2')?.textContent ||
+            dialog.shellLauncher?.closest('.settings-connector-card')?.querySelector('.settings-connector-title')?.textContent ||
             dialog.shellLauncher?.dataset.connectTitle || (platform === 'vk' ? 'ВКонтакте' : 'Подключение сервиса');
         const wantsRenew = Boolean(
             dialog.shellLauncher?.querySelector('[data-service-state="renew"]') ||

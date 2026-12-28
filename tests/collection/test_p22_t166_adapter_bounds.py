@@ -173,6 +173,7 @@ async def test_telegram_channel_resumes_after_last_raw_id_even_if_filtered():
 async def test_telegram_last_parent_capped_replies_are_incomplete(saved, comments, text):
     source = _source(SourceType.CHANNEL, "channel")
     with _batch(saved=saved, comments=comments) as batch:
+        batch.comments_enabled = True
         batch.selection_scope = SelectionScope(keywords=("selected",))
         pages = [
             (dict(limit=saved, offset_date=END), [_message(9, 5, text="other", replies=5), _message(8, 4, replies=3)]),
@@ -184,6 +185,25 @@ async def test_telegram_last_parent_capped_replies_are_incomplete(saved, comment
         assert batch.counts["requests"] == 2 and batch.counts["comments"] == 1 and batch.counts["scanned"] == 2
         assert batch.reason == "unknown"
         assert summary["limit_reached"] or summary["per_post_limit_reached"]
+        assert batch.replies == {"channel_8": {"offset": 3}}
+        # Model the worker handoff. Replay the unconfirmed parent page while
+        # resuming its discussion after the last raw reply, even if filtered.
+        batch.seen.update(map(item_identity, items))
+        batch.feed = {"replies": batch.replies}
+    source = _source(SourceType.CHANNEL, "channel")
+    with _batch(previous=batch, saved=3, comments=3) as resumed:
+        resumed.comments_enabled = True
+        resumed.replies = resumed.feed.pop("replies")
+        resumed.selection_scope = batch.selection_scope
+        pages = [
+            (dict(limit=3, offset_date=END), [_message(9, 5, text="other", replies=5), _message(8, 4, replies=3)]),
+            (dict(limit=3, reply_to=8, offset_id=3), [_message(2, 6), _message(1, 5)]),
+        ]
+        items = await _telegram(source, pages, include_comments=True)
+        fresh = [item["external_id"] for item in items if item_identity(item) not in resumed.seen]
+        assert fresh == ["channel_8_comment_2", "channel_8_comment_1"]
+        assert resumed.counts["comments"] == 2 and resumed.counts["requests"] == 2
+        assert not resumed.replies and not source.search_full and resumed.reason is None
 
 
 def _ms(stamp):
@@ -271,3 +291,21 @@ async def test_max_full_page_without_timestamp_progress_is_unknown(max_api):
     with _batch() as batch:
         assert len(await _max(source)) == 3
         assert source.search_full and batch.reason == "unknown" and batch.counts["scanned"] == 3
+
+
+async def test_max_second_page_is_bounded_by_remaining_scans(max_api):
+    calls, pages = max_api
+    upper = _ms(LAST)
+    edge = upper - 3
+    pages.extend(
+        [
+            (upper, 3, [(upper - 1, "a", "selected"), (upper - 2, "b", "selected"), (edge, "c", "selected")]),
+            (edge, 2, [(edge, "c", "selected")]),
+        ]
+    )
+    source = _source(SourceType.CHANNEL, "-17")
+    with _batch(scanned=5, requests=4) as batch:
+        assert [item["external_id"] for item in await _max(source)] == ["a", "b", "c"]
+        assert calls == ["/me", "/chats/-17", "/messages", "/messages"]
+        assert batch.counts["scanned"] == 4 and batch.left("requests") == 0
+        assert not source.search_full and batch.reason is None

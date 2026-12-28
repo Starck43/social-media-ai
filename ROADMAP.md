@@ -26,7 +26,7 @@ No open items.
 ### Priority P2
 
 - [P22-T170](docs/tasks/p22-t170.md) Migrate historical digest consent fixtures to Initial — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
-- [P7-T09-F1](docs/tasks/p7-t09-f1.md) Verify owner bootstrap on isolated PostgreSQL including races and rollback — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
+- [P7-T09-F1](docs/tasks/p7-t09-f1.md) Verify owner bootstrap on isolated PostgreSQL including races and rollback — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
 
 
 

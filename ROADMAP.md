@@ -25,6 +25,9 @@ No open items.
 
 ### Priority P2
 
+- [P22-T171](docs/tasks/p22-t171.md) Quota notifications and recovery — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4`
+- [P22-T172](docs/tasks/p22-t172.md) Monthly managed AI credits, reasoning rates and model picker — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4`
+
 
 
 

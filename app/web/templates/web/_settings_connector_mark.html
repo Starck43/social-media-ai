@@ -1,0 +1,15 @@
+{% from 'web/_icons.html' import icon, brand_icon %}
+{% macro connector_mark(key) -%}
+    <span class="settings-connector-mark" data-mark="{{ key }}" aria-hidden="true">
+        {% if key in ('vk', 'telegram', 'max', 'slack') %}{{ brand_icon(key, '', decorative=true) }}
+        {% elif key == 'gmail' %}
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 19V5l10 8 10-8v14M2 5l10 11 10-11"/></svg>
+        {% elif key == 'mailru_mail' %}
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.6 2.6 0 0 0 5.2 0v-1a9 9 0 1 0-4.2 7.6"/></svg>
+        {% else %}
+        {{ icon({'custom_mail':'source','yandex_mail':'source','email':'source','yandex_disk':'folder','mailru_cloud':'cloud',
+             'google_calendar':'calendar','yandex_calendar':'calendar-check','onec':'database','bitrix24':'briefcase',
+             'local_gateway':'monitor'}.get(key, 'chain')) }}
+        {% endif %}
+    </span>
+{%- endmacro %}

@@ -485,11 +485,18 @@ async def settings_page(request: Request):
                     "details": details.get(spec.platform),
                 }
             )
+        from app.web.settings_connector_cards import expand_mail_cards
+
+        catalog_cards = expand_mail_cards(connection_cards, workspace_rows, can_configure)
         # A Sources dialog requests just one card. Keep the same workspace,
         # plan, credential metadata and CSRF decisions as the full page.
         platform = getattr(request, "headers", {}).get("X-Source-Connect")
         if platform:
-            card = next((item for item in connection_cards if item["platform"] == platform), None)
+            # The original Sources dialog selects the whole email platform.
+            choices = connection_cards if platform == "email" else catalog_cards
+            card = next((item for item in choices if item.get("card_key", item["platform"]) == platform), None)
+            if card and "mail_accounts" in card:
+                context["workspace_connection_rows"] = card["mail_accounts"]
             if not card:
                 return HTMLResponse("Сервис недоступен", status_code=404)
             if card["plan_allowed"] and platform == "telegram":
@@ -521,7 +528,7 @@ async def settings_page(request: Request):
                         oauth_configured=False,
                     )
                 else:
-                    service_state = workspace_state(platform, workspace_rows, can_configure)
+                    service_state = workspace_state(platform, context["workspace_connection_rows"], can_configure)
             response = render(
                 request,
                 "web/_source_connect_card.html",
@@ -532,7 +539,10 @@ async def settings_page(request: Request):
             )
             response.headers["Cache-Control"] = "private, no-store"
             return response
-        context["connections"] = connection_cards
+        context["connections"] = catalog_cards
+        context["historical_mail_keys"] = next(
+            (card["rows"] for card in connection_cards if card["platform"] == "email" and card["plan_allowed"]), ()
+        )
 
     response = render(request, "web/settings.html", section="settings", **context)
     response.headers["Cache-Control"] = "private, no-store"

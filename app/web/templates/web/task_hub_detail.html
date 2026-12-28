@@ -18,7 +18,7 @@
 {% set embedded_editor = embedded_editor | default(false) %}
 
 {% set refs = actions.actions | map(attribute='reference') | list %}
-{% if task.get('search_preview') and task.search_preview.review %}
+{% if task.get('search_preview') and (task.search_preview.review or task.search_preview.waiting or task.search_preview.stopped) %}
 {% set refs = refs | reject('in', ['run', 'retry_run']) | list %}
 {% endif %}
 {% set editable = can_manage and 'edit' in refs %}
@@ -165,9 +165,6 @@
         "task_chat_authorized": can_open_dialog
     } | tojson }}</script>
 
-    {% if task.get('search_preview') %}
-    {% with search = task.search_preview %}{% include "web/_search_batch.html" %}{% endwith %}
-    {% endif %}
     {% if setup_saved | default(false) %}
     <div class="task-drawer-setup-complete" role="status" data-setup-complete-prompt>
         <div>
@@ -950,7 +947,11 @@
                 <h2 id="task-type-title">Настройки сбора</h2>
                 {{ sidebar_close_button('Свернуть панель', 'Свернуть панель', data_attrs={'data-type-close': ''}) }}
             </div>
-            <div data-type-fields></div>
+            <div data-type-fields>
+                {% if task.get('can_edit_plan') and task.get('search_preview') %}
+                {% with search = task.search_preview %}{% include "web/_search_batch.html" %}{% endwith %}
+                {% endif %}
+            </div>
             <div class="task-methodology-footer" data-type-footer>
                 <button type="submit" form="task-edit" class="ui-button ui-button-primary w-full" data-type-save-btn disabled>
                     {{ icon('check') }}<span>Сохранить</span>

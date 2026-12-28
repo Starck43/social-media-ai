@@ -50,44 +50,30 @@ def test_controls(width, theme):
         page.set_content(f'<html class="{theme}"><body>{render()}</body></html>')
         for filename in ("theme.css", "ui.css"):
             page.add_style_tag(path=ROOT / "static/css" / filename)
-        expect(page.get_by_text("Проверить до 17 публикаций", exact=False)).to_be_visible()
-        expect(page.get_by_role("button", name="Загрузить ещё до 17")).to_be_visible()
-        expect(page.get_by_role("link", name="Уточнить запрос")).to_be_visible()
-        page.locator("summary").focus()
+        expect(page.get_by_text("Проверить до 17 публикаций", exact=False)).to_have_count(0)
+        expect(page.locator("[name=daily]")).not_to_be_visible()
+        page.locator("summary").first.focus()
         page.keyboard.press("Enter")
         expect(page.locator("[name=daily]")).to_have_value("75")
         expect(page.locator("[name=scanned]")).to_have_value("33")
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.set_content(render(blocked=True))
-        expect(page.get_by_role("button", name="Загрузить ещё до 17")).to_be_disabled()
-        page.set_content(render(owner=False))
-        expect(page.locator("form")).to_have_count(0)
-        expect(page.get_by_text("Не подтверждено", exact=False)).to_be_visible()
-        page.set_content(render(review=True))
-        expect(page.get_by_text("Повтор заблокирован", exact=False)).to_be_visible()
-        expect(page.get_by_text("Доступная квота исчерпана", exact=False)).to_have_count(0)
-        expect(page.locator("[name=command][value=continue], [name=command][value=stop]")).to_have_count(0)
-        expect(page.get_by_role("link", name="Уточнить запрос")).to_have_attribute(
-            "href", "/web/tasks/44?edit=1#task-queries"
-        )
-        support = page.locator("summary").filter(has_text="Как обратиться в поддержку")
-        support.focus()
-        expect(support).to_be_focused()
+        expect(page.locator("[name=requests]")).not_to_be_visible()
+        page.locator("summary").last.focus()
         page.keyboard.press("Enter")
-        expect(page.get_by_text("задаче №44, запуск №22", exact=False)).to_be_visible()
-        expect(page.get_by_text("Дождитесь ответа", exact=False)).to_be_visible()
+        expect(page.locator("[name=requests]")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.set_content(render(owner=False, review=True, query_editor=True))
-        expect(page.get_by_role("link", name="Уточнить запрос")).to_have_attribute(
-            "href", "/web/tasks/44?tab=manage#task-query-editor"
-        )
-        expect(page.locator("form")).to_have_count(0)
-        page.set_content(render(owner=False, review=True))
-        expect(page.get_by_text("Как обратиться в поддержку")).to_be_visible()
-        expect(page.locator("form, a")).to_have_count(0)
-        page.set_content(render(owner=True, review=True, update=False))
-        expect(page.get_by_text("восстановить право", exact=False)).to_be_visible()
-        expect(page.locator("form, a")).to_have_count(0)
+        # The owner moved review, continuation and recovery to each run.
+        # test_p22_t174_search covers the shared history and modal fragment.
+        for html in (
+            render(owner=False),
+            render(owner=False, review=True, query_editor=True),
+            render(owner=False, review=True),
+            render(owner=True, review=True, update=False),
+        ):
+            page.set_content(html)
+            expect(page.locator("form, a")).to_have_count(0)
+        page.set_content(render(review=True))
+        expect(page.locator("[name=command][value=continue], [name=command][value=stop]")).to_have_count(0)
+        expect(page.locator("[name=command][value=options]")).to_have_count(1)
         browser.close()
 
 

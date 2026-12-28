@@ -35,6 +35,10 @@ VK searches people and communities automatically within available permissions. T
 
 Define one social request page-size setting in [core configuration](../../app/core/config.py), clamped to provider maxima. Continue in background from a durable cursor until the period is exhausted or a provider, budget or permission boundary intervenes. Deduplicate on retry and report partial coverage. The setting controls each request, independently of the total result count.
 
+Keep search allowances silent by default. An authorized owner can adjust limits separately in advanced collection settings. Only an explicit daily ceiling and eligible opt-in permit automatic continuation. Estimate VK page progress from the first budgeted search response and the current allowance, never from a separate query. Missing or inconsistent totals have no percentage. Raw receipts include repeats, while saved records are unique within the frozen window.
+
+Manual and scheduled search share one checkpoint. Run history and the launch dialog offer continuation only to the authorized principal of the latest resumable attempt. A confirmed skip permanently discards the remainder of that window, retains saved data and resumes the schedule from its exclusive end. It never claims full coverage. A single live dashboard notice follows an unresolved scheduled window and disappears after resolution or supersession. Uncertain outcomes require reconciliation before replay.
+
 ## Implementation design and migration inventory
 
 [P22-T22 card](../audit/p22/p22-t22.md) · [Universal task model](UNIVERSAL_TASKS.md) ·

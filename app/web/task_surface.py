@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
-from app.web.deps import add_flash, ensure_csrf, perms_can, render, request_timezone
+from app.web.deps import add_flash, csrf_token, ensure_csrf, perms_can, render, request_timezone
 
 from .source_navigation import source_parent
 
@@ -59,6 +59,8 @@ _RUN_ADMISSION_MESSAGES = {
     "request_key_conflict": "Тот же запрос уже создан с другими параметрами.",
     "active_run": "Новый запуск не создан, чтобы не мешать текущему.",
     "invalid_form": "Не удалось подтвердить форму запуска.",
+    "search_changed": "Поиск уже изменился. Проверьте последний запуск.",
+    "search_blocked": "Лимит исчерпан или недоступен. Проверьте настройки поиска.",
 }
 
 
@@ -1000,12 +1002,45 @@ async def search_batch_action(
         raise HTTPException(409, "Context changed")
     try:
         options = {key: int(form[key]) for key in (*SEARCH_COUNTERS, "daily") if form.get(key)}
-        await action(task_id, revision, parent, command, {**options, "automatic": form.get("automatic") == "on"})
+        run = await action(task_id, revision, parent, command, {**options, "automatic": form.get("automatic") == "on"})
     except (PermissionError, PlannerUnavailable):
         raise HTTPException(403, "Search unavailable") from None
-    except ValueError:
-        add_flash(request, "error", "Проверьте лимиты и обновите карточку задачи. Продолжение не запущено.")
-    return RedirectResponse(f"/web/tasks/{task_id}?tab=manage", status_code=303)
+    except ValueError as error:
+        if _wants_json(request):
+            return JSONResponse(_run_error(_error_code(error, "search_changed"), task_id), status_code=409)
+        add_flash(request, "error", "Действие недоступно. Обновите карточку и проверьте состояние поиска.")
+    else:
+        if _wants_json(request) and run is not None:
+            return _run_admitted(task_id, run)
+        if command == "options":
+            if _wants_json(request):
+                return JSONResponse({"ok": True})
+            add_flash(request, "success", "Настройки поиска сохранены.")
+            query = "embedded=1&" if _is_embedded(request, form) else ""
+            return RedirectResponse(f"/web/tasks/{task_id}?{query}edit=1#task-search-options", status_code=303)
+        if command == "skip":
+            add_flash(request, "success", "Остаток периода пропущен. Собранные записи сохранены.")
+        elif command == "continue":
+            add_flash(request, "success", "Продолжение поиска принято.")
+    query = "embedded=1&" if _is_embedded(request, form) else ""
+    return RedirectResponse(f"/web/tasks/{task_id}?{query}tab=manage#task-management-runs", status_code=303)
+
+
+def _run_admitted(task_id, run):
+    return JSONResponse(
+        {
+            "ok": True,
+            "run_id": run.run_id,
+            "job_id": run.job_id,
+            "status": run.status,
+            "replayed": run.replayed,
+            "title": f"Запуск №{run.run_id}",
+            "status_url": f"/web/tasks/{task_id}/runs/{run.run_id}/status",
+            "cancel_url": f"/web/tasks/{task_id}/runs/{run.run_id}/cancel",
+            "can_cancel": run.status in {"pending", "running"},
+            "task_url": f"/web/tasks/{task_id}",
+        }
+    )
 
 
 @router.post("/tasks/{task_id}/run")
@@ -1049,20 +1084,7 @@ async def task_hub_run(
         )
         return _task_redirect(task_id, embedded=_is_embedded(request, form))
     if _wants_json(request):
-        return JSONResponse(
-            {
-                "ok": True,
-                "run_id": run.run_id,
-                "job_id": run.job_id,
-                "status": run.status,
-                "replayed": run.replayed,
-                "title": f"Запуск №{run.run_id}",
-                "status_url": f"/web/tasks/{task_id}/runs/{run.run_id}/status",
-                "cancel_url": f"/web/tasks/{task_id}/runs/{run.run_id}/cancel",
-                "can_cancel": run.status in {"pending", "running"},
-                "task_url": f"/web/tasks/{task_id}",
-            }
-        )
+        return _run_admitted(task_id, run)
     add_flash(request, "success", f"Запуск №{getattr(run, 'run_id', '')} принят")
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
@@ -3230,6 +3252,7 @@ async def task_run_status(request: Request, task_id: int = Path(gt=0), run_id: i
         receipt=view["receipt"],
         outcome=view["outcome"],
         task_title=view["task_title"],
+        csrf=csrf_token(request) if (view["receipt"].get("search") or {}).get("skip") else "",
         _tz=request_timezone(request),
     )
     outcome = view["outcome"]
@@ -3249,6 +3272,7 @@ async def task_run_status(request: Request, task_id: int = Path(gt=0), run_id: i
             "outcome_message": " ".join(part for part in (outcome["message"], outcome["hint"]) if part),
             "task_url": view["task_url"],
             "combined_progress": combined_run_progress(view["receipt"]),
+            "search_action": bool((view["receipt"].get("search") or {}).get("skip")),
             "html": html,
         }
     )

@@ -60,3 +60,21 @@
     color: var(--color-text-secondary);
     overflow-wrap: anywhere;
 }
+
+/* VK page estimates supplement the overall stage progress in both run views. */
+.task-search-summary {
+    display: grid;
+    gap: .375rem;
+    min-width: 0;
+    margin-block: .5rem;
+    font-size: .8125rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.task-search-summary p { margin: 0; }
+.task-search-summary .ui-toolbar { flex-wrap: wrap; gap: .5rem; }
+.task-search-summary form { min-width: 0; max-width: 100%; }
+.task-search-summary button { max-width: 100%; white-space: normal; }
+.task-search-pages { display: flex; gap: 3px; height: .375rem; }
+.task-search-pages span { flex: 1; border-radius: var(--ui-radius-badge); background: var(--color-border-strong); }
+.task-search-pages .is-processed { background: var(--ui-accent); }

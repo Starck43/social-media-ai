@@ -1587,6 +1587,9 @@ dialog.shell-drawer {
 }
 .search-pause-banner > div:first-child { flex: 1 1 18rem; }
 [data-search-limit-links]:empty { display: none; }
+[data-search-limit-links], [data-search-limit-links] > div { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+[data-search-limit-links] a { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+[data-search-limit-links] p { flex: 1 1 100%; overflow-wrap: anywhere; }
 .search-pause-banner p { margin: .25rem 0 0; }
 #search-pauses-dialog[open] {
     display: flex;

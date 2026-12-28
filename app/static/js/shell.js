@@ -687,7 +687,7 @@ function notificationPreferences(userId, csrf) {
     };
 }
 
-function renderSearchPauses(notices, headers) {
+function renderSearchPauses(notices, headers, csrf) {
     const dialog = document.getElementById?.('search-pauses-dialog');
     if (!dialog) return;
     const renew = [], support = [], limited = new Map();
@@ -696,7 +696,8 @@ function renderSearchPauses(notices, headers) {
         if (!Number.isSafeInteger(item?.task_id) || item.task_id <= 0) continue;
         const name = providers.get(item.provider) || 'соцсети';
         if (item.limit === true) {
-            limited.set(item.task_id, {name, progress: typeof item.progress === "string" ? item.progress : ""});
+            const run = Number.isSafeInteger(item.run_id) && item.run_id > 0 ? item.run_id : null;
+            limited.set(item.task_id, {name, run, item, progress: typeof item.progress === "string" ? item.progress : ""});
             continue;
         }
         const list = item.provider === 'vk' && item.reconnect === true ? renew : support;
@@ -717,26 +718,70 @@ function renderSearchPauses(notices, headers) {
         for (const link of [...container.children]) {
             if (!limited.has(Number(link.dataset.taskId))) link.remove();
         }
-        for (const [id, {name, progress}] of limited) {
-            let link = container.querySelector('[data-task-id="' + id + '"]');
+        for (const [id, {name, run, item, progress}] of limited) {
+            let group = container.querySelector('[data-task-id="' + id + '"]');
+            if (!group) {
+                group = document.createElement('div');
+                group.className = 'ui-toolbar';
+                group.dataset.taskId = id;
+                container.append(group);
+            }
+            let link = group.querySelector('a');
             if (!link) {
                 link = document.createElement('a');
                 link.className = 'ui-button';
                 link.dataset.taskId = id;
                 link.target = '_blank';
                 link.rel = 'noopener';
-                container.append(link);
+                group.append(link);
             }
-            link.href = '/web/tasks/' + id + (progress ? '?tab=manage' : '?edit=1#task-queries');
-            link.textContent = 'Открыть задачу №' + id + ' (' + name + ')';
-            let description = container.querySelector('p[data-progress-id="' + id + '"]');
+            link.href = '/web/tasks/' + id + (run ? '?tab=manage#run-' + run : progress ? '?tab=manage' : '?edit=1#task-queries');
+            const title = typeof item.title === 'string' && item.title.trim() ? item.title : 'Задача №' + id;
+            link.textContent = run ? title + ' · Запуск №' + run : 'Открыть задачу №' + id + ' (' + name + ')';
+            let description = group.querySelector('p[data-progress-id="' + id + '"]');
             if (progress && !description) {
                 description = document.createElement('p');
                 description.dataset.taskId = id;
                 description.dataset.progressId = id;
-                container.append(description);
+                group.append(description);
             }
             if (description) description.textContent = progress;
+            const valid = run && csrf && headers && Number.isSafeInteger(item.revision) && item.revision > 0;
+            for (const [command, label, allowed] of [
+                ['continue', 'Продолжить', item.can_continue], ['skip', 'Пропустить остаток периода', item.can_skip],
+            ]) {
+                let form = group.querySelector('form[data-action="' + command + '"]');
+                if (form && (!valid || allowed !== true || form.elements.parent.value !== String(run))) {
+                    form.remove();
+                    form = null;
+                }
+                if (!valid || allowed !== true || form) continue;
+                form = document.createElement('form');
+                form.dataset.taskId = id;
+                form.dataset.action = command;
+                form.method = 'post';
+                form.action = '/web/tasks/' + id + '/search-batch';
+                if (command === 'skip') {
+                    form.dataset.confirmTitle = 'Пропустить остаток периода?';
+                    form.dataset.confirmLabel = 'Пропустить остаток';
+                    form.dataset.confirm = 'Вернуться к оставшимся публикациям этого периода будет невозможно. Собранные записи останутся. Следующий запуск по расписанию начнётся с конца этого периода.';
+                }
+                const fields = {_csrf: csrf, workspace: headers['X-App-Workspace'], actor: headers['X-App-User'],
+                    revision: item.revision, parent: run, command};
+                for (const [key, value] of Object.entries(fields)) {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = key;
+                    input.value = value;
+                    form.append(input);
+                }
+                const submit = document.createElement('button');
+                submit.type = 'submit';
+                submit.className = 'ui-button';
+                submit.textContent = label;
+                form.append(submit);
+                group.append(form);
+            }
         }
     }
     if (!visible && dialog.open) dialog.close();
@@ -1071,7 +1116,7 @@ function notificationsBell(csrf, workspaceId, userId, toastMs) {
                     !data.notifications.every(n => this.validItem(n)) || new Set(data.notifications.map(n => n.key)).size !== data.notifications.length) throw new Error('shape');
                 this.reconcile(data);
                 this.hasSearchRenewal = Array.isArray(data.search_pauses) && data.search_pauses.some(n => n?.reconnect === true);
-                renderSearchPauses(data.search_pauses, this.headers());
+                renderSearchPauses(data.search_pauses, this.headers(), csrf);
                 this.error = data.complete ? '' : 'Часть уведомлений недоступна. Состояние не полностью известно.';
                 this.considerPopup();
             } catch (_) { if (generation === this.generation) { renderSearchPauses([]); this.complete = false; this.clearTaskToasts(); this.error = 'Не удалось обновить уведомления. Показаны ранее известные сообщения.'; } }

@@ -1,58 +1,34 @@
 {% from "web/_macros.html" import switch_toggle %}
 {% from "web/_ui_components.html" import disclosure %}
-{% macro fields() %}
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<input type="hidden" name="workspace" value="{{ tenant.id }}">
-<input type="hidden" name="actor" value="{{ user.id }}">
-<input type="hidden" name="revision" value="{{ search.revision }}">
-<input type="hidden" name="parent" value="{{ search.parent }}">
-{% endmacro %}
-<section class="task-drawer-section" aria-label="Лимиты поиска">
-    <strong>Одна порция поиска</strong>
-    {% if search.review %}
-    <p class="task-editor-meta">Не удалось подтвердить результат запуска. Повтор заблокирован, чтобы избежать двойного списания.</p>
-    {% call disclosure("Как обратиться в поддержку") %}
-    <p>Скопируйте текст и отправьте его в поддержку или администратору пространства.</p>
-    <p class="ui-surface-subtle">Проверьте результат и расход лимита по задаче №{{ task.id }}, запуск №{{ search.parent }}. Результат поиска не подтверждён.</p>
-    <p>Дождитесь ответа перед новым поиском. После проверки можно изменить запрос или период. Прежний запуск не повторится.</p>
+{% if search.can_configure and search.owner and search.edit %}
+{% call disclosure("Дополнительные настройки поиска", data_attrs={'id': 'task-search-options'}) %}
+<form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="task-editor-block" data-search-settings>
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="workspace" value="{{ tenant.id }}">
+    <input type="hidden" name="actor" value="{{ user.id }}">
+    <input type="hidden" name="revision" value="{{ search.revision }}">
+    <input type="hidden" name="parent" value="{{ search.parent }}">
+    <input type="hidden" name="embedded" value="{{ '1' if embedded_editor | default(false) else '' }}">
+    <input type="hidden" name="command" value="options">
+    {% macro field(key, label) %}
+    <label class="task-editor-label">{{ label }}
+        <input class="ui-control" name="{{ key }}" type="number" min="1" max="2147483647"
+               value="{{ search.options.get(key, '') }}" placeholder="По умолчанию">
+    </label>
+    {% endmacro %}
+    {{ field('scanned', 'Публикаций за запуск') }}
+    {{ field('daily', 'Публикаций за сутки по UTC') }}
+    {% if search.eligible %}
+    {{ switch_toggle("automatic", "Продолжать автоматически в пределах дневного лимита", checked=search.options.get("automatic", false)) }}
+    {% endif %}
+    {% call disclosure("Технические ограничения") %}
+        {{ field('requests', 'Запросов к источникам') }}
+        {{ field('saved', 'Сохранённых записей') }}
+        {{ field('comments', 'Комментариев') }}
+        {{ field('inputs', 'Записей для анализа') }}
     {% endcall %}
-    {% elif search.blocked %}
-    <p class="task-editor-meta">Доступная квота исчерпана или тариф не подтверждён.</p>
-    {% elif search.owner %}
-    <p class="task-editor-meta">Проверить до {{ search.limits.scanned }} публикаций, сохранить до {{ search.limits.saved }} записей{% if search.analyzes %}, до {{ search.limits.inputs }} для анализа{% endif %}.
-        Запросов до {{ search.limits.requests }}, комментариев до {{ search.limits.comments }}.
-        {% if search.remaining is not none %}Ещё можно проверить сегодня — {{ search.remaining }}.{% endif %}
-        Для широкого запроса одной порции может не хватить. Общее число совпадений заранее неизвестно.</p>
-    {% endif %}
-    {% if search.report %}<p class="task-editor-meta">{{ search.report }}</p>{% endif %}
-    {% if search.stopped %}<p class="task-editor-meta">Чтобы начать новый поиск, измените запрос или период.</p>{% endif %}
-    {% if search.waiting or search.stopped or search.review %}
-    <div class="ui-toolbar">
-        {% if not search.review and (search.runner or search.can_stop) %}
-        <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
-            {{ fields() }}
-            {% if search.runner and not search.pending_auto %}<button name="command" value="continue" class="ui-button ui-button-soft" {% if search.blocked %}disabled{% endif %}>Загрузить ещё{% if search.owner %} до {{ search.limits.scanned }}{% endif %}</button>{% endif %}
-            <button name="command" value="stop" class="ui-button">Остановить сбор</button>
-        </form>
-        {% endif %}
-        {% if search.edit and ((search.owner and editable) or task.query_fields) %}
-        <a class="ui-button" href="/web/tasks/{{ task.id }}?{{ 'tab=manage#task-query-editor' if task.query_fields else 'edit=1#task-queries' }}">Уточнить запрос</a>
-        {% endif %}
-    </div>
-    {% endif %}
-    {% if search.owner and not search.can_configure %}
-    <p class="task-editor-meta">Для настройки лимитов попросите администратора восстановить право на изменение задачи.</p>
-    {% elif search.can_configure %}
-    {% call disclosure("Настроить лимиты поиска") %}
-    <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
-        {{ fields() }}
-        {% for key, label in [('daily','Публикаций за сутки по UTC'), ('scanned','Публикаций за порцию'), ('requests','Запросов'), ('saved','Записей'), ('comments','Комментариев'), ('inputs','Записей для анализа')] %}
-        <label>{{ label }} <input class="ui-control" name="{{ key }}" type="number" min="1" max="2147483647" value="{{ search.options.get(key, '') }}" placeholder="По умолчанию"></label>
-        {% endfor %}
-        {{ switch_toggle("automatic", "Продолжать автоматически в пределах дневного лимита", checked=search.options.get("automatic", false), disabled=not search.eligible) }}
-        {% if not search.eligible %}<span class="ui-muted">Автопродолжение требует подтверждения тарифа.</span>{% endif %}
-        <button name="command" value="options" class="ui-button">Сохранить лимиты</button>
-    </form>
-    {% endcall %}
-    {% endif %}
-</section>
+    <button type="submit" class="ui-button ui-button-soft">Сохранить лимиты</button>
+    <span class="ui-muted" role="status" data-search-settings-result></span>
+</form>
+{% endcall %}
+{% endif %}

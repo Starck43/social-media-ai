@@ -165,7 +165,7 @@
         fields.querySelectorAll("input, select, textarea, button").forEach(control => {
             control.setAttribute("form", form.id);
         });
-        settings.querySelector("[data-type-fields]").append(fields);
+        settings.querySelector("[data-type-fields]").prepend(fields);
         form.dispatchEvent(new Event("task-fields-docked"));
         const typeSaveBtn = settings.querySelector("[data-type-save-btn]");
         if (typeSaveBtn) {
@@ -188,7 +188,36 @@
             window.addEventListener("pageshow", syncTypeDirty);
             syncTypeDirty();
         }
+        const limits = settings.querySelector("[data-search-settings]");
+        limits?.addEventListener("submit", async event => {
+            event.preventDefault();
+            const result = limits.querySelector("[data-search-settings-result]");
+            const submit = limits.querySelector('button[type="submit"]');
+            if (submit.disabled) return;
+            submit.disabled = true;
+            result.textContent = "Сохраняем…";
+            try {
+                const response = await fetch(limits.action, {
+                    method: "POST", body: new FormData(limits), credentials: "same-origin",
+                    headers: {Accept: "application/json"}, redirect: "error",
+                });
+                if (!response.ok || !(await response.json()).ok) throw new Error("settings_changed");
+                result.textContent = "Лимиты сохранены.";
+            } catch (_) {
+                result.textContent = "Не удалось сохранить лимиты. Проверьте значения и состояние поиска.";
+            } finally {
+                submit.disabled = false;
+            }
+        });
         register(settings, grid.querySelector("[data-type-toggle]"));
+        if (tab === "edit" && ["#task-queries", "#task-search-options"].includes(window.location.hash)) {
+            requestAnimationFrame(() => {
+                showPanel(settings);
+                const target = document.getElementById(window.location.hash.slice(1));
+                if (target?.matches("details")) target.open = true;
+                jumpTo(target?.id);
+            });
+        }
         fields.addEventListener("invalid", () => {
             if (active !== settings) showPanel(settings);
         }, true);

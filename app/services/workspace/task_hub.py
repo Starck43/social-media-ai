@@ -977,24 +977,15 @@ async def run_history(task_id):
         can_cancel = any(run.status in {"pending", "running"} for run in runs) and await _can_cancel_run(
             session, row, identity
         )
-        from app.models.planner.task_run import TaskSearchBatch
-        from app.services.task_search_batches import report
+        from app.services.task_search_summary import run_search_summaries
 
-        batches = {
-            batch.run_id: report(batch)
-            for batch in await session.scalars(
-                select(TaskSearchBatch).where(
-                    TaskSearchBatch.tenant_id == row.tenant_id,
-                    TaskSearchBatch.task_id == task_id,
-                    TaskSearchBatch.run_id.in_([run.id for run in runs]),
-                )
-            )
-        }
+        batches = await run_search_summaries(session, row, identity, runs)
         receipts = []
         for run in runs:
             receipt = canonical_run_progress(run, jobs.get(run.job_id))
             receipt["task_id"] = row.id
-            receipt["search_report"] = batches.get(run.id)
+            receipt["search"] = batches.get(run.id)
+            receipt["search_report"] = (receipt["search"] or {}).get("report")
             receipt["can_cancel"] = can_cancel and run.status in {"pending", "running"}
             # Bounded failure explanation (title/message/hint) from the same
             # wording the live modal and notification use. Never raw provider
@@ -1033,7 +1024,10 @@ async def run_status(task_id, run_id):
         job = None
         if run.job_id:
             job = await session.scalar(select(Job).where(Job.tenant_id == row.tenant_id, Job.id == run.job_id))
+        from app.services.task_search_summary import run_search_summaries
+
         receipt = canonical_run_progress(run, job)
+        receipt["search"] = (await run_search_summaries(session, row, identity, [run])).get(run.id)
         outcome = run_outcome(run, own_run=run.principal_id == identity[1])
         can_cancel = run.status in {"pending", "running"} and await _can_cancel_run(session, row, identity)
         stored_id, status, title = row.id, run.status, row.title_encrypted

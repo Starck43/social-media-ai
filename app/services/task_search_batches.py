@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.pii import decrypt_pii, encrypt_pii
-from app.models.planner import Task
+from app.models.planner import Task, TaskRun
 from app.models.planner.execution_plan import TaskPlanRevision
 from app.models.planner.task_run import TaskSearchBatch
 from app.models.tenancy.service_plan import SearchDailyUsage
@@ -226,6 +226,8 @@ async def register(session, task, run, plan, search, parent_id, *, automatic=Fal
         start=cursor["from"],
         target=cursor["target"],
         counts=ZERO,
+        # Carry only committed counters, never the private provider cursor.
+        previous=previous.snapshot.get("window") if parent_id else ZERO,
         analyzed=0,
         carry=previous.snapshot["carry"] if carry else None,
     )
@@ -263,6 +265,47 @@ class Batch:
         self.replies = {}
         self.positions = {}
         self.discovery_key = ""
+        self.pages = {}
+        self.page_feed = None
+        self.hard_limit = None
+
+    async def record_page(self, *, feed, offset, size, total, returned, cursor):
+        """Persist bounded telemetry only. Never publish a checkpoint before settlement."""
+        page = self.pages.get("processed", 0) + 1
+        if page == 1:
+            self.page_feed = feed
+            if total and total >= offset + returned and not (cursor and total <= offset + returned):
+                remaining = total - offset
+                capacity = min(self.left("scanned") + returned, (self.left("requests") + 1) * size)
+                self.pages = {
+                    "estimate": total,
+                    "expected": (min(remaining, capacity) + size - 1) // size,
+                    "overflow": remaining > min(capacity, self.left("saved")),
+                    "capacity": capacity,
+                }
+        elif (
+            self.page_feed is not feed
+            or self.pages.get("estimate") != total
+            or page > self.pages.get("expected", 0)
+            or (cursor and total is not None and total <= offset + returned)
+        ):
+            # Counts from different feeds or shifted/short pages do not share a denominator.
+            self.pages = {}
+        self.pages["processed"] = page
+        if self.recheck is None:
+            return
+        async with async_session_maker() as session, session.begin():
+            row = await session.scalar(
+                select(TaskSearchBatch)
+                .where(
+                    TaskSearchBatch.tenant_id == self.row.tenant_id,
+                    TaskSearchBatch.run_id == self.row.run_id,
+                    TaskSearchBatch.status == "running",
+                )
+                .with_for_update()
+            )
+            if row:
+                row.snapshot = {**row.snapshot, "pages": self.pages, "received": self.counts["scanned"]}
 
     def left(self, key):
         return self.budget["limits"][key] - self.counts[key]
@@ -400,7 +443,7 @@ async def interrupt(session, run, *, cancelled):
             trigger.enabled, trigger.next_due_at = False, None
 
 
-async def finish(session, run, batch, *, failed=False):
+async def finish(session, run, batch, *, failed=False, limited=False):
     """Settle one run once under the queue claim. Unresolved attempts keep their reservation."""
     if batch is None:
         return
@@ -421,7 +464,7 @@ async def finish(session, run, batch, *, failed=False):
         item for step in steps.values() for item in step.get("sources", []) if item.get("lane") == "scheduled_search"
     ]
     pending = any(item.get("status") == "pending" for item in marks)
-    status = batch.reason or ("failure" if failed else "complete")
+    status = "failure" if failed and not limited else batch.reason or "complete"
     carry = None
     if not failed and not batch.reason and marks:
         ends = [item["covered_to"] for item in marks if not item.get("exhausted")]
@@ -444,7 +487,7 @@ async def finish(session, run, batch, *, failed=False):
         batch.counts[key] and budget.get("daily", {}).get(key) == batch.counts[key] for key in SEARCH_COUNTERS
     ):
         status = "daily"
-    if status == "more" and budget.get("automatic"):
+    if status == "more" and budget.get("automatic") and not batch.hard_limit:
         original = _cursor(row)
         if any(original.get(key) != batch.cursor.get(key) for key in ("from", "feeds", "discovery")):
             status = "automatic"
@@ -452,6 +495,13 @@ async def finish(session, run, batch, *, failed=False):
     row.snapshot = {
         **row.snapshot,
         "counts": batch.counts,
+        "pages": batch.pages,
+        "hard_limit": batch.hard_limit,
+        "window": (
+            _plus(row.snapshot["previous"], batch.counts)
+            if row.snapshot.get("previous") is not None and status != "review"
+            else None
+        ),
         "analyzed": batch.analyzed,
         "carry": carry,
         "confirmed": batch.cursor["from"],
@@ -495,6 +545,7 @@ def report(row, *, viewer_id=None):
         "review": "Требуется проверка",
         "cancelled": "Запуск отменён до начала сбора",
         "stopped": "Сбор остановлен",
+        "skipped": "Остаток периода пропущен",
         "slice": "Проверяется следующий период",
         "automatic": "Автопродолжение",
         "approved": "Продолжение разрешено",
@@ -563,7 +614,7 @@ async def preview(session, task, identity):
     return dict(
         revision=stored.revision,
         owner=owner,
-        can_configure=owner and runner,
+        can_configure=owner and runner and not task.paused_at and task.status not in ("done", "cancelled"),
         review=review,
         waiting=waiting,
         stopped=bool(row and row.status == "stopped"),
@@ -578,8 +629,34 @@ async def preview(session, task, identity):
         limits=budget["limits"] if owner else {},
         eligible=budget["eligible"],
         remaining=budget["daily"].get("scanned") if owner else None,
-        blocked=review or bool(budget["status"]),
+        blocked=review or bool(budget["status"]) or bool(row and row.snapshot.get("hard_limit")),
+        budget_status=budget["status"],
     )
+
+
+async def _held_trigger(session, task, row, actor):
+    from app.models.planner import TaskTrigger
+
+    trigger = await session.scalar(
+        select(TaskTrigger)
+        .where(
+            TaskTrigger.task_id == task.id,
+            TaskTrigger.tenant_id == task.tenant_id,
+            TaskTrigger.revision == row.revision,
+            TaskTrigger.principal_id == actor,
+            TaskTrigger.enabled.is_(False),
+        )
+        .with_for_update()
+    )
+    hold = trigger.search_hold if trigger else None
+    if (
+        not hold
+        or hold.get("reason") != "limit"
+        or hold.get("revision") != row.revision
+        or hold.get("principal") != actor
+    ):
+        raise ValueError("search_changed")
+    return trigger
 
 
 async def action(task_id, revision, parent_id, command, options=None, *, tick_at=None):
@@ -588,7 +665,7 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
     from app.services.task_chat import _latest_definition
     from app.services.task_execution_plans import execution_plan_service
     from app.services.task_run_admission import authorize_task_run, task_run_service
-    from app.services.task_run_triggers import schedule_cutoff
+    from app.services.task_run_triggers import _next_occurrence, schedule_cutoff
     from app.services.task_search_recovery import is_social_search
     from app.services.tenancy.limits import require_schedule_capacity
 
@@ -605,6 +682,31 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
         row = await latest(session, task, revision, lock=True)
         if (row.run_id if row else 0) != parent_id:
             raise ValueError("search_changed")
+        if command in ("continue", "skip") and await session.scalar(
+            select(TaskRun.id)
+            .where(
+                TaskRun.tenant_id == task.tenant_id,
+                TaskRun.task_id == task.id,
+                TaskRun.status.in_(("pending", "running", "unknown")),
+            )
+            .limit(1)
+        ):
+            raise ValueError("search_changed")
+        if command == "skip":
+            if auto or not row or row.principal_id != actor or row.status not in (*WAIT, "automatic"):
+                raise ValueError("search_changed")
+            if row.snapshot["scheduled"]:
+                trigger = await _held_trigger(session, task, row, actor)
+                # Resume at the first unskipped instant. Even after a long pause
+                # the next occurrence will collect the full intervening backlog.
+                target = datetime.fromisoformat(row.snapshot["target"]).replace(microsecond=0)
+                due = _next_occurrence(trigger.cron_expression, trigger.timezone_name, target)
+                await require_schedule_capacity(session, task.tenant_id)
+                trigger.search_from, trigger.search_hold = target, None
+                trigger.enabled, trigger.next_due_at = True, due
+            row.status = "skipped"
+            row.cursor_encrypted = _encode({"skipped": True})
+            return
         if command == "stop":
             if not row or row.status not in (*WAIT, "automatic"):
                 raise ValueError("search_changed")
@@ -622,9 +724,20 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
                 if trigger and (trigger.search_hold or {}).get("reason") == "limit":
                     trigger.search_hold = None
             return
-        budget = await allowance(session, task, revision, actor, plan)
+        try:
+            budget = await allowance(session, task, revision, actor, plan)
+        except ServicePlanPolicyError:
+            if auto and row and row.status in ("automatic", "daily"):
+                row.status = "policy"
+                return
+            raise ValueError("search_blocked") from None
         if command == "options":
-            if task.owner_user_id != actor:
+            from app.services.planner.canonical_tasks import task_service
+            from app.services.workspace.task_hub import may_edit_plan
+            from app.types import ActionType
+
+            identity = await task_service._actor(session, ActionType.UPDATE, member_channel="web")
+            if task.owner_user_id != actor or not await may_edit_plan(session, task, identity):
                 raise PermissionError("search_owner_only")
             if row and row.status in ("pending", "running", "slice", "approved"):
                 raise ValueError("search_busy")
@@ -638,13 +751,16 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
             ):
                 raise ValueError("search_invalid_limit")
             stored.search_options = {**options, "automatic": automatic, "owner": actor}
-            if row and row.status == "automatic" and not automatic:
-                row.status = "more"
+            if row and not automatic and row.status in ("automatic", "daily"):
+                if row.status == "automatic":
+                    row.status = "more"
+                row.snapshot = {**row.snapshot, "budget": {**row.snapshot["budget"], "automatic": False}}
             return
         if (
             command != "continue"
             or not row
             or row.principal_id != actor
+            or row.snapshot.get("hard_limit")
             or (row.status not in ("automatic", "daily") if auto else row.status not in WAIT)
         ):
             raise ValueError("search_changed")
@@ -656,30 +772,17 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
                 return
             raise ValueError("search_blocked")
         if row.snapshot["scheduled"]:
-            trigger = await session.scalar(
-                select(TaskTrigger)
-                .where(
-                    TaskTrigger.task_id == task.id,
-                    TaskTrigger.tenant_id == task.tenant_id,
-                    TaskTrigger.revision == revision,
-                )
-                .with_for_update()
-            )
+            trigger = await _held_trigger(session, task, row, actor)
             now = tick_at or datetime.now(timezone.utc)
             cutoff = schedule_cutoff(task)
-            if (
-                not trigger
-                or trigger.principal_id != actor
-                or (trigger.search_hold or {}).get("reason") != "limit"
-                or (cutoff and now > cutoff)
-            ):
+            if cutoff and now > cutoff:
                 raise ValueError("search_changed")
             await require_schedule_capacity(session, task.tenant_id)
             trigger.search_hold, trigger.next_due_at, trigger.enabled = None, now, True
             row.status = "approved"
             row.snapshot = {**row.snapshot, "auto_approval": auto}
             return
-        await task_run_service.admit_manual(
+        return await task_run_service.admit_manual(
             task.id,
             expected_revision=revision,
             request_key=f"search-{parent_id}",

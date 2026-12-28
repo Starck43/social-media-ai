@@ -121,6 +121,17 @@ def _pause_summary(notice) -> dict:
         "task_id": notice.task_id,
         **({"limit": True} if notice.reason == "limit" else {}),
         **({"progress": notice.progress} if getattr(notice, "progress", None) else {}),
+        **(
+            {
+                "run_id": notice.run_id,
+                "revision": notice.revision,
+                "can_continue": notice.can_continue,
+                "can_skip": notice.can_skip,
+                "title": notice.title,
+            }
+            if positive_id(getattr(notice, "run_id", None))
+            else {}
+        ),
         "provider": notice.provider if notice.provider in ("vk", "telegram", "max") else "social",
         "reconnect": notice.provider == "vk" and notice.reason == "reconnect" and positive_id(notice.connection_id),
     }

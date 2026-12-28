@@ -1,0 +1,61 @@
+{% from "web/_ui_components.html" import disclosure %}
+{% macro search_summary(search, csrf, embedded=false) %}
+{% if search %}
+{% set url = '/web/tasks/' ~ search.task_id %}
+{% macro fields(command) %}
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="workspace" value="{{ search.workspace }}">
+    <input type="hidden" name="actor" value="{{ search.actor }}">
+    <input type="hidden" name="revision" value="{{ search.revision }}">
+    <input type="hidden" name="parent" value="{{ search.run_id }}">
+    <input type="hidden" name="command" value="{{ command }}">
+    {% if embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+{% endmacro %}
+<section class="task-search-summary" data-search-summary="{{ search.run_id }}" aria-label="Сбор публикаций">
+    {% if search.received is number %}
+    <p>{% if search.window %}За запуск · {% endif %}Получено {{ search.received }}{% if search.saved is number %} · Сохранено уникальных {{ search.saved }}{% endif %}</p>
+    {% if search.window %}
+    <p class="ui-muted">За период · Получено {{ search.window.scanned }} · Сохранено уникальных {{ search.window.saved }}</p>
+    {% endif %}
+    {% endif %}
+    {% if search.pages %}
+    {% if search.expected %}
+    {% set label = 'Страниц VK за запуск · ' ~ search.pages ~ ' из примерно ' ~ search.expected %}
+    <div class="task-search-pages" role="progressbar" aria-label="Страницы VK за запуск"
+         aria-valuemin="0" aria-valuemax="{{ search.expected }}" aria-valuenow="{{ search.pages }}" aria-valuetext="{{ label }}">
+        {% for index in range(search.segments) %}<span aria-hidden="true"{% if index < search.filled %} class="is-processed"{% endif %}></span>{% endfor %}
+    </div>
+    <p class="ui-muted">{{ label }}</p>
+    {% else %}
+    <p class="ui-muted">Страниц VK за запуск · {{ search.pages }}. Общее число неизвестно.</p>
+    {% endif %}
+    {% endif %}
+    {% if search.warning %}<p>По оценке VK, около {{ search.warning }} совпадений. {% if search.warning > search.capacity %}За запуск проверим до {{ search.capacity }}.{% else %}Одного запуска может не хватить.{% endif %}</p>{% endif %}
+    {% if search.reason %}<p>{{ search.reason }}</p>{% endif %}
+    {% if search.status == 'review' %}
+    {% call disclosure("Как обратиться в поддержку") %}
+        <p>Попросите администратора проверить результат и расход лимита по задаче №{{ search.task_id }}, запуск №{{ search.run_id }}. Дождитесь ответа перед новым поиском.</p>
+    {% endcall %}
+    {% endif %}
+    {% if search.skip or search.edit %}
+    <div class="ui-toolbar">
+        {% if search.can_continue %}
+        <form method="post" action="{{ url }}/search-batch"{% if not search.scheduled %} data-search-continue data-task-run-task-url="{{ url }}" data-task-run-title="Продолжение поиска"{% endif %}>
+            {{ fields('continue') }}
+            <button type="submit" class="ui-button ui-button-soft">Продолжить</button>
+        </form>
+        {% endif %}
+        {% if search.skip %}
+        <form method="post" action="{{ url }}/search-batch"
+              data-confirm-title="Пропустить остаток периода?" data-confirm-label="Пропустить остаток"
+              data-confirm="Вернуться к оставшимся публикациям этого периода в этом поиске будет невозможно. Собранные записи останутся.{% if search.scheduled %} Следующий запуск по расписанию начнётся с конца этого периода.{% endif %}">
+            {{ fields('skip') }}
+            <button type="submit" class="ui-button">Пропустить остаток периода</button>
+        </form>
+        {% endif %}
+        {% if search.edit %}<a class="ui-control" href="{{ url }}?{{ 'embedded=1&' if embedded else '' }}{{ search.edit }}">Изменить условия</a>{% endif %}
+    </div>
+    {% endif %}
+</section>
+{% endif %}
+{% endmacro %}

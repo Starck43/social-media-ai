@@ -2613,9 +2613,13 @@ html:has(.task-instructions-layer:modal),
     outline: none;
 }
 [data-type-fields] {
+    display: grid;
+    gap: 1.125rem;
     min-width: 0;
     max-width: 100%;
 }
+[data-search-settings] .task-editor-label { margin-top: 0; }
+[data-search-settings] [data-search-settings-result]:empty { display: none; }
 .task-methodology-panel .task-editor-fields {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
     gap: .75rem;

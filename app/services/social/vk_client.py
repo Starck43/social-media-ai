@@ -151,6 +151,14 @@ class VKClient(BaseClient):
             params["start_from"] = progress["cursor"]
             cursors.add(progress["cursor"])
         old_total = progress.get("total")
+        newsfeed = method == "newsfeed.search"
+        if newsfeed and batch:
+            # Only start_from is documented for global VK search. An old
+            # numeric checkpoint must reconcile from the head with seen ids.
+            params.pop("offset", None)
+            if offset and "start_from" not in params:
+                progress.clear()
+                offset, old_total = 0, None
         if batch:
             batch.positions.clear()
         for _ in range(settings.SOCIAL_MAX_PAGES):
@@ -160,7 +168,7 @@ class VKClient(BaseClient):
                     source.search_full = True
                     break
             params["count"] = page_size
-            if "start_from" not in params:
+            if "start_from" not in params and not (batch and newsfeed):
                 params["offset"] = offset
             try:
                 response = await self._fetch_page(method, dict(params))
@@ -190,7 +198,16 @@ class VKClient(BaseClient):
             total = data.get("total_count") if method == "newsfeed.search" else data.get("count")
             if total is not None and (type(total) is not int or total < 0):
                 raise VKSelectedRequestError("vk_search_count_invalid")
-            if batch and offset and old_total is not None and total != old_total:
+            if batch:
+                await batch.record_page(
+                    feed=progress,
+                    offset=offset,
+                    size=page_size,
+                    total=total if newsfeed else None,
+                    returned=len(rows),
+                    cursor=data.get("next_from"),
+                )
+            if batch and offset and old_total is not None and total != old_total and not newsfeed:
                 # An insertion/deletion can invalidate every offset. Reconcile from the head,
                 # deduplicating against the previously committed identities.
                 progress.clear()
@@ -216,9 +233,7 @@ class VKClient(BaseClient):
                     posts[(row["owner_id"], row["id"])] = row
                     if batch:
                         batch.positions[key] = (
-                            dict(progress, resume_at=key)
-                            if "start_from" in params
-                            else dict(offset=offset + position, total=total)
+                            dict(progress, resume_at=key) if newsfeed else dict(offset=offset + position, total=total)
                         )
             if batch and resume_at is not None:
                 # The replayed page shifted or the boundary item was deleted.
@@ -250,6 +265,20 @@ class VKClient(BaseClient):
                 cursors.add(cursor)
                 params.pop("offset", None)
                 params["start_from"] = cursor
+            elif (
+                batch
+                and newsfeed
+                and (
+                    (total is not None and offset < total)
+                    or (total is None and len(rows) >= page_size)
+                    or offset >= 1000
+                )
+            ):
+                # Neither a missing token nor VK's search ceiling proves exhaustion.
+                source.search_full = True
+                batch.hard_limit = "vk_cursor"
+                batch.reason = "unknown"
+                break
             elif (past_start and method == "wall.get") or (
                 offset >= total if total is not None else len(rows) < page_size
             ):

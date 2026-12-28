@@ -662,7 +662,7 @@ async def handle_task_run(_payload):
             run.result = {**(run.result or {}), **failure}
             if batch and str(error) == "social_collection_limit" and not batch.reason:
                 batch.reason = "unknown"
-            await finish(session, run, batch, failed=True)
+            await finish(session, run, batch, failed=True, limited=str(error) == "social_collection_limit")
         await search_quota_alerts(batch)
         return {"status": "failed", "error": "task_execution_refused"}
     except DBAPIError as error:

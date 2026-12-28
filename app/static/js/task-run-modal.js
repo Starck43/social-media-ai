@@ -293,9 +293,24 @@
         if (current !== watched || !watched.data) return;
         if (useEmbeddedFooter()) {
             renderEmbeddedFooter(watched);
-            return;
+            if (!watched.data.search_action) return;
+            openModal(watched.taskTitle);
         }
         body.innerHTML = watched.data.html || "";
+        if (useEmbeddedFooter()) {
+            body.querySelectorAll("[data-search-summary] form").forEach(form => {
+                const embedded = document.createElement("input");
+                embedded.type = "hidden";
+                embedded.name = "embedded";
+                embedded.value = "1";
+                form.append(embedded);
+            });
+            body.querySelectorAll("[data-search-summary] a").forEach(link => {
+                const url = new URL(link.href);
+                url.searchParams.set("embedded", "1");
+                link.href = url;
+            });
+        }
         title.textContent = watched.data.title || watched.taskTitle;
         taskLink.href = watched.taskUrl;
         syncStopButton(watched);
@@ -484,6 +499,7 @@
         current = null;
         const embeddedMode = useEmbeddedFooter();
         if (embeddedMode) {
+            closeModal();
             renderEmbeddedFooterLoading(form.dataset.taskRunTitle || "Задача");
         } else {
             openModal(form.dataset.taskRunTitle || "Задача");
@@ -549,7 +565,7 @@
     }
 
     document.addEventListener("submit", (event) => {
-        const form = event.target.closest("form[data-task-run-form]");
+        const form = event.target.closest("form[data-task-run-form], form[data-search-continue]");
         if (!form || event.defaultPrevented) return;
         event.preventDefault();
         startRun(form);

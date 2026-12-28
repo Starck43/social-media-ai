@@ -22,6 +22,11 @@ class SearchNotice:
     reason: str
     connection_id: int | None
     progress: str | None = None
+    run_id: int | None = None
+    revision: int | None = None
+    can_continue: bool = False
+    can_skip: bool = False
+    title: str | None = None
 
 
 async def search_notices(session, *, tenant_id: int, user_id: int) -> list[SearchNotice]:
@@ -113,22 +118,61 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
         .correlate(Task)
         .scalar_subquery()
     )
-    batches = await session.scalars(
-        select(TaskSearchBatch)
-        .join(Task, and_(Task.id == TaskSearchBatch.task_id, Task.tenant_id == TaskSearchBatch.tenant_id))
+    batches = await session.execute(
+        select(TaskSearchBatch, Task, TaskRun)
+        .join_from(
+            TaskSearchBatch, Task, and_(Task.id == TaskSearchBatch.task_id, Task.tenant_id == TaskSearchBatch.tenant_id)
+        )
+        .join_from(
+            TaskSearchBatch,
+            TaskRun,
+            and_(
+                TaskRun.id == TaskSearchBatch.run_id,
+                TaskRun.tenant_id == TaskSearchBatch.tenant_id,
+                TaskRun.task_id == Task.id,
+            ),
+        )
         .where(
             Task.tenant_id == tenant_id,
             task_service.visibility(user_id, identity[2]),
             Task.paused_at.is_(None),
             Task.status.not_in(("done", "cancelled")),
             TaskSearchBatch.run_id == newest_batch,
-            TaskSearchBatch.status.in_((*WAIT, "review")),
+            TaskSearchBatch.status.in_((*WAIT, "review", "automatic")),
+            TaskSearchBatch.snapshot["scheduled"].as_boolean().is_(True),
+            (TaskSearchBatch.principal_id == user_id) | (Task.owner_user_id == user_id),
         )
         .order_by(Task.id, TaskSearchBatch.run_id.desc())
     )
-    for batch in batches:
+    from app.services.task_search_summary import run_search_summaries
+
+    for batch, task, run in batches:
         notices = [notice for notice in notices if notice.task_id != batch.task_id]
-        notices.append(SearchNotice(batch.task_id, "social", "limit", None, report(batch)))
+        if batch.status == "automatic" or (batch.status == "daily" and batch.snapshot["budget"].get("automatic")):
+            continue
+        view = (await run_search_summaries(session, task, identity, [run])).get(batch.run_id)
+        if not view:
+            continue
+        progress = report(batch)
+        if batch.status != "review":
+            counts = batch.snapshot["counts"]
+            progress = (
+                f"За запуск просмотрено {counts['scanned']} · сохранено уникальных {counts['saved']}. {view['reason']}"
+            )
+        notices.append(
+            SearchNotice(
+                batch.task_id,
+                "social",
+                "limit",
+                None,
+                progress,
+                batch.run_id,
+                batch.revision,
+                bool(view.get("can_continue")),
+                bool(view.get("skip")),
+                task.title_encrypted[:120],
+            )
+        )
     return notices
 
 

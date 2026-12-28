@@ -1,3 +1,4 @@
+{% from "web/_task_run_search.html" import search_summary %}
 {% from "web/_run_progress.html" import canonical_phases %}
 <article class="task-run-live" data-run-id="{{ receipt.run_id }}" data-run-state="{{ receipt.status }}">
     <div class="task-run-live-head">
@@ -9,10 +10,11 @@
     {% if receipt.waiting_reason %}<p class="task-run-live-waiting">{{ receipt.waiting_reason }}</p>{% endif %}
     {% if receipt.phases %}
     <div class="task-run-live-phases">
-        {{ canonical_phases(receipt.phases) }}
+        {{ canonical_phases(receipt.phases, receipt.get("search")) }}
     </div>
     {% endif %}
-    {% if not receipt.live and outcome and outcome.title %}
+    {{ search_summary(receipt.get("search"), csrf | default(''), embedded_editor | default(false)) }}
+    {% if not receipt.live and outcome and outcome.title and (not receipt.get("search") or receipt.status != 'done' or outcome.auth_url) %}
     <section class="task-run-live-outcome task-run-live-outcome--{{ outcome.tone }}" role="{{ 'alert' if outcome.tone == 'error' else 'status' }}">
         <p class="task-run-live-outcome-title">{{ outcome.title }}</p>
         {% if outcome.message %}<p>{{ outcome.message }}</p>{% endif %}

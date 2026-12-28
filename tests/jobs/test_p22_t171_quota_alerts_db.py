@@ -139,12 +139,19 @@ async def test_concurrent_reservation_alone_cannot_trigger_plan_warning(search, 
         async with async_session_maker() as db, db.begin():
             held = await allowance(db, other, 1, search.owner, SimpleNamespace(steps=[]), reserve=True)
             assert held["limits"]["scanned"] == 100
+        # The fixture limits saved posts to two. Scanning is independently
+        # bounded, otherwise VK reads ten rows and hits the per-run post cap.
+        with search.scope():
+            await action(search.task, search.revision, 0, "options", {"scanned": 2})
         assert (await _tick(search))["enqueued"] == 1
         (run,) = await _jobs(search)
-        assert await _execute(search, run) == "done" and calls == [(0, 2)]
+        assert await _execute(search, run) == "done"
+        assert calls == [(0, 2)]
         with search.scope():
             assert not await PersonalInbox(workspace.user).entries(related_entity_types=["search_quota"])
         async with async_session_maker() as db:
+            row = await db.get(TaskSearchBatch, run.id)
+            assert row.status == "more" and row.snapshot["budget"]["daily"]["scanned"] == 10
             day = await db.get(SearchDailyUsage, (search.owner, datetime.fromisoformat(held["day"]).date()))
             assert day.usage["total"]["scanned"] == 102 and day.usage["settled"]["total"]["scanned"] == 2
     finally:

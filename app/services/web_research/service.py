@@ -35,10 +35,17 @@ from app.services.web_research.fetcher import (
     sanitize_and_extract_page,
     validate_public_url,
 )
+from app.services.web_research.policy import YANDEX_ACCOUNT_KEY, allowed_limit
 from app.services.web_research.yandex import YandexRunner, YandexSettings
 from app.services.web_research_bounds import DEFAULT_TIMEOUT_SECONDS
 
 YandexSearchRunner = Callable[[str, int], Awaitable[list[dict[str, str]]]]
+
+
+def _check_research_account(account_key: str) -> None:
+    """Only a Yandex dispatch may admit a request to the reserved provider bucket."""
+    if (account_key or "").strip() == YANDEX_ACCOUNT_KEY:
+        raise WebResearchRefusal("permission_denied")
 
 
 def _resolve_tenant_id(explicit_tenant_id: int | None = None) -> int:
@@ -53,6 +60,7 @@ async def _authorize_actor_in_db(
     tenant_id: int,
     *,
     require_create: bool = False,
+    lock: bool = True,
 ) -> tuple[int, int, str, tuple[str, ...]]:
     """Re-verify active user, active workspace, active membership, and source grants in PostgreSQL."""
     if session is None:
@@ -80,29 +88,33 @@ async def _authorize_actor_in_db(
     ):
         raise WebResearchRefusal("permission_denied")
 
+    def authorization_query(statement):
+        return statement.with_for_update(read=True) if lock else statement
+
     required_action = ActionType.CREATE if require_create else ActionType.VIEW
     try:
         user_id = await session.scalar(
-            select(User.id).where(User.id == actor.id, User.is_active.is_(True)).with_for_update(read=True)
+            authorization_query(select(User.id).where(User.id == actor.id, User.is_active.is_(True)))
         )
         workspace_id = await session.scalar(
-            select(Tenant.id).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update(read=True)
+            authorization_query(select(Tenant.id).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)))
         )
         member = await session.scalar(
-            select(TenantUser)
-            .where(
-                TenantUser.tenant_id == tenant_id,
-                TenantUser.user_id == actor.id,
-                TenantUser.is_active.is_(True),
+            authorization_query(
+                select(TenantUser)
+                .where(
+                    TenantUser.tenant_id == tenant_id,
+                    TenantUser.user_id == actor.id,
+                    TenantUser.is_active.is_(True),
+                )
+                .execution_options(populate_existing=True)
             )
-            .with_for_update(read=True)
-            .execution_options(populate_existing=True)
         )
         role = (
             None
             if member is None
             else await session.scalar(
-                select(WorkspaceRole.codename).where(WorkspaceRole.id == member.role_id).with_for_update(read=True)
+                authorization_query(select(WorkspaceRole.codename).where(WorkspaceRole.id == member.role_id))
             )
         )
     except Exception:
@@ -209,8 +221,6 @@ class WebResearchService:
             self.yandex_runner is not None and not isinstance(self.yandex_runner, YandexRunner)
         ):
             return self.task_search_provider()
-        from .policy import allowed_limit
-
         if await allowed_limit(session, tenant_id, actor_id, self.deployment):
             return "yandex_search_api"
         return "exa"
@@ -267,9 +277,7 @@ class WebResearchService:
             async with async_session_maker() as session:
                 async with session.begin():
                     _, actor_id, *_ = await _authorize_actor_in_db(session, tenant_id, require_create=require_create)
-                    if account_key == "yandex-search-v2" and self.deployment is not None:
-                        from .policy import allowed_limit
-
+                    if account_key == YANDEX_ACCOUNT_KEY and self.deployment is not None:
                         limit = await allowed_limit(session, tenant_id, actor_id, self.deployment)
                         if not limit:
                             raise WebResearchRefusal("permission_denied")
@@ -289,6 +297,7 @@ class WebResearchService:
         account_key: str = "default",
         budget: WebResearchBudget | None = None,
     ) -> WebResearchStatusOut:
+        _check_research_account(account_key)
         tid = _resolve_tenant_id(tenant_id)
         cap = self._resolved_capability()
         budget_snap = self.budget_tracker.snapshot(tid, account_key, budget=budget)
@@ -315,6 +324,7 @@ class WebResearchService:
         session: Any | None = None,
         require_durable: bool = False,
     ) -> WebResearchStatusOut:
+        _check_research_account(account_key)
         tid = _resolve_tenant_id(tenant_id)
         cap = self._resolved_capability()
         if session is None and require_durable:
@@ -552,6 +562,7 @@ class WebResearchService:
         session: Any | None = None,
         require_durable: bool = False,
     ) -> PageSnapshotOut:
+        _check_research_account(account_key)
         tid = _resolve_tenant_id(tenant_id)
         req = data if isinstance(data, WebFetchRequest) else WebFetchRequest.model_validate(data)
         # Reject syntactically unsafe/private targets before charging a durable
@@ -637,7 +648,7 @@ class WebResearchService:
                 # Fixed workspace bucket shared by chat, API and workers. A failed attempt still counts.
                 await self._authorize_and_consume_durable(
                     durable_tenant,
-                    "yandex-search-v2",
+                    YANDEX_ACCOUNT_KEY,
                     cost=1,
                     budget=WebResearchBudget(daily_quota=settings.daily_limit),
                     require_create=False,
@@ -718,6 +729,7 @@ class WebResearchService:
         require_durable: bool = False,
     ) -> WebResearchRunOut:
         """Execute search -> public page fetch -> evidence-linked summary."""
+        _check_research_account(account_key)
         tid = _resolve_tenant_id(tenant_id)
         req = data if isinstance(data, WebSearchRequest) else WebSearchRequest.model_validate(data)
         cfg_budget = budget or self.budget_tracker.default_budget
@@ -844,7 +856,8 @@ class WebResearchService:
 
         if overall_is_stub:
             stub_warning = (
-                f"{STUB_SEARCH_MARKER} Поиск выполнен в режиме заглушки O-5 (живой поиск и браузер P20-T05 не активированы). "
+                f"{STUB_SEARCH_MARKER} Поиск выполнен в режиме заглушки O-5 "
+                "(живой поиск и браузер P20-T05 не активированы). "
                 "Результаты помечены как демонстрационные и не могут использоваться как живые доказательства."
             )
             summary_lines.append(stub_warning)

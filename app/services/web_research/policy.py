@@ -1,13 +1,29 @@
 """Workspace-specific access to the deployment Yandex key. Never store secrets here."""
 
-from typing import Literal
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Literal, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from .contracts import WebResearchRefusal
 from .yandex import YandexSettings
 
 PROVIDER = "search_yandex_policy"
+YANDEX_ACCOUNT_KEY = "yandex-search-v2"
+
+
+class YandexUsage(TypedDict):
+    """Workspace attempts. Future per-request pricing is independent of AI credits."""
+
+    used: int | None
+    limit: int
+    reset_at: datetime
+    unit: Literal["request"]
+    price: Decimal | None
 
 
 class SearchPolicy(BaseModel):
@@ -17,6 +33,10 @@ class SearchPolicy(BaseModel):
 
     def allows(self, superuser: bool) -> bool:
         return self.daily_limit > 0 and (self.access == "workspace" or self.access == "superuser" and superuser)
+
+
+def credentials_available(settings: YandexSettings) -> bool:
+    return bool(settings.folder_id.strip() and settings.api_key.get_secret_value().strip())
 
 
 async def is_superuser(session, actor_id):
@@ -52,7 +72,55 @@ async def policy_for(session, tenant_id, settings: YandexSettings):
 
 
 async def allowed_limit(session, tenant_id, actor_id, settings):
-    if not settings.folder_id.strip() or not settings.api_key.get_secret_value().strip():
+    if not credentials_available(settings):
         return 0
     policy = await policy_for(session, tenant_id, settings)
-    return policy.daily_limit if policy.allows(await is_superuser(session, actor_id)) else 0
+    superuser = policy.access == "superuser" and await is_superuser(session, actor_id)
+    return policy.daily_limit if policy.allows(superuser) else 0
+
+
+async def yandex_usage(session: AsyncSession, tenant_id: int, actor_id: int) -> YandexUsage | None:
+    """Read the same UTC day as admission without creating, resetting or refilling a bucket."""
+    from app.core.tenant_context import current_tenant_id
+
+    from .models import WebResearchQuota
+    from .service import _authorize_actor_in_db, web_research_service
+
+    settings = web_research_service.deployment
+    if (
+        settings is None
+        or not credentials_available(settings)
+        or current_tenant_id() != tenant_id
+        or type(actor_id) is not int
+    ):
+        return None
+    with session.no_autoflush:
+        try:
+            _, current_actor, *_ = await _authorize_actor_in_db(session, tenant_id, lock=False)
+            if actor_id != current_actor:
+                return None
+            limit = await allowed_limit(session, tenant_id, actor_id, settings)
+            if not limit:
+                return None
+            now = (await session.scalar(select(func.clock_timestamp()))).astimezone(timezone.utc)
+        except (WebResearchRefusal, ValidationError, SQLAlchemyError):
+            return None
+        try:
+            used = await session.scalar(
+                select(WebResearchQuota.daily_used).where(
+                    WebResearchQuota.tenant_id == tenant_id,
+                    WebResearchQuota.account_key == YANDEX_ACCOUNT_KEY,
+                    WebResearchQuota.day_key == now.date().isoformat(),
+                )
+            )
+            if used is None:
+                used = 0
+        except SQLAlchemyError:
+            used = None
+    return YandexUsage(
+        used=used,
+        limit=limit,
+        reset_at=now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1),
+        unit="request",
+        price=None,
+    )

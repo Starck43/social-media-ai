@@ -8,7 +8,15 @@ from starlette.responses import RedirectResponse
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.models import Tenant, WorkspaceConnection
-from app.services.web_research.policy import PROVIDER, SearchPolicy, is_superuser, policy_for, policy_row
+from app.services.web_research.policy import (
+    PROVIDER,
+    YANDEX_ACCOUNT_KEY,
+    SearchPolicy,
+    credentials_available,
+    is_superuser,
+    policy_for,
+    policy_row,
+)
 from app.services.web_research.service import deployment_settings
 
 from .csrf import verify_request_token
@@ -39,9 +47,7 @@ class SearchPolicyAdmin(BaseView):
             selected = int(fields.get("tenant_id", 0))
         except (TypeError, ValueError):
             raise HTTPException(400) from None
-        installed = bool(
-            deployment_settings.api_key.get_secret_value().strip() and deployment_settings.folder_id.strip()
-        )
+        installed = credentials_available(deployment_settings)
         async with async_session_maker() as session, session.begin():
             if not await is_superuser(session, actor.id):
                 raise HTTPException(403)
@@ -72,7 +78,7 @@ class SearchPolicyAdmin(BaseView):
                             schema_version=1,
                             label="Yandex Search API",
                             auth_method="deployment",
-                            account_key="yandex-search-v2",
+                            account_key=YANDEX_ACCOUNT_KEY,
                         )
                         session.add(row)
                     row.owner_user_id = actor.id

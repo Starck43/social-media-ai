@@ -25,7 +25,7 @@ No open items.
 
 ### Priority P2
 
-- [P22-T173](docs/tasks/p22-t173.md) Personal notification lifecycle and daily cleanup — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4`
+- [P22-T173](docs/tasks/p22-t173.md) Personal notification lifecycle and daily cleanup — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C4`
 
 
 

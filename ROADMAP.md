@@ -19,7 +19,6 @@ No open items.
 
 ### Priority P1
 
-- [P22-T174](docs/tasks/p22-t174.md) Quiet search limits and actionable partial runs — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
 
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
@@ -87,6 +86,7 @@ No open items.
 * [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 
 * [P22-T171](docs/audit/p22/p22-t171.md) — T117 threshold notices are private and in-app. Authorize holder-only destinations before any external delivery. First UTC day counts new settlements only. Missed alerts require further usage for retry.
+* [P22-T174](docs/audit/p22/p22-t174.md) — On the next authorized VK smoke test, compare real cursor and total behavior with the partial-run display. Keep unconfirmed coverage partial.
 * [P22-T173](docs/audit/p22/p22-t173.md) — Local public reached 0008. Verify scheduler rollout and first completed sweep separately. Monitor replay marker volume and reconcile unknown delivery states before releasing protected receipts.
 * [P22-T172](docs/audit/p22/p22-t172.md) — Local Initial reached 0008. Finish P21 identity and grant wiring before managed credits go live. Balance snapshots refresh on page load. Verify actual billing in [P2-T09](docs/tasks/p2-t09.md).
 

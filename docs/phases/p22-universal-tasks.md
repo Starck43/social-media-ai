@@ -226,3 +226,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 - [P22-T172](../audit/p22/p22-t172.md) — DONE 2026-12-28 at `1e2dd18d1`. Weighted managed credits, independent personal usage and picker progress. Migration 0007.
 
 - [P22-T173](../audit/p22/p22-t173.md) — DONE 2026-12-29 at `521b1f5dc`. Personal expiry, incident recovery, replay protection and configurable daily cleanup. Migration 0008.
+
+- [P22-T174](../audit/p22/p22-t174.md) — DONE 2026-12-29 at `607af8b05`. Quiet search settings, bounded page estimates and actionable partial runs.

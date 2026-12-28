@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t172_credit_rate"
+revision = "0007"
 down_revision = "0006"
 branch_labels = None
 depends_on = None

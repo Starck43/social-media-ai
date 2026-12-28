@@ -1332,6 +1332,8 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:
 /* --- Shell rail refinement, content clearance, and smooth mobile drawer --- */
 .shell-sidebar {
     overflow: visible;
+}
+html[data-shell-motion="ready"] .shell-sidebar {
     transition: width 180ms cubic-bezier(0.16, 1, 0.3, 1), padding-inline 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1379,6 +1381,9 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:
     padding-right: 32px;
     padding-left: 48px;
     -webkit-overflow-scrolling: touch;
+}
+
+html[data-shell-motion="ready"] .shell-content {
     transition: padding-left 220ms cubic-bezier(0.16, 1, 0.3, 1), padding-right 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1390,6 +1395,9 @@ body:not([data-embedded="1"]) .shell-content > :not([hidden]) {
     width: 100%;
     max-width: 74rem;
     margin-inline: auto;
+}
+
+html[data-shell-motion="ready"] body:not([data-embedded="1"]) .shell-content > :not([hidden]) {
     transition: max-width 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1425,7 +1433,7 @@ body:not([data-embedded="1"]) .shell-content > :not([hidden]) {
         max-width: 160rem;
     }
 
-    :is(.task-workspace-grid, .source-workspace-grid, .scenario-workspace-grid, .today-workspace-grid) {
+    html[data-shell-motion="ready"] :is(.task-workspace-grid, .source-workspace-grid, .scenario-workspace-grid, .today-workspace-grid) {
         transition: grid-template-columns 220ms cubic-bezier(0.16, 1, 0.3, 1), gap 220ms cubic-bezier(0.16, 1, 0.3, 1);
     }
 }

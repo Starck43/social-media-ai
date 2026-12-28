@@ -18,6 +18,9 @@
             sync();
         }));
         sync();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.documentElement.dataset.shellMotion = 'ready';
+        }));
         window.addEventListener('storage', event => {
             if (event.key === key) { document.documentElement.dataset.sidebarCollapsed = String(event.newValue === 'true'); sync(); }
         });

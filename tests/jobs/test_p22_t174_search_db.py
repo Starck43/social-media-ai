@@ -371,3 +371,25 @@ async def test_blocked_automatic_hold_is_visible_until_resume(search, workspace,
     finally:
         async with async_session_maker() as db, db.begin():
             await db.execute(delete(UserServicePlan).where(UserServicePlan.user_id == search.owner))
+
+
+async def test_disabling_plain_partial_schedule_dismisses_notice_but_preserves_history(search, workspace, monkeypatch):
+    monkeypatch.setattr(settings, "SOCIAL_BATCH_SCANNED", 2)
+    calls = provider(monkeypatch, search.start, 5)
+    assert (await _tick(search))["enqueued"] == 1
+    (run,) = await _jobs(search)
+    assert await _execute(search, run) == "done"
+    (notice,) = await _notifications(search, workspace.user)
+    assert notice["run_id"] == run.id and notice["can_continue"] and notice["can_skip"]
+    with search.scope():
+        task = await task_service.get(search.task)
+        await task_trigger_service.configure(
+            search.task, revision=search.revision, expected_version=task.version, enabled=False
+        )
+        history = (await run_history(search.task))[0]["search"]
+        assert history["status"] == "more" and history["saved"] == 2
+        assert not history.get("can_continue") and not history.get("skip")
+        with pytest.raises(ValueError, match="search_changed"):
+            await action(search.task, search.revision, run.id, "continue")
+    assert not await _notifications(search, workspace.user)
+    assert (await _tick(search))["enqueued"] == 0 and calls == [(0, 2)]

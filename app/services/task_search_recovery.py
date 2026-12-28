@@ -159,8 +159,8 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
         .correlate(Task)
         .scalar_subquery()
     )
-    # A manual schedule stop clears the trigger hold but retains the run
-    # and its historical refusal. Only the live hold can still need help.
+    # A manual schedule stop clears the hold but keeps the partial run in history.
+    # An uncertain worker outcome requires review even without a limit hold.
     held = (
         select(TaskTrigger.id)
         .where(
@@ -194,9 +194,8 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
             Task.paused_at.is_(None),
             Task.status.not_in(("done", "cancelled")),
             TaskSearchBatch.run_id == newest_batch,
-            TaskSearchBatch.status.in_((*WAIT, "review", "automatic")),
             TaskSearchBatch.snapshot["scheduled"].as_boolean().is_(True),
-            or_(TaskSearchBatch.snapshot["auto_blocked"].as_string().is_(None), held),
+            or_(TaskSearchBatch.status == "review", and_(TaskSearchBatch.status.in_((*WAIT, "automatic")), held)),
             (TaskSearchBatch.principal_id == user_id) | (Task.owner_user_id == user_id),
         )
         .order_by(Task.id, TaskSearchBatch.run_id.desc())

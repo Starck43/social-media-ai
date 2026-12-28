@@ -85,5 +85,6 @@ async def test_durable_shared_limit_before_transport(monkeypatch):
 
 
 def test_generic_status_cannot_select_the_yandex_meter():
-    with tenant_scope(9), pytest.raises(WebResearchRefusal, match="permission_denied"):
+    with tenant_scope(9), pytest.raises(WebResearchRefusal) as refused:
         service().status(account_key=" yandex-search-v2 ")
+    assert refused.value.code == "permission_denied"

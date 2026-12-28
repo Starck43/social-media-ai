@@ -100,7 +100,15 @@ async def search(workspace, vk_sources, monkeypatch):
 
 def _assert_private(search, *responses):
     encoded = json.dumps(jsonable_encoder(responses))
-    for secret in ("vk_access", "credential_id", "token_owner", "synthetic-access-", search.ciphertext):
+    for secret in (
+        "vk_access",
+        "credential_id",
+        "credential_pin",
+        "connection_id",
+        "token_owner",
+        "synthetic-access-",
+        search.ciphertext,
+    ):
         assert secret not in encoded
 
 
@@ -120,6 +128,17 @@ async def _dispatch(search, receipt, expected):
             return run.result
 
 
+async def _withdraw(workspace, granted):
+    # The first launch moved this task to in_progress. An old settings form
+    # cannot revoke a grant until the owner has reloaded the current version.
+    with pytest.raises(HTTPException) as stale:
+        await grant(workspace, granted)
+    assert stale.value.status_code == 409
+    with workspace.scope():
+        current = await task_service.get(granted.id)
+    await grant(workspace, current)
+
+
 async def test_viewer_then_authorized_launch_uses_exact_owner_pin(workspace, search):
     viewer = await grant(workspace, search.task)
     with guest(workspace):
@@ -137,7 +156,7 @@ async def test_viewer_then_authorized_launch_uses_exact_owner_pin(workspace, sea
     assert search.calls == []
     await _dispatch(search, receipt, "done")
     assert search.calls == [("newsfeed.search", "synthetic phrase", "synthetic-access-pinned")]
-    await grant(workspace, granted)
+    await _withdraw(workspace, granted)
     with guest(workspace):
         results = await api.run_results(receipt.run_id)
         assert results["run_id"] == receipt.run_id
@@ -150,7 +169,7 @@ async def test_queued_delegation_rechecks_access_before_vk(workspace, search, ch
     with guest(workspace):
         receipt = await api.run_task(granted.id, idempotency_key="queued", expected_revision=1)
     if change == "grant":
-        await grant(workspace, granted)
+        await _withdraw(workspace, granted)
     else:
         async with async_session_maker() as db, db.begin():
             if change == "connection":

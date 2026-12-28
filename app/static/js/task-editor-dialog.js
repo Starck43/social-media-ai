@@ -706,6 +706,21 @@
         }
     }
 
+    function syncMemberGrants(box) {
+        const group = box.closest("[data-collaborators-field]")?.querySelector(
+            `[data-member-grants="${CSS.escape(box.value)}"]`
+        );
+        if (!group) return;
+        group.hidden = box.disabled || !box.checked;
+        group.querySelectorAll("input").forEach((input) => {
+            input.disabled = group.hidden;
+            if (group.hidden) input.checked = false;
+        });
+    }
+    document.addEventListener("change", (event) => {
+        if (event.target.matches('input[name="collaborator_ids"]')) syncMemberGrants(event.target);
+    });
+
     function syncCollaboratorsVisibility(visibilityValue) {
         const collabField = document.querySelector("[data-collaborators-field]");
         if (!collabField) return;
@@ -715,6 +730,7 @@
         collabField.querySelectorAll('input[name="collaborator_ids"]').forEach((box) => {
             box.disabled = isPrivate;
             if (isPrivate) box.checked = false;
+            syncMemberGrants(box);
         });
         const picker = collabField.querySelector("[data-member-picker]");
         if (picker) {

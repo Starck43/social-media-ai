@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any
@@ -628,32 +629,66 @@ def validate_authored_parameters(plan):
             raise ExecutionPlanError(error.code) from None
 
 
-async def validate_plan_payer(session, plan, principal_id):
-    """Resolve executing member as payer; enforce PersonalBillingAccount only when personal billing is enabled."""
+async def validate_plan_payer(session, plan, owner_id):
+    """A paid revision can draw only on its current task owner's account."""
+    from sqlalchemy.orm import selectinload
+
     from app.core.config import settings
-    from app.models import PersonalBillingAccount, User
+    from app.models import PersonalBillingAccount, TenantUser
 
     if not plan_requires_paid_model(plan) or plan.dry_run:
         return None
-    if not settings.PERSONAL_BILLING_ENABLED:
-        return principal_id
-    from sqlalchemy.orm import selectinload
-
-    actor = await session.scalar(select(User).where(User.id == principal_id).options(selectinload(User.role)))
-    if actor is not None and getattr(actor, "is_superuser", False):
-        return principal_id
     if not plan.pay_with_own_account:
         raise ExecutionPlanError("payer_consent_required")
+    owner = await session.scalar(
+        select(User)
+        .join(TenantUser, TenantUser.user_id == User.id)
+        .where(
+            User.id == owner_id,
+            User.is_active.is_(True),
+            TenantUser.tenant_id == current_tenant_id(),
+            TenantUser.channel == "web",
+            TenantUser.is_active.is_(True),
+        )
+        .options(selectinload(User.role))
+        .with_for_update(read=True)
+    )
+    if owner is None:
+        raise ExecutionPlanError("payer_unavailable")
+    if not settings.PERSONAL_BILLING_ENABLED or owner.is_superuser:
+        return owner_id
     account = await session.scalar(
-        select(PersonalBillingAccount).where(
-            PersonalBillingAccount.user_id == principal_id,
+        select(PersonalBillingAccount.id)
+        .where(
+            PersonalBillingAccount.user_id == owner_id,
             PersonalBillingAccount.is_active.is_(True),
             PersonalBillingAccount.configured_at.is_not(None),
         )
+        .with_for_update(read=True)
     )
     if account is None:
         raise ExecutionPlanError("payer_unavailable")
-    return principal_id
+    return owner_id
+
+
+@asynccontextmanager
+async def social_resource_scope(session, owner_id, identity, plan):
+    """Use only an owner-authored social graph for delegated resource resolution.
+
+    Do not inherit this scope for model dispatch, correspondence or general tools.
+    """
+    if identity[1] == owner_id or not all(step.operation.startswith("social.") for step in plan.steps):
+        yield identity
+        return
+    if any(binding.selection().kind != ResourceKind.SOCIAL_SOURCE for binding in plan.bindings):
+        raise ExecutionPlanError("resource_unavailable")
+    owner = await session.scalar(select(User).where(User.id == owner_id, User.is_active.is_(True)))
+    if owner is None:
+        raise ExecutionPlanError("resource_unavailable")
+    with permission_scope(owner):
+        owner_identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
+    with permission_scope(owner, member_grants=workspace_grants(owner_identity[2])):
+        yield owner_identity
 
 
 def admitted_selection(raw):
@@ -1081,10 +1116,7 @@ class ExecutionPlanService:
         """Validate a draft without persisting it, scheduling anything or returning secrets."""
         identity = await task_service._actor(session, ActionType.VIEW)
         task = await task_service._task(session, task_id, identity)
-        if not (
-            _permits(identity, "plannertask", ActionType.UPDATE)
-            and await task_service._can_edit(session, task, identity)
-        ):
+        if not (_permits(identity, "plannertask", ActionType.UPDATE) and task.owner_user_id == identity[1]):
             raise PermissionError("task_update_denied")
         plan, expanded = await _parse_preview_plan_for_actor(session, identity, raw_json)
         validate_authored_parameters(plan)
@@ -1106,7 +1138,7 @@ class ExecutionPlanService:
             except ExecutionPlanError as error:
                 reasons.append(str(error))
         try:
-            await validate_plan_payer(session, plan, identity[1])
+            await validate_plan_payer(session, plan, task.owner_user_id)
         except ExecutionPlanError as error:
             reasons.append(str(error))
         return {
@@ -1142,7 +1174,7 @@ class ExecutionPlanService:
         if not _permits(identity, "plannertask", ActionType.UPDATE):
             raise PermissionError("task_update_denied")
         task = await task_service._task(session, task_id, identity, lock=True)
-        if not await task_service._can_edit(session, task, identity):
+        if task.owner_user_id != identity[1]:
             raise PermissionError("task_update_denied")
         task_service._editable(task, expected_version)
         plan = parse_execution_plan(raw_json)
@@ -1175,7 +1207,7 @@ class ExecutionPlanService:
         if revision_meta is not None:
             definition["revision_meta"] = revision_meta
         if require_runnable or plan.pay_with_own_account:
-            definition["payer_user_id"] = await validate_plan_payer(session, plan, identity[1])
+            definition["payer_user_id"] = await validate_plan_payer(session, plan, task.owner_user_id)
         encrypted = encrypt_pii(_encode(definition))
         async with session.begin_nested():
             session.add(
@@ -1231,6 +1263,9 @@ class ExecutionPlanService:
         definition = json.loads(decrypt_pii(stored.definition_encrypted))
         plan = parse_execution_plan(_encode(definition["plan"]))
         plan_data = plan.model_dump(mode="json", exclude_none=False)
+        if task.owner_user_id != identity[1]:
+            # No connection/account identifiers, pins or catalog settings in shared inspection.
+            plan_data = {"steps": [{"name": step.name, "operation": step.operation} for step in plan.steps]}
         for binding in plan_data.get("bindings") or []:
             if isinstance(binding, dict) and isinstance(binding.get("credential_pin"), dict):
                 pin = binding["credential_pin"]
@@ -1238,7 +1273,7 @@ class ExecutionPlanService:
                     k: v for k, v in pin.items() if k in {"kind", "connection_id", "grant_id", "account_id"}
                 }
         scenarios: list[dict[str, object]] = []
-        if _permits(identity, "agentscenario", ActionType.VIEW):
+        if task.owner_user_id == identity[1] and _permits(identity, "agentscenario", ActionType.VIEW):
             raw_scenarios = (definition.get("methodology") or {}).get("scenarios") or {}
             for sid, snap in raw_scenarios.items():
                 if isinstance(snap, dict):
@@ -1300,7 +1335,7 @@ class ExecutionPlanService:
     async def _load_admission(self, session, identity, task_id, expected_revision, *, scheduled):
         if not _permits(identity, "plannertask", ActionType.VIEW):
             raise PermissionError("task_view_denied")
-        task = await task_service._task(session, task_id, identity)
+        task = await task_service.execution_task(session, task_id, identity, lock=False)
         stored = await self._revision(session, task)
         if (
             stored is None
@@ -1315,17 +1350,28 @@ class ExecutionPlanService:
             if stored.scheduled_principal_id is None:
                 raise ExecutionPlanError("schedule_unavailable")
             if stored.scheduled_principal_id != identity[1]:
-                raise PermissionError("scheduled_principal_unavailable")
+                from app.models.planner import TaskTrigger
+
+                # A delegated runner can arm only the owner's unchanged published
+                # schedule. A caller-supplied principal is never sufficient.
+                if stored.scheduled_principal_id != task.owner_user_id or not await session.scalar(
+                    select(TaskTrigger.id).where(
+                        TaskTrigger.tenant_id == task.tenant_id,
+                        TaskTrigger.task_id == task.id,
+                        TaskTrigger.revision == stored.revision,
+                        TaskTrigger.principal_id == identity[1],
+                        TaskTrigger.enabled.is_(True),
+                    )
+                ):
+                    raise PermissionError("scheduled_principal_unavailable")
         definition = json.loads(decrypt_pii(stored.definition_encrypted))
         plan = parse_execution_plan(_encode(definition["plan"]))
         from app.services.web_research import web_research_service
 
         await web_research_service.check_plan_access(session, identity, plan)
-        payer = None
-        if "payer_user_id" in definition:
-            payer = await validate_plan_payer(session, plan, identity[1])
-            if definition["payer_user_id"] != payer:
-                raise ExecutionPlanError("payer_consent_required")
+        payer = await validate_plan_payer(session, plan, task.owner_user_id)
+        if definition.get("payer_user_id") != payer:
+            raise ExecutionPlanError("payer_consent_required")
         if scheduled and plan.trigger.type != "schedule":
             raise ExecutionPlanError("schedule_unavailable")
         rows = await session.scalars(
@@ -1344,7 +1390,8 @@ class ExecutionPlanService:
         if actual != {binding.name: _binding_values(binding) for binding in plan.bindings}:
             raise ExecutionPlanError("resource_unavailable")
         await _active_scenarios(session, identity, plan)
-        resources = await _validate_resources(session, identity, plan, task_id=task_id)
+        async with social_resource_scope(session, task.owner_user_id, identity, plan) as resource_identity:
+            resources = await _validate_resources(session, resource_identity, plan, task_id=task_id)
         return AdmissionPlan(
             PlanReference(task.id, stored.revision, task.version),
             plan,
@@ -1482,7 +1529,7 @@ class ExecutionPlanService:
             if not any(step.scenario_id == int(scenario_id) for step in plan.steps):
                 continue
 
-            if not can_update_tasks or not await task_service._can_edit(session, task, identity):
+            if not can_update_tasks or task.owner_user_id != identity[1]:
                 skipped.append(
                     {
                         "task_id": task.id,
@@ -1493,9 +1540,7 @@ class ExecutionPlanService:
                 )
                 continue
 
-            payer_id = (
-                raw_def.get("payer_user_id") or stored.scheduled_principal_id or task.owner_user_id or identity[1]
-            )
+            payer_id = task.owner_user_id
             eligible, reason_code = await check_scenario_models_eligible(
                 session,
                 model_ids=(
@@ -1613,7 +1658,7 @@ class ExecutionPlanService:
         if not _permits(identity, "agentscenario", ActionType.VIEW):
             raise PermissionError("scenario_view_denied")
         task = await task_service._task(session, task_id, identity, lock=True)
-        if not await task_service._can_edit(session, task, identity):
+        if task.owner_user_id != identity[1]:
             raise PermissionError("task_update_denied")
         if expected_version is not None:
             task_service._editable(task, expected_version)
@@ -1658,7 +1703,7 @@ class ExecutionPlanService:
         if not _permits(identity, "agentscenario", ActionType.VIEW):
             raise PermissionError("scenario_view_denied")
         task = await task_service._task(session, task_id, identity, lock=updating)
-        if not await task_service._can_edit(session, task, identity):
+        if task.owner_user_id != identity[1]:
             raise PermissionError("task_update_denied")
         task_service._editable(task, expected_version if updating else task.version)
         stored = await self._revision(session, task)
@@ -1729,18 +1774,7 @@ class ExecutionPlanService:
             )
             source = "task_override"
 
-        # Retain the saved payer when changing an existing analysis. A new analysis uses
-        # the scheduled principal, if present, or the actor who confirms the paid step.
-        payer_id = None
-        if plan_requires_paid_model(plan):
-            principal_id = definition.get("payer_user_id") or stored.scheduled_principal_id or identity[1]
-            if (
-                not plan.dry_run
-                and not _primary_scenario_id_from_plan_dict(definition["plan"])
-                and principal_id != identity[1]
-            ):
-                raise ExecutionPlanError("payer_consent_required")
-            payer_id = await validate_plan_payer(session, plan, principal_id)
+        payer_id = await validate_plan_payer(session, plan, task.owner_user_id)
         if snapshot is not None:
             tenant_plan = await session.scalar(select(Tenant.plan).where(Tenant.id == task.tenant_id))
             eligible, reason = await check_scenario_models_eligible(
@@ -1748,7 +1782,7 @@ class ExecutionPlanService:
                 model_ids=tuple(
                     snapshot.get(key) for key in ("text_llm_model_id", "image_llm_model_id", "video_llm_model_id")
                 ),
-                user_id=payer_id or stored.scheduled_principal_id or task.owner_user_id or identity[1],
+                user_id=task.owner_user_id,
                 tenant_plan=tenant_plan,
             )
             if not eligible:
@@ -1846,7 +1880,7 @@ class ExecutionPlanService:
             raise PermissionError("scenario_update_denied")
 
         task = await task_service._task(session, task_id, identity, lock=True)
-        if not await task_service._can_edit(session, task, identity):
+        if task.owner_user_id != identity[1]:
             raise PermissionError("task_update_denied")
         if expected_version is not None:
             task_service._editable(task, expected_version)
@@ -1879,7 +1913,7 @@ class ExecutionPlanService:
         scenario_name = str(
             old_snap.get("name") or (live_scenario.name if live_scenario is not None else "") or draft.name or ""
         )
-        payer_id = raw_def.get("payer_user_id") or stored.scheduled_principal_id or task.owner_user_id or identity[1]
+        payer_id = task.owner_user_id
         tenant_plan = await session.scalar(select(Tenant.plan).where(Tenant.id == task.tenant_id))
 
         eligible, reason_code = await check_scenario_models_eligible(
@@ -2024,7 +2058,7 @@ class ExecutionPlanService:
             raise PermissionError("scenario_create_denied")
 
         task = await task_service._task(session, task_id, identity, lock=True)
-        if not await task_service._can_edit(session, task, identity):
+        if task.owner_user_id != identity[1]:
             raise PermissionError("task_update_denied")
         if expected_version is not None:
             task_service._editable(task, expected_version)
@@ -2281,7 +2315,7 @@ class ExecutionPlanService:
         if not _permits(identity, "plannertask", ActionType.UPDATE):
             raise PermissionError("task_update_denied")
         task = await task_service._task(session, task_id, identity, lock=True)
-        if not await task_service._can_edit(session, task, identity):
+        if task.owner_user_id != identity[1]:
             raise PermissionError("task_update_denied")
         if expected_version is not None:
             task_service._editable(task, expected_version)
@@ -2303,7 +2337,7 @@ class ExecutionPlanService:
         payer_id = target_def.get("payer_user_id")
         if any(OPERATIONS[step.operation].llm for step in target_plan.steps) and not target_plan.dry_run:
             if target_plan.pay_with_own_account or payer_id is not None:
-                payer_id = await validate_plan_payer(session, target_plan, identity[1])
+                payer_id = await validate_plan_payer(session, target_plan, task.owner_user_id)
             tenant_plan = await session.scalar(select(Tenant.plan).where(Tenant.id == task.tenant_id))
             scenarios_map = (target_def.get("methodology") or {}).get("scenarios") or {}
             model_ids: list[int | None] = []

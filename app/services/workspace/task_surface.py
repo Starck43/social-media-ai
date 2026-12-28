@@ -452,6 +452,7 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
                 # its accepted one-click completion with the usual successor.
                 actions.append({"reference": "complete", "label": "Завершить"})
             actions.append({"reference": "close", "label": "Закрыть", "confirmation_required": True})
+        if not closed and await task_service.can_run(session, task, identity):
             if active_run is None or latest is not None:
                 try:
                     await authorize_task_run(session, task.id)
@@ -503,7 +504,9 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
                                 )
                 except (ExecutionPlanError, TaskRunAdmissionError, PermissionError):
                     pass
-            if trigger is not None and (trigger.principal_id == identity[1] or not trigger.enabled):
+            if trigger is not None and (
+                identity[1] in (trigger.principal_id, task.owner_user_id) or not trigger.enabled
+            ):
                 actions.append(
                     {
                         "reference": "schedule",

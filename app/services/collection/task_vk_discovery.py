@@ -105,12 +105,12 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
             city = discovery.city
             try:
                 with vk_task_access_scope(
-                    pin, tenant_id=context.tenant_id, actor_id=context.principal_id, canonical_read=True
+                    pin, tenant_id=context.tenant_id, actor_id=resource.actor_id, canonical_read=True
                 ):
                     matches = await preview_population(
                         tenant_id=context.tenant_id,
                         platform_key="vk",
-                        owner_user_id=context.principal_id,
+                        owner_user_id=resource.actor_id,
                         kinds=[kind],
                         queries=list(discovery.queries),
                         queries_match=discovery.queries_match,

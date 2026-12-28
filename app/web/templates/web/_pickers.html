@@ -59,3 +59,24 @@
         </div>
     </div>
 {%- endmacro %}
+
+{% macro collaborator_grants(members, selected, disabled, values, participants=[]) -%}
+    {% from "web/_macros.html" import choice_check %}
+    <input type="hidden" name="grants_present" value="1">
+    <p class="task-editor-meta">По умолчанию доступен только просмотр. Расходы на модель при запуске относятся к владельцу задачи.</p>
+    {% for member in members %}
+    {% set invited = not disabled and member.id|string in selected %}
+    {% set saved = participants | selectattr('user_id', 'equalto', member.id) | first | default({}) %}
+    <div data-member-grants="{{ member.id }}" role="group" aria-label="Права для {{ member.username }}" {% if not invited %}hidden{% endif %}>
+        <span>{{ member.username }}</span>
+        {% for key, label in [('can_run', 'Запускать задачу'), ('can_edit_queries', 'Изменять запросы')] %}
+        {% set field = key ~ '_' ~ member.id %}
+        {% set granted = values.get(field) == '1' if values.get('grants_present') else saved.get(key) %}
+        <label class="ui-choice-control">
+            <input type="checkbox" name="{{ field }}" value="1" {% if granted %}checked{% endif %} {% if not invited %}disabled{% endif %}>{{ choice_check() }}
+            <span>{{ label }}</span>
+        </label>
+        {% endfor %}
+    </div>
+    {% endfor %}
+{%- endmacro %}

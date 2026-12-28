@@ -65,11 +65,12 @@ from app.services.commands.task_closure import task_closure_service
 from app.services.commands.task_decisions import task_decision_service
 from app.services.commands.task_deletion import task_deletion_service
 from app.services.execution_plan_contracts import ExecutionPlanError
-from app.services.planner.canonical_tasks import CanonicalTaskOut, task_service
+from app.services.planner.canonical_tasks import CanonicalTaskOut, UpdateParticipation, task_service
 from app.services.planner.legacy_identity import project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_editor_drafts import save_draft
 from app.services.task_execution_plans import execution_plan_service
+from app.services.task_query_edit import QueryEdit, edit_queries
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from app.services.workspace.task_queries import task_page
@@ -273,6 +274,25 @@ async def rollback_revision(request: PlanRollback, task_id: int = Path(gt=0)):
             task_id, request.target_revision, expected_version=request.expected_version
         )
     )
+
+
+@router.post(
+    "/{task_id}/participants",
+    response_model=CanonicalTaskOut,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def set_participant(request: UpdateParticipation, task_id: int = Path(gt=0)):
+    return await invoke(task_service.set_participant(task_id, request))
+
+
+@router.post(
+    "/{task_id}/queries",
+    response_model=PublishedPlan,
+    response_model_exclude_none=True,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def update_queries(request: QueryEdit, task_id: int = Path(gt=0)):
+    return await invoke(edit_queries(task_id, request))
 
 
 @router.get("/{task_id}/plan", response_model=TaskPlanOut)

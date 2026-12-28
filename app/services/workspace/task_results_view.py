@@ -196,6 +196,8 @@ async def _run_allowed_sources(
     run: TaskRun,
     identity: tuple,
     cache: dict[tuple[Any, ...], bool],
+    *,
+    shared=False,
 ) -> set[int]:
     if not _permits(identity, "source", ActionType.VIEW):
         return set()
@@ -203,6 +205,10 @@ async def _run_allowed_sources(
     allowed: set[int] = set()
 
     async def check(capability_id: str, selection) -> bool:
+        # Only references from this exact receipt are projected below. Sharing
+        # them never grants live access to the underlying account or source.
+        if shared:
+            return True
         key = (
             str(capability_id),
             str(selection.kind.value),
@@ -385,8 +391,9 @@ async def build_task_results_payload(
     correspondence_refs: list[dict[str, Any]] = []
     web_refs: list[dict[str, Any]] = []
 
+    shared = await task_service.shares_results(session, row, identity)
     for run in runs:
-        allowed_run_sources = await _run_allowed_sources(session, run, identity, resolution_cache)
+        allowed_run_sources = await _run_allowed_sources(session, run, identity, resolution_cache, shared=shared)
         allowed_all_sources.update(allowed_run_sources)
         artifacts = (run.result or {}).get("artifacts") or {}
         if not isinstance(artifacts, dict):
@@ -538,7 +545,7 @@ async def build_task_results_payload(
                 missing_sources.add(sid)
 
     extra_collected_by_key: dict[tuple[int, str], CollectedItem] = {}
-    if missing_hashes and missing_sources:
+    if not shared and missing_hashes and missing_sources:
         extra_rows = await session.scalars(
             select(CollectedItem).where(
                 CollectedItem.tenant_id == identity[0],
@@ -897,7 +904,7 @@ async def build_task_results_payload(
         if post.get("source_id") in allowed_all_sources and post.get("external_id")
     }
     people_by_post: dict[tuple, list[dict]] = {}
-    if can_view_source and post_keys:
+    if not shared and can_view_source and post_keys:
         people = await session.scalars(
             select(CollectionCandidate)
             .where(
@@ -977,7 +984,8 @@ async def build_task_results_payload(
         ):
             post["add_source_url"] = _discovered_source_link(platform_key, post)
         is_vk_post = bool(
-            can_view_source
+            not shared
+            and can_view_source
             and platform_key == "vk"
             and post.get("source_id") in allowed_all_sources
             and post.get("external_id")
@@ -1367,6 +1375,8 @@ async def fetch_task_post_engagement(
                 "message": None,
             }
 
+        if not await task_service.can_run(session, row, identity):
+            raise PermissionError("task_run_denied")
         vk_access, source, unavailable_message = await _resolve_vk_source_access(session, identity, row, source_id)
         if unavailable_message or vk_access is None or source is None:
             return {
@@ -1544,6 +1554,8 @@ async def resolve_task_post_video_player(
             raise LookupError("video_not_in_post")
         fallback_page = attachment.get("page")
 
+        if not await task_service.can_run(session, row, identity):
+            raise PermissionError("task_run_denied")
         vk_access, source, unavailable_message = await _resolve_vk_source_access(session, identity, row, source_id)
         if unavailable_message or vk_access is None or source is None:
             return {

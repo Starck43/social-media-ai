@@ -234,7 +234,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 platform=platform_name(source),
                 source_id=source.id,
                 telegram_scope=(
-                    (context.tenant_id, context.principal_id, tg.grant_id, tg.authorization_revision) if tg else None
+                    (context.tenant_id, resource.actor_id, tg.grant_id, tg.authorization_revision) if tg else None
                 ),
             )
             if collection.intent.discovery.queries and selection_scope is None and collection.intent.queries:
@@ -251,7 +251,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 vk_task_access_scope(
                     pin,
                     tenant_id=context.tenant_id,
-                    actor_id=context.principal_id,
+                    actor_id=resource.actor_id,
                     canonical_read=True,
                     public_only=derived is not None,
                 )
@@ -296,7 +296,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     collection,
                     derived_feed=derived is not None,
                     identity=identity,
-                    principal_id=context.principal_id,
+                    principal_id=resource.actor_id,
                     pin=pin,
                 )
                 _, cursor_to = _read_cursor_bounds(db_source_params, feed_key, start_dt)
@@ -335,7 +335,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     from app.services.social.max_collection import reader
 
                     reader_options["max_reader"] = await reader(
-                        session, context.tenant_id, context.principal_id, source, selection.workspace_account
+                        session, context.tenant_id, resource.actor_id, source, selection.workspace_account
                     )
                 if scheduled_bounds is not None:
                     run_source = _source_without_last_checked(collector_source, params)

@@ -4,7 +4,7 @@ from sqlalchemy import select
 from starlette.responses import JSONResponse, RedirectResponse
 
 from app.core.database import async_session_maker
-from app.models.planner import Task
+from app.models.planner import Task, TaskParticipant
 from app.services.planner.canonical_tasks import UpdateTask, task_service
 from app.services.planner.contracts import TaskReschedule
 from app.services.planner.tasks import PlannerConflict
@@ -22,6 +22,15 @@ async def compose_get(request, task_id):
         if not await task_service._can_edit(session, row, identity) or row.status in {"done", "cancelled"}:
             raise PermissionError("task_update_denied")
         task = await task_service.get(task_id, session=session)
+        participants = list(
+            await session.scalars(
+                select(TaskParticipant).where(
+                    TaskParticipant.tenant_id == identity[0],
+                    TaskParticipant.task_id == task_id,
+                    TaskParticipant.role == "collaborator",
+                )
+            )
+        )
     draft = await read_draft(task_id)
     try:
         _, plan_values = await load_editor_task(task_id)
@@ -31,6 +40,12 @@ async def compose_get(request, task_id):
     values = {**plan_values, **draft}
     from app.services.workspace.task_hub import _deadline_fields
 
+    values["collaborator_ids"] = [str(part.user_id) for part in participants]
+    values["grants_present"] = "1"
+    for part in participants:
+        for field in ("can_run", "can_edit_queries"):
+            if getattr(part, field):
+                values[f"{field}_{part.user_id}"] = "1"
     values.setdefault("task_type", "manual")
     if values.get("plan_readonly"):
         values["task_type"] = "manual"
@@ -49,7 +64,7 @@ async def compose_get(request, task_id):
 
 
 async def _apply_task_updates(session, task_id, task, version, form, timezone_name, hub):
-    from app.web.task_surface import _deadline, _parse_collaborator_ids
+    from app.web.task_surface import _deadline, _parse_collaborator_ids, _parse_grants
 
     has_human_fields = "title" in form
     if has_human_fields:
@@ -83,7 +98,11 @@ async def _apply_task_updates(session, task_id, task, version, form, timezone_na
     collaborator_ids = _parse_collaborator_ids(form)
     if "collaborators_present" in form or "collaborator_ids" in form:
         version = await hub.sync_collaborators(
-            task_id, collaborator_ids, expected_version=task.version, session=session
+            task_id,
+            collaborator_ids,
+            grants=_parse_grants(form, collaborator_ids),
+            expected_version=task.version,
+            session=session,
         )
         task = task.model_copy(update={"version": version})
     return task

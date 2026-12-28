@@ -4,7 +4,7 @@
 {% from "web/_ui_components.html" import sidebar_close_button %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% from "web/_task_source_list.html" import task_source_list %}
-{% from "web/_pickers.html" import popover_select, member_picker %}
+{% from "web/_pickers.html" import popover_select, member_picker, collaborator_grants %}
 {% macro instructions_launcher(panel) %}
 {% if panel %}
 <button type="button" class="task-methodology-toggle-btn task-scenario-instructions" data-methodology-toggle
@@ -55,7 +55,7 @@
 {% set participants = task.get('participants', []) %}
 {% set assigned_member = available_members | selectattr('id', 'equalto', task.assignee_id) | first | default(none) %}
 {% set assigned_participant = participants | selectattr('user_id', 'equalto', task.assignee_id) | first | default(none) %}
-{% set collaborator_participants = participants | selectattr('role', 'equalto', 'collaborator') | rejectattr('user_id', 'equalto', task.assignee_id) | list %}
+{% set collaborator_participants = participants | selectattr('role', 'equalto', 'collaborator') | list %}
 {% set collaborators = collaborator_participants | map(attribute='username') | list %}
 {% set selected_collaborators = values.getlist('collaborator_ids') if values.getlist is defined else (values.get('collaborator_ids') if values.get('collaborator_ids') is iterable and values.get('collaborator_ids') is not string else (collaborator_participants | map(attribute='user_id') | map('string') | list)) %}
 {% set req_edit = (request is defined and request.query_params.get('edit') == '1') or (edit_step | default('') == 'main') %}
@@ -389,7 +389,23 @@
             </div>
             {% endif %}
 
-            {% if editable or ('reopen' in refs) %}
+            {% if task.status in ('todo', 'in_progress') %}
+            {% for field in task.get('query_fields', []) %}
+            <form method="post" action="/web/tasks/{{ task.id }}/queries{{ _emb_q }}" class="task-drawer-form">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="expected_version" value="{{ task.version }}">
+                <input type="hidden" name="step" value="{{ field.step }}">
+                <label class="task-editor-label">Поисковые запросы
+                    <textarea class="ui-control" name="queries" rows="3" required>{{ field.queries | join('\n') }}</textarea>
+                </label>
+                {% if task.get('trigger') and task.trigger.enabled %}
+                <p class="task-editor-meta">После изменения запросов расписание нужно будет включить снова.</p>
+                {% endif %}
+                <button type="submit" class="ui-button ui-button-soft">Сохранить запросы</button>
+            </form>
+            {% endfor %}
+            {% endif %}
+            {% if editable or ('reopen' in refs) or 'run' in refs or 'retry_run' in refs %}
             <div class="task-drawer-section task-drawer-section--actions" aria-label="Действия с задачей">
                 {% if 'reopen' in refs %}
                 <form method="post" action="/web/tasks/{{ task.id }}/deadline" class="task-editor-actions">
@@ -412,6 +428,7 @@
                         </form>
                         {% endif %}
 
+                    {% endif %}
                         {% if 'retry_run' in refs %}
                         {% set retry = actions.actions | selectattr('reference', 'equalto', 'retry_run') | first %}
                         <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}" data-task-run-form
@@ -437,6 +454,7 @@
                         </form>
                         {% endif %}
 
+                    {% if editable %}
                         <form method="post" action="/web/tasks/{{ task.id }}/quick-action">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             <input type="hidden" name="expected_version" value="{{ task.version }}">
@@ -623,7 +641,9 @@
                             <span class="task-editor-meta" data-collaborators-hint{% if current_visibility != 'private' %} hidden{% endif %}>нужна командная видимость</span>
                         </span>
                         <input type="hidden" name="collaborators_present" value="1">
-                        {{ member_picker(available_members, selected_collaborators, current_visibility == 'private') }}
+                        {% set invitees = available_members | rejectattr('id', 'equalto', task.owner_user_id) | list %}
+                        {{ member_picker(invitees, selected_collaborators, current_visibility == 'private') }}
+                        {{ collaborator_grants(invitees, selected_collaborators, current_visibility == 'private', values, collaborator_participants) }}
                     </div>
                 </div>
                 {% endif %}

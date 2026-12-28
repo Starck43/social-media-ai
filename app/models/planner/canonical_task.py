@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Table,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -52,6 +53,8 @@ class TaskParticipant(Base, TenantScopedMixin):
     task_id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey(f"{S}.users.id", ondelete="CASCADE"), primary_key=True)
     role: Mapped[str] = mapped_column(String(16), primary_key=True)
+    can_run: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    can_edit_queries: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
 
 
 # Internal encrypted content has no generic manager, CRUD grants or resource registration.
@@ -65,7 +68,8 @@ task_notes = Table(
     Column("team", Boolean, nullable=False),
     Column("body_encrypted", EncryptedText(), nullable=False),
     Column(
-        "reply_to_id", Uuid,
+        "reply_to_id",
+        Uuid,
         ForeignKey(f"{S}.task_notes.id", name="fk_task_notes_reply_to", ondelete="SET NULL"),
         nullable=True,
     ),

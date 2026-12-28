@@ -84,9 +84,9 @@ def _plus(values, delta, sign=1):
     return {key: values.get(key, 0) + sign * delta[key] for key in SEARCH_COUNTERS}
 
 
-def _account(row, task_id, delta, sign=1):
+def _account(usage, task_id, delta, sign=1):
     task_key = str(task_id)
-    row.usage = {**row.usage, **{key: _plus(row.usage.get(key, {}), delta, sign) for key in ("total", task_key)}}
+    return {**usage, **{key: _plus(usage.get(key, {}), delta, sign) for key in ("total", task_key)}}
 
 
 async def _options(session, task, revision):
@@ -158,10 +158,12 @@ async def allowance(session, task, revision, actor_id, plan, *, reserve=False, n
     limits["saved"] = min(limits["saved"], limits["scanned"] + limits["comments"])
     blocked = next((k for k in required if not limits[k]), None)
     if reserve and not blocked:
-        _account(daily, task.id, limits)
+        daily.usage = _account(daily.usage, task.id, limits)
     return dict(
         limits=limits,
         daily=available,
+        plan_daily=dict(policy.daily) if policy else {},
+        task_daily=opts.get("daily"),
         status=("daily" if available[blocked] == 0 else "policy") if blocked else None,
         holder=holder,
         automatic=automatic,
@@ -248,6 +250,7 @@ class Batch:
         self.budget = budget
         self.cursor = _cursor(row)
         self.counts = ZERO.copy()
+        self.settled = None
         self.seen = {tuple(value) for value in self.cursor["seen"]}
         self.feed = None
         self.started = asyncio.get_running_loop().time()
@@ -412,7 +415,7 @@ async def finish(session, run, batch, *, failed=False):
     left = {key: batch.left(key) for key in SEARCH_COUNTERS}
     if not budget["status"]:
         usage = await _day(session, budget["holder"], datetime.fromisoformat(budget["day"]).date(), lock=True)
-        _account(usage, run.task_id, left, -1)
+        usage.usage = _account(usage.usage, run.task_id, left, -1)
     steps = (run.result or {}).get("steps", {})
     marks = [
         item for step in steps.values() for item in step.get("sources", []) if item.get("lane") == "scheduled_search"
@@ -432,6 +435,11 @@ async def finish(session, run, batch, *, failed=False):
                 status = "more"
     if failed and any(step.get("status") == "started" for step in steps.values()):
         status = "review"
+    if not budget["status"] and status != "review":
+        # Existing admission totals include concurrent and ambiguous holds.
+        # Never treat pre-cutover unclassified usage as confirmed consumption.
+        batch.settled = _account(usage.usage.get("settled", {}), run.task_id, batch.counts)
+        usage.usage = {**usage.usage, "settled": batch.settled}
     if status == "more" and any(
         batch.counts[key] and budget.get("daily", {}).get(key) == batch.counts[key] for key in SEARCH_COUNTERS
     ):
@@ -474,7 +482,7 @@ async def finish(session, run, batch, *, failed=False):
                 trigger.search_hold = {"reason": "limit", "revision": run.revision, "principal": run.principal_id}
 
 
-def report(row):
+def report(row, *, viewer_id=None):
     snap = row.snapshot
     counts = snap["counts"]
     state = {
@@ -518,7 +526,7 @@ def report(row):
     if row.parent_id:
         parts.append(f"продолжение запуска №{row.parent_id}")
     daily = (snap.get("budget") or {}).get("daily", {}).get("scanned")
-    if daily is not None:
+    if daily is not None and viewer_id == snap["budget"].get("holder") and viewer_id is not None:
         if row.status == "review":
             parts.append(f"до запуска было доступно {daily}")
         else:
@@ -559,17 +567,17 @@ async def preview(session, task, identity):
         review=review,
         waiting=waiting,
         stopped=bool(row and row.status == "stopped"),
-        report=report(row) if row else None,
+        report=report(row, viewer_id=identity[1]) if row else None,
         parent=row.run_id if row else 0,
         runner=waiting and runner and row.principal_id == identity[1] and not task.paused_at,
         can_stop=waiting and runner and not task.paused_at,
         pending_auto=waiting and row.status == "automatic",
         edit=await task_service.can_edit_queries(session, task, identity),
-        options=await _options(session, task, stored.revision),
+        options=await _options(session, task, stored.revision) if owner else {},
         analyzes=bool(_model_steps(plan)),
-        limits=budget["limits"],
+        limits=budget["limits"] if owner else {},
         eligible=budget["eligible"],
-        remaining=budget["daily"].get("scanned"),
+        remaining=budget["daily"].get("scanned") if owner else None,
         blocked=review or bool(budget["status"]),
     )
 

@@ -31,6 +31,15 @@ class NotificationAdmin(BaseAdmin, model=Notification):
     category = "Задачи и операции"
     category_icon = "fa fa-cogs"
 
+    def list_query(self, request):
+        return super().list_query(request).where(Notification.workspace_visible())
+
+    def count_query(self, request):
+        return super().count_query(request).where(Notification.workspace_visible())
+
+    def details_query(self, request):
+        return super().details_query(request).where(Notification.workspace_visible())
+
     # Technical archive only. No action acknowledges any User receipt.
     action_permissions = {
         "send-to-messenger": ActionType.UPDATE,

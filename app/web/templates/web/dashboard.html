@@ -620,7 +620,7 @@
                 <p data-today-section-denied="attention" class="mt-3 text-sm ui-muted">{{ attention_sec.get('reason') or 'Нет доступа к статусу подключений и доставки.' }}</p>
                 {% elif attention_sec['items'] %}
                 <div class="today-section-head">
-                    <h2>Подключения и доставка <span class="today-count today-count--warn">{{ attention_sec['items']|length }}</span></h2>
+                    <h2>{{ 'Требует внимания' if attention_sec['items']|selectattr('kind', 'equalto', 'quota')|list else 'Подключения и доставка' }} <span class="today-count today-count--warn">{{ attention_sec['items']|length }}</span></h2>
                     <a href="/web/settings?tab=connections" class="today-section-link">Настройки →</a>
                 </div>
                 {% if attention_sec.get('reason') %}<p class="today-row-meta mt-1" role="status">{{ attention_sec.get('reason') }}</p>{% endif %}

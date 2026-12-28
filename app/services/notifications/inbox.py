@@ -9,14 +9,14 @@ from app.core.permissions import has_permission, permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
-from app.models.notifications.notification import outcome_run_id
+from app.models.notifications.notification import QUOTA_ENTITIES, outcome_run_id
 from app.types import ActionType, NotificationType
 
 from .attention import ENTITY_MODELS as WORKSPACE_ENTITY_MODELS
 from .attention import positive_id, schedule_destinations, timestamp
 
 ENTITY_MODELS = {**WORKSPACE_ENTITY_MODELS, "action": "botaction", "agentaction": "botaction", "botaction": "botaction"}
-_TASK_TYPES = {"canonical_task", "task", "agenttask"}
+_TASK_TYPES = {"canonical_task", "task", "agenttask", "search_quota"}
 _CONNECTIONS = "/web/settings?tab=connections"
 
 
@@ -64,6 +64,9 @@ class InboxEntry:
         event = self.event
         if not event.related_entity_type or not positive_id(event.related_entity_id):
             return None
+        if event.related_entity_type in QUOTA_ENTITIES:
+            # Keep different counters and cycles separate in the bell.
+            return event.dedup_key.rsplit(":", 1)[0]
         entity = "canonical_task" if _is_run_outcome(event) else event.related_entity_type
         return (
             f"{event.tenant_id}:{entity}:{event.related_entity_id}:{event.notification_type.db_value}:{event.severity}"
@@ -132,14 +135,32 @@ class PersonalInbox:
                     can_read_agent = ("agenttask", ActionType.VIEW) in workspace_grants(role) and has_permission(
                         self.user, "agenttask", ActionType.VIEW
                     )
-                    requested, schedules = {}, []
+                    requested, schedules, quotas = {}, [], []
                     for event in batch:
-                        if _is_run_outcome(event):
+                        if event.related_entity_type == "search_quota":
+                            if event.notification_type == NotificationType.RATE_LIMIT_WARNING and (
+                                event.dedup_key or ""
+                            ).startswith(f"quota:{actor_id}:"):
+                                quotas.append(event)
+                        elif _is_run_outcome(event):
                             run_id = outcome_run_id(event.dedup_key)
                             if run_id:
                                 requested[run_id] = event
                         elif can_read_agent and not (event.dedup_key or "").startswith("task-run:"):
                             schedules.append(event)
+                    if quotas:
+                        owned = select(Task.id).where(
+                            Task.tenant_id == tenant_id,
+                            Task.id.in_({event.related_entity_id for event in quotas}),
+                            Task.owner_user_id == actor_id,
+                            task_service.visibility(actor_id, role),
+                        )
+                        if not can_read_agent:
+                            owned = owned.where(Task.recurrence_source.is_distinct_from("legacy_agent"))
+                        task_ids = set(await session.scalars(owned))
+                        for event in quotas:
+                            if event.related_entity_id in task_ids:
+                                destinations[event.id] = f"/web/tasks/{event.related_entity_id}"
                     if schedules:
                         links = await schedule_destinations(session, identity, {e.related_entity_id for e in schedules})
                         for event in schedules:
@@ -172,6 +193,14 @@ class PersonalInbox:
             return (await self._task_destinations([event])).get(event.id)
         grants = await self._origin_grants(event.tenant_id)
         if grants is None:
+            return None
+        if event.related_entity_type == "managed_quota":
+            if (
+                event.notification_type == NotificationType.RATE_LIMIT_WARNING
+                and event.related_entity_id == self.user.id
+                and (event.dedup_key or "").startswith(f"quota:{self.user.id}:credits:")
+            ):
+                return "/web/settings?tab=account#account-tariff"
             return None
         if event.related_entity_type is None:
             return "/"

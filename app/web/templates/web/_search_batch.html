@@ -18,7 +18,7 @@
     {% endcall %}
     {% elif search.blocked %}
     <p class="task-editor-meta">Доступная квота исчерпана или тариф не подтверждён.</p>
-    {% else %}
+    {% elif search.owner %}
     <p class="task-editor-meta">Проверить до {{ search.limits.scanned }} публикаций, сохранить до {{ search.limits.saved }} записей{% if search.analyzes %}, до {{ search.limits.inputs }} для анализа{% endif %}.
         Запросов до {{ search.limits.requests }}, комментариев до {{ search.limits.comments }}.
         {% if search.remaining is not none %}Ещё можно проверить сегодня — {{ search.remaining }}.{% endif %}
@@ -31,7 +31,7 @@
         {% if not search.review and (search.runner or search.can_stop) %}
         <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
             {{ fields() }}
-            {% if search.runner and not search.pending_auto %}<button name="command" value="continue" class="ui-button ui-button-soft" {% if search.blocked %}disabled{% endif %}>Загрузить ещё до {{ search.limits.scanned }}</button>{% endif %}
+            {% if search.runner and not search.pending_auto %}<button name="command" value="continue" class="ui-button ui-button-soft" {% if search.blocked %}disabled{% endif %}>Загрузить ещё{% if search.owner %} до {{ search.limits.scanned }}{% endif %}</button>{% endif %}
             <button name="command" value="stop" class="ui-button">Остановить сбор</button>
         </form>
         {% endif %}

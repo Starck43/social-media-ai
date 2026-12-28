@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 from xml.etree import ElementTree
 
 import pytest
+from bs4 import BeautifulSoup
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.integrations.catalog import PROVIDERS
@@ -549,9 +550,13 @@ def test_settings_connections_renders_calendars_renewal_yandex_select_and_honest
     html = settings_env().get_template("web/settings.html").render(**ctx)
     assert 'data-connector-filter="calendar"' in html
     assert "Календари" in html
-    assert "icons/providers/google-calendar.svg" in html
-    assert "icons/providers/yandex-calendar.svg" in html
-    assert "icons/providers/slack.svg" in html
+    page = BeautifulSoup(html, "html.parser")
+    for provider in ("google_calendar", "yandex_calendar", "slack"):
+        mark = page.select_one(
+            f'[data-connector-platform="{provider}"] .settings-connector-mark[data-mark="{provider}"]'
+        )
+        assert mark is not None and mark.get("aria-hidden") == "true"
+        assert mark.find("svg", recursive=False) is not None
 
     # Google Calendar start form + in-place renewal form bound to connection_id=71 & immutable calendar_id
     assert 'action="/web/settings/calendar-connections/google/start"' in html

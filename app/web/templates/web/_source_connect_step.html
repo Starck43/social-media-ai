@@ -3,6 +3,7 @@
 {% set connected = service_state|default('') == 'connected' %}
 {% set management = connected and source_connect != 'vk' and (source_connect != 'telegram' or can_attach|default(false)) %}
 <section class="settings-page" data-connector-platform="{{ source_connect }}" data-service-state="{{ service_state|default('', true) }}">
+    {% block projection %}{% endblock %}
     {% for f in flashes if not connected or f.kind != 'success' %}
     <p role="status" class="sources-dialog-flash sources-dialog-flash--{{ f.kind }}">{{ f.text }}</p>
     {% endfor %}
@@ -21,7 +22,7 @@
             'google_calendar': 'Google Calendar подключён и доступен для синхронизации событий.',
             'yandex_calendar': 'Яндекс Календарь подключён по CalDAV и проверен.',
             'slack': 'Рабочее пространство Slack подключено на чтение выбранных каналов.'
-        }.get(source_connect, '') }}</p>
+        }.get('email' if card is defined and card.platform|default('') == 'email' else source_connect, '') }}</p>
     </div>
     {% endif %}
     {% if service_state|default('') %}<template data-service-indicator>{{ indicator(source_connect, service_state) }}</template>{% endif %}

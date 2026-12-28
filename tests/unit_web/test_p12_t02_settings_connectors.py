@@ -392,16 +392,17 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     resp = await ns["settings_page"](req)
     assert resp.context["tab"] == "connections"
     assert resp.context["workspace_connection_rows"] == [{"id": 900, "state": "unverified"}]
-    email_card = next(c for c in resp.context["connections"] if c["platform"] == "email")
-    assert {p.id for p in email_card["provider_forms"]} == {
+    mail_cards = [c for c in resp.context["connections"] if c["platform"] == "email"]
+    assert len(mail_cards) == 4
+    assert {c["card_key"] for c in mail_cards} == {
         "yandex_mail",
         "mailru_mail",
         "gmail",
         "custom_mail",
     }
-    assert email_card["manual_kinds"] == ()
+    assert all(c["manual_kinds"] == () and [p.id for p in c["provider_forms"]] == [c["card_key"]] for c in mail_cards)
     assert "workspace_connectors" not in resp.context
-    assert len(resp.context["connections"]) == 11
+    assert len(resp.context["connections"]) == len(connections.CONNECTIONS) - 1 + len(mail_cards)
     yd_card = next(c for c in resp.context["connections"] if c["platform"] == "yandex_disk")
     assert yd_card["details"]["health_status"] == "connected"
     assert yd_card["details"]["mounted_folders"] == ["disk:/Договоры 2026"]

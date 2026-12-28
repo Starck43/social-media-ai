@@ -1,0 +1,123 @@
+"""Authenticated Settings handler with actor-bound synthetic reads. Never contacts a DB or provider."""
+
+import asyncio
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
+
+from bs4 import BeautifulSoup
+from starlette.requests import Request
+from starlette.responses import HTMLResponse
+
+from tests.shared.settings_layout_fixtures import context, environment
+
+__source_only__ = True
+
+
+def test_provider_and_aggregate_fragments_share_access_not_state(monkeypatch):
+    from app.models.managers.user_credential_manager import user_credentials
+    from app.models.managers.workspace_connection_manager import workspace_connections
+    from app.services.social import connections
+    from app.web import settings as web
+    from app.web import settings_connections
+
+    def mailbox(id_, provider, state):
+        return dict(
+            id=id_,
+            provider_id=provider,
+            state=state,
+            state_label=state,
+            is_active=True,
+            label=f"Mailbox-{id_}",
+            account_login=f"fixture-{id_}@example.test",
+            provider_label=provider,
+            auth_method="app_password",
+            checked_at=None,
+            check_detail="",
+        )
+
+    rows = [mailbox(1, "gmail", "verified"), mailbox(2, "mailru_mail", "reauth"), mailbox(3, "gmail", "unverified")]
+    read = AsyncMock(return_value=(rows, True))
+    monkeypatch.setattr(workspace_connections, "list_for_actor", read)
+    vault = AsyncMock(return_value=[])
+    monkeypatch.setattr(user_credentials, "web_metadata_for_user", vault)
+    monkeypatch.setattr(connections, "connection_statuses", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        settings_connections,
+        "load_calendar_connections_view",
+        AsyncMock(
+            return_value=dict(
+                items=[],
+                selected_connection_id=None,
+                choice_required=False,
+            )
+        ),
+    )
+    monkeypatch.setattr(settings_connections, "load_slack_connections_view", AsyncMock(return_value=[]))
+    monkeypatch.setattr(web, "_yandex_browse_csrf", lambda request: "fixture")
+    env = environment()
+
+    def render(request, template, **ctx):
+        return HTMLResponse(env.get_template(template).render(**dict(context("connections"), **ctx)))
+
+    monkeypatch.setattr(web, "render", render)
+
+    def fetch(key, tenant=None):
+        request = Request(
+            dict(
+                type="http",
+                app=NS(state=NS()),
+                path="/web/settings",
+                query_string=b"tab=connections",
+                headers=[(b"x-source-connect", key.encode())],
+            )
+        )
+        request.state.web_user = NS(id=11, is_active=True, username="Test")
+        request.state.tenant = tenant or NS(id=3, is_active=True)
+        request.state.tenant_id = 3
+        request.state.memberships = [NS(channel="web", is_active=True, tenant_id=3, user_id=11)]
+        request.state.web_perms = NS(can_manage_workspace=lambda tid: tid == 3, can=lambda *_: False)
+        result = asyncio.run(web.settings_page(request))
+        read.assert_awaited_with(tenant_id=3, actor_id=11)
+        vault.assert_awaited_with(user_id=11)
+        doc = BeautifulSoup(result.body, "html.parser")
+        return result, doc
+
+    for key, state, accounts in [
+        ("gmail", "saved", {"1", "3"}),
+        ("mailru_mail", "renew", {"2"}),
+        ("custom_mail", "add", set()),
+        ("email", "renew", {"1", "2", "3"}),
+    ]:
+        result, doc = fetch(key)
+        assert result.status_code == 200 and result.headers["cache-control"] == "private, no-store"
+        assert doc.section["data-connector-platform"] == key and doc.section["data-service-state"] == state
+        assert {r["data-workspace-connection"] for r in doc.select("[data-workspace-connection]")} == accounts
+        forms = {f["value"] for f in doc.select("form [name=provider_id]")}
+        assert forms == ({key} if key != "email" else {"gmail", "yandex_mail", "mailru_mail", "custom_mail"})
+    rows[2]["state"] = "verified"
+    assert fetch("gmail")[1].section["data-service-state"] == "connected"
+    assert fetch("email")[1].section["data-service-state"] == "renew"
+    read.return_value = rows, False
+    _, reader = fetch("mailru_mail")
+    assert reader.section["data-service-state"] == "unavailable"
+    assert not reader.select("form, [data-connector-attention-action]")
+    assert fetch("unknown_mail")[0].status_code == 404
+
+    # Denying the aggregate entitlement must also deny each of its named IMAP launchers.
+    from app.integrations.catalog import task_capabilities
+    from app.services.tenancy import entitlements
+
+    monkeypatch.setattr(
+        task_capabilities, "connector_product_capabilities", lambda key: ("fixture.mail",) if key == "email" else ()
+    )
+    monkeypatch.setattr(
+        entitlements,
+        "decide",
+        lambda *_: NS(allowed=False, denials=[dict(capability="fixture.mail", reason="plan_denied")]),
+    )
+    read.return_value = rows, True
+    for key in ("email", "gmail", "mailru_mail"):
+        result, denied = fetch(key, NS(id=3, is_active=True, plan="fixture"))
+        assert result.status_code == 200 and denied.section["data-service-state"] == "unavailable"
+        assert not denied.select("form, [data-workspace-connection], [data-connector-attention-action]")
+        assert "Недоступно" in denied.get_text() and "Mailbox-" not in denied.get_text()

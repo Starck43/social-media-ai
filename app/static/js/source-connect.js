@@ -53,6 +53,9 @@
 
     async function load(url = endpoint, body = null, notice = null, verifiedVK = false) {
         if (pending) return;
+        // An in-flight mutation can invalidate the previously displayed mailbox state.
+        dialog.shellLauncher?.closest('[data-mail-card]')?.dispatchEvent(
+            new CustomEvent('settings:mail-projection', {bubbles: true, detail: {tile: null}}));
         const request = new AbortController();
         pending = request;
         returning.hidden = true;
@@ -98,8 +101,13 @@
                         }
                     }
                 }
+                const mail = card.hasAttribute('data-mail-card');
+                if (mail) {
+                    const tile = response.ok ? step.querySelector('template[data-settings-mail-projection]')?.content.firstElementChild : null;
+                    card.dispatchEvent(new CustomEvent('settings:mail-projection', {bubbles: true, detail: {tile}}));
+                }
                 const verified = response.ok && step.dataset.serviceState === 'connected';
-                if (verified) {
+                if (verified && !mail) {
                     const status = document.createElement('span');
                     status.className = 'settings-connector-pill settings-connector-pill--ok';
                     status.textContent = platform === 'telegram' ? 'Доступ разрешён' : 'Подключено';
@@ -107,7 +115,7 @@
                     card.dataset.connectionAction = 'Проверить';
                     if (!attention && platform !== 'telegram') dialog.shellLauncher.textContent = 'Проверить подключение';
                 }
-                if (attention) {
+                if (attention && !mail) {
                     card.dispatchEvent(new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified}}));
                 }
             }
@@ -144,6 +152,8 @@
             }
         } catch {
             if (request !== pending || !dialog.open) return;
+            dialog.shellLauncher?.closest('[data-mail-card]')?.dispatchEvent(
+                new CustomEvent('settings:mail-projection', {bubbles: true, detail: {tile: null}}));
             dialog.shellLauncher?.closest('[data-connector-attention]')?.dispatchEvent(
                 new CustomEvent('settings:connector-status', {bubbles: true, detail: {verified: false}}));
             content.textContent = body

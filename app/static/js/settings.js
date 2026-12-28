@@ -66,7 +66,7 @@
     for (let start = 0; count > 1 && start < visible.length; start += count) {
       const row = visible.slice(start, start + count);
       if (row.length < 2) break;
-      const collapsed = row.filter((card) => card.querySelector(".settings-connector-body")?.hidden);
+      const collapsed = row.filter((card) => !card.querySelector(".settings-connector-body:not([hidden])"));
       if (!collapsed.length) continue;
       const tallest = Math.ceil(Math.max(...collapsed.map((card) => card.getBoundingClientRect().height)));
       for (const card of row) card.style.minHeight = `${tallest}px`;
@@ -190,12 +190,38 @@
   // Only the shared dialog's current successful server response can resolve an item.
   const connectionDialog = document.getElementById("source-connect-dialog");
   let resolvedCard = null;
+  let mailReplacement = null;
+  // The same server renderer supplies the original and refreshed IMAP tiles.
+  // Apply only the last matching successful read, after dialog focus restoration.
+  section.addEventListener("settings:mail-projection", event => {
+    const replacement = event.detail?.tile;
+    const card = event.target;
+    mailReplacement = card.matches("[data-mail-card]") && cards.includes(card) &&
+      replacement?.matches("[data-mail-card]") && replacement.dataset.connectorPlatform === card.dataset.connectorPlatform
+      ? {card, tile: replacement.cloneNode(true)} : null;
+  });
   section.addEventListener("settings:connector-status", (event) => {
     resolvedCard = event.detail.verified && attentionCards.has(event.target) ? event.target : null;
   });
-  connectionDialog?.addEventListener("app:shell-dialog-open", () => { resolvedCard = null; });
+  connectionDialog?.addEventListener("app:shell-dialog-open", () => { resolvedCard = null; mailReplacement = null; });
   connectionDialog?.addEventListener("close", () => {
-    if (connectionDialog.open || !resolvedCard) return;
+    if (connectionDialog.open) return;
+    if (mailReplacement) {
+      const {card, tile} = mailReplacement;
+      mailReplacement = null;
+      const restoreFocus = card.contains(document.activeElement);
+      attentionCards.delete(card);
+      cards[cards.indexOf(card)] = tile;
+      card.replaceWith(tile);
+      if (tile.hasAttribute("data-connector-attention")) {
+        attentionCards.add(tile);
+        section.querySelector("[data-connectors-attention-grid]").append(tile);
+      }
+      updateSections();
+      if (restoreFocus) (tile.hidden ? searchInput : tile.querySelector("[data-source-connect]"))?.focus({preventScroll: true});
+      return;
+    }
+    if (!resolvedCard) return;
     const card = resolvedCard;
     resolvedCard = null;
     const button = card.querySelector("[data-connector-attention-action]");
@@ -223,18 +249,31 @@
     if (card.hidden) resetBtn?.click();
     const toggle = card.querySelector("[data-connector-toggle]");
     if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-    toggle?.focus({ preventScroll: true });
+    (toggle || card.querySelector("[data-source-connect]"))?.focus({ preventScroll: true });
     card.scrollIntoView({ block: "start" });
   };
-  const openConnector = () => revealConnector(cards.find((item) => item.id && "#" + item.id === window.location.hash));
+  const openConnector = () => {
+    // The old email link names no provider. Offer the authorized mail cards;
+    // do not guess an account or open a provider flow on the user's behalf.
+    if (["#conn-ws-email", "#add-email-account"].includes(location.hash) && cards.some(card => card.hasAttribute("data-mail-card"))) {
+      if (searchInput) searchInput.value = "";
+      selectCategory(filterTabs.some(tab => tab.dataset.connectorFilter === "mail" && !tab.hidden) ? "mail" : "all");
+      applyFilter();
+      const first = cards.find(card => card.hasAttribute("data-mail-card") && !card.hidden);
+      first?.querySelector("[data-source-connect]")?.focus({preventScroll: true});
+      first?.scrollIntoView({block: "nearest"});
+      return;
+    }
+    revealConnector(cards.find(item => item.id && "#" + item.id === location.hash));
+  };
 
   // Use only the permitted actions rendered on this page. No form values go to chat.
   const help = document.querySelector("[data-connection-help]");
   if (help) {
     const options = help.querySelector("[data-connection-options]");
     const dock = help.closest("[data-chat-dock]");
-    const actions = cards.filter((card) => card.dataset.connectionAction);
     const suggest = () => {
+      const actions = cards.filter((card) => card.dataset.connectionAction);
       const expanded = actions.find((card) => !card.hidden && card.querySelector('[data-connector-toggle][aria-expanded="true"]'));
       const ordered = expanded ? [expanded, ...actions.filter((item) => item !== expanded)] : actions;
       options.replaceChildren();

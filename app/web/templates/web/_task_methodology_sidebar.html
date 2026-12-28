@@ -218,7 +218,7 @@
 
         <div class="task-methodology-field">
             <span class="task-methodology-label">Модель</span>
-            {{ model_picker(mp.models | default([]), mp.selected_model_id, _draft.thinking_effort, 'task') }}
+            {{ model_picker(mp.models | default([]), mp.selected_model_id, _draft.thinking_effort, 'task', limits=mp.model_limits|default({})) }}
             {% if mp.model_limitation_note %}
             <p class="task-editor-meta">{{ mp.model_limitation_note }}</p>
             {% endif %}

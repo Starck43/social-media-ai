@@ -68,12 +68,13 @@ def test_model_usage_stays_in_details_and_does_not_become_a_model_limit():
             "used": "54",
             "limit": "80",
             "reserved": "12",
+            "remaining": "14",
             "until": "16.12.2026 12:00",
             "models": [("<private-model>", "41")],
         }
     }
     summary = _view()["menu_summary"](data)
-    assert "54 / 80" in summary and "private-model" not in summary
+    assert "ИИ-кредиты" in summary and "54 / 80" in summary and "private-model" not in summary
     html = environment().get_template("web/_account_tariff.html").render(account_limits=data)
     assert "&lt;private-model&gt;" in html and "41" in html and "общий лимит" in html
     assert "12" in html and "16.12.2026 12:00 UTC" in html
@@ -121,7 +122,18 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
     )
     reservations = table(
         "reservations",
-        *(column(k) for k in ("plan_holder_user_id", "actor_user_id", "cycle_id", "model_id", "dispatch_id")),
+        *(
+            column(k)
+            for k in (
+                "plan_holder_user_id",
+                "actor_user_id",
+                "cycle_id",
+                "model_id",
+                "dispatch_id",
+                "credit_rate",
+                "funding_class",
+            )
+        ),
     )
     state = table("states", column("dispatch_id"), column("actual_tokens"), column("status"))
     models = NS(
@@ -138,7 +150,10 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
     )
     holder = AsyncMock(return_value=(object(), policy))
     active = NS(id=73, consumed_tokens=42, reserved_tokens=7, cycle_ends_at=datetime.now(timezone.utc))
-    session = NS(scalar=AsyncMock(return_value=active), execute=AsyncMock(return_value=[("my-model", Decimal(31))]))
+    session = NS(scalar=AsyncMock(return_value=active), execute=AsyncMock(return_value=[("my-model", 3, Decimal(93))]))
+    monkeypatch.setitem(
+        sys.modules, "app.services.ai.plan_credits", NS(**runpy.run_path(str(ROOT / "app/services/ai/plan_credits.py")))
+    )
     monkeypatch.setitem(sys.modules, "app.core.database", NS(async_session_maker=lambda: nullcontext(session)))
     monkeypatch.setitem(sys.modules, "app.models", models)
     monkeypatch.setitem(sys.modules, "app.services.tenancy.service_plan_policy", NS(_holder_policy=holder))
@@ -151,7 +166,8 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
     holder.assert_awaited_once_with(session, 101, now=ANY, lock_holder=False)
     cycle_sql = str(session.scalar.await_args.args[0].compile(compile_kwargs={"literal_binds": True}))
     assert "cycles.plan_holder_user_id = 101" in cycle_sql and "cycles.allowance_pool = 'tokens'" in cycle_sql
-    assert plan["used"] == "42" and plan["limit"] == "0"
+    assert plan["used"] == "0,042" and plan["limit"] == "0"
+    assert plan["reserved"] == "0,007" and plan["remaining"] == "0" and "maximum" not in plan
     if not details:
         session.execute.assert_not_awaited()
         assert "models" not in plan
@@ -160,7 +176,9 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
     assert "reservations.plan_holder_user_id = 101" in model_sql and "reservations.actor_user_id = 101" in model_sql
     assert "reservations.cycle_id = 73" in model_sql and "states.actual_tokens IS NOT NULL" in model_sql
     assert "states.status = 'settled'" in model_sql
-    assert plan["models"] == [("my-model", "31")]
+    assert "reservations.funding_class = 'platform'" in model_sql
+    assert "sum(states.actual_tokens * reservations.credit_rate)" in model_sql
+    assert plan["models"] == [("my-model · ×3", "0,093")]
 
 
 @pytest.mark.parametrize("width,dark", [(1440, False), (390, True)])
@@ -191,7 +209,7 @@ def test_account_summary_and_workspace_switch_in_browser(width, dark):
             route.fulfill(path=ROOT / "app" / path[1:])
         elif path == "/web/settings/account/limits":
             gets.append(request.method)
-            route.fulfill(json={"summary": "Pro · Токены за цикл: 42 / 100"})
+            route.fulfill(json={"summary": "Pro · ИИ-кредиты: 42 / 100"})
         elif path == "/workspaces/select":
             posts.append((request.method, parse_qs(request.post_data)))
             route.fulfill(body="ok", content_type="text/html")

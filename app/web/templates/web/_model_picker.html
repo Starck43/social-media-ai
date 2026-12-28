@@ -1,4 +1,5 @@
 {% from "web/_macros.html" import icon %}
+{% from "web/_ui_components.html" import credit_balance %}
 {% macro model_caps(caps, verbose=false) -%}
 {% set labels = {'text': 'Текст', 'image': 'Фото', 'video': 'Видео', 'audio': 'Аудио'} %}
 {% set symbols = {'text': 'text', 'image': 'photo', 'video': 'video', 'audio': 'audio'} %}
@@ -9,15 +10,19 @@
 </span>
 {%- endmacro %}
 
-{% macro model_picker(models, selected, effort, mode, label='') %}
+{% macro model_picker(models, selected, effort, mode, label='', limits=none, disabled=false) %}
 {% set chat = mode == 'chat' %}
 {% set scenario = mode == 'scenario' %}
 {% set task = mode == 'task' %}
 {% set active = models | selectattr('id', 'equalto', selected) | first if selected else models | selectattr('is_effective_default') | first %}
-<details class="chat-model-picker picker-{{ mode }}" data-chat-model-picker data-preview="{{ active.id if active else '' }}">
+<details class="chat-model-picker picker-{{ mode }}" data-chat-model-picker data-preview="{{ active.id if active else '' }}"
+         {% if limits %}data-credit-rates='{{ limits.rates|tojson }}' data-credit-effort="{{ effort or '' }}"
+         data-provider-usage='{{ limits.get("personal", {})|tojson }}' {% endif %}
+         {% if scenario %}x-effect="$dispatch('model-picker:effort', thinkingEffort)"{% endif %}>
     <summary class="chat-model-trigger" {% if scenario %}id="sc-model-id-trigger"{% endif %} title="Выбор модели">
         {{ icon('bot') }}
         <span class="chat-model-trigger-label">{{ label or (active.name if selected and active else 'Автовыбор') }}</span>
+        {% if limits %}<span data-credit-trigger></span>{% endif %}
         {{ icon('chevron-down', 'chat-model-trigger-chevron') }}
     </summary>
     {% if task %}
@@ -41,6 +46,9 @@
                     <li><button type="{{ 'submit' if chat else 'button' }}" {% if chat %}form="chat-model-form" name="model_id"{% endif %}
                             value="{{ id }}{{ ':' ~ level if level else '' }}" data-id="{{ id }}"
                             data-has-efforts="{{ 'true' if has_efforts else 'false' }}"
+                            data-source="{{ opt.source|default('') if opt else 'auto' }}"
+                            {% if opt and opt.is_active is sameas false %}data-inactive{% endif %}
+                            {% if disabled or (opt and opt.is_active is sameas false) %}disabled{% endif %}
                             class="chat-model-option{{ ' is-current' if current }}" aria-pressed="{{ current|lower }}"
                             data-chat-model-option data-model-search="{{ (opt.name ~ ' ' ~ opt.model_id ~ ' ' ~ opt.provider_name)|lower if opt else 'автовыбор по умолчанию' }}">
                         {% if (chat or task) and opt %}
@@ -79,7 +87,7 @@
                         {% for code, title in opt.efforts.items() %}
                         <button type="{{ 'submit' if chat else 'button' }}" {% if chat %}form="chat-model-form" name="model_id"{% endif %}
                                 value="{{ opt.id }}:{{ code }}" aria-pressed="{{ (code == chosen)|lower }}"
-                                data-model-id="{{ opt.id }}" data-effort="{{ code }}">{{ title }}</button>
+                                data-model-id="{{ opt.id }}" data-effort="{{ code }}">{{ title }}{% if limits and opt.source in ('plan', 'platform') and code in limits.rates %} ×{{ limits.rates[code] }}{% endif %}</button>
                         {% endfor %}
                     </div>
                     {% endif %}
@@ -89,6 +97,20 @@
             </div>
             {% endif %}
         </div>
+        {% if limits %}
+        <div class="chat-model-credits" role="status" aria-live="polite" aria-atomic="true">
+            <strong data-credit-label></strong>
+            <div data-credit-plan hidden>
+                {% if limits.get("plan") and limits.plan.limit is defined %}
+                {{ credit_balance(limits.plan) }}
+                {% elif limits.enabled %}Данные об ИИ-кредитах недоступны.
+                {% else %}Учёт ИИ-кредитов отключён.{% endif %}
+            </div>
+            <div data-credit-personal hidden>
+                ИИ-кредиты не расходуются. <span data-provider-tokens></span> Остаток у провайдера неизвестен.
+            </div>
+        </div>
+        {% endif %}
     </div>
 </details>
 {% endmacro %}

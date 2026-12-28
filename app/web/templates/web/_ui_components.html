@@ -87,3 +87,15 @@
     {%- endif %}
 </div>
 {%- endmacro %}
+
+{% macro credit_balance(plan) -%}
+<div class="ui-credit-balance">
+    <div>Использовано {{ plan.used }} · Лимит {{ plan.limit }} · В резерве {{ plan.reserved }}</div>
+    {% if plan.maximum|default(0) %}
+    <progress value="{{ plan.progress }}" max="{{ plan.maximum }}" aria-label="ИИ-кредиты с учётом резерва"
+              aria-valuetext="Использовано {{ plan.used }}, в резерве {{ plan.reserved }}, лимит {{ plan.limit }}"></progress>
+    {% endif %}
+    <div>Осталось {{ plan.remaining }} · {% if plan.until|default(false) %}Обновление {{ plan.until }} UTC{% else %}Период начнётся с первого запроса{% endif %}</div>
+    {% if plan.warning|default(false) %}<strong>{{ plan.warning }}</strong>{% endif %}
+</div>
+{%- endmacro %}

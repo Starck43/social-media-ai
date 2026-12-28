@@ -354,3 +354,19 @@
 @media (hover: none), (pointer: coarse) {
     .chat-model-picker { --model-picker-row-min-height: 44px; }
 }
+
+.chat-model-credits {
+    margin-top: .5rem;
+    padding: .5rem;
+    border-top: 1px solid var(--color-border);
+    color: var(--color-text-secondary);
+    font-size: .8125rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    max-height: 30vh;
+    flex: none;
+    overflow-y: auto;
+}
+.chat-model-credits > strong {
+    color: var(--color-text);
+}

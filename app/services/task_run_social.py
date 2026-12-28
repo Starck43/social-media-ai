@@ -778,6 +778,13 @@ async def build_digest(session, context, step, inputs, resources):
     if len(encoded) > 24000:
         raise TaskStepUnavailable("digest_context_limit")
     content = frame_untrusted_text(encoded)
+    from app.services.task_search_batches import current_batch
+
+    if batch := current_batch.get():
+        await batch.check()
+        if len(rows) > batch.left("inputs"):
+            batch.stop("unknown")
+        batch.take("inputs", len(rows))
     envelope = await LLMClientFactory.create(model).analyze(
         prompt + "\n" + content,
         pydantic_model=DigestSummary,

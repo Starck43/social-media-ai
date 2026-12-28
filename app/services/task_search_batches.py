@@ -85,19 +85,33 @@ def _account(row, task_id, delta, sign=1):
     row.usage = {**row.usage, **{key: _plus(row.usage.get(key, {}), delta, sign) for key in ("total", task_key)}}
 
 
+async def _options(session, task, revision):
+    # A query editor can reset coverage but cannot remove the payer's ceilings.
+    # Automatic continuation always requires fresh owner consent on a new revision.
+    stored = (
+        await session.execute(
+            select(TaskPlanRevision.revision, TaskPlanRevision.search_options)
+            .where(
+                TaskPlanRevision.task_id == task.id,
+                TaskPlanRevision.tenant_id == task.tenant_id,
+                TaskPlanRevision.revision <= revision,
+                TaskPlanRevision.search_options.is_not(None),
+            )
+            .order_by(TaskPlanRevision.revision.desc())
+            .limit(1)
+        )
+    ).first()
+    if not stored or stored.search_options.get("owner") != task.owner_user_id:
+        return {}
+    if stored.revision != revision:
+        return {**stored.search_options, "automatic": False}
+    return stored.search_options
+
+
 async def allowance(session, task, revision, actor_id, plan, *, reserve=False, now=None, previous=None):
     """All sponsor workspaces serialize on a UTC date, never on a caller's timezone."""
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    opts = (
-        await session.scalar(
-            select(TaskPlanRevision.search_options).where(
-                TaskPlanRevision.task_id == task.id,
-                TaskPlanRevision.tenant_id == task.tenant_id,
-                TaskPlanRevision.revision == revision,
-            )
-        )
-        or {}
-    )
+    opts = await _options(session, task, revision)
     holder, policy = task.owner_user_id, None
     if settings.USER_SERVICE_PLANS_ENABLED:
         ctx = await resolve_holder_context(session, task.tenant_id, actor_id, now=now, lock_holder=reserve)
@@ -132,7 +146,7 @@ async def allowance(session, task, revision, actor_id, plan, *, reserve=False, n
         and opts.get("owner") == task.owner_user_id == holder
     )
     required = ["scanned", "requests", "saved"]
-    analyses = sum(step.operation == "social.analyze" for step in plan.steps)
+    analyses = sum(step.operation in ("social.analyze", "social.digest") for step in plan.steps)
     if analyses:
         required.insert(0, "inputs")
         # Never move past a selected post whose model input would be discarded.
@@ -369,10 +383,6 @@ async def finish(session, run, batch, *, failed=False):
     ]
     pending = any(item.get("status") == "pending" for item in marks)
     status = batch.reason or ("failure" if failed else "complete")
-    if status == "more" and any(
-        batch.counts[key] and budget.get("daily", {}).get(key) == batch.counts[key] for key in SEARCH_COUNTERS
-    ):
-        status = "daily"
     carry = None
     if not failed and not batch.reason and marks:
         ends = [item["covered_to"] for item in marks if not item.get("exhausted")]
@@ -386,6 +396,10 @@ async def finish(session, run, batch, *, failed=False):
                 status = "more"
     if failed and any(step.get("status") == "started" for step in steps.values()):
         status = "review"
+    if status == "more" and any(
+        batch.counts[key] and budget.get("daily", {}).get(key) == batch.counts[key] for key in SEARCH_COUNTERS
+    ):
+        status = "daily"
     if status == "more" and budget.get("automatic"):
         original = _cursor(row)
         if any(original.get(key) != batch.cursor.get(key) for key in ("from", "feeds", "discovery")):
@@ -501,7 +515,8 @@ async def preview(session, task, identity):
         can_stop=waiting and runner and not task.paused_at,
         pending_auto=waiting and row.status == "automatic",
         edit=await task_service.can_edit_queries(session, task, identity),
-        options=stored.search_options or {},
+        options=await _options(session, task, stored.revision),
+        analyzes=any(step.operation == "social.analyze" for step in plan.steps),
         limits=budget["limits"],
         eligible=budget["eligible"],
         remaining=budget["daily"].get("scanned"),

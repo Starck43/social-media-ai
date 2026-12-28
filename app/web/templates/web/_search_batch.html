@@ -12,7 +12,7 @@
     {% if search.blocked %}
     <p class="task-editor-meta">Доступная квота исчерпана или тариф не подтверждён.</p>
     {% else %}
-    <p class="task-editor-meta">Проверить до {{ search.limits.scanned }} публикаций, сохранить до {{ search.limits.saved }} записей, до {{ search.limits.inputs }} для анализа.
+    <p class="task-editor-meta">Проверить до {{ search.limits.scanned }} публикаций, сохранить до {{ search.limits.saved }} записей{% if search.analyzes %}, до {{ search.limits.inputs }} для анализа{% endif %}.
         Запросов до {{ search.limits.requests }}, комментариев до {{ search.limits.comments }}.
         {% if search.remaining is not none %}Ещё можно проверить сегодня — {{ search.remaining }}.{% endif %}
         Для широкого запроса одной порции может не хватить. Общее число совпадений заранее неизвестно.</p>
@@ -27,7 +27,9 @@
             <button name="command" value="stop" class="ui-button">Остановить сбор</button>
         </form>
         {% endif %}
-        {% if search.edit %}<a class="ui-button" href="/web/tasks/{{ task.id }}?edit=1#task-queries">Уточнить запрос</a>{% endif %}
+        {% if search.edit and (search.owner or task.query_fields) %}
+        <a class="ui-button" href="/web/tasks/{{ task.id }}?{{ 'tab=manage#task-query-editor' if task.query_fields else 'edit=1#task-queries' }}">Уточнить запрос</a>
+        {% endif %}
     </div>
     {% endif %}
     {% if search.owner %}

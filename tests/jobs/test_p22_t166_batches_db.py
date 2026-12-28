@@ -198,6 +198,21 @@ async def test_owner_opt_in_automatic_halts_at_lower_daily_spend(search, monkeyp
             row = await db.get(TaskSearchBatch, last.id)
             assert row.status == "daily"
             assert "сброс" in report(row)
+        from app.services.planner.canonical_tasks import task_service
+        from app.services.task_search_batches import _options
+
+        with search.scope():
+            task = await task_service.get(search.task)
+            search.plan["steps"][0]["max_items"] = 10
+            updated = await execution_plan_service.publish(search.task, task.version, json.dumps(search.plan))
+            async with async_session_maker() as db:
+                from app.models.planner import Task
+
+                current = await db.get(Task, search.task)
+                opts = await _options(db, current, updated.revision)
+                assert opts["daily"] == 3 and opts["scanned"] == 2 and opts["automatic"] is False
+                after = await allowance(db, current, updated.revision, search.owner, SimpleNamespace(steps=[]))
+                assert after["status"] == "daily" and not after["automatic"]
     finally:
         async with async_session_maker() as db, db.begin():
             await db.execute(delete(UserServicePlan).where(UserServicePlan.user_id == search.owner))

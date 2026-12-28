@@ -405,7 +405,7 @@
             {% endif %}
             {% endif %}
             {% for field in task.get('query_fields', []) %}
-            <form method="post" action="/web/tasks/{{ task.id }}/queries{{ _emb_q }}" class="task-drawer-form">
+            <form {% if loop.first %}id="task-query-editor" {% endif %}method="post" action="/web/tasks/{{ task.id }}/queries{{ _emb_q }}" class="task-drawer-form">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_version" value="{{ task.version }}">
                 <input type="hidden" name="step" value="{{ field.step }}">

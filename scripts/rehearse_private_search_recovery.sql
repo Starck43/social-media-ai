@@ -99,6 +99,8 @@ JOIN test_schema.task_bindings b ON b.tenant_id = p.tenant_id AND b.task_id = t.
     AND b.kind = 'social_source' AND b.source_id = s.id
 JOIN test_schema.task_triggers g ON g.tenant_id = p.tenant_id AND g.task_id = t.id AND g.revision = p.revision
     AND g.principal_id = u.id AND NOT g.enabled AND g.next_due_at IS NULL
+    -- A disabled T165 search can still own a recovery window, even without a hold.
+    AND g.search_from IS NULL AND g.search_hold IS NULL
 JOIN test_schema.task_runs r ON r.tenant_id = p.tenant_id AND r.task_id = t.id AND r.revision = p.revision
     AND r.trigger_id = g.id AND r.principal_id = u.id AND r.payer_user_id = u.id
 JOIN test_schema.jobs j ON j.tenant_id = r.tenant_id AND j.id = r.job_id AND j.task_run_id = r.id

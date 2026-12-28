@@ -499,11 +499,15 @@ async def preview_population(
                     break
                 old = set(page["ids"])
                 ids = [entity.numeric_id for entity in entities if entity.numeric_id not in old]
+                if normalized_platform == "vk" and len(rows) >= count and not ids:
+                    # A repeated page does not confirm the requested offset.
+                    # Manual continuation must retry it, not skip past it.
+                    batch.stop("unknown")
                 page["ids"].extend(ids)
                 page["offset"] += len(rows)
                 if len(rows) < count:
                     page["done"] = True
-                elif normalized_platform != "vk" or not ids:
+                elif normalized_platform != "vk":
                     # Telegram contact search has no reliable next-page token.
                     batch.stop("unknown")
             if batch:

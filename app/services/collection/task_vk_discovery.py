@@ -102,14 +102,17 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
             lane = "vk_post_search"
             searched = 0
             for phrase in intent.queries:
+                if batch and batch.reason:
+                    break
                 if await read_feed("search", SourceType.SEARCH, query=phrase):
                     searched += 1
             if intent.queries:
+                status = "done" if searched == len(intent.queries) else "unavailable"
                 coverage.append(
                     {
                         "source_id": source.id,
                         "lane": lane,
-                        "status": "done" if searched == len(intent.queries) else "unavailable",
+                        "status": "pending" if batch and batch.reason else status,
                         "count": searched,
                     }
                 )
@@ -181,14 +184,12 @@ async def collect_vk_discovery(session, context, step, inputs, resources, *, rea
                 if await read_feed(entity["external_id"], source_type):
                     collected += 1
             limited = matches.get("limited", len(entities) >= _WALL_SEARCH_PAGE)
-            status = (
-                "done" if (batch and batch.reason) or (collected == len(entities) and not limited) else "unavailable"
-            )
+            status = "done" if collected == len(entities) and not limited else "unavailable"
             coverage.append(
                 {
                     "source_id": source.id,
                     "lane": lane,
-                    "status": status,
+                    "status": "pending" if batch and batch.reason else status,
                     "count": collected,
                     "limited": limited,
                 }

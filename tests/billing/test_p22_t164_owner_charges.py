@@ -47,7 +47,7 @@ from app.models import (
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun, TaskTrigger
 from app.models.tenancy.service_plan import ServicePlanPolicy, UserServicePlan
-from app.services.ai.atomic_admission import AtomicLLMAdmissionService
+from app.services.ai.atomic_admission import PERSONAL_TOKEN_POOL, TOKEN_ALLOWANCE_POOL, AtomicLLMAdmissionService
 from app.services.ai.budget_admission import BudgetAdmissionDenied
 from app.services.ai.dispatch_seam import (
     DispatchAdmission,
@@ -77,7 +77,7 @@ def actor(user, tenant, role):
         yield
 
 
-async def accounts(personal):
+async def accounts(personal, *, token_limit=64):
     """The two workspaces have different plans. Maria is a member of both."""
     now = datetime.now(timezone.utc)
     tag = "t164-" + uuid4().hex[:12]
@@ -118,7 +118,7 @@ async def accounts(personal):
                 token_policy_configured=True,
                 token_unit="token",
                 token_period="30d",
-                token_limit=64 + i,
+                token_limit=token_limit + i,
             )
             db.add_all([tenant, policy])
             await db.flush()
@@ -330,7 +330,7 @@ async def launch(case, scheduled):
     case.version = version
 
 
-async def reserve(case):
+async def reserve(case, *, effort=None):
     dispatch_id = uuid4().hex
     token = progress.bind(progress.ProgressSession(case.claim))
     try:
@@ -352,6 +352,7 @@ async def reserve(case):
                 stage="text_analysis",
                 dispatch_id=dispatch_id,
                 requested_output_tokens=1,
+                reasoning_effort=effort,
                 execution={"job_id": case.claim.job_id, "initiated_by_user_id": case.maria.id},
             )
             compat = _compat_context(None, request)
@@ -488,12 +489,16 @@ async def test_concurrent_actor_separate_accounts(monkeypatch, personal, schedul
                     case.model.id,
                 )
                 cycle = await db.get(LLMTokenAllowanceCycle, row.cycle_id)
-                assert (
-                    cycle.reserved_tokens == 0
-                    and cycle.consumed_tokens == 8 + index
-                    and cycle.token_limit == 64 + index
-                )
+                assert cycle.reserved_tokens == 0 and cycle.consumed_tokens == 8 + index
                 if personal:
+                    assert cycle.allowance_pool == PERSONAL_TOKEN_POOL and cycle.token_limit is None
+                    assert row.credit_rate == 1
+                    assert not await db.scalar(
+                        select(LLMTokenAllowanceCycle.id).where(
+                            LLMTokenAllowanceCycle.plan_holder_user_id == case.owner.id,
+                            LLMTokenAllowanceCycle.allowance_pool == TOKEN_ALLOWANCE_POOL,
+                        )
+                    )
                     charge = (
                         await db.scalars(
                             select(PersonalLLMDispatch).where(PersonalLLMDispatch.dispatch_id == admission.dispatch_id)
@@ -504,6 +509,7 @@ async def test_concurrent_actor_separate_accounts(monkeypatch, personal, schedul
                         select(PersonalLLMBudgetDay).where(PersonalLLMBudgetDay.account_id == charge.account_id)
                     )
                 else:
+                    assert cycle.allowance_pool == TOKEN_ALLOWANCE_POOL and cycle.token_limit == 64 + index
                     budget = await db.scalar(select(LLMBudgetDay).where(LLMBudgetDay.tenant_id == case.tenant.id))
                 assert budget.reserved_usd == 0 and budget.settled_usd == Decimal("0.001")
 

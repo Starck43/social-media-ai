@@ -882,7 +882,9 @@ class AIAnalyzer(AnalysisStatsMixin):
             kwargs: dict[str, Any] = {}
             if agent_scenario and agent_scenario.max_tokens:
                 kwargs["max_tokens"] = agent_scenario.max_tokens
-            if getattr(agent_scenario, "thinking_effort", None) == "low":
+            if (effort := getattr(agent_scenario, "thinking_effort", None)) is not None:
+                kwargs["scenario_effort"] = effort
+            if effort == "low":
                 kwargs.setdefault("temperature", 0.1)
             if billing_execution is not None:
                 kwargs["personal_billing_execution"] = billing_execution
@@ -1147,7 +1149,9 @@ class AIAnalyzer(AnalysisStatsMixin):
                 kwargs: dict[str, Any] = {"media_urls": batch_urls}
                 if agent_scenario and agent_scenario.max_tokens:
                     kwargs["max_tokens"] = agent_scenario.max_tokens
-                if getattr(agent_scenario, "thinking_effort", None) == "low":
+                if (effort := getattr(agent_scenario, "thinking_effort", None)) is not None:
+                    kwargs["scenario_effort"] = effort
+                if effort == "low":
                     kwargs.setdefault("temperature", 0.1)
                 if billing_execution is not None:
                     kwargs["personal_billing_execution"] = billing_execution
@@ -1332,7 +1336,9 @@ class AIAnalyzer(AnalysisStatsMixin):
             kwargs: dict[str, Any] = {}
             if agent_scenario and agent_scenario.max_tokens:
                 kwargs["max_tokens"] = agent_scenario.max_tokens
-            if getattr(agent_scenario, "thinking_effort", None) == "low":
+            if (effort := getattr(agent_scenario, "thinking_effort", None)) is not None:
+                kwargs["scenario_effort"] = effort
+            if effort == "low":
                 kwargs.setdefault("temperature", 0.1)
             if billing_execution is not None:
                 kwargs["personal_billing_execution"] = billing_execution

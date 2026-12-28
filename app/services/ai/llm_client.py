@@ -169,6 +169,22 @@ async def _seam_dispatch_attempt(client: Any, **kwargs: Any) -> Any:
     refused before HTTP instead of running unadmitted.
     """
     payload = kwargs.pop("payload", None)
+    # Pinned scenario prompts retain their depth across retries. Chat uses
+    # only the effort supported and actually sent on this specific attempt.
+    effort = kwargs.pop("scenario_effort", None)
+    if isinstance(payload, dict):
+        reasoning = payload.get("reasoning")
+        nested = reasoning.get("effort") if isinstance(reasoning, dict) else None
+        for explicit in (payload.get("reasoning_effort"), nested):
+            if explicit is not None:
+                if effort is not None and effort != explicit:
+                    raise ValueError("Conflicting reasoning effort")
+                effort = explicit
+    if effort is not None:
+        from app.services.ai.plan_credits import effort_rate
+
+        effort_rate(effort)
+        kwargs["reasoning_effort"] = effort
     if isinstance(payload, dict) and "max_tokens" in payload:
         from app.services.ai.generation_policy import requested_output_limit
 
@@ -736,6 +752,7 @@ class OpenAICompatibleClient(LLMClient):
             raise ValueError(f"API key not set for {self.provider.name}")
         await self._rate_limit()
 
+        scenario_effort = kwargs.pop("scenario_effort", None)
         execution = kwargs.pop("personal_billing_execution", None)
         stage = kwargs.pop("personal_billing_stage", "text_analysis")
         payload = self._prepare_analyze(prompt, media_urls, **kwargs)
@@ -744,6 +761,7 @@ class OpenAICompatibleClient(LLMClient):
         admission = await _seam_dispatch_attempt(
             self,
             payload=payload,
+            scenario_effort=scenario_effort,
             purpose="analysis",
             stage=stage,
             execution=execution,
@@ -859,6 +877,7 @@ class OpenAICompatibleClient(LLMClient):
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = kwargs.pop("tool_choice", "auto")
+        scenario_effort = kwargs.pop("scenario_effort", None)
         execution = kwargs.pop("personal_billing_execution", None)
         personal_purpose = kwargs.pop("personal_billing_purpose", "agent_chat")
         payload.update(kwargs)
@@ -867,6 +886,7 @@ class OpenAICompatibleClient(LLMClient):
         admission = await _seam_dispatch_attempt(
             self,
             payload=payload,
+            scenario_effort=scenario_effort,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
@@ -1063,11 +1083,13 @@ class AnthropicClient(LLMClient):
         }
         timeout = min(self.timeout, 60.0)
         request_meta = self._analysis_request_meta(prompt)
+        scenario_effort = kwargs.pop("scenario_effort", None)
         execution = kwargs.pop("personal_billing_execution", None)
         stage = kwargs.pop("personal_billing_stage", "text_analysis")
         admission = await _seam_dispatch_attempt(
             self,
             payload=payload,
+            scenario_effort=scenario_effort,
             purpose="analysis",
             stage=stage,
             execution=execution,
@@ -1195,11 +1217,13 @@ class AnthropicClient(LLMClient):
             ]
 
         timeout = min(self.timeout, 60.0)
+        scenario_effort = kwargs.pop("scenario_effort", None)
         execution = kwargs.pop("personal_billing_execution", None)
         personal_purpose = kwargs.pop("personal_billing_purpose", "agent_chat")
         admission = await _seam_dispatch_attempt(
             self,
             payload=payload,
+            scenario_effort=scenario_effort,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
@@ -1319,6 +1343,7 @@ class CustomClient(LLMClient):
         payload: dict[str, Any] = {"model": self.model_name, "prompt": prompt}
         if media_urls:
             payload["media_urls"] = media_urls
+        scenario_effort = kwargs.pop("scenario_effort", None)
         execution = kwargs.pop("personal_billing_execution", None)
         stage = kwargs.pop("personal_billing_stage", "text_analysis")
         payload.update(kwargs)
@@ -1328,6 +1353,7 @@ class CustomClient(LLMClient):
         admission = await _seam_dispatch_attempt(
             self,
             payload=payload,
+            scenario_effort=scenario_effort,
             purpose="analysis",
             stage=stage,
             execution=execution,
@@ -1433,6 +1459,7 @@ class CustomClient(LLMClient):
         payload: dict[str, Any] = {"model": self.model_name, "messages": messages}
         if tools:
             payload["tools"] = tools
+        scenario_effort = kwargs.pop("scenario_effort", None)
         execution = kwargs.pop("personal_billing_execution", None)
         personal_purpose = kwargs.pop("personal_billing_purpose", "agent_chat")
         payload.update(kwargs)
@@ -1447,6 +1474,7 @@ class CustomClient(LLMClient):
         admission = await _seam_dispatch_attempt(
             self,
             payload=payload,
+            scenario_effort=scenario_effort,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
@@ -1689,6 +1717,10 @@ async def chat_with_fallback(
     """
     # Accounting label only, never sent to the provider.
     agent_effort = kwargs.pop("agent_effort", None)
+    if agent_effort is not None:
+        from app.services.ai.plan_credits import effort_rate
+
+        effort_rate(agent_effort)
     accounting_purpose = kwargs.pop("accounting_purpose", "chat")
     kwargs.setdefault("personal_billing_purpose", accounting_purpose)
     journal_options = {}

@@ -252,17 +252,16 @@ const report = { cases: [], interactions: [], failures: [] };
             const invite = scope.locator("[data-invite-open]");
             const summary = scope.locator(".shell-workspace-switcher > summary");
             assert.equal(await settings.count(), 1);
+            assert.equal(await tariff.count(), 0);
             assert.equal(await invite.count(), manager ? 1 : 0);
             assert.equal(await scope.locator(".shell-workspaces").isVisible(), false);
             assert.equal(await invite.isVisible(), false);
             await settings.focus();
-            for (const target of [tariff, summary]) {
-              await f.page.keyboard.press("Tab");
-              assert.ok(await target.evaluate(el => document.activeElement === el));
-            }
+            await f.page.keyboard.press("Tab");
+            assert.ok(await summary.evaluate(el => document.activeElement === el));
             await summary.press("Enter");
             assert.ok(await scope.locator(".shell-workspaces").isVisible());
-            const targets = [settings, tariff, summary];
+            const targets = [settings, summary];
             if (manager) targets.push(invite);
             let bottom = 0;
             for (const target of targets) {

@@ -63,16 +63,6 @@
             {% set account_url = '/web/settings?tab=account' if tenant else '/settings?tab=account' %}
             <section class="shell-menu-group" aria-label="Аккаунт">
                 <a href="{{ account_url }}" class="shell-account-entry">{{ icon('settings') }}<span class="shell-account-entry-text"><span>Настройки аккаунта</span>{% if user.role is defined and user.role %}<span class="shell-menu-hint shell-account-role" title="Роль аккаунта">{{ user.role.label }}</span>{% endif %}</span></a>
-                <a href="{{ account_url }}#account-tariff" class="shell-account-tariff">
-                    {{ icon('chart') }}
-                    <span>Тариф и лимиты
-                        {% set enabled = account_limits_enabled|default(false) %}
-                        <span class="shell-menu-hint" {% if enabled and not account_summary|default('') %}data-account-summary{% endif %} aria-live="polite">
-                            {{ account_summary|default('Личные лимиты' if enabled else 'Личные лимиты не подключены') }}
-                        </span>
-                    </span>
-                    {{ icon('arrow-right') }}
-                </a>
             </section>
             <div class="shell-menu-group" data-shell-workspace-group>
                 {% if 0 < workspaces|length <= 3 %}

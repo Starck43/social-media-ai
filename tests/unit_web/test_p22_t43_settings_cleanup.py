@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
+from bs4 import BeautifulSoup
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,7 +82,7 @@ def test_connections_drop_catalog_hero_but_keep_cards(env):
         title="ВКонтакте",
         purpose="Сбор сообщений",
         plan_allowed=True,
-        status=None,
+        status=NS(state="missing", tone="neutral", label="Не подключено", can_connect=True),
         details=None,
         provider=None,
         rows=[],
@@ -101,8 +102,14 @@ def test_connections_drop_catalog_hero_but_keep_cards(env):
     assert "Быстрое подключение в один клик" not in html
     assert "из 1 активн." not in html
     assert "Тариф и лимиты" not in html
-    assert "ВКонтакте" in html
-    assert "Сбор сообщений" in html
+    card = BeautifulSoup(html, "html.parser").select_one("#conn-ws-vk")
+    assert card.select_one(".settings-connector-title").get_text(strip=True) == "ВКонтакте"
+    assert card.select_one(".settings-connector-desc").get_text(strip=True) == "Публикации и сообщества"
+    assert connection.purpose.lower() in card["data-connector-search"]
+    (action,) = card.select('button[data-source-connect="vk"]')
+    assert (
+        action["data-dialog-open"] == "source-connect-dialog" and action.get_text(strip=True) == "Подключить в 1 клик"
+    )
 
 
 def test_workspace_has_no_capability_policy_json_and_uses_shared_controls(env):

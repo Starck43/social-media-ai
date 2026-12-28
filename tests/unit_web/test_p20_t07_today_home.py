@@ -408,10 +408,14 @@ async def test_stale_and_unavailable_markers_and_authoritative_links():
                 owner_user_id=10,
                 assignee_id=10,
                 status="todo",
-                due_date=date(2026, 11, 6),
+                due_date=now.date(),
                 due_at=None,
-                title_encrypted="Overdue Call",
+                title_encrypted="Calendar call",
                 recurrence_source="external_cal",
+                # A missing external schedule is stale. A known occurrence today keeps the row on the dashboard.
+                trigger_exists=True,
+                trigger_enabled=True,
+                trigger_next=now,
             ),
         ],
         unread_threads=[
@@ -459,6 +463,7 @@ async def test_stale_and_unavailable_markers_and_authoritative_links():
 
     plan_items = snap["by_key"]["today_plan"]["items"]
     assert plan_items[0]["href"] == "/planner/404/edit"
+    assert plan_items[0]["agenda_bucket"] == "today"
     assert plan_items[0]["stale_or_unavailable"] is True
 
     reply_items = snap["by_key"]["awaiting_reply"]["items"]

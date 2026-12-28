@@ -212,4 +212,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 163. [P22-T163](../audit/p22/p22-t163.md) — DONE 2026-12-27. Verified cloud folders and explicit rebinding for document tasks at `19733ba2c`. [Archived card](../archive/tasks/p22-t163.md).
 164. [P22-T164](../audit/p22/p22-t164.md) — DONE 2026-12-28. Task grants and account-owner model billing at `6fe3757d3`, migration 0004.
 165. [P22-T165](../audit/p22/p22-t165.md) — DONE 2026-12-28. Scheduled search holds, scoped notices and bounded VK recovery at `5c26ce41e`. Migration 0003.
-166. [P22-T166](../tasks/p22-t166.md) — Plan-aware social search budgets, incomplete results and continuation.
+166. [P22-T166](../audit/p22/p22-t166.md) — DONE 2026-12-28. Search budgets, partial coverage and continuation at `98e58f80f`, migration 0005.

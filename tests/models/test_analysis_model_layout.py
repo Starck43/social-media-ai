@@ -1,9 +1,4 @@
-"""Analysis-layout regressions prepared for Owner execution, NOT run by agent.
-
-Bodies do not issue SQL or call a provider; shared conftest uses the existing
-reviewed test schema. Run sequentially across worktrees sharing that schema.
-No migration, schema reset/drop/stamp or live crypto/provider action here.
-"""
+"""Analysis and LLM layout contracts. Test bodies issue no SQL or provider requests."""
 
 from __future__ import annotations
 
@@ -29,16 +24,14 @@ MODELS = {
     "LLMModel": ("llm_model", "llm_models", "LLMModelManager", "llm", False, "llm"),
     "LLMProvider": ("llm_provider", "llm_providers", "LLMProviderManager", "llm", False, "llm"),
 }
-# Entire-class snapshots, normalizing relative import targets. The LLM entries
-# moved with their package; P22-T101 retargets the AIAnalytics FK and
-# relationship to SocialSource. The LLMModel and LLMProvider classes changed after that snapshot:
-# cache tariff fields and the pricing token unit (afe30b6), then personal
-# ownership with per-owner constraints and the get_api_key owner guard (e14c395).
+# Whole-class snapshots with normalized relative imports. Reviewed revisions:
+# d7a9381b5 (SocialSource), 86c9cc2e3 (one-way scenario navigation),
+# 53c161922 (model reasoning efforts), 1beb72cbb (catalog custody and masking).
 CLASS_FINGERPRINTS = {
     "AIAnalytics": "8ef163924312096a469981b785ad551a348b204108cebd9d6508f895e58ca8eb",
-    "AgentScenario": "b3510e7960b9329f3f3ee8b040d8d83dd085efa978946e0c4acb65bccb02877b",
-    "LLMModel": "c4ba75818e22dcb147bbac9ac531be0f938dd1c9d96f5533cb6e9bfa37d1a3a1",
-    "LLMProvider": "8c3c27ae91d7f42eb9a20bdd1c5d42985b8d9e6a42a4ac06675f48ecc8c2a0b4",
+    "AgentScenario": "f0142038d08f8b3fe0db1b406a08c7598b0cdf32efb59fff720e12854a799a09",
+    "LLMModel": "ab1e6c02a0fec782a540be5619ebeda1740fc73b3cebfd8af82769217a5edc87",
+    "LLMProvider": "6e2eef3a63d01fbc5677892522025863539e9b0a0f9da90d00cf28580295ae0e",
 }
 
 
@@ -119,10 +112,16 @@ def test_relationships_across_domain_boundaries():
     configure_mappers()
     assert LLMProvider.__mapper__.relationships["models"].mapper.class_ is LLMModel
     assert LLMModel.__mapper__.relationships["provider"].mapper.class_ is LLMProvider
+    provider = LLMModel.__mapper__.relationships["provider"]
+    assert {(local.name, remote.name) for local, remote in provider.local_remote_pairs} == {
+        ("provider_id", "id"),
+        ("catalog_id", "catalog_id"),
+    }
     for media in ("text", "image", "video"):
         assert AgentScenario.__mapper__.relationships[f"{media}_llm_model"].mapper.class_ is LLMModel
         assert LLMModel.__mapper__.relationships[f"{media}_scenarios"].mapper.class_ is AgentScenario
     assert "agent_tasks" not in AgentScenario.__mapper__.relationships
+    assert AgentTask.__allow_direct_write__ is False and AgentTask.objects is None
     assert AgentTask.__mapper__.relationships["agent_scenario"].mapper.class_ is AgentScenario
     scenario = next(iter(AgentTask.__table__.c.agent_scenario_id.foreign_keys))
     assert scenario.column is AgentScenario.__table__.c.id and scenario.ondelete == "SET NULL"
@@ -130,6 +129,16 @@ def test_relationships_across_domain_boundaries():
     assert Source.__mapper__.relationships["analytics"].mapper.class_ is AIAnalytics
     assert AIAnalytics.__mapper__.relationships["parent"].mapper.class_ is AIAnalytics
     assert AIAnalytics.__mapper__.relationships["children"].mapper.class_ is AIAnalytics
+
+
+def test_scenario_defaults_and_optional_model_reasoning():
+    from app.models import AgentScenario, LLMModel
+
+    for name, default in (("task_type", "social"), ("thinking_effort", "medium")):
+        column = AgentScenario.__table__.c[name]
+        assert not column.nullable
+        assert column.default.arg == column.server_default.arg == default
+    assert LLMModel.__table__.c.reasoning_efforts.nullable
 
 
 def test_cost_types_and_period_enum_are_not_unified_by_layout_change():
@@ -217,17 +226,33 @@ def test_provider_api_key_denied_for_another_catalog_owner(monkeypatch, stored):
 
 
 @pytest.mark.parametrize(
-    "key,expected",
+    "ciphertext,managed_ref,expected",
     [
-        ("", ""),
-        ("short", "***"),
-        ("synthetic-long-token", "synt…oken"),
+        (None, None, ""),
+        ("", None, ""),
+        ("short", None, "***"),
+        ("synthetic-long-token", None, "***"),
+        (None, "synthetic-managed-ref", "***"),
     ],
 )
-def test_provider_key_masking_unchanged_without_real_secrets(key, expected):
+def test_provider_mask_never_decrypts_or_exposes_fragments(monkeypatch, ciphertext, managed_ref, expected):
+    from app.core.personal_catalog_context import catalog_execution_scope, without_catalog_access
     from app.models.llm import LLMProvider
+    from app.utils import crypto
 
-    assert LLMProvider.decrypted_key_masked(SimpleNamespace(get_api_key=lambda: key)) == expected
+    provider = LLMProvider(
+        owner_user_id=None if managed_ref else 2,
+        encrypted_api_key=ciphertext,
+        managed_credential_ref=managed_ref,
+    )
+    monkeypatch.setattr(crypto, "decrypt_secret", lambda value: pytest.fail("Masking must not decrypt"))
+    with without_catalog_access():
+        assert provider.decrypted_key_masked() == expected
+    with catalog_execution_scope(2):
+        assert provider.decrypted_key_masked() == expected
+        if managed_ref:
+            with pytest.raises(PermissionError):
+                provider.get_api_key()
 
 
 def test_unknown_domain_export_raises_attribute_error():
@@ -251,7 +276,7 @@ def test_unknown_domain_export_raises_attribute_error():
     ],
 )
 def test_fresh_process_import_entry_points_complete_without_partial_binding(first):
-    # Owner execution inherits conftest's redirected env; child performs no SQL.
+    # Child inherits conftest's redirected environment and performs no SQL.
     code = """
 import importlib
 import json

@@ -5,6 +5,7 @@ import os
 
 import pytest
 from sqlalchemy import delete, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -88,24 +89,26 @@ async def test_first_install_lifecycle(monkeypatch):
 
     async with async_session_maker() as db, db.begin():
         await db.execute(delete(User).where(User.id == ordinary_id))
-        conflict = Tenant(name="Taken", slug="taken", plan=Tenant.DEFAULT_PLAN)
-        db.add(conflict)
-        await db.flush()
-        conflict_id = conflict.id
+        # Inject a database failure in the last write, after account and workspace flush.
+        await db.execute(text("ALTER TABLE test_schema.tenant_users ADD CONSTRAINT p7_refuse_membership CHECK (false)"))
 
-    # Only replace terminal I/O. A real slug collision occurs after user flush.
-    names = iter(["Taken", "Workspace A", "Workspace B"])
+    # Only terminal I/O is simulated.
+    names = iter(["Rollback", "Workspace A", "Workspace B"])
     password = "OnlyForTests_93!"
     monkeypatch.setattr(install.sys.stdin, "isatty", lambda: True)
     answers = iter(value for i, name in enumerate(names) for value in (f"account{i}", f"a{i}@example.invalid", name))
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     monkeypatch.setattr(install.getpass, "getpass", lambda prompt: password)
-    with pytest.raises(install.FirstInstallError, match="Workspace slug already exists"):
-        await install.initialize_first_install()
-    assert not await _accounts()
-    async with async_session_maker() as db, db.begin():
-        assert await db.scalar(select(TenantUser.id)) is None
-        await db.execute(delete(Tenant).where(Tenant.id == conflict_id))
+    try:
+        with pytest.raises(IntegrityError, match="p7_refuse_membership"):
+            await install.initialize_first_install()
+        assert not await _accounts()
+        async with async_session_maker() as db:
+            assert await db.scalar(select(Tenant.id)) is None
+            assert await db.scalar(select(TenantUser.id)) is None
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.execute(text("ALTER TABLE test_schema.tenant_users DROP CONSTRAINT p7_refuse_membership"))
 
     await _race()
     accounts = await _accounts()

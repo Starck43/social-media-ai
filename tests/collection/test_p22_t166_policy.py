@@ -1,5 +1,7 @@
 """Search bindings and versioned policy read contracts."""
 
+import json
+
 import pytest
 
 from app.services.execution_plan_contracts import ExecutionPlan
@@ -10,13 +12,15 @@ __source_only__ = True
 
 
 def test_phrase_kept_on_source_still_uses_the_batch():
-    plan = ExecutionPlan.model_validate(
-        {
-            "bindings": [
-                {"name": "phrase", "resource_id": 1, "capability": "vk.posts.search", "vk_access": {"mode": "api"}}
-            ],
-            "steps": [{"name": "collect", "operation": "social.collect", "bindings": ["phrase"], "max_items": 2}],
-        }
+    plan = ExecutionPlan.model_validate_json(
+        json.dumps(
+            {
+                "bindings": [
+                    {"name": "phrase", "resource_id": 1, "capability": "vk.posts.search", "vk_access": {"mode": "api"}}
+                ],
+                "steps": [{"name": "collect", "operation": "social.collect", "bindings": ["phrase"], "max_items": 2}],
+            }
+        )
     )
     assert is_social_search(plan)
 

@@ -57,3 +57,21 @@ def test_controls(width, theme):
         expect(page.locator("form")).to_have_count(0)
         expect(page.get_by_text("Не подтверждено", exact=False)).to_be_visible()
         browser.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actor, workspace", [(10, 7), (11, 4)])
+async def test_batch_form_rejects_switched_actor_or_workspace(monkeypatch, actor, workspace):
+    from fastapi import HTTPException
+    from starlette.datastructures import FormData
+
+    from app.web import task_surface
+
+    async def form():
+        return FormData({"actor": "10", "workspace": "4", "_csrf": "offline"})
+
+    monkeypatch.setattr(task_surface, "ensure_csrf", lambda request, value: value == "offline")
+    monkeypatch.setattr(task_surface, "get_current_user", lambda: NS(id=actor))
+    with pytest.raises(HTTPException) as error:
+        await task_surface.search_batch_action(NS(form=form, state=NS(tenant_id=workspace)), 44, 3, 22, "continue")
+    assert error.value.status_code == 409

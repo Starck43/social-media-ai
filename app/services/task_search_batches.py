@@ -607,7 +607,8 @@ async def action(task_id, revision, parent_id, command, options=None, *, tick_at
 
 
 async def advance_automatic(tenant_id, now):
-    from sqlalchemy import and_, or_
+    from sqlalchemy import and_, func, or_
+    from sqlalchemy.orm import aliased
 
     from app.core.access_catalog import workspace_grants
     from app.core.permissions import permission_scope
@@ -615,12 +616,28 @@ async def advance_automatic(tenant_id, now):
     from app.services.planner.canonical_tasks import task_service
     from app.types import ActionType
 
+    # Old approvals and superseded revisions cannot displace live work in the bounded scan.
+    sibling = aliased(TaskSearchBatch)
+    latest_run = (
+        select(func.max(sibling.run_id))
+        .where(sibling.tenant_id == tenant_id, sibling.task_id == TaskSearchBatch.task_id)
+        .correlate(TaskSearchBatch)
+        .scalar_subquery()
+    )
+    latest_revision = (
+        select(func.max(TaskPlanRevision.revision))
+        .where(TaskPlanRevision.tenant_id == tenant_id, TaskPlanRevision.task_id == TaskSearchBatch.task_id)
+        .correlate(TaskSearchBatch)
+        .scalar_subquery()
+    )
     async with async_session_maker() as session:
         queued = list(
             await session.scalars(
                 select(TaskSearchBatch)
                 .where(
                     TaskSearchBatch.tenant_id == tenant_id,
+                    TaskSearchBatch.revision == latest_revision,
+                    TaskSearchBatch.run_id == latest_run,
                     or_(
                         TaskSearchBatch.status == "automatic",
                         and_(

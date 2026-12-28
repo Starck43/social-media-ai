@@ -700,7 +700,15 @@ function renderSearchPauses(notices, headers) {
         list.push('№' + item.task_id + ' (' + name + ')');
     }
     const visible = renew.length || support.length || limited.size;
+    const batches = [...limited.values()].some(item => item.progress);
+    const volume = [...limited.values()].some(item => !item.progress);
+    const heading = batches ? 'Поиск приостановлен' : 'Поиск по расписанию приостановлен';
+    for (const title of document.querySelectorAll('#search-pauses-title, .search-pause-banner strong')) {
+        title.textContent = heading;
+    }
+    for (const launcher of document.querySelectorAll('button[data-search-pauses]')) launcher.title = heading;
     dialog.querySelector('[data-search-limit]').hidden = !limited.size;
+    for (const message of dialog.querySelectorAll('[data-search-limit] > p')) message.hidden = !volume;
     for (const container of document.querySelectorAll('[data-search-limit-links]')) {
         // Keep focus on unchanged links during the shell's periodic refresh.
         for (const link of [...container.children]) {
@@ -712,7 +720,6 @@ function renderSearchPauses(notices, headers) {
                 link = document.createElement('a');
                 link.className = 'ui-button';
                 link.dataset.taskId = id;
-                link.href = '/web/tasks/' + id + '?edit=1#task-queries';
                 link.target = '_blank';
                 link.rel = 'noopener';
                 container.append(link);
@@ -738,7 +745,8 @@ function renderSearchPauses(notices, headers) {
     }
     const explanation = document.querySelector('[data-search-explanation]');
     if (explanation) explanation.textContent = [
-        limited.size ? 'Достигнут лимит объёма поиска. Уточните поисковые фразы в задаче.' : '',
+        batches ? 'Откройте задачу, чтобы проверить результаты и доступные действия.' : '',
+        volume ? 'Достигнут лимит объёма поиска. Уточните поисковые фразы в задаче.' : '',
         renew.length ? 'Для поиска в VK нужен повторный вход.' : '',
         support.length ? 'Не удалось выполнить запрос. Обратитесь в поддержку.' : '',
     ].filter(Boolean).join(' ');

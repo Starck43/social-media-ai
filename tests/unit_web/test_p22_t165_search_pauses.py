@@ -190,6 +190,14 @@ def test_pause_recovery_in_place(width, height, theme):
                 task_link.click()
             expect(opened.value.locator("textarea#task-queries")).to_be_editable()
             opened.value.close()
+        notices[:] = [{**LIMIT, "progress": "Не подтверждено · сохранено 2 · Дневной лимит исчерпан"}]
+        page.evaluate("bell.load()")
+        expect(banner).to_contain_text("Поиск приостановлен")
+        expect(banner).to_contain_text("Дневной лимит исчерпан")
+        expect(dialog).to_contain_text("сохранено 2")
+        expect(dialog.get_by_text("Достигнут лимит объёма", exact=False)).to_be_hidden()
+        expect(task_link).to_have_attribute("href", "/web/tasks/135?tab=manage")
+        assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
         context["workspace_id"] = 9
         page.evaluate("bell.load()")
         expect(banner).to_be_hidden()

@@ -214,3 +214,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 165. [P22-T165](../audit/p22/p22-t165.md) — DONE 2026-12-28. Scheduled search holds, scoped notices and bounded VK recovery at `5c26ce41e`. Migration 0003.
 166. [P22-T166](../audit/p22/p22-t166.md) — DONE 2026-12-28. Search budgets, partial coverage and continuation at `98e58f80f`, migration 0005.
 167. [P22-T167](../audit/p22/p22-t167.md) — DONE 2026-12-28. VK phrase posts before directory pages and resumable partial results at `815bb9c4c`.
+
+- 2026-12-28 [P22-T168](../audit/p22/p22-t168.md) accepted at `f3bbdb147f1c0c721be849ae8577582954ad12cc`. 17 population tests passed on canonical storage including ownership, rerun and preview checks. External calls were simulated.
+
+- 2026-12-28 [P22-T169](../audit/p22/p22-t169.md) accepted at `f3bbdb147f1c0c721be849ae8577582954ad12cc`. Reproduced six failures. All 52 analysis checks passed with refreshed class contracts and credential masking coverage.

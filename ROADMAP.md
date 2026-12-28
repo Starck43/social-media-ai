@@ -25,8 +25,6 @@ No open items.
 
 ### Priority P2
 
-- [P22-T168](docs/tasks/p22-t168.md) Migrate population tests to canonical search without retired writes — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
-- [P22-T169](docs/tasks/p22-t169.md) Diagnose and resolve six analysis model baseline failures — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
 - [P22-T170](docs/tasks/p22-t170.md) Migrate historical digest consent fixtures to Initial — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
 - [P7-T09-F1](docs/tasks/p7-t09-f1.md) Verify owner bootstrap on isolated PostgreSQL including races and rollback — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P2` · `C3`
 
@@ -73,13 +71,11 @@ No open items.
 
 ### Maintenance and coverage
 
-* [P22-T167](docs/audit/p22/p22-t167.md#verification) — Four historical population tests still expect retired schedule writes. Keep those writers disabled.
 * [P22-T98-F7](docs/audit/p22/p22-t98-f7.md) — Keep canonical digest delivery OFF pending separate activation authority and live channel verification.
 
 * [P22-T158](docs/audit/p22/p22-t158.md#limitations) — verify live VK and Telegram discovery and MAX administrator history with authorized test accounts before provider rollout.
 
 * [P22-T157](docs/audit/p22/p22-t157.md) — See [T98-F7](docs/audit/p22/p22-t98-f7.md) for current coverage of the four historical digest expectations. Keep shared historical fixtures until a verified separate reconciliation. Other T100 cases using fresh retired consent need fixture migration before running that historical suite.
-* [P22-T101](docs/audit/p22/p22-t101.md#final-review-and-verified-integration) — Earlier broad analysis model checks have six baseline failures. See [T157](docs/audit/p22/p22-t157.md) for historical fixtures and shared schema reconciliation.
 
 
 * [P22-T129](docs/audit/p22/p22-t129.md#scope-left-open) — In-task viewing follows [T164](docs/audit/p22/p22-t164.md). External digest delivery still requires recipient and source authorization checks. Existing delivery and activation are unchanged.
@@ -88,7 +84,7 @@ No open items.
 
 * [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 
-* [P22-T117](docs/audit/p22/p22-t117.md) — Wire quota alerts when a producer is available.
+* [P22-T117](docs/audit/p22/p22-t117.md) — Search batches record daily exhaustion and pause triggers. No application caller emits rate_limit_warning. Add a scoped producer before promising quota popups and route search alerts to the affected task.
 
 * [P22-T109](docs/audit/p22/p22-t109.md) — verify live OAuth and usage only on authorized accounts before rollout.
 * [P22-T108](docs/audit/p22/p22-t108.md) — check collector write support, Telegram redirect and VK callback on connector changes. Live consent and cloud reads unverified.

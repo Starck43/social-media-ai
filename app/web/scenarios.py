@@ -1035,6 +1035,7 @@ async def _editor_page(
     from app.services.ai.scenario_prompt_composer import prompt_specs_for_ui
     from app.services.ai.scenario_templates import load_templates
     from app.types import AnalysisType
+    from app.web.account_limits import picker_limits
 
     perms = getattr(request.state, "web_perms", None)
     all_models = await _load_models_for_request(request, wired_model_id=draft.llm_model_id)
@@ -1180,6 +1181,7 @@ async def _editor_page(
         visual_scope=visual_scope,
         visual_scope_meta=visual_scope_meta,
         llm_models=visible_models,
+        model_limits=await picker_limits(request, visible_models),
         model_selection=model_selection,
         editor_config=editor_config,
         pretty_json=_pretty_json,

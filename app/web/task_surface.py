@@ -495,6 +495,7 @@ async def _instruction_fields(request, pinned_snap):
     from app.services.ai.scenario_capabilities import social_analysis_catalog, task_type_focus_catalog
     from app.services.ai.scenario_models import select_models_for_scenario
     from app.types import ScenarioTaskType, ThinkingEffort
+    from app.web.account_limits import picker_limits
     from app.web.scenarios import (
         INTENT_PRESETS,
         SENTIMENT_PRESETS,
@@ -532,6 +533,7 @@ async def _instruction_fields(request, pinned_snap):
     return {
         "draft": draft,
         "selected_model_id": draft.llm_model_id,
+        "model_limits": await picker_limits(request, model_selection["models"]),
         "models": [
             {
                 **model,

@@ -81,9 +81,52 @@
         }
     }
 
+    function showCredits(picker, id) {
+        const label = picker.querySelector('[data-credit-label]');
+        if (!label) return;
+        const row = rows(picker).find(item => item.dataset.id === id);
+        const source = row?.dataset.source;
+        const plan = picker.querySelector('[data-credit-plan]');
+        const personal = picker.querySelector('[data-credit-personal]');
+        plan.hidden = personal.hidden = true;
+        const chosen = row?.classList.contains('is-current');
+        const trigger = picker.querySelector('[data-credit-trigger]');
+        if (chosen) trigger.textContent = '';
+        if (!row || row.hasAttribute('data-inactive')) {
+            label.textContent = 'Модель недоступна';
+        } else if (source === 'auto') {
+            label.textContent = 'Автовыбор · расход зависит от выбранной модели';
+        } else if (source === 'personal') {
+            label.textContent = 'Личный ключ';
+            if (chosen) trigger.textContent = 'Свой ключ';
+            const count = JSON.parse(picker.dataset.providerUsage)[id];
+            personal.querySelector('[data-provider-tokens]').textContent = count == null
+                ? 'Нет данных о расходе от провайдера.'
+                : 'Провайдер подтвердил токенов за 30 дней в этом пространстве: ' + count + '.';
+            personal.hidden = false;
+        } else if (source === 'platform' || source === 'plan') {
+            const chat = picker.classList.contains('picker-chat');
+            const effort = chat && !chosen ? row.value.split(':')[1] : picker.dataset.creditEffort;
+            const rate = JSON.parse(picker.dataset.creditRates)[effort || 'none'];
+            label.textContent = 'ИИ-кредиты · ' + (Number.isInteger(rate) ? '×' + rate : 'множитель неизвестен');
+            if (chosen && Number.isInteger(rate)) trigger.textContent = '×' + rate;
+            plan.hidden = false;
+        } else {
+            label.textContent = 'Данные об оплате недоступны';
+        }
+    }
+
+    document.addEventListener('model-picker:effort', event => {
+        const picker = event.target.matches(selector) ? event.target : event.target.querySelector(selector);
+        if (!picker) return;
+        picker.dataset.creditEffort = event.detail;
+        showCredits(picker, picker.querySelector('.is-current')?.dataset.id);
+    });
+
     function preview(picker, id) {
         const targetId = id ?? '';
         picker.dataset.activePreview = targetId;
+        showCredits(picker, targetId);
         for (const section of picker.querySelectorAll('[data-detail]')) {
             section.hidden = section.dataset.detail !== targetId;
         }
@@ -143,6 +186,9 @@
             const item = auto.cloneNode(true);
             const button = item.querySelector('button');
             button.dataset.id = button.value = String(model.id);
+            button.dataset.source = model.source || '';
+            button.toggleAttribute('data-inactive', model.is_active === false);
+            button.disabled = auto.querySelector('button').disabled || model.is_active === false;
             button.querySelector('span').textContent = model.name;
             button.title = [model.source_label, model.capability_label].filter(Boolean).join(' · ');
             button.dataset.modelSearch = (model.name + ' ' + button.title).toLowerCase();
@@ -164,6 +210,7 @@
             }
         }
         picker.dataset.preview = id;
+        showCredits(picker, id);
     }
 
     document.addEventListener('pointerdown', event => {
@@ -206,6 +253,8 @@
         const search = picker.querySelector('input[type=search]');
         if (search) search.value = '';
         filter(picker, '');
+        const selected = rows(picker).find(row => row.classList.contains('is-current'));
+        showCredits(picker, selected?.dataset.id);
         if (!picker.classList.contains('picker-chat')) picker.scrollIntoView({ block: 'nearest' });
     }, true);
 
@@ -217,7 +266,7 @@
 
     document.addEventListener('mouseover', event => {
         const picker = event.target.closest(selector);
-        if (!picker?.open || !hasDetail(picker)) return;
+        if (!picker?.open) return;
         if (event.sourceCapabilities?.firesTouchEvents || picker.dataset.inputMode === 'touch') return;
         if (picker.dataset.pickerLayout === 'stepped') return;
         if (event.target.closest('[data-chat-model-detail]')) {
@@ -253,7 +302,11 @@
         const row = event.target.closest('[data-chat-model-option]');
         if (!row) return;
         const picker = row.closest(selector);
-        if (!picker?.open || picker.dataset.pickerLayout === 'stepped') return;
+        if (!picker?.open) return;
+        if (picker.dataset.pickerLayout === 'stepped') {
+            showCredits(picker, row.dataset.id);
+            return;
+        }
         clearAimTimer(picker);
         preview(picker, row.dataset.id);
     });
@@ -349,6 +402,7 @@
         if (!picker.matches(selector + '.picker-chat')) return;
         const { model_id, effort, label, attachment_policy } = event.detail;
         const id = String(model_id ?? '');
+        picker.dataset.creditEffort = effort || '';
         const options = new Map(rows(picker).map(row => [row.dataset.id, row]));
         for (const section of picker.querySelectorAll('[data-detail]')) {
             const levels = [...section.querySelectorAll('.chat-effort button')];
@@ -363,6 +417,7 @@
         if (label) picker.querySelector('.chat-model-trigger-label').textContent = label;
         picker.dataset.preview = id || String(attachment_policy.model_id ?? '');
         preview(picker, picker.dataset.preview);
+        showCredits(picker, id);
         const restoreFocus = picker.open && picker.contains(document.activeElement);
         picker.open = false;
         if (restoreFocus) picker.querySelector('summary').focus({ preventScroll: true });
@@ -385,6 +440,7 @@
     const initPickers = () => {
         for (const picker of document.querySelectorAll(selector)) {
             syncLayout(picker, { resetStep: true });
+            showCredits(picker, picker.querySelector('.is-current')?.dataset.id);
         }
     };
     if (document.readyState === 'loading') {

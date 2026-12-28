@@ -530,7 +530,7 @@
                     {% if can_select_chat_model | default(false) and chat_model_choices is defined and chat_model_choices %}
                     {% set current_id = _chat_model.get('id') or tenant.agent_model_id | default(none) %}
                     {{ model_picker(chat_model_choices, none if _chat_model.get('is_auto') else current_id,
-                                    _chat_model.get('effort') or tenant.agent_reasoning_effort|default(none), 'chat', _model_label) }}
+                                    _chat_model.get('effort') or tenant.agent_reasoning_effort|default(none), 'chat', _model_label, limits=model_limits|default({})) }}
                     {% else %}
                     <span class="chat-model-trigger chat-model-trigger--static" title="Смена модели доступна владельцу или менеджеру пространства">
                         {{ icon('bot') }}<span class="chat-model-trigger-label">{{ _model_label }}</span>

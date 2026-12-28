@@ -450,7 +450,7 @@
         <div class="sc-select-grid">
             <div class="sc-select-field">
                 <label for="sc-model-id-trigger" class="scenario-field-label">Модель</label>
-                {{ model_picker(models, selected_model_id, '', 'scenario') }}
+                {{ model_picker(models, selected_model_id, draft.thinking_effort, 'scenario', limits=model_limits|default({}), disabled=not editable) }}
                 <p x-show="modelLimitationNote" x-cloak class="scenario-warning-note mt-2" x-text="modelLimitationNote"></p>
             </div>
 

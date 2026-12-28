@@ -600,6 +600,12 @@ async def chat_page(
         chat_models = []
     web_perms = getattr(request.state, "web_perms", None)
     can_manage = getattr(web_perms, "can_manage_workspace", None)
+    can_select = bool(can_manage is not None and can_manage(tenant_id))
+    model_limits = {}
+    if can_select and chat_models:
+        from app.web.account_limits import picker_limits
+
+        model_limits = await picker_limits(request, chat_models)
     return render(
         request,
         "web/chat.html",
@@ -616,7 +622,8 @@ async def chat_page(
         page_context=clean_page_context,
         chat_model=_chat_model_context(request, policy_dict, chat_models),
         chat_model_choices=chat_models,
-        can_select_chat_model=bool(can_manage is not None and can_manage(tenant_id)),
+        can_select_chat_model=can_select,
+        model_limits=model_limits,
         conversation=_scope_public(scope),
         conversation_value=_conversation_value(scope),
         **await _tabs(request),

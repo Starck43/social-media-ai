@@ -416,6 +416,7 @@ async def chat_model_options(*, user_id, tenant_id):
         return [
             {
                 "id": row.id,
+                "source": row.funding_class,
                 "label": f"[{row.funding_class}] {row.provider_name}/{row.model_id}",
                 "name": row.name,
                 "model_id": row.model_id,
@@ -437,6 +438,7 @@ async def chat_model_options(*, user_id, tenant_id):
     return [
         {
             "id": m.id,
+            "source": "personal",
             "label": f"{m.provider.name}/{m.model_id}" + (" — По умолчанию" if m.id == default_id else ""),
             "name": m.name,
             "model_id": m.model_id,

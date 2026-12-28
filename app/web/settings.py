@@ -285,13 +285,15 @@ async def settings_page(request: Request):
         "settings_scope": "personal" if tab in ("account", "notifications", "connections", "models") else "workspace",
     }
 
-    if tab == "account" and (
-        settings.PERSONAL_BILLING_ENABLED or getattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
-    ):
+    if tab == "account":
         from .account_limits import account_limits, menu_summary
 
-        limits = await account_limits(user.id, details=True)
-        context.update(account_limits=limits, account_summary=menu_summary(limits))
+        limits = await account_limits(
+            user.id, details=True, tenant_id=tenant_id if _workspace_access(request, tenant_id) else None
+        )
+        context["account_limits"] = limits
+        if settings.PERSONAL_BILLING_ENABLED or settings.USER_SERVICE_PLANS_ENABLED:
+            context["account_summary"] = menu_summary(limits)
 
     if tab == "account" and _workspace_access(request, tenant_id) and settings.PERSONAL_BILLING_ENABLED:
         from .billing import maintenance_controls

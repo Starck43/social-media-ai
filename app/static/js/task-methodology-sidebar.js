@@ -1170,6 +1170,7 @@
             const val = effortValues[clamped];
             if (effortSlider) effortSlider.value = String(clamped);
             if (effortInput) effortInput.value = val;
+            form.dispatchEvent(new CustomEvent("model-picker:effort", { bubbles: true, detail: val }));
             if (effortBadge) {
                 effortBadge.textContent = effortLabels[val] || val;
                 effortBadge.dataset.tone = val;

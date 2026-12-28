@@ -1194,3 +1194,17 @@ details[open] > summary > .ui-circular-chevron .ui-icon { transform: rotate(180d
         background: var(--color-surface-secondary);
     }
 }
+
+.ui-credit-balance {
+    display: grid;
+    gap: .25rem;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    font-size: .8125rem;
+    line-height: 1.4;
+}
+.ui-credit-balance progress {
+    width: 100%;
+    height: .5rem;
+    accent-color: var(--ui-accent);
+}

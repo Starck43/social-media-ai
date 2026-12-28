@@ -393,6 +393,17 @@
             {% endif %}
 
             {% if task.status in ('todo', 'in_progress') %}
+            {% if task.get('query_pause') %}
+            <p class="task-editor-meta">Запросы изменились. Расписание на паузе. Проверьте запросы перед включением.</p>
+            {% if 'schedule' in refs and not task.get('paused_at') %}
+            <form method="post" action="/web/tasks/{{ task.id }}/schedule/preview{{ _emb_q }}" class="task-editor-actions">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="revision" value="{{ task.trigger.revision }}">
+                <input type="hidden" name="enabled" value="yes">
+                <button type="submit" class="ui-button ui-button-soft">Включить расписание</button>
+            </form>
+            {% endif %}
+            {% endif %}
             {% for field in task.get('query_fields', []) %}
             <form method="post" action="/web/tasks/{{ task.id }}/queries{{ _emb_q }}" class="task-drawer-form">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -402,7 +413,7 @@
                     <textarea class="ui-control" name="queries" rows="3" required>{{ field.queries | join('\n') }}</textarea>
                 </label>
                 {% if task.get('trigger') and task.trigger.enabled %}
-                <p class="task-editor-meta">После изменения запросов расписание нужно будет включить снова.</p>
+                <p class="task-editor-meta">Сохранение приостановит расписание и сбросит период поиска. Расписание нужно будет включить снова.</p>
                 {% endif %}
                 <button type="submit" class="ui-button ui-button-soft">Сохранить запросы</button>
             </form>

@@ -702,13 +702,26 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             )
         )
         query_fields = []
-        if row.owner_user_id != identity[1] and await task_service.can_edit_queries(session, row, identity):
+        query_pause = False
+        query_editor = row.owner_user_id != identity[1] and await task_service.can_edit_queries(session, row, identity)
+        paused_owner = row.owner_user_id == identity[1] and trigger is not None and not trigger.enabled
+        if query_editor or paused_owner:
+            import json
+
+            from app.core.pii import PIIError, decrypt_pii
             from app.services.task_execution_plans import execution_plan_service
             from app.services.task_query_edit import editable_queries
 
             stored = await execution_plan_service._revision(session, row)
             if stored is not None:
-                query_fields = editable_queries(stored)
+                try:
+                    if query_editor:
+                        query_fields = editable_queries(stored)
+                    elif stored.revision == trigger.revision:
+                        meta = json.loads(decrypt_pii(stored.definition_encrypted)).get("revision_meta") or {}
+                        query_pause = meta.get("source") == "query_edit"
+                except (PIIError, ValueError, KeyError, TypeError):
+                    pass
         scenarios = await _task_scenarios(session, identity, [item.id])
         sc_info = scenarios.get(item.id, {})
         from app.web.task_editor import PLATFORMS, read_editor_plan
@@ -764,6 +777,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "href": f"/web/tasks/{item.id}",
             "can_share": row.owner_user_id == identity[1],
             "query_fields": query_fields,
+            "query_pause": query_pause,
             "has_scenario": sc_info.get("has_scenario", False),
             "scenario_name": sc_info.get("scenario_name", ""),
             "run_revision": sc_info.get("run_revision"),

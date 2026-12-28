@@ -73,7 +73,12 @@ async def edit_queries(task_id, request: QueryEdit, session=None):
     plan = parse_execution_plan(_encode(definition["plan"]))
     validate_authored_parameters(plan)
     revision = stored.revision + 1
-    definition["revision_meta"] = {"source": "query_edit", "actor_user_id": identity[1]}
+    previous = definition.get("revision_meta") or {}
+    definition["revision_meta"] = {
+        "source": "query_edit",
+        "actor_user_id": identity[1],
+        "is_task_override": bool(previous.get("is_task_override")),
+    }
     session.add(
         TaskPlanRevision(
             tenant_id=task.tenant_id,

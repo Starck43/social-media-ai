@@ -1480,11 +1480,7 @@ async def load_editor_task(task_id, *, session=None):
 
     identity = await task_service.action_actor(session, ActionType.UPDATE)
     task = await task_service._task(session, task_id, identity)
-    if (
-        not await task_service._can_edit(session, task, identity)
-        or task.status in {"done", "cancelled"}
-        or task.recurrence_source != "planner"
-    ):
+    if task.owner_user_id != identity[1] or task.status in {"done", "cancelled"} or task.recurrence_source != "planner":
         raise PermissionError("task_update_denied")
     item = task_service.project(task)
     stored = await execution_plan_service._revision(session, task)

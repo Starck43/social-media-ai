@@ -103,6 +103,8 @@ async def finish_exhausted_schedule(session, task, trigger, now):
 class TaskTriggerService:
     async def _arm_schedule(self, session, identity, task, stored) -> tuple[str, str]:
         """The validated schedule of the published revision, under launch rules."""
+        if not await task_service.can_run(session, task, identity):
+            raise PermissionError("task_run_denied")
         if stored.scheduled_principal_id not in (identity[1], task.owner_user_id):
             raise PermissionError("scheduled_principal_unavailable")
         plan = (await execution_plan_service.load_for_admission(task.id, stored.revision, session=session)).plan

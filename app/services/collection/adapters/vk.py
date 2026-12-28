@@ -393,6 +393,14 @@ class VKCollectionAdapter(CollectionProvider):
         owner_id = _post_owner_id(post)
         post_id = _post_id(post)
         post_external_id = str(post.get("external_id") or f"{owner_id}_{post_id}")
+        from app.services.task_search_batches import current_batch
+
+        batch = current_batch.get()
+        if batch and post_external_id in batch.replies:
+            offset = batch.replies[post_external_id].get("offset", offset)
+            count = min(count, batch.left("comments"), batch.comment_capacity)
+            if not count:
+                batch.stop("unknown")
         params = {
             "access_token": token,
             "v": _api_version(self.client),
@@ -427,6 +435,17 @@ class VKCollectionAdapter(CollectionProvider):
             if isinstance(item, dict)
         ]
         total = _as_int(data.get("count"))
+        if batch and post_external_id in batch.replies:
+            state = batch.replies[post_external_id]
+            position = offset + len(raw_items)
+            if "total" in state and state["total"] != total:
+                # Deletions can shift a VK offset. Restart the thread with deduplication.
+                state.clear()
+                batch.reason = "unknown"
+            elif position >= total if total is not None else len(raw_items) < count:
+                del batch.replies[post_external_id]
+            else:
+                state.update(offset=position, total=total)
         return self._page(
             items,
             raw_count=len(raw_items),

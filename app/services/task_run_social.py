@@ -344,6 +344,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 )
                 batch.positions.clear()
                 batch.feed = dict(batch.cursor["feeds"].get(feed_key, {}))
+                batch.replies = dict(batch.feed.pop("replies", {}))
+                initial_position = dict(batch.feed)
+                batch.comments_enabled = collection.includes_comments and collection.platform in ("vk", "telegram")
                 batch.selection_scope = selection_scope
                 if batch.feed.get("done") or batch.reason:
                     skip_collection = True
@@ -408,6 +411,12 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     )
             if batch and not skip_collection:
                 batch.take("saved", result.get("staged", 0))
+                if batch.replies:
+                    # Re-read only enough of this unconfirmed page to recover the
+                    # selected parent. Seen rows cannot be staged or analyzed twice.
+                    batch.feed = {**initial_position, "replies": batch.replies}
+                    if batch.reason not in ("policy", "daily"):
+                        batch.reason = "unknown"
                 if getattr(run_source, "search_full", False):
                     batch.reason = batch.reason or "more"
                 if not batch.reason:
@@ -424,7 +433,11 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 and ((comments is None and result.get("parent_count", 0)) or (comments and comments.get("errors")))
             )
             if scheduled_bounds is not None:
-                lanes = (comments, result.get("candidates"), result.get("profiles"))
+                lanes = (
+                    None if batch and batch.comments_enabled else comments,
+                    result.get("candidates"),
+                    result.get("profiles"),
+                )
                 if result.get("limit_reached") or any(
                     lane.get("limit_reached") or lane.get("per_post_limit_reached") for lane in lanes if lane
                 ):

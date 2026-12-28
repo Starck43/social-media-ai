@@ -276,6 +276,9 @@ async def _collect_post_comments(
     per_post_limit_reached = False
     limit_reached = False
 
+    from app.services.task_search_batches import current_batch
+
+    budget = current_batch.get()
     for post in posts:
         if len(collected) >= total:
             limit_reached = True
@@ -285,21 +288,24 @@ async def _collect_post_comments(
             continue
         reply_count = int(post.get("comments") or 0)
         availability = post.get("metric_availability") or {}
+        key = str(post.get("external_id") or post.get("id"))
         if reply_count <= 0 and availability.get("comments") is True:
+            if budget:
+                budget.replies.pop(key, None)
             continue
         post_id = int(raw_id)
         remaining = total - len(collected)
         cap = min(per_post, remaining)
-        from app.services.task_search_batches import current_batch
-
-        budget = current_batch.get()
+        state = budget.replies.setdefault(key, {}) if budget else {}
         if budget:
-            cap = min(cap, budget.left("comments"), budget.left("saved") - len(posts) - len(collected))
+            cap = min(cap, budget.left("comments"), budget.comment_capacity - len(collected))
             if cap <= 0:
+                limit_reached = True
                 budget.reason = "unknown"
                 break
         posts_checked += 1
         post_comments = 0
+        raw = 0
         try:
             parent_target = target
             if parent_target is None:
@@ -307,10 +313,13 @@ async def _collect_post_comments(
                 if not ref:
                     raise AuthorizationUnavailable()
                 parent_target = normalizer._entity_ref(ref)
-            async for reply in client.iter_messages(parent_target, reply_to=post_id, limit=cap, wait_time=0):
+            offset = {"offset_id": state["offset"]} if state.get("offset") else {}
+            async for reply in client.iter_messages(parent_target, reply_to=post_id, limit=cap, wait_time=0, **offset):
                 await fence._inspect()
                 if budget:
                     budget.take("comments", 1)
+                    raw += 1
+                    state["offset"] = reply.id
                 comment_item = normalizer._normalize_comment(reply, source, post)
                 if comment_item is None:
                     continue
@@ -319,7 +328,15 @@ async def _collect_post_comments(
                 if len(collected) >= total:
                     limit_reached = True
                     break
-            if post_comments >= per_post:
+            if budget:
+                # Count replies before normalization. Filtered rows consume the
+                # allowance and still advance the exclusive Telegram message ID.
+                if raw >= cap:
+                    budget.reason = "unknown"
+                    limit_reached = True
+                else:
+                    budget.replies.pop(key, None)
+            elif post_comments >= per_post:
                 per_post_limit_reached = True
         except _ProviderFloodWait:
             raise

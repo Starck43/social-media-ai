@@ -323,12 +323,12 @@ class BaseClient(ABC):
                 from app.services.task_search_batches import current_batch
 
                 if batch := current_batch.get():
-                    await batch.request()
                     if method == "wall.getComments":
                         count = min(params["count"], batch.left("comments"), batch.comment_capacity)
                         if not count:
                             batch.stop("unknown")
                         params = {**params, "count": count}
+                    await batch.request()
                 res = await self._make_request(method, params)
                 if batch and method == "wall.getComments":
                     received = len((res.get("response") or {}).get("items") or [])

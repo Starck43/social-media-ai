@@ -90,13 +90,14 @@ async def collect_personal_telegram(
         from app.services.task_search_batches import current_batch
 
         budget = current_batch.get()
-        if (not budget and getattr(source, "search_full", False)) or (
-            getattr(source, "search_bounds", None)
-            and comments_summary
-            and (comments_summary.get("limit_reached") or comments_summary.get("per_post_limit_reached"))
+        if not budget and (
+            getattr(source, "search_full", False)
+            or (
+                getattr(source, "search_bounds", None)
+                and comments_summary
+                and (comments_summary.get("limit_reached") or comments_summary.get("per_post_limit_reached"))
+            )
         ):
-            if budget:
-                budget.reason = "unknown"
             async with batch._admission():
                 pass
             return {"limit_reached": True}

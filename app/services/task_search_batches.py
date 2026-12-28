@@ -131,10 +131,10 @@ async def allowance(session, task, revision, actor_id, plan, *, reserve=False, n
         and opts.get("daily")
         and opts.get("owner") == task.owner_user_id == holder
     )
-    required = {"scanned", "saved", "requests"}
+    required = ["scanned", "requests", "saved"]
     analyses = sum(step.operation == "social.analyze" for step in plan.steps)
     if analyses:
-        required.add("inputs")
+        required.insert(0, "inputs")
         # Never move past a selected post whose model input would be discarded.
         limits["saved"] = min(limits["saved"], limits["inputs"] // analyses)
     limits["saved"] = min(limits["saved"], limits["scanned"] + limits["comments"])
@@ -235,6 +235,8 @@ class Batch:
         self.analyzed = 0
         self.selection_scope = None
         self.comment_capacity = 0
+        self.comments_enabled = False
+        self.replies = {}
         self.positions = {}
         self.discovery_key = ""
 
@@ -296,12 +298,12 @@ class Batch:
         from app.services.monitoring.selection import SelectionScope, select_for_collection
 
         selected = select_for_collection(items, self.selection_scope or SelectionScope()).selected
-        parents, local = [], set()
+        parents, local, fresh = [], set(), 0
         for item in selected:
             key = item_identity(item)
-            if key is None or key in local or key in self.seen:
+            if key is None or key in local or (key in self.seen and key[2] not in self.replies):
                 continue
-            if len(parents) == self.left("saved"):
+            if key not in self.seen and fresh == self.left("saved"):
                 self.reason = "more"
                 if progress := self.positions.get(item.get("external_id")):
                     self.feed.clear()
@@ -309,7 +311,10 @@ class Batch:
                 break
             local.add(key)
             parents.append(item)
-        self.comment_capacity = self.left("saved") - len(parents)
+            fresh += int(key not in self.seen)
+            if self.comments_enabled:
+                self.replies.setdefault(key[2], {})
+        self.comment_capacity = self.left("saved") - fresh
         return parents
 
 
@@ -365,7 +370,7 @@ async def finish(session, run, batch, *, failed=False):
     pending = any(item.get("status") == "pending" for item in marks)
     status = batch.reason or ("failure" if failed else "complete")
     if status == "more" and any(
-        budget.get("daily", {}).get(key) == batch.counts[key] for key in ("requests", "scanned", "saved")
+        batch.counts[key] and budget.get("daily", {}).get(key) == batch.counts[key] for key in SEARCH_COUNTERS
     ):
         status = "daily"
     carry = None
@@ -390,6 +395,7 @@ async def finish(session, run, batch, *, failed=False):
         "analyzed": batch.analyzed,
         "carry": carry,
         "confirmed": batch.cursor["from"],
+        "replies_pending": any(feed.get("replies") for feed in batch.cursor["feeds"].values()),
     }
     batch.cursor["seen"] = sorted(batch.seen)
     row.cursor_encrypted = _encode(batch.cursor)
@@ -449,6 +455,8 @@ def report(row):
         parts.append(f"проверено {start} – {covered} UTC")
     if row.status != "complete":
         parts.append(f"не подтверждено {covered} – {end} UTC")
+    if snap.get("replies_pending"):
+        parts.append("проверены не все комментарии")
     if row.parent_id:
         parts.append(f"продолжение запуска №{row.parent_id}")
     daily = (snap.get("budget") or {}).get("daily", {}).get("scanned")

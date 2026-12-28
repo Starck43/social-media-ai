@@ -575,7 +575,8 @@ class ContentCollector:
                 if scheduled and comments is not None and comments.limit_reached:
                     if not batch:
                         return {"limit_reached": True}
-                    batch.reason = "unknown"
+                    if batch.replies:
+                        batch.reason = "unknown"
                 if comments is not None and comments.items:
                     _attach_parent_context(content, comments.items)
                     content = list(content) + list(comments.items)

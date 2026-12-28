@@ -5,8 +5,8 @@ DO $$
 BEGIN
     IF current_database() <> 't105_history' OR current_setting('cluster_name') <> 't105_private_history'
        OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses') <> ''
-       OR (SELECT version_num FROM test_schema.alembic_version) IS DISTINCT FROM '0003'
-    THEN RAISE EXCEPTION 'isolated Initial 0003 rehearsal required';
+       OR (SELECT version_num FROM test_schema.alembic_version) IS DISTINCT FROM '0005'
+    THEN RAISE EXCEPTION 'isolated Initial 0005 rehearsal required';
     END IF;
 END $$;
 

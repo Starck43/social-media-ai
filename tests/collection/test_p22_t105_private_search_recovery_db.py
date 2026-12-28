@@ -19,6 +19,7 @@ from app.models import CollectedItem, Job, Platform, SocialSource
 from app.models.planner import TaskPlanBinding, TaskRun, TaskTrigger
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_run_triggers import task_trigger_service
+from app.services.task_search_batches import _encode
 from app.types import PlatformType, SourceType
 from tests.collection.test_p22_t105_private_search_history_db import D0, _history
 from tests.support.schema_guard import require_isolated_schema
@@ -371,3 +372,98 @@ async def test_recovery_refuses_competing_search_progress(workspace, held):
         assert await admin.fetchrow(query, trigger) == progress
         assert await admin.fetchrow("SELECT * FROM test_schema.t105_checkpoint") == checkpoint
         assert not await admin.fetchval("SELECT count(*) FROM test_schema.t105_reservation")
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "collaborator"])
+async def test_recovery_requires_original_job_initiator(workspace, missing):
+    history = await _seed(workspace, "done")
+    ticket = await _attest(history, "settled")
+    await _tick(workspace, history)
+    async with _login() as admin:
+        checkpoint = await admin.fetchrow("SELECT * FROM test_schema.t105_checkpoint")
+        initiator = None if missing else workspace.other_user.id
+        assert await admin.fetchrow(
+            "UPDATE test_schema.jobs SET initiated_by_user_id=$1 WHERE id=$2 RETURNING id, initiated_by_user_id",
+            initiator,
+            history["job_id"],
+        ) == (history["job_id"], initiator)
+        assert not await _reserve(ticket)
+        assert await admin.fetchrow("SELECT * FROM test_schema.t105_checkpoint") == checkpoint
+        assert not await admin.fetchval("SELECT count(*) FROM test_schema.t105_reservation")
+
+
+async def _insert_batch(db, run_id, status):
+    cursor = (
+        {"complete": True}
+        if status == "complete"
+        else {
+            "from": D0.isoformat(),
+            "target": D1.isoformat(),
+            "feeds": {"vk": {"offset": 2}},
+            "seen": [],
+            "vk": {},
+        }
+    )
+    return await db.fetchrow(
+        """INSERT INTO test_schema.task_search_batches
+           (run_id, tenant_id, task_id, revision, principal_id, status, snapshot, cursor_encrypted)
+           SELECT id, tenant_id, task_id, revision, COALESCE(principal_id, manual_actor_id), $2,
+                  json_build_object('scheduled', trigger_id IS NOT NULL), $3
+             FROM test_schema.task_runs WHERE id=$1
+           RETURNING *""",
+        run_id,
+        status,
+        _encode(cursor),
+    )
+
+
+@pytest.mark.parametrize("status", ["more", "review", "stopped", "complete"])
+async def test_recovery_refuses_batch_on_attested_revision(workspace, status):
+    history = await _seed(workspace, "done")
+    ticket = await _attest(history, "settled")
+    await _tick(workspace, history)
+    async with _login() as writer:
+        checkpoint = await writer.fetchrow("SELECT * FROM test_schema.t105_checkpoint")
+        run_id = history["run_id"]
+        if status == "stopped":
+            # A separate retained manual receipt need not have a surviving Job.
+            run_id = await writer.fetchval(
+                """SELECT id FROM test_schema.task_runs WHERE tenant_id=$1 AND trigger_id IS NULL
+                   AND job_id IS NULL AND status='done' ORDER BY id DESC LIMIT 1""",
+                history["tenant_id"],
+            )
+            assert run_id and run_id != history["run_id"]
+        batch = await _insert_batch(writer, run_id, status)
+        assert batch["status"] == status and batch["run_id"] == run_id
+        assert not await _reserve(ticket)
+    if status == "review":
+        await _restart_if_requested()
+        assert not await _reserve(ticket)
+    async with _login() as admin:
+        assert await admin.fetchrow("SELECT * FROM test_schema.task_search_batches WHERE run_id=$1", run_id) == batch
+        assert await admin.fetchrow("SELECT * FROM test_schema.t105_checkpoint") == checkpoint
+        assert not await admin.fetchval("SELECT count(*) FROM test_schema.t105_reservation")
+
+
+async def test_recovery_fences_batch_writer_until_rollback(workspace):
+    history = await _seed(workspace, "done")
+    ticket = await _attest(history, "settled")
+    await _tick(workspace, history)
+    async with _login() as writer:
+        transaction = writer.transaction()
+        await transaction.start()
+        # Test the batch table lock alone before INSERT takes a plan FK lock.
+        await writer.execute("LOCK TABLE test_schema.task_search_batches IN ROW EXCLUSIVE MODE")
+        assert not await _reserve(ticket)
+        await _insert_batch(writer, history["run_id"], "more")
+        assert not await _reserve(ticket)
+        assert not await writer.fetchval("SELECT count(*) FROM test_schema.t105_reservation")
+        await transaction.rollback()
+        assert not await writer.fetchval("SELECT count(*) FROM test_schema.task_search_batches")
+        assert await _reserve(ticket)
+        assert not await _reserve(ticket)
+        assert await writer.fetchrow("SELECT ticket, trigger_id, occurrence_at FROM test_schema.t105_reservation") == (
+            ticket,
+            history["trigger_id"],
+            D1,
+        )

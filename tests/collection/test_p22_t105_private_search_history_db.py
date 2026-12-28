@@ -39,7 +39,7 @@ async def _isolated_history_target():
             SELECT current_database() = 't105_history' AND inet_server_addr() IS NULL
               AND current_setting('listen_addresses') = ''
               AND current_setting('cluster_name') = 't105_private_history'
-              AND (SELECT version_num FROM test_schema.alembic_version) = '0003'
+              AND (SELECT version_num FROM test_schema.alembic_version) = '0005'
         """))
 
 
@@ -67,6 +67,7 @@ async def _history(db, key, actor, *, status):
     job = Job(
         tenant_id=key["tenant_id"],
         task_run_id=run.id,
+        initiated_by_user_id=actor,
         job_type="task.execute",
         status="done",
         run_at=D0,
@@ -144,7 +145,12 @@ async def test_private_search_compaction_preserves_exact_lineage_without_authori
                 actor,
                 actor,
             )
-            assert (job.tenant_id, job.task_run_id, job.status) == (tenant, run_id, "done")
+            assert (job.tenant_id, job.task_run_id, job.status, job.initiated_by_user_id) == (
+                tenant,
+                run_id,
+                "done",
+                actor,
+            )
             if status == "done":
                 assert (run.admitted_inputs_encrypted, run.checkpoint_encrypted, run.result) == (
                     "",

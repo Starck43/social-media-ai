@@ -150,7 +150,9 @@ class VKClient(BaseClient):
             params.pop("offset", None)
             params["start_from"] = progress["cursor"]
             cursors.add(progress["cursor"])
-        offset_start = offset
+        old_total = progress.get("total")
+        if batch:
+            batch.positions.clear()
         for _ in range(settings.SOCIAL_MAX_PAGES):
             if batch:
                 page_size = min(page_size, batch.left("scanned"))
@@ -166,7 +168,9 @@ class VKClient(BaseClient):
                 if batch and "start_from" in params:
                     # An expired continuation cannot prove coverage. Restart from the frozen upper edge.
                     progress.clear()
-                    batch.stop("unknown")
+                    source.search_full = True
+                    batch.reason = "unknown"
+                    break
                 raise
             data = response.get("response") if isinstance(response, dict) else None
             if not isinstance(data, dict) or not isinstance(data.get("items"), list):
@@ -177,22 +181,37 @@ class VKClient(BaseClient):
             total = data.get("total_count") if method == "newsfeed.search" else data.get("count")
             if total is not None and (type(total) is not int or total < 0):
                 raise VKSelectedRequestError("vk_search_count_invalid")
+            if batch and offset and old_total is not None and total != old_total:
+                # An insertion/deletion can invalidate every offset. Reconcile from the head,
+                # deduplicating against the previously committed identities.
+                progress.clear()
+                source.search_full = True
+                batch.reason = "more"
+                break
+            old_total = total
             past_start = False
-            for row in rows:
+            for position, row in enumerate(rows):
                 if not isinstance(row, dict) or any(type(row.get(k)) is not int for k in ("id", "owner_id", "date")):
                     raise VKSelectedRequestError("vk_search_item_invalid")
                 if row["date"] < start and not row.get("is_pinned"):
                     past_start = True
                 if start <= row["date"] < end:
                     posts[(row["owner_id"], row["id"])] = row
+                    if batch:
+                        key = f"{row['owner_id']}_{row['id']}"
+                        batch.positions[key] = (
+                            dict(progress) if "start_from" in params else dict(offset=offset + position, total=total)
+                        )
             if len(posts) > cap:
                 source.search_full = True
                 if not batch:
                     return []
                 source.task_limit = True
+                omitted = list(posts.values())[cap]
+                resume = batch.positions[f"{omitted['owner_id']}_{omitted['id']}"]
+                progress.clear()
+                progress.update(resume)
                 posts = dict(list(posts.items())[:cap])
-                if "start_from" not in params:
-                    progress["offset"] = offset_start + cap
                 break
             offset += len(rows)
             cursor = data.get("next_from") if method == "newsfeed.search" else None
@@ -214,7 +233,7 @@ class VKClient(BaseClient):
                     return []
                 batch.reason = "unknown"
                 break
-            progress.update(offset=offset, cursor=cursor)
+            progress.update(offset=offset, cursor=cursor, total=total)
         else:
             source.search_full = True
             if not batch:

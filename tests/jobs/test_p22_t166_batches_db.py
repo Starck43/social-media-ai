@@ -11,7 +11,7 @@ from sqlalchemy import delete, select, update
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import CollectedItem, Tenant
-from app.models.planner import Task, TaskTrigger
+from app.models.planner import TaskTrigger
 from app.models.planner.task_run import TaskSearchBatch
 from app.models.tenancy.service_plan import SearchDailyUsage, ServicePlanPolicy, UserServicePlan
 from app.services.social.base import BaseClient
@@ -119,27 +119,7 @@ async def test_sponsor_atomic_across_workspaces_midnight_downgrade_and_missing_p
         async with async_session_maker() as db, db.begin():
             return await allowance(db, task, search.revision, search.owner, plan, reserve=True, now=when)
 
-    async with async_session_maker() as db, db.begin():
-        await db.execute(
-            update(Tenant).where(Tenant.id.in_([t.tenant_id for t in tasks])).values(plan_holder_user_id=search.owner)
-        )
-        for version, limit in ((166, 110), (167, 1)):
-            db.add(
-                ServicePlanPolicy(
-                    plan_code="pro",
-                    policy_version=version,
-                    module_grants=["*"],
-                    daily_quotas={},
-                    resource_limits=Tenant.PLAN_LIMITS["pro"],
-                    search_policy=dict(
-                        automatic=True,
-                        batch=dict.fromkeys(SEARCH_COUNTERS, 100),
-                        daily=dict.fromkeys(SEARCH_COUNTERS, limit),
-                    ),
-                )
-            )
-        await db.flush()
-        db.add(UserServicePlan(user_id=search.owner, plan_code="pro", policy_version=166))
+    await install_policy(search.owner)
     try:
         first, second = await asyncio.gather(*(reserve(task) for task in tasks))
         assert sorted([first["limits"]["scanned"], second["limits"]["scanned"]]) == [10, 100]
@@ -159,9 +139,129 @@ async def test_sponsor_atomic_across_workspaces_midnight_downgrade_and_missing_p
     finally:
         async with async_session_maker() as db, db.begin():
             await db.execute(delete(UserServicePlan).where(UserServicePlan.user_id == search.owner))
-            await db.execute(
-                delete(ServicePlanPolicy).where(
-                    ServicePlanPolicy.plan_code == "pro", ServicePlanPolicy.policy_version.in_((166, 167))
-                )
-            )
             await db.execute(delete(SearchDailyUsage).where(SearchDailyUsage.holder_id == search.owner))
+
+
+async def install_policy(owner):
+    from sqlalchemy.dialects.postgresql import insert
+
+    # Registered immutable synthetic versions in the disposable DB. Never delete plan history.
+    async with async_session_maker() as db, db.begin():
+        for version, limit in ((166, 110), (167, 1)):
+            search_policy = dict(
+                automatic=True, batch=dict.fromkeys(SEARCH_COUNTERS, 100), daily=dict.fromkeys(SEARCH_COUNTERS, limit)
+            )
+            await db.execute(
+                insert(ServicePlanPolicy)
+                .values(
+                    plan_code="pro",
+                    policy_version=version,
+                    module_grants=["*"],
+                    daily_quotas={},
+                    resource_limits=Tenant.PLAN_LIMITS["pro"],
+                    search_policy=search_policy,
+                )
+                .on_conflict_do_nothing()
+            )
+            assert (await db.get(ServicePlanPolicy, ("pro", version))).search_policy == search_policy
+        db.add(UserServicePlan(user_id=owner, plan_code="pro", policy_version=166))
+
+
+async def test_owner_opt_in_automatic_halts_at_lower_daily_spend(search, monkeypatch):
+    calls = provider(monkeypatch, search.start, 10000)
+    with search.scope(), pytest.raises(ValueError, match="search_automatic_denied"):
+        await action(search.task, search.revision, 0, "options", {"automatic": True, "daily": 3})
+    await install_policy(search.owner)
+    try:
+        monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", True)
+        with search.scope():
+            with pytest.raises(ValueError, match="search_automatic_denied"):
+                await action(search.task, search.revision, 0, "options", {"automatic": True})
+            await action(search.task, search.revision, 0, "options", {"automatic": True, "daily": 3, "scanned": 2})
+        for _ in range(2):
+            assert (await _tick(search))["enqueued"] == 1
+            assert await _execute(search, (await _jobs(search))[-1]) == "done"
+        assert (await _tick(search))["enqueued"] == 0
+        assert calls == [(0, 2), (2, 1)]
+        last = (await _jobs(search))[-1]
+        with search.scope():
+            with pytest.raises(ValueError, match="search_blocked"):
+                await action(search.task, search.revision, last.id, "continue")
+            with pytest.raises(ValueError, match="search_unavailable"):
+                await action(search.task, search.revision - 1, last.id, "continue")
+        async with async_session_maker() as db:
+            row = await db.get(TaskSearchBatch, last.id)
+            assert row.status == "daily"
+            assert "сброс" in report(row)
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(UserServicePlan).where(UserServicePlan.user_id == search.owner))
+
+
+async def test_model_inputs_bounded_on_saved_high_volume(lane, monkeypatch):
+    from app.services.ai.analyzer import AIAnalyzer
+    from app.services.task_run_social import analyze_posts
+    from app.services.task_search_batches import Batch, current_batch
+
+    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    calls = provider(monkeypatch, start, 10000)
+    lane.plan["steps"][0].update(window={"type": "rolling", "days": 2}, max_items=100)
+    with lane.scope():
+        ref = await execution_plan_service.publish(lane.task, lane.ref.task_version, json.dumps(lane.plan))
+        run = await task_run_service.admit_manual(lane.task, expected_revision=ref.revision, request_key="inputs")
+    assert await _execute(lane, run) == "done"
+    assert calls == [(0, 50), (50, 50)]
+    delivered = []
+
+    async def analyze(self, items, source, **kwargs):
+        assert source.id == lane.source and kwargs["billing_execution"]["job_id"] == run.job_id
+        delivered.extend(item["external_id"] for item in items)
+        return []
+
+    monkeypatch.setattr(AIAnalyzer, "analyze_content", analyze)
+    with lane.scope():
+        async with async_session_maker() as db:
+            row = await db.get(TaskSearchBatch, run.run_id)
+            ids = list(await db.scalars(select(CollectedItem.id).where(CollectedItem.source_id == lane.source)))
+            assert len(ids) == 100
+            batch = Batch(row, row.snapshot["budget"])
+            token = current_batch.set(batch)
+            try:
+                context = SimpleNamespace(
+                    tenant_id=lane.tenant,
+                    principal_id=lane.owner,
+                    job_id=run.job_id,
+                    methodology={"scenarios": {"1": {"name": "Fixture"}}},
+                )
+                step = SimpleNamespace(scenario_id=1, operation="social.analyze", parameters={})
+                resource = SimpleNamespace(selection=SimpleNamespace(resource_id=lane.source))
+                await analyze_posts(db, context, step, {"posts": [[(lane.source, i) for i in ids]]}, [resource])
+                assert len(set(delivered)) == len(delivered) == batch.counts["inputs"] == 30
+                assert batch.reason == "unknown"
+            finally:
+                current_batch.reset(token)
+
+
+async def test_refused_downgrade_preserves_claim(search):
+    from alembic import command
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from app.core.database import engine
+    from tests.support.schema_guard import require_isolated_schema
+
+    assert (await _tick(search))["enqueued"] == 1
+    schema = require_isolated_schema()
+    config = Config("alembic.ini")
+    scripts = ScriptDirectory.from_config(config)
+    revision = next(item for item in scripts.walk_revisions() if "p22t166_search_batches" in item.path)
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        version = connection.exec_driver_sql(
+            f"SELECT version_num FROM {connection.dialect.identifier_preparer.quote_schema(schema)}.alembic_version"
+        ).scalar_one()
+        if version != revision.revision:
+            pytest.skip("Requires isolated T166 head")
+        with pytest.raises(RuntimeError, match="search_batch_inverse_refused"), connection.begin_nested():
+            command.downgrade(config, revision.down_revision)
+    assert len(await _jobs(search)) == 1

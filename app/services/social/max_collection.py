@@ -256,6 +256,7 @@ class MaxReader:
         batch = current_batch.get()
         if batch:
             upper = batch.feed.get("upper", upper)
+            cap = min(cap, batch.left("saved"))
         items = {}
         async with _client(self._token) as client:
             bot_id, chat = await _identity(client, self.chat_id)

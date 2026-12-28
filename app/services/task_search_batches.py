@@ -27,6 +27,9 @@ def application_limits(plan):
     collection = [
         (step.parameters or {}).get("collection", {}) for step in plan.steps if step.operation == "social.collect"
     ]
+    social = getattr(plan, "social_plan", None) or {}
+    if social.get("collection"):
+        collection.append(social["collection"])
     post_cap = min(
         [limit]
         + [c["limit"] for c in collection if c.get("limit")]
@@ -84,7 +87,7 @@ def _account(row, task_id, delta, sign=1):
 
 async def allowance(session, task, revision, actor_id, plan, *, reserve=False, now=None, previous=None):
     """All sponsor workspaces serialize on a UTC date, never on a caller's timezone."""
-    now = now or datetime.now(timezone.utc)
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     opts = (
         await session.scalar(
             select(TaskPlanRevision.search_options).where(
@@ -129,8 +132,12 @@ async def allowance(session, task, revision, actor_id, plan, *, reserve=False, n
         and opts.get("owner") == task.owner_user_id == holder
     )
     required = {"scanned", "saved", "requests"}
-    if any(step.operation == "social.analyze" for step in plan.steps):
+    analyses = sum(step.operation == "social.analyze" for step in plan.steps)
+    if analyses:
         required.add("inputs")
+        # Never move past a selected post whose model input would be discarded.
+        limits["saved"] = min(limits["saved"], limits["inputs"] // analyses)
+    limits["saved"] = min(limits["saved"], limits["scanned"] + limits["comments"])
     blocked = next((k for k in required if not limits[k]), None)
     if reserve and not blocked:
         _account(daily, task.id, limits)
@@ -152,7 +159,10 @@ async def register(session, task, run, plan, search, parent_id, *, automatic=Fal
     """Task locked by admission. A normal launch cannot consume an outstanding hold."""
     from app.services.task_run_admission import TaskRunAdmissionError
     from app.services.task_run_social import scheduled_search_start
+    from app.services.task_search_recovery import _vk_pins, _vk_sessions
 
+    pins = search["vk"] if search else await _vk_sessions(session, task.owner_user_id, _vk_pins(plan))
+    subjects = {key: pin["subject"] for key, pin in pins.items()}
     previous = await latest(session, task, run.revision, lock=True)
     carry = previous and previous.status == "slice" and run.trigger_id
     approved = previous and previous.status == "approved" and run.trigger_id
@@ -172,7 +182,7 @@ async def register(session, task, run, plan, search, parent_id, *, automatic=Fal
         if previous.status == "automatic":
             previous.status = "approved"
         cursor = _cursor(previous)
-        if search and cursor.get("vk") != {key: pin["subject"] for key, pin in search["vk"].items()}:
+        if cursor.get("vk") != subjects:
             raise TaskRunAdmissionError("resource_unavailable")
         if bool(previous.snapshot["scheduled"]) != bool(run.trigger_id):
             raise TaskRunAdmissionError("search_waiting")
@@ -185,7 +195,7 @@ async def register(session, task, run, plan, search, parent_id, *, automatic=Fal
             "target": run.effective_at.isoformat(),
             "feeds": {},
             "seen": [],
-            "vk": {key: pin["subject"] for key, pin in (search or {}).get("vk", {}).items()},
+            "vk": subjects,
         }
     snapshot = dict(
         scheduled=bool(run.trigger_id),
@@ -224,6 +234,8 @@ class Batch:
         self.recheck = None
         self.analyzed = 0
         self.selection_scope = None
+        self.comment_capacity = 0
+        self.positions = {}
 
     def left(self, key):
         return self.budget["limits"][key] - self.counts[key]
@@ -250,6 +262,15 @@ class Batch:
         now = datetime.now(timezone.utc)
         if now.date().isoformat() != self.budget["day"]:
             self.stop("daily")
+        async with async_session_maker() as db:
+            current = await db.scalar(
+                select(TaskPlanRevision.revision)
+                .where(TaskPlanRevision.task_id == self.row.task_id, TaskPlanRevision.tenant_id == self.row.tenant_id)
+                .order_by(TaskPlanRevision.revision.desc())
+                .limit(1)
+            )
+            if current != self.row.revision:
+                self.stop("policy")
         if bool(self.budget["policy"]) != settings.USER_SERVICE_PLANS_ENABLED:
             self.stop("policy")
         if self.budget["policy"]:
@@ -281,9 +302,13 @@ class Batch:
                 continue
             if len(parents) == self.left("saved"):
                 self.reason = "more"
+                if progress := self.positions.get(item.get("external_id")):
+                    self.feed.clear()
+                    self.feed.update(progress)
                 break
             local.add(key)
             parents.append(item)
+        self.comment_capacity = self.left("saved") - len(parents)
         return parents
 
 
@@ -489,6 +514,18 @@ async def action(task_id, revision, parent_id, command, options=None, *, auto=Fa
             if not row or row.status not in (*WAIT, "automatic"):
                 raise ValueError("search_changed")
             row.status = "stopped"
+            if row.snapshot["scheduled"]:
+                trigger = await session.scalar(
+                    select(TaskTrigger)
+                    .where(
+                        TaskTrigger.tenant_id == task.tenant_id,
+                        TaskTrigger.task_id == task.id,
+                        TaskTrigger.revision == revision,
+                    )
+                    .with_for_update()
+                )
+                if trigger and (trigger.search_hold or {}).get("reason") == "limit":
+                    trigger.search_hold = None
             return
         budget = await allowance(session, task, revision, actor, plan)
         if command == "options":

@@ -118,6 +118,7 @@ def _policy_values(**overrides):
         token_unit=None,
         token_period=None,
         token_limit=None,
+        search_policy=None,
     )
     for key, value in overrides.items():
         if value is _DROP:

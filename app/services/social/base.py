@@ -325,13 +325,15 @@ class BaseClient(ABC):
                 if batch := current_batch.get():
                     await batch.request()
                     if method == "wall.getComments":
-                        count = min(params["count"], batch.left("comments"), batch.left("saved"))
+                        count = min(params["count"], batch.left("comments"), batch.comment_capacity)
                         if not count:
                             batch.stop("unknown")
                         params = {**params, "count": count}
                 res = await self._make_request(method, params)
                 if batch and method == "wall.getComments":
-                    batch.take("comments", len((res.get("response") or {}).get("items") or []))
+                    received = len((res.get("response") or {}).get("items") or [])
+                    batch.take("comments", received)
+                    batch.comment_capacity -= received
             except httpx.HTTPStatusError as error:
                 limit = http_rate_limit(error)
                 if limit is None:

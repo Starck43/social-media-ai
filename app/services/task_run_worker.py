@@ -452,6 +452,8 @@ async def _perform_step(session, run, plan, methodology, step, outputs, search=N
                         if (pin := resource.selection.vk_access) is not None and pin.mode == "user"
                     }
                     search_sessions = (search.get("vk") or {}) if search is not None else None
+                    if batch and not search and batch.cursor.get("vk"):
+                        search_sessions = {key: {"subject": subject} for key, subject in batch.cursor["vk"].items()}
                     from app.services.task_execution_plans import social_resource_scope
 
                     owner_id = resources[0].actor_id if resources else run.principal_id

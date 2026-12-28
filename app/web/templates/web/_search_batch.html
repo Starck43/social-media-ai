@@ -12,9 +12,9 @@
     {% if search.blocked %}
     <p class="task-editor-meta">Доступная квота исчерпана или тариф не подтверждён.</p>
     {% else %}
-    <p class="task-editor-meta">До {{ search.limits.scanned }} публикаций для просмотра, до {{ search.limits.saved }} записей для сохранения, до {{ search.limits.inputs }} для анализа.
+    <p class="task-editor-meta">Проверить до {{ search.limits.scanned }} публикаций, сохранить до {{ search.limits.saved }} записей, до {{ search.limits.inputs }} для анализа.
         Запросов до {{ search.limits.requests }}, комментариев до {{ search.limits.comments }}.
-        {% if search.remaining is not none %}Осталось просмотров на сегодня — {{ search.remaining }}.{% endif %}
+        {% if search.remaining is not none %}Ещё можно проверить сегодня — {{ search.remaining }}.{% endif %}
         Для широкого запроса одной порции может не хватить. Общее число совпадений заранее неизвестно.</p>
     {% endif %}
     {% if search.report %}<p class="task-editor-meta">{{ search.report }}</p>{% endif %}
@@ -34,7 +34,7 @@
     {% call disclosure("Настроить лимиты поиска") %}
     <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
         {{ fields() }}
-        {% for key, label in [('daily','Просмотров за сутки по UTC'), ('scanned','Просмотров за порцию'), ('requests','Запросов'), ('saved','Записей'), ('comments','Комментариев'), ('inputs','Записей для анализа')] %}
+        {% for key, label in [('daily','Публикаций за сутки по UTC'), ('scanned','Публикаций за порцию'), ('requests','Запросов'), ('saved','Записей'), ('comments','Комментариев'), ('inputs','Записей для анализа')] %}
         <label>{{ label }} <input class="ui-control" name="{{ key }}" type="number" min="1" max="2147483647" value="{{ search.options.get(key, '') }}" placeholder="По умолчанию"></label>
         {% endfor %}
         {{ switch_toggle("automatic", "Продолжать автоматически в пределах дневного лимита", checked=search.options.get("automatic", false), disabled=not search.eligible) }}

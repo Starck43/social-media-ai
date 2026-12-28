@@ -1,204 +1,120 @@
-"""End-to-end M2 acceptance: cron schedule → job → digest → channel.
+"""Digest admission, dispatch and replay on the contracted schema."""
 
-Uses the historical poll fixture, real queue and digest builder on a disposable database;
-only the LLM summary and the outbound channel HTTP call are stubbed.
-"""
-
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import pytest
+from sqlalchemy import select
 
-from app.jobs import dispatcher
+from app.core.database import async_session_maker
 from app.jobs.handlers import handle_digest
-from app.jobs.recovery_policy import outcome_unconfirmed
-from app.models import DigestRun, Job
-from app.services.digest import builder
-from tests.shared.fixtures.digest_delivery import digest_delivery, dispatch_digest, make_schedule
-from tests.shared.legacy_enqueue import enqueue_legacy_job, tick_tenant
-from tests.shared.legacy_schedules import schedule_rows
-
-SCHEDULE_NAME = "it-e2e-digest"
-ONCE_NAME = "it-e2e-once"
+from app.jobs.progress import current_claim
+from app.models import DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
+from app.models.managers.job_manager import JobManager
+from app.models.managers.personal_billing_manager import PersonalBillingError
+from app.models.notifications.digest_subscription import DigestDeliveryReceipt
+from app.services.billing.payer import consent_current_user_as_task_payer
+from app.services.digest import canonical_delivery
+from app.tasks.schedule_storage import ScheduleRetired
+from tests.shared.fixtures.digest_delivery import admit
+from tests.shared.fixtures.digest_delivery import digest_delivery as digest_delivery
+from tests.shared.fixtures.digest_delivery import dispatch, request
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
-pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio, pytest.mark.usefixtures(digest_delivery.__name__)]
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-async def test_dispatcher_passes_agent_task_id_to_handler(monkeypatch):
-    """Job context in columns (agent_task_id) must reach the handler payload."""
-    seen = {}
+async def test_dispatcher_passes_only_the_admitted_digest_identity(workspace, digest_delivery):
+    d = digest_delivery
+    claims = []
 
-    async def fake_handler(payload):
-        seen.update(payload)
-        return {"ok": True}
+    async def send(*args, **kwargs):
+        claims.append(current_claim())
+        return {"outcome": "sent", "message_id": "1234"}
 
-    monkeypatch.setitem(dispatcher.HANDLERS, "digest", fake_handler)
-    schedule = await make_schedule(
-        name=SCHEDULE_NAME,
-        cron_expr="0 9 * * *",
-        job_type="digest",
-        payload={"period": "week"},
-        is_active=True,
-    )
-    await enqueue_legacy_job(job_type="digest", payload=schedule.payload, agent_task_id=schedule.id)
-
-    assert await dispatch_digest(schedule) == 1
-    assert seen["agent_task_id"] == schedule.id
-    assert seen["period"] == "week"
-    assert isinstance(seen["job_id"], int)
-
-
-async def test_schedule_to_channel_end_to_end(monkeypatch):
-    """A due schedule produces exactly one digest delivery in its channel."""
-    from app.channels import registry as registry_module
-
-    sent: list[str] = []
-
-    class StubChannel:
-        async def send(self, chat_id, text, parse_mode=None):
-            sent.append(text)
-            return {"success": True, "message_id": 1234}
-
-    async def fake_summarize(data):
-        return "Тестовая сводка", {"model": "test-model"}
-
-    monkeypatch.setattr(registry_module, "get_channel", lambda name: StubChannel())
-    monkeypatch.setattr(registry_module.settings, "TELEGRAM_DIGEST_CHANNEL_ID", "@chan")
-    monkeypatch.setattr(registry_module.settings, "MAX_CHANNEL_ID", "")
-    monkeypatch.setattr(builder, "_summarize", fake_summarize)
-
-    due = datetime.now(timezone.utc) - timedelta(minutes=1)
-    schedule = await make_schedule(
-        name=SCHEDULE_NAME,
-        cron_expr="0 9 * * *",
-        job_type="digest",
-        payload={"period": "day"},
-        is_active=True,
-        next_run_at=due,
-    )
-
-    # Runner pass enqueues the job and advances the schedule. Enqueueing is not
-    # a run result, so the task reads "queued" until the worker reports back.
-    stats = await tick_tenant(schedule.tenant_id)
-    assert stats["enqueued"] == 1
-
-    refreshed = await schedule_rows.get(id=schedule.id)
-    assert refreshed.next_run_at > due
-    assert refreshed.last_status == "queued"
-
-    # Worker claims its job → digest built and delivered
-    assert await dispatch_digest(schedule) == 1
-    assert len(sent) == 1 and "Тестовая сводка" in sent[0]
-    assert (await schedule_rows.get(id=schedule.id)).last_status == "ok"
-
-    run = await DigestRun.objects.get(agent_task_id=schedule.id)
-    assert run.status == "sent" and run.message_id == "1234"
-
-    # Rows come back without an ORDER BY, so pick jobs by id, never by position.
-    (job,) = await Job.objects.filter(job_type="digest")
-    assert job.status == "done"
-
-    # Re-running the same period is a no-op (idempotent), and a fresh job
-    # for it does not deliver a second message.
-    again = await enqueue_legacy_job(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
-    assert again.id != job.id
-    assert await dispatch_digest(schedule) == 1
-    assert len(sent) == 1
-
-    skipped = await Job.objects.get(id=again.id)
-    assert skipped.status == "done" and skipped.result["reason"] == "already_sent"
+    d.send.side_effect = send
+    with workspace.scope():
+        with pytest.raises(PersonalBillingError, match="retired_schedule_reference"):
+            await consent_current_user_as_task_payer(d.task)
+        with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
+            await JobManager().enqueue("digest", {"period": "week"}, agent_task_id=d.task)
+        with pytest.raises(ScheduleRetired, match="retired_schedule_reference"):
+            await handle_digest({"agent_task_id": d.task, "period": "week"})
+        d.send.assert_not_awaited()
+        assert (await admit(d))["enqueued"]
+        assert (await dispatch(d))["status"] == "done"
+        (claim,) = claims
+        assert claim.agent_task_id is None and claim.job_type == canonical_delivery.JOB_TYPE
+        assert claim.tenant_id == d.tenant and claim.initiated_by_user_id == workspace.user.id
+        async with async_session_maker() as db:
+            receipt = await db.get(DigestDeliveryReceipt, claim.job_id)
+            assert (receipt.subscription_id, receipt.task_id, receipt.state) == (d.sid, d.task, "sent")
 
 
-async def test_handler_rejects_unknown_period(monkeypatch):
-    result = await handle_digest({"period": "hour"})
-    assert result["status"] == "failed" and "hour" in result["error"]
+async def test_schedule_to_channel_end_to_end(workspace, digest_delivery):
+    d = digest_delivery
+    with workspace.scope():
+        assert (await canonical_delivery.tick(d.due - timedelta(seconds=1)))["enqueued"] == 0
+        assert (await canonical_delivery.tick(d.due))["enqueued"] == 1
+        async with async_session_maker() as db:
+            sub = await db.get(DigestSubscription, d.sid)
+            job = await db.get(Job, sub.native_last_job_id)
+            assert job.status == "pending" and job.agent_task_id is None
+            assert sub.protected_handoff["phase"] == "pending" and sub.native_due_at == d.due
+        assert (await dispatch(d))["status"] == "done"
+        d.send.assert_awaited_once()
+        assert d.send.await_args.args[0] == "f7-synthetic" and "Synthetic preview" in d.send.await_args.args[1]
+        async with async_session_maker() as db:
+            sub = await db.get(DigestSubscription, d.sid)
+            assert sub.native_due_at == d.due + timedelta(days=1) and sub.protected_handoff["phase"] == "sent"
+            assert (await db.get(Job, job.id)).status == "done"
+            batch = (await db.scalars(select(DigestSubscriptionBatch).filter_by(subscription_id=d.sid))).one()
+            run = await db.get(DigestRun, batch.run_id)
+            assert batch.status == run.status == "sent" and run.agent_task_id is None
+            part = run.delivery_state["targets"][0]["parts"][0]
+            assert part["status"] == "sent" and part["message_id"] == "synthetic"
+        assert (await canonical_delivery.tick(d.due))["enqueued"] == 0
+        assert await JobManager.claim_job(job.id) is None
+        d.send.assert_awaited_once()
 
 
-async def test_failed_delivery_stops_for_review_and_reattempt_reuses_run_row(monkeypatch):
-    """A delivery nobody received is not retried blindly; a new attempt reuses the run row.
-
-    The legacy path cannot tell a rejection from a lost acknowledgement, so the
-    dispatcher records a terminal "outcome unconfirmed" failure instead of an
-    automatic retry. A later attempt for the same (schedule, period) — an
-    operator decision — must reuse the digest_runs row (unique constraint) and
-    actually deliver.
-    """
-    from app.channels import registry as registry_module
-
-    attempts: list[str] = []
-
-    class FlakyChannel:
-        async def send(self, chat_id, text, parse_mode=None):
-            attempts.append(text)
-            if len(attempts) == 1:
-                return {"success": False, "error": "temporary upstream failure"}
-            return {"success": True, "message_id": 999}
-
-    async def fake_summarize(data):
-        return "Сводка", {"model": "test-model"}
-
-    monkeypatch.setattr(registry_module, "get_channel", lambda name: FlakyChannel())
-    monkeypatch.setattr(registry_module.settings, "TELEGRAM_DIGEST_CHANNEL_ID", "@chan")
-    monkeypatch.setattr(registry_module.settings, "MAX_CHANNEL_ID", "")
-    monkeypatch.setattr(builder, "_summarize", fake_summarize)
-
-    schedule = await make_schedule(
-        name=SCHEDULE_NAME,
-        cron_expr="0 9 * * *",
-        job_type="digest",
-        payload={"period": "day"},
-        is_active=True,
-    )
-
-    await enqueue_legacy_job(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
-    assert await dispatch_digest(schedule) == 1
-    assert len(attempts) == 1
-
-    (failed,) = await Job.objects.filter(job_type="digest")
-    assert failed.status == "failed" and outcome_unconfirmed(failed.error)
-    assert failed.attempts == 1
-    assert (await schedule_rows.get(id=schedule.id)).last_status == "failed"
-
-    run = await DigestRun.objects.get(agent_task_id=schedule.id)
-    assert run.status == "failed"
-
-    # No automatic retry: nothing is left to drain and nothing else went out.
-    assert await dispatch_digest(schedule) == 0
-    assert len(attempts) == 1
-
-    # Explicit re-attempt for the same period: a new job, the same run row.
-    await enqueue_legacy_job(job_type="digest", payload={"period": "day"}, agent_task_id=schedule.id)
-    assert await dispatch_digest(schedule) == 1
-
-    assert len(attempts) == 2  # second attempt really went out
-    retried = max(await Job.objects.filter(job_type="digest"), key=lambda job: job.id)
-    assert retried.id != failed.id and retried.status == "done"
-    assert (await Job.objects.get(id=failed.id)).status == "failed"
-
-    runs = await DigestRun.objects.filter(agent_task_id=schedule.id)
-    assert len(runs) == 1 and runs[0].status == "sent"
+async def test_handler_rejects_unknown_period(workspace, digest_delivery):
+    with workspace.scope():
+        result = await handle_digest({"period": "hour"})
+        assert result["status"] == "failed" and "hour" in result["error"]
+        digest_delivery.send.assert_not_awaited()
 
 
-async def test_once_task_is_deactivated_after_trigger():
-    """A @once schedule enqueues once and is deactivated, not rescheduled."""
-    due = datetime.now(timezone.utc) - timedelta(minutes=1)
-    schedule = await make_schedule(
-        name=ONCE_NAME,
-        cron_expr="@once",
-        job_type="digest",
-        payload={"period": "day"},
-        is_active=True,
-        next_run_at=due,
-    )
+@pytest.mark.parametrize("outcome", ["rejected", "uncertain"])
+async def test_failed_delivery_stops_for_review_and_retains_one_snapshot(workspace, digest_delivery, outcome):
+    d = digest_delivery
+    d.send.return_value = {"outcome": outcome}
+    with workspace.scope():
+        preview = await request(d)
+        assert (await request(d, "confirm", preview["confirmation"]))["enqueued"]
+        assert (await dispatch(d))["status"] == "failed"
+        assert (await request(d, "confirm", preview["confirmation"]))["status"] == "hold"
+        assert (await canonical_delivery.tick(d.due + timedelta(days=1)))["enqueued"] == 0
+        async with async_session_maker() as db:
+            job = (await db.scalars(select(Job).filter_by(tenant_id=d.tenant))).one()
+            assert job.status == "failed" and job.attempts == job.max_attempts == 1
+            receipt = await db.get(DigestDeliveryReceipt, job.id)
+            assert receipt.state == "hold"
+            batch = (await db.scalars(select(DigestSubscriptionBatch).filter_by(subscription_id=d.sid))).one()
+            run = (await db.scalars(select(DigestRun).filter_by(tenant_id=d.tenant))).one()
+            assert batch.run_id == run.id and batch.delivery_job_id == job.id
+            assert run.delivery_state["targets"][0]["parts"][0]["status"] == outcome
+        assert await JobManager.claim_job(job.id) is None
+        d.send.assert_awaited_once()
 
-    stats = await tick_tenant(schedule.tenant_id)
-    assert stats["enqueued"] == 1
 
-    refreshed = await schedule_rows.get(id=schedule.id)
-    assert refreshed.is_active is False
-    assert refreshed.next_run_at is None
-    assert refreshed.last_status == "queued"
-
-    # A second tick must not enqueue again (task is inactive, no next run)
-    stats2 = await tick_tenant(schedule.tenant_id)
-    assert stats2["enqueued"] == 0
+async def test_confirmed_oneoff_consumes_the_scheduled_window_once(workspace, digest_delivery):
+    d = digest_delivery
+    with workspace.scope():
+        view = await request(d)
+        assert (await request(d, "confirm", view["confirmation"]))["enqueued"]
+        assert (await request(d, "confirm", view["confirmation"]))["status"] == "pending"
+        assert (await canonical_delivery.tick(d.due))["enqueued"] == 0
+        assert (await dispatch(d))["status"] == "done"
+        assert (await request(d, "confirm", view["confirmation"]))["status"] == "sent"
+        assert (await canonical_delivery.tick(d.due))["enqueued"] == 0
+        d.send.assert_awaited_once()

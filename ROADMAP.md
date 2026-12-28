@@ -20,6 +20,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
+- [P22-T167](docs/tasks/p22-t167.md) Read VK posts before directory pagination and preserve partial results — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C3`
+
 
 
 

@@ -157,17 +157,26 @@ def test_telegram_workspace_grants_page_renders_sections_and_respects_can_attach
 
 def test_shell_css_pins_collapse_to_right_border_and_clears_content():
     css = (ROOT / "app/static/css/shell.css").read_text(encoding="utf-8")
+    from bs4 import BeautifulSoup
     from playwright.sync_api import sync_playwright
 
     # Measure the actual rail instead of pinning the old zero-offset declaration.
-    html = environment().get_template("web/settings.html").render(**context("account"))
+    doc = BeautifulSoup(environment().get_template("web/settings.html").render(**context("account")), "html.parser")
+    for tag in doc.select("link, script"):
+        tag.decompose()
+    doc.html["data-sidebar-collapsed"] = "true"
+    style = doc.new_tag("style")
+    style.string = "\n".join(
+        (ROOT / f"app/static/css/{layer}.css").read_text(encoding="utf-8")
+        for layer in ("theme", "ui", "shell", "work-redesign", "settings")
+    )
+    doc.head.append(style)
     with sync_playwright() as runtime:
         browser = runtime.chromium.launch()
-        page = browser.new_page(viewport={"width": 1280, "height": 800}, java_script_enabled=False)
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page.set_default_timeout(3500)
         page.route("**/*", lambda route: route.abort())
-        page.set_content(html.replace("<html ", '<html data-sidebar-collapsed="true" ', 1))
-        for layer in ("theme", "ui", "shell", "settings"):
-            page.add_style_tag(path=ROOT / f"app/static/css/{layer}.css")
+        page.set_content(str(doc), wait_until="domcontentloaded")
         rail = page.locator(".shell-sidebar").bounding_box()
         button = page.locator(".shell-sidebar .shell-collapse").bounding_box()
         content = page.locator(".settings-page").bounding_box()

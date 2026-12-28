@@ -200,3 +200,34 @@ async def test_access_rechecked_for_every_read(enabled_world, monkeypatch):
             await session.execute(membership.values(is_active=True))
             await session.execute(update(User).where(User.id == operator.id).values(role_id=operator.role_id))
             assert await yandex_usage(session, tid, user.id) is None
+
+
+async def test_tariff_page_obeys_live_operator_policy(enabled_world):
+    from bs4 import BeautifulSoup
+
+    from app.main import create_application
+    from tests.shared.web_session import session_cookie
+
+    workspace = enabled_world.tenants[0]
+    user = enabled_world.users[1]
+    transport = httpx.ASGITransport(app=create_application())
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        client.cookies.set("session", session_cookie(user, workspace.id), domain="testserver.local")
+        url = "/web/settings?tab=tariff"
+        response = await client.get(url)
+        assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+        page = BeautifulSoup(response.text, "html.parser")
+        bar = page.select_one("#yandex-usage progress")
+        assert bar and bar["value"] == "0" and bar["max"] == "4"
+        assert "Цена не установлена" in page.select_one("#yandex-usage").get_text()
+        assert 'id="yandex-usage"' not in (await client.get("/web/settings?tab=account")).text
+        with tenant_scope(workspace.id):
+            async with async_session_maker() as db, db.begin():
+                await db.execute(
+                    update(WorkspaceConnection)
+                    .where(WorkspaceConnection.tenant_id == workspace.id, WorkspaceConnection.provider_id == PROVIDER)
+                    .values(config={"access": "superuser", "daily_limit": 4})
+                )
+        hidden = await client.get(url)
+        assert hidden.status_code == 200 and 'id="account-tariff"' in hidden.text
+        assert 'id="yandex-usage"' not in hidden.text and "Поиск Яндекса" not in hidden.text

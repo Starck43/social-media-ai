@@ -331,6 +331,7 @@ async def test_vk_resume_inside_opaque_page_without_skipping_a_tied_post(monkeyp
 
     def source():
         value = _source(SourceType.SEARCH, "search")
+        value.last_checked = None
         value.params.update(query="phrase", collection={"limit": 2})
         return value
 

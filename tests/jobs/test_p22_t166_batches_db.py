@@ -17,7 +17,7 @@ from app.models.tenancy.service_plan import SearchDailyUsage, ServicePlanPolicy,
 from app.services.social.base import BaseClient
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
-from app.services.task_search_batches import SEARCH_COUNTERS, action, allowance, report
+from app.services.task_search_batches import SEARCH_COUNTERS, _cursor, action, allowance, report
 from app.services.tenancy.service_plan_policy import ServicePlanPolicyError
 from tests.jobs.test_p22_t165_schedule_db import _execute, _jobs, _notifications, _oauth, _tick
 
@@ -110,8 +110,17 @@ async def test_manual_ordinary_high_volume(lane, monkeypatch):
     with lane.scope():
         await action(lane.task, ref.revision, run.run_id, "continue")
     _, second = await _jobs(lane)
+    async with async_session_maker() as db:
+        first = await db.get(TaskSearchBatch, run.run_id)
+        assert _cursor(first) == {"transferred_to": second.id}
+        assert first.snapshot["counts"]["saved"] == 100 and "сохранено 100" in report(first)
+        active = _cursor(await db.get(TaskSearchBatch, second.id))
+        assert len(active["seen"]) == 100 and next(iter(active["feeds"].values()))["offset"] == 100
     assert await _execute(lane, second) == "done"
     assert calls[-2:] == [(100, 50), (150, 50)]
+    async with async_session_maker() as db:
+        active = _cursor(await db.get(TaskSearchBatch, second.id))
+        assert len({tuple(key) for key in active["seen"]}) == 200
 
 
 async def test_sponsor_atomic_across_workspaces_midnight_downgrade_and_missing_policy(search, workspace, monkeypatch):
@@ -439,6 +448,7 @@ async def test_vk_replies_resume_only_selected_parent_and_settle_once(lane, monk
     async with async_session_maker() as db:
         complete = await db.get(TaskSearchBatch, second.id)
         assert complete.status == "complete"
+        assert _cursor(complete) == {"complete": True}
         assert complete.snapshot["counts"] == dict(requests=2, scanned=2, saved=1, comments=1, inputs=0)
         assert sorted(await db.scalars(select(CollectedItem.text).where(CollectedItem.source_id == lane.source))) == [
             "ремонт",
@@ -477,5 +487,7 @@ async def test_cancel_before_collection_allows_fresh_launch_but_cancelled_contin
         stopped = await db.get(TaskSearchBatch, continuation.id)
         trigger = await db.get(TaskTrigger, search.trigger)
         assert stopped.status == "stopped" and stopped.parent_id == started.id
+        assert len(_cursor(stopped)["seen"]) == 2
+        assert _cursor(await db.get(TaskSearchBatch, started.id)) == {"transferred_to": continuation.id}
         assert "budget" not in stopped.snapshot and calls == [(0, 2)]
         assert not trigger.enabled and trigger.next_due_at is None and trigger.search_from == search.start

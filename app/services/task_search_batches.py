@@ -200,6 +200,9 @@ async def register(session, task, run, plan, search, parent_id, *, automatic=Fal
             raise TaskRunAdmissionError("resource_unavailable")
         if bool(previous.snapshot["scheduled"]) != bool(run.trigger_id):
             raise TaskRunAdmissionError("search_waiting")
+        # Admission holds the task and parent locks. Move the sole encrypted
+        # checkpoint with the child insert, so rollback restores the parent.
+        previous.cursor_encrypted = _encode({"transferred_to": run.id})
     else:
         if parent_id is not None:
             raise TaskRunAdmissionError("search_waiting")
@@ -442,8 +445,11 @@ async def finish(session, run, batch, *, failed=False):
         "confirmed": batch.cursor["from"],
         "replies_pending": any(feed.get("replies") for feed in batch.cursor["feeds"].values()),
     }
-    batch.cursor["seen"] = sorted(batch.seen)
-    row.cursor_encrypted = _encode(batch.cursor)
+    if status == "complete":
+        row.cursor_encrypted = _encode({"complete": True})
+    else:
+        batch.cursor["seen"] = sorted(batch.seen)
+        row.cursor_encrypted = _encode(batch.cursor)
     if status in (*WAIT, "automatic", "review"):
         run.result = {**(run.result or {}), "coverage": "partial"}
         if run.trigger_id:

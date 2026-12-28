@@ -372,8 +372,8 @@ async def test_vk_replies_resume_only_selected_parent_and_settle_once(lane, monk
         credential = await db.get(UserCredential, lane.pin)
         credential.meta = {
             **credential.meta,
-            "vk_method_grants": [*credential.meta["vk_method_grants"], "wall.getComments"],
-            "vk_method_scopes": {**credential.meta["vk_method_scopes"], "wall.getComments": []},
+            "vk_method_grants": [*credential.meta["vk_method_grants"], "wall.getComments", "newsfeed.search"],
+            "vk_method_scopes": {**credential.meta["vk_method_scopes"], "wall.getComments": [], "newsfeed.search": []},
         }
     step = lane.plan["steps"][0]
     del step["max_items"]

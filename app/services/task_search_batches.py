@@ -386,8 +386,10 @@ async def finish(session, run, batch, *, failed=False):
                 status = "more"
     if failed and any(step.get("status") == "started" for step in steps.values()):
         status = "review"
-    if status == "more" and budget.get("automatic") and (batch.counts["scanned"] or batch.cursor.get("discovery")):
-        status = "automatic"
+    if status == "more" and budget.get("automatic"):
+        original = _cursor(row)
+        if any(original.get(key) != batch.cursor.get(key) for key in ("from", "feeds", "discovery")):
+            status = "automatic"
     row.status = status
     row.snapshot = {
         **row.snapshot,

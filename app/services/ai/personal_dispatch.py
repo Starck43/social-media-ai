@@ -42,3 +42,24 @@ async def validate_personal_dispatch(client):
         or fresh.provider.get_api_key() != client.api_key
     ):
         raise PermissionError("Provider configuration changed; reload before dispatch")
+
+
+async def validate_unmetered_task_dispatch(execution):
+    """Recheck task authority before HTTP when the billing manager is not invoked."""
+    from app.core.database import async_session_maker
+    from app.core.permissions import get_current_user
+    from app.jobs.progress import current_claim
+    from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
+    from app.models.managers.personal_llm_billing_manager import _check_task_dispatch
+
+    claim = current_claim()
+    if claim is None or claim.job_type != "task.execute":
+        return
+    actor = get_current_user()
+    async with async_session_maker() as db:
+        try:
+            owner = await _check_task_dispatch(db, current_tenant_id(), getattr(actor, "id", None), execution or {})
+        except PersonalBillingUnavailable as exc:
+            raise PermissionError("task_authorization_lost") from exc
+        if owner != current_catalog_owner_id():
+            raise PermissionError("task_authorization_lost")

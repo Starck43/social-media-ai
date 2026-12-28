@@ -24,6 +24,9 @@ class AsyncContext:
 
 
 class Rows(list):
+    def first(self):
+        return self[0] if self else None
+
     def all(self):
         return list(self)
 
@@ -93,7 +96,7 @@ def _patch_list_dependencies(monkeypatch, session, rows):
     )
     monkeypatch.setattr(hub, "_delegable", AsyncMock(return_value={1}))
     monkeypatch.setattr(hub.task_service, "_can_edit", AsyncMock(return_value=False))
-    monkeypatch.setattr(hub.task_service, "can_run", AsyncMock(return_value=False))
+    monkeypatch.setattr(hub.task_service, "can_run", AsyncMock(side_effect=lambda session, row, identity: row.id == 1))
     monkeypatch.setattr(hub, "has_permission", lambda *_a: True)
 
 
@@ -125,7 +128,8 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
     assert first["latest_run"]["status_label"] == "результат готов"
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
     assert first["delegable"] is True
-    assert first["can_run"] is False
+    assert first["can_run"] is True
+    assert page["items"][1]["can_run"] is False
     assert page["scope"] == "mine" and page["can_manage"] is True
 
 

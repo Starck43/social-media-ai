@@ -75,6 +75,10 @@ async def test_first_slice_manual_confirmation_replay_and_stop(search, workspace
     assert calls == [(0, 2), (2, 2)]
     with search.scope():
         await action(search.task, search.revision, second.id, "stop")
+        with pytest.raises(ValueError, match="search_changed"):
+            await action(search.task, search.revision, second.id, "continue")
+        with pytest.raises(ValueError, match="search_waiting"):
+            await task_run_service.admit_manual(search.task, expected_revision=search.revision, request_key="restart")
     assert (await _tick(search))["enqueued"] == 0
     async with async_session_maker() as db:
         row = await db.get(TaskSearchBatch, second.id)
@@ -335,3 +339,89 @@ async def test_missing_account_policy_never_falls_back_to_technical_defaults(sea
     async with async_session_maker() as db:
         row = await db.get(TaskSearchBatch, last.id)
         assert row.status == "policy" and not any(row.snapshot["counts"].values())
+
+
+async def test_two_workers_and_unknown_attempt_keep_one_reservation(search):
+    from app.models import Job
+    from app.services.task_run_worker import TaskRunStopped, _snapshot, project_job_status
+    from app.services.task_search_batches import Batch, begin, finish
+
+    assert (await _tick(search))["enqueued"] == 1
+    (run,) = await _jobs(search)
+    with search.scope():
+        plan, _ = _snapshot(run)
+        attempts = await asyncio.gather(begin(run, plan), begin(run, plan), return_exceptions=True)
+        (winner,) = (a for a in attempts if isinstance(a, Batch))
+        assert sum(isinstance(a, TaskRunStopped) for a in attempts) == 1
+        async with async_session_maker() as db, db.begin():
+            await db.scalar(select(Job).where(Job.id == run.job_id).with_for_update())
+            await project_job_status(db, search.tenant, run.id, run.job_id, "unknown")
+            await finish(db, run, winner)
+        async with async_session_maker() as db:
+            assert (await db.get(TaskSearchBatch, run.id)).status == "review"
+            usage = await db.get(SearchDailyUsage, (search.owner, datetime.fromisoformat(winner.budget["day"]).date()))
+            assert usage.usage[str(search.task)] == winner.budget["limits"]
+    assert (await _tick(search))["enqueued"] == 0 and not search.reads
+
+
+async def test_vk_replies_resume_only_selected_parent_and_settle_once(lane, monkeypatch):
+    from app.models.identity.user_credential import UserCredential
+    from app.services.task_parameters import parse_collection_parameters
+
+    async with async_session_maker() as db, db.begin():
+        credential = await db.get(UserCredential, lane.pin)
+        credential.meta = {
+            **credential.meta,
+            "vk_method_grants": [*credential.meta["vk_method_grants"], "wall.getComments"],
+            "vk_method_scopes": {**credential.meta["vk_method_scopes"], "wall.getComments": []},
+        }
+    step = lane.plan["steps"][0]
+    del step["max_items"]
+    step["parameters"] = dict(
+        window={"type": "rolling", "days": 2},
+        collection=parse_collection_parameters(
+            {"content_types": ["posts", "comments"], "queries": ["ремонт"], "limit": 10}
+        ),
+    )
+    now = int((datetime.now(timezone.utc) - timedelta(hours=2)).timestamp())
+    calls = []
+
+    async def fake(_client, method, params, **kwargs):
+        assert kwargs["form_data"]
+        if method == "wall.get":
+            posts = [
+                dict(id=n, owner_id=-101, date=now, text=text, comments=dict(count=2))
+                for n, text in ((1, "ремонт"), (2, "отдых"))
+            ]
+            return {"response": {"count": 2, "items": posts}}
+        assert method == "wall.getComments" and params["post_id"] == 1 and params["count"] == 1
+        offset = params["offset"]
+        calls.append(offset)
+        return {
+            "response": {"count": 2, "items": [dict(id=101 + offset, from_id=55, date=now, text=f"ремонт {offset}")]}
+        }
+
+    monkeypatch.setattr(BaseClient, "_make_request", fake)
+    with lane.scope():
+        ref = await execution_plan_service.publish(lane.task, lane.ref.task_version, json.dumps(lane.plan))
+        await action(lane.task, ref.revision, 0, "options", {"comments": 1})
+        run = await task_run_service.admit_manual(lane.task, expected_revision=ref.revision, request_key="comments")
+    assert await _execute(lane, run) == "done"
+    async with async_session_maker() as db:
+        first = await db.get(TaskSearchBatch, run.run_id)
+        assert first.status == "unknown" and "не все комментарии" in report(first)
+        assert first.snapshot["counts"] == dict(requests=2, scanned=2, saved=2, comments=1, inputs=0)
+    with lane.scope():
+        await action(lane.task, ref.revision, run.run_id, "continue")
+    _, second = await _jobs(lane)
+    assert await _execute(lane, second) == "done"
+    assert calls == [0, 1]
+    async with async_session_maker() as db:
+        complete = await db.get(TaskSearchBatch, second.id)
+        assert complete.status == "complete"
+        assert complete.snapshot["counts"] == dict(requests=2, scanned=2, saved=1, comments=1, inputs=0)
+        assert sorted(await db.scalars(select(CollectedItem.text).where(CollectedItem.source_id == lane.source))) == [
+            "ремонт",
+            "ремонт 0",
+            "ремонт 1",
+        ]

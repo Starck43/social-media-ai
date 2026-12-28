@@ -85,7 +85,14 @@ async def accounts(personal):
             )
             for i in (0, 1)
         ]
-        db.add_all(users)
+        reviewer = User(
+            username=tag,
+            email=f"{tag}@example.invalid",
+            hashed_password="synthetic",
+            role_id=await db.scalar(select(PlatformRole.id).where(PlatformRole.codename == "admin")),
+            is_active=True,
+        )
+        db.add_all([*users, reviewer])
         await db.flush()
         platform = await db.scalar(select(Platform.id).where(Platform.platform_type == PlatformType.VK))
         cases = []
@@ -183,7 +190,7 @@ async def accounts(personal):
                         PersonalBillingCutover(
                             account_id=account.id,
                             effective_at=datetime.combine(now.date(), time.min, timezone.utc),
-                            reviewed_by_user_id=owner.id,
+                            reviewed_by_user_id=reviewer.id,
                             review_version="clean-midnight-v1",
                         ),
                         PersonalLLMBoundPolicy(
@@ -195,7 +202,7 @@ async def accounts(personal):
                             max_input_tokens=63,
                             max_output_tokens=1,
                             request_mode="text_only",
-                            reviewed_by_user_id=owner.id,
+                            reviewed_by_user_id=reviewer.id,
                         ),
                         PersonalLLMBudgetDay(account_id=account.id, unresolved_count=0, **day),
                     ]
@@ -242,7 +249,7 @@ async def launch(case, scheduled):
                 "source_ids": [case.source.id],
                 "vk_access": vk,
                 "scenario_id": case.scenario.id,
-                "trigger": {"type": "schedule", "cron": "0 9 * * *"} if scheduled else {"type": "manual"},
+                "trigger": {"type": "schedule", "cron": "0 9 * * *"} if scheduled else {"type": "once"},
             },
             "collect_before_analyze": True,
         },

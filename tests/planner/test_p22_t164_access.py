@@ -158,8 +158,8 @@ async def test_revoked_grant_membership_and_other_tasks(workspace, shared):
         assert (await task_run_service.get_receipt(receipt.run_id)).task_id == shared.id
         with pytest.raises(PermissionError):
             await task_run_service.admit_manual(shared.id, expected_revision=1, request_key="queue")
-    async with async_session_maker() as db, db.begin(), pytest.raises(PermissionError):
-        with tenant_scope(workspace.tenants[0].id):
+    async with async_session_maker() as db, db.begin():
+        with tenant_scope(workspace.tenants[0].id), pytest.raises(PermissionError):
             actual = await db.get(TaskRun, receipt.run_id)
             plan, _ = _snapshot(actual)
             await _authorize_step(db, actual, plan, plan.steps[0], {})

@@ -19,7 +19,7 @@ No open items.
 
 ### Priority P1
 
-- [P22-T175](docs/tasks/p22-t175.md) Settings navigation, tariff and Yandex usage — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
+- [P22-T175](docs/tasks/p22-t175.md) Settings navigation, tariff and Yandex usage — **READY** · Codex · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
 
 
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`

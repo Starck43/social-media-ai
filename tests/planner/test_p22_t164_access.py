@@ -17,16 +17,20 @@ from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
+from app.jobs.claim_outcomes import JobClaim
 from app.models import CollectedItem, Source, TenantUser, WorkspaceRole
 from app.models.identity.user_credential import UserCredential
+from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun, TaskTrigger
 from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, task_service
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_query_edit import QueryEdit
 from app.services.task_run_admission import task_run_service
+from app.services.task_run_social import scheduled_search_start
 from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import _authorize_step, _snapshot
+from app.services.task_search_recovery import hold_search, record_coverage
 from app.services.workspace.task_hub import sync_collaborators
 from app.services.workspace.task_results_view import task_results_payload
 from app.web.task_editor import load_editor_task
@@ -289,3 +293,71 @@ async def test_web_invitation_then_settings(workspace, shared):
                 shared.id, revision=2, expected_version=current.version, enabled=True
             )
             assert resumed.enabled and resumed.next_due_at is not None
+
+
+async def test_query_change_discards_live_search_cursor_and_retains_previous_receipt(workspace, shared):
+    """A historical coverage marker cannot resume or skip a new search."""
+    tenant_id = workspace.tenants[0].id
+    current = await grant(workspace, shared, run=True, edit=True)
+    with workspace.scope():
+        trigger = await task_trigger_service.configure(
+            current.id, revision=1, expected_version=current.version, enabled=True
+        )
+    old_due = trigger.next_due_at - timedelta(days=20)
+    with tenant_scope(tenant_id):
+        async with async_session_maker() as db, db.begin():
+            (await db.get(TaskTrigger, trigger.trigger_id)).next_due_at = old_due
+        assert (await task_trigger_service.tick(tenant_id, old_due))["enqueued"] == 1
+        async with async_session_maker() as db:
+            prior = (await db.scalars(select(TaskRun).filter_by(task_id=shared.id))).one()
+        claim = JobClaim.capture(await JobManager.claim_job(prior.job_id))
+        # Supply local provider coverage at the worker boundary, then let the
+        # real job completion project it into the trigger's rolling cursor.
+        coverage = {"lane": "scheduled_search", "status": "done", "covered_to": old_due.isoformat(), "exhausted": True}
+        result = {"steps": {"read_posts": {"status": "done", "sources": [coverage]}}, "search_ready": ["read_posts"]}
+        async with async_session_maker() as db, db.begin():
+            (await db.get(TaskRun, prior.id)).result = result
+        await JobManager().mark_done(prior.job_id, claim=claim)
+        async with async_session_maker() as db, db.begin():
+            saved = await db.get(TaskRun, prior.id)
+            assert saved.status == "done" and saved.result == result
+            plan, _, old_search = _snapshot(saved, with_search=True)
+            assert plan.social_plan["collection"]["queries"] == ["first"]
+            assert datetime.fromisoformat(old_search["from"]) < old_due
+            cursor = await db.get(TaskTrigger, trigger.trigger_id)
+            assert cursor.search_from == old_due
+            await hold_search(db, cursor, plan, cursor.next_due_at, ValueError("social_collection_limit"))
+        async with async_session_maker() as db:
+            held = await db.get(TaskTrigger, trigger.trigger_id)
+            assert held.search_hold["reason"] == "limit" and held.search_from == old_due and not held.enabled
+    with guest(workspace):
+        edited = await api.update_queries(
+            QueryEdit(expected_version=trigger.task_version, step="read_posts", queries=["new terms"]), shared.id
+        )
+        assert edited.revision == 2
+        async with async_session_maker() as db:
+            revised = await db.get(TaskTrigger, trigger.trigger_id)
+            assert not revised.enabled and revised.next_due_at is None
+            assert revised.search_hold is None and revised.search_from is None
+            assert (await db.scalars(select(TaskRun.id).filter_by(task_id=shared.id))).all() == [prior.id]
+        rearmed = await task_trigger_service.configure(
+            shared.id, revision=2, expected_version=edited.task_version, enabled=True
+        )
+    with tenant_scope(tenant_id):
+        async with async_session_maker() as db, db.begin():
+            # Even a late coverage replay from the old receipt is fenced.
+            previous = await db.get(TaskRun, prior.id)
+            await record_coverage(db, previous)
+            assert (await db.get(TaskTrigger, trigger.trigger_id)).search_from is None
+        assert (await task_trigger_service.tick(tenant_id, rearmed.next_due_at))["enqueued"] == 1
+        async with async_session_maker() as db:
+            previous = await db.get(TaskRun, prior.id)
+            assert previous.result == result and previous.admitted_inputs_encrypted == prior.admitted_inputs_encrypted
+            assert previous.fingerprint == prior.fingerprint and previous.status == "done"
+            fresh = (await db.scalars(select(TaskRun).filter_by(task_id=shared.id, revision=2))).one()
+            new_plan, _, new_search = _snapshot(fresh, with_search=True)
+            assert fresh.principal_id == workspace.other_user.id
+            assert new_plan.social_plan["collection"]["queries"] == ["new terms"]
+            expected = scheduled_search_start(new_plan, rearmed.next_due_at)
+            assert datetime.fromisoformat(new_search["from"]) == expected > old_due
+            assert (await db.get(TaskTrigger, trigger.trigger_id)).search_from == expected

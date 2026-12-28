@@ -28,7 +28,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P22-T166](docs/tasks/p22-t166.md) Plan-aware social search budgets, partial results and continuation — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C5`
-- [P22-T164](docs/tasks/p22-t164.md) Task collaborator permissions and account-owner model charges — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
+- [P22-T164](docs/tasks/p22-t164.md) Task collaborator permissions and account-owner model charges — **READY** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P1` · `C4`
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One operations proof on staging — **BLOCKED** · unassigned · — · `P1` · `C4`

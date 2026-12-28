@@ -45,7 +45,7 @@ from app.models import (
     WorkspaceRole,
 )
 from app.models.managers.job_manager import JobManager
-from app.models.planner import TaskRun
+from app.models.planner import TaskRun, TaskTrigger
 from app.models.tenancy.service_plan import ServicePlanPolicy, UserServicePlan
 from app.services.ai.atomic_admission import AtomicLLMAdmissionService
 from app.services.ai.budget_admission import BudgetAdmissionDenied
@@ -61,6 +61,7 @@ from app.services.ai.settlement import LLMSettlementService
 from app.services.execution_plan_contracts import Binding, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, task_service
 from app.services.task_execution_plans import execution_plan_service
+from app.services.task_query_edit import QueryEdit, edit_queries
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from app.services.task_run_worker import _authorize_step, _snapshot
@@ -252,6 +253,7 @@ async def accounts(personal):
 
 async def launch(case, scheduled):
     vk = {"mode": "api"}
+    delegated_schedule = scheduled and case.owner.id != case.maria.id
     plan = map_social_plan(
         {
             "task_plan": {
@@ -259,6 +261,7 @@ async def launch(case, scheduled):
                 "source_ids": [case.source.id],
                 "vk_access": vk,
                 "scenario_id": case.scenario.id,
+                **({"collection": {"queries": ["original"]}} if delegated_schedule else {}),
                 "trigger": {"type": "schedule", "cron": "0 9 * * *"} if scheduled else {"type": "once"},
             },
             "collect_before_analyze": True,
@@ -276,12 +279,30 @@ async def launch(case, scheduled):
                 await task_service.set_participant(
                     task.id,
                     UpdateParticipation(
-                        expected_version=version, user_id=case.maria.id, role="collaborator", enabled=True, can_run=True
+                        expected_version=version,
+                        user_id=case.maria.id,
+                        role="collaborator",
+                        enabled=True,
+                        can_run=True,
+                        can_edit_queries=delegated_schedule,
                     ),
                 )
             ).version
+        if delegated_schedule:
+            previous = await task_trigger_service.configure(task.id, revision=1, expected_version=version, enabled=True)
+            assert previous.enabled
     case.task_id = task.id
     with actor(case.maria, case.tenant, case.role):
+        if delegated_schedule:
+            ref = await edit_queries(
+                task.id,
+                QueryEdit(expected_version=previous.task_version, step="read_posts", queries=["delegated terms"]),
+            )
+            version = ref.task_version
+            async with async_session_maker() as db:
+                paused = await db.get(TaskTrigger, previous.trigger_id)
+                assert not paused.enabled and paused.next_due_at is None and paused.revision == 2
+                assert not await db.scalar(select(TaskRun.id).filter_by(task_id=task.id))
         if scheduled:
             trigger = await task_trigger_service.configure(
                 task.id, revision=ref.revision, expected_version=version, enabled=True
@@ -299,9 +320,12 @@ async def launch(case, scheduled):
             run = (await db.scalars(select(TaskRun).where(TaskRun.task_id == task.id))).one()
             assert run.payer_user_id == case.owner.id and run.principal_id == case.maria.id
             job_id = run.job_id
-            parsed, methodology = _snapshot(run)
+            parsed, methodology, search = _snapshot(run, with_search=True)
+            if delegated_schedule:
+                assert run.revision == 2 and parsed.social_plan["collection"]["queries"] == ["delegated terms"]
+                assert search["from"] and (await db.get(TaskTrigger, run.trigger_id)).principal_id == case.maria.id
             assert methodology["scenarios"][str(case.scenario.id)]["text_llm_model_id"] == case.model.id
-            assert (await _authorize_step(db, run, parsed, parsed.steps[0], {}))[2] == case.owner.id
+            assert (await _authorize_step(db, run, parsed, parsed.steps[0], {}, search))[2] == case.owner.id
     case.claim = JobClaim.capture(await JobManager.claim_job(job_id, now=trigger.next_due_at if scheduled else None))
     case.version = version
 
@@ -393,7 +417,7 @@ async def test_concurrent_actor_separate_accounts(monkeypatch, personal, schedul
         pytest.skip("Immutable ledger requires disposable PostgreSQL")
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", personal)
-    methods = ["wall.get", "groups.getById", "users.get"]
+    methods = ["wall.get", "groups.getById", "users.get", "newsfeed.search"]
     monkeypatch.setattr(settings, "VK_SERVICE_KEY", "synthetic")
     monkeypatch.setattr(settings, "VK_SERVICE_METHOD_GRANTS", methods)
     monkeypatch.setattr(settings, "VK_SERVICE_METHOD_SCOPES", {method: [] for method in methods})
@@ -429,7 +453,12 @@ async def test_concurrent_actor_separate_accounts(monkeypatch, personal, schedul
         await task_service.set_participant(
             current.id,
             UpdateParticipation(
-                expected_version=current.version, user_id=delegated.maria.id, role="collaborator", enabled=False
+                expected_version=current.version,
+                user_id=delegated.maria.id,
+                role="collaborator",
+                enabled=scheduled,
+                can_edit_queries=scheduled,
+                can_run=False,
             ),
         )
     with pytest.raises(BudgetAdmissionDenied, match="authorization"):
@@ -477,3 +506,43 @@ async def test_concurrent_actor_separate_accounts(monkeypatch, personal, schedul
                 else:
                     budget = await db.scalar(select(LLMBudgetDay).where(LLMBudgetDay.tenant_id == case.tenant.id))
                 assert budget.reserved_usd == 0 and budget.settled_usd == Decimal("0.001")
+
+    if scheduled:
+        await check_revoked_schedule(delegated, admissions[0])
+
+
+async def check_revoked_schedule(case, admission):
+    """Leave edit rights in place but revoke run rights before the next due time."""
+    tenant_id = case.tenant.id
+    with tenant_scope(tenant_id):
+        # A busy run would mask the denial as an overlap. Finish the paid job first.
+        await JobManager().mark_done(case.claim.job_id, claim=case.claim)
+        async with async_session_maker() as db:
+            trigger = (await db.scalars(select(TaskTrigger).filter_by(task_id=case.task_id))).one()
+            previous = (await db.scalars(select(TaskRun).filter_by(task_id=case.task_id))).one()
+            assert previous.status == "done" and trigger.enabled and trigger.principal_id == case.maria.id
+        assert await task_trigger_service.tick(tenant_id, trigger.next_due_at) == {"due": 1, "failed": 1, "enqueued": 0}
+        async with async_session_maker() as db:
+            after = await db.get(TaskTrigger, trigger.id)
+            assert after.next_due_at > trigger.next_due_at
+            assert (await db.scalars(select(TaskRun.id).filter_by(task_id=case.task_id))).all() == [previous.id]
+            assert (await db.scalars(select(LLMDispatchReceipt.dispatch_id).filter_by(tenant_id=tenant_id))).all() == [
+                admission.dispatch_id
+            ]
+    with actor(case.maria, case.tenant, case.role):
+        current = await task_service.get(case.task_id)
+        with pytest.raises(PermissionError, match="task_run_denied"):
+            await task_trigger_service.configure(
+                case.task_id, revision=2, expected_version=current.version, enabled=True
+            )
+    with actor(case.owner, case.tenant, "owner"):
+        stopped = await task_trigger_service.configure(
+            case.task_id, revision=2, expected_version=current.version, enabled=False
+        )
+        assert not stopped.enabled
+        resumed = await task_trigger_service.configure(
+            case.task_id, revision=2, expected_version=stopped.task_version, enabled=True
+        )
+        assert resumed.enabled
+        async with async_session_maker() as db:
+            assert (await db.get(TaskTrigger, trigger.id)).principal_id == case.owner.id

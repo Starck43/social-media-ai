@@ -856,13 +856,8 @@ html[data-sidebar-collapsed="true"] .shell-sidebar {
 
 html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand {
 	justify-content: center;
-	padding-inline: 0;
-}
-
-html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-mark {
-	width: 36px;
-	height: 36px;
-	border-radius: var(--ui-radius-control);
+	gap: 0;
+	padding: 4px 0 14px;
 }
 
 html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name {
@@ -873,7 +868,16 @@ html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name {
 	overflow: hidden;
 }
 
+html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account-row {
+	justify-content: center;
+}
+
+html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account {
+	flex: 0 0 auto;
+}
+
 html[data-sidebar-collapsed="true"] .shell-sidebar .shell-account-trigger {
+	display: flex;
 	width: 36px;
 	height: 36px;
 	min-width: 36px !important;
@@ -1244,11 +1248,11 @@ dialog.shell-dialog {
 }
 
 /* Dialog mock visual language for the persistent rail and its icon controls. */
-.shell-brand { display:flex; align-items:center; gap:10px; padding:4px 0 14px 10px; color:var(--color-text); font:600 .9375rem var(--cn-sans, ui-sans-serif, system-ui, sans-serif); }
-.shell-brand-mark { display:grid; place-items:center; width:30px; height:30px; border-radius:var(--ui-radius-control); background:var(--ui-accent); color:var(--color-surface); }
-.shell-brand-mark .ui-icon { width:16px; height:16px; }
+.shell-brand { display:flex; align-items:center; gap:10px; padding:4px 0 14px 4px; color:var(--color-text); font:600 .9375rem var(--cn-sans, ui-sans-serif, system-ui, sans-serif); }
+.shell-brand-mark { display:grid; place-items:center; flex-shrink:0; width:36px; height:36px; border-radius:var(--ui-radius-control); background:var(--ui-accent); color:var(--color-surface); }
+.shell-brand-mark .ui-icon { width:18px; height:18px; }
 .shell-brand-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand { justify-content:center; padding-inline:0; }
+html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand { justify-content:center; gap:0; padding:4px 0 14px; }
 html[data-sidebar-collapsed="true"] .shell-sidebar .shell-brand-name { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
 .shell-daily-nav > a, .shell-unavailable { gap:10px; border-radius:var(--ui-radius-card); font-size:.8625rem; }
 .shell-daily-nav > a .ui-icon, .shell-unavailable .ui-icon { width:18px; height:18px; color:currentColor; }
@@ -1391,25 +1395,34 @@ body:not([data-embedded="1"]) .shell-content > :not([hidden]) {
 
 @media (min-width: 64rem) {
     body:not([data-embedded="1"]) .shell-content:has(
-        :is(.task-workspace-grid, .source-workspace-grid, .scenario-workspace-grid, .today-workspace-grid).has-open-sidebar,
-        .empty-services-layout:has(.empty-services-sidebar:not([hidden]))
+        .task-workspace-grid.has-open-sidebar,
+        .source-workspace-grid.has-open-sidebar,
+        .scenario-workspace-grid.has-open-sidebar,
+        .today-workspace-grid.has-open-sidebar,
+        .empty-services-layout .empty-services-sidebar:not([hidden])
     ) {
         padding-left: 24px;
         padding-right: 20px;
     }
 
     html[data-sidebar-collapsed="true"] body:not([data-embedded="1"]) .shell-content:has(
-        :is(.task-workspace-grid, .source-workspace-grid, .scenario-workspace-grid, .today-workspace-grid).has-open-sidebar,
-        .empty-services-layout:has(.empty-services-sidebar:not([hidden]))
+        .task-workspace-grid.has-open-sidebar,
+        .source-workspace-grid.has-open-sidebar,
+        .scenario-workspace-grid.has-open-sidebar,
+        .today-workspace-grid.has-open-sidebar,
+        .empty-services-layout .empty-services-sidebar:not([hidden])
     ) {
         padding-left: 36px;
     }
 
     body:not([data-embedded="1"]) .shell-content:has(
-        :is(.task-workspace-grid, .source-workspace-grid, .scenario-workspace-grid, .today-workspace-grid).has-open-sidebar,
-        .empty-services-layout:has(.empty-services-sidebar:not([hidden]))
+        .task-workspace-grid.has-open-sidebar,
+        .source-workspace-grid.has-open-sidebar,
+        .scenario-workspace-grid.has-open-sidebar,
+        .today-workspace-grid.has-open-sidebar,
+        .empty-services-layout .empty-services-sidebar:not([hidden])
     ) > :not([hidden]) {
-        max-width: 120rem;
+        max-width: 160rem;
     }
 
     :is(.task-workspace-grid, .source-workspace-grid, .scenario-workspace-grid, .today-workspace-grid) {

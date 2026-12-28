@@ -1,49 +1,37 @@
-"""Population step: the task's own search resolved into task-owned lanes.
+"""Population discovery and canonical VK search on the current installation.
 
-The contract these tests pin:
-
-1. the per-phrase search results combine by the intent's `queries_match`:
-   `any` is the union, `all` is the intersection by entity id;
-2. an empty discovery declaration is a no-op — no provider call, no write;
-3. the declared city id reaches the search call unchanged, and a bare city
-   name is resolved once (an unresolvable name is `population_city_unknown`,
-   never a city-less search);
-4. a provider failure is a NAMED PopulationError (`api_1051`,
-   `population_auth_required`), never "nothing found";
-5. a provider that cannot search a kind is not called — the gap is reported;
-6. at the database, every found entity becomes a task-owned lane through the
-   shared lane-import rules (reuse of an existing workspace source, refusal of
-   another task's lane, idempotent re-runs), and a dry run writes nothing;
-7. the step writes one `collection_lane_runs` evidence row per run with the
-   counts, the bound and — when blocked — the error code.
-
-Provider calls are mocked in every test; no test touches the network. The
-group 6–7 tests run against the real database and are `pytest.mark.tenancy`.
+Unit cases retain the read-only intent planner's matching, city and error
+contracts. The database cases exercise editor preview and an admitted run
+through the dispatcher. Discovered walls are transient reads. Their posts
+belong to the authorized search source bound to the task revision.
 """
 
 from __future__ import annotations
 
-import secrets
-import uuid
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
+from starlette.datastructures import FormData
 
 from app.core.database import async_session_maker
-from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import CollectionLaneRun, Platform, PlatformRole, Source, Tenant, User
+from app.jobs import dispatcher
+from app.models import CollectedItem, Source
+from app.models.managers.job_manager import JobManager
+from app.models.planner import TaskPlanBinding, TaskRun
+from app.models.planner.task_run import TaskSearchBatch
 from app.services.collection.intent import CollectionIntent, parse_collection_intent
 from app.services.collection.population import PopulationError, resolve_population
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.social.base import BaseClient
+from app.services.task_run_admission import task_run_service
 from app.types import SourceType
-from scripts.migrations.schedule_links import get_schedule_sources
-from tests.shared.legacy_schedules import schedule_rows
-from tests.shared.legacy_task_creation import create_legacy_schedule
-from tests.shared.legacy_task_deletion import delete_legacy_schedule
-from tests.shared.platform_catalog import shared_platform
+from app.web.task_editor import editor_discovery, social_plan
+
+pytest_plugins = ("tests.jobs.test_p22_t167_vk_phrase_db",)
 
 # --- shared fakes (no database) ----------------------------------------------
 
@@ -119,8 +107,8 @@ def _source_row(source_id: int, external_id: str, owner_task_id: int | None = No
     )
 
 
-async def _resolve(task, intent, *, platform: str = "vk", dry_run: bool = True, job_id: int | None = None):
-    return await resolve_population(task=task, intent=intent, platform=platform, dry_run=dry_run, job_id=job_id)
+async def _resolve(task, intent, *, platform: str = "vk"):
+    return await resolve_population(task=task, intent=intent, platform=platform, dry_run=True, job_id=None)
 
 
 # --- phrase combination (no database) ----------------------------------------
@@ -303,7 +291,7 @@ async def test_a_dry_run_reports_what_would_be_created(monkeypatch) -> None:
     _patch_provider(monkeypatch, client)
     _patch_workspace_sources(monkeypatch)
 
-    result = await _resolve(_task(), _intent(), dry_run=True)
+    result = await _resolve(_task(), _intent())
 
     assert result.dry_run and result.ran
     assert len(result.entities) == 3
@@ -316,212 +304,166 @@ async def test_a_dry_run_reports_what_would_be_created(monkeypatch) -> None:
     assert result.linked_source_ids == ()
 
 
-# --- population against the database -----------------------------------------
+# --- canonical search against PostgreSQL -------------------------------------
 
 
 @pytest.fixture
-async def workspace():
-    slug = f"population{secrets.token_hex(4)}"
-    async with async_session_maker() as session, session.begin():
-        role_id = (await session.execute(select(PlatformRole.id).where(PlatformRole.codename == "user"))).scalar_one()
-        holder = User(
-            username=slug,
-            email=f"{slug}@example.invalid",
-            hashed_password="synthetic-not-a-password",
-            role_id=role_id,
-            is_active=True,
+async def directory(phrase, monkeypatch):
+    """Reuse the isolated editor fixture and replace only the VK HTTP responses."""
+    phrase.anchor = phrase.plan["bindings"][0]["resource_id"]
+    phrase.blocked = False
+
+    async def vk_http(_client, method, params, **kwargs):
+        assert params["access_token"] == "test-access-1" and kwargs["form_data"]
+        phrase.calls.append(method)
+        if method in {"newsfeed.search", "users.search", "groups.search"}:
+            assert params["q"] == "ремонт" and params["offset"] == 0
+            if method == "newsfeed.search":
+                return {"response": {"items": [], "count": 0, "total_count": 0}}
+            if phrase.blocked:
+                return {"error": {"error_code": 1051, "error_msg": "private provider detail"}}
+            if method == "users.search":
+                items = [{"id": 12345, "first_name": "Иван"}]
+            else:
+                items = [{"id": 113075242, "name": "Древиз"}, {"id": 999, "name": "Киров"}]
+            return {"response": {"items": items, "count": len(items)}}
+        if method == "users.get":
+            assert params["user_ids"] == "12345"
+            return {"response": [{"id": 12345, "is_closed": False}]}
+        if method == "groups.getById":
+            group_id = int(params["group_id"])
+            assert group_id in {113075242, 999}
+            return {"response": {"groups": [{"id": group_id, "is_closed": 0}]}}
+        assert method == "wall.get"
+        owner = int(params["owner_id"])
+        assert owner in {12345, -113075242, -999}
+        post = {"id": 1, "owner_id": owner, "date": params["end_time"] - 1, "text": f"ремонт {owner}"}
+        return {"response": {"items": [post], "count": 1}}
+
+    monkeypatch.setattr(BaseClient, "_make_request", vk_http)
+    return phrase
+
+
+async def _run(case, key, *, expected="done"):
+    with case.scope():
+        run = await task_run_service.admit_manual(case.task, expected_revision=case.ref.revision, request_key=key)
+    with tenant_scope(case.tenant):
+        claim = await JobManager.claim_job(run.job_id)
+        assert claim is not None
+        assert (await dispatcher._execute_claimed(claim))["status"] == expected, case.calls
+    return run.run_id
+
+
+async def _storage(case):
+    async with async_session_maker() as db:
+        sources = (await db.scalars(select(Source).where(Source.tenant_id == case.tenant))).all()
+        assert {s.id for s in sources} == {case.source, case.anchor}
+        anchor = await db.get(Source, case.anchor)
+        assert anchor.source_type == SourceType.SEARCH
+        assert anchor.external_id == f"discovery:{case.owner}:{case.task}"
+        assert anchor.owner_user_id == case.owner and anchor.is_active
+        assert anchor.owner_task_id is None and anchor.owner_card_id is None and not anchor.lane_private
+        assert "query" not in anchor.params
+        bindings = await db.scalars(
+            select(TaskPlanBinding.source_id).where(
+                TaskPlanBinding.tenant_id == case.tenant,
+                TaskPlanBinding.task_id == case.task,
+                TaskPlanBinding.revision == case.ref.revision,
+            )
         )
-        session.add(holder)
-        await session.flush()
-        tenant = Tenant(name="Population", slug=slug, plan_holder_user_id=holder.id)
-        session.add(tenant)
-        await session.flush()
-    try:
-        yield tenant
-    finally:
-        async with async_session_maker() as session, session.begin():
-            await session.execute(delete(Tenant).where(Tenant.id == tenant.id))
-            await session.execute(delete(User).where(User.id == holder.id))
-
-
-@pytest.fixture
-async def platform():
-    existing = await Platform.objects.filter(platform_type="vk").first()
-    if existing is not None:
-        yield existing
-        return
-    created = await shared_platform("vk")
-    yield created
-
-
-@pytest.fixture
-async def task(workspace):
-    with tenant_scope(workspace.id), operator_permission_scope():
-        created = await create_legacy_schedule(
-            name=f"population-{secrets.token_hex(3)}",
-            cron_expr="0 9 * * *",
-            job_type="collect",
-            payload={},
-            is_active=True,
-            next_run_at=None,
-        )
-    yield created
-    with tenant_scope(workspace.id), operator_permission_scope():
-        await delete_legacy_schedule(created.id)
-
-
-def _patch_db_client(monkeypatch: pytest.MonkeyPatch, client) -> None:
-    from app.services.social import factory
-
-    monkeypatch.setattr(factory, "get_social_client", lambda platform: client)
-
-
-async def _load(task_id: int):
-    return await schedule_rows.filter(id=task_id).prefetch_related("sources", "sources.platform").first()
+        assert bindings.all() == [case.anchor]
+        items = await db.scalars(select(CollectedItem).where(CollectedItem.tenant_id == case.tenant))
+        return sorted((row.source_id, row.external_id, row.id) for row in items)
 
 
 @pytest.mark.tenancy
-async def test_population_creates_task_owned_lanes_and_links_the_task(workspace, task, platform, monkeypatch) -> None:
-    client = _client(groups=[_group_row(113075242), _group_row(999)], users=[_user_row(12345)])
-    _patch_db_client(monkeypatch, client)
+@pytest.mark.parametrize("phrase", [False], indirect=True)
+class TestCanonicalPopulation:
+    async def test_discovered_walls_store_posts_under_the_bound_search_source(self, directory):
+        await _run(directory, "first")
+        assert directory.calls == [
+            "newsfeed.search",
+            "users.search",
+            "users.get",
+            "wall.get",
+            "groups.search",
+            "groups.getById",
+            "wall.get",
+            "groups.getById",
+            "wall.get",
+        ]
+        items = await _storage(directory)
+        assert [(source, post) for source, post, _ in items] == [
+            (directory.anchor, "-113075242_1"),
+            (directory.anchor, "-999_1"),
+            (directory.anchor, "12345_1"),
+        ]
 
-    with tenant_scope(workspace.id), operator_permission_scope():
-        result = await _resolve(await _load(task.id), _intent(), dry_run=False)
+    async def test_second_run_reuses_anchor_and_items_without_duplicates(self, directory):
+        first = await _run(directory, "first")
+        original = await _storage(directory)
+        assert len(original) == 3
+        second = await _run(directory, "second")
+        assert first != second and directory.calls.count("wall.get") == 6
+        assert await _storage(directory) == original
 
-        assert result.ran and not result.dry_run
-        assert len(result.created_source_ids) == 3
-        assert result.reused_source_ids == ()
-        assert result.refused == ()
-        rows = await Source.objects.filter(owner_task_id=task.id)
-        by_external = {row.external_id: row for row in rows}
-        assert set(by_external) == {"-113075242", "-999", "12345"}
-        assert by_external["-113075242"].source_type == SourceType.GROUP
-        assert by_external["12345"].source_type == SourceType.USER
-        for row in by_external.values():
-            assert row.owner_task_id == task.id
-            assert row.params == {"mode": "auto"}
-            assert row.is_active is True
-        linked = await get_schedule_sources(task.id)
-        assert set(result.linked_source_ids) == set(linked)
-        assert set(linked) == {row.id for row in by_external.values()}
+    async def test_foreign_sources_and_reserved_ownership_are_refused(self, directory, vk_sources):
+        with directory.scope():
+            with pytest.raises(PermissionError, match="source_view_required"):
+                await editor_discovery(vk_sources[1], "ремонт", "any", "", None)
+            other = await task_service.create(CreateTask(title="Other discovery task"))
+            with pytest.raises(PermissionError, match="source_lane_ownership_reserved"):
+                await Source.objects.update_by_id(directory.anchor, owner_task_id=other.id)
+            # Even in the same workspace a search anchor cannot be selected as
+            # an ordinary wall by another task.
+            form = FormData({"platform": "vk", "source_ids": str(directory.anchor), "queries": "ремонт"})
+            async with async_session_maker() as db, db.begin():
+                with pytest.raises(ValueError, match="resource_unavailable"):
+                    await social_plan(db, (directory.tenant, directory.owner, "owner"), form, task_id=other.id)
+        assert directory.calls == []
+        assert await _storage(directory) == []
 
-
-@pytest.mark.tenancy
-async def test_a_second_run_reuses_the_same_lanes_without_duplicates(workspace, task, platform, monkeypatch) -> None:
-    client = _client(groups=[_group_row(113075242)], users=[_user_row(12345)])
-    _patch_db_client(monkeypatch, client)
-
-    with tenant_scope(workspace.id), operator_permission_scope():
-        first = await _resolve(await _load(task.id), _intent(), dry_run=False)
-        second = await _resolve(await _load(task.id), _intent(), dry_run=False)
-
-        assert first.created_source_ids
-        assert second.created_source_ids == ()
-        assert set(second.reused_source_ids) == set(first.created_source_ids)
-        assert set(second.linked_source_ids) == set(first.linked_source_ids)
-        assert len(await Source.objects.filter(owner_task_id=task.id)) == 2
-
-
-@pytest.mark.tenancy
-async def test_a_foreign_task_lane_is_refused_and_reported_not_taken(workspace, task, platform, monkeypatch) -> None:
-    with tenant_scope(workspace.id), operator_permission_scope():
-        other = await create_legacy_schedule(
-            name=f"other-{secrets.token_hex(3)}",
-            cron_expr="0 9 * * *",
-            job_type="collect",
-            payload={},
-            is_active=True,
-            next_run_at=None,
-        )
-        foreign = await Source.objects.create(
-            platform_id=platform.id,
-            name="Древиз чужая",
-            source_type=SourceType.GROUP,
-            external_id="-113075242",
-            params={"mode": "user"},
-            owner_task_id=other.id,
-            is_active=True,
-        )
-
-    client = _client(groups=[_group_row(113075242)])
-    _patch_db_client(monkeypatch, client)
-    try:
-        with tenant_scope(workspace.id), operator_permission_scope():
-            result = await _resolve(await _load(task.id), _intent(people=False, communities=True), dry_run=False)
-
-            assert result.created_source_ids == ()
-            assert any("belongs to task" in warning for warning in result.warnings), result.warnings
-            row = await Source.objects.get(id=foreign.id)
-            assert row.owner_task_id == other.id, "another task's lane is never taken over"
-            assert row.params == {"mode": "user"}
-            assert row.is_active is True
-            assert row.id not in await get_schedule_sources(task.id)
-    finally:
-        with tenant_scope(workspace.id), operator_permission_scope():
-            await delete_legacy_schedule(other.id)
-
-
-@pytest.mark.tenancy
-async def test_a_dry_run_creates_nothing_and_reports_the_count(workspace, task, platform, monkeypatch) -> None:
-    client = _client(groups=[_group_row(113075242), _group_row(999)], users=[_user_row(12345)])
-    _patch_db_client(monkeypatch, client)
-
-    with tenant_scope(workspace.id), operator_permission_scope():
-        result = await _resolve(await _load(task.id), _intent(), dry_run=True)
-
-        assert result.ran and result.dry_run
-        assert len(result.entities) == 3
-        assert len(result.would_create) == 3
-        assert result.created_source_ids == () and result.linked_source_ids == ()
-        assert len(await Source.objects.filter(owner_task_id=task.id)) == 0
-
-
-@pytest.mark.tenancy
-async def test_the_step_writes_lane_run_evidence(workspace, task, platform, monkeypatch) -> None:
-    from app.jobs.handlers import _run_population_step
-
-    client = _client(groups=[_group_row(113075242), _group_row(999)], users=[_user_row(12345)])
-    _patch_db_client(monkeypatch, client)
-    payload = {
-        "collection": {
-            "discovery": {
-                "people": True,
-                "communities": True,
-                "queries": ["дизайн интерьера"],
-                "city": {"name": "Киров", "id": 47},
-            }
+    async def test_preview_reports_all_matches_without_creating_lanes_or_runs(self, directory):
+        with directory.scope():
+            result = await editor_discovery(directory.source, "ремонт", "any", "", None)
+        assert not result["limited"]
+        assert {(item["kind"], item["numeric_id"]) for item in result["entities"]} == {
+            ("person", 12345),
+            ("community", -113075242),
+            ("community", -999),
         }
-    }
+        assert sorted(directory.calls) == ["groups.search", "users.search"]
+        assert await _storage(directory) == []
+        async with async_session_maker() as db:
+            assert await db.scalar(select(TaskRun.id).where(TaskRun.task_id == directory.task)) is None
 
-    with tenant_scope(workspace.id), operator_permission_scope():
-        loaded = await _load(task.id)
-
-        summary = await _run_population_step(loaded, task_payload=payload, dry_run=False, job_id=None)
-
-        assert summary["ran"] is True
-        assert summary["found"] == 3 and summary["created"] == 3
-        assert summary["note"], "the run evidence carries the bounded note"
-        rows = await CollectionLaneRun.objects.filter(task_id=task.id, lane_type="candidate_search")
-        assert len(rows) == 1
-        row = rows[0]
-        assert row.lane_id == "population:vk"
-        assert row.query == "дизайн интерьера"
-        assert row.fetched == 3
-        assert row.limit_count == 100
-        assert row.limit_reached is False
-        assert row.error_code is None and row.unsupported_reason is None
-        assert row.started_at is not None and row.finished_at is not None
-
-        client.search_groups.side_effect = RuntimeError(
-            "Ошибка API (1051): This method is disabled for your application type"
-        )
-        blocked = await _run_population_step(loaded, task_payload=payload, dry_run=False, job_id=None)
-
-        assert blocked["error_code"] == "api_1051"
-        assert "api_1051" in blocked["note"], "the note names the reason"
-        rows = await CollectionLaneRun.objects.filter(task_id=task.id, lane_type="candidate_search")
-        assert len(rows) == 2, "one evidence row per run"
-        failed = max(rows, key=lambda item: item.id)
-        assert failed.error_code == "api_1051"
-        assert failed.fetched == 0
-        assert failed.query == "дизайн интерьера"
+    async def test_success_and_blocked_search_have_separate_run_evidence(self, directory):
+        first = await _run(directory, "first")
+        directory.blocked = True
+        with directory.scope(), pytest.raises(PopulationError) as exc:
+            await editor_discovery(directory.source, "ремонт", "any", "", None)
+        assert exc.value.code == "api_1051" and "private provider detail" not in exc.value.hint
+        second = await _run(directory, "second", expected="failed")
+        assert directory.calls[-2:] == ["newsfeed.search", "users.search"]
+        async with async_session_maker() as db:
+            runs = await db.scalars(select(TaskRun).where(TaskRun.task_id == directory.task).order_by(TaskRun.id))
+            success, failed = runs.all()
+            assert (success.id, success.status, failed.id, failed.status) == (first, "done", second, "failed")
+            collect = success.result["steps"]["collect"]
+            assert collect["count"] == 3 and success.result["coverage"] == "complete"
+            assert {
+                r["lane"]: (r["source_id"], r["count"], r["status"], r["limited"])
+                for r in collect["sources"]
+                if r.get("lane") in {"vk_person_search", "vk_community_search"}
+            } == {
+                "vk_person_search": (directory.anchor, 1, "done", False),
+                "vk_community_search": (directory.anchor, 2, "done", False),
+            }
+            complete = await db.get(TaskSearchBatch, first)
+            assert complete.status == "complete"
+            assert complete.snapshot["counts"]["saved"] == complete.snapshot["counts"]["scanned"] == 3
+            assert complete.snapshot["counts"]["requests"] == 9 <= complete.snapshot["budget"]["limits"]["requests"]
+            assert failed.result["code"] == "task_step_unavailable"
+            assert "private provider detail" not in str(failed.result)
+            blocked = await db.get(TaskSearchBatch, second)
+            assert blocked.status == "failure" and blocked.snapshot["counts"]["saved"] == 0

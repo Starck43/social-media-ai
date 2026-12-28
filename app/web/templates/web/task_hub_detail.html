@@ -571,21 +571,22 @@
                 {% endif %}
                 <form method="post" action="/web/tasks/{{ task.id }}/notes" class="task-note-form" enctype="multipart/form-data" data-note-form>
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <textarea name="body" class="ui-control" rows="3" maxlength="4000"
-                              aria-label="Новая заметка" placeholder="Добавьте заметку по задаче"></textarea>
+                    <div class="task-note-composer">
+                        <textarea name="body" class="ui-composer-input task-note-composer-input" rows="3" maxlength="4000"
+                                  aria-label="Новая заметка" placeholder="Добавьте заметку по задаче"></textarea>
+                        <div class="task-note-composer-bar">
+                            <label for="task-note-form-files" class="task-note-attach-icon" title="Прикрепить файлы" aria-label="Прикрепить файлы">
+                                {{ icon('clip') }}
+                            </label>
+                        </div>
+                    </div>
                     <ul class="task-note-file-list" data-note-form-files hidden></ul>
                     <div class="task-drawer-messaging-head">
-                        <div class="task-note-form-meta">
-                            <label for="task-note-form-files" class="task-note-btn task-note-attach-label" title="Прикрепить файлы (до 5 МБ)">
-                                {{ icon('clip') }}<span>Файлы</span>
-                            </label>
-                            <span class="task-note-size-hint" data-note-form-size>до 5 МБ</span>
-                            {% if editable and task.visibility in ('shared', 'workspace') %}
-                            {{ switch_toggle("team", "Всем, кто видит задачу") }}
-                            {% else %}
-                            <span class="task-editor-meta">Только для меня</span>
-                            {% endif %}
-                        </div>
+                        {% if editable and task.visibility in ('shared', 'workspace') %}
+                        {{ switch_toggle("team", "Всем, кто видит задачу") }}
+                        {% else %}
+                        <span class="task-editor-meta">Только для меня</span>
+                        {% endif %}
                         <button type="submit" class="ui-button ui-button-soft">Сохранить заметку</button>
                     </div>
                     <p class="task-editor-error" role="alert" hidden></p>

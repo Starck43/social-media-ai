@@ -858,8 +858,9 @@
                     }
                 }
 
+                const showReply = Boolean(item.can_reply) && !(item.own && !item.team);
                 entry.querySelector("[data-note-edited]").hidden = !item.edited;
-                entry.querySelector(".task-note-actions").hidden = !(item.edited || item.can_reply || item.can_change);
+                entry.querySelector(".task-note-actions").hidden = !(item.edited || showReply || item.can_change);
                 const quote = entry.querySelector("[data-note-quote]");
                 if (item.reply) {
                     quote.hidden = false;
@@ -872,7 +873,7 @@
                     });
                 }
                 const reply = entry.querySelector("[data-note-reply]");
-                reply.hidden = !item.can_reply;
+                reply.hidden = !showReply;
                 reply.addEventListener("click", () => beginDraft(item, "reply", reply));
                 const edit = entry.querySelector("[data-note-edit]");
                 edit.hidden = !item.can_change;

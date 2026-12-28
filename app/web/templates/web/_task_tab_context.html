@@ -69,27 +69,26 @@
                 <button type="button" class="task-note-btn" data-note-editor-cancel>Отмена</button>
             </div>
             <p class="task-note-quote" data-note-editor-preview hidden></p>
-            <textarea name="body" class="ui-control" rows="3" maxlength="4000"
-                      aria-label="Текст заметки" placeholder="Напишите заметку…" data-note-editor-body></textarea>
+            <div class="task-note-composer">
+                <textarea name="body" class="ui-composer-input task-note-composer-input" rows="3" maxlength="4000"
+                          aria-label="Текст заметки" placeholder="Напишите заметку…" data-note-editor-body></textarea>
+                <div class="task-note-composer-bar">
+                    <label class="task-note-attach-icon" title="Прикрепить файлы" aria-label="Прикрепить файлы">
+                        {{ icon('clip') }}
+                        <input type="file" multiple class="sr-only" data-note-editor-files>
+                    </label>
+                </div>
+            </div>
             <ul class="task-note-file-list" data-note-editor-existing hidden></ul>
             <ul class="task-note-file-list" data-note-editor-picked hidden></ul>
             <p class="task-editor-error" role="alert" data-note-editor-error hidden></p>
-            <div class="task-note-editor-foot">
-                <div class="task-note-editor-tools">
-                    <label class="task-note-btn task-note-attach-label" title="Прикрепить файлы (до 5 МБ)">
-                        {{ icon('clip') }}<span>Файлы</span>
-                        <input type="file" multiple class="sr-only" data-note-editor-files>
-                    </label>
-                    <span class="task-note-size-hint" data-note-editor-size>до 5 МБ</span>
+            <div class="task-note-editor-submit-row">
+                {% if editable and task.visibility in ('shared', 'workspace') %}
+                <div class="task-note-editor-team" data-note-editor-team-wrap hidden>
+                    {{ switch_toggle("team", "Для команды", attrs={"data-note-editor-team": ""}) }}
                 </div>
-                <div class="task-note-editor-submit-row">
-                    {% if editable and task.visibility in ('shared', 'workspace') %}
-                    <div class="task-note-editor-team" data-note-editor-team-wrap hidden>
-                        {{ switch_toggle("team", "Для команды", attrs={"data-note-editor-team": ""}) }}
-                    </div>
-                    {% endif %}
-                    <button type="submit" class="ui-button ui-button-soft task-note-submit-btn" data-note-editor-submit>Сохранить</button>
-                </div>
+                {% endif %}
+                <button type="submit" class="ui-button ui-button-soft task-note-submit-btn" data-note-editor-submit>Сохранить</button>
             </div>
         </form>
         <template data-note-template>
@@ -102,10 +101,12 @@
                 <p class="task-note-body"></p>
                 <ul class="task-note-attachments" data-note-attachments hidden></ul>
                 <div class="task-note-actions">
-                    <span class="task-editor-meta" data-note-edited hidden>Изменено</span>
-                    <button type="button" class="task-note-btn" data-note-reply hidden>Ответить</button>
-                    <button type="button" class="task-note-btn task-note-btn--icon" data-note-edit hidden aria-label="Изменить" title="Изменить">{{ icon('edit') }}</button>
-                    <button type="button" class="task-note-btn task-note-btn--icon task-note-btn--danger" data-note-delete hidden aria-label="Удалить" title="Удалить">{{ icon('trash') }}</button>
+                    <span class="task-editor-meta task-note-edited-mark" data-note-edited hidden>Изменено</span>
+                    <div class="task-note-action-btns">
+                        <button type="button" class="task-note-btn task-note-btn--icon" data-note-reply hidden aria-label="Ответить" title="Ответить">{{ icon('reply') }}</button>
+                        <button type="button" class="task-note-btn task-note-btn--icon" data-note-edit hidden aria-label="Изменить" title="Изменить">{{ icon('edit') }}</button>
+                        <button type="button" class="task-note-btn task-note-btn--icon task-note-btn--danger" data-note-delete hidden aria-label="Удалить" title="Удалить">{{ icon('trash') }}</button>
+                    </div>
                 </div>
             </article>
         </template>

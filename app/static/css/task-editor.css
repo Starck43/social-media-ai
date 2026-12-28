@@ -3255,14 +3255,24 @@ html:has(.task-instructions-layer:modal),
     overflow-wrap: anywhere;
 }
 
-/* In-sidebar note controls: bordered mini-buttons using --ui-radius-control. */
+/* In-sidebar note controls: square bordered mini-buttons aligned right. */
 .task-note-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: .3rem .35rem;
     margin-top: .15rem;
     min-width: 0;
+}
+.task-note-edited-mark {
+    margin-right: auto;
+}
+.task-note-action-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    margin-left: auto;
 }
 .task-note.is-editing {
     width: 100%;
@@ -3395,10 +3405,61 @@ html:has(.task-instructions-layer:modal),
     min-height: 34px;
     padding: 0 .85rem;
 }
-.task-note-attach-label {
-    position: relative;
+.task-note-composer {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--ui-radius-control);
+    background: var(--color-surface);
+    transition: border-color 150ms ease, background-color 150ms ease;
 }
-.task-note-attach-label input[type="file"] {
+.task-note-composer:focus-within {
+    border-color: var(--ui-accent);
+    background: var(--color-input-focus-bg);
+}
+.task-note-composer-input {
+    width: 100%;
+    min-height: 4.25rem;
+    resize: vertical;
+    border: 0;
+    padding: .55rem .7rem .25rem;
+    background: transparent;
+    color: var(--color-text);
+    font-size: .875rem;
+    line-height: 1.45;
+}
+.task-note-composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    padding: .15rem .35rem .3rem;
+}
+.task-note-attach-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--ui-radius-control);
+    color: var(--color-text-secondary);
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+.task-note-attach-icon:hover {
+    background: var(--color-surface-secondary);
+    color: var(--color-text);
+}
+.task-note-attach-icon:focus-within {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 1px;
+}
+.task-note-attach-icon .ui-icon {
+    width: 1rem;
+    height: 1rem;
+}
+.task-note-attach-icon input[type="file"] {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -3408,15 +3469,6 @@ html:has(.task-instructions-layer:modal),
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border: 0;
-}
-.task-note-size-hint {
-    font-size: .72rem;
-    color: var(--color-text-secondary);
-    font-variant-numeric: tabular-nums;
-}
-.task-note-size-hint.is-over {
-    color: var(--color-danger);
-    font-weight: 600;
 }
 .task-note-attachments,
 .task-note-file-list {

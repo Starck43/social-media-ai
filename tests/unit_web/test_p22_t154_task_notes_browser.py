@@ -216,7 +216,7 @@ def test_notes_keep_draft_in_memory_and_revalidate_on_reopen(width, mode):
         "body": "Исходный текст",
         "edit_version": initial_version,
     }
-    peer = {**parent, "id": second, "team": False, "body": "Другая заметка"}
+    peer = {**parent, "id": second, "team": True, "body": "Другая заметка"}
     calls = []
     reads = []
     unavailable = False
@@ -452,6 +452,8 @@ def test_inline_edit_new_note_and_five_mb_attachments_across_viewports(width):
         editor.locator("[data-note-editor-submit]").click()
         expect(panel.locator("article")).to_have_count(2)
         expect(panel.locator("article").last.locator(".task-note-attachment-chip")).to_contain_text("brief.txt")
+        # Own private note has no Reply button.
+        expect(panel.locator("article").last.locator("[data-note-reply]")).to_be_hidden()
         assert posts and b"brief.txt" in posts[0]
         assert panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         browser.close()

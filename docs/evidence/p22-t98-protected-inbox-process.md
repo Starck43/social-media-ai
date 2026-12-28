@@ -10,7 +10,7 @@ read-only. The combined Draft, other tests, application and migration blobs
 are unchanged. No migration number is assigned here. T98-F7 and T99 are
 separate.
 
-The test follows the [T85 coordinated transition](../tasks/p22-t85.md#coordinated-transition-and-rollback)
+The test follows the [T85 coordinated transition](../archive/tasks/p22-t85.md#coordinated-transition-and-rollback)
 on one isolated, ordinary-shaped Inbox cohort with the existing authorized
 recipient and eligible synthetic personal payer. A separate old scheduler
 reads the active signed alias and its next due, closes that read transaction

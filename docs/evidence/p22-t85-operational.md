@@ -169,4 +169,4 @@ FROM public.maintenance_schedules;
 The inspection made no changes to reverse. Keep [T105](../tasks/p22-t105.md#scope-and-gates)
 on hold and [digest delivery](../audit/p22/p22-t98-f7.md) disabled.
 A future reversal must retain later receipts and follow the
-[coordinated procedure](../tasks/p22-t85.md#coordinated-transition-and-rollback).
+[coordinated procedure](../archive/tasks/p22-t85.md#coordinated-transition-and-rollback).

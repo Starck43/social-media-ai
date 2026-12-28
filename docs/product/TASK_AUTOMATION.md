@@ -4,7 +4,7 @@ Both the task hub and social collection editor create the existing canonical [Ta
 
 ## Target storage
 
-The following storage contract applies after the exclusive switch. [T85](../tasks/p22-t85.md#coordinated-transition-and-rollback) owns sequencing, verification and reversal.
+The following storage contract applies after the exclusive switch. [T85](../archive/tasks/p22-t85.md#coordinated-transition-and-rollback) records sequencing, verification and reversal.
 
 | Responsibility | Durable authority | Boundary |
 | --- | --- | --- |
@@ -334,7 +334,7 @@ The operator checks every table under lock and validates startup inside
 the same transaction. A preview rolls back. An apply requires the exact
 restored snapshot. Keep the previous build and the backup together until
 the new owner, plan and history checks pass. After new writes, preserve
-the new receipts and follow [T85](../tasks/p22-t85.md#coordinated-transition-and-rollback).
+the new receipts and follow [T85](../archive/tasks/p22-t85.md#coordinated-transition-and-rollback).
 A downgrade of the social table rename alone cannot restore retired records.
 
 For this local transition the restored database must be named `t101cloneN`

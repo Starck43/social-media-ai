@@ -66,7 +66,7 @@ SQL consumers are **unknown** in this source-only report.
 
 ## Coordination holds
 
-- [T85](../../tasks/p22-t85.md): keep per-workspace disposition,
+- [T85](p22-t85.md): keep per-workspace disposition,
   outstanding anchored intents and uncertain outcomes, one poller/claimant,
   principal/payer/consent and reversal evidence for retained maintenance.
   No replay, “mark successful”, silent fixture discard or writer switch.

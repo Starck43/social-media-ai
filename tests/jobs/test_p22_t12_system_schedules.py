@@ -1,7 +1,7 @@
 """Private PostgreSQL drill. Never run a real provider or a standing DB cutover.
 
 For the pre-switch writer comparisons run this same selection at 0e91a840a
-with its own fixture schema (see docs/tasks/p22-t85.md, Historical fixtures).
+with its own fixture schema (see docs/archive/tasks/p22-t85.md, Historical fixtures).
 """
 
 import asyncio

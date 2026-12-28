@@ -65,15 +65,15 @@ The approved transition proceeds in stages:
    cleanup pass. Explicit history policies take precedence. Audit retention follows the workspace plan.
    Each maintenance pass may expire up to 500 past-window scheduler admissions per workspace
    for retired jobs. It excludes current cursor receipts and jobs still on file.
-3. **Freeze.** After full parity under [P22-T85](../tasks/p22-t85.md) — every automation reachable through the canonical publisher,
+3. **Freeze.** After full parity under [P22-T85](tasks/p22-t85.md) — every automation reachable through the canonical publisher,
    schedules reconciled, single-dispatch verified — the legacy crons stop. Only then may a
    migration drop or freeze columns, and that needs explicit owner approval plus a tested rollback
    (re-enable the legacy writers from the alias map, restore `cron_expr` from `task_triggers`).
-4. **Rollback.** Apply the [coordinated procedure](../tasks/p22-t85.md#coordinated-transition-and-rollback). Restore the first unconsumed occurrence only after reconciling receipts. A saved revision alone cannot authorize replay.
+4. **Rollback.** Apply the [coordinated procedure](tasks/p22-t85.md#coordinated-transition-and-rollback). Restore the first unconsumed occurrence only after reconciling receipts. A saved revision alone cannot authorize replay.
 
 ## Post-T101 documentation retirement
 
-When [P22-T101](../audit/p22/p22-t101.md) and [P22-T85](../tasks/p22-t85.md) finish
+When [P22-T101](../audit/p22/p22-t101.md) and [P22-T85](tasks/p22-t85.md) finish
 dropping `agent_tasks`, `agent_task_sources`, and legacy compatibility writers,
 update these active contracts in the same closeout PR so no active document
 describes removed tables as current:

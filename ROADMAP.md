@@ -16,7 +16,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 ### Priority P0
 
 
-- [P22-T85](docs/tasks/p22-t85.md) Retire AgentTask after T98–101 and private custody proof — **IN_PROGRESS** · Astra · `Sentinel_578510a59f648191bb49cec0eaae261a` · `P0` · `C5`
 - [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Codex / Astra · [dialogue](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd) · `P0` · `C5`
 
 ### Priority P1
@@ -102,6 +101,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Owner or provider gates
 
+* [P22-T85](docs/audit/p22/p22-t85.md#operational-holds) — Preserve unconfirmed outcomes and historical receipts. Require independent evidence before release or replay. Private VK custody remains with [T105](docs/tasks/p22-t105.md).
 * [P22-T164](docs/audit/p22/p22-t164.md#rollout) — Verify Initial through 0004 and payer consent before live delegated billing. Production evidence remains with P2-T09.
 * [P22-T166](docs/audit/p22/p22-t166.md#rollout) — Verify Initial through 0005, sponsor policy and daily quotas before enabling automatic continuation.
 * [P22-T165](docs/audit/p22/p22-t165.md#rollout) — Before enabling scheduled search recovery, apply Initial through 0003 under separate working DB approval and verify reconnect with the intended provider account. Preserve populated progress on rollback.
@@ -109,7 +109,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 * [P22-T155](docs/audit/p22/p22-t155.md#rollout-boundary) — Before applying 0191 to working data, independently inventory skipped labels and verify a pre-upgrade backup and restore. Populated downgrade deliberately refuses; working-schema application requires separate owner approval.
 
-* [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review under T85.
+* [P22-T99](docs/audit/p22/p22-t99.md#next-gates) — Before activating effects, verify historical provenance per cohort, production guards, writer drain, payer and late settlement policy, and signed-in card visibility. Keep both flags off pending separate review against the [T85 stop conditions](docs/archive/tasks/p22-t85.md#order-and-stop-conditions).
 * [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — separate owner approval before a real schedule switch; verify 0185 before startup, one eligible schedule and coordinated drain. Keep flags OFF until approved.
 * [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
 * [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.

@@ -882,7 +882,7 @@ Do not treat admin access or the global list as permission to act in another
 workspace.
 
 See the [P22-T12 handoff](../audit/p22/p22-t12.md) for transferred maintenance schedules
-and [P22-T85](../tasks/p22-t85.md) for retained schedules and receipts. Do not retry, cancel or purge those receipts from this UI.
+and [P22-T85](../audit/p22/p22-t85.md) for retained schedules and receipts. Do not retry, cancel or purge those receipts from this UI.
 Use the task's own run controls for canonical work, and reconcile uncertain
 external effects before any retry. Running work is not removable. A recorded
 cancellation cannot retract effects that already happened.

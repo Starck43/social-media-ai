@@ -356,8 +356,8 @@ async def test_mid_run_revocation_stops_the_next_step(workspace, monkeypatch, re
     )
     original_execute = task_run_worker._execute_step
 
-    async def revoke_after_first_step(claim, plan, methodology, step):
-        await original_execute(claim, plan, methodology, step)
+    async def revoke_after_first_step(claim, plan, methodology, step, search=None):
+        await original_execute(claim, plan, methodology, step, search)
         if step.name == "read":
             async with async_session_maker() as session, session.begin():
                 if revoked == "connection":

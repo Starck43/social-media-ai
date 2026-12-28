@@ -93,6 +93,7 @@ def _patch_list_dependencies(monkeypatch, session, rows):
     )
     monkeypatch.setattr(hub, "_delegable", AsyncMock(return_value={1}))
     monkeypatch.setattr(hub.task_service, "_can_edit", AsyncMock(return_value=False))
+    monkeypatch.setattr(hub.task_service, "can_run", AsyncMock(return_value=False))
     monkeypatch.setattr(hub, "has_permission", lambda *_a: True)
 
 
@@ -124,6 +125,7 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
     assert first["latest_run"]["status_label"] == "результат готов"
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
     assert first["delegable"] is True
+    assert first["can_run"] is False
     assert page["scope"] == "mine" and page["can_manage"] is True
 
 
@@ -218,13 +220,15 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     trigger = NS(
         enabled=True, cron_expression="0 9 * * *", timezone_name="UTC", next_due_at="2026-11-10T09:00+00:00", revision=2
     )
-    session.results = [trigger, [(9, "anna", "collaborator")]]
+    session.results = [trigger, [(9, "anna", "collaborator", False, True)]]
     monkeypatch.setattr(hub, "async_session_maker", lambda: session)
     monkeypatch.setattr(hub.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))
     monkeypatch.setattr(
         hub.task_service,
         "_task",
-        AsyncMock(return_value=NS(id=1, tenant_id=4, owner_user_id=8, recurrence_source="planner")),
+        AsyncMock(
+            return_value=NS(id=1, tenant_id=4, owner_user_id=8, recurrence_source="planner", visibility="shared")
+        ),
     )
     monkeypatch.setattr(
         hub.task_service, "project_for_actor", AsyncMock(return_value=[_task(1, due_date="2026-11-13")])
@@ -239,7 +243,9 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     assert card["task"]["can_share"] is True
     assert "extended_href" not in card["task"]
     assert card["task"]["trigger"]["cron"] == "0 9 * * *"
-    assert card["task"]["participants"] == [{"user_id": 9, "username": "anna", "role": "collaborator"}]
+    assert card["task"]["participants"] == [
+        {"user_id": 9, "username": "anna", "role": "collaborator", "can_run": False, "can_edit_queries": True}
+    ]
     assert card["actions"] is actions
     assert card["receipts"][0]["run_id"] == 4
 

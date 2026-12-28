@@ -10,7 +10,8 @@ from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import select
+from sqlalchemy import insert, literal, select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -25,6 +26,7 @@ from app.models import (
     LLMBudgetDay,
     LLMCatalog,
     LLMDispatchLease,
+    LLMDispatchReceipt,
     LLMModel,
     LLMProvider,
     LLMTokenAllowanceCycle,
@@ -229,6 +231,7 @@ async def accounts(personal):
                     tenant=tenant,
                     owner=owner,
                     maria=users[1],
+                    outsider_id=reviewer.id,
                     role="manager" if not i else "owner",
                     model=model,
                     source=source,
@@ -338,6 +341,32 @@ async def reserve(case):
         progress.unbind(token)
 
 
+async def reject_forged_dispatches(cases, admission):
+    """Exercise the SQL guard directly. Each failed insert rolls back its own cloned receipt."""
+    delegated, foreign = cases
+    for job_id, initiator in (
+        (None, delegated.maria.id),
+        (foreign.claim.job_id, delegated.maria.id),
+        (delegated.claim.job_id, delegated.outsider_id),
+    ):
+        replacements = dict(dispatch_id=uuid4().hex, job_id=job_id, initiated_by_user_id=initiator)
+
+        def clone(model):
+            table = model.__table__
+            names = [col.name for col in table.c if col.name != "id"]
+            values = [
+                literal(replacements[key], type_=table.c[key].type) if key in replacements else table.c[key]
+                for key in names
+            ]
+            return insert(table).from_select(names, select(*values).where(table.c.dispatch_id == admission.dispatch_id))
+
+        with tenant_scope(delegated.tenant.id):
+            async with async_session_maker() as db:
+                await db.execute(clone(LLMDispatchReceipt))
+                with pytest.raises(IntegrityError, match="Non-task dispatch initiator must be the payer"):
+                    await db.execute(clone(PersonalLLMDispatch))
+
+
 @pytest.mark.parametrize("personal", [True, False])
 @pytest.mark.parametrize("scheduled", [True, False])
 async def test_concurrent_actor_separate_accounts(monkeypatch, personal, scheduled):
@@ -353,9 +382,29 @@ async def test_concurrent_actor_separate_accounts(monkeypatch, personal, schedul
     cases = await accounts(personal)
     await asyncio.gather(*(launch(case, scheduled) for case in cases))
     admissions = await asyncio.gather(*(reserve(case) for case in cases))
-    with pytest.raises((BudgetAdmissionDenied, DispatchDenial)):
-        await reserve(cases[0])
     delegated = cases[0]
+    if personal:
+        await reject_forged_dispatches(cases, admissions[0])
+        with pytest.raises(BudgetAdmissionDenied, match="Personal daily limit"):
+            await reserve(delegated)
+    else:
+        with pytest.raises(DispatchDenial, match="token_allowance_exhausted"):
+            await reserve(delegated)
+    # Owner membership disappears after admission. The actor still has a grant
+    # and a separately funded account, neither can substitute for the owner.
+    with tenant_scope(delegated.tenant.id):
+        async with async_session_maker() as db, db.begin():
+            owner = await db.scalar(
+                select(TenantUser).where(
+                    TenantUser.tenant_id == delegated.tenant.id, TenantUser.user_id == delegated.owner.id
+                )
+            )
+            owner.is_active = False
+        with pytest.raises(BudgetAdmissionDenied, match="authorization"):
+            await reserve(delegated)
+        async with async_session_maker() as db, db.begin():
+            restored = await db.get(TenantUser, owner.id)
+            restored.is_active = True
     with actor(delegated.owner, delegated.tenant, "owner"):
         current = await task_service.get(delegated.task_id)
         await task_service.set_participant(

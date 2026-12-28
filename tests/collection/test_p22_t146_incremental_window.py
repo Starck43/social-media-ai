@@ -266,7 +266,9 @@ async def test_read_sources_drops_force_refresh_shifts_cursor_and_skips_closed_w
         effective_at=datetime(2026, 12, 24, 12, 0, 0, tzinfo=timezone.utc),
         plan=SimpleNamespace(social_plan=None, dry_run=False, effect_preview=None, effect_rehearsal=None),
     )
-    resource = SimpleNamespace(selection=SimpleNamespace(resource_id=3190, vk_access=None, telegram_grant=None))
+    resource = SimpleNamespace(
+        actor_id=context.principal_id, selection=SimpleNamespace(resource_id=3190, vk_access=None, telegram_grant=None)
+    )
 
     # 1. No cursor yet on SEARCH source: ignores shared last_checked, strips force_refresh, writes cursor.
     await task_run_social._read_sources(FakeSession(), context, step, {}, (resource,))

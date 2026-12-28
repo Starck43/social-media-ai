@@ -1335,7 +1335,10 @@ class ExecutionPlanService:
     async def _load_admission(self, session, identity, task_id, expected_revision, *, scheduled):
         if not _permits(identity, "plannertask", ActionType.VIEW):
             raise PermissionError("task_view_denied")
-        task = await task_service.execution_task(session, task_id, identity, lock=False)
+        # Existing read-only preflight may resolve the viewer's own resources.
+        # Admission itself is locked separately by authorize_task_run.
+        task = await task_service._task(session, task_id, identity)
+        runner = await task_service.can_run(session, task, identity)
         stored = await self._revision(session, task)
         if (
             stored is None
@@ -1354,13 +1357,17 @@ class ExecutionPlanService:
 
                 # A delegated runner can arm only the owner's unchanged published
                 # schedule. A caller-supplied principal is never sufficient.
-                if stored.scheduled_principal_id != task.owner_user_id or not await session.scalar(
-                    select(TaskTrigger.id).where(
-                        TaskTrigger.tenant_id == task.tenant_id,
-                        TaskTrigger.task_id == task.id,
-                        TaskTrigger.revision == stored.revision,
-                        TaskTrigger.principal_id == identity[1],
-                        TaskTrigger.enabled.is_(True),
+                if (
+                    not runner
+                    or stored.scheduled_principal_id != task.owner_user_id
+                    or not await session.scalar(
+                        select(TaskTrigger.id).where(
+                            TaskTrigger.tenant_id == task.tenant_id,
+                            TaskTrigger.task_id == task.id,
+                            TaskTrigger.revision == stored.revision,
+                            TaskTrigger.principal_id == identity[1],
+                            TaskTrigger.enabled.is_(True),
+                        )
                     )
                 ):
                     raise PermissionError("scheduled_principal_unavailable")
@@ -1369,9 +1376,13 @@ class ExecutionPlanService:
         from app.services.web_research import web_research_service
 
         await web_research_service.check_plan_access(session, identity, plan)
-        payer = await validate_plan_payer(session, plan, task.owner_user_id)
-        if definition.get("payer_user_id") != payer:
-            raise ExecutionPlanError("payer_consent_required")
+        payer = None
+        if "payer_user_id" in definition or plan.pay_with_own_account:
+            if not runner and identity[1] != task.owner_user_id:
+                raise PermissionError("task_run_denied")
+            payer = await validate_plan_payer(session, plan, task.owner_user_id)
+            if definition.get("payer_user_id") != payer:
+                raise ExecutionPlanError("payer_consent_required")
         if scheduled and plan.trigger.type != "schedule":
             raise ExecutionPlanError("schedule_unavailable")
         rows = await session.scalars(
@@ -1390,7 +1401,8 @@ class ExecutionPlanService:
         if actual != {binding.name: _binding_values(binding) for binding in plan.bindings}:
             raise ExecutionPlanError("resource_unavailable")
         await _active_scenarios(session, identity, plan)
-        async with social_resource_scope(session, task.owner_user_id, identity, plan) as resource_identity:
+        resource_owner = task.owner_user_id if runner else identity[1]
+        async with social_resource_scope(session, resource_owner, identity, plan) as resource_identity:
             resources = await _validate_resources(session, resource_identity, plan, task_id=task_id)
         return AdmissionPlan(
             PlanReference(task.id, stored.revision, task.version),

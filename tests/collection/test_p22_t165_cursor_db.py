@@ -39,7 +39,7 @@ async def test_cap_then_restart_does_not_jump_to_newest_wall_post(lane, monkeypa
     monkeypatch.setattr(settings, "SOCIAL_PAGE_SIZE", 2)
     lane.plan["steps"][0]["window"] = {"type": "rolling", "days": 1}
     plan = ExecutionPlan.model_validate_json(json.dumps(lane.plan))
-    resource = SimpleNamespace(selection=plan.bindings[0].selection())
+    resource = SimpleNamespace(actor_id=lane.owner, selection=plan.bindings[0].selection())
     async with async_session_maker() as db, db.begin():
         row = await db.get(Source, lane.source)
         row.last_checked = start + timedelta(days=30)

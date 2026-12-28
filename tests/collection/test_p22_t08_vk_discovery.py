@@ -53,7 +53,7 @@ async def test_discovery_uses_pinned_search_and_public_feeds(monkeypatch, pin):
             }
         }
     )
-    resource = SimpleNamespace(selection=SimpleNamespace(resource_id=11, vk_access=pin))
+    resource = SimpleNamespace(actor_id=context.principal_id, selection=SimpleNamespace(resource_id=11, vk_access=pin))
     public_reads = []
 
     async def read(_session, _context, _step, _inputs, resources, *, derived):

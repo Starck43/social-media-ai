@@ -106,7 +106,14 @@ class NotificationManager(BaseManager["Notification"]):
     async def delete_old_notifications(self, days: int = 30) -> int:
         """Delete notifications older than ``days`` days in one DELETE; returns the count."""
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        return await super().get_queryset().filter(created_at__lt=cutoff).delete()
+        from app.core.tenant_context import current_tenant_id
+        from app.services.notifications.cleanup import prune_events
+
+        origin = current_tenant_id()
+        if not origin:
+            raise PermissionError("Notification origin workspace required")
+        async with self._get_owned_session() as session:
+            return await prune_events(session, datetime.now(timezone.utc), [], tenant_id=origin, cutoff=cutoff)
 
     async def get_stats(self) -> dict[str, Any]:
         """Totals and per-type read/unread counts from one grouped query."""

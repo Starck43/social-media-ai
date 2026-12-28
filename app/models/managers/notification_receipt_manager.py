@@ -9,8 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, or_, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, or_, select, update
 
 from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id
@@ -32,6 +31,7 @@ class NotificationReceiptManager(BaseManager):
 
     def _visible(self, user_id):
         from app.models import Notification, Tenant, TenantUser, User
+        from app.services.notifications.lifecycle import receipt_due
 
         now = datetime.now(timezone.utc)
         membership = (
@@ -50,8 +50,7 @@ class NotificationReceiptManager(BaseManager):
             membership,
             select(User.id).where(User.id == user_id, User.is_active.is_(True)).exists(),
             select(Tenant.id).where(Tenant.id == Notification.tenant_id, Tenant.is_active.is_(True)).exists(),
-            or_(Notification.expires_at.is_(None), Notification.expires_at > now),
-            self.model.dismissed_at.is_(None),
+            ~func.coalesce(receipt_due(now), False),
             or_(self.model.snoozed_until.is_(None), self.model.snoozed_until <= now),
         )
 
@@ -68,6 +67,8 @@ class NotificationReceiptManager(BaseManager):
         dedup_key=None,
         expires_at=None,
         session=None,
+        recovered=False,
+        fresh_only=False,
     ):
         """Trusted producer: explicit active recipients in the event's origin workspace.
 
@@ -76,8 +77,8 @@ class NotificationReceiptManager(BaseManager):
         include that publication in its own transaction. No automatic migration
         of historical shared flags.
         """
-        from app.models import Notification, Tenant, TenantUser, User
-        from app.models.notifications.notification import outcome_run_id
+        from app.models import Tenant, TenantUser, User
+        from app.services.notifications.lifecycle import publish_event
 
         tenant_id = current_tenant_id()
         if type(tenant_id) is not int or tenant_id <= 0:
@@ -128,50 +129,7 @@ class NotificationReceiptManager(BaseManager):
                 expires_at=expires_at,
                 is_read=False,
             )
-            stmt = insert(Notification).values(**values)
-            if dedup_key is not None:
-                stmt = stmt.on_conflict_do_nothing(
-                    index_elements=[Notification.tenant_id, Notification.dedup_key],
-                    index_where=Notification.dedup_key.is_not(None),
-                )
-            event = (await session.execute(stmt.returning(Notification))).scalar_one_or_none()
-            if event is None:
-                event = await session.scalar(
-                    select(Notification).where(Notification.tenant_id == tenant_id, Notification.dedup_key == dedup_key)
-                )
-                # Replaying an outcome published before canonical task attribution
-                # changed must still compare all immutable content and recipients.
-                if (
-                    related_entity_type == "canonical_task"
-                    and event.related_entity_type == "task"
-                    and outcome_run_id(dedup_key) is not None
-                ):
-                    values["related_entity_type"] = "task"
-                if any(
-                    getattr(event, key) != values[key]
-                    for key in (
-                        "title",
-                        "message",
-                        "notification_type",
-                        "related_entity_type",
-                        "related_entity_id",
-                        "severity",
-                    )
-                ):
-                    raise ValueError("Notification dedup key reused for different content")
-                existing = set(
-                    (
-                        await session.scalars(select(self.model.user_id).where(self.model.notification_id == event.id))
-                    ).all()
-                )
-                if existing != recipients:
-                    raise ValueError("Notification dedup key reused for different recipients")
-                return event
-            if recipients:
-                await session.execute(
-                    insert(self.model).values([dict(notification_id=event.id, user_id=uid) for uid in recipients])
-                )
-            return event
+            return await publish_event(session, values, recipients, recovered=recovered, fresh_only=fresh_only)
 
     async def list_for_user(
         self,
@@ -285,14 +243,11 @@ class NotificationReceiptManager(BaseManager):
 
     async def cleanup_for_user(self, user_id, days=30):
         self._actor(user_id)
+        from app.services.notifications.cleanup import prune_receipts
+
+        now = datetime.now(timezone.utc)
         async with self._get_owned_session() as session:
-            result = await session.execute(
-                delete(self.model).where(
-                    self.model.user_id == user_id,
-                    self.model.read_at < datetime.now(timezone.utc) - timedelta(days=days),
-                )
-            )
-            return result.rowcount
+            return len(await prune_receipts(session, now, actor=user_id, cutoff=now - timedelta(days=days)))
 
     async def stats_for_user(self, user_id, since=None):
         self._actor(user_id)

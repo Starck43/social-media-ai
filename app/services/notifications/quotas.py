@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.models import Notification, NotificationReceipt, Tenant, TenantUser
+from app.models.notifications.notification import NotificationReplay
 from app.types import NotificationType
 
 logger = logging.getLogger(__name__)
@@ -38,10 +39,11 @@ async def _publish(session, *, tenant_id, holder_id, metric, label, level, reset
     await session.execute(text("SET LOCAL lock_timeout = '1s'"))
     await session.execute(select(func.pg_advisory_xact_lock(22171, holder_id)))
     prefix = f"quota:{holder_id}:{metric}:{reset.isoformat()}:"
+    keys = [prefix + str(n) for n in _THRESHOLDS if n >= level]
     if await session.scalar(
-        select(Notification.id)
-        .where(Notification.dedup_key.in_([prefix + str(n) for n in _THRESHOLDS if n >= level]))
-        .limit(1)
+        select(Notification.id).where(Notification.dedup_key.in_(keys)).limit(1)
+    ) or await session.scalar(
+        select(NotificationReplay.event_id).where(NotificationReplay.dedup_key.in_(keys)).limit(1)
     ):
         return
     action = (

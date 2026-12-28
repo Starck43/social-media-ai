@@ -41,7 +41,8 @@ class NotificationService:
         dedup_key: Optional[str] = None,
         expires_at=None,
         session=None,
-    ) -> Notification:
+        recovered: bool = False,
+    ) -> Notification | None:
         """
         Create a notification.
 
@@ -61,7 +62,7 @@ class NotificationService:
             session: Optional caller-owned transaction; messenger send is not allowed in it
 
         Returns:
-            Created Notification object
+            Created event, or None for suppressed delivery or an already pruned replay.
         """
         if session is not None and send_to_messenger:
             raise ValueError("messenger_send_requires_post_commit")
@@ -91,13 +92,22 @@ class NotificationService:
             session=session,
             severity=severity,
             dedup_key=dedup_key,
-            expires_at=expires_at or datetime.now(timezone.utc) + timedelta(days=30),
+            expires_at=(
+                None
+                if ntype == NotificationType.SOURCE_AUTH_REQUIRED
+                else expires_at or datetime.now(timezone.utc) + timedelta(days=30)
+            ),
+            recovered=recovered,
+            fresh_only=send_to_messenger,
             title=title,
             message=message,
             notification_type=ntype,
             related_entity_type=entity_type,
             related_entity_id=entity_id,
         )
+
+        if notification is None:
+            return None
 
         # Send to messenger if requested and available
         if send_to_messenger and MESSENGER_AVAILABLE and notification.tenant_id is not None:

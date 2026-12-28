@@ -891,6 +891,13 @@ class ContentCollector:
                 }
             if analysis_errors is not None:
                 result["analysis_errors"] = analysis_errors
+            if NOTIFICATIONS_AVAILABLE and not derived_feed and not getattr(source, "search_bounds", None):
+                try:
+                    from app.services.notifications.lifecycle import source_recovered
+
+                    await source_recovered(source)
+                except Exception:
+                    logger.warning("collection_notification_recovery_failed")
             return result
 
         except SourceRateLimited:

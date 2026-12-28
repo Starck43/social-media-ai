@@ -82,6 +82,8 @@ def test_table_declaration_unchanged():
         "severity",
         "dedup_key",
         "expires_at",
+        "occurrences",
+        "resolved_at",
     }
 
 

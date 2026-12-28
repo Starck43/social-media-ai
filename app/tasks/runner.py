@@ -62,6 +62,12 @@ async def run_forever(poll_seconds: int | None = None) -> None:
                     raise
                 except Exception:
                     logger.warning("llm_dispatch_reconcile_failed")
+            from app.services.notifications.cleanup import tick_cleanup
+
+            try:
+                await tick_cleanup()
+            except Exception:
+                logger.warning("notification_cleanup_failed")
             stats = await tick()
             if stats["enqueued"] or stats["failed"]:
                 logger.info(f"Task runner tick: {stats}")

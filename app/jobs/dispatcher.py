@@ -285,6 +285,7 @@ async def _notify_canonical_run(claim: Any) -> None:
         recipient_user_ids=[claim.initiated_by_user_id] if claim.initiated_by_user_id else [],
         severity="action_required" if tone == "error" else ("warning" if tone == "warning" else "info"),
         dedup_key=f"task-run:{run_id}:outcome",
+        recovered=tone == "ok",
     )
 
 
@@ -330,6 +331,7 @@ async def _notify_job_result(job: Any, *, success: bool, error: str | None = Non
             entity_id=job.agent_task_id,
             recipient_user_ids=[job.initiated_by_user_id] if getattr(job, "initiated_by_user_id", None) else [],
             severity="warning" if source_errors else "info",
+            recovered=not source_errors,
             dedup_key=f"job-outcome:{job.id}:attempt:{getattr(job, 'attempts', 0)}:{success}",
         )
     except Exception:  # noqa: BLE001

@@ -253,6 +253,7 @@ class Settings(BaseSettings):
     NATIVE_EFFECT_PREVIEW_ENABLED: bool = False
     # Requires an injected synthetic sink and a private disposable database.
     NATIVE_EFFECT_REHEARSAL_ENABLED: bool = False
+    NOTIFICATION_CLEANUP_INTERVAL_HOURS: int = Field(default=24, gt=0)
     SCHEDULER_ENABLED: bool = True
     SCHEDULER_POLL_SECONDS: int = 30
     # Opt-in same-host runtime presence. API/runtime must share this trusted

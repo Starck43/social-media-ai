@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING, ClassVar
 
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped
 
 from ...core.config import settings
@@ -37,6 +37,7 @@ class Notification(Base, TenantScopedMixin, TimestampMixin):
             "related_entity_id",
             postgresql_where=text("related_entity_type = 'commitment_reminder'"),
         ),
+        Index("ix_notifications_incident", "tenant_id", "related_entity_type", "related_entity_id"),
         Index("ix_notifications_tenant_id", "tenant_id"),
         Index(
             "uq_notifications_tenant_dedup",
@@ -59,6 +60,8 @@ class Notification(Base, TenantScopedMixin, TimestampMixin):
     severity: Mapped[str] = Column(String(20), nullable=False, default="info", server_default="info")
     dedup_key: Mapped[str | None] = Column(String(200), nullable=True)
     expires_at: Mapped[datetime | None] = Column(DateTime(timezone=True), nullable=True)
+    occurrences: Mapped[int] = Column(Integer, nullable=False, server_default="1")
+    resolved_at: Mapped[datetime | None] = Column(DateTime(timezone=True))
     # Legacy archive flag only. Personal inbox acknowledgements live in receipts.
     is_read: Mapped[bool] = Column(Boolean, default=False)
     # Generic attribution ('source', 'task', 'platform', ...), not a foreign key.
@@ -76,3 +79,21 @@ class Notification(Base, TenantScopedMixin, TimestampMixin):
         objects: ClassVar[NotificationManager]
     else:
         objects: ClassVar = None
+
+
+class NotificationReplay(Base):
+    """Immutable key and digest survive physical removal of the message."""
+
+    __tablename__ = "notification_replays"
+    tenant_id: Mapped[int] = Column(
+        Integer, ForeignKey(f"{settings.DB_SCHEMA}.tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    dedup_key: Mapped[str] = Column(String(200), primary_key=True)
+    fingerprint: Mapped[str] = Column(String(64), nullable=False)
+    event_id: Mapped[int] = Column(Integer, nullable=False)
+
+
+class NotificationCleanup(Base):
+    __tablename__ = "notification_cleanup"
+    id: Mapped[int] = Column(Integer, primary_key=True, autoincrement=False)
+    completed_at: Mapped[datetime] = Column(DateTime(timezone=True), nullable=False)

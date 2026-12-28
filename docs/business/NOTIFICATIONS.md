@@ -23,26 +23,77 @@ compatibility only; historical flags are never copied into invented receipts.
   Without that argument it derives only an active initiating actor in the event's
   origin workspace. `[]` means archive-only. Job outcomes use the trusted persisted
   `Job.initiated_by_user_id`, never a payload's claimed identity. Analyze proposals
-  notify only that trusted initiator. Scheduled/unattributed collection events
-  remain technical archive entries until an explicit recipient is supplied:
-  there is no automatic broadcast to members, owners, invitees or other spaces.
+  notify only that trusted initiator. Successful jobs without an initiator
+  produce no report. Unaddressed errors stay in the technical archive.
+  No automatic broadcast targets members, owners, invitees or other spaces.
 - Events and receipts publish in one transaction. A non-null `dedup_key` is unique
   per origin workspace, across statuses; key reuse with different content or
   recipients is rejected. Producers supply a logical outcome/attempt key (or an
   explicit time-window key for recurring errors). `severity` is info/warning/
-  action_required. Service-created events expire after 30 days by default.
+  action_required. The lifecycle below also applies to pre-upgrade events.
 - GET/poll creates no rows, probes no providers and changes no read receipt.
   Read/read-all are actor-owned CSRF POSTs (bearer authentication in the API).
   Read-all covers the permitted candidate window, at most 100 events; it never
   changes another receipt. Delete/cleanup affects only the caller's receipt,
-  not the shared event or anyone else's inbox. Physical event retention remains
-  an operator/P6 policy, not an ad-hoc user purge.
+  leaving shared events and other recipients to their own lifecycle.
 - Bell scans at most 100 receipts across memberships and displays up to 30 entries,
   plus only the user's own connection metadata. Raw workspace failed-task signals
   no longer become personal notifications. Failure is shown as unavailable, not
   as healthy empty state. Display settings and quiet hours are still per-user;
   personal persisted messages cannot be hidden by the obsolete `tasks` signal
   preference key (retained for stored-data/API compatibility).
+
+### Personal retention and recovery (P22-T173)
+
+The first applicable deadline hides a receipt at the boundary. Reads are
+side-effect free. Dismissal hides it immediately. Physical deletion happens
+on the next eligible sweep. Times use UTC.
+
+| Event or receipt | Deadline |
+|---|---|
+| Personal read | 24 hours after first acknowledgement |
+| Information or an error | Seven days from publication or last occurrence |
+| Successful ordinary job or canonical run report | Three days from publication |
+| Quota threshold | The holder's actual reset, even for cycles longer than seven days |
+| Reconnection request | Until recovery, including after acknowledgement |
+
+An explicit earlier expiry still applies to ordinary messages. Quota notices
+also honor read and dismissal. Reconnection requests ignore historical generic
+expiry and can be dismissed. OAuth uses the origin connection's active reauth
+state. A later incident supersedes the previous one. Personal source access
+recovers after a successful collection confirms connected access for that
+owner and platform. Metadata failure leaves the request open.
+
+A new, identical source or task error for the same origin, entity, severity
+and recipient set updates one open incident. Its message shows the total
+occurrence count, the latest attempt supplies the destination, and remaining
+non-dismissed receipts become unread. A healthy collection or job resolves
+the associated resource errors. Job and task history remain independent.
+
+Replay evidence keeps the origin, immutable producer key, event ID and a
+digest of the original content and recipients. It survives receipt and event
+removal for the workspace lifetime because producer retries have no global
+time bound. Storage grows by one small row per unique keyed outcome. A
+replay cannot restore a removed receipt, send a messenger copy or increase
+the count. A pruned replay returns `None`. Reusable personal access keys
+belong to the open incident and are released on recovery. The quota check
+also searches markers across workspaces for that holder and cycle.
+
+The application scheduler checks a durable completion time independent of
+job pruning. `NOTIFICATION_CLEANUP_INTERVAL_HOURS` is a positive integer,
+default 24. A PostgreSQL transaction advisory lock excludes concurrent
+workers. Each poll removes at most 500 receipts and 500 orphan events.
+A full batch leaves the pass due for the next poll. Failed transactions
+roll back both deletion and progress. Locked rows can wait for a later pass.
+Pending, sending and unknown deliveries retain their receipt. Linked planner
+reminders and commitment reminders retain their records. No GET, worker
+restart or migration runs a manual purge.
+
+Upgrade to revision 0008 before starting the new scheduler. To roll back,
+stop the new scheduler and restore the prior application version. Empty
+lifecycle tables and untouched incident state permit schema downgrade.
+After activation the downgrade refuses to discard evidence. Recover deleted
+data only from a separately verified backup.
 
 ### Opening a destination in its workspace
 
@@ -187,7 +238,7 @@ available for explicitly addressed operator use; there is no new public client
 send endpoint or automatic first-channel choice. Action-body regressions and
 existing ASGI admin authorization tests are run separately.
 
-No new secrets or env variables are required. Keep `TELEGRAM_BOT_TOKEN` as an
+No new messenger secrets or transport settings are required. Keep `TELEGRAM_BOT_TOKEN` as an
 application secret, personal integration credentials in their encrypted vault,
 workspace chat bindings in the database and optional `TELEGRAM_ADMIN_CHAT_ID`
 for fixed operator templates only. No automatic binding/data migration occurs.

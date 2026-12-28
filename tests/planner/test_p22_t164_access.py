@@ -2,6 +2,7 @@
 
 import json
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import Source, TenantUser, WorkspaceRole
+from app.models.identity.user_credential import UserCredential
 from app.models.planner import TaskRun
 from app.services.planner.canonical_tasks import CreateTask, UpdateParticipation, task_service
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -47,9 +49,25 @@ async def shared(workspace, vk_sources):
         member = await db.scalar(select(TenantUser).where(TenantUser.user_id == workspace.other_user.id))
         member.role_id = await db.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "analyst"))
         (await db.get(Source, vk_sources[0])).owner_user_id = workspace.user.id
+        methods = ["groups.getById", "users.get", "wall.get", "newsfeed.search"]
+        credential = UserCredential(
+            user_id=workspace.user.id,
+            platform="vk",
+            kind="user_token",
+            is_active=True,
+            secret_encrypted="synthetic-no-transport",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            meta={"user_id": "123", "vk_method_grants": methods, "vk_method_scopes": {name: [] for name in methods}},
+        )
+        db.add(credential)
+        await db.flush()
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Review synthetic posts", visibility="shared"))
         draft = json.loads(_vk_collect(vk_sources[0]))
+        draft["social_plan"]["vk_access"] = draft["bindings"][0]["vk_access"] = {
+            "mode": "user",
+            "credential_id": credential.id,
+        }
         draft["social_plan"]["collection"] = {"queries": ["first"]}
         await execution_plan_service.publish(task.id, task.version, json.dumps(draft))
         return await task_service.get(task.id)
@@ -80,6 +98,7 @@ async def test_matrix(workspace, shared, run, edit):
         assert (await task_service.get(current.id)).id == current.id
         assert "vk_access" not in json.dumps(await api.get_plan(current.id, revision=None))
         assert (await api.run_results((await _owner_receipt(workspace, current)).run_id))["items"] == []
+        current = await task_service.get(current.id)
         with pytest.raises(PermissionError):
             await execution_plan_service.publish(current.id, current.version, "{}")
         with pytest.raises(HTTPException) as exc:
@@ -132,6 +151,8 @@ async def test_revoked_grant_membership_and_other_tasks(workspace, shared):
             await task_service.get(unrelated.id)
     with workspace.scope(index=1), pytest.raises(PlannerUnavailable):
         await task_service.get(shared.id)
+    with workspace.scope():
+        granted = await task_service.get(shared.id)
     viewer = await grant(workspace, granted)
     with guest(workspace):
         assert (await task_run_service.get_receipt(receipt.run_id)).task_id == shared.id

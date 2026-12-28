@@ -147,6 +147,10 @@ def is_social_search(plan):
         collection = parameters.get("collection") or social.get("collection") or {}
         if (
             step.window
+            or any(
+                binding.name in step.bindings and binding.capability == "vk.posts.search"
+                for binding in getattr(plan, "bindings", ())
+            )
             or parameters.get("window")
             or social.get("window")
             or collection.get("date_window")

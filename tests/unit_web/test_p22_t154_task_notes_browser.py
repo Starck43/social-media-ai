@@ -109,11 +109,20 @@ def test_thread_reply_edit_and_confirmed_delete_with_no_stub(width, theme):
     html = render(query={"tab": "manage"}, task_overrides={"visibility": "shared"})
     root_id, reply_id = str(uuid4()), str(uuid4())
     parent = {
-        "id": root_id, "team": True, "own": True, "can_change": True, "can_reply": True,
-        "created_at": "сегодня, 15:42", "body": "<parent> for team", "edit_version": "",
+        "id": root_id,
+        "team": True,
+        "own": True,
+        "can_change": True,
+        "can_reply": True,
+        "created_at": "сегодня, 15:42",
+        "body": "<parent> for team",
+        "edit_version": "",
     }
     child = {
-        **parent, "id": reply_id, "body": "Answer", "reply": {"id": root_id, "excerpt": parent["body"]},
+        **parent,
+        "id": reply_id,
+        "body": "Answer",
+        "reply": {"id": root_id, "excerpt": parent["body"]},
     }
     calls = []
 
@@ -192,15 +201,20 @@ def test_thread_reply_edit_and_confirmed_delete_with_no_stub(width, theme):
         browser.close()
 
 
-
 @pytest.mark.parametrize("width,mode", [(1440, "reply"), (390, "edit")])
 def test_notes_keep_draft_in_memory_and_revalidate_on_reopen(width, mode):
     html = render(query={"tab": "manage"}, task_overrides={"visibility": "shared", "has_notes": True})
     first, second = str(uuid4()), str(uuid4())
     initial_version = "2026-01-01T12:00:00+00:00"
     parent = {
-        "id": first, "team": True, "own": True, "can_change": True, "can_reply": True,
-        "created_at": "сегодня, 15:42", "body": "Исходный текст", "edit_version": initial_version,
+        "id": first,
+        "team": True,
+        "own": True,
+        "can_change": True,
+        "can_reply": True,
+        "created_at": "сегодня, 15:42",
+        "body": "Исходный текст",
+        "edit_version": initial_version,
     }
     peer = {**parent, "id": second, "team": False, "body": "Другая заметка"}
     calls = []
@@ -226,9 +240,13 @@ def test_notes_keep_draft_in_memory_and_revalidate_on_reopen(width, mode):
             if unavailable and focus == first:
                 route.fulfill(status=404)
             else:
-                route.fulfill(json={
-                    "items": [peer] if unavailable else [parent, peer], "older": None, "focus": focus,
-                })
+                route.fulfill(
+                    json={
+                        "items": [peer] if unavailable else [parent, peer],
+                        "older": None,
+                        "focus": focus,
+                    }
+                )
         else:
             route.fulfill(status=404)
 
@@ -321,4 +339,119 @@ def test_notes_keep_draft_in_memory_and_revalidate_on_reopen(width, mode):
             confirm.locator("[data-confirm-accept]").click()
             expect(page).to_have_url(href)
             assert len(calls) == initial_calls
+        browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 768, 390])
+def test_inline_edit_new_note_and_five_mb_attachments_across_viewports(width):
+    html = render(query={"tab": "manage"}, task_overrides={"visibility": "shared", "has_notes": True})
+    note_id = str(uuid4())
+    att_id = str(uuid4())
+    new_id = str(uuid4())
+    initial = {
+        "id": note_id,
+        "team": True,
+        "own": True,
+        "can_change": True,
+        "can_reply": True,
+        "created_at": "сегодня, 15:42",
+        "body": "Первое сообщение",
+        "edit_version": "",
+        "attachments": [
+            {
+                "id": att_id,
+                "filename": "report.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 1024 * 512,
+                "url": f"/web/tasks/135/notes/{note_id}/attachments/{att_id}",
+            }
+        ],
+    }
+    posts = []
+    patches = []
+
+    def serve(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.netloc != "task.test":
+            route.abort()
+        elif url.path == "/web/tasks/135":
+            route.fulfill(body=html, content_type="text/html; charset=utf-8")
+        elif url.path.startswith("/static/") and url.path.endswith((".js", ".css")):
+            asset = ROOT / "app" / url.path.lstrip("/")
+            route.fulfill(path=asset) if asset.is_file() else route.abort()
+        elif url.path.endswith("/notes") and req.method == "GET":
+            route.fulfill(json={"items": [initial], "older": None, "focus": None})
+        elif url.path.endswith("/notes") and req.method == "POST":
+            posts.append(req.post_data_buffer)
+            created = {
+                "id": new_id,
+                "team": False,
+                "own": True,
+                "can_change": True,
+                "can_reply": True,
+                "created_at": "сегодня, 15:45",
+                "body": "Новая из сайдбара",
+                "edit_version": "",
+                "attachments": [
+                    {
+                        "id": str(uuid4()),
+                        "filename": "brief.txt",
+                        "content_type": "text/plain",
+                        "size_bytes": 12,
+                        "url": f"/web/tasks/135/notes/{new_id}/attachments/1",
+                    }
+                ],
+            }
+            route.fulfill(json={"items": [initial, created], "older": None, "focus": new_id})
+        elif url.path.endswith(note_id) and req.method == "PATCH":
+            patches.append(req.post_data_buffer)
+            initial["body"] = "Исправлено инлайн"
+            initial["edited"] = True
+            initial["attachments"] = []
+            route.fulfill(json={"items": [initial], "older": None, "focus": note_id})
+        else:
+            route.fulfill(status=404)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None)
+        page = browser.new_page(viewport={"width": width, "height": 844}, reduced_motion="reduce")
+        page.set_default_timeout(5000)
+        page.route("**/*", serve)
+        page.goto("http://task.test/web/tasks/135?tab=manage")
+        panel = page.locator("[data-notes-panel]")
+        page.locator("[data-notes-open]").click()
+        expect(panel).to_be_visible()
+        first_note = panel.locator("article").first
+        expect(first_note.locator(".task-note-attachment-chip")).to_contain_text("report.pdf")
+
+        # Inline editing happens inside the message article itself.
+        first_note.locator("[data-note-edit]").click()
+        expect(first_note).to_have_class("task-note is-editing")
+        expect(first_note.locator("[data-note-editor]")).to_be_visible()
+        # Removing existing attachment + trying an oversized >5MB file triggers 5 MB error.
+        first_note.locator("[data-note-editor-files]").set_input_files(
+            {"name": "huge.bin", "mimeType": "application/octet-stream", "buffer": b"x" * (5 * 1024 * 1024 + 1)}
+        )
+        expect(first_note.locator("[data-note-editor-error]")).to_contain_text("5 МБ")
+        first_note.locator(".task-note-file-remove").first.click()
+        first_note.locator("[data-note-editor-body]").fill("Исправлено инлайн")
+        first_note.locator("[data-note-editor-submit]").click()
+        expect(first_note.locator(".task-note-body")).to_have_text("Исправлено инлайн")
+        assert patches and att_id.encode() in patches[0]
+
+        # "Новая заметка" button below the thread opens composer and uploads valid attachment.
+        panel.locator("[data-note-new]").click()
+        editor = panel.locator("[data-note-editor]")
+        expect(editor).to_be_visible()
+        editor.locator("[data-note-editor-body]").fill("Новая из сайдбара")
+        editor.locator("[data-note-editor-files]").set_input_files(
+            {"name": "brief.txt", "mimeType": "text/plain", "buffer": b"hello world!"}
+        )
+        expect(editor.locator("[data-note-editor-picked]")).to_contain_text("brief.txt")
+        editor.locator("[data-note-editor-submit]").click()
+        expect(panel.locator("article")).to_have_count(2)
+        expect(panel.locator("article").last.locator(".task-note-attachment-chip")).to_contain_text("brief.txt")
+        assert posts and b"brief.txt" in posts[0]
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         browser.close()

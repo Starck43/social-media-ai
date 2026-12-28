@@ -80,3 +80,27 @@ task_notes = Table(
     Index("ix_task_notes_history", "tenant_id", "task_id", "created_at", "id"),
     schema=S,
 )
+
+task_note_attachments = Table(
+    "task_note_attachments",
+    Base.metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("tenant_id", Integer, nullable=False),
+    Column("task_id", Integer, nullable=False),
+    Column(
+        "note_id",
+        Uuid,
+        ForeignKey(f"{S}.task_notes.id", name="fk_task_note_attachments_note", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("filename_encrypted", EncryptedText(), nullable=False),
+    Column("content_type", String(128), nullable=False),
+    Column("size_bytes", Integer, nullable=False),
+    Column("sha256", String(64), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.clock_timestamp()),
+    ForeignKeyConstraint(["tenant_id", "task_id"], [f"{S}.tasks.tenant_id", f"{S}.tasks.id"], ondelete="CASCADE"),
+    CheckConstraint("size_bytes > 0 AND size_bytes <= 5242880", name="ck_task_note_attachments_size"),
+    CheckConstraint("char_length(sha256) = 64", name="ck_task_note_attachments_sha256"),
+    Index("ix_task_note_attachments_note", "tenant_id", "task_id", "note_id", "created_at", "id"),
+    schema=S,
+)

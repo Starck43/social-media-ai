@@ -3255,22 +3255,262 @@ html:has(.task-instructions-layer:modal),
     overflow-wrap: anywhere;
 }
 
-/* In-sidebar note controls reuse the shared compact buttons. */
+/* In-sidebar note controls: bordered mini-buttons using --ui-radius-control. */
 .task-note-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: .25rem .4rem;
+    gap: .3rem .35rem;
+    margin-top: .15rem;
     min-width: 0;
+}
+.task-note.is-editing {
+    width: 100%;
+    max-width: 100%;
+}
+.task-note.is-editing > .task-note-body,
+.task-note.is-editing > .task-note-attachments,
+.task-note.is-editing > .task-note-actions {
+    display: none;
+}
+.ui-shell .task-note-btn,
+.task-note-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .3rem;
+    min-height: 28px;
+    height: 28px;
+    min-width: 0;
+    padding: 0 .55rem;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--ui-radius-control);
+    background: var(--color-surface);
+    color: var(--color-text-secondary);
+    font-size: .75rem;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    text-decoration: none;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.ui-shell .task-note-btn:hover:not(:disabled),
+.task-note-btn:hover:not(:disabled) {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+}
+.ui-shell .task-note-btn--icon,
+.task-note-btn--icon {
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+}
+.task-note-btn .ui-icon {
+    width: .875rem;
+    height: .875rem;
+    flex-shrink: 0;
+}
+.ui-shell .task-note-btn--danger:hover:not(:disabled),
+.task-note-btn--danger:hover:not(:disabled) {
+    border-color: var(--color-danger);
+    background: var(--color-danger-bg);
+    color: var(--color-danger);
 }
 .task-note-quote {
     display: block;
     min-width: 0;
     max-width: 100%;
     margin: 0;
+    padding: .25rem .5rem;
+    border: 1px solid var(--color-border);
+    border-left: 2px solid var(--ui-accent);
+    border-radius: var(--ui-radius-control);
+    background: color-mix(in srgb, var(--color-surface) 70%, transparent);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: .74rem;
     color: var(--color-text-secondary);
     text-align: start;
+    cursor: pointer;
+}
+.task-note-quote:hover {
+    border-color: var(--ui-accent);
+    color: var(--color-text);
+}
+.task-notes-nav-btn {
+    align-self: flex-start;
+}
+.task-notes-footer {
+    display: flex;
+    align-items: center;
+    padding-top: .5rem;
+    margin-top: .25rem;
+    border-top: 1px solid var(--color-border);
+}
+.task-notes-new-btn {
+    width: 100%;
+    min-height: 36px;
+}
+.task-note-editor {
+    padding: .75rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-card);
+    background: var(--color-surface);
+}
+.task-note-editor--inline {
+    padding: .35rem 0 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+.task-note-editor-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    font-size: .78rem;
+    color: var(--color-text-secondary);
+}
+.task-note-editor-foot {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+}
+.task-note-editor-tools,
+.task-note-editor-submit-row,
+.task-note-form-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem;
+}
+.task-note-editor-submit-row {
+    justify-content: space-between;
+}
+.task-note-submit-btn {
+    margin-left: auto;
+    min-height: 34px;
+    padding: 0 .85rem;
+}
+.task-note-attach-label {
+    position: relative;
+}
+.task-note-attach-label input[type="file"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+.task-note-size-hint {
+    font-size: .72rem;
+    color: var(--color-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.task-note-size-hint.is-over {
+    color: var(--color-danger);
+    font-weight: 600;
+}
+.task-note-attachments,
+.task-note-file-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem;
+    margin: .15rem 0 0;
+    padding: 0;
+    list-style: none;
+    min-width: 0;
+}
+.task-note-attachment-chip,
+.task-note-file-item {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    max-width: 100%;
+    min-width: 0;
+    padding: .25rem .5rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--ui-radius-control);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: .74rem;
+    line-height: 1.25;
+    text-decoration: none;
+}
+.task-note-attachment-chip:hover {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+}
+.task-note-attachment-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--color-text-secondary);
+}
+.task-note-attachment-icon .ui-icon {
+    width: .85rem;
+    height: .85rem;
+}
+.task-note-file-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+.task-note-file-size {
+    flex: none;
+    font-size: .68rem;
+    color: var(--color-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.ui-shell .task-note-file-remove,
+.task-note-file-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 20px;
+    min-width: 20px;
+    height: 20px;
+    min-height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius-badge);
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-size: .9rem;
+    line-height: 1;
+    cursor: pointer;
+}
+.task-note-file-remove:hover {
+    background: var(--color-danger-bg);
+    color: var(--color-danger);
+}
+@media (max-width: 767px) {
+    .ui-shell .task-note-btn,
+    .task-note-btn {
+        min-height: 32px;
+        height: 32px;
+        padding: 0 .6rem;
+    }
+    .ui-shell .task-note-btn--icon,
+    .task-note-btn--icon {
+        width: 32px;
+        min-width: 32px;
+        padding: 0;
+    }
+    .ui-shell .task-note-file-remove,
+    .task-note-file-remove {
+        width: 26px;
+        min-width: 26px;
+        height: 26px;
+        min-height: 26px;
+    }
 }

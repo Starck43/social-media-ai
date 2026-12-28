@@ -313,7 +313,12 @@
 
     const notes = grid.querySelector("[data-notes-panel]");
     if (notes) {
+        const MAX_ATTACH_BYTES = 5 * 1024 * 1024;
+        const MAX_ATTACH_COUNT = 10;
         const form = grid.querySelector("[data-note-form]");
+        const formFileInput = grid.querySelector("[data-note-form-file-input]");
+        const formFileList = form.querySelector("[data-note-form-files]");
+        const formSizeHint = form.querySelector("[data-note-form-size]");
         const opener = grid.querySelector("[data-notes-open]");
         const submit = form.querySelector('[type="submit"]');
         const error = form.querySelector('[role="alert"]');
@@ -321,6 +326,8 @@
         const status = notes.querySelector("[data-notes-status]");
         const older = notes.querySelector("[data-notes-older]");
         const latest = notes.querySelector("[data-notes-latest]");
+        const notesFooter = notes.querySelector("[data-notes-footer]");
+        const newNoteBtn = notes.querySelector("[data-note-new]");
         const template = notes.querySelector("[data-note-template]");
         const editor = notes.querySelector("[data-note-editor]");
         const draftBody = editor.querySelector("[data-note-editor-body]");
@@ -328,23 +335,221 @@
         const draftPreview = editor.querySelector("[data-note-editor-preview]");
         const draftSubmit = editor.querySelector("[data-note-editor-submit]");
         const draftCancel = editor.querySelector("[data-note-editor-cancel]");
+        const draftFileInput = editor.querySelector("[data-note-editor-files]");
+        const draftExistingList = editor.querySelector("[data-note-editor-existing]");
+        const draftPickedList = editor.querySelector("[data-note-editor-picked]");
+        const draftSizeHint = editor.querySelector("[data-note-editor-size]");
+        const draftError = editor.querySelector("[data-note-editor-error]");
+        const draftTeamWrap = editor.querySelector("[data-note-editor-team-wrap]");
+        const draftTeamToggle = editor.querySelector("[data-note-editor-team]");
         let generation = 0;
         let noteBusy = false;
         let draft = null;
+        let formFiles = [];
         register(notes, opener, () => loadHistory(), { keepHidden: true });
         notes.addEventListener("task-context:hidden", () => {
             clearHistory();
         });
 
+        function formatBytes(bytes) {
+            if (bytes < 1024) return `${bytes} Б`;
+            if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} КБ`;
+            return `${(bytes / (1024 * 1024)).toFixed(2).replace(/\.?0+$/, "")} МБ`;
+        }
+
+        function setSizeHint(el, totalBytes) {
+            if (!el) return;
+            el.textContent = totalBytes > 0 ? `${formatBytes(totalBytes)} / 5 МБ` : "до 5 МБ";
+            el.classList.toggle("is-over", totalBytes > MAX_ATTACH_BYTES);
+        }
+
+        function appendPickedFiles(targetList, incomingFiles, existingCount, existingBytes, errorEl) {
+            if (errorEl) {
+                errorEl.hidden = true;
+                errorEl.textContent = "";
+            }
+            let totalCount = existingCount + targetList.length;
+            let totalBytes = existingBytes + targetList.reduce((sum, f) => sum + (f.size || 0), 0);
+            for (const file of Array.from(incomingFiles || [])) {
+                if (file.size === 0) {
+                    if (errorEl) {
+                        errorEl.textContent = `Файл «${file.name}» пустой.`;
+                        errorEl.hidden = false;
+                    }
+                    continue;
+                }
+                if (totalCount + 1 > MAX_ATTACH_COUNT) {
+                    if (errorEl) {
+                        errorEl.textContent = `Можно прикрепить не более ${MAX_ATTACH_COUNT} файлов к одной заметке.`;
+                        errorEl.hidden = false;
+                    }
+                    break;
+                }
+                if (totalBytes + file.size > MAX_ATTACH_BYTES) {
+                    if (errorEl) {
+                        errorEl.textContent = "Суммарный размер файлов не должен превышать 5 МБ.";
+                        errorEl.hidden = false;
+                    }
+                    continue;
+                }
+                targetList.push(file);
+                totalCount += 1;
+                totalBytes += file.size;
+            }
+        }
+
+        function renderPickedList(listEl, files, onRemove) {
+            if (!listEl) return;
+            listEl.replaceChildren();
+            files.forEach((file, index) => {
+                const li = document.createElement("li");
+                li.className = "task-note-file-item";
+                const name = document.createElement("span");
+                name.className = "task-note-file-name";
+                name.textContent = file.name;
+                name.title = file.name;
+                const size = document.createElement("span");
+                size.className = "task-note-file-size";
+                size.textContent = formatBytes(file.size);
+                const removeBtn = document.createElement("button");
+                removeBtn.type = "button";
+                removeBtn.className = "task-note-file-remove";
+                removeBtn.setAttribute("aria-label", `Убрать файл ${file.name}`);
+                removeBtn.title = "Убрать файл";
+                removeBtn.textContent = "×";
+                removeBtn.addEventListener("click", () => onRemove(index));
+                li.append(name, size, removeBtn);
+                listEl.append(li);
+            });
+            listEl.hidden = files.length === 0;
+        }
+
+        function renderFormFiles() {
+            renderPickedList(formFileList, formFiles, idx => {
+                formFiles.splice(idx, 1);
+                if (error) error.hidden = true;
+                renderFormFiles();
+            });
+            const total = formFiles.reduce((sum, f) => sum + (f.size || 0), 0);
+            setSizeHint(formSizeHint, total);
+        }
+
+        if (formFileInput) {
+            formFileInput.addEventListener("change", () => {
+                appendPickedFiles(formFiles, formFileInput.files, 0, 0, error);
+                formFileInput.value = "";
+                renderFormFiles();
+            });
+        }
+
+        function draftExistingKept() {
+            if (!draft?.existingAttachments) return [];
+            return draft.existingAttachments.filter(att => !draft.removedIds.has(att.id));
+        }
+
+        function renderDraftFiles() {
+            if (!draft) {
+                if (draftExistingList) {
+                    draftExistingList.replaceChildren();
+                    draftExistingList.hidden = true;
+                }
+                if (draftPickedList) {
+                    draftPickedList.replaceChildren();
+                    draftPickedList.hidden = true;
+                }
+                setSizeHint(draftSizeHint, 0);
+                return;
+            }
+            const kept = draftExistingKept();
+            if (draftExistingList) {
+                draftExistingList.replaceChildren();
+                kept.forEach(att => {
+                    const li = document.createElement("li");
+                    li.className = "task-note-file-item";
+                    const name = document.createElement("span");
+                    name.className = "task-note-file-name";
+                    name.textContent = att.filename;
+                    name.title = att.filename;
+                    const size = document.createElement("span");
+                    size.className = "task-note-file-size";
+                    size.textContent = formatBytes(att.size_bytes || 0);
+                    const removeBtn = document.createElement("button");
+                    removeBtn.type = "button";
+                    removeBtn.className = "task-note-file-remove";
+                    removeBtn.setAttribute("aria-label", `Удалить вложение ${att.filename}`);
+                    removeBtn.title = "Удалить вложение";
+                    removeBtn.textContent = "×";
+                    removeBtn.addEventListener("click", () => {
+                        draft.removedIds.add(att.id);
+                        if (draftError) draftError.hidden = true;
+                        renderDraftFiles();
+                    });
+                    li.append(name, size, removeBtn);
+                    draftExistingList.append(li);
+                });
+                draftExistingList.hidden = kept.length === 0;
+            }
+            renderPickedList(draftPickedList, draft.files, idx => {
+                draft.files.splice(idx, 1);
+                if (draftError) draftError.hidden = true;
+                renderDraftFiles();
+            });
+            const total =
+                kept.reduce((sum, att) => sum + (att.size_bytes || 0), 0)
+                + draft.files.reduce((sum, f) => sum + (f.size || 0), 0);
+            setSizeHint(draftSizeHint, total);
+        }
+
+        if (draftFileInput) {
+            draftFileInput.addEventListener("change", () => {
+                if (!draft) return;
+                const kept = draftExistingKept();
+                const keptBytes = kept.reduce((sum, att) => sum + (att.size_bytes || 0), 0);
+                appendPickedFiles(draft.files, draftFileInput.files, kept.length, keptBytes, draftError);
+                draftFileInput.value = "";
+                renderDraftFiles();
+            });
+        }
+
+        function parkEditor() {
+            list.querySelectorAll(".task-note.is-editing").forEach(el => el.classList.remove("is-editing"));
+            if (notesFooter && editor.parentElement !== notes) {
+                notesFooter.after(editor);
+            }
+        }
+
         function hideDraft() {
+            parkEditor();
             editor.hidden = true;
+            editor.classList.remove("task-note-editor--inline");
             editor.reset();
             draftPreview.textContent = "";
             draftPreview.hidden = true;
+            if (draftError) {
+                draftError.textContent = "";
+                draftError.hidden = true;
+            }
+            if (draftTeamWrap) draftTeamWrap.hidden = true;
+            if (newNoteBtn) newNoteBtn.hidden = false;
+            if (draftExistingList) {
+                draftExistingList.replaceChildren();
+                draftExistingList.hidden = true;
+            }
+            if (draftPickedList) {
+                draftPickedList.replaceChildren();
+                draftPickedList.hidden = true;
+            }
+            setSizeHint(draftSizeHint, 0);
             if (draft) draft.trigger = null;
         }
 
-        const isDirty = () => draft && draft.body !== draft.original;
+        const isDirty = () =>
+            Boolean(
+                draft
+                && (draft.body !== draft.original
+                    || (draft.files && draft.files.length > 0)
+                    || (draft.removedIds && draft.removedIds.size > 0))
+            );
         async function confirmDiscard() {
             if (!isDirty()) return true;
             if (typeof globalThis.uiConfirm !== "function") return false;
@@ -367,33 +572,94 @@
 
         function showDraft(item, trigger) {
             const { mode, body } = draft;
+            parkEditor();
             draft.trigger = trigger;
             draft.ready = true;
-            draftTitle.textContent = mode === "reply"
-                ? (item.team ? "Ответ для команды" : "Ответ в личных заметках")
-                : "Изменить заметку";
-            draftPreview.textContent = mode === "reply" ? item.body.replace(/\s+/g, " ").slice(0, 120) : "";
-            draftPreview.hidden = mode !== "reply";
-            draftSubmit.textContent = mode === "reply" ? "Отправить ответ" : "Сохранить изменения";
+            if (draftError) {
+                draftError.textContent = "";
+                draftError.hidden = true;
+            }
+            if (mode === "edit") {
+                const row = item
+                    ? Array.from(list.children).find(entry => entry.dataset.noteId === item.id)
+                    : null;
+                draftTitle.textContent = "Изменить заметку";
+                draftPreview.textContent = "";
+                draftPreview.hidden = true;
+                draftSubmit.textContent = "Сохранить изменения";
+                if (draftTeamWrap) draftTeamWrap.hidden = true;
+                if (newNoteBtn) newNoteBtn.hidden = false;
+                if (row) {
+                    row.classList.add("is-editing");
+                    row.append(editor);
+                    editor.classList.add("task-note-editor--inline");
+                }
+            } else if (mode === "reply") {
+                draftTitle.textContent = item.team ? "Ответ для команды" : "Ответ в личных заметках";
+                const excerpt = (item.body || "").replace(/\s+/g, " ").trim().slice(0, 120) || "Вложение";
+                draftPreview.textContent = excerpt;
+                draftPreview.hidden = false;
+                draftSubmit.textContent = "Отправить ответ";
+                if (draftTeamWrap) draftTeamWrap.hidden = true;
+                if (newNoteBtn) newNoteBtn.hidden = false;
+                editor.classList.remove("task-note-editor--inline");
+                if (notesFooter) notesFooter.after(editor);
+            } else {
+                draftTitle.textContent = "Новая заметка";
+                draftPreview.textContent = "";
+                draftPreview.hidden = true;
+                draftSubmit.textContent = "Отправить";
+                if (draftTeamWrap) draftTeamWrap.hidden = false;
+                if (draftTeamToggle) draftTeamToggle.checked = Boolean(draft.team);
+                if (newNoteBtn) newNoteBtn.hidden = true;
+                editor.classList.remove("task-note-editor--inline");
+                if (notesFooter) notesFooter.after(editor);
+            }
             draftBody.value = body;
             editor.hidden = false;
+            renderDraftFiles();
+            editor.scrollIntoView({ block: "nearest" });
         }
 
         async function beginDraft(item, mode, trigger) {
             if (noteBusy || active !== notes) return;
-            if (draft?.id === item.id && draft.mode === mode && draft.ready) {
+            const targetId = item ? item.id : null;
+            if (draft && draft.id === targetId && draft.mode === mode && draft.ready) {
                 draftBody.focus();
                 return;
             }
-            if (!await confirmDiscard() || !trigger.isConnected || active !== notes || noteBusy) return;
-            const original = mode === "edit" ? item.body : "";
-            draft = { id: item.id, mode, team: item.team, version: item.edit_version, original, body: original };
+            if (!await confirmDiscard() || (trigger && !trigger.isConnected) || active !== notes || noteBusy) return;
+            const original = mode === "edit" && item ? item.body : "";
+            draft = {
+                id: targetId,
+                mode,
+                team: item ? Boolean(item.team) : false,
+                version: item ? item.edit_version : "",
+                original,
+                body: original,
+                existingAttachments: mode === "edit" && item ? [...(item.attachments || [])] : [],
+                removedIds: new Set(),
+                files: [],
+            };
             showDraft(item, trigger);
             draftBody.focus();
         }
 
+        if (newNoteBtn) {
+            newNoteBtn.addEventListener("click", () => beginDraft(null, "new", newNoteBtn));
+        }
+        if (draftTeamToggle) {
+            draftTeamToggle.addEventListener("change", () => {
+                if (draft?.mode === "new") draft.team = draftTeamToggle.checked;
+            });
+        }
+
         function restoreDraft(page) {
             if (!draft) return;
+            if (draft.mode === "new") {
+                showDraft(null, newNoteBtn);
+                return;
+            }
             const item = page.items.find(note => note.id === draft.id);
             const permitted = item && item.team === draft.team && (draft.mode === "reply"
                 ? item.can_reply : item.own && item.can_change);
@@ -401,6 +667,9 @@
                 cancelDraft();
                 status.textContent = "Исходная заметка больше недоступна. Черновик не отправлен.";
                 return;
+            }
+            if (draft.mode === "edit") {
+                draft.existingAttachments = [...(item.attachments || [])];
             }
             const row = Array.from(list.children).find(entry => entry.dataset.noteId === item.id);
             showDraft(item, row?.querySelector(draft.mode === "reply" ? "[data-note-reply]" : "[data-note-edit]"));
@@ -414,11 +683,29 @@
             noteBusy = true;
             const token = ++generation;
             draftSubmit.disabled = draftCancel.disabled = draftBody.disabled = older.disabled = latest.disabled = true;
+            if (newNoteBtn) newNoteBtn.disabled = true;
+            if (draftFileInput) draftFileInput.disabled = true;
             try {
                 const response = await fetch(url, { method, body: data, cache: "no-store" });
                 if (response.status === 409) {
                     if (token === generation && active === notes) {
                         status.textContent = "Заметка уже изменилась. Откройте актуальную версию перед правкой.";
+                    }
+                    return;
+                }
+                if (response.status === 422) {
+                    let msg = "Проверьте вложенные файлы (до 5 МБ в сумме).";
+                    try {
+                        const err = await response.json();
+                        if (err?.detail) msg = err.detail;
+                    } catch {}
+                    if (token === generation && active === notes) {
+                        if (draftError) {
+                            draftError.textContent = msg;
+                            draftError.hidden = false;
+                        } else {
+                            status.textContent = msg;
+                        }
                     }
                     return;
                 }
@@ -432,7 +719,7 @@
                 }
                 renderHistory(page);
                 if (draft) {
-                    if (page.items.some(note => note.id === draft.id)) restoreDraft(page);
+                    if (draft.mode === "new" || page.items.some(note => note.id === draft.id)) restoreDraft(page);
                     else loadHistory();
                 }
                 if (!page.focus) (list.firstElementChild || notes.querySelector("[data-task-context-close]")).focus();
@@ -443,6 +730,8 @@
             } finally {
                 noteBusy = false;
                 draftSubmit.disabled = draftCancel.disabled = draftBody.disabled = older.disabled = latest.disabled = false;
+                if (newNoteBtn) newNoteBtn.disabled = false;
+                if (draftFileInput) draftFileInput.disabled = false;
             }
         }
 
@@ -460,16 +749,32 @@
         });
         editor.addEventListener("submit", event => {
             event.preventDefault();
-            if (noteBusy || active !== notes || !draft?.ready || editor.hidden || !draftBody.value.trim()) return;
-            const { id, mode, team, version } = draft;
+            if (noteBusy || active !== notes || !draft?.ready || editor.hidden) return;
+            const { id, mode, team, version, files, removedIds } = draft;
+            const hasContent =
+                Boolean(draftBody.value.trim())
+                || files.length > 0
+                || (mode === "edit" && draftExistingKept().length > 0);
+            if (!hasContent) {
+                if (draftError) {
+                    draftError.textContent = "Введите текст заметки или прикрепите файл.";
+                    draftError.hidden = false;
+                }
+                return;
+            }
             const data = noteMutationData();
             data.set("body", draftBody.value);
+            for (const file of files) data.append("files", file);
             if (mode === "reply") {
                 data.set("reply_to_id", id);
                 if (team) data.set("team", "on");
                 mutateNote(form.action, "POST", data);
+            } else if (mode === "new") {
+                if (draftTeamToggle ? draftTeamToggle.checked : team) data.set("team", "on");
+                mutateNote(form.action, "POST", data);
             } else {
                 data.set("edit_version", version);
+                for (const attId of removedIds) data.append("remove_attachment_id", attId);
                 mutateNote(form.action + "/" + encodeURIComponent(id), "PATCH", data);
             }
         });
@@ -479,10 +784,11 @@
             const token = generation;
             const confirmed = await globalThis.uiConfirm({
                 title: "Удалить заметку?",
-                message: "Текст заметки будет удалён безвозвратно. Ответы останутся, но без цитаты и ссылки.",
+                message: "Текст заметки и прикреплённые файлы будут удалены безвозвратно. Ответы останутся, но без цитаты и ссылки.",
                 label: "Удалить",
             });
             if (!confirmed || active !== notes || token !== generation || noteBusy) return;
+            if (draft?.id === item.id) cancelDraft();
             mutateNote(form.action + "/" + encodeURIComponent(item.id), "DELETE", noteMutationData());
         }
 
@@ -496,6 +802,7 @@
             older.removeAttribute("data-before");
         }
         function renderHistory(page, previous = false) {
+            parkEditor();
             const batch = document.createDocumentFragment();
             let target;
             for (const item of page.items) {
@@ -520,7 +827,37 @@
                     const destination = link.href;
                     if (await confirmDiscard() && link.isConnected) location.assign(destination);
                 });
-                entry.querySelector(".task-note-body").textContent = item.body;
+                const bodyEl = entry.querySelector(".task-note-body");
+                bodyEl.textContent = item.body || "";
+                bodyEl.hidden = !item.body;
+
+                const attList = entry.querySelector("[data-note-attachments]");
+                const attachments = item.attachments || [];
+                if (attList && attachments.length > 0) {
+                    attList.hidden = false;
+                    for (const att of attachments) {
+                        const li = document.createElement("li");
+                        const a = document.createElement("a");
+                        a.className = "task-note-attachment-chip";
+                        a.href = att.url;
+                        a.setAttribute("download", att.filename || "");
+                        a.title = `${att.filename} (${formatBytes(att.size_bytes || 0)})`;
+                        const clip = document.createElement("span");
+                        clip.className = "task-note-attachment-icon";
+                        clip.setAttribute("aria-hidden", "true");
+                        clip.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
+                        const fname = document.createElement("span");
+                        fname.className = "task-note-file-name";
+                        fname.textContent = att.filename;
+                        const fsize = document.createElement("span");
+                        fsize.className = "task-note-file-size";
+                        fsize.textContent = formatBytes(att.size_bytes || 0);
+                        a.append(clip, fname, fsize);
+                        li.append(a);
+                        attList.append(li);
+                    }
+                }
+
                 entry.querySelector("[data-note-edited]").hidden = !item.edited;
                 entry.querySelector(".task-note-actions").hidden = !(item.edited || item.can_reply || item.can_change);
                 const quote = entry.querySelector("[data-note-quote]");
@@ -565,7 +902,7 @@
         }
         async function loadHistory(params = {}) {
             const previous = Boolean(params.before);
-            const resume = !previous && draft && !params.note;
+            const resume = !previous && draft && draft.id && !params.note;
             if (resume) params = { note: draft.id };
             if (!previous) clearHistory();
             const token = ++generation;
@@ -579,7 +916,7 @@
                 const page = await response.json();
                 if (token !== generation || active !== notes) return;
                 renderHistory(page, previous);
-                if (resume) restoreDraft(page);
+                if (resume || (draft && draft.mode === "new")) restoreDraft(page);
                 if (params.note) latest.hidden = false;
             } catch {
                 if (token !== generation) return;
@@ -609,16 +946,27 @@
                 return;
             }
             const data = new FormData(form);
-            if (!data.get("body").trim()) {
+            if (!String(data.get("body") || "").trim() && formFiles.length === 0) {
                 error.textContent = "Введите текст заметки.";
                 error.hidden = false;
                 return;
             }
+            for (const file of formFiles) data.append("files", file);
             error.hidden = true;
-            const controls = form.querySelectorAll("button, textarea, input[type=checkbox]");
+            const controls = form.querySelectorAll("button, textarea, input[type=checkbox], input[type=file]");
             controls.forEach(control => control.disabled = true);
             try {
                 const response = await fetch(form.action, { method: "POST", body: data });
+                if (response.status === 422) {
+                    let msg = "Проверьте вложенные файлы (до 5 МБ в сумме).";
+                    try {
+                        const err = await response.json();
+                        if (err?.detail) msg = err.detail;
+                    } catch {}
+                    error.textContent = msg;
+                    error.hidden = false;
+                    return;
+                }
                 if (!response.ok) throw new Error();
                 const page = await response.json();
                 if (!page.focus || !page.items.some(item => item.id === page.focus && item.own)) throw new Error();
@@ -628,6 +976,8 @@
                 showPanel(notes);
                 renderHistory(page);
                 form.reset();
+                formFiles = [];
+                renderFormFiles();
             } catch {
                 clearHistory();
                 if (active === notes) showPanel(null);

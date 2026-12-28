@@ -2360,9 +2360,45 @@ def _note_page(request, page):
     return JSONResponse(page, headers=_NOTE_HEADERS)
 
 
+async def _read_note_uploads(form) -> list[tuple[str | None, str | None, bytes]]:
+    from starlette.datastructures import UploadFile
+
+    from app.services.workspace.task_note_attachments import (
+        MAX_NOTE_ATTACHMENTS_COUNT,
+        MAX_NOTE_ATTACHMENTS_TOTAL_BYTES,
+        NoteAttachmentError,
+    )
+
+    uploads: list[tuple[str | None, str | None, bytes]] = []
+    running_total = 0
+    for item in form.getlist("files"):
+        if not isinstance(item, UploadFile):
+            continue
+        if not item.filename and not item.size:
+            continue
+        if len(uploads) >= MAX_NOTE_ATTACHMENTS_COUNT:
+            raise NoteAttachmentError(
+                "too_many_files",
+                f"Можно прикрепить не более {MAX_NOTE_ATTACHMENTS_COUNT} файлов к одной заметке.",
+            )
+        remaining = MAX_NOTE_ATTACHMENTS_TOTAL_BYTES - running_total
+        chunk = await item.read(remaining + 1)
+        if not item.filename and not chunk:
+            continue
+        if len(chunk) > remaining:
+            raise NoteAttachmentError(
+                "files_too_large",
+                "Суммарный размер файлов не должен превышать 5 МБ.",
+            )
+        running_total += len(chunk)
+        uploads.append((item.filename, item.content_type, chunk))
+    return uploads
+
+
 @router.get("/tasks/{task_id:int}/notes")
 @router.post("/tasks/{task_id:int}/notes")
 async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
+    from app.services.workspace.task_note_attachments import NoteAttachmentError
     from app.services.workspace.task_notes import append_note, note_history
 
     try:
@@ -2374,11 +2410,13 @@ async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
             parent = form.get("reply_to_id")
             if parent is not None and not isinstance(parent, str):
                 raise ValueError("invalid_parent")
+            uploads = await _read_note_uploads(form)
             page = await append_note(
                 task_id,
                 form.get("body"),
                 team=form.get("team") == "on",
                 reply_to=UUID(parent) if parent else None,
+                files=uploads,
             )
         else:
             params = request.query_params
@@ -2389,6 +2427,8 @@ async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
                 focus=UUID(params["note"]) if "note" in params else None,
                 before=UUID(params["before"]) if "before" in params else None,
             )
+    except NoteAttachmentError as exc:
+        return JSONResponse({"detail": exc.user_message, "code": exc.code}, status_code=422, headers=_NOTE_HEADERS)
     except (PermissionError, PlannerUnavailable, ValueError):
         raise HTTPException(404, "Note unavailable", headers=_NOTE_HEADERS) from None
     except SQLAlchemyError:
@@ -2399,6 +2439,7 @@ async def task_card_notes(request: Request, task_id: int = Path(gt=0)):
 @router.patch("/tasks/{task_id:int}/notes/{note_id}")
 @router.delete("/tasks/{task_id:int}/notes/{note_id}")
 async def task_card_note_change(request: Request, note_id: UUID, task_id: int = Path(gt=0)):
+    from app.services.workspace.task_note_attachments import NoteAttachmentError
     from app.services.workspace.task_notes import delete_note, edit_note
 
     try:
@@ -2413,7 +2454,22 @@ async def task_card_note_change(request: Request, note_id: UUID, task_id: int = 
             expected = datetime.fromisoformat(version) if version else None
             if expected is not None and expected.utcoffset() is None:
                 raise ValueError("invalid_note_version")
-            page = await edit_note(task_id, note_id, form.get("body"), expected_updated_at=expected)
+            remove_ids = [
+                UUID(val.strip())
+                for val in form.getlist("remove_attachment_id")
+                if isinstance(val, str) and val.strip()
+            ]
+            uploads = await _read_note_uploads(form)
+            page = await edit_note(
+                task_id,
+                note_id,
+                form.get("body"),
+                expected_updated_at=expected,
+                remove_attachment_ids=remove_ids,
+                files=uploads,
+            )
+    except NoteAttachmentError as exc:
+        return JSONResponse({"detail": exc.user_message, "code": exc.code}, status_code=422, headers=_NOTE_HEADERS)
     except PlannerConflict:
         raise HTTPException(409, "Note changed", headers=_NOTE_HEADERS) from None
     except (PermissionError, PlannerUnavailable, ValueError):
@@ -2421,6 +2477,38 @@ async def task_card_note_change(request: Request, note_id: UUID, task_id: int = 
     except SQLAlchemyError:
         raise HTTPException(503, "Notes unavailable", headers=_NOTE_HEADERS) from None
     return _note_page(request, page)
+
+
+@router.get("/tasks/{task_id:int}/notes/{note_id}/attachments/{attachment_id}")
+async def task_card_note_attachment_download(
+    request: Request,
+    note_id: UUID,
+    attachment_id: UUID,
+    task_id: int = Path(gt=0),
+):
+    from urllib.parse import quote
+
+    from fastapi.responses import Response
+
+    from app.services.workspace.task_note_attachments import NoteAttachmentError
+    from app.services.workspace.task_notes import get_note_attachment
+
+    try:
+        filename, content_type, data = await get_note_attachment(task_id, note_id, attachment_id)
+    except (PermissionError, PlannerUnavailable, NoteAttachmentError, ValueError):
+        raise HTTPException(404, "Attachment unavailable", headers=_NOTE_HEADERS) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Attachment unavailable", headers=_NOTE_HEADERS) from None
+    encoded = quote(filename, safe="")
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={
+            **_NOTE_HEADERS,
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def _parse_results_run_id(raw: str | None) -> int | None:

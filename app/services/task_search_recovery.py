@@ -103,6 +103,16 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
     from app.models.planner.task_run import TaskSearchBatch
     from app.services.task_search_batches import WAIT, report
 
+    newest_batch = (
+        select(func.max(TaskSearchBatch.run_id))
+        .where(
+            TaskSearchBatch.tenant_id == tenant_id,
+            TaskSearchBatch.task_id == Task.id,
+            TaskSearchBatch.revision == latest,
+        )
+        .correlate(Task)
+        .scalar_subquery()
+    )
     batches = await session.scalars(
         select(TaskSearchBatch)
         .join(Task, and_(Task.id == TaskSearchBatch.task_id, Task.tenant_id == TaskSearchBatch.tenant_id))
@@ -111,9 +121,9 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
             task_service.visibility(user_id, identity[2]),
             Task.paused_at.is_(None),
             Task.status.not_in(("done", "cancelled")),
-            TaskSearchBatch.revision == latest,
+            TaskSearchBatch.run_id == newest_batch,
+            TaskSearchBatch.status.in_(WAIT),
         )
-        .distinct(Task.id)
         .order_by(Task.id, TaskSearchBatch.run_id.desc())
     )
     for batch in batches:

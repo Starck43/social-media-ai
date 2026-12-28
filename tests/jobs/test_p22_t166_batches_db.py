@@ -178,8 +178,9 @@ async def test_owner_opt_in_automatic_halts_at_lower_daily_spend(search, monkeyp
             with pytest.raises(ValueError, match="search_automatic_denied"):
                 await action(search.task, search.revision, 0, "options", {"automatic": True})
             await action(search.task, search.revision, 0, "options", {"automatic": True, "daily": 3, "scanned": 2})
-        for _ in range(2):
-            assert (await _tick(search))["enqueued"] == 1
+        for tick in range(2):
+            result = await _tick(search)
+            assert result["enqueued"] == 1, (tick, result, calls)
             assert await _execute(search, (await _jobs(search))[-1]) == "done"
         assert (await _tick(search))["enqueued"] == 0
         assert calls == [(0, 2), (2, 1)]

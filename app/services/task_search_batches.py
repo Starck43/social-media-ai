@@ -488,7 +488,7 @@ async def preview(session, task, identity):
     )
 
 
-async def action(task_id, revision, parent_id, command, options=None, *, auto=False):
+async def action(task_id, revision, parent_id, command, options=None, *, tick_at=None):
     from app.core.permissions import get_current_user
     from app.models.planner import TaskTrigger
     from app.services.task_chat import _latest_definition
@@ -499,6 +499,7 @@ async def action(task_id, revision, parent_id, command, options=None, *, auto=Fa
     from app.services.tenancy.limits import require_schedule_capacity
 
     actor = get_current_user().id
+    auto = tick_at is not None
     async with async_session_maker() as session, session.begin():
         task = await authorize_task_run(session, task_id, lock=True, member_channel="web")
         stored = await execution_plan_service._revision(session, task)
@@ -568,7 +569,7 @@ async def action(task_id, revision, parent_id, command, options=None, *, auto=Fa
                 )
                 .with_for_update()
             )
-            now = datetime.now(timezone.utc)
+            now = tick_at or datetime.now(timezone.utc)
             cutoff = schedule_cutoff(task)
             if (
                 not trigger
@@ -592,7 +593,7 @@ async def action(task_id, revision, parent_id, command, options=None, *, auto=Fa
         )
 
 
-async def advance_automatic(tenant_id):
+async def advance_automatic(tenant_id, now):
     from app.core.access_catalog import workspace_grants
     from app.core.permissions import permission_scope
     from app.models import User
@@ -615,6 +616,6 @@ async def advance_automatic(tenant_id):
                 with permission_scope(user):
                     identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
             with permission_scope(user, member_grants=workspace_grants(identity[2])):
-                await action(row.task_id, row.revision, row.run_id, "continue", auto=True)
+                await action(row.task_id, row.revision, row.run_id, "continue", tick_at=now)
         except (ValueError, PermissionError, LookupError):
             continue

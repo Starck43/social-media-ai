@@ -140,17 +140,40 @@ class VKClient(BaseClient):
         page_size = min(100, max(1, settings.SOCIAL_PAGE_SIZE))
         params = self._build_params(source, method)
         params.update(start_time=start, end_time=end)
+        from app.services.task_search_batches import current_batch
+
+        batch = current_batch.get()
+        progress = batch.feed if batch else {}
         posts, cursors = {}, set()
-        offset = 0
+        offset = progress.get("offset", 0)
+        if progress.get("cursor"):
+            params.pop("offset", None)
+            params["start_from"] = progress["cursor"]
+            cursors.add(progress["cursor"])
+        offset_start = offset
         for _ in range(settings.SOCIAL_MAX_PAGES):
+            if batch:
+                page_size = min(page_size, batch.left("scanned"))
+                if not page_size or not batch.left("requests"):
+                    source.search_full = True
+                    break
             params["count"] = page_size
             if "start_from" not in params:
                 params["offset"] = offset
-            response = await self._fetch_page(method, dict(params))
+            try:
+                response = await self._fetch_page(method, dict(params))
+            except VKSelectedRequestError:
+                if batch and "start_from" in params:
+                    # An expired continuation cannot prove coverage. Restart from the frozen upper edge.
+                    progress.clear()
+                    batch.stop("unknown")
+                raise
             data = response.get("response") if isinstance(response, dict) else None
             if not isinstance(data, dict) or not isinstance(data.get("items"), list):
                 raise VKSelectedRequestError("vk_search_page_invalid")
             rows = self._extract_items_from_response(response)
+            if batch:
+                batch.take("scanned", len(rows))
             total = data.get("total_count") if method == "newsfeed.search" else data.get("count")
             if total is not None and (type(total) is not int or total < 0):
                 raise VKSelectedRequestError("vk_search_count_invalid")
@@ -164,7 +187,13 @@ class VKClient(BaseClient):
                     posts[(row["owner_id"], row["id"])] = row
             if len(posts) > cap:
                 source.search_full = True
-                return []
+                if not batch:
+                    return []
+                source.task_limit = True
+                posts = dict(list(posts.items())[:cap])
+                if "start_from" not in params:
+                    progress["offset"] = offset_start + cap
+                break
             offset += len(rows)
             cursor = data.get("next_from") if method == "newsfeed.search" else None
             if cursor:
@@ -181,10 +210,15 @@ class VKClient(BaseClient):
                 raise VKSelectedRequestError("vk_search_page_incomplete")
             elif method == "newsfeed.search" and offset >= 1000:
                 source.search_full = True
-                return []
+                if not batch:
+                    return []
+                batch.reason = "unknown"
+                break
+            progress.update(offset=offset, cursor=cursor)
         else:
             source.search_full = True
-            return []
+            if not batch:
+                return []
         eligible = [
             row
             for row in posts.values()
@@ -1250,6 +1284,10 @@ class VKClient(BaseClient):
             "access_token": token,
             "v": require_platform_param(self.platform, "api_version", default_kind="vk"),
         }
+        from app.services.task_search_batches import current_batch
+
+        if batch := current_batch.get():
+            await batch.request()
         response = await self._make_request(method, payload)
         if not isinstance(response, dict):
             return {}

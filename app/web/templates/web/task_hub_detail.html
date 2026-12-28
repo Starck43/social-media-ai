@@ -162,6 +162,9 @@
         "task_chat_authorized": can_open_dialog
     } | tojson }}</script>
 
+    {% if task.get('search_preview') %}
+    {% with search = task.search_preview %}{% include "web/_search_batch.html" %}{% endwith %}
+    {% endif %}
     {% if setup_saved | default(false) %}
     <div class="task-drawer-setup-complete" role="status" data-setup-complete-prompt>
         <div>

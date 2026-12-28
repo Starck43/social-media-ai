@@ -320,7 +320,18 @@ class BaseClient(ABC):
         attempt = 0
         while True:
             try:
+                from app.services.task_search_batches import current_batch
+
+                if batch := current_batch.get():
+                    await batch.request()
+                    if method == "wall.getComments":
+                        count = min(params["count"], batch.left("comments"), batch.left("saved"))
+                        if not count:
+                            batch.stop("unknown")
+                        params = {**params, "count": count}
                 res = await self._make_request(method, params)
+                if batch and method == "wall.getComments":
+                    batch.take("comments", len((res.get("response") or {}).get("items") or []))
             except httpx.HTTPStatusError as error:
                 limit = http_rate_limit(error)
                 if limit is None:

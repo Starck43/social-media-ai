@@ -59,7 +59,7 @@ async def create_policy(session, *, actor_user_id: int, values: dict):
     """Insert a validated immutable revision; never update existing packaging."""
     await _locked_operator(session, actor_user_id)
     allowed = {column.name for column in ServicePlanPolicy.__table__.c} - {"created_at"}
-    if set(values) != allowed:
+    if set(values) not in (allowed, allowed - {"search_policy"}):
         raise ServicePlanPolicyError("incomplete_policy_definition")
     row = ServicePlanPolicy(**values)
     policy_snapshot(row)

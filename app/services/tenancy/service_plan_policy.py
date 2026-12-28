@@ -96,6 +96,36 @@ class TokenAllowancePolicy:
     policy_version: int
 
 
+SEARCH_COUNTERS = ("requests", "scanned", "saved", "comments", "inputs")
+
+
+@dataclass(frozen=True)
+class SearchPolicy:
+    batch: Mapping[str, int]
+    daily: Mapping[str, int]
+    automatic: bool
+
+
+def search_policy(raw):
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, Mapping)
+        or set(raw) != {"batch", "daily", "automatic"}
+        or type(raw["automatic"]) is not bool
+    ):
+        raise _fail("invalid_search_policy")
+    for key in ("batch", "daily"):
+        limits = raw[key]
+        if (
+            not isinstance(limits, Mapping)
+            or set(limits) != set(SEARCH_COUNTERS)
+            or not all(_bounded_int(n) for n in limits.values())
+        ):
+            raise _fail("invalid_search_policy")
+    return SearchPolicy(_frozen_mapping(raw["batch"]), _frozen_mapping(raw["daily"]), raw["automatic"])
+
+
 @dataclass(frozen=True)
 class ValidatedPlanPolicy:
     """Immutable snapshot of one `(plan_code, policy_version)` policy row."""
@@ -110,6 +140,7 @@ class ValidatedPlanPolicy:
     #: `None` means the plan defines no token allowance at all (token dispatch
     #: must deny); it is never a synonym for "unlimited".
     token_policy: TokenAllowancePolicy | None
+    search: SearchPolicy | None = None
 
 
 @dataclass(frozen=True)
@@ -313,6 +344,7 @@ def policy_snapshot(policy_row: Any) -> ValidatedPlanPolicy:
         owned_workspace_limit_configured=configured,
         max_owned_workspaces=max_owned,
         token_policy=_token_policy(policy_row),
+        search=search_policy(getattr(policy_row, "search_policy", None)),
     )
 
 

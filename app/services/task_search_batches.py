@@ -1,0 +1,583 @@
+"""One approved social search budget. Cursors and usage outlive queue receipts."""
+
+import asyncio
+import json
+from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.core.pii import decrypt_pii, encrypt_pii
+from app.models.planner import Task
+from app.models.planner.execution_plan import TaskPlanRevision
+from app.models.planner.task_run import TaskSearchBatch
+from app.models.tenancy.service_plan import SearchDailyUsage
+from app.services.tenancy.service_plan_policy import SEARCH_COUNTERS, ServicePlanPolicyError, resolve_holder_context
+
+current_batch = ContextVar("current_search_batch", default=None)
+WAIT = ("more", "daily", "unknown", "policy")
+ZERO = dict.fromkeys(SEARCH_COUNTERS, 0)
+
+
+def application_limits(plan):
+    limit = min(settings.SOCIAL_BATCH_SCANNED, settings.SOCIAL_COLLECT_HARD_LIMIT, settings.SOCIAL_COLLECT_LIMIT)
+    collection = [
+        (step.parameters or {}).get("collection", {}) for step in plan.steps if step.operation == "social.collect"
+    ]
+    post_cap = min(
+        [limit]
+        + [c["limit"] for c in collection if c.get("limit")]
+        + [step.max_items for step in plan.steps if step.operation == "social.collect" and step.max_items]
+    )
+    comments = min([limit] + [c["comments"]["total"] for c in collection if (c.get("comments") or {}).get("total")])
+    return dict(
+        requests=settings.SOCIAL_MAX_PAGES,
+        scanned=limit,
+        saved=post_cap,
+        comments=comments,
+        inputs=min(post_cap, settings.SOCIAL_BATCH_INPUTS),
+    )
+
+
+def _encode(cursor):
+    return encrypt_pii(json.dumps(cursor, separators=(",", ":")))
+
+
+def _cursor(row):
+    return json.loads(decrypt_pii(row.cursor_encrypted))
+
+
+async def latest(session, task, revision, *, lock=False):
+    statement = (
+        select(TaskSearchBatch)
+        .where(
+            TaskSearchBatch.tenant_id == task.tenant_id,
+            TaskSearchBatch.task_id == task.id,
+            TaskSearchBatch.revision == revision,
+        )
+        .order_by(TaskSearchBatch.run_id.desc())
+        .limit(1)
+    )
+    return await session.scalar(statement.with_for_update() if lock else statement)
+
+
+async def _day(session, holder, day, *, lock):
+    if lock:
+        await session.execute(
+            insert(SearchDailyUsage).values(holder_id=holder, day=day, usage={}).on_conflict_do_nothing()
+        )
+    statement = select(SearchDailyUsage).where(SearchDailyUsage.holder_id == holder, SearchDailyUsage.day == day)
+    return await session.scalar(statement.with_for_update() if lock else statement)
+
+
+def _plus(values, delta, sign=1):
+    return {key: values.get(key, 0) + sign * delta[key] for key in SEARCH_COUNTERS}
+
+
+def _account(row, task_id, delta, sign=1):
+    task_key = str(task_id)
+    row.usage = {**row.usage, **{key: _plus(row.usage.get(key, {}), delta, sign) for key in ("total", task_key)}}
+
+
+async def allowance(session, task, revision, actor_id, plan, *, reserve=False, now=None, previous=None):
+    """All sponsor workspaces serialize on a UTC date, never on a caller's timezone."""
+    now = now or datetime.now(timezone.utc)
+    opts = (
+        await session.scalar(
+            select(TaskPlanRevision.search_options).where(
+                TaskPlanRevision.task_id == task.id,
+                TaskPlanRevision.tenant_id == task.tenant_id,
+                TaskPlanRevision.revision == revision,
+            )
+        )
+        or {}
+    )
+    holder, policy = task.owner_user_id, None
+    if settings.USER_SERVICE_PLANS_ENABLED:
+        ctx = await resolve_holder_context(session, task.tenant_id, actor_id, now=now, lock_holder=reserve)
+        holder, policy = ctx.plan_holder_user_id, ctx.policy.search
+        if policy is None or holder != task.owner_user_id:
+            raise ServicePlanPolicyError("search_policy_unavailable")
+    if not holder:
+        raise ServicePlanPolicyError("missing_plan_holder")
+    daily = await _day(session, holder, now.date(), lock=reserve)
+    usage = daily.usage if daily else {}
+    ceiling = application_limits(plan)
+    limits, available = {}, {}
+    for key, cap in ceiling.items():
+        if policy:
+            cap = min(cap, policy.batch[key])
+        if key in opts:
+            cap = min(cap, opts[key])
+        remaining = []
+        if policy:
+            remaining.append(policy.daily[key] - usage.get("total", {}).get(key, 0))
+        if key == "scanned" and "daily" in opts:
+            remaining.append(opts["daily"] - usage.get(str(task.id), {}).get(key, 0))
+        if previous:
+            cap = min(cap, previous["left"][key])
+        available[key] = max(0, min(remaining)) if remaining else None
+        limits[key] = min(cap, available[key]) if remaining else cap
+    automatic = bool(
+        policy
+        and policy.automatic
+        and opts.get("automatic")
+        and opts.get("daily")
+        and opts.get("owner") == task.owner_user_id == holder
+    )
+    required = {"scanned", "saved", "requests"}
+    if any(step.operation == "social.analyze" for step in plan.steps):
+        required.add("inputs")
+    blocked = next((k for k in required if not limits[k]), None)
+    if reserve and not blocked:
+        _account(daily, task.id, limits)
+    return dict(
+        limits=limits,
+        daily=available,
+        status=("daily" if available[blocked] == 0 else "policy") if blocked else None,
+        holder=holder,
+        automatic=automatic,
+        eligible=bool(policy and policy.automatic and task.owner_user_id == holder),
+        reset=(now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).isoformat(),
+        day=now.date().isoformat(),
+        seconds=previous["seconds"] if previous else settings.SOCIAL_BATCH_SECONDS,
+        policy=[ctx.plan_code, ctx.plan_policy_version] if policy else None,
+    )
+
+
+async def register(session, task, run, plan, search, parent_id, *, automatic=False):
+    """Task locked by admission. A normal launch cannot consume an outstanding hold."""
+    from app.services.task_run_admission import TaskRunAdmissionError
+    from app.services.task_run_social import scheduled_search_start
+
+    previous = await latest(session, task, run.revision, lock=True)
+    carry = previous and previous.status == "slice" and run.trigger_id
+    approved = previous and previous.status == "approved" and run.trigger_id
+    if previous and previous.status in (*WAIT, "stopped", "slice", "automatic", "running", "review", "approved"):
+        if approved:
+            automatic = previous.snapshot.get("auto_approval", False)
+        if previous.status in ("stopped", "review", "running") or previous.principal_id != run.principal_id:
+            raise TaskRunAdmissionError("search_waiting")
+        if (
+            not carry
+            and not approved
+            and previous.run_id != parent_id
+            and not (automatic and previous.status == "automatic")
+        ):
+            raise TaskRunAdmissionError("search_waiting")
+        parent_id = previous.run_id
+        if previous.status == "automatic":
+            previous.status = "approved"
+        cursor = _cursor(previous)
+        if search and cursor.get("vk") != {key: pin["subject"] for key, pin in search["vk"].items()}:
+            raise TaskRunAdmissionError("resource_unavailable")
+        if bool(previous.snapshot["scheduled"]) != bool(run.trigger_id):
+            raise TaskRunAdmissionError("search_waiting")
+    else:
+        if parent_id is not None:
+            raise TaskRunAdmissionError("search_waiting")
+        start = search["from"] if search else scheduled_search_start(plan, run.effective_at).isoformat()
+        cursor = {
+            "from": start,
+            "target": run.effective_at.isoformat(),
+            "feeds": {},
+            "seen": [],
+            "vk": {key: pin["subject"] for key, pin in (search or {}).get("vk", {}).items()},
+        }
+    snapshot = dict(
+        scheduled=bool(run.trigger_id),
+        automatic=bool(automatic and parent_id and not carry),
+        start=cursor["from"],
+        target=cursor["target"],
+        counts=ZERO,
+        analyzed=0,
+        carry=previous.snapshot["carry"] if carry else None,
+    )
+    session.add(
+        TaskSearchBatch(
+            run_id=run.id,
+            tenant_id=task.tenant_id,
+            task_id=task.id,
+            revision=run.revision,
+            principal_id=run.principal_id,
+            parent_id=parent_id,
+            status="pending",
+            snapshot=snapshot,
+            cursor_encrypted=_encode(cursor),
+        )
+    )
+
+
+class Batch:
+    def __init__(self, row, budget):
+        self.row = row
+        self.budget = budget
+        self.cursor = _cursor(row)
+        self.counts = ZERO.copy()
+        self.seen = {tuple(value) for value in self.cursor["seen"]}
+        self.feed = None
+        self.started = asyncio.get_running_loop().time()
+        self.reason = None
+        self.recheck = None
+        self.analyzed = 0
+        self.selection_scope = None
+
+    def left(self, key):
+        return self.budget["limits"][key] - self.counts[key]
+
+    def take(self, key, count):
+        if count < 0 or count > self.left(key):
+            self.stop()
+        self.counts[key] += count
+
+    def stop(self, reason="more"):
+        from app.services.task_run_worker import TaskStepUnavailable
+
+        self.reason = reason
+        raise TaskStepUnavailable("social_collection_limit")
+
+    def seconds(self):
+        return self.budget["seconds"] - (asyncio.get_running_loop().time() - self.started)
+
+    async def check(self):
+        if self.seconds() <= 0:
+            self.stop()
+        if self.recheck:
+            await self.recheck()
+        now = datetime.now(timezone.utc)
+        if now.date().isoformat() != self.budget["day"]:
+            self.stop("daily")
+        if bool(self.budget["policy"]) != settings.USER_SERVICE_PLANS_ENABLED:
+            self.stop("policy")
+        if self.budget["policy"]:
+            async with async_session_maker() as session:
+                try:
+                    ctx = await resolve_holder_context(session, self.row.tenant_id, self.row.principal_id, now=now)
+                except ServicePlanPolicyError:
+                    self.stop("policy")
+                if (
+                    ctx.plan_holder_user_id != self.budget["holder"]
+                    or [ctx.plan_code, ctx.plan_policy_version] != self.budget["policy"]
+                ):
+                    self.stop("policy")
+
+    async def request(self):
+        await self.check()
+        self.take("requests", 1)
+
+    def parents(self, items):
+        """Only selected, unique posts may trigger comments or durable writes."""
+        from app.services.collection.planner import item_identity
+        from app.services.monitoring.selection import SelectionScope, select_for_collection
+
+        selected = select_for_collection(items, self.selection_scope or SelectionScope()).selected
+        parents, local = [], set()
+        for item in selected:
+            key = item_identity(item)
+            if key is None or key in local or key in self.seen:
+                continue
+            if len(parents) == self.left("saved"):
+                self.reason = "more"
+                break
+            local.add(key)
+            parents.append(item)
+        return parents
+
+
+async def begin(run, plan):
+    async with async_session_maker() as session, session.begin():
+        row = await session.scalar(
+            select(TaskSearchBatch)
+            .where(TaskSearchBatch.tenant_id == run.tenant_id, TaskSearchBatch.run_id == run.id)
+            .with_for_update()
+        )
+        if row is None:
+            return None
+        if row.status != "pending":
+            from app.services.task_run_worker import TaskRunStopped
+
+            raise TaskRunStopped("task_step_outcome_requires_review")
+        task = await session.get(Task, run.task_id)
+        try:
+            budget = await allowance(
+                session, task, run.revision, run.principal_id, plan, reserve=True, previous=row.snapshot.get("carry")
+            )
+        except ServicePlanPolicyError:
+            budget = {"status": "policy", "limits": ZERO, "seconds": 0}
+        row.snapshot = {**row.snapshot, "budget": budget}
+        row.status = "running"
+        batch = Batch(row, budget)
+        batch.reason = budget["status"]
+        if row.snapshot["automatic"] and not budget.get("automatic"):
+            batch.reason = "policy"
+        return batch
+
+
+async def finish(session, run, batch, *, failed=False):
+    """Settle one run once under the queue claim. Unresolved attempts keep their reservation."""
+    if batch is None:
+        return
+    row = await session.scalar(
+        select(TaskSearchBatch)
+        .where(TaskSearchBatch.tenant_id == run.tenant_id, TaskSearchBatch.run_id == run.id)
+        .with_for_update()
+    )
+    if row.status != "running":
+        return
+    budget = batch.budget
+    left = {key: batch.left(key) for key in SEARCH_COUNTERS}
+    if not budget["status"]:
+        usage = await _day(session, budget["holder"], datetime.fromisoformat(budget["day"]).date(), lock=True)
+        _account(usage, run.task_id, left, -1)
+    steps = (run.result or {}).get("steps", {})
+    marks = [
+        item for step in steps.values() for item in step.get("sources", []) if item.get("lane") == "scheduled_search"
+    ]
+    pending = any(item.get("status") == "pending" for item in marks)
+    status = batch.reason or ("failure" if failed else "complete")
+    carry = None
+    if not failed and not batch.reason and marks:
+        ends = [item["covered_to"] for item in marks if not item.get("exhausted")]
+        batch.cursor["from"] = min(ends) if ends else max(item["covered_to"] for item in marks)
+        batch.cursor["feeds"] = {}
+        if pending:
+            if batch.seconds() > 0 and all(left[k] for k in ("requests", "scanned", "saved")) and run.trigger_id:
+                status, carry = "slice", dict(left=left, seconds=batch.seconds())
+            else:
+                status = "more"
+    if failed and any(step.get("status") == "started" for step in steps.values()):
+        status = "review"
+    if status == "more" and budget.get("automatic") and batch.counts["scanned"]:
+        status = "automatic"
+    row.status = status
+    row.snapshot = {
+        **row.snapshot,
+        "counts": batch.counts,
+        "analyzed": batch.analyzed,
+        "carry": carry,
+        "confirmed": batch.cursor["from"],
+    }
+    batch.cursor["seen"] = sorted(batch.seen)
+    row.cursor_encrypted = _encode(batch.cursor)
+    if status in (*WAIT, "automatic", "review"):
+        run.result = {**(run.result or {}), "coverage": "partial"}
+        if run.trigger_id:
+            from app.models.planner import TaskTrigger
+
+            trigger = await session.scalar(
+                select(TaskTrigger)
+                .where(
+                    TaskTrigger.id == run.trigger_id,
+                    TaskTrigger.tenant_id == run.tenant_id,
+                    TaskTrigger.revision == run.revision,
+                )
+                .with_for_update()
+            )
+            if trigger and (trigger.enabled or trigger.search_hold):
+                trigger.search_from = datetime.fromisoformat(batch.cursor["from"])
+                trigger.enabled, trigger.next_due_at = False, None
+                trigger.search_hold = {"reason": "limit", "revision": run.revision, "principal": run.principal_id}
+
+
+def report(row):
+    snap = row.snapshot
+    counts = snap["counts"]
+    state = {
+        "more": "Есть ещё публикации",
+        "daily": "Дневной лимит исчерпан",
+        "unknown": "Полнота не подтверждена",
+        "failure": "Ошибка сбора",
+        "policy": "Нет доступного лимита",
+        "complete": "Период проверен",
+        "review": "Требуется проверка",
+        "stopped": "Сбор остановлен",
+        "slice": "Проверяется следующий период",
+        "automatic": "Автопродолжение",
+        "approved": "Продолжение разрешено",
+        "running": "Сбор идёт",
+        "pending": "В очереди",
+    }[row.status]
+
+    def stamp(value):
+        return datetime.fromisoformat(value).astimezone(timezone.utc).strftime("%d.%m.%Y %H:%M")
+
+    start, end = stamp(snap["start"]), stamp(snap["target"])
+    covered = stamp(snap.get("confirmed", snap["start"]))
+    parts = [
+        state,
+        f"просмотрено {counts['scanned']}",
+        f"сохранено {counts['saved']}",
+        f"проанализировано {snap['analyzed']}",
+        f"комментариев {counts['comments']}",
+        f"запросов {counts['requests']}",
+    ]
+    if covered != start or row.status == "complete":
+        parts.append(f"проверено {start} – {covered} UTC")
+    if row.status != "complete":
+        parts.append(f"не подтверждено {covered} – {end} UTC")
+    if row.parent_id:
+        parts.append(f"продолжение запуска №{row.parent_id}")
+    daily = (snap.get("budget") or {}).get("daily", {}).get("scanned")
+    if daily is not None:
+        parts.append(f"остаток на момент запуска {max(0, daily - counts['scanned'])}")
+    if row.status == "daily":
+        parts.append(f"сброс {stamp(snap['budget']['reset'])} UTC")
+    return " · ".join(parts)
+
+
+async def preview(session, task, identity):
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.task_chat import _latest_definition
+    from app.services.task_execution_plans import execution_plan_service
+    from app.services.task_search_recovery import is_social_search
+
+    stored = await execution_plan_service._revision(session, task)
+    if not stored:
+        return None
+    plan, _ = _latest_definition(stored)
+    if not is_social_search(plan):
+        return None
+    row = await latest(session, task, stored.revision)
+    try:
+        budget = await allowance(session, task, stored.revision, identity[1], plan)
+    except ServicePlanPolicyError:
+        budget = {"limits": ZERO, "eligible": False, "status": "policy", "daily": {}}
+    waiting = bool(row and row.status in WAIT)
+    runner = task.owner_user_id == identity[1] or await task_service.can_run(session, task, identity)
+    return dict(
+        revision=stored.revision,
+        owner=task.owner_user_id == identity[1],
+        waiting=waiting,
+        report=report(row) if row else None,
+        parent=row.run_id if row else 0,
+        runner=waiting and runner and row.principal_id == identity[1] and not task.paused_at,
+        edit=task.owner_user_id == identity[1] or await task_service.can_edit_queries(session, task, identity),
+        options=stored.search_options or {},
+        limits=budget["limits"],
+        eligible=budget["eligible"],
+        remaining=budget["daily"].get("scanned"),
+        blocked=bool(budget["status"]),
+    )
+
+
+async def action(task_id, revision, parent_id, command, options=None, *, auto=False):
+    from app.core.permissions import get_current_user
+    from app.models.planner import TaskTrigger
+    from app.services.task_chat import _latest_definition
+    from app.services.task_execution_plans import execution_plan_service
+    from app.services.task_run_admission import authorize_task_run, task_run_service
+    from app.services.task_run_triggers import schedule_cutoff
+    from app.services.task_search_recovery import is_social_search
+    from app.services.tenancy.limits import require_schedule_capacity
+
+    actor = get_current_user().id
+    async with async_session_maker() as session, session.begin():
+        task = await authorize_task_run(session, task_id, lock=True, member_channel="web")
+        stored = await execution_plan_service._revision(session, task)
+        if not stored or stored.revision != revision or task.paused_at or task.status in ("cancelled", "done"):
+            raise ValueError("search_unavailable")
+        plan, _ = _latest_definition(stored)
+        if not is_social_search(plan):
+            raise ValueError("search_unavailable")
+        row = await latest(session, task, revision, lock=True)
+        if (row.run_id if row else 0) != parent_id:
+            raise ValueError("search_changed")
+        if command == "stop":
+            if not row or row.status not in (*WAIT, "automatic"):
+                raise ValueError("search_changed")
+            row.status = "stopped"
+            return
+        budget = await allowance(session, task, revision, actor, plan)
+        if command == "options":
+            if task.owner_user_id != actor:
+                raise PermissionError("search_owner_only")
+            if row and row.status in ("pending", "running", "slice", "approved"):
+                raise ValueError("search_busy")
+            options = dict(options or {})
+            automatic = options.pop("automatic", False)
+            if type(automatic) is not bool or (automatic and (not budget["eligible"] or not options.get("daily"))):
+                raise ValueError("search_automatic_denied")
+            if any(
+                key not in (*SEARCH_COUNTERS, "daily") or type(value) is not int or not 0 < value < 2**31
+                for key, value in options.items()
+            ):
+                raise ValueError("search_invalid_limit")
+            stored.search_options = {**options, "automatic": automatic, "owner": actor}
+            if row and row.status == "automatic" and not automatic:
+                row.status = "more"
+            return
+        if (
+            command != "continue"
+            or not row
+            or row.principal_id != actor
+            or (row.status != "automatic" if auto else row.status not in WAIT)
+        ):
+            raise ValueError("search_changed")
+        if budget["status"] or (auto and not budget["automatic"]):
+            if auto:
+                row.status = "more" if not budget["automatic"] else budget["status"]
+                return
+            raise ValueError("search_blocked")
+        if row.snapshot["scheduled"]:
+            trigger = await session.scalar(
+                select(TaskTrigger)
+                .where(
+                    TaskTrigger.task_id == task.id,
+                    TaskTrigger.tenant_id == task.tenant_id,
+                    TaskTrigger.revision == revision,
+                )
+                .with_for_update()
+            )
+            now = datetime.now(timezone.utc)
+            cutoff = schedule_cutoff(task)
+            if (
+                not trigger
+                or trigger.principal_id != actor
+                or (trigger.search_hold or {}).get("reason") != "limit"
+                or (cutoff and now > cutoff)
+            ):
+                raise ValueError("search_changed")
+            await require_schedule_capacity(session, task.tenant_id)
+            trigger.search_hold, trigger.next_due_at, trigger.enabled = None, now, True
+            row.status = "approved"
+            row.snapshot = {**row.snapshot, "auto_approval": auto}
+            return
+        await task_run_service.admit_manual(
+            task.id,
+            expected_revision=revision,
+            request_key=f"search-{parent_id}",
+            parent_id=parent_id,
+            automatic=auto,
+            session=session,
+        )
+
+
+async def advance_automatic(tenant_id):
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import permission_scope
+    from app.models import User
+    from app.services.planner.canonical_tasks import task_service
+    from app.types import ActionType
+
+    async with async_session_maker() as session:
+        queued = list(
+            await session.scalars(
+                select(TaskSearchBatch)
+                .where(TaskSearchBatch.tenant_id == tenant_id, TaskSearchBatch.status == "automatic")
+                .order_by(TaskSearchBatch.run_id)
+                .limit(50)
+            )
+        )
+    for row in queued:
+        try:
+            async with async_session_maker() as session:
+                user = await session.get(User, row.principal_id)
+                with permission_scope(user):
+                    identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
+            with permission_scope(user, member_grants=workspace_grants(identity[2])):
+                await action(row.task_id, row.revision, row.run_id, "continue", auto=True)
+        except (ValueError, PermissionError, LookupError):
+            continue

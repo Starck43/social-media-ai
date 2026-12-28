@@ -522,10 +522,17 @@ class ContentCollector:
                 if collection_context is not None:
                     source.params = original_params
 
+            from app.services.task_search_batches import current_batch
+
+            batch = current_batch.get()
+            if batch and provider_content is not None:
+                provider_content = batch.parents(provider_content)
             parent_count = min(len(provider_content or []), effective_limit)
             scheduled = bool(getattr(source, "search_bounds", None))
             if scheduled:
-                if getattr(source, "search_full", False) or len(provider_content or []) > effective_limit:
+                if (not batch and getattr(source, "search_full", False)) or len(
+                    provider_content or []
+                ) > effective_limit:
                     return {"limit_reached": True}
                 if provider_content is None:
                     return None
@@ -566,7 +573,9 @@ class ContentCollector:
                     logger.warning("collection_comments_failed error_code=comments_operation_failed")
                     comments = None
                 if scheduled and comments is not None and comments.limit_reached:
-                    return {"limit_reached": True}
+                    if not batch:
+                        return {"limit_reached": True}
+                    batch.reason = "unknown"
                 if comments is not None and comments.items:
                     _attach_parent_context(content, comments.items)
                     content = list(content) + list(comments.items)
@@ -714,6 +723,12 @@ class ContentCollector:
                     if identity is not None:
                         claimed_identities.add(identity)
 
+            if batch:
+                if len(stage_content) > batch.left("saved"):
+                    batch.reason = "unknown"
+                    stage_content = stage_content[: batch.left("saved")]
+                selected_hashes = [item_hash(item) for item in stage_content if item in analysis_content]
+                claimed_identities = {item_identity(item) for item in stage_content if item_identity(item)}
             # Count through the existing source-scoped dedup index, excluding
             # identities an earlier lane in this run already claimed.
             new_count = await self._count_new_items(new_item_content, source)

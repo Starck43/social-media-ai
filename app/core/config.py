@@ -197,6 +197,10 @@ class Settings(BaseSettings):
     TELEGRAM_ADMIN_CHAT_ID: str | None = None  # Fixed operator alerts only; no workspace/digest fallback
 
     # Common social collection defaults
+    # Operational ceilings across all sources, phrases and retries in one approved batch.
+    SOCIAL_BATCH_SCANNED: int = Field(100, ge=1)
+    SOCIAL_BATCH_INPUTS: int = Field(30, ge=1)
+    SOCIAL_BATCH_SECONDS: int = Field(120, ge=1)
     SOCIAL_PAGE_SIZE: int = 50
     SOCIAL_MAX_PAGES: int = 20
     # Hard ceiling on rows fetched per source in one run. A typo in a date

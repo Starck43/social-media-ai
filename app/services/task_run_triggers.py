@@ -203,6 +203,9 @@ class TaskTriggerService:
         if now.utcoffset() is None:
             raise ValueError("Canonical scheduling requires an aware timestamp")
 
+        from app.services.task_search_batches import advance_automatic
+
+        await advance_automatic(tenant_id)
         async with async_session_maker() as session:
             rows = await session.execute(
                 select(TaskTrigger.id, TaskTrigger.task_id, TaskTrigger.principal_id, TaskTrigger.next_due_at)

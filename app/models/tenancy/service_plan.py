@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
@@ -17,7 +17,7 @@ from sqlalchemy import (
     String,
     func,
 )
-from sqlalchemy.orm import Mapped, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.config import settings
 
@@ -51,6 +51,7 @@ class ServicePlanPolicy(Base):
     policy_version: Mapped[int] = Column(Integer, primary_key=True)
     module_grants: Mapped[list[str]] = Column(JSON, nullable=False)
     daily_quotas: Mapped[dict[str, int]] = Column(JSON, nullable=False)
+    search_policy: Mapped[dict | None] = Column(JSON(none_as_null=True), nullable=True)
     resource_limits: Mapped[dict] = Column(JSON, nullable=False)
     owned_workspace_limit_configured: Mapped[bool] = Column(Boolean, nullable=False, server_default="false")
     max_owned_workspaces: Mapped[int | None] = Column(BigInteger, nullable=True)
@@ -118,3 +119,14 @@ class ServicePlanBackfillResolution(Base):
     operator_user_id: Mapped[int] = Column(Integer, nullable=False)
     decision_ref: Mapped[str] = Column(String(250), nullable=False)
     resolved_at: Mapped[datetime] = Column(DateTime(timezone=True), nullable=False)
+
+
+class SearchDailyUsage(Base):
+    """Global to one sponsor. Contains counters only, no tenant payload."""
+
+    __tablename__ = "search_daily_usage"
+    __table_args__ = {"schema": settings.DB_SCHEMA}
+
+    holder_id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    usage: Mapped[dict] = mapped_column(JSON)

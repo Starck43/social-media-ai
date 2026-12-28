@@ -1,0 +1,46 @@
+{% from "web/_macros.html" import switch_toggle %}
+{% from "web/_ui_components.html" import disclosure %}
+{% macro fields() %}
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="workspace" value="{{ tenant.id }}">
+<input type="hidden" name="actor" value="{{ user.id }}">
+<input type="hidden" name="revision" value="{{ search.revision }}">
+<input type="hidden" name="parent" value="{{ search.parent }}">
+{% endmacro %}
+<section class="task-drawer-section" aria-label="Лимиты поиска">
+    <strong>Одна порция поиска</strong>
+    {% if search.blocked %}
+    <p class="task-editor-meta">Доступная квота исчерпана или тариф не подтверждён.</p>
+    {% else %}
+    <p class="task-editor-meta">До {{ search.limits.scanned }} публикаций для просмотра, до {{ search.limits.saved }} записей для сохранения, до {{ search.limits.inputs }} для анализа.
+        Запросов до {{ search.limits.requests }}, комментариев до {{ search.limits.comments }}.
+        {% if search.remaining is not none %}Осталось просмотров на сегодня — {{ search.remaining }}.{% endif %}
+        Для широкого запроса одной порции может не хватить. Общее число совпадений заранее неизвестно.</p>
+    {% endif %}
+    {% if search.report %}<p class="task-editor-meta">{{ search.report }}</p>{% endif %}
+    {% if search.waiting %}
+    <div class="ui-toolbar">
+        {% if search.runner %}
+        <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
+            {{ fields() }}
+            <button name="command" value="continue" class="ui-button ui-button-soft" {% if search.blocked %}disabled{% endif %}>Загрузить ещё до {{ search.limits.scanned }}</button>
+            <button name="command" value="stop" class="ui-button">Остановить сбор</button>
+        </form>
+        {% endif %}
+        {% if search.edit %}<a class="ui-button" href="/web/tasks/{{ task.id }}?edit=1#task-queries">Уточнить запрос</a>{% endif %}
+    </div>
+    {% endif %}
+    {% if search.owner %}
+    {% call disclosure("Настроить лимиты поиска") %}
+    <form method="post" action="/web/tasks/{{ task.id }}/search-batch" class="ui-toolbar">
+        {{ fields() }}
+        {% for key, label in [('daily','Просмотров за сутки по UTC'), ('scanned','Просмотров за порцию'), ('requests','Запросов'), ('saved','Записей'), ('comments','Комментариев'), ('inputs','Записей для анализа')] %}
+        <label>{{ label }} <input class="ui-control" name="{{ key }}" type="number" min="1" max="2147483647" value="{{ search.options.get(key, '') }}" placeholder="По умолчанию"></label>
+        {% endfor %}
+        {{ switch_toggle("automatic", "Продолжать автоматически в пределах дневного лимита", checked=search.options.get("automatic", false), disabled=not search.eligible) }}
+        {% if not search.eligible %}<span class="ui-muted">Автопродолжение требует подтверждения тарифа.</span>{% endif %}
+        <button name="command" value="options" class="ui-button">Сохранить лимиты</button>
+    </form>
+    {% endcall %}
+    {% endif %}
+</section>

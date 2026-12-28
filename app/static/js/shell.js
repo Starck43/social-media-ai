@@ -693,7 +693,7 @@ function renderSearchPauses(notices, headers) {
         if (!Number.isSafeInteger(item?.task_id) || item.task_id <= 0) continue;
         const name = providers.get(item.provider) || 'соцсети';
         if (item.limit === true) {
-            limited.set(item.task_id, name);
+            limited.set(item.task_id, {name, progress: typeof item.progress === "string" ? item.progress : ""});
             continue;
         }
         const list = item.provider === 'vk' && item.reconnect === true ? renew : support;
@@ -706,7 +706,7 @@ function renderSearchPauses(notices, headers) {
         for (const link of [...container.children]) {
             if (!limited.has(Number(link.dataset.taskId))) link.remove();
         }
-        for (const [id, name] of limited) {
+        for (const [id, {name, progress}] of limited) {
             let link = container.querySelector('[data-task-id="' + id + '"]');
             if (!link) {
                 link = document.createElement('a');
@@ -717,7 +717,16 @@ function renderSearchPauses(notices, headers) {
                 link.rel = 'noopener';
                 container.append(link);
             }
+            link.href = '/web/tasks/' + id + (progress ? '?tab=manage' : '?edit=1#task-queries');
             link.textContent = 'Открыть задачу №' + id + ' (' + name + ')';
+            let description = container.querySelector('p[data-progress-id="' + id + '"]');
+            if (progress && !description) {
+                description = document.createElement('p');
+                description.dataset.taskId = id;
+                description.dataset.progressId = id;
+                container.append(description);
+            }
+            if (description) description.textContent = progress;
         }
     }
     if (!visible && dialog.open) dialog.close();

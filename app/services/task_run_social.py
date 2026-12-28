@@ -197,7 +197,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
     from app.services.social.vk_connections import VKConnectionDenied
     from app.services.social.vk_task_access import vk_task_access_scope
     from app.services.task_run_worker import TaskStepUnavailable
+    from app.services.task_search_batches import current_batch
 
+    batch = current_batch.get() if step.operation == "social.collect" else None
     preview = context.plan.effect_preview if step.operation == "social.cached" else None
     rehearsal = context.plan.effect_rehearsal if step.operation == "social.cached" else None
     if (preview is not None and not context.plan.dry_run) or (
@@ -327,6 +329,26 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     else:
                         params["cli_dates"] = {"start_date": start.isoformat(), "end_date": end.isoformat()}
                     cursor_spec = (feed_key, start_dt, right_bound, identity)
+            if batch:
+                feed_key = (
+                    step.name
+                    + ":"
+                    + _collection_feed_key(
+                        collector_source,
+                        collection,
+                        derived_feed=derived is not None,
+                        identity=SocialSource.objects.collection_cursor_identity(source),
+                        principal_id=context.principal_id,
+                        pin=pin,
+                    )
+                )
+                batch.feed = dict(batch.cursor["feeds"].get(feed_key, {}))
+                batch.selection_scope = selection_scope
+                if batch.feed.get("done") or batch.reason:
+                    skip_collection = True
+                elif not batch.left("scanned") or not batch.left("requests") or not batch.left("saved"):
+                    batch.reason = "more"
+                    skip_collection = True
             if skip_collection:
                 result = {"selected_hashes": [], "content_hashes": [], "staged": 0, "empty": True}
             else:
@@ -357,6 +379,7 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                             collection_context=collection,
                             selection_scope=selection_scope,
                             report_empty=True,
+                            **({"seen_items": batch.seen} if batch else {}),
                             **reader_options,
                             **({"derived_feed": True} if derived is not None else {}),
                         )
@@ -382,6 +405,15 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                     raise TaskStepUnavailable(
                         "social_collection_unavailable", **(_connection(selection) if scheduled_bounds else {})
                     )
+            if batch and not skip_collection:
+                batch.take("saved", result.get("staged", 0))
+                if getattr(run_source, "search_full", False):
+                    batch.reason = batch.reason or "more"
+                if not batch.reason:
+                    batch.feed["done"] = True
+                batch.cursor["feeds"][feed_key] = batch.feed
+                if getattr(run_source, "task_limit", False):
+                    raise TaskStepUnavailable("social_collection_limit", **_connection(selection))
             comments = result.get("comments")
             comments_incomplete = (
                 collection.platform in ("vk", "telegram")
@@ -613,6 +645,17 @@ async def analyze_posts(session, context, step, inputs, resources):
         )
         if len(rows) != len(item_ids):
             raise TaskStepUnavailable("collected_content_unavailable")
+        from app.services.task_search_batches import current_batch
+
+        batch = current_batch.get()
+        if batch:
+            await batch.check()
+            if len(rows) > batch.left("inputs"):
+                batch.reason = "unknown"
+                rows = rows[: batch.left("inputs")]
+            if not rows:
+                continue
+            batch.take("inputs", len(rows))
         analyzer = AIAnalyzer()
         analytics = await analyzer.analyze_content(
             [row.as_agent_item() for row in rows],
@@ -655,6 +698,8 @@ async def analyze_posts(session, context, step, inputs, resources):
         if uncovered_hashes:
             await _record_uncovered_attempts(source_id=source_id, hashes=uncovered_hashes)
         input_hashes = {row.content_hash for row in rows if isinstance(row.content_hash, str) and row.content_hash}
+        if batch:
+            batch.analyzed += len(covered_hashes & input_hashes)
         if not analytics and input_hashes and input_hashes <= completed_hashes:
             limit_codes.add("already_analyzed")
         coverage.append(

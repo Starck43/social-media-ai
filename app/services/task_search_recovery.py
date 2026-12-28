@@ -21,6 +21,7 @@ class SearchNotice:
     provider: str
     reason: str
     connection_id: int | None
+    progress: str | None = None
 
 
 async def search_notices(session, *, tenant_id: int, user_id: int) -> list[SearchNotice]:
@@ -99,11 +100,36 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
                 hold.get("connection_id") if reconnect else None,
             )
         )
+    from app.models.planner.task_run import TaskSearchBatch
+    from app.services.task_search_batches import WAIT, report
+
+    batches = await session.scalars(
+        select(TaskSearchBatch)
+        .join(Task, and_(Task.id == TaskSearchBatch.task_id, Task.tenant_id == TaskSearchBatch.tenant_id))
+        .where(
+            Task.tenant_id == tenant_id,
+            task_service.visibility(user_id, identity[2]),
+            Task.paused_at.is_(None),
+            Task.status.not_in(("done", "cancelled")),
+            TaskSearchBatch.revision == latest,
+        )
+        .distinct(Task.id)
+        .order_by(Task.id, TaskSearchBatch.run_id.desc())
+    )
+    for batch in batches:
+        if batch.status not in WAIT:
+            continue
+        notices = [notice for notice in notices if notice.task_id != batch.task_id]
+        notices.append(SearchNotice(batch.task_id, "social", "limit", None, report(batch)))
     return notices
 
 
 def is_scheduled_search(plan):
-    if plan.dry_run or plan.trigger.type != "schedule":
+    return plan.trigger.type == "schedule" and is_social_search(plan)
+
+
+def is_social_search(plan):
+    if plan.dry_run:
         return False
     social = plan.social_plan or {}
     for step in plan.steps:

@@ -101,3 +101,23 @@ class TaskRun(Base, TenantScopedMixin, TimestampMixin):
     admitted_inputs_encrypted: Mapped[str] = mapped_column(Text)
     checkpoint_encrypted: Mapped[str | None] = mapped_column(Text)
     result: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+
+class TaskSearchBatch(Base, TenantScopedMixin):
+    """Continuations survive Job and TaskRun retirement. Provider cursors stay private."""
+
+    __tablename__ = "task_search_batches"
+    __table_args__ = (
+        plan_revision_fk(),
+        Index("ix_task_search_scope", "tenant_id", "task_id", "revision", "run_id"),
+        {"schema": S},
+    )
+
+    run_id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int]
+    revision: Mapped[int]
+    principal_id: Mapped[int]
+    parent_id: Mapped[int | None]
+    status: Mapped[str] = mapped_column(String(24))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    cursor_encrypted: Mapped[str] = mapped_column(Text)

@@ -33,6 +33,10 @@ def _client(token):
 
 
 async def _get(client, path, **params):
+    from app.services.task_search_batches import current_batch
+
+    if batch := current_batch.get():
+        await batch.request()
     try:
         response = await client.get(path, params=params)
         response.raise_for_status()
@@ -247,13 +251,25 @@ class MaxReader:
         )
         page_size = max(1, min(100, settings.SOCIAL_PAGE_SIZE))
         cap = int(source.params["collection"]["limit"] or 100)
+        from app.services.task_search_batches import current_batch
+
+        batch = current_batch.get()
+        if batch:
+            upper = batch.feed.get("upper", upper)
         items = {}
         async with _client(self._token) as client:
             bot_id, chat = await _identity(client, self.chat_id)
             if bot_id != self.bot_id or chat["type"] != source.source_type.db_value:
                 raise MaxUnavailable()
             for _ in range(2 + cap // page_size):
+                if batch:
+                    page_size = min(page_size, batch.left("scanned"), cap - len(items))
+                    if not page_size or not batch.left("requests"):
+                        source.search_full = True
+                        break
                 page = await _messages(client, self.chat_id, page_size, **{"from": upper, "to": lower})
+                if batch:
+                    batch.take("scanned", len(page))
                 for message in page:
                     stamp = message["timestamp"]
                     body = message["body"]
@@ -277,8 +293,12 @@ class MaxReader:
                     self.public_coverage_limited = True
                     break
                 upper = oldest
+                if batch:
+                    batch.feed["upper"] = upper
             else:
                 self.public_coverage_limited = True
         if getattr(source, "search_bounds", None):
-            source.search_full = self.public_coverage_limited
+            source.search_full = getattr(source, "search_full", False) or self.public_coverage_limited
+            if batch and self.public_coverage_limited:
+                batch.reason = "unknown"
         return list(items.values())[:cap]

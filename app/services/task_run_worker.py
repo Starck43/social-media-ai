@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
@@ -390,17 +391,31 @@ async def _perform_step(session, run, plan, methodology, step, outputs, search=N
                 from app.models.managers.entitlement_manager import EntitlementManager
 
                 await EntitlementManager().admit_execution(required, job_id=run.job_id)
+            from app.services.task_search_batches import current_batch
+
+            batch = current_batch.get()
+            if batch and step.operation.startswith("social."):
+                batch.recheck = authorize
+                await batch.check()
             context = StepContext(
                 run.id,
                 run.tenant_id,
                 run.principal_id,
                 run.payer_user_id,
-                run.effective_at,
+                (
+                    datetime.fromisoformat(batch.cursor["target"])
+                    if batch and step.operation == "social.collect"
+                    else run.effective_at
+                ),
                 methodology,
                 plan,
                 run.job_id,
-                scheduled_task_id=run.task_id if search else None,
-                uncovered_at=datetime.fromisoformat(search["from"]) if search else None,
+                scheduled_task_id=run.task_id if search or batch else None,
+                uncovered_at=(
+                    datetime.fromisoformat(batch.cursor["from"])
+                    if batch
+                    else datetime.fromisoformat(search["from"]) if search else None
+                ),
             )
             inputs = {
                 port: tuple(outputs[name] for name in names if name in outputs) for port, names in step.inputs.items()
@@ -434,6 +449,13 @@ async def _perform_step(session, run, plan, methodology, step, outputs, search=N
                     }
                     search_sessions = (search.get("vk") or {}) if search is not None else None
                     with canonical_collection_renewal(recheck, pins, search_sessions=search_sessions):
+                        if batch:
+                            batch.recheck = recheck
+                            try:
+                                async with asyncio.timeout(batch.seconds()):
+                                    return await operation(session, context, step, inputs, resources)
+                            except TimeoutError:
+                                batch.stop()
                         return await operation(session, context, step, inputs, resources)
                 return await operation(session, context, step, inputs, resources)
     except (PermissionError, PlannerUnavailable):
@@ -487,7 +509,13 @@ async def _execute_step(claim, plan, methodology, step, search=None):
                     if len(encoded.encode()) > MAX_CHECKPOINT_BYTES:
                         raise TaskRunStopped("task_checkpoint_limit")
         except Exception as error:
-            if search and step.operation == "social.collect" and isinstance(error, TaskStepUnavailable):
+            from app.services.task_search_batches import current_batch
+
+            if (
+                (search or current_batch.get())
+                and step.operation == "social.collect"
+                and isinstance(error, TaskStepUnavailable)
+            ):
                 # A partial search cannot be billed or acknowledged as complete.
                 raise
             legacy_digest = step.operation == "social.digest"
@@ -540,6 +568,11 @@ async def _execute_step(claim, plan, methodology, step, search=None):
 
 async def handle_task_run(_payload):
     """Use only the acquired Job and encrypted admitted inputs as authority."""
+    from app.services.task_search_batches import begin, current_batch, finish
+    from app.services.task_search_recovery import is_social_search
+
+    token = current_batch.set(None)
+    batch = None
     claim = current_claim()
     search = None
     step = None
@@ -547,7 +580,12 @@ async def handle_task_run(_payload):
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
             plan, methodology, search = _snapshot(run, with_search=True)
+        if is_social_search(plan):
+            batch = await begin(run, plan)
+            current_batch.set(batch)
         for step in plan.steps:
+            if batch and batch.reason in ("daily", "policy"):
+                batch.stop(batch.reason)
             await _execute_step(claim, plan, methodology, step, search)
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
@@ -578,7 +616,8 @@ async def handle_task_run(_payload):
                     run.result["search_ready"] = [
                         item.name for item in plan.steps if item.operation == "social.collect"
                     ]
-            return {"status": "previewed" if plan.dry_run else "done", "coverage": coverage}
+            await finish(session, run, batch, failed=partial)
+            return {"status": "previewed" if plan.dry_run else "done", "coverage": run.result["coverage"]}
     except (ExecutionPlanError, TaskRunStopped, TaskStepUnavailable) as error:
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
@@ -602,6 +641,9 @@ async def handle_task_run(_payload):
             if provider := known_auth_provider(getattr(error, "auth_provider", None)):
                 failure["auth_provider"] = provider
             run.result = {**(run.result or {}), **failure}
+            if batch and str(error) == "social_collection_limit" and not batch.reason:
+                batch.reason = "unknown"
+            await finish(session, run, batch, failed=True)
         return {"status": "failed", "error": "task_execution_refused"}
     except DBAPIError as error:
         # PostgreSQL confirms these transactions could not have committed. The
@@ -609,3 +651,5 @@ async def handle_task_run(_payload):
         if getattr(error.orig, "sqlstate", None) in {"40001", "40P01"}:
             raise TaskStepRetry from None
         raise
+    finally:
+        current_batch.reset(token)

@@ -12,7 +12,7 @@ import asyncio
 import logging
 import math
 from contextlib import asynccontextmanager
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Sequence
 
@@ -89,6 +89,10 @@ async def _send_guarded(delegate, fence, request, ordered, *, history_request=Fa
     """Only metered read RPC long waits defer; setup/identity failures stay fail-closed."""
     deferred = None
     result = None
+    from app.services.task_search_batches import current_batch
+
+    if batch := current_batch.get():
+        await batch.request()
     async with fence._request():
         try:
             result = await delegate.send(request, ordered=ordered)
@@ -286,6 +290,14 @@ async def _collect_post_comments(
         post_id = int(raw_id)
         remaining = total - len(collected)
         cap = min(per_post, remaining)
+        from app.services.task_search_batches import current_batch
+
+        budget = current_batch.get()
+        if budget:
+            cap = min(cap, budget.left("comments"), budget.left("saved") - len(posts) - len(collected))
+            if cap <= 0:
+                budget.reason = "unknown"
+                break
         posts_checked += 1
         post_comments = 0
         try:
@@ -297,6 +309,8 @@ async def _collect_post_comments(
                 parent_target = normalizer._entity_ref(ref)
             async for reply in client.iter_messages(parent_target, reply_to=post_id, limit=cap, wait_time=0):
                 await fence._inspect()
+                if budget:
+                    budget.take("comments", 1)
                 comment_item = normalizer._normalize_comment(reply, source, post)
                 if comment_item is None:
                     continue
@@ -407,6 +421,15 @@ async def _history(
         # SearchGlobal and history both support an exclusive upper date.
         # Count the *raw* stream, including filtered and unsupported messages.
         iter_kwargs = {"limit": min(limit + 1, _HARD_ITEM_LIMIT), "offset_date": scheduled[1], "wait_time": 0}
+    from app.services.task_search_batches import current_batch
+
+    budget = current_batch.get()
+    if budget:
+        iter_kwargs["limit"] = min(limit, budget.left("scanned"), budget.left("saved"), _HARD_ITEM_LIMIT)
+        if global_search and budget.feed.get("upper"):
+            iter_kwargs["offset_date"] = datetime.fromisoformat(budget.feed["upper"])
+        if not global_search and budget.feed.get("offset"):
+            iter_kwargs["offset_id"] = budget.feed["offset"]
     if clean_query:
         iter_kwargs["search"] = clean_query
     items = []
@@ -418,7 +441,17 @@ async def _history(
         published = _date_bound(getattr(message, "date", None))
         if published is None:
             raise AuthorizationUnavailable()
-        if scheduled:
+        if budget:
+            budget.take("scanned", 1)
+            if published < start:
+                break
+            scanned += 1
+            if global_search:
+                # No global ordering across peers at a timestamp. Include the entire boundary second again.
+                budget.feed["upper"] = (published + timedelta(seconds=1)).isoformat()
+            else:
+                budget.feed["offset"] = message.id
+        elif scheduled:
             if published < start:
                 break
             scanned += 1
@@ -446,6 +479,12 @@ async def _history(
                 item["source_external_id"] = str(peer)
                 item["external_id"] = f"{peer}_{message.id}"
             items.append(item)
+    if budget:
+        if scanned == iter_kwargs["limit"]:
+            source.search_full = True
+            if global_search and budget.feed["upper"] == iter_kwargs["offset_date"].isoformat():
+                budget.reason = "unknown"
+        items = budget.parents(items)
     if include_comments and items:
         summary: dict[str, Any] = {
             "posts": 0,

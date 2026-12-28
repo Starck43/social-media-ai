@@ -723,12 +723,16 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         except (AttributeError, TypeError, PermissionError, LookupError, ValueError):
             commitment_info = {"is_commitment": False}
         has_notes = await has_visible_notes(session, row, identity[1])
+        from app.services.task_search_batches import preview
+
+        search_preview = await preview(session, row, identity)
         summary = {
             **item.model_dump(),
             **_labels(item),
             "commitment": commitment_info,
             "is_commitment": bool(commitment_info.get("is_commitment")),
             "has_notes": has_notes,
+            "search_preview": search_preview,
             "href": f"/web/tasks/{item.id}",
             "can_share": task_service._can_share(row, identity),
             "has_scenario": sc_info.get("has_scenario", False),
@@ -929,10 +933,24 @@ async def run_history(task_id):
         can_cancel = any(run.status in {"pending", "running"} for run in runs) and await _can_cancel_run(
             session, row, identity
         )
+        from app.models.planner.task_run import TaskSearchBatch
+        from app.services.task_search_batches import report
+
+        batches = {
+            batch.run_id: report(batch)
+            for batch in await session.scalars(
+                select(TaskSearchBatch).where(
+                    TaskSearchBatch.tenant_id == row.tenant_id,
+                    TaskSearchBatch.task_id == task_id,
+                    TaskSearchBatch.run_id.in_([run.id for run in runs]),
+                )
+            )
+        }
         receipts = []
         for run in runs:
             receipt = canonical_run_progress(run, jobs.get(run.job_id))
             receipt["task_id"] = row.id
+            receipt["search_report"] = batches.get(run.id)
             receipt["can_cancel"] = can_cancel and run.status in {"pending", "running"}
             # Bounded failure explanation (title/message/hint) from the same
             # wording the live modal and notification use. Never raw provider

@@ -941,6 +941,30 @@ async def task_hub_deadline(
     return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
+@router.post("/tasks/{task_id}/search-batch")
+async def search_batch_action(
+    request: Request,
+    task_id: int = Path(gt=0),
+    revision: int = Form(gt=0),
+    parent: int = Form(ge=0),
+    command: str = Form(),
+):
+    from app.services.task_search_batches import SEARCH_COUNTERS, action
+
+    form = await request.form()
+    _form_checked(request, form)
+    if str(request.state.tenant_id) != form.get("workspace") or str(get_current_user().id) != form.get("actor"):
+        raise HTTPException(409, "Context changed")
+    try:
+        options = {key: int(form[key]) for key in (*SEARCH_COUNTERS, "daily") if form.get(key)}
+        await action(task_id, revision, parent, command, {**options, "automatic": form.get("automatic") == "on"})
+    except (PermissionError, PlannerUnavailable):
+        raise HTTPException(403, "Search unavailable") from None
+    except ValueError:
+        add_flash(request, "error", "Проверьте лимиты и обновите карточку задачи. Продолжение не запущено.")
+    return RedirectResponse(f"/web/tasks/{task_id}?tab=manage", status_code=303)
+
+
 @router.post("/tasks/{task_id}/run")
 async def task_hub_run(
     request: Request,

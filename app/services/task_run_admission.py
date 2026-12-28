@@ -168,7 +168,19 @@ def validate_admissible_plan(plan):
     validate_runtime_plan(plan)
 
 
-async def _insert_run(session, *, task, admitted, principal_id, effective_at, fingerprint, search=None, **origin):
+async def _insert_run(
+    session,
+    *,
+    task,
+    admitted,
+    principal_id,
+    effective_at,
+    fingerprint,
+    search=None,
+    parent_id=None,
+    automatic=False,
+    **origin,
+):
     if task.status in {"done", "cancelled"}:
         # Closure is the only way to end scheduled work; a closed task must not
         # admit another run, whether the request is manual or due.
@@ -265,6 +277,14 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
     session.add(run)
     await session.flush()
     if active_run_id is None:
+        from app.services.task_search_recovery import is_social_search
+
+        if is_social_search(plan):
+            from app.services.task_search_batches import register
+
+            await register(session, task, run, plan, search, parent_id, automatic=automatic)
+        elif parent_id is not None:
+            raise TaskRunAdmissionError("search_waiting")
         if task.paused_at is None and task.status != "in_progress":
             task.status = "in_progress"
             task.version += 1
@@ -514,7 +534,15 @@ class TaskRunService:
     @_owned_manual_renewal
     @with_db_session
     async def admit_manual(
-        self, task_id: int, *, expected_revision: int, request_key: str, replace_run_id: int | None = None, session=None
+        self,
+        task_id: int,
+        *,
+        expected_revision: int,
+        request_key: str,
+        replace_run_id: int | None = None,
+        parent_id: int | None = None,
+        automatic=False,
+        session=None,
     ) -> TaskRunReceipt:
         if (
             not isinstance(request_key, str)
@@ -540,6 +568,8 @@ class TaskRunService:
             if replace_run_id is not None
             else _digest(task_id, expected_revision)
         )
+        if parent_id is not None:
+            fingerprint = _digest(fingerprint, parent_id)
         existing = await session.scalar(
             select(TaskRun).where(
                 TaskRun.tenant_id == task.tenant_id,
@@ -563,6 +593,8 @@ class TaskRunService:
             fingerprint=fingerprint,
             manual_actor_id=actor_id,
             request_key=key,
+            parent_id=parent_id,
+            automatic=automatic,
         )
 
     @with_db_session
@@ -691,6 +723,7 @@ class TaskRunService:
             principal_id=principal.id,
             effective_at=effective_at,
             search=search,
+            automatic=True,
             fingerprint=fingerprint,
             trigger_id=stored.id,
             occurrence_at=occurrence_at,

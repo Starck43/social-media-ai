@@ -86,3 +86,16 @@ async def test_discovery_continues_empty_and_overlapping_queries_without_restart
         finally:
             current_batch.reset(token)
     assert calls == [("а", 0), ("а", 2), ("а", 4), ("б", 0)]
+
+
+def test_legacy_digest_and_analysis_both_count_as_model_steps():
+    from types import SimpleNamespace
+
+    from app.services.task_search_batches import _model_steps
+
+    def plan(*operations):
+        return SimpleNamespace(steps=[SimpleNamespace(operation=op) for op in operations])
+
+    assert _model_steps(plan("social.collect")) == 0
+    assert _model_steps(plan("social.collect", "social.digest")) == 1
+    assert _model_steps(plan("social.collect", "social.analyze", "social.digest")) == 2

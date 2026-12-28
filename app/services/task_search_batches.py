@@ -22,6 +22,10 @@ WAIT = ("more", "daily", "unknown", "policy")
 ZERO = dict.fromkeys(SEARCH_COUNTERS, 0)
 
 
+def _model_steps(plan):
+    return sum(step.operation in ("social.analyze", "social.digest") for step in plan.steps)
+
+
 def application_limits(plan):
     limit = min(settings.SOCIAL_BATCH_SCANNED, settings.SOCIAL_COLLECT_HARD_LIMIT, settings.SOCIAL_COLLECT_LIMIT)
     collection = [
@@ -146,7 +150,7 @@ async def allowance(session, task, revision, actor_id, plan, *, reserve=False, n
         and opts.get("owner") == task.owner_user_id == holder
     )
     required = ["scanned", "requests", "saved"]
-    analyses = sum(step.operation in ("social.analyze", "social.digest") for step in plan.steps)
+    analyses = _model_steps(plan)
     if analyses:
         required.insert(0, "inputs")
         # Never move past a selected post whose model input would be discarded.
@@ -503,6 +507,8 @@ def report(row):
         f"комментариев {counts['comments']}",
         f"запросов {counts['requests']}",
     ]
+    if row.status == "review":
+        parts = [state, "итоговые счётчики не подтверждены"]
     if covered != start or row.status == "complete":
         parts.append(f"проверено {start} – {covered} UTC")
     if row.status != "complete":
@@ -513,7 +519,10 @@ def report(row):
         parts.append(f"продолжение запуска №{row.parent_id}")
     daily = (snap.get("budget") or {}).get("daily", {}).get("scanned")
     if daily is not None:
-        parts.append(f"остаток на момент запуска {max(0, daily - counts['scanned'])}")
+        if row.status == "review":
+            parts.append(f"до запуска было доступно {daily}")
+        else:
+            parts.append(f"остаток на момент запуска {max(0, daily - counts['scanned'])}")
     if row.status == "daily":
         parts.append(f"сброс {stamp(snap['budget']['reset'])} UTC")
     return " · ".join(parts)
@@ -541,9 +550,13 @@ async def preview(session, task, identity):
         budget = {"limits": ZERO, "eligible": False, "status": "policy", "daily": {}}
     waiting = bool(row and row.status in (*WAIT, "automatic"))
     runner = await task_service.can_run(session, task, identity)
+    owner = task.owner_user_id == identity[1]
+    review = bool(row and row.status == "review")
     return dict(
         revision=stored.revision,
-        owner=runner and task.owner_user_id == identity[1],
+        owner=owner,
+        can_configure=owner and runner,
+        review=review,
         waiting=waiting,
         stopped=bool(row and row.status == "stopped"),
         report=report(row) if row else None,
@@ -553,11 +566,11 @@ async def preview(session, task, identity):
         pending_auto=waiting and row.status == "automatic",
         edit=await task_service.can_edit_queries(session, task, identity),
         options=await _options(session, task, stored.revision),
-        analyzes=any(step.operation == "social.analyze" for step in plan.steps),
+        analyzes=bool(_model_steps(plan)),
         limits=budget["limits"],
         eligible=budget["eligible"],
         remaining=budget["daily"].get("scanned"),
-        blocked=bool(budget["status"]),
+        blocked=review or bool(budget["status"]),
     )
 
 

@@ -122,7 +122,7 @@ async def search_notices(session, *, tenant_id: int, user_id: int) -> list[Searc
             Task.paused_at.is_(None),
             Task.status.not_in(("done", "cancelled")),
             TaskSearchBatch.run_id == newest_batch,
-            TaskSearchBatch.status.in_(WAIT),
+            TaskSearchBatch.status.in_((*WAIT, "review")),
         )
         .order_by(Task.id, TaskSearchBatch.run_id.desc())
     )

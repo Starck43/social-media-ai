@@ -43,7 +43,7 @@ All eight had a principal and payer recorded and none had a legacy job
 reference. Presence alone does not verify identity, authorization or
 payment. The [earlier T101 sample](../archive/tasks/p22-t101.md#observed-access-and-data)
 had nine pairs including two cancellations and one unmatched LLM attempt.
-Keep the difference unresolved until independently reconciled. Retain
+The [key comparison](#historical-key-comparison) below explains the count difference only. Retain
 the [94 archived outcomes](p22-t85.md#observations-and-disposition)
 separately. Do not replay, delete or infer a successful outcome.
 
@@ -57,17 +57,52 @@ workspace. Each of the ten runs had a principal, payer and non-null result.
 None retained an encrypted checkpoint. Result contents were not read.
 A result alone cannot settle an uncertain effect.
 
-The two missing cancelled Jobs cannot be attributed to the earlier ninth
-pair by counts. Compare exact workspace, run and initial Job keys with
-an independently authorized historical snapshot in isolation. Require
-independent outcome evidence before clearing any hold. Stop if the keys,
-the audit trail or the external outcome cannot be reconciled. Preserve
-the current receipts and never restore an older snapshot over them.
-
 The follow-up counted zero digest subscriptions, subscription occurrences
 and maintenance consents. None of the 128 cursors referenced a last or
 legacy consent. Six cursors had `legacy_receipt=true` and 122 had
 `legacy_receipt=false`. Do not infer payer authority or delivery permission.
+
+## Historical key comparison
+
+[Owner authorization](codex://threads/01a2b922-2e87-7f42-8984-8056291c3ebd)
+covered one isolated restore and local read-only comparison. At 08:49 UTC
+on 2026-12-28 all ten triples of workspace, run and initial Job ID matched
+between the [T101 backup](../archive/tasks/p22-t101.md#local-operator-record)
+from Dec 26 (0188) and localhost:5432/social_manager.public (0191).
+No run changed status in this cohort.
+
+| Run status | Initial Job in 0188 | Initial Job in 0191 | Runs |
+| --- | --- | --- | ---: |
+| Unknown | Present | Present | 7 |
+| Cancelled | Present | Present | 1 |
+| Cancelled | Present | Absent | 1 |
+| Cancelled | Absent | Absent | 1 |
+
+All eight current unconfirmed pairs matched the earlier nine by exact key.
+The ninth was the cancelled run whose Job was present only in 0188.
+The other missing Job was already absent in 0188. Neither the reason for
+the absence nor any external outcome follows from the comparison. Preserve
+all holds and receipts. Require independent audit and outcome evidence
+before release. No replay, settlement, activation or change to T105.
+
+Source `eb6949460174e94d39d236c353b18ce61f1e6952`, PostgreSQL 15.14.
+Verified the dump against SHA256SUMS and checked `pg_restore -l`.
+The first atomic restore stopped because the fresh database already had
+an empty public schema. Renamed that empty schema in the disposable
+cluster and repeated `pg_restore -1 -O -x -d t85_snapshot` with the same
+dump on its private Unix socket with TCP disabled. Exit 0.
+
+The local temporary Python check exited 0. On each connection verify the
+target, revision, read-only mode and absence of row filtering on tenants,
+runs and jobs. Use the settings below and one repeatable-read transaction
+per database. For each workspace select the unknown and cancelled runs
+with their initial Job IDs. Left join Jobs by ID and require every present
+Job to reference the same workspace and run. Require each Job matching
+the three uncertainty predicates below to belong to that matched set.
+Compare both sets of triples in memory across snapshots, including both
+set differences, status and presence. Only aggregate counts were output.
+No payloads selected. The temporary server was stopped after checking
+for other clients. Socket, data directory and local comparison script removed.
 
 ## Reproduction on an authorized target
 
